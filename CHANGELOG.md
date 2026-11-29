@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.6.0
+
+- Hushpen 2.5.0 can verify this update when you check for a new version.
+- See words appear as you dictate. New installs start with Nemotron Unified.
+- Home shows recent dictations and daily totals. Drop audio files into Transcribe to add them to the queue.
+- On macOS, a guide beside System Settings shows where to grant permissions. On Windows, Choose Files now opens the audio file picker.
+
 ## 2.5.0
 
 ### New
