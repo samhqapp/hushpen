@@ -233,6 +233,38 @@ fn a_secret_key_of_another_pair_is_refused_before_anything_is_written() {
 }
 
 #[test]
+fn a_cli_unencrypted_key_signs_only_with_its_matching_public_key() {
+    let dir = scratch("cli-key");
+    let (secret, pubkey) = key_pair(&dir, "cli");
+    let (_, other_pubkey) = key_pair(&dir, "other");
+    let public = read_public_key(&pubkey).unwrap();
+    let other_public = read_public_key(&other_pubkey).unwrap();
+    let mut bytes = BASE64_STANDARD
+        .decode(secret.lines().nth(1).unwrap())
+        .unwrap();
+    bytes[6..54].fill(0);
+    bytes[126..].fill(0);
+    let key_text = |bytes: &[u8]| {
+        format!(
+            "untrusted comment: disposable CLI key\n{}\n",
+            BASE64_STANDARD.encode(bytes)
+        )
+    };
+    let cli_key = key_text(&bytes);
+    sign_manifest(&cli_key, None, &public, "manifest", TAG).unwrap();
+    let error = sign_manifest(&cli_key, None, &other_public, "manifest", TAG).unwrap_err();
+    assert!(
+        error.contains("does not verify with the public key"),
+        "{error}"
+    );
+
+    bytes[126] = 1;
+    let error = sign_manifest(&key_text(&bytes), None, &public, "manifest", TAG).unwrap_err();
+    assert!(error.contains("Corrupted key"), "{error}");
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
 fn an_unreadable_key_names_the_variable_and_not_its_text() {
     let dir = scratch("garbage");
     let (_, pubkey) = key_pair(&dir, "embedded");
