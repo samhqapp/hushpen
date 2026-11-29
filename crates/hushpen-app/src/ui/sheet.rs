@@ -25,6 +25,8 @@ pub struct Sheet {
     pub header: AnyElement,
     pub body: Vec<AnyElement>,
     pub footer: AnyElement,
+    /// The middle part's scroll place, from [`super::scroll_handle`].
+    pub scroll: ScrollHandle,
 }
 
 /// The scrim with the sheet in its center. `arrival` runs from 0 to 1 as the sheet comes in: the
@@ -37,12 +39,17 @@ pub fn sheet(
     arrival: f32,
     on_key: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    // Test launches only: a background screenshot cannot scroll, so the sheet shows its end.
+    if std::env::var_os("HUSHPEN_TEST_SHEET_END").is_some() {
+        sheet.scroll.scroll_to_bottom();
+    }
     let scroll = div()
         .id(SharedString::from(format!("{}.scroll", sheet.id)))
         .test_support()
         .flex_shrink(1.0)
         .min_h_0()
         .overflow_y_scroll()
+        .track_scroll(&sheet.scroll)
         // One wrapper, so the groups keep their height and the wrapper overflows instead.
         .child(
             div()
@@ -50,15 +57,8 @@ pub fn sheet(
                 .flex_col()
                 .gap(px(space::LG))
                 .children(sheet.body),
-        );
-    // Test launches only: a background screenshot cannot scroll, so the sheet shows its end.
-    let scroll = if std::env::var_os("HUSHPEN_TEST_SHEET_END").is_some() {
-        let end = ScrollHandle::new();
-        end.scroll_to_bottom();
-        scroll.track_scroll(&end)
-    } else {
-        scroll
-    };
+        )
+        .child(super::edge_fade(&sheet.scroll, palette.content));
     let card = div()
         .id(sheet.id)
         .test_support()
@@ -130,6 +130,7 @@ mod tests {
                     .test_support()
                     .h(px(24.0))
                     .into_any_element(),
+                scroll: crate::ui::scroll_handle("sheet.place", window, cx),
             };
             div().size_full().relative().child(super::sheet(
                 palette,

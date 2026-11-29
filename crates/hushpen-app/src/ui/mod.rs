@@ -4,6 +4,7 @@
 //! [`Palette`] the view passes in.
 
 mod controls;
+mod fade;
 mod group;
 mod menu;
 #[cfg(test)]
@@ -16,6 +17,7 @@ pub use controls::{
     Kind, Slider, button, field, icon_button, icon_button_enabled, quiet_icon_button, search_field,
     segmented, swap_icon_button, switch, track,
 };
+pub use fade::{edge_fade, scroll_handle};
 pub use group::{group, group_frame, heading, line, section, titled_section};
 pub use menu::{Menu, PopUp, pop_up};
 pub use rows::{

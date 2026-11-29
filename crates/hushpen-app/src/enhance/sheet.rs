@@ -23,6 +23,7 @@ fn id(name: &str) -> SharedString {
 pub fn render(tuning: &Entity<Tuning>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let page = tuning.read(cx).page()?;
     let arrival = motion::enter(id("sheet.arrival"), motion::BASE, window, cx);
+    let scroll = ui::scroll_handle(id("sheet.place"), window, cx);
     let palette = theme::palette(cx);
     let close = {
         let tuning = tuning.clone();
@@ -51,6 +52,7 @@ pub fn render(tuning: &Entity<Tuning>, window: &mut Window, cx: &mut App) -> Opt
         header: body.remove(0),
         body,
         footer: footer(palette, tuning, page, me, close).into_any_element(),
+        scroll,
     };
     Some(ui::sheet(palette, sheet, &me.focus.trap, arrival, on_key))
 }

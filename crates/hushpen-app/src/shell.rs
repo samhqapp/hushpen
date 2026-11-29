@@ -815,7 +815,8 @@ impl Shell {
                             .child(body),
                         arrival,
                         motion::TRAVEL,
-                    )),
+                    ))
+                    .child(ui::edge_fade(&self.content_scroll, palette.content)),
             )
     }
 }
@@ -890,6 +891,8 @@ impl Render for Shell {
                 let sheet = (onboarding.read(cx).step() == hushpen_core::onboarding::Step::Model)
                     .then(|| onboarding.read(cx).models().clone())
                     .and_then(|models| models::sheet::render(&models, window, cx));
+                let onboarding_scroll =
+                    ui::scroll_handle(hook::id("onboarding", "place"), window, cx);
                 let page = ui::covered(sheet.is_some(), || {
                     onboarding::panel::render(&onboarding, window, cx).into_any_element()
                 });
@@ -904,7 +907,9 @@ impl Render for Shell {
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
-                            .child(page),
+                            .track_scroll(&onboarding_scroll)
+                            .child(page)
+                            .child(ui::edge_fade(&onboarding_scroll, palette.content)),
                     )
                     .relative()
                     .children(sheet)

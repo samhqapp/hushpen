@@ -36,6 +36,7 @@ pub fn render(
 ) -> Option<AnyElement> {
     let page = library.read(cx).page()?;
     let arrival = motion::enter(id("sheet.arrival"), motion::BASE, window, cx);
+    let scroll = ui::scroll_handle(id("sheet.place"), window, cx);
     let palette = theme::palette(cx);
     let close = {
         let library = library.clone();
@@ -64,6 +65,7 @@ pub fn render(
         header: body.remove(0),
         body,
         footer: footer(palette, library, page, me, close).into_any_element(),
+        scroll,
     };
     Some(ui::sheet(palette, sheet, &me.focus.trap, arrival, on_key))
 }

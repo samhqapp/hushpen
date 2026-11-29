@@ -184,6 +184,7 @@ pub fn preview_sheet(
         window,
         cx,
     );
+    let place = ui::scroll_handle(hook::id("dictionary", "preview.place"), window, cx);
     let palette = theme::palette(cx);
     let close = {
         let dictionary = dictionary.clone();
@@ -273,6 +274,7 @@ pub fn preview_sheet(
         label: pack.name.clone().into(),
         header: header.into_any_element(),
         body: vec![list.into_any_element()],
+        scroll: place,
         footer: div()
             .flex()
             .justify_end()

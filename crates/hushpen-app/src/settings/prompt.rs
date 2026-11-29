@@ -272,6 +272,7 @@ pub fn render(
 ) -> Option<AnyElement> {
     let target = settings.read(cx).prompt.target?;
     let arrival = motion::enter(id("sheet.arrival"), motion::BASE, window, cx);
+    let scroll = ui::scroll_handle(id("sheet.place"), window, cx);
     let palette = theme::palette(cx);
     let close = {
         let settings = settings.clone();
@@ -401,6 +402,7 @@ pub fn render(
         header: body.remove(0),
         body,
         footer: footer.into_any_element(),
+        scroll,
     };
     Some(ui::sheet(
         palette,

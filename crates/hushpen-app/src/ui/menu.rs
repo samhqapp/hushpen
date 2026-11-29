@@ -472,7 +472,8 @@ fn panel(
                 .max_h(px(size::MENU_LIST_MAX_HEIGHT))
                 .overflow_y_scroll()
                 .track_scroll(scroll)
-                .children(rows),
+                .children(rows)
+                .child(super::edge_fade(scroll, palette.menu)),
         )
 }
 

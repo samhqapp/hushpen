@@ -38,6 +38,7 @@ pub fn render(devices: &Entity<Devices>, window: &mut Window, cx: &mut App) -> O
         window,
         cx,
     );
+    let scroll = ui::scroll_handle(hook::id("devices", "sheet.place"), window, cx);
     let trap = devices.read(cx).focus.trap(cx);
     let new_comparison = devices.read(cx).focus.confirmation.replace(false);
     // Each new number starts on Cancel, even if Pair had focus on an earlier try.
@@ -70,6 +71,7 @@ pub fn render(devices: &Entity<Devices>, window: &mut Window, cx: &mut App) -> O
         header: header(palette, page.title, page.subtitle).into_any_element(),
         body: page.body,
         footer: buttons.into_any_element(),
+        scroll,
     };
     Some(ui::sheet(palette, sheet, &trap, arrival, on_key))
 }

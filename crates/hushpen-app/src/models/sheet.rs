@@ -32,6 +32,7 @@ pub fn render(models: &Entity<Models>, window: &mut Window, cx: &mut App) -> Opt
         window,
         cx,
     );
+    let scroll = ui::scroll_handle(hook::id("models", "sheet.place"), window, cx);
     let palette = theme::palette(cx);
     let me = models.read(cx);
     let row = me.details()?;
@@ -120,6 +121,7 @@ pub fn render(models: &Entity<Models>, window: &mut Window, cx: &mut App) -> Opt
     let sheet = ui::Sheet {
         id: hook::id("models", "sheet"),
         scrim: hook::id("models", "sheet.scrim"),
+        scroll,
         label: format!("{} details", row.entry.name).into(),
         header: header(palette, row, info.as_ref()).into_any_element(),
         body: vec![
