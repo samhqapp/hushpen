@@ -28,6 +28,7 @@ struct DictationScreen: View {
                     .frame(maxWidth: .infinity)
                 }
                 .scrollBounceBehavior(.basedOnSize)
+                .scrollEdgeFade()
             }
             // The hand-off page only shows how to swipe back; the keyboard pill holds Cancel and Done.
             if model.state != "listening" { controls.padding(.vertical, 20) }

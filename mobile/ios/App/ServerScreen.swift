@@ -68,6 +68,7 @@ struct ServerScreen: View {
             }
         }
         .scrollContentBackground(.hidden)
+        .scrollEdgeFade()
         .background(Color.black.ignoresSafeArea())
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 12) {

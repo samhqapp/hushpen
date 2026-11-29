@@ -28,6 +28,7 @@ struct StatsScreen: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 16)
         }
+        .scrollEdgeFade()
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Stats")
         .task { await history.refresh() }

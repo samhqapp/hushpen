@@ -555,6 +555,7 @@ private struct EmojiGrid: View {
         }
         .scrollIndicators(.hidden)
         .scrollEdgeEffectHidden(true, for: .all)
+        .scrollEdgeFade()
     }
 }
 

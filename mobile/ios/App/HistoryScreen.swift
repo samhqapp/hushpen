@@ -27,6 +27,7 @@ struct HistoryScreen: View {
             }
             .padding(.horizontal, 16)
         }
+        .scrollEdgeFade()
         .background(Color(.systemGroupedBackground))
         .overlay {
             if history.loaded && history.entries.isEmpty {
@@ -177,6 +178,8 @@ struct HistoryDetail: View {
                 LabeledContent("Language", value: languageName(entry.language))
             }
         }
+        .scrollEdgeFade()
+        .background(Color(.systemGroupedBackground))
         .navigationTitle(entry.date.formatted(date: .omitted, time: .shortened))
         .navigationSubtitle(entry.date.formatted(.dateTime.weekday(.wide).day().month(.wide)))
         .navigationBarTitleDisplayMode(.inline)

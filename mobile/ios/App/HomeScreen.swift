@@ -65,6 +65,7 @@ struct HomeScreen: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 16)
         }
+        .scrollEdgeFade()
         .background(Color(.systemGroupedBackground))
         .toolbarVisibility(.hidden, for: .navigationBar)
         .task {

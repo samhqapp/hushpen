@@ -100,6 +100,8 @@ struct DevicesScreen: View {
                 Text(server.running ? "Not listed on your computer? Scan its code or type the 8-digit code." : "Turn on Server Mode to pair.")
             }
         }
+        .scrollEdgeFade()
+        .background(Color(.systemGroupedBackground))
         .navigationTitle("Devices")
         .toolbarVisibility(.hidden, for: .tabBar)
         .refreshable { await model.refresh() }

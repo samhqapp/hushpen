@@ -120,6 +120,8 @@ struct SettingsScreen: View {
                 Text("Hushpen is licensed under AGPL-3.0-or-later.")
             }
         }
+        .scrollEdgeFade()
+        .background(Color(.systemGroupedBackground))
         .navigationTitle("Settings")
         .task { onboarding.refresh(); await model.refresh(); await models.refresh(); await devices.refresh() }
         .onChange(of: keepDays) { _, days in Task { await history.prune(keepingDays: days) } }

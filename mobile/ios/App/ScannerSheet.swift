@@ -34,6 +34,7 @@ struct PairSheet: View {
                 .padding(.horizontal, 20)
                 .padding(.bottom, 20)
             }
+            .scrollEdgeFade()
             .navigationTitle("Pair a Desktop")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -159,6 +160,8 @@ private struct TypeCodeView: View {
                 .accessibilityIdentifier("type.pair")
             }
         }
+        .scrollEdgeFade()
+        .background(Color(.systemGroupedBackground))
         .navigationTitle("Type Code")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { focused = true }
