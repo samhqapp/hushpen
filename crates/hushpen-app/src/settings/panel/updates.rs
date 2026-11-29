@@ -31,7 +31,10 @@ pub fn auto_install(page: &Page, cx: &mut App) -> AnyElement {
 
 /// The usage switch.
 pub fn share_usage(page: &Page, cx: &mut App) -> AnyElement {
-    let on = page.settings.read(cx).stored_bool(crate::updater::SHARE_USAGE);
+    let on = page
+        .settings
+        .read(cx)
+        .stored_bool(crate::updater::SHARE_USAGE);
     page.toggle(
         "updates.shareUsage",
         "Share anonymous usage",
