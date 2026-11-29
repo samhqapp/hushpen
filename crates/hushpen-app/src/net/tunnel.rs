@@ -120,7 +120,7 @@ fn local(port: u16) -> String {
 
 fn start(host: &str, remote_port: u16) -> io::Result<Running> {
     // shortcut: the free port can be taken before ssh binds it; ExitOnForwardFailure makes that a
-    // failed start, and the next use picks another port.
+    // failed start, and the next use picks another port. Retry inside one start if logs show it.
     let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?
         .local_addr()?
         .port();
