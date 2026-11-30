@@ -274,7 +274,8 @@ mod tests {
     fn section_ids_are_unique() {
         let ids: BTreeSet<_> = SECTIONS.iter().map(|s| s.id).collect();
         assert_eq!(ids.len(), SECTIONS.len());
-        assert_eq!(SECTIONS.len(), 18);
+        assert_eq!(SECTIONS.len(), 19);
+        assert!(ids.contains("permissionflow"));
     }
 
     #[test]
