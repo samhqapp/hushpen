@@ -137,6 +137,6 @@ mod tests {
             version_line(),
             format!("hushpen {}", hushpen_core::BUILD_VERSION)
         );
-        assert!(version_line().starts_with("hushpen 2.5.0"));
+        assert!(version_line().starts_with(concat!("hushpen ", env!("CARGO_PKG_VERSION"))));
     }
 }

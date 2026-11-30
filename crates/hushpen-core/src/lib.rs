@@ -49,16 +49,16 @@ mod tests {
 
     #[test]
     fn version_is_the_release_version() {
-        assert_eq!(VERSION, "2.5.0");
+        assert_eq!(VERSION, env!("CARGO_PKG_VERSION"));
     }
 
     #[test]
     fn debug_builds_print_the_dev_version() {
         if option_env!("HUSHPEN_BUILD_VERSION").is_none() {
             let expected = if cfg!(debug_assertions) {
-                "2.5.0-dev"
+                concat!(env!("CARGO_PKG_VERSION"), "-dev")
             } else {
-                "2.5.0"
+                VERSION
             };
             assert_eq!(BUILD_VERSION, expected);
         }

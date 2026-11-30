@@ -310,12 +310,9 @@ impl Onboarding {
         if opened == Some(Ok(())) {
             self.guide.follow(pane);
         }
-        self.notice = opened
-            .and_then(Result::err)
-            .map(|_| {
-                "System Settings could not be opened. Open Privacy and Security yourself."
-                    .to_owned()
-            });
+        self.notice = opened.and_then(Result::err).map(|_| {
+            "System Settings could not be opened. Open Privacy and Security yourself.".to_owned()
+        });
         cx.notify();
     }
 

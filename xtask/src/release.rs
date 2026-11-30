@@ -11,6 +11,8 @@ use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
+use base64::Engine;
+use base64::prelude::BASE64_STANDARD;
 use minisign::{PublicKeyBox, SecretKeyBox, SignatureBox};
 use serde_json::Value;
 
@@ -89,6 +91,25 @@ fn read_public_key(path: &Path) -> Result<minisign::PublicKey, String> {
         .map_err(|error| format!("{} is not a minisign public key: {error}", path.display()))
 }
 
+fn cli_unencrypted_key(key_text: &str) -> Option<minisign::SecretKey> {
+    let mut lines = key_text.lines();
+    lines.next()?.strip_prefix("untrusted comment: ")?;
+    let bytes: [u8; 158] = BASE64_STANDARD
+        .decode(lines.next()?)
+        .ok()?
+        .try_into()
+        .ok()?;
+    // `minisign -G -W` leaves the KDF parameters and checksum zeroed.
+    if lines.next().is_some()
+        || &bytes[..6] != b"Ed\0\0B2"
+        || bytes[6..54] != [0; 48]
+        || bytes[126..] != [0; 32]
+    {
+        return None;
+    }
+    minisign::SecretKey::from_bytes(&bytes).ok()
+}
+
 /// Signs `manifest`, then checks the signature against `public`, so a secret key that belongs to
 /// another key pair fails here and not in the app of every user.
 pub fn sign_manifest(
@@ -101,7 +122,9 @@ pub fn sign_manifest(
     let secret = SecretKeyBox::from_string(key_text)
         .and_then(|boxed| match password {
             Some(password) => boxed.into_secret_key(Some(password)),
-            None => boxed.into_unencrypted_secret_key(),
+            None => boxed
+                .into_unencrypted_secret_key()
+                .or_else(|error| cli_unencrypted_key(key_text).ok_or(error)),
         })
         .map_err(|error| {
             format!("cannot open {KEY_VAR} as a minisign secret key (is the password set in {PASSWORD_VAR}?): {error}")
