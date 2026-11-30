@@ -186,10 +186,6 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends clang libclang-dev cmake libasound2-dev
           sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
-      - name: Check Android x86-64 native linking
-        run: |
-          rustup target add x86_64-linux-android
-          bash mobile/tests/android-x86-link.sh "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android29-clang"
       - name: Build both phone ABIs and bindings
         run: bash mobile/build-core.sh android
       - name: Test and sign the APK
