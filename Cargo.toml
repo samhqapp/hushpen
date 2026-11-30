@@ -16,8 +16,8 @@ members = [
     "crates/hushpen-tts",
     "xtask",
 ]
-# The vendored fork is a plain path package, not a member: the gate lints only our code.
-exclude = ["vendor/whisper-rs-sys"]
+# Keep upstream crates out of the workspace lint gate.
+exclude = ["vendor/chrono", "vendor/snow", "vendor/whisper-rs-sys"]
 
 [workspace.package]
 version = "2.6.0"
@@ -122,8 +122,12 @@ sha2 = "=0.11.0"
 tempfile = "=3.27.0"
 ureq = { version = "=3.4.2", default-features = false, features = ["rustls", "gzip"] }
 
-# whisper.cpp 1.9.4 with a fixed version reader, bindings for 1.9.4, and GGML_NATIVE=OFF.
 [patch.crates-io]
+# GPUI requires the chrono package name. Use the maintained 0.4-compatible fork.
+chrono = { path = "vendor/chrono" }
+# Snow 0.10 still pins dalek 4. Use the fixed dalek until Snow updates its dependency.
+snow = { path = "vendor/snow" }
+# whisper.cpp 1.9.4 with a fixed version reader, bindings for 1.9.4, and GGML_NATIVE=OFF.
 whisper-rs-sys = { path = "vendor/whisper-rs-sys" }
 
 [workspace.lints.rust]

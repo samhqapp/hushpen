@@ -1,0 +1,14 @@
+[package]
+name = "chrono"
+version = "0.4.48"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Compatibility package for transitive dependencies using the maintained sad-chrono fork"
+
+[features]
+default = ["sad-chrono/default"]
+serde = ["sad-chrono/serde"]
+
+[dependencies]
+sad-chrono = { version = "=0.4.48", default-features = false }
