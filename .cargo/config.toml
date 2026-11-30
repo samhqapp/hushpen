@@ -5,3 +5,7 @@ xtask = "run -p xtask --locked --"
 rustflags = [
     "-C", "target-feature=+avx2,+fma,+f16c,+bmi2",
 ]
+
+[target.x86_64-linux-android]
+# Clang's x86 CPU detection uses the NDK compiler runtime.
+rustflags = ["-C", "default-linker-libraries=yes"]
