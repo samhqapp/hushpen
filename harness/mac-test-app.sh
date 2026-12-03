@@ -13,7 +13,7 @@ export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$ROOT/target/macos-arm64}
 die() { echo "mac-test-app: $*" >&2; exit 1; }
 case "${1:-}" in
   --live)
-    LIVE=/Volumes/External1TB/data/_custom/orca/workspaces/hushpen/livetest
+    LIVE=$REPO/tmp/livetest
     NAME='Hushpen Live Test'
     BUNDLE=app.hushpen.livetest
     APP=$LIVE/$NAME.app
