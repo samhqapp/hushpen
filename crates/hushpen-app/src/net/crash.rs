@@ -29,6 +29,12 @@ pub fn start(data: &Path) -> Option<Arc<indiecrumb::Client>> {
     match client {
         Ok(client) => {
             client.install_panic_hook();
+            // Release candidates (`2.7.0-rc.1`) count as beta, debug builds (`-dev`) as internal.
+            client.set_channel(match hushpen_core::BUILD_VERSION {
+                v if v.ends_with("-dev") => indiecrumb::usage::Channel::Internal,
+                v if v.contains('-') => indiecrumb::usage::Channel::Beta,
+                _ => indiecrumb::usage::Channel::Production,
+            });
             Some(Arc::new(client))
         }
         Err(error) => {
