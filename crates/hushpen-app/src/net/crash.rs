@@ -2,10 +2,14 @@
 //! the next launch asks "Hushpen quit unexpectedly." (Report…, Ignore). Report… shows the Problem
 //! Report window with the exact text; nothing is sent unless the person presses Send to Developer.
 //! Ignore, Don't Send, or closing the window deletes the report.
+//!
+//! The same client sends the IndieCrumb daily usage ping, see [`ping_daily`].
 
-use gpui_kit::App;
+use crate::updater::Updater;
+use gpui_kit::{App, WeakEntity};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// The public IndieCrumb ingest key: it ships in the app and can only submit reports.
 const KEY: &str = "ic_pub_e02ef20e5bf29972c8ce2a943c407ddf";
@@ -37,4 +41,26 @@ pub fn start(data: &Path) -> Option<Arc<indiecrumb::Client>> {
 /// Shows the waiting crash report, if there is one, without activating the app.
 pub fn ask(client: &Arc<indiecrumb::Client>, cx: &mut App) {
     indiecrumb::ui::ask_crash(Arc::clone(client), "Hushpen", cx);
+}
+
+/// The daily usage ping: 30 s after launch, then every hour; the client sends at most one a UTC day
+/// (plus one move ping after an update the same day). It goes only while "Check for updates" and
+/// "Share anonymous usage" are both on, the same switches as the update check's count.
+pub fn ping_daily(client: Arc<indiecrumb::Client>, updater: WeakEntity<Updater>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let mut wait = Duration::from_secs(30);
+        loop {
+            cx.background_executor().timer(wait).await;
+            wait = Duration::from_secs(60 * 60);
+            let Ok(on) = updater.update(cx, |updater, _| updater.usage_ping_on()) else {
+                break;
+            };
+            if on {
+                let client = Arc::clone(&client);
+                // Hushpen has no paid tier, so `pro` is always false.
+                cx.background_executor().spawn(async move { client.ping_if_due(false) }).await;
+            }
+        }
+    })
+    .detach();
 }
