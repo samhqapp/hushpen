@@ -170,6 +170,11 @@ impl Updater {
         self.stored_bool(CHECK)
     }
 
+    /// The IndieCrumb daily ping follows the same two switches as the count of the update check.
+    pub fn usage_ping_on(&self) -> bool {
+        self.checks_on() && self.stored_bool(SHARE_USAGE)
+    }
+
     pub fn auto_install(&self) -> bool {
         self.stored_bool(AUTO_INSTALL)
     }

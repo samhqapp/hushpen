@@ -629,6 +629,9 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                 }
             }
             if let Some(updater) = updater {
+                if let Some(crash) = &crash {
+                    crate::net::crash::ping_daily(Arc::clone(crash), updater.downgrade(), cx);
+                }
                 updater.update(cx, |updater, cx| updater.start(cx));
             }
             serve_show_requests(cx, shown);
