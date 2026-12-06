@@ -22,3 +22,9 @@
 
 /assets/windows/*
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/install.ps1
+  X-Robots-Tag: noindex
+
+/install.sh
+  X-Robots-Tag: noindex
