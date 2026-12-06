@@ -87,7 +87,7 @@ pub fn host_allowed(host: &str) -> bool {
             | "github.com"
             | "githubusercontent.com"
             // Crash reports, only after the person presses Send, and the daily ping while
-            // update checks and Share anonymous usage are on (net/crash.rs).
+            // Share anonymous usage is on (net/crash.rs).
             | "crumb.samhq.app"
             // The website About opens in the browser; the app never fetches it.
             | "hushpen.samhq.app"

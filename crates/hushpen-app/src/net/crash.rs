@@ -50,8 +50,8 @@ pub fn ask(client: &Arc<indiecrumb::Client>, cx: &mut App) {
 }
 
 /// The daily usage ping: 30 s after launch, then every hour; the client sends at most one a UTC day
-/// (plus one move ping after an update the same day). It goes only while "Check for updates" and
-/// "Share anonymous usage" are both on, the same switches as the update check's count.
+/// (plus one move ping after an update the same day). It goes only while "Share anonymous usage"
+/// is on (the default); "Check for updates" does not matter.
 pub fn ping_daily(client: Arc<indiecrumb::Client>, updater: WeakEntity<Updater>, cx: &mut App) {
     cx.spawn(async move |cx| {
         let mut wait = Duration::from_secs(30);
