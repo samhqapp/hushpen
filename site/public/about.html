@@ -38,12 +38,20 @@
   <nav class="pg-nav"><a href="./"><img src="assets/icon-256.webp" alt="">Hushpen</a><a class="dl" data-dl href="https://github.com/samhqapp/hushpen/releases/latest">Download</a></nav>
   <h1>About Hushpen. <span>Free dictation for Mac, Windows and Linux.</span></h1>
   <p>Press a shortcut, talk, and Hushpen types clean text into any app. Speech turns into text on your own computer, so it works offline and your voice stays on your own devices. <!-- archived 2026-11-22: phone app, bring back later. Was: Android and iOS apps are coming soon. --></p>
-  <p>Hushpen is free and open source under AGPL-3.0. There is no subscription, no account, and no word limit.</p>
-  <p>It is made by Suraj Mandal.</p>
+  <p>Hushpen also removes "um", repeated words, and take-backs, so the text reads clean. You can edit selected text by voice with Command Mode, have text read aloud, drop in audio files to transcribe them, add your own words to the Dictionary, and search everything you said in History.</p>
+  <p>Hushpen runs on Macs with Apple silicon and macOS 13 or later, on Linux (x64 and arm64, in an X11 session), and on Windows x64 as a preview. On a Mac you start and stop dictation with Option + Tab, or hold Right Option while you talk. On Linux and Windows you double tap Right Alt, or hold it while you talk. You can change every key in Settings.</p>
+  <p>Speech turns into text with models that run on your computer. Hushpen starts with Nemotron Unified, a 939 MB download that types as you talk in English and 24 other European languages. You can switch to Parakeet v3, which knows the same languages and is faster on long audio files, or to a Whisper model run through whisper.cpp: Large v3 Turbo for Hindi and many other languages, Small to translate speech to English, and Base for older computers. Models download from Hugging Face only when you ask, and Hushpen checks each file against a fixed checksum. The speech engine runs as its own small program, so the app itself stays light.</p>
+  <p>AI cleanup is optional and off until you turn it on. It rewrites your text for where it goes, with a General, Message, Email, or Notes profile. It uses a local model (S1-mini by Superwhisper for English, or Qwen3.5 2B) or your own OpenAI-compatible endpoint, such as Ollama or LM Studio.</p>
+  <p>Hushpen has no accounts, no ads and no tracking. Your voice and text never leave your device. The <a href="/privacy">privacy policy</a> lists everything that uses the network and how to turn it off.</p>
+  <p>Hushpen is free and open source under AGPL-3.0. There is no subscription, no account, and no word limit. It is a native app written in Rust, with no browser inside. You can read the code, build it yourself, and change it.</p>
+  <p>It is made by Suraj Mandal, as part of SamHQ. The benchmarks compare the accuracy and speed of Hushpen with FluidVoice and Handy on 36 TED clips in 19 English accents. For help, open the support page or report an issue on GitHub.</p>
   <ul>
     <li><a href="https://mandalsuraj.com">Suraj Mandal <span>mandalsuraj.com</span></a></li>
     <li><a href="https://mandalsuraj.com/blog/asrpro">How Hushpen is built <span>Blog post</span></a></li>
     <li><a href="/dictation-apps">Dictation apps compared <span>Price, privacy, platforms</span></a></li>
+    <li><a href="/benchmarks">Benchmarks <span>Accuracy and speed</span></a></li>
+    <li><a href="/support">Support <span>Help and common fixes</span></a></li>
+    <li><a href="/press/">Press kit <span>Images and facts</span></a></li>
     <li><a href="https://github.com/samhqapp/hushpen">Source code <span>GitHub</span></a></li>
     <li><a href="https://github.com/samhqapp/hushpen/issues">Report an issue <span>GitHub</span></a></li>
     <li><a href="https://github.com/samhqapp/hushpen/blob/master/LICENSE">AGPL-3.0 license <span>GitHub</span></a></li>
