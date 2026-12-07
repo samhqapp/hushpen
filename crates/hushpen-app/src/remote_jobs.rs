@@ -20,7 +20,9 @@ mod live;
 pub(crate) use live::{Capture, LiveJob};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
-const LOAD_TIMEOUT: Duration = Duration::from_secs(120);
+/// Long enough for a host to download a missing model first. The host still bounds each step
+/// (30 s with no bytes, 120 s to load) and pings fail a dead host within 5 s.
+const LOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const JOB_TIMEOUT: Duration = Duration::from_secs(180);
 
 pub(crate) fn wait_load<T>(
@@ -50,6 +52,9 @@ pub struct Router {
     health: Mutex<BTreeMap<String, Health>>,
     /// The route that last worked for each SSH device: true for the tunnel.
     tunneled: Mutex<BTreeMap<String, bool>>,
+    /// Why the last job failed on a device that did connect, so a refusal while it backs off
+    /// still names the real cause.
+    failures: Mutex<BTreeMap<String, String>>,
 }
 
 /// The order to try: a device added over SSH starts with the route that last worked, or the one
@@ -88,6 +93,10 @@ impl Router {
                 match port.and_then(|port| self.tunnels.address(host, port)) {
                     Ok(address) => address,
                     Err(problem) => {
+                        log::warn!(
+                            "REMOTE_CONNECT_FAILED {} tunnel {problem}",
+                            device.device.name
+                        );
                         failure = Some(problem);
                         continue;
                     }
@@ -117,10 +126,26 @@ impl Router {
                     }
                     return Ok(session.stream);
                 }
-                Err(problem) => failure = Some(problem),
+                Err(problem) => {
+                    let route = if tunnel { "tunnel" } else { "direct" };
+                    log::warn!(
+                        "REMOTE_CONNECT_FAILED {} {route} {problem}",
+                        device.device.name
+                    );
+                    failure = Some(problem);
+                }
             }
         }
         Err(failure.unwrap_or_else(|| io::Error::other("The device has no route.")))
+    }
+
+    /// Remembers why a connected device failed its job, or forgets it (`None`).
+    fn failed(&self, id: &str, reason: Option<String>) {
+        let mut failures = self.failures.lock().unwrap_or_else(|p| p.into_inner());
+        match reason {
+            Some(reason) => failures.insert(id.to_owned(), reason),
+            None => failures.remove(id),
+        };
     }
 
     pub fn snapshot(&self) -> BTreeMap<String, Health> {
@@ -158,7 +183,10 @@ impl Router {
                         latency_ms: u32::try_from(start.elapsed().as_millis()).unwrap_or(u32::MAX),
                     }
                 }
-                Err(_) => Probe::Unreachable,
+                Err(_) => {
+                    self.failed(&device.device.id, None);
+                    Probe::Unreachable
+                }
             };
             self.health
                 .lock()
@@ -221,15 +249,17 @@ impl Routing {
         self.router.connect(&identity, device)
     }
 
-    /// A failed attempt backs off that device and asks core for the next route.
+    /// A failed attempt backs off that device and asks core for the next route. A remote job
+    /// answers `Err` with what went wrong on a device that did connect, such as "could not load
+    /// the speech model: ...", and the refusal names that device and reason.
     pub fn run<T>(
         &self,
         kind: ModelKind,
         token: &CancelToken,
-        mut remote_job: impl FnMut(&RemoteDevice, RemoteStream) -> Option<T>,
+        mut remote_job: impl FnMut(&RemoteDevice, RemoteStream) -> Result<T, String>,
         local_job: impl FnOnce() -> T,
         mut notice: impl FnMut(String),
-    ) -> Result<T, &'static str> {
+    ) -> Result<T, String> {
         let configured = self.settings.route(kind);
         let health = &self.router.health;
         let mut attempted = BTreeSet::new();
@@ -237,7 +267,7 @@ impl Routing {
         let mut failed_name = None;
         loop {
             if token.is_cancelled() {
-                return Err("The job was cancelled.");
+                return Err("The job was cancelled.".into());
             }
             let now = monotonic_ms();
             let route = remote::Route::new(
@@ -263,7 +293,7 @@ impl Routing {
                     .iter()
                     .find(|device| device.device.id == id)
                 else {
-                    return Err("A route names an unknown device.");
+                    return Err("A route names an unknown device.".into());
                 };
                 let start = Instant::now();
                 let probe = match self.connect(device) {
@@ -277,6 +307,7 @@ impl Routing {
                     Err(_) => {
                         attempted.insert(id.clone());
                         failed_name = Some(device.device.name.clone());
+                        self.router.failed(&id, None);
                         Probe::Unreachable
                     }
                 };
@@ -294,7 +325,15 @@ impl Routing {
                 now,
             );
             match choice {
-                Choice::Refuse(reason) => return Err(reason.message()),
+                Choice::Refuse(reason) => {
+                    let failures = self
+                        .router
+                        .failures
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner());
+                    let failure = configured.ids().iter().find_map(|id| failures.get(id));
+                    return Err(failure.map_or_else(|| reason.message().to_owned(), Clone::clone));
+                }
                 Choice::Device(id) if id == THIS_COMPUTER => {
                     let name = failed_name.or_else(|| {
                         configured.ids().iter().find_map(|id| {
@@ -317,19 +356,26 @@ impl Routing {
                         .iter()
                         .find(|device| device.device.id == id)
                     else {
-                        return Err("A route names an unknown device.");
+                        return Err("A route names an unknown device.".into());
                     };
                     if !attempted.insert(id.clone()) {
-                        return Err("No device finished the job.");
+                        return Err("No device finished the job.".into());
                     }
                     let stream = connected
                         .remove(&id)
                         .map(Ok)
                         .unwrap_or_else(|| self.connect(device));
-                    if let Ok(stream) = stream
-                        && let Some(done) = remote_job(device, stream)
-                    {
-                        return Ok(done);
+                    let name = &device.device.name;
+                    match stream.map(|stream| remote_job(device, stream)) {
+                        Ok(Ok(done)) => {
+                            self.router.failed(&id, None);
+                            return Ok(done);
+                        }
+                        Ok(Err(detail)) => {
+                            log::warn!("REMOTE_JOB_FAILED {name} {detail}");
+                            self.router.failed(&id, Some(format!("{name} {detail}")));
+                        }
+                        Err(_) => self.router.failed(&id, None),
                     }
                     failed_name = Some(device.device.name.clone());
                     health
@@ -366,24 +412,29 @@ impl Routing {
                 );
                 let loading = client.load_model(load.clone());
                 let loaded = wait_load(&token, |wait| loading.wait_timeout(wait));
-                let outcome = if matches!(loaded, Some(Ok(_))) && !token.is_cancelled() {
-                    let result = match live {
-                        Some(capture) => {
-                            capture.decode(&client, &spec, &token, client.status().remote_live)
-                        }
-                        None => live::batch(&client, &spec, &token),
-                    };
-                    match result {
-                        Some(JobOutcome::Failed(failure))
-                            if failure.code == hushpen_core::error::ENGINE_NO_SPEECH =>
-                        {
+                let outcome = match loaded {
+                    Some(Ok(_)) if !token.is_cancelled() => {
+                        let result = match live {
+                            Some(capture) => {
+                                capture.decode(&client, &spec, &token, client.status().remote_live)
+                            }
+                            None => live::batch(&client, &spec, &token),
+                        };
+                        match result {
                             Some(JobOutcome::Failed(failure))
+                                if failure.code == hushpen_core::error::ENGINE_NO_SPEECH =>
+                            {
+                                Ok(JobOutcome::Failed(failure))
+                            }
+                            Some(JobOutcome::Failed(failure)) => {
+                                Err(format!("could not transcribe: {}", failure.detail))
+                            }
+                            None => Err("stopped answering during the job.".into()),
+                            Some(done) => Ok(done),
                         }
-                        Some(JobOutcome::Failed(_)) | None => None,
-                        Some(done) => Some(done),
                     }
-                } else {
-                    None
+                    Some(Err(failure)) => Err(load_failed("speech", &failure)),
+                    _ => Err("did not load the speech model in time.".into()),
                 };
                 client.shutdown();
                 outcome
@@ -400,6 +451,11 @@ impl Routing {
             )),
         }
     }
+}
+
+/// The text after the device name when a connected host could not load its model.
+pub(crate) fn load_failed(model: &str, failure: &Failure) -> String {
+    format!("could not load the {model} model: {}", failure.detail)
 }
 
 pub fn host_address(host: &str, port: u16) -> String {
@@ -473,11 +529,54 @@ mod tests {
         let result = routing.run(
             ModelKind::Speech,
             &CancelToken::default(),
-            |_, _| Some(()),
+            |_, _| Ok(()),
             || panic!("local model must stay off"),
             |_| {},
         );
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn a_device_that_connected_but_failed_names_itself_and_the_reason() {
+        let mut settings = RemoteSettings {
+            enabled: true,
+            no_local_models: true,
+            ..Default::default()
+        };
+        settings.routes.speech = vec!["oc2-id".into()];
+        let routing = Routing {
+            router: Arc::default(),
+            settings,
+            private_key: None,
+        };
+        let run = || {
+            routing.run(
+                ModelKind::Speech,
+                &CancelToken::default(),
+                |_, _| Ok(()),
+                || panic!("local model must stay off"),
+                |_| {},
+            )
+        };
+        // The device backs off after its failed job, as it does in `run`.
+        routing
+            .router
+            .health
+            .lock()
+            .unwrap()
+            .entry("oc2-id".into())
+            .or_default()
+            .record(Probe::Unreachable, monotonic_ms());
+        assert_eq!(run().unwrap_err(), remote::Refusal::NoReadyDevice.message());
+        let failure = Failure::new("ENGINE_LOAD_FAILED", "model has not passed verification");
+        routing.router.failed(
+            "oc2-id",
+            Some(format!("oc2 {}", load_failed("speech", &failure))),
+        );
+        assert_eq!(
+            run().unwrap_err(),
+            "oc2 could not load the speech model: model has not passed verification"
+        );
     }
 
     #[test]

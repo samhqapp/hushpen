@@ -383,16 +383,19 @@ impl RoutedCleaner {
                 let loading = client.load_model(self.spec.clone());
                 let loaded =
                     crate::remote_jobs::wait_load(token, |wait| loading.wait_timeout(wait));
-                let attempt = if matches!(loaded, Some(Ok(_))) && !token.is_cancelled() {
-                    cleaner.work(work.clone(), timeout, token)
-                } else {
-                    Attempt::Failed(LLM_UNAVAILABLE.into())
+                let attempt = match loaded {
+                    Some(Ok(_)) if !token.is_cancelled() => {
+                        match cleaner.work(work.clone(), timeout, token) {
+                            Attempt::Failed(code) => Err(format!("could not clean up: {code}")),
+                            Attempt::TimedOut => Err("timed out during cleanup.".into()),
+                            done => Ok(done),
+                        }
+                    }
+                    Some(Err(failure)) => Err(crate::remote_jobs::load_failed("AI", &failure)),
+                    _ => Err("did not load the AI model in time.".into()),
                 };
                 client.shutdown();
-                match attempt {
-                    Attempt::Failed(_) | Attempt::TimedOut => None,
-                    done => Some(done),
-                }
+                attempt
             },
             || {
                 let Some(local) = &self.local else {
