@@ -372,6 +372,8 @@ impl Shell {
                     devices.close(cx);
                     if view == View::Devices {
                         devices.opened(cx);
+                    } else {
+                        devices.hidden();
                     }
                 });
             }

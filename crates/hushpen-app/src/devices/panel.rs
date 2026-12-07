@@ -510,8 +510,9 @@ pub(super) fn reading(palette: Palette, state: &Devices, id: &str) -> Reading {
             latency: None,
         };
     }
-    let mut health = state.health.get(id).cloned().unwrap_or_default();
-    health.tick(crate::controller::monotonic_ms());
+    // The last answer stays until the next probe replaces it (Devices probes again every
+    // REPROBE while the page shows), so a row never falls back to "Checking".
+    let health = state.health.get(id).cloned().unwrap_or_default();
     let (word, tone) = match health.status {
         Status::Ready => ("Ready", palette.success),
         Status::Asleep => ("Asleep", palette.label_secondary),

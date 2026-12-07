@@ -304,6 +304,12 @@ fn reason(line: Line, nodes: &[Node]) -> Option<&'static str> {
         if (line.at - low).abs() <= TOLERANCE || (line.at - high).abs() <= TOLERANCE {
             return Some("the edge of a sheet");
         }
+        // Past a round corner of the sheet, a hairline of the page shows under the scrim.
+        let corner = hushpen_app::theme::radius::WINDOW;
+        let in_corner_band = line.at < low + corner || line.at > high - corner;
+        if in_corner_band && (line.from >= end - corner || line.to <= start + corner) {
+            return Some("the page past a round corner of a sheet");
+        }
         if line.at < low
             || line.at > high
             || line.to <= start + TOLERANCE

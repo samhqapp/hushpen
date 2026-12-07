@@ -73,6 +73,25 @@ enum Update {
     Done,
 }
 
+/// Which cancel token a request runs on.
+#[derive(Debug, PartialEq, Eq)]
+enum Lane {
+    /// Looking for phones and machines: a new look stops the last one.
+    Lookup,
+    /// Never cancelled by another request.
+    Own,
+    /// The pairing window and setups: a new one, or CancelOffer, stops the last one.
+    Job,
+}
+
+fn lane(request: &Request) -> Lane {
+    match request {
+        Request::Discover | Request::Hosts => Lane::Lookup,
+        Request::Probe => Lane::Own,
+        _ => Lane::Job,
+    }
+}
+
 pub fn attach(devices: &Entity<Devices>, storage: Rc<Storage>, cx: &mut App) {
     // The pairing window and setups share one job; looking for phones and machines never
     // stops it.
@@ -96,7 +115,15 @@ pub fn attach(devices: &Entity<Devices>, storage: Rc<Storage>, cx: &mut App) {
         if !side {
             *decision.selected.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
-        let cancel = if side { &lookup } else { &cancel };
+        // A probe runs on its own token: a sheet that closes (CancelOffer) or a new offer must
+        // not drop its answer, or the device row stays on "Checking". Every probe is bounded by
+        // the connect and tunnel timeouts, so it always reports.
+        let own = Rc::new(RefCell::new(Arc::new(AtomicBool::new(false))));
+        let cancel = match lane(request) {
+            Lane::Lookup => &lookup,
+            Lane::Own => &own,
+            Lane::Job => &cancel,
+        };
         cancel.borrow().store(true, Ordering::Release);
         let stopped = Arc::new(AtomicBool::new(false));
         *cancel.borrow_mut() = Arc::clone(&stopped);
@@ -668,6 +695,15 @@ fn key_id(key: &[u8; 32]) -> String {
 mod tests {
     use super::*;
     use hushpen_remote::enrollment::Enrollment;
+
+    #[test]
+    fn a_probe_is_never_cancelled_by_the_pairing_window_or_a_lookup() {
+        // A probe on the pairing token was dropped by every sheet close, so lin1 stayed on
+        // "Checking". Give Probe its own lane; never put it back on Lane::Job.
+        assert_eq!(lane(&Request::Probe), Lane::Own);
+        assert_eq!(lane(&Request::Hosts), Lane::Lookup);
+        assert_eq!(lane(&Request::CancelOffer), Lane::Job);
+    }
 
     #[test]
     fn ssh_pairing_on_a_closed_port_says_to_open_it() {
