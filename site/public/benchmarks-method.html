@@ -53,7 +53,7 @@
         <colgroup><col style="width:24%"><col></colgroup>
         <tbody>
           <tr><th scope="row">Clips</th><td>36 scored clips from TED talks, 25 to 30s each, about 1 minute into each talk, with no laughter or applause inside. The full list with links is below. No audio is published.</td></tr>
-          <tr><th scope="row">Accents</th><td>19 English accents, 2 speakers each. Filipino has one speaker. Russian has one scored speaker: on Evgeny Morozov's talk the captions run about 5s ahead of the sound, so that clip was transcribed but not scored.</td></tr>
+          <tr><th scope="row">Accents</th><td>19 English accents, 2 speakers each. Filipino and Russian have one speaker each.</td></tr>
           <tr><th scope="row">Truth text</th><td>The talks' human-made English captions. Auto captions were never used. Each clip starts and ends on caption edges. The captions leave out some "uh"s and repeated words, so every model loses a few points for words the speaker really said.</td></tr>
           <tr><th scope="row">Score</th><td>Both sides go through the Whisper English text normalizer (lowercase, no punctuation, numbers and spellings made the same, fillers such as "um" removed). Then word error rate with jiwer over all words. Words right is 100 minus the word error rate.</td></tr>
           <tr><th scope="row">Speed</th><td>Median of 3 runs for each length. Every app ran with its model already loaded, except Buzz: its command line starts the app and loads the model for every file, about 13s,and its times include that. Each app's row below says what its time includes.</td></tr>
@@ -120,7 +120,6 @@
       <ul class="paper-list">
         <li><b>Paid apps were not tested.</b> Superwhisper, Wispr Flow, Aqua Voice, Willow Voice and Spokenly have no numbers here.</li>
         <li><b>The captions skip some words.</b> TED captions leave out some "uh"s and repeated words, so every setup loses a few points for words the speaker really said.</li>
-        <li><b>One clip was not scored.</b> On Evgeny Morozov's talk the captions run about 5s ahead of the sound. That clip was written out but not scored.</li>
         <li><b>Each app is timed at its own edge.</b> Hushpen time is its transcribe call. FluidVoice time runs from sending the file to its local API to getting the text back. Handy time is the inference time its command line tool reports.</li>
         <li><b>Only Hushpen was timed from when you stop talking.</b> The other apps have no end to end time here. Their speed is the time to write out a file.</li>
         <li><b>One machine.</b> All Mac numbers come from one Apple M4 Pro with 24 GB. Other Macs will be faster or slower.</li>
@@ -187,7 +186,6 @@ print(round(100 - 100 * jiwer.wer(truth, heard), 1))</code></pre>
           <tr><th scope="row">Nigerian</th><td data-l="Speaker">Ngozi Okonjo-Iweala</td><td data-l="Clip"><a href="https://www.youtube.com/watch?v=CPVjktgYKo4&amp;t=61s" target="_blank" rel="noopener">1:01 to 1:26</a></td></tr>
           <tr><th scope="row">Pakistani</th><td data-l="Speaker">Khalida Brohi</td><td data-l="Clip"><a href="https://www.youtube.com/watch?v=RAR4cz9wkUk&amp;t=62s" target="_blank" rel="noopener">1:02 to 1:27</a></td></tr>
           <tr><th scope="row">Pakistani</th><td data-l="Speaker">Ziauddin Yousafzai</td><td data-l="Clip"><a href="https://www.youtube.com/watch?v=h4mmeN8gv9o&amp;t=62s" target="_blank" rel="noopener">1:02 to 1:29</a></td></tr>
-          <tr><th scope="row">Russian</th><td data-l="Speaker">Evgeny Morozov (not scored: captions out of sync)</td><td data-l="Clip"><a href="https://www.youtube.com/watch?v=-hFk6FDrZBc&amp;t=61s" target="_blank" rel="noopener">1:01 to 1:28</a></td></tr>
           <tr><th scope="row">Russian</th><td data-l="Speaker">Garry Kasparov</td><td data-l="Clip"><a href="https://www.youtube.com/watch?v=NP8xt8o4_5Q&amp;t=75s" target="_blank" rel="noopener">1:15 to 1:43</a></td></tr>
           <tr><th scope="row">Scottish</th><td data-l="Speaker">Evelyn Glennie</td><td data-l="Clip"><a href="https://www.youtube.com/watch?v=IU3V6zNER4g&amp;t=60s" target="_blank" rel="noopener">1:00 to 1:26</a></td></tr>
           <tr><th scope="row">Scottish</th><td data-l="Speaker">Gordon Brown</td><td data-l="Clip"><a href="https://www.youtube.com/watch?v=mclzytQQMGI&amp;t=60s" target="_blank" rel="noopener">1:00 to 1:28</a></td></tr>
