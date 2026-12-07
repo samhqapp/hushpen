@@ -16,7 +16,7 @@ hound.workspace = true
 hushpen-core.workspace = true
 hushpen-engine.workspace = true
 hushpen-remote.workspace = true
-hushpen-store.workspace = true
+hushpen-store = { workspace = true, features = ["downloads"] }
 serde_json.workspace = true
 log.workspace = true
 tempfile.workspace = true

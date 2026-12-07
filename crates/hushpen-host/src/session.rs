@@ -198,22 +198,28 @@ fn receive_audio_until(
     Ok(file)
 }
 
-fn worker_threads(threads: u32) -> io::Result<usize> {
+/// The client asks for its own core count; the host never runs more threads than it has cores.
+fn worker_threads(threads: u32, cores: usize) -> io::Result<usize> {
     if !(1..=64).contains(&threads) {
         return Err(invalid("worker threads must be 1 to 64"));
     }
-    Ok(threads as usize)
+    Ok((threads as usize).min(cores.max(1)))
 }
 
-fn model_path(data: &Path, incoming: &str, kind: ModelKind) -> io::Result<PathBuf> {
+fn host_cores() -> usize {
+    std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
+}
+
+/// The catalog pin of a requested model file and the host folder it belongs in.
+fn pin(incoming: &str, kind: ModelKind) -> io::Result<(&'static str, &'static catalog::ModelFile)> {
     let filename = incoming
         .rsplit(['/', '\\'])
         .next()
         .ok_or_else(|| invalid("invalid model file"))?;
     let catalog = catalog::embedded();
-    let entries = match kind {
-        ModelKind::Speech => &catalog.whisper,
-        ModelKind::Cleanup => &catalog.llm,
+    let (folder, entries) = match kind {
+        ModelKind::Speech => ("models/whisper", &catalog.whisper),
+        ModelKind::Cleanup => ("models/llm", &catalog.llm),
         ModelKind::Voice => return Err(invalid("voice is not served")),
     };
     let pin = entries
@@ -221,14 +227,78 @@ fn model_path(data: &Path, incoming: &str, kind: ModelKind) -> io::Result<PathBu
         .flat_map(|entry| &entry.files)
         .find(|file| file.file == filename)
         .ok_or_else(|| invalid("model is not in the host catalog"))?;
-    let root = data
-        .join(if kind == ModelKind::Speech {
-            "models/whisper"
-        } else {
-            "models/llm"
-        })
-        .canonicalize()?;
-    let path = root.join(filename).canonicalize()?;
+    Ok((folder, pin))
+}
+
+/// One download at a time, so two sessions never write the same partial file.
+static FETCHING: Mutex<()> = Mutex::new(());
+
+type Download<'a> = &'a dyn Fn(&hushpen_store::net::download::Spec) -> Result<(), String>;
+
+/// A catalog model the host does not have yet is downloaded and verified first, then checked
+/// like any other. A file that exists but fails verification is refused, never replaced.
+fn fetch_model(
+    data: &Path,
+    incoming: &str,
+    kind: ModelKind,
+    download: Download,
+) -> io::Result<PathBuf> {
+    let (folder, pin) = pin(incoming, kind)?;
+    let dest = data.join(folder).join(&pin.file);
+    if !dest.exists() {
+        let _one = lock(&FETCHING);
+        if !dest.exists() {
+            let free = hushpen_store::model_files::free_bytes(data)?;
+            if !hushpen_store::model_files::has_room(free, pin.bytes) {
+                return Err(io::Error::other(format!(
+                    "the host has {} MB free, {} needs {} MB",
+                    free >> 20,
+                    pin.file,
+                    pin.bytes >> 20
+                )));
+            }
+            log::info!("MODEL_DOWNLOAD_START {} {} bytes", pin.file, pin.bytes);
+            download(&hushpen_store::net::download::Spec {
+                url: pin.url.clone(),
+                bytes: pin.bytes,
+                sha256: pin.sha256.clone(),
+                partial: data
+                    .join("cache/downloads")
+                    .join(format!("{}.download", pin.file)),
+                dest: dest.clone(),
+            })
+            .map_err(|detail| {
+                log::warn!("MODEL_DOWNLOAD_FAILED {} {detail}", pin.file);
+                io::Error::other(format!(
+                    "the host could not download {}: {detail}",
+                    pin.file
+                ))
+            })?;
+        }
+    }
+    model_path(data, incoming, kind)
+}
+
+/// The real transfer: Hugging Face only, pinned size and sha256, `.verified` stamp on success.
+fn download(spec: &hushpen_store::net::download::Spec) -> Result<(), String> {
+    use hushpen_store::net::download::Downloader;
+    use hushpen_store::net::fetch::UreqFetcher;
+    use hushpen_store::net::policy::Policy;
+    let policy = Policy::model_download();
+    Downloader::new(policy, Box::new(UreqFetcher::new(&policy)))
+        .run(
+            spec,
+            &std::sync::atomic::AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .map(|_| ())
+        .map_err(|failure| failure.detail)
+}
+
+fn model_path(data: &Path, incoming: &str, kind: ModelKind) -> io::Result<PathBuf> {
+    let (folder, pin) = pin(incoming, kind)?;
+    let root = data.join(folder).canonicalize()?;
+    let path = root.join(&pin.file).canonicalize()?;
     if !path.starts_with(&root) || !path.is_file() {
         return Err(invalid("model is outside the host model folder"));
     }
@@ -274,7 +344,7 @@ fn speech(
         Request::LoadModel {
             path, gpu, threads, ..
         } => {
-            let threads = match worker_threads(threads) {
+            let threads = match worker_threads(threads, host_cores()) {
                 Ok(threads) => threads,
                 Err(problem) => {
                     return send(
@@ -284,40 +354,43 @@ fn speech(
                     );
                 }
             };
-            let path = match model_path(data, &path, ModelKind::Speech) {
-                Ok(path) => path,
-                Err(problem) => {
-                    return send(
-                        output,
-                        &Event::error(None, error::ENGINE_LOAD_FAILED, problem.to_string())
-                            .to_json(),
-                    );
-                }
-            };
+            if let Err(problem) = pin(&path, ModelKind::Speech) {
+                return send(
+                    output,
+                    &Event::error(None, error::ENGINE_LOAD_FAILED, problem.to_string()).to_json(),
+                );
+            }
             if workers.speech_busy.swap(true, Ordering::AcqRel) {
                 return Err(invalid("speech worker is busy"));
             }
             let activity = workers.job_started();
-            let load = workers.speech.load_model(LoadSpec {
-                path,
-                gpu,
-                threads,
-                idle: idle(rule),
-            });
             let output = Arc::clone(output);
             let workers = Arc::clone(workers);
+            let data = data.to_path_buf();
+            // A missing model downloads on this thread, so the session keeps answering pings.
             std::thread::spawn(move || {
                 let _activity = activity;
-                let event = match load.wait_timeout(Duration::from_secs(120)) {
-                    Some(Ok(loaded)) => Event::Loaded {
+                let load = fetch_model(&data, &path, ModelKind::Speech, &download).map(|path| {
+                    workers.speech.load_model(LoadSpec {
+                        path,
+                        gpu,
+                        threads,
+                        idle: idle(rule),
+                    })
+                });
+                let event = match load.map(|load| load.wait_timeout(Duration::from_secs(120))) {
+                    Err(problem) => {
+                        Event::error(None, error::ENGINE_LOAD_FAILED, problem.to_string())
+                    }
+                    Ok(Some(Ok(loaded))) => Event::Loaded {
                         model: loaded.model,
                         ms: loaded.ms,
                         gpu: loaded.gpu,
                     },
-                    Some(Err(failure)) => {
+                    Ok(Some(Err(failure))) => {
                         Event::error(None, error::ENGINE_LOAD_FAILED, failure.detail)
                     }
-                    None => Event::error(
+                    Ok(None) => Event::error(
                         None,
                         error::ENGINE_LOAD_FAILED,
                         "the host model load timed out",
@@ -501,7 +574,7 @@ fn cleanup(
             threads,
             ..
         } => {
-            let threads = match worker_threads(threads) {
+            let threads = match worker_threads(threads, host_cores()) {
                 Ok(threads) => threads,
                 Err(problem) => {
                     return send(
@@ -511,46 +584,53 @@ fn cleanup(
                     );
                 }
             };
-            let path = match if workers.system_cleanup {
-                Ok(PathBuf::from("system"))
-            } else {
-                model_path(data, &path, ModelKind::Cleanup)
-            } {
-                Ok(path) => path,
-                Err(problem) => {
-                    return send(
-                        output,
-                        &LlmEvent::error(None, error::LLM_LOAD_FAILED, problem.to_string())
-                            .to_json(),
-                    );
-                }
-            };
+            if !workers.system_cleanup
+                && let Err(problem) = pin(&path, ModelKind::Cleanup)
+            {
+                return send(
+                    output,
+                    &LlmEvent::error(None, error::LLM_LOAD_FAILED, problem.to_string()).to_json(),
+                );
+            }
             if workers.cleanup_busy.swap(true, Ordering::AcqRel) {
                 return Err(invalid("cleanup worker is busy"));
             }
             let activity = workers.job_started();
-            let handle = workers.cleanup.load_model(LlmSpec {
-                path,
-                family,
-                gpu,
-                threads,
-                idle: idle(rule),
-            });
             let output = Arc::clone(output);
             let workers = Arc::clone(workers);
+            let data = data.to_path_buf();
+            // A missing model downloads on this thread, so the session keeps answering pings.
             std::thread::spawn(move || {
                 let _activity = activity;
-                let event = match handle.wait_timeout(Duration::from_secs(120)) {
-                    Some(Ok(done)) => LlmEvent::Loaded {
+                let path = if workers.system_cleanup {
+                    Ok(PathBuf::from("system"))
+                } else {
+                    fetch_model(&data, &path, ModelKind::Cleanup, &download)
+                };
+                let handle = path.map(|path| {
+                    workers.cleanup.load_model(LlmSpec {
+                        path,
+                        family,
+                        gpu,
+                        threads,
+                        idle: idle(rule),
+                    })
+                });
+                let event = match handle.map(|handle| handle.wait_timeout(Duration::from_secs(120)))
+                {
+                    Err(problem) => {
+                        LlmEvent::error(None, error::LLM_LOAD_FAILED, problem.to_string())
+                    }
+                    Ok(Some(Ok(done))) => LlmEvent::Loaded {
                         model: done.model,
                         ms: done.ms,
                         gpu: done.gpu,
                         backend: done.backend,
                     },
-                    Some(Err(failure)) => {
+                    Ok(Some(Err(failure))) => {
                         LlmEvent::error(None, error::LLM_LOAD_FAILED, failure.detail)
                     }
-                    None => LlmEvent::error(
+                    Ok(None) => LlmEvent::error(
                         None,
                         error::LLM_LOAD_FAILED,
                         "the host model load timed out",
@@ -644,11 +724,14 @@ mod tests {
     #[test]
     fn network_loads_keep_the_existing_worker_thread_limit() {
         for threads in [0, 65, u32::MAX] {
-            assert!(worker_threads(threads).is_err());
+            assert!(worker_threads(threads, 64).is_err());
         }
         for threads in [1, 64] {
-            assert_eq!(worker_threads(threads).unwrap(), threads as usize);
+            assert_eq!(worker_threads(threads, 64).unwrap(), threads as usize);
         }
+        assert_eq!(worker_threads(8, 4).unwrap(), 4);
+        assert_eq!(worker_threads(2, 4).unwrap(), 2);
+        assert_eq!(worker_threads(8, 0).unwrap(), 1);
     }
     #[test]
     fn audio_frames_are_bounded_and_incomplete_audio_is_refused() {
@@ -698,5 +781,38 @@ mod tests {
         let filename = &catalog::embedded().whisper[0].files[0].file;
         std::fs::write(folder.join(filename), b"damaged").unwrap();
         assert!(model_path(directory.path(), filename, ModelKind::Speech).is_err());
+    }
+
+    #[test]
+    fn a_missing_catalog_model_is_downloaded_but_unknown_or_damaged_files_are_not() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = &catalog::embedded().whisper[0].files[0];
+        let asked = std::cell::RefCell::new(Vec::new());
+        let fake = |spec: &hushpen_store::net::download::Spec| {
+            asked.borrow_mut().push(spec.clone());
+            Err("offline".to_owned())
+        };
+        let missing = fetch_model(directory.path(), &file.file, ModelKind::Speech, &fake);
+        assert!(
+            missing
+                .unwrap_err()
+                .to_string()
+                .contains("could not download")
+        );
+        let spec = asked.borrow()[0].clone();
+        assert_eq!(spec.url, file.url);
+        assert_eq!(spec.sha256, file.sha256);
+        assert_eq!(
+            spec.dest,
+            directory.path().join("models/whisper").join(&file.file)
+        );
+
+        for name in ["/etc/passwd", "../secrets.json"] {
+            assert!(fetch_model(directory.path(), name, ModelKind::Speech, &fake).is_err());
+        }
+        std::fs::create_dir_all(directory.path().join("models/whisper")).unwrap();
+        std::fs::write(&spec.dest, b"damaged").unwrap();
+        assert!(fetch_model(directory.path(), &file.file, ModelKind::Speech, &fake).is_err());
+        assert_eq!(asked.borrow().len(), 1);
     }
 }
