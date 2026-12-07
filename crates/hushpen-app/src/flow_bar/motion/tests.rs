@@ -323,14 +323,15 @@ fn a_listening_wave_turns_into_the_processing_wave_where_it_stands() {
 #[test]
 fn the_marks_come_in_after_the_size_has_settled() {
     let transcribing = Props::new(BarState::Transcribing);
-    let undo = with_text(BarState::Undo, "Pasted", 39.0);
+    // A line long enough that the pill grows: a short one keeps the listening width.
+    let undo = with_text(BarState::Undo, "Pasted to the editor", 120.0);
     let (mut motion, now) = settled(&transcribing, Mode::Full);
     let frames = run(&mut motion, now, 40, &undo, true, Mode::Full);
     let goal = view::size_of(&undo).0;
     for (at, frame) in &frames {
         if frame.marks > 0.0 {
             assert!(
-                (width(frame) - goal).abs() <= 0.05 * (118.0 - goal),
+                (width(frame) - goal).abs() <= 0.05 * (goal - 118.0),
                 "marks at {at} while the width is {}",
                 width(frame)
             );
@@ -398,12 +399,12 @@ fn the_waveform_rises_fast_and_falls_slow() {
 
 #[test]
 fn a_stall_does_not_replay_and_instant_mode_jumps_to_the_goal() {
-    let undo = with_text(BarState::Undo, "Pasted", 39.0);
+    let undo = with_text(BarState::Undo, "Pasted to the editor", 120.0);
     let (mut motion, now) = settled(&Props::new(BarState::Listening), Mode::Full);
     motion.frame(now + 1, undo.clone(), true, &[], Mode::Full);
     let after = motion.frame(now + 10_000, undo.clone(), true, &[], Mode::Full);
     assert!(
-        width(&after) > view::size_of(&undo).0,
+        width(&after) < view::size_of(&undo).0,
         "one stalled step is at most 50 ms"
     );
 
