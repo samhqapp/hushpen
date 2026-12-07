@@ -58,7 +58,7 @@ pub(super) fn render(
     match method {
         AddMethod::Nearby if comparing => body.extend(compare(palette, devices, cx)),
         AddMethod::Nearby => body.extend(nearby(palette, devices, cx)),
-        AddMethod::Remote => body.push(remote(palette, devices, cx)),
+        AddMethod::Remote => body.extend(remote(palette, devices, cx)),
     }
     let right = if comparing {
         vec![cancel(palette, devices, cx), pair(palette, devices, cx)]
@@ -479,10 +479,10 @@ fn target(host: &RemoteHost) -> String {
 
 /// Every machine Hushpen can reach, and a field for any other, or the steps of the setup once
 /// one runs.
-fn remote(palette: Palette, devices: &Entity<Devices>, cx: &App) -> AnyElement {
+fn remote(palette: Palette, devices: &Entity<Devices>, cx: &App) -> Vec<AnyElement> {
     let state = devices.read(cx);
     if state.busy || !state.progress.is_empty() {
-        return steps(palette, state);
+        return vec![steps(palette, state)];
     }
     let setup = |control: String, host: String| {
         let devices = devices.clone();
@@ -507,26 +507,44 @@ fn remote(palette: Palette, devices: &Entity<Devices>, cx: &App) -> AnyElement {
             |device| matches!(&device.transport, Transport::Ssh { host: saved, .. } if saved == host),
         )
     };
-    let mut rows: Vec<AnyElement> = state
+    let query = state.search.read(cx).value().to_string();
+    let host_line = |host: &RemoteHost, key: &str| {
+        let target = target(host);
+        let trailing = if saved(&target) {
+            ui::value(palette).child("Added").into_any_element()
+        } else {
+            setup(format!("add.ssh.{}", host.name), target)
+        };
+        device_line(
+            palette,
+            &format!("{key}.{}", host.name),
+            IconName::Server,
+            host.name.clone(),
+            host.secondary_line(),
+            trailing,
+        )
+    };
+    let (shown, hidden): (Vec<&RemoteHost>, Vec<&RemoteHost>) = state
         .hosts
         .iter()
-        .map(|host| {
-            let target = target(host);
-            let trailing = if saved(&target) {
-                ui::value(palette).child("Added").into_any_element()
-            } else {
-                setup(format!("add.ssh.{}", host.name), target)
-            };
-            device_line(
-                palette,
-                &format!("add.host.{}", host.name),
-                IconName::Server,
-                host.name.clone(),
-                host.secondary_line(),
-                trailing,
-            )
-        })
+        .partition(|host| host_matches(host, &query));
+    let mut rows: Vec<AnyElement> = shown
+        .iter()
+        .map(|host| host_line(host, "add.host"))
         .collect();
+    // A machine the search hides keeps its room under the list, so the sheet, which sits in
+    // the middle of the window, does not move while you type.
+    let room = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .invisible()
+        .children(hidden.iter().flat_map(|host| {
+            [
+                ui::line(palette).into_any_element(),
+                host_line(host, "add.room"),
+            ]
+        }));
     let typed = RemoteHost::typed(state.host.read(cx).value().as_ref()).map(|host| host.address);
     // The label and its line need room, so the field is narrower than a field row's.
     rows.push(ui::labeled_row(
@@ -547,12 +565,40 @@ fn remote(palette: Palette, devices: &Entity<Devices>, cx: &App) -> AnyElement {
             )))
             .child(setup("add.ssh.typed".into(), typed.unwrap_or_default())),
     ));
-    sheet::section(
+    // With no match the help line says so, in place, so nothing moves.
+    let help = if shown.is_empty() && !hidden.is_empty() {
+        format!("No machines match \"{}\".", query.trim())
+    } else {
+        "From ~/.ssh/config and tailscale status. A machine in both shows once.".into()
+    };
+    let list = sheet::section(palette, "add.hosts", rows, Some(help));
+    if state.hosts.is_empty() {
+        return vec![list];
+    }
+    let search = div().w_full().child(ui::search_field(
         palette,
-        "add.hosts",
-        rows,
-        Some("From ~/.ssh/config and tailscale status. A machine in both shows once.".into()),
+        hook::id("devices", "add.search"),
+        "Search machines",
+        &state.search,
+    ));
+    let list = div().w_full().flex().flex_col().child(list).child(room);
+    vec![search.into_any_element(), list.into_any_element()]
+}
+
+/// Whether every word of `query` is in the machine's name, address, SSH alias, or where it was
+/// found. Case does not matter; an empty query keeps every machine.
+pub(super) fn host_matches(host: &RemoteHost, query: &str) -> bool {
+    let haystack = format!(
+        "{} {} {} {}",
+        host.name,
+        host.address,
+        host.ssh_alias.as_deref().unwrap_or_default(),
+        host.secondary_line()
     )
+    .to_lowercase();
+    query
+        .split_whitespace()
+        .all(|word| haystack.contains(&word.to_lowercase()))
 }
 
 /// The steps of a server setup, with the failed one marked.

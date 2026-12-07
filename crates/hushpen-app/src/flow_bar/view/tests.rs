@@ -39,10 +39,13 @@ fn every_pill_fits_its_content_with_fixed_insets() {
         (BarState::Undo, 2.0 * ROUND_END),
         (BarState::Cancelled, 2.0 * ROUND_END),
     ] {
+        // A short line keeps the listening width, so the pill does not shrink after a run.
         let props = line(state, "Pasted", 38.6);
+        assert_eq!(size_of(&props), LISTENING_SIZE, "{state:?}");
+        let props = line(state, "Pasted", 98.6);
         assert_eq!(
             size_of(&props),
-            ((ends + 38.6_f32).ceil(), HEIGHT),
+            ((ends + 98.6_f32).ceil(), HEIGHT),
             "{state:?}"
         );
     }
@@ -51,6 +54,31 @@ fn every_pill_fits_its_content_with_fixed_insets() {
         ..line(BarState::Error, "No speech heard", 92.2)
     };
     assert_eq!(size_of(&history).0, (2.0 * ROUND_END + 92.2_f32).ceil());
+}
+
+#[test]
+fn the_pill_never_narrows_while_it_shows_and_live_words_take_the_widest_pill_at_once() {
+    // The owner saw the pill move around: it grew word by word and shrank between states.
+    let words = line(BarState::Listening, "so the meeting", 80.0);
+    assert_eq!(size_of(&words), (MAX_WIDTH, HEIGHT));
+    let more = line(BarState::Listening, "so the meeting moved to Friday", 190.0);
+    assert_eq!(size_of(&more), size_of(&words), "more words, same pill");
+    for state in [BarState::Transcribing, BarState::Result, BarState::Undo] {
+        let held = Props {
+            hold: MAX_WIDTH,
+            ..line(state, "Pasted", 38.6)
+        };
+        assert_eq!(
+            size_of(&held).0,
+            MAX_WIDTH,
+            "{state:?} keeps the held width"
+        );
+    }
+    let idle = Props {
+        hold: MAX_WIDTH,
+        ..Props::new(BarState::Idle)
+    };
+    assert_eq!(size_of(&idle), IDLE_SIZE, "the idle pill starts fresh");
 }
 
 #[test]
@@ -265,8 +293,10 @@ fn the_line_sits_in_the_middle_between_the_circles_or_of_the_whole_pill(cx: &mut
             "{name}: {left} pt on the left, {right} pt on the right"
         );
         assert!(left >= 0.0 && right >= 0.0, "{name}: the line overflows");
-        // The pill is as wide as its content: the line has its fixed gap and no more.
-        if wave.is_none() && name != "blocked long" && !name.contains("hover") {
+        // The pill is as wide as its content: the line has its fixed gap and no more. A short
+        // line sits in the listening width instead, so it gets more room.
+        let wide = bar.1 - bar.0 > LISTENING_SIZE.0 + 0.5;
+        if wide && wave.is_none() && name != "blocked long" && !name.contains("hover") {
             let gap = if ends.is_empty() {
                 size::INSET
             } else {

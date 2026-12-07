@@ -8,7 +8,7 @@ pub mod sheet;
 
 use crate::storage::Storage;
 use gpui_kit::component::input::InputState;
-use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, Window};
+use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, Task, Window};
 use hushpen_core::os::Os;
 use hushpen_core::remote::{
     Device, Health, ModelKind, PairEvent, Pairing, RemoteHost, Route, UnloadRule,
@@ -18,7 +18,10 @@ use hushpen_store::settings::{RemoteDevice, RemoteSettings, Transport};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// How often the open page probes the paired devices again: the time a Ready answer holds.
+const REPROBE: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
 pub enum Request {
@@ -93,7 +96,12 @@ pub struct Devices {
     pub focus: focus::Focus,
     /// The host name or address of Remote's Another machine.
     pub host: Entity<InputState>,
+    /// Filters the machines of Remote. Never saved.
+    pub search: Entity<InputState>,
     pub name: Entity<InputState>,
+    /// The Devices page shows, so it keeps probing.
+    visible: bool,
+    reprobe: Option<Task<()>>,
 }
 
 impl EventEmitter<Request> for Devices {}
@@ -121,6 +129,9 @@ impl Devices {
             dragging: None,
             focus: focus::Focus::default(),
             host: cx.new(|cx| InputState::new(window, cx).placeholder("build-box.lan")),
+            search: cx.new(|cx| InputState::new(window, cx).placeholder("Search")),
+            visible: false,
+            reprobe: None,
             name: cx.new(|cx| InputState::new(window, cx).placeholder("Device name")),
         }
     }
@@ -245,8 +256,15 @@ impl Devices {
         })
     }
 
+    /// The page left the screen: no more probes until it opens again.
+    pub fn hidden(&mut self) {
+        self.visible = false;
+        self.reprobe = None;
+    }
+
     pub fn opened(&mut self, cx: &mut Context<Self>) {
         self.settings = self.storage.settings.remote();
+        self.visible = true;
         if self.settings.enabled {
             cx.emit(Request::Probe);
         }
@@ -497,6 +515,18 @@ impl Devices {
     }
     pub fn set_health(&mut self, health: BTreeMap<String, Health>, cx: &mut Context<Self>) {
         self.health = health;
+        // Probe again while the page shows, so Ready stays fresh and a host that comes back
+        // turns Ready. A newer answer replaces the timer.
+        self.reprobe = (self.visible && self.settings.enabled).then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(REPROBE).await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.visible && this.settings.enabled {
+                        cx.emit(Request::Probe);
+                    }
+                });
+            })
+        });
         cx.notify();
     }
     pub fn failed(&mut self, message: String, cx: &mut Context<Self>) {
@@ -565,8 +595,6 @@ impl Devices {
             .health
             .iter()
             .map(|(id, health)| {
-                let mut health = health.clone();
-                health.tick(crate::controller::monotonic_ms());
                 (
                     id.clone(),
                     json!({"status":format!("{:?}",health.status),"latencyMs":health.latency_ms}),

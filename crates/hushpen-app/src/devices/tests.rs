@@ -684,3 +684,26 @@ fn remove_device_asks_in_a_row_before_it_forgets(cx: &mut TestAppContext) {
     assert!(view.storage.settings.remote().devices.is_empty());
     assert!(!present(cx, &view, "devices.sheet"));
 }
+
+#[test]
+fn the_machine_search_matches_every_word_in_any_case() {
+    let ssh = "Host lin1\n  HostName 100.64.0.7\n";
+    let tailscale = r#"{"Peer":{"b":{"HostName":"home-nas","DNSName":"home-nas.tail1234.ts.net.","TailscaleIPs":["100.88.3.17"]}}}"#;
+    let hosts = hushpen_core::remote::remote_hosts(ssh, tailscale).expect("a Tailscale status");
+    let names = |query: &str| -> Vec<String> {
+        hosts
+            .iter()
+            .filter(|host| add::host_matches(host, query))
+            .map(|host| host.name.clone())
+            .collect()
+    };
+    assert_eq!(names("").len(), 2, "an empty search keeps every machine");
+    assert_eq!(names("NAS"), ["home-nas"]);
+    assert_eq!(names("100.64"), ["lin1"], "the address counts");
+    assert_eq!(
+        names("tailscale nas"),
+        ["home-nas"],
+        "where it was found counts"
+    );
+    assert!(names("lin1 nas").is_empty(), "every word must match");
+}

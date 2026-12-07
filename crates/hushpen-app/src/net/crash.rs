@@ -64,7 +64,9 @@ pub fn ping_daily(client: Arc<indiecrumb::Client>, updater: WeakEntity<Updater>,
             if on {
                 let client = Arc::clone(&client);
                 // Hushpen has no paid tier, so `pro` is always false.
-                cx.background_executor().spawn(async move { client.ping_if_due(false) }).await;
+                cx.background_executor()
+                    .spawn(async move { client.ping_if_due(false) })
+                    .await;
             }
         }
     })

@@ -192,6 +192,8 @@ pub enum AddShot {
     Fallback,
     /// Remote: SSH and Tailscale machines in one list, and the host field.
     Remote,
+    /// Remote with "nas" in the search field: only the matching machine is left.
+    RemoteSearch,
     /// A wrong code: two tries left.
     WrongCode,
     /// The two minutes ran out.
@@ -199,11 +201,12 @@ pub enum AddShot {
 }
 
 impl AddShot {
-    pub const ALL: [AddShot; 6] = [
+    pub const ALL: [AddShot; 7] = [
         AddShot::Nearby,
         AddShot::Confirm,
         AddShot::Fallback,
         AddShot::Remote,
+        AddShot::RemoteSearch,
         AddShot::WrongCode,
         AddShot::Expired,
     ];
@@ -214,6 +217,7 @@ impl AddShot {
             AddShot::Confirm => "devices-add-confirm",
             AddShot::Fallback => "devices-add-fallback",
             AddShot::Remote => "devices-add-remote",
+            AddShot::RemoteSearch => "devices-add-remote-search",
             AddShot::WrongCode => "devices-add-wrong-code",
             AddShot::Expired => "devices-add-expired",
         }
@@ -673,7 +677,7 @@ fn stage_add_sheet(
                     devices.selected_device = Some(selected);
                     devices.set_confirming("482913".into(), "Galaxy S25 Ultra".into(), cx);
                 }
-                AddShot::Remote => {
+                AddShot::Remote | AddShot::RemoteSearch => {
                     devices.set_hosts(machines, cx);
                     devices.select_method(AddMethod::Remote, cx);
                 }
@@ -686,6 +690,12 @@ fn stage_add_sheet(
     })
     .expect("show the found phones and the code");
     cx.run_until_parked();
+    if shot == AddShot::RemoteSearch {
+        click(cx, handle, "devices.add.search");
+        cx.update_window(handle, |_, window, cx| window.input("nas", cx))
+            .expect("type the query");
+        cx.run_until_parked();
+    }
 }
 
 /// The newest transcript, in Unix milliseconds: 2025-06-01 09:15 UTC.

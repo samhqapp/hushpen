@@ -726,7 +726,9 @@ fn an_ai_cleaned_paste_offers_undo_cleanup_in_place_of_the_flash(cx: &mut TestAp
     assert!(props.text_width > 0.0, "the line is measured");
     assert_eq!(
         view::size_of(&props).0,
-        (2.0 * view::ROUND_END + props.text_width).ceil(),
+        (2.0 * view::ROUND_END + props.text_width)
+            .ceil()
+            .max(view::LISTENING_SIZE.0),
         "the pill fits the mark, the line, and the button"
     );
     let state = bar.bar.read_with(cx, |bar, _| bar.state_json());

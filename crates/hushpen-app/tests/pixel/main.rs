@@ -737,3 +737,87 @@ fn the_flow_bar_is_a_compact_dark_pill_at_scale_two() {
     );
     assert_eq!(a, 255);
 }
+
+/// The states of one paired dictation, in order: the bar as the user sees it, start to end.
+fn dictation_run() -> Vec<(&'static str, Props)> {
+    let mut listening = Props::new(BarState::Listening);
+    listening.levels = (0..WAVE_BARS)
+        .map(|n| 0.35 + 0.35 * (n as f32 * 1.3).sin().abs())
+        .collect();
+    let words = |text: &str| Props {
+        message: text.into(),
+        ..listening.clone()
+    };
+    let working = |message: &str, stage: Stage| Props {
+        message: message.into(),
+        stage,
+        stage_ms: 420,
+        work_ms: 650,
+        ..Props::new(BarState::Transcribing)
+    };
+    let message = |state: BarState, text: &str| Props {
+        message: text.into(),
+        ..Props::new(state)
+    };
+    vec![
+        ("listening", listening.clone()),
+        ("words", words("so the meeting")),
+        (
+            "more words",
+            words("so the meeting moved to Friday at noon"),
+        ),
+        ("transcribing", working("", Stage::Transcribing)),
+        (
+            "remote notice",
+            working("lin1 is not reachable, using this Mac", Stage::Transcribing),
+        ),
+        ("preparing", working("", Stage::Preparing)),
+        ("result", message(BarState::Result, result_text(false))),
+        ("undo", message(BarState::Undo, result_text(false))),
+    ]
+}
+
+/// Proof for the owner, not a baseline: each state of [`dictation_run`] in its own window at
+/// the size the app gives it, centered on one fixed 400 pt strip the way the app centers the
+/// window on its spot. Rows stack into `flowbar-run.png` in `HUSHPEN_PIXEL_OUT`, so a pill
+/// that changes size or moves shows at a glance. It also prints each pill's width.
+#[test]
+fn the_flow_bar_run_strip() {
+    let (canvas, gap, scale) = (400u32, 12u32, 2u32);
+    let mut frames = Vec::new();
+    let mut hold = 0.0_f32;
+    for (name, mut props) in dictation_run() {
+        // Like the app: the pill keeps the widest size it had in this showing.
+        props.hold = hold;
+        let width = {
+            let mut measured = props.clone();
+            headless_in(Appearance::Dark).update(|cx| measure_in(&mut measured, cx));
+            size_of(&measured).0
+        };
+        hold = width;
+        println!("FLOWBAR_RUN {name:>14} width {width}");
+        frames.push(capture_flow_bar_in(props, Appearance::Dark));
+    }
+    let (w, h) = (canvas * scale, frames[0].height());
+    let rows = frames.len() as u32;
+    let mut strip =
+        RgbaImage::from_pixel(w, (h + gap) * rows + gap, image::Rgba([235, 235, 235, 255]));
+    for (index, frame) in frames.iter().enumerate() {
+        let x = i64::from((w - frame.width()) / 2);
+        image::imageops::overlay(
+            &mut strip,
+            frame,
+            x,
+            i64::from(gap + (h + gap) * index as u32),
+        );
+    }
+    // The center line: a pill that stays put is cut in half by it in every row.
+    for y in 0..strip.height() {
+        strip.put_pixel(w / 2, y, image::Rgba([255, 59, 48, 255]));
+    }
+    let out = out_dir();
+    std::fs::create_dir_all(&out).expect("create the output folder");
+    strip
+        .save(out.join("flowbar-run.png"))
+        .expect("write the strip");
+}
