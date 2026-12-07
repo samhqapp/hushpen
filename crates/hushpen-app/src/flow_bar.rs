@@ -107,6 +107,8 @@ pub struct FlowBar {
     work: Option<Work>,
     /// When the processing began, for the float of the wave.
     work_since: u64,
+    /// Whether this listening run shows its words, read once as it starts, so its size holds.
+    live: Option<bool>,
     /// The pointer is on the round button of the undo or the notice pill.
     hover: bool,
     /// The look the bar wanted last. A bar on its way out keeps it.
@@ -117,8 +119,6 @@ pub struct FlowBar {
     painted_clear: bool,
     /// Measures the line of the pill, for its width.
     text: Option<WindowTextSystem>,
-    /// The widest the pill was in this showing: see [`Props::hold`].
-    hold: f32,
     visible: bool,
     origin: (f32, f32),
     /// The screen the bar is on. It is chosen when the bar appears or a dictation starts, so
@@ -148,12 +148,12 @@ impl FlowBar {
             display: Display::default(),
             work: None,
             work_since: 0,
+            live: None,
             hover: false,
             target: Props::new(BarState::Idle),
             props: Props::gone(),
             painted_clear: false,
             text: None,
-            hold: 0.0,
             visible: false,
             origin: (0.0, 0.0),
             screen: FALLBACK_SCREEN,
@@ -273,6 +273,14 @@ impl FlowBar {
             shown.message = notice;
         }
         let state = shown.state;
+        let live = if state == BarState::Listening {
+            *self
+                .live
+                .get_or_insert_with(|| self.controller.read(cx).live_words())
+        } else {
+            self.live = None;
+            false
+        };
         if state == BarState::Listening
             && let Some(text) = self.controller.read(cx).partial_text()
         {
@@ -342,21 +350,13 @@ impl FlowBar {
                     .map_or(0, |_| now.saturating_sub(self.work_since)),
                 still,
                 hover: self.hover,
+                live,
                 ..Props::new(state)
             };
             let text = self
                 .text
                 .get_or_insert_with(|| WindowTextSystem::new(cx.text_system().clone()));
             view::measure(&mut target, text);
-            // The pill keeps the widest size it had while it shows, so it never shrinks and
-            // grows again between states. A new showing, or the idle pill, starts fresh.
-            if state == BarState::Idle || self.motion.is_gone() {
-                self.hold = 0.0;
-            }
-            target.hold = self.hold;
-            if state != BarState::Idle {
-                self.hold = view::size_of(&target).0;
-            }
             self.target = target.clone();
             target
         } else {

@@ -738,86 +738,83 @@ fn the_flow_bar_is_a_compact_dark_pill_at_scale_two() {
     assert_eq!(a, 255);
 }
 
-/// The states of one paired dictation, in order: the bar as the user sees it, start to end.
-fn dictation_run() -> Vec<(&'static str, Props)> {
-    let mut listening = Props::new(BarState::Listening);
-    listening.levels = (0..WAVE_BARS)
-        .map(|n| 0.35 + 0.35 * (n as f32 * 1.3).sin().abs())
-        .collect();
-    let words = |text: &str| Props {
-        message: text.into(),
-        ..listening.clone()
+/// Proof for the owner, not a baseline: 30 frames over one second of the listening pill (live
+/// words coming and going, the meter moving) and of the transcribing pill (the wave playing),
+/// each frame in its own window at the size the app gives it. The frames stack into
+/// `flowbar-frames.png` in `HUSHPEN_PIXEL_OUT`, one column per state, centered on a red line,
+/// so a pill that changes size or a wave that drifts shows at a glance.
+#[test]
+fn the_flow_bar_holds_its_size_while_it_animates() {
+    let words = [
+        "",
+        "so",
+        "so the meeting",
+        "so the meeting moved to Friday at noon with the whole team",
+        "",
+        "Friday",
+    ];
+    let listening = |frame: usize| Props {
+        live: true,
+        levels: (0..WAVE_BARS)
+            .map(|n| 0.3 + 0.4 * ((n + frame) as f32 * 0.9).sin().abs())
+            .collect(),
+        message: words[frame / 5].into(),
+        ..Props::new(BarState::Listening)
     };
-    let working = |message: &str, stage: Stage| Props {
-        message: message.into(),
-        stage,
-        stage_ms: 420,
-        work_ms: 650,
+    let transcribing = |frame: usize| Props {
+        stage_ms: frame as u64 * 1000 / 30,
+        work_ms: frame as u64 * 1000 / 30,
         ..Props::new(BarState::Transcribing)
     };
-    let message = |state: BarState, text: &str| Props {
-        message: text.into(),
-        ..Props::new(state)
-    };
-    vec![
-        ("listening", listening.clone()),
-        ("words", words("so the meeting")),
-        (
-            "more words",
-            words("so the meeting moved to Friday at noon"),
-        ),
-        ("transcribing", working("", Stage::Transcribing)),
-        (
-            "remote notice",
-            working("lin1 is not reachable, using this Mac", Stage::Transcribing),
-        ),
-        ("preparing", working("", Stage::Preparing)),
-        ("result", message(BarState::Result, result_text(false))),
-        ("undo", message(BarState::Undo, result_text(false))),
-    ]
-}
-
-/// Proof for the owner, not a baseline: each state of [`dictation_run`] in its own window at
-/// the size the app gives it, centered on one fixed 400 pt strip the way the app centers the
-/// window on its spot. Rows stack into `flowbar-run.png` in `HUSHPEN_PIXEL_OUT`, so a pill
-/// that changes size or moves shows at a glance. It also prints each pill's width.
-#[test]
-fn the_flow_bar_run_strip() {
-    let (canvas, gap, scale) = (400u32, 12u32, 2u32);
-    let mut frames = Vec::new();
-    let mut hold = 0.0_f32;
-    for (name, mut props) in dictation_run() {
-        // Like the app: the pill keeps the widest size it had in this showing.
-        props.hold = hold;
-        let width = {
-            let mut measured = props.clone();
-            headless_in(Appearance::Dark).update(|cx| measure_in(&mut measured, cx));
-            size_of(&measured).0
-        };
-        hold = width;
-        println!("FLOWBAR_RUN {name:>14} width {width}");
-        frames.push(capture_flow_bar_in(props, Appearance::Dark));
-    }
-    let (w, h) = (canvas * scale, frames[0].height());
-    let rows = frames.len() as u32;
-    let mut strip =
-        RgbaImage::from_pixel(w, (h + gap) * rows + gap, image::Rgba([235, 235, 235, 255]));
-    for (index, frame) in frames.iter().enumerate() {
-        let x = i64::from((w - frame.width()) / 2);
-        image::imageops::overlay(
-            &mut strip,
-            frame,
-            x,
-            i64::from(gap + (h + gap) * index as u32),
+    let states: [(&str, &dyn Fn(usize) -> Props); 2] =
+        [("listening", &listening), ("transcribing", &transcribing)];
+    let (canvas, gap, scale) = (400u32, 8u32, 2u32);
+    let mut columns = Vec::new();
+    for (name, props_at) in states {
+        let frames: Vec<RgbaImage> = (0..30)
+            .map(|frame| {
+                let image = capture_flow_bar_in(props_at(frame), Appearance::Dark);
+                println!(
+                    "FLOWBAR_PIXELS {name:>12} {frame:>2} +{:>4} ms  {} x {} px",
+                    frame * 1000 / 30,
+                    image.width(),
+                    image.height()
+                );
+                image
+            })
+            .collect();
+        assert!(
+            frames
+                .iter()
+                .all(|image| image.dimensions() == frames[0].dimensions()),
+            "{name}: the pill changed size between frames"
         );
+        columns.push(frames);
     }
-    // The center line: a pill that stays put is cut in half by it in every row.
-    for y in 0..strip.height() {
-        strip.put_pixel(w / 2, y, image::Rgba([255, 59, 48, 255]));
+    let w = canvas * scale;
+    let h = columns[0][0].height();
+    let mut strip = RgbaImage::from_pixel(
+        w * columns.len() as u32,
+        (h + gap) * 30 + gap,
+        image::Rgba([235, 235, 235, 255]),
+    );
+    for (column, frames) in columns.iter().enumerate() {
+        let left = w * column as u32;
+        for (row, frame) in frames.iter().enumerate() {
+            image::imageops::overlay(
+                &mut strip,
+                frame,
+                i64::from(left + (w - frame.width()) / 2),
+                i64::from(gap + (h + gap) * row as u32),
+            );
+        }
+        for y in 0..strip.height() {
+            strip.put_pixel(left + w / 2, y, image::Rgba([255, 59, 48, 255]));
+        }
     }
     let out = out_dir();
     std::fs::create_dir_all(&out).expect("create the output folder");
     strip
-        .save(out.join("flowbar-run.png"))
+        .save(out.join("flowbar-frames.png"))
         .expect("write the strip");
 }

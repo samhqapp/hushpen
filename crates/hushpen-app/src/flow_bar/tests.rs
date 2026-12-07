@@ -726,9 +726,7 @@ fn an_ai_cleaned_paste_offers_undo_cleanup_in_place_of_the_flash(cx: &mut TestAp
     assert!(props.text_width > 0.0, "the line is measured");
     assert_eq!(
         view::size_of(&props).0,
-        (2.0 * view::ROUND_END + props.text_width)
-            .ceil()
-            .max(view::LISTENING_SIZE.0),
+        (2.0 * view::ROUND_END + props.text_width).ceil(),
         "the pill fits the mark, the line, and the button"
     );
     let state = bar.bar.read_with(cx, |bar, _| bar.state_json());
@@ -855,6 +853,99 @@ fn the_processing_wave_runs_on_its_own_clock_and_stands_still_with_reduce_motion
         (props.stage, props.from, props.stage_ms, props.work_ms),
         (Stage::Preparing, Some(Stage::Transcribing.into()), 0, 800),
         "a new stage starts its own clock, the float keeps going"
+    );
+}
+
+/// One second of frames at 60 fps from `from`, with every animation on: the window bounds and
+/// the drawn pill size of each. `each` runs before a frame, to change what the bar hears.
+fn a_second_of_frames(
+    bar: &Bar,
+    cx: &mut TestAppContext,
+    name: &str,
+    from: u64,
+    mut each: impl FnMut(usize, u64, &mut TestAppContext),
+) -> Vec<(f32, f32, f32, f32)> {
+    (0..60)
+        .map(|frame| {
+            let ms = from + frame as u64 * 1000 / 60;
+            bar.at(ms);
+            each(frame, ms, cx);
+            let bounds = rect(bar.tick(cx).expect("the bar shows"));
+            let props = bar.props(cx);
+            let (width, height) = props.frame.expect("the motion sizes every frame");
+            let drawn = (width * props.scale, height * props.scale);
+            println!(
+                "FLOWBAR_FRAME {name:>12} {frame:>2} +{:>4} ms  window {:?}  pill {drawn:?}",
+                ms - from,
+                bounds
+            );
+            assert_eq!(drawn, (bounds.2, bounds.3), "the pill fills its window");
+            bounds
+        })
+        .collect()
+}
+
+fn settle_frames(bar: &Bar, cx: &mut TestAppContext, from: u64) -> u64 {
+    for step in 0..40 {
+        bar.at(from + step * 16);
+        bar.tick(cx);
+    }
+    from + 40 * 16
+}
+
+#[gpui_kit::test]
+fn the_pill_keeps_its_bounds_on_every_frame_of_a_state(cx: &mut TestAppContext) {
+    let bar = bar(cx, &["base"], "base");
+    say(&bar.rig, outcome_text("hello there", "en"));
+    bar.bar.update(cx, |bar, _| bar.animate = true);
+    bar.at(11_000);
+    bar.click(cx);
+    // A run that streams its words, as Fast mode does.
+    bar.bar.update(cx, |bar, _| bar.live = Some(true));
+    let start = settle_frames(&bar, cx, 11_000);
+    // The words come, grow, are typed into the field, and come again, as they do live.
+    let words = [
+        "so",
+        "so the meeting",
+        "so the meeting moved to Friday at noon with the whole team",
+        "",
+        "Friday",
+    ];
+    let listening = a_second_of_frames(&bar, cx, "listening", start, |frame, ms, cx| {
+        if frame % 12 == 0 {
+            let text = words[frame / 12].to_owned();
+            send_at(cx, &bar.rig, ms, AppEvent::PartialText { session: 1, text }).unwrap();
+        }
+    });
+    assert_eq!(bar.props(cx).state, BarState::Listening);
+    assert_eq!(bar.props(cx).message, "Friday", "the words reached the bar");
+    assert!(
+        listening.iter().all(|bounds| *bounds == listening[0]),
+        "the listening pill changed its bounds: {listening:?}"
+    );
+    assert_eq!(listening[0].2, view::MAX_WIDTH);
+
+    bar.at(start + 1_000);
+    bar.click(cx);
+    let start = settle_frames(&bar, cx, start + 1_000);
+    let working = a_second_of_frames(&bar, cx, "transcribing", start, |_, _, _| {});
+    assert_eq!(bar.props(cx).state, BarState::Transcribing);
+    assert!(!bar.props(cx).still, "the wave moves");
+    assert!(
+        working.iter().all(|bounds| *bounds == working[0]),
+        "the transcribing pill changed its bounds: {working:?}"
+    );
+    assert_eq!(working[0].2, view::TRANSCRIBING_SIZE.0);
+
+    bar.rig.controller.read_with(cx, |controller, _| {
+        controller.show_ai_phase(Some(Phase::Preparing))
+    });
+    let start = settle_frames(&bar, cx, start + 1_000);
+    let preparing = a_second_of_frames(&bar, cx, "preparing", start, |_, _, _| {});
+    assert!(bar.props(cx).preparing());
+    assert!(
+        preparing.iter().all(|bounds| *bounds == preparing[0]),
+        "the preparing pill changed its bounds: {preparing:?}"
     );
 }
 

@@ -85,9 +85,9 @@ pub struct Props {
     pub hover: bool,
     /// The width of the widest line the pill can show, from [`measure`].
     pub text_width: f32,
-    /// The width the pill had so far while it shows. It never gets narrower until the bar
-    /// goes, so a dictation does not jump between sizes; 0 for a bar that just came.
-    pub hold: f32,
+    /// The listening session streams its words: the pill is wide from its first frame, so it
+    /// keeps one size while the words change.
+    pub live: bool,
     /// The window size on this frame while the bar moves; `None` is the size of the state.
     pub frame: Option<(f32, f32)>,
     /// The opacity of the whole bar: 0 is gone, 1 is fully shown.
@@ -121,7 +121,7 @@ impl Props {
             open_history: false,
             hover: false,
             text_width: 0.0,
-            hold: 0.0,
+            live: false,
             frame: None,
             presence: 1.0,
             scale: 1.0,
@@ -220,8 +220,8 @@ pub fn size_of(props: &Props) -> (f32, f32) {
     let line = props.text_width;
     let width = match props.state {
         BarState::Idle => return IDLE_SIZE,
-        // Live words take the widest pill at once, so the pill does not grow word by word.
-        BarState::Listening if !props.message.is_empty() => MAX_WIDTH,
+        // Never from the words: they change on every partial, and the pill must not.
+        BarState::Listening if props.live => MAX_WIDTH,
         BarState::Listening => LISTENING_SIZE.0,
         BarState::Transcribing if props.preparing() => {
             2.0 * size::INSET + working::width() + space::SM + line
@@ -231,9 +231,6 @@ pub fn size_of(props: &Props) -> (f32, f32) {
         BarState::Error | BarState::Blocked if props.open_history => 2.0 * ROUND_END + line,
         BarState::Result | BarState::Error | BarState::Blocked => 2.0 * size::INSET + line,
     };
-    // Never narrower than the listening pill, nor than it was earlier in this showing: the
-    // pill only grows when a line needs room, and its center never moves.
-    let width = width.max(LISTENING_SIZE.0).max(props.hold);
     (width.ceil().min(MAX_WIDTH), HEIGHT)
 }
 
