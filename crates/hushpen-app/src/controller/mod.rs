@@ -663,6 +663,15 @@ impl Controller {
         self.runs.get(&self.machine.session())?.partial.as_deref()
     }
 
+    /// The listening session streams its words as it hears them, so the flow bar may show them.
+    pub fn live_words(&self) -> bool {
+        self.machine.state() == State::Listening
+            && self
+                .runs
+                .get(&self.machine.session())
+                .is_some_and(|run| run.live.is_some())
+    }
+
     /// The language the engine detected for the shown words, as a whisper code.
     pub fn detected(&self) -> Option<&str> {
         self.language.as_deref()
