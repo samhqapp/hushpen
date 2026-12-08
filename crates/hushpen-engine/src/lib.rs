@@ -4,6 +4,9 @@ mod asr;
 mod backoff;
 mod child;
 mod client;
+// Calls the Cohere C API of the vendored whisper.cpp tree.
+#[allow(unsafe_code)]
+mod cohere;
 mod cpu;
 mod engine_log;
 mod entry;

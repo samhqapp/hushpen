@@ -128,6 +128,15 @@ pub const SECTIONS: &[Section] = &[
         ],
     },
     Section {
+        id: "cohere-transcribe",
+        title: "Cohere Transcribe 2 speech models",
+        note: "Hushpen downloads cstr's GGUF conversions of Cohere Transcribe 2 and Cohere Transcribe 2 Nano by Cohere Labs (https://huggingface.co/CohereLabs/cohere-transcribe-2.0) on request. The models are published under the Apache License 2.0. They run in the Cohere runtime of CrispASR by CrispStrobe (https://github.com/CrispStrobe/CrispASR), MIT license. The runtime license and the model license follow.",
+        texts: &[
+            "vendor/whisper-rs-sys/whisper.cpp/src/cohere/LICENSE",
+            APACHE,
+        ],
+    },
+    Section {
         id: "silero-vad",
         title: "Silero VAD",
         note: "Voice activity detector, bundled for dictation and file transcription. Silero Team, MIT license. Model v5.1.2, converted by ggml-org: https://huggingface.co/ggml-org/whisper-vad (revision 9ffd54a1e1ee413ddf265af9913beaf518d1639b). https://github.com/snakers4/silero-vad",
@@ -274,7 +283,7 @@ mod tests {
     fn section_ids_are_unique() {
         let ids: BTreeSet<_> = SECTIONS.iter().map(|s| s.id).collect();
         assert_eq!(ids.len(), SECTIONS.len());
-        assert_eq!(SECTIONS.len(), 19);
+        assert_eq!(SECTIONS.len(), 20);
         assert!(ids.contains("permissionflow"));
     }
 

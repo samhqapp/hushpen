@@ -1,9 +1,11 @@
 use super::*;
 use serde_json::json;
 
-const IDS: [&str; 5] = [
+const IDS: [&str; 7] = [
     SPEECH_UNIFIED,
     SPEECH_DEFAULT,
+    "cohere-transcribe-2-nano-q8_0",
+    "cohere-transcribe-2-q4_k",
     "large-v3-turbo-q5_0",
     "small-q5_1",
     "base-q5_1",
@@ -81,6 +83,10 @@ fn every_entry_has_a_hash_a_size_a_language_field_and_a_huggingface_url() {
             assert_eq!(file.file, format!("{SPEECH_UNIFIED}.gguf"));
             assert_eq!(entry.languages, Languages::European);
             assert_eq!(entry.license, "OpenMDW-1.1");
+        } else if entry.id.starts_with("cohere-transcribe-2") {
+            assert_eq!(file.file, format!("{}.gguf", entry.id));
+            assert_eq!(entry.languages, Languages::Cohere);
+            assert_eq!(entry.license, "Apache-2.0");
         } else {
             assert_eq!(file.file, format!("ggml-{}.bin", entry.id));
             assert_eq!(entry.languages, Languages::Multilingual);
@@ -316,6 +322,15 @@ fn speech_capabilities_match_the_models() {
         );
     }
     assert!(!parakeet.supports_translation());
+    let cohere = embedded().whisper("cohere-transcribe-2-nano-q8_0").unwrap();
+    assert!(cohere.supports_language("ja") && cohere.supports_language("auto"));
+    assert!(!cohere.supports_language("hi") && !cohere.supports_translation());
+    assert!(
+        cohere
+            .language_notice("hi")
+            .unwrap()
+            .contains("Whisper Large v3 Turbo Q5")
+    );
     assert!(
         !embedded()
             .whisper(SPEECH_TURBO)

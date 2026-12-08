@@ -69,6 +69,9 @@ fn load_with_detector(
     if crate::server::model_name(model) == hushpen_core::catalog::SPEECH_UNIFIED {
         return Ok(Box::new(crate::unified::Unified::load(model, options)?));
     }
+    if crate::cohere::is_cohere(model) {
+        return Ok(Box::new(crate::cohere::Cohere::load(model, options)?));
+    }
     Ok(match (is_parakeet(model), detector) {
         (true, Some(vad)) => Box::new(ParakeetEngine::load_with_detector(model, options, vad)?),
         (true, None) => Box::new(ParakeetEngine::load(model, options)?),
