@@ -158,6 +158,31 @@ unsafe extern "C" {
     pub fn hushpen_unified_stream_free(stream: *mut hushpen_unified_stream);
 }
 
+#[repr(C)]
+pub struct hushpen_cohere_model {
+    _unused: [u8; 0],
+}
+unsafe extern "C" {
+    pub fn hushpen_cohere_load(
+        path: *const ::std::os::raw::c_char,
+        use_gpu: bool,
+        n_threads: ::std::os::raw::c_int,
+    ) -> *mut hushpen_cohere_model;
+    pub fn hushpen_cohere_free(model: *mut hushpen_cohere_model);
+    pub fn hushpen_cohere_gpu(model: *const hushpen_cohere_model) -> bool;
+    pub fn hushpen_cohere_supports(
+        model: *mut hushpen_cohere_model,
+        lang: *const ::std::os::raw::c_char,
+    ) -> bool;
+    pub fn hushpen_cohere_error() -> *const ::std::os::raw::c_char;
+    pub fn hushpen_cohere_transcribe(
+        model: *mut hushpen_cohere_model,
+        pcm: *const f32,
+        n: ::std::os::raw::c_int,
+        lang: *const ::std::os::raw::c_char,
+    ) -> *const ::std::os::raw::c_char;
+}
+
 #[cfg(target_pointer_width = "64")]
 const _: () = {
     assert!(::std::mem::size_of::<parakeet_context_params>() == 8);

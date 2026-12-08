@@ -60,6 +60,17 @@ extern "C" {
     PARAKEET_API const char * hushpen_unified_finish(struct hushpen_unified_stream * stream);
     PARAKEET_API void hushpen_unified_stream_free(struct hushpen_unified_stream * stream);
 
+    // Cohere Transcribe 2 (CrispASR's cohere_v2 runtime, src/cohere). Same rules as above.
+    // Transcribe splits audio over 35 s at quiet points itself and returns JSON with the full
+    // text and timed words (seconds). True from supports for "auto" and each model language.
+    struct hushpen_cohere_model;
+    PARAKEET_API struct hushpen_cohere_model * hushpen_cohere_load(const char * path, bool use_gpu, int n_threads);
+    PARAKEET_API bool hushpen_cohere_gpu(const struct hushpen_cohere_model * model);
+    PARAKEET_API void hushpen_cohere_free(struct hushpen_cohere_model * model);
+    PARAKEET_API bool hushpen_cohere_supports(struct hushpen_cohere_model * model, const char * lang);
+    PARAKEET_API const char * hushpen_cohere_error(void);
+    PARAKEET_API const char * hushpen_cohere_transcribe(struct hushpen_cohere_model * model, const float * pcm, int n, const char * lang);
+
     typedef int32_t parakeet_pos;
     typedef int32_t parakeet_token;
     typedef int32_t parakeet_seq_id;

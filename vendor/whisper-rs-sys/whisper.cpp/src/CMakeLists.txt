@@ -198,6 +198,7 @@ add_library(parakeet
             )
 
 add_subdirectory(unified)
+add_subdirectory(cohere)
 target_include_directories(parakeet PUBLIC . ../include)
 target_compile_features   (parakeet PUBLIC cxx_std_11)
 target_link_libraries(parakeet PUBLIC ggml Threads::Threads)

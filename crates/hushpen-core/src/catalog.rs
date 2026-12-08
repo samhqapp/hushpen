@@ -19,12 +19,19 @@ pub enum Languages {
     Multilingual,
     English,
     European,
+    /// The 14 languages of Cohere Transcribe 2.
+    Cohere,
 }
 
 /// The languages NVIDIA Parakeet v3 can recognize. It always detects among these.
 pub const PARAKEET_LANGUAGES: [&str; 25] = [
     "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt",
     "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk",
+];
+
+/// The languages Cohere Transcribe 2 and 2 Nano can recognize. Auto detects among these.
+pub const COHERE_LANGUAGES: [&str; 14] = [
+    "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh",
 ];
 
 /// Parakeet v3: the phone default, and the desktop choice kept for installs from before
@@ -169,6 +176,7 @@ impl ModelEntry {
                 Languages::Multilingual => crate::language::is_setting_value(code),
                 Languages::English => code == "en",
                 Languages::European => PARAKEET_LANGUAGES.contains(&code),
+                Languages::Cohere => COHERE_LANGUAGES.contains(&code),
             }
     }
 
@@ -183,6 +191,11 @@ impl ModelEntry {
         if self.id == SPEECH_UNIFIED && !self.supports_language(code) {
             return Some(
                 "Nemotron Unified does not support this language. Choose Whisper Large v3 Turbo Q5 in Models.",
+            );
+        }
+        if self.languages == Languages::Cohere && !self.supports_language(code) {
+            return Some(
+                "Cohere Transcribe does not support this language. Choose Whisper Large v3 Turbo Q5 in Models.",
             );
         }
         (self.languages == Languages::European && !self.supports_language(code)).then_some(
@@ -518,6 +531,7 @@ fn parse_languages(item: &Value, id: &str) -> Result<Languages, String> {
         "multilingual" => Ok(Languages::Multilingual),
         "english" => Ok(Languages::English),
         "european" => Ok(Languages::European),
+        "cohere" => Ok(Languages::Cohere),
         other => Err(format!("model `{id}` has unknown languages `{other}`")),
     }
 }

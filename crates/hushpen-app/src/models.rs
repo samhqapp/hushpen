@@ -632,6 +632,7 @@ impl Models {
                             Languages::Multilingual => "multilingual",
                             Languages::English => "english",
                             Languages::European => "european",
+                            Languages::Cohere => "cohere",
                         },
                         "state": row.state.key(),
                         "updating": row.updating,

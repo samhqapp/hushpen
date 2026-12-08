@@ -1,0 +1,198 @@
+//! Cohere Transcribe 2 and 2 Nano through CrispASR's cohere_v2 runtime on Hushpen's ggml.
+
+use crate::asr::{
+    AsrEngine, CancelFlag, EngineError, LoadOptions, PcmSource, Segment, TranscribeOptions,
+    Transcript,
+};
+use crate::windows::{self, Windows};
+use std::ffi::{CStr, CString};
+use std::ops::Range;
+use std::path::Path;
+use std::ptr::NonNull;
+use whisper_rs_sys as ffi;
+
+/// True for the Cohere Transcribe 2 GGUF files in the catalog.
+pub(crate) fn is_cohere(model: &Path) -> bool {
+    model
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with("cohere-transcribe-2"))
+}
+
+pub(crate) struct Cohere {
+    model: NonNull<ffi::hushpen_cohere_model>,
+    weights: Vec<Range<usize>>,
+}
+
+impl Cohere {
+    pub fn load(path: &Path, options: LoadOptions) -> Result<Self, EngineError> {
+        if let Some(feature) = crate::cpu::missing_cpu_feature() {
+            return Err(EngineError::UnsupportedCpu(feature));
+        }
+        let name = path
+            .to_str()
+            .and_then(|s| CString::new(s).ok())
+            .ok_or_else(|| EngineError::LoadFailed("invalid model path".into()))?;
+        let threads = i32::try_from(options.threads.max(1)).unwrap_or(i32::MAX);
+        // SAFETY: the path lives through load. Only this struct owns the returned model.
+        let (ptr, weights) = crate::pageout::track(path, || unsafe {
+            ffi::hushpen_cohere_load(name.as_ptr(), options.gpu, threads)
+        });
+        let model = NonNull::new(ptr).ok_or_else(|| EngineError::LoadFailed(last_error()))?;
+        Ok(Self { model, weights })
+    }
+
+    fn language(&self, options: &TranscribeOptions) -> Result<CString, EngineError> {
+        if options.translate {
+            return Err(EngineError::TranslateUnsupported);
+        }
+        let code = options.language.as_deref().unwrap_or("auto");
+        let lang = CString::new(code).map_err(|_| EngineError::BadLanguage(code.into()))?;
+        // SAFETY: the model and the language string are live for the call.
+        if !unsafe { ffi::hushpen_cohere_supports(self.model.as_ptr(), lang.as_ptr()) } {
+            return Err(EngineError::BadLanguage(code.into()));
+        }
+        Ok(lang)
+    }
+}
+
+impl Drop for Cohere {
+    fn drop(&mut self) {
+        // SAFETY: all calls finish before this owner is dropped.
+        unsafe { ffi::hushpen_cohere_free(self.model.as_ptr()) };
+    }
+}
+
+fn last_error() -> String {
+    // SAFETY: the runtime owns this thread's nul-terminated error until the next native call.
+    let ptr = unsafe { ffi::hushpen_cohere_error() };
+    if ptr.is_null() {
+        return "Cohere Transcribe returned no error detail".into();
+    }
+    unsafe { CStr::from_ptr(ptr) }
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// The text and the timed words of one window, from the runtime's JSON.
+fn parse(json: &str) -> Result<(String, Vec<Segment>), EngineError> {
+    let data: serde_json::Value =
+        serde_json::from_str(json).map_err(|e| EngineError::Failed(e.to_string()))?;
+    let malformed = || EngineError::Failed("invalid transcript from Cohere Transcribe".into());
+    let text = data["text"]
+        .as_str()
+        .ok_or_else(malformed)?
+        .trim()
+        .to_owned();
+    let mut words = Vec::new();
+    for word in data["words"].as_array().ok_or_else(malformed)? {
+        let start = word["start"].as_f64().ok_or_else(malformed)?;
+        let end = word["end"].as_f64().ok_or_else(malformed)?;
+        let word = word["word"].as_str().ok_or_else(malformed)?;
+        words.push(Segment {
+            start_ms: (start * 1000.0).round() as u64,
+            end_ms: (end * 1000.0).round() as u64,
+            text: format!(" {}", word.trim()),
+        });
+    }
+    Ok((text, words))
+}
+
+impl AsrEngine for Cohere {
+    fn gpu_in_use(&self) -> bool {
+        // SAFETY: the handle is live for the duration of this call.
+        unsafe { ffi::hushpen_cohere_gpu(self.model.as_ptr()) }
+    }
+
+    fn page_out(&mut self) -> std::io::Result<u64> {
+        crate::pageout::page_out(&self.weights)
+    }
+
+    fn transcribe_stream(
+        &mut self,
+        source: &mut dyn PcmSource,
+        options: &TranscribeOptions,
+        cancel: &CancelFlag,
+        progress: &mut dyn FnMut(f32),
+    ) -> Result<Transcript, EngineError> {
+        let lang = self.language(options)?;
+        // 2 minute windows keep cancel, progress and memory low (280 s windows that fill the
+        // model's 8-piece GPU batch were 9% faster but peaked 340 MB higher). The model splits each
+        // window at quiet points into pieces of up to 35 s; the overlap keeps an edge word whole.
+        let mut input = Windows::new(source);
+        let mut segments = Vec::new();
+        let mut texts = Vec::new();
+        while let Some((window, pcm)) = input.next(cancel)? {
+            // SAFETY: the bounded window, language, and exclusive model are live throughout.
+            let ptr = unsafe {
+                ffi::hushpen_cohere_transcribe(
+                    self.model.as_ptr(),
+                    pcm.as_ptr(),
+                    pcm.len() as i32,
+                    lang.as_ptr(),
+                )
+            };
+            if ptr.is_null() {
+                return Err(EngineError::Failed(last_error()));
+            }
+            // SAFETY: the result is nul-terminated and owned by the model until the next call.
+            let json = unsafe { CStr::from_ptr(ptr) }.to_string_lossy();
+            if cancel.is_cancelled() {
+                return Err(EngineError::Cancelled);
+            }
+            let (text, words) = parse(&json)?;
+            texts.push(text);
+            segments.extend(windows::own_segments(&window, words));
+            progress(input.fraction_read());
+        }
+        if texts.is_empty() {
+            return Err(EngineError::NoAudio);
+        }
+        let segments = windows::clip_to_audio(segments, input.audio_len());
+        // One window keeps the model's own text with its punctuation; longer audio joins the
+        // words each window owns, so the overlap is not written twice.
+        let text = if texts.len() == 1 {
+            texts.remove(0)
+        } else {
+            segments
+                .iter()
+                .map(|s| s.text.as_str())
+                .collect::<String>()
+                .trim()
+                .to_owned()
+        };
+        Ok(Transcript {
+            text,
+            language: options
+                .language
+                .clone()
+                .filter(|s| s != "auto")
+                .unwrap_or_else(|| "und".into()),
+            segments,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picks_cohere_files_by_name() {
+        assert!(is_cohere(Path::new(
+            "/m/cohere-transcribe-2-nano-q8_0.gguf"
+        )));
+        assert!(is_cohere(Path::new("cohere-transcribe-2-q4_k.gguf")));
+        assert!(!is_cohere(Path::new("ggml-parakeet-tdt-0.6b-v3-q4_k.bin")));
+    }
+
+    #[test]
+    fn parses_text_and_timed_words() {
+        let (text, words) =
+            parse(r#"{"text":" Hi there.","words":[{"word":"Hi","start":0.1,"end":0.3}]}"#)
+                .unwrap();
+        assert_eq!(text, "Hi there.");
+        assert_eq!(words[0].start_ms, 100);
+        assert_eq!(words[0].text, " Hi");
+        assert!(parse(r#"{"text":1}"#).is_err());
+    }
+}
