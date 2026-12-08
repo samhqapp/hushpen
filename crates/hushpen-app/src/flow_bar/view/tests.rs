@@ -346,3 +346,38 @@ fn a_turning_wave_starts_from_the_old_bars_and_ends_on_the_new_ones() {
         "the model wait has its line beside the wave"
     );
 }
+
+/// The processing wave floats and its bars lift, slowly. Its bars are drawn where
+/// [`bar_rects`] puts them, unrounded, so from one 16 ms frame to the next the wave glides by a
+/// fraction of a point. GPUI rounded the old div bars to whole pixels, and the whole wave hopped
+/// 1 px in one frame, which read as the pill shaking.
+#[test]
+fn the_processing_wave_glides_with_no_whole_pixel_hops() {
+    let middle = |frame: u64| {
+        let props = Props {
+            stage_ms: frame * 16,
+            work_ms: frame * 16,
+            ..Props::new(BarState::Transcribing)
+        };
+        let rects = bar_rects(&drawn_wave(&props).unwrap());
+        rects.iter().map(|(_, y, _, h)| y + h / 2.0).sum::<f32>() / rects.len() as f32
+    };
+    let frames: Vec<f32> = (0..400).map(middle).collect();
+    let step = frames
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]).abs())
+        .fold(0.0, f32::max);
+    assert!(step < 0.25, "the wave moved {step} pt in one frame");
+    assert!(
+        frames.iter().any(|y| (y - y.round()).abs() > 0.1),
+        "the wave sits on whole points only, so it moves in hops"
+    );
+    let (low, high) = frames
+        .iter()
+        .fold((f32::MAX, f32::MIN), |(lo, hi), y| (lo.min(*y), hi.max(*y)));
+    let centre = HEIGHT / 2.0;
+    assert!(
+        (low + high) / 2.0 - centre < 1.0 && centre - (low + high) / 2.0 < 1.0,
+        "the wave floats around the pill's middle line, not below or above it: {low}..{high}"
+    );
+}
