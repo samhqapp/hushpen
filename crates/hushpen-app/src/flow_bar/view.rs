@@ -14,9 +14,9 @@ use crate::theme::{FONT_FAMILY, StyledType, space};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, Entity, FontWeight, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Role, SharedString, StatefulInteractiveElement, Styled, TextRun,
-    Window, WindowTextSystem, div, font, px, rgb, svg,
+    AnyElement, App, ClickEvent, Div, Entity, FontWeight, Hsla, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, PathBuilder, Role, SharedString, StatefulInteractiveElement,
+    Styled, TextRun, Window, WindowTextSystem, canvas, div, font, point, px, rgb, svg,
 };
 pub use hushpen_core::flow_bar::CANCELLED_TEXT;
 use hushpen_core::flow_bar::{BarState, bar_heights};
@@ -558,24 +558,63 @@ fn wave(props: &Props) -> impl IntoElement {
     div()
         .id(hook::id("flowbar", "wave"))
         .test_support()
-        .flex()
         .flex_none()
-        .items_center()
-        .justify_center()
         .w(px(working::width()))
         .h(px(HEIGHT))
-        .gap(px(BAR_WIDTH))
-        .children(bars.into_iter().map(|bar| {
-            div()
-                .w(px(BAR_WIDTH))
-                .h(px(bar.height))
-                .flex_none()
-                .relative()
-                .top(px(-bar.lift))
-                .rounded(px(BAR_WIDTH / 2.0))
-                .bg(rgb(color::TEXT_PRIMARY))
-                .opacity(bar.alpha)
-        }))
+        .child(
+            // Paths, not divs: GPUI snaps every div and quad to whole device pixels, so the
+            // wave's slow float and each bar's lift moved in 1 px hops that shook the pill.
+            canvas(
+                |_, _, _| (),
+                move |area, _, window, _| {
+                    for (bar, rect) in bars.iter().zip(bar_rects(&bars)) {
+                        if let Some(path) = rounded_bar(area.origin, rect) {
+                            let tone: Hsla = rgb(color::TEXT_PRIMARY).into();
+                            window.paint_path(path, tone.opacity(bar.alpha));
+                        }
+                    }
+                },
+            )
+            .size_full(),
+        )
+}
+
+/// Each bar's box in the wave, `(x, y, width, height)` in points from its top left, as the old
+/// centered flex row placed them but at sub-pixel positions: nothing here is rounded.
+pub fn bar_rects(bars: &[WaveBar]) -> Vec<(f32, f32, f32, f32)> {
+    let count = bars.len() as f32;
+    let row = count * BAR_WIDTH + (count - 1.0).max(0.0) * BAR_WIDTH;
+    let left = (working::width() - row) / 2.0;
+    bars.iter()
+        .enumerate()
+        .map(|(index, bar)| {
+            let x = left + index as f32 * 2.0 * BAR_WIDTH;
+            let y = (HEIGHT - bar.height) / 2.0 - bar.lift;
+            (x, y, BAR_WIDTH, bar.height)
+        })
+        .collect()
+}
+
+/// A bar with fully round ends, at `origin` plus `rect`.
+fn rounded_bar(
+    origin: gpui_kit::Point<gpui_kit::Pixels>,
+    (x, y, width, height): (f32, f32, f32, f32),
+) -> Option<gpui_kit::Path<gpui_kit::Pixels>> {
+    let r = (width / 2.0).min(height / 2.0);
+    let at = |dx: f32, dy: f32| point(origin.x + px(x + dx), origin.y + px(y + dy));
+    let radii = point(px(r), px(r));
+    let mut path = PathBuilder::fill();
+    path.move_to(at(r, 0.0));
+    path.line_to(at(width - r, 0.0));
+    path.arc_to(radii, px(0.0), false, true, at(width, r));
+    path.line_to(at(width, height - r));
+    path.arc_to(radii, px(0.0), false, true, at(width - r, height));
+    path.line_to(at(r, height));
+    path.arc_to(radii, px(0.0), false, true, at(0.0, height - r));
+    path.line_to(at(0.0, r));
+    path.arc_to(radii, px(0.0), false, true, at(r, 0.0));
+    path.close();
+    path.build().ok()
 }
 
 fn idle_bar() -> Div {
