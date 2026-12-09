@@ -1,0 +1,5 @@
+disallowed-methods = [
+    # macOS 27 HIToolbox asserts the main queue inside it and kills the app (SIGTRAP) when it
+    # runs on the key tap thread during a Caps Lock press.
+    { path = "objc2_app_kit::NSEvent::eventWithCGEvent", reason = "it calls HIToolbox, which needs the main thread; read CGEvent fields with CGEventGetIntegerValueField instead (keys/macos.rs media_fields)" },
+]
