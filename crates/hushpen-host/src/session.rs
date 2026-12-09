@@ -23,6 +23,30 @@ mod live;
 #[cfg(test)]
 mod live_tests;
 
+/// How long a new session waits for the last one on the same worker to close.
+const GATE_WAIT: Duration = Duration::from_secs(2);
+
+/// The app opens one session per cleanup, so its next call can arrive while the host still
+/// closes the last one. Refusing at once made that call fail with "already serves a client";
+/// a short wait lets it through, and a client that really holds the worker is still refused.
+fn take_gate(gate: &Mutex<()>, wait: Duration) -> io::Result<std::sync::MutexGuard<'_, ()>> {
+    let until = Instant::now() + wait;
+    loop {
+        match gate.try_lock() {
+            Ok(guard) => return Ok(guard),
+            Err(std::sync::TryLockError::WouldBlock) if Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "this worker already serves a client",
+                ));
+            }
+        }
+    }
+}
+
 /// Serves one authenticated connection. Model files stay under the host's data root.
 pub fn serve_session(
     mut stream: RemoteStream,
@@ -43,12 +67,7 @@ pub fn serve_session(
         WorkerKind::Speech => workers.speech_session.as_ref(),
         WorkerKind::Cleanup | WorkerKind::Models => &workers.cleanup_session,
     };
-    let _guard = gate.try_lock().map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::WouldBlock,
-            "this worker already serves a client",
-        )
-    })?;
+    let _guard = take_gate(gate, GATE_WAIT)?;
     *lock(match kind {
         WorkerKind::Speech => &workers.speech_rule,
         WorkerKind::Cleanup | WorkerKind::Models => &workers.cleanup_rule,
@@ -764,6 +783,24 @@ mod tests {
         assert_eq!(worker_threads(8, 4).unwrap(), 4);
         assert_eq!(worker_threads(2, 4).unwrap(), 2);
         assert_eq!(worker_threads(8, 0).unwrap(), 1);
+    }
+
+    #[test]
+    fn a_new_session_waits_for_the_closing_one_but_not_forever() {
+        let gate = Arc::new(Mutex::new(()));
+        let held = Arc::clone(&gate);
+        let closing = std::thread::spawn(move || {
+            let _guard = held.lock().unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(take_gate(&gate, Duration::from_secs(2)).is_ok());
+        closing.join().unwrap();
+        let _busy = gate.lock().unwrap();
+        let began = Instant::now();
+        let refused = take_gate(&gate, Duration::from_millis(100)).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::WouldBlock);
+        assert!(began.elapsed() >= Duration::from_millis(100));
     }
     #[test]
     fn audio_frames_are_bounded_and_incomplete_audio_is_refused() {
