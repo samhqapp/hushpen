@@ -105,7 +105,7 @@ impl AboutWindow {
         theme::observe(window).detach();
         let storage = about.read(cx).storage.clone();
         // shortcut: saved only on close, so a quit with the window open keeps the older spot;
-        // save on move if that ever matters.
+        // save on move when a user reports About opening at an old spot after a quit.
         window.on_window_should_close(cx, move |window, cx| {
             let origin = window.bounds().origin;
             let spot = json!({"x": f32::from(origin.x), "y": f32::from(origin.y)});
