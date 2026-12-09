@@ -107,6 +107,21 @@ pub fn for_worker(
     worker: Worker,
     capabilities: Capabilities,
 ) -> Idle {
+    // Devices > Text cleanup can give the cleanup model its own rule: 0 keeps it, N unloads it.
+    if worker == Worker::Cleanup
+        && let Some(minutes) = settings
+            .get("cleanup.llm.unloadMinutes")
+            .and_then(Value::as_u64)
+    {
+        return if minutes == 0 {
+            Idle::KEEP
+        } else {
+            Idle {
+                secs: minutes.saturating_mul(60),
+                action: IdleAction::Unload,
+            }
+        };
+    }
     let after = settings
         .get("engine.idleMinutes")
         .and_then(Value::as_u64)
@@ -288,6 +303,40 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_cleanup_unload_rule_overrides_the_engine_rule_for_cleanup_only() {
+        let capabilities = crate::os::Os::Mac.capabilities(false, false);
+        let base = json!({"engine.idlePolicy": "keep", "engine.idleMinutes": 5});
+        let with = |minutes: Value| {
+            let mut values = settings(base.clone());
+            values.insert("cleanup.llm.unloadMinutes".into(), minutes);
+            values
+        };
+        let unload_10 = with(json!(10));
+        assert_eq!(
+            for_worker(&unload_10, Worker::Cleanup, capabilities),
+            Idle {
+                secs: 600,
+                action: IdleAction::Unload
+            }
+        );
+        assert_eq!(
+            for_worker(&unload_10, Worker::Speech, capabilities),
+            Idle::KEEP
+        );
+        let unload = settings(json!({"engine.idlePolicy": "unload", "engine.idleMinutes": 5}));
+        let mut keep = unload.clone();
+        keep.insert("cleanup.llm.unloadMinutes".into(), json!(0));
+        assert_eq!(for_worker(&keep, Worker::Cleanup, capabilities), Idle::KEEP);
+        // "auto" follows the engine rule.
+        let mut auto = unload.clone();
+        auto.insert("cleanup.llm.unloadMinutes".into(), json!("auto"));
+        assert_eq!(
+            for_worker(&auto, Worker::Cleanup, capabilities),
+            for_worker(&unload, Worker::Speech, capabilities)
+        );
     }
 
     #[test]

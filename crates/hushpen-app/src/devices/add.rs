@@ -20,9 +20,10 @@ use hushpen_core::remote::{PairFailure, Pairing, RemoteHost};
 use hushpen_store::settings::Transport;
 use std::sync::Arc;
 
-const METHODS: [(AddMethod, &str, &str); 2] = [
+const METHODS: [(AddMethod, &str, &str); 3] = [
     (AddMethod::Nearby, "nearby", "Nearby"),
     (AddMethod::Remote, "remote", "Remote"),
+    (AddMethod::Online, "online", "Online cleanup"),
 ];
 
 /// The steps of a server setup, in the order the service reports them.
@@ -59,18 +60,28 @@ pub(super) fn render(
         AddMethod::Nearby if comparing => body.extend(compare(palette, devices, cx)),
         AddMethod::Nearby => body.extend(nearby(palette, devices, cx)),
         AddMethod::Remote => body.extend(remote(palette, devices, cx)),
+        AddMethod::Online => body.extend(super::online::body(palette, devices, cx)),
     }
+    let online = method == AddMethod::Online;
     let right = if comparing {
         vec![cancel(palette, devices, cx), pair(palette, devices, cx)]
+    } else if online {
+        super::online::buttons(palette, devices, cx)
     } else {
         vec![sheet::done(palette, devices, cx)]
     };
     Page {
         title: "Add a Device".into(),
-        subtitle: "Pick where to look. Hushpen sets up what it finds.".into(),
+        subtitle: if online {
+            "A server you own, or an online cleanup service.".into()
+        } else {
+            "Pick where to look. Hushpen sets up what it finds.".into()
+        },
         label: "Add a Device".into(),
         body,
-        left: None,
+        left: online
+            .then(|| super::online::remove(palette, devices, cx))
+            .flatten(),
         right,
     }
 }
@@ -101,11 +112,11 @@ fn methods(palette: Palette, devices: &Entity<Devices>, method: AddMethod, cx: &
                 };
                 devices.update(cx, |state, cx| {
                     if next == method {
-                        let again = match next {
-                            AddMethod::Nearby => Request::Discover,
-                            AddMethod::Remote => Request::Hosts,
-                        };
-                        state.request(again, cx);
+                        match next {
+                            AddMethod::Nearby => state.request(Request::Discover, cx),
+                            AddMethod::Remote => state.request(Request::Hosts, cx),
+                            AddMethod::Online => state.refresh_models(true, cx),
+                        }
                     } else {
                         state.select_method(next, cx);
                     }
@@ -508,10 +519,17 @@ fn remote(palette: Palette, devices: &Entity<Devices>, cx: &App) -> Vec<AnyEleme
         )
     };
     let query = state.search.read(cx).value().to_string();
-    let host_line = |host: &RemoteHost, key: &str| {
+    // `room`: the row only holds the place of a machine the search hides, so it gets no Set Up.
+    // A hidden button is never painted, yet it stayed a tab stop nobody could see.
+    let host_line = |host: &RemoteHost, key: &str, room: bool| {
         let target = target(host);
         let trailing = if saved(&target) {
             ui::value(palette).child("Added").into_any_element()
+        } else if room {
+            div()
+                .flex_none()
+                .h(px(size::BUTTON_HEIGHT))
+                .into_any_element()
         } else {
             setup(format!("add.ssh.{}", host.name), target)
         };
@@ -530,7 +548,7 @@ fn remote(palette: Palette, devices: &Entity<Devices>, cx: &App) -> Vec<AnyEleme
         .partition(|host| host_matches(host, &query));
     let mut rows: Vec<AnyElement> = shown
         .iter()
-        .map(|host| host_line(host, "add.host"))
+        .map(|host| host_line(host, "add.host", false))
         .collect();
     // A machine the search hides keeps its room under the list, so the sheet, which sits in
     // the middle of the window, does not move while you type.
@@ -542,7 +560,7 @@ fn remote(palette: Palette, devices: &Entity<Devices>, cx: &App) -> Vec<AnyEleme
         .children(hidden.iter().flat_map(|host| {
             [
                 ui::line(palette).into_any_element(),
-                host_line(host, "add.room"),
+                host_line(host, "add.room", true),
             ]
         }));
     let typed = RemoteHost::typed(state.host.read(cx).value().as_ref()).map(|host| host.address);

@@ -13,6 +13,8 @@ use std::time::Duration;
 
 /// A reply bigger than this is not a chat completion for a dictation.
 const MAX_REPLY_BYTES: u64 = 256 * 1024;
+/// OpenRouter lists about 500 models in about 1 MB.
+const MAX_MODELS_BYTES: u64 = 8 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct Config {
@@ -89,6 +91,11 @@ pub trait Transport: Send + Sync {
     /// `GET {url}/models`: whether the endpoint answers.
     fn test_connection(&self, config: &Config) -> Result<(), Failure>;
 
+    /// `GET {url}/models`: the body, for the free model list of online cleanup.
+    fn models(&self, config: &Config) -> Result<String, Failure> {
+        self.test_connection(config).map(|()| String::new())
+    }
+
     /// One chat completion with the cleanup prompt. `user` is already wrapped.
     fn complete(
         &self,
@@ -110,6 +117,23 @@ impl Transport for UreqTransport {
             }
             let response = request.call().map_err(|error| kind_of(&error))?;
             ok_status(response.status().as_u16())
+        })
+    }
+
+    fn models(&self, config: &Config) -> Result<String, Failure> {
+        exchange(config, |target, agent| {
+            let mut request = agent.get(target.models_url());
+            if let Some(key) = &config.key {
+                request = request.header("Authorization", format!("Bearer {key}"));
+            }
+            let mut response = request.call().map_err(|error| kind_of(&error))?;
+            ok_status(response.status().as_u16())?;
+            response
+                .body_mut()
+                .with_config()
+                .limit(MAX_MODELS_BYTES)
+                .read_to_string()
+                .map_err(|error| kind_of(&error))
         })
     }
 

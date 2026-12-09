@@ -87,7 +87,10 @@ icon_assets!(
         Type,
         ShieldCheck,
         SlidersHorizontal,
-        ChevronLeft
+        ChevronLeft,
+        // Online cleanup in Devices.
+        Cloud,
+        CircleDot
     ]
 );
 

@@ -1,0 +1,124 @@
+{
+ "data": [
+  {
+   "id": "openai/gpt-4",
+   "name": "OpenAI: GPT-4",
+   "pricing": {
+    "prompt": "0.00003",
+    "completion": "0.00006"
+   },
+   "architecture": {
+    "output_modalities": [
+     "text"
+    ]
+   }
+  },
+  {
+   "id": "nvidia/nemotron-3.5-lightning:free",
+   "name": "NVIDIA: Nemotron 3.5 Lightning (free)",
+   "pricing": {
+    "prompt": "0",
+    "completion": "0"
+   },
+   "architecture": {
+    "modality": "text->text",
+    "input_modalities": [
+     "text"
+    ],
+    "output_modalities": [
+     "text"
+    ],
+    "tokenizer": "Other",
+    "instruct_type": null
+   },
+   "context_length": 1000000
+  },
+  {
+   "id": "google/lyria-3-pro-preview",
+   "name": "Google: Lyria 3 Pro Preview",
+   "pricing": {
+    "prompt": "0",
+    "completion": "0"
+   },
+   "architecture": {
+    "modality": "text+image->text+audio",
+    "input_modalities": [
+     "text",
+     "image"
+    ],
+    "output_modalities": [
+     "text",
+     "audio"
+    ],
+    "tokenizer": "Other",
+    "instruct_type": null
+   },
+   "context_length": 1048576
+  },
+  {
+   "id": "openrouter/free",
+   "name": "Free Models Router",
+   "pricing": {
+    "prompt": "0",
+    "completion": "0"
+   },
+   "architecture": {
+    "modality": "text+image->text",
+    "input_modalities": [
+     "text",
+     "image"
+    ],
+    "output_modalities": [
+     "text"
+    ],
+    "tokenizer": "Router",
+    "instruct_type": null
+   },
+   "context_length": 200000
+  },
+  {
+   "id": "google/gemma-4-26b-a4b-it:free",
+   "name": "Google: Gemma 4 26B A4B  (free)",
+   "pricing": {
+    "prompt": "0",
+    "completion": "0"
+   },
+   "architecture": {
+    "modality": "text+image+video->text",
+    "input_modalities": [
+     "image",
+     "text",
+     "video"
+    ],
+    "output_modalities": [
+     "text"
+    ],
+    "tokenizer": "Gemma",
+    "instruct_type": null
+   },
+   "context_length": 262144
+  },
+  {
+   "id": "acme/zero-priced",
+   "pricing": {
+    "prompt": "0",
+    "completion": "0"
+   }
+  },
+  {
+   "id": "acme/half-free",
+   "name": "Half",
+   "pricing": {
+    "prompt": "0",
+    "completion": "0.000001"
+   }
+  },
+  {
+   "name": "no id",
+   "pricing": {
+    "prompt": "0",
+    "completion": "0"
+   }
+  }
+ ]
+}

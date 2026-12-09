@@ -2,6 +2,7 @@ use super::*;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{TestAppContext, WindowOptions};
 use hushpen_core::remote::{DeviceKind, PairFailure, Serves, THIS_COMPUTER};
+use std::sync::Arc;
 
 fn rig(cx: &mut TestAppContext) -> (tempfile::TempDir, Rc<Storage>, Entity<Devices>) {
     let dir = tempfile::tempdir().unwrap();
@@ -707,4 +708,274 @@ fn the_machine_search_matches_every_word_in_any_case() {
         "where it was found counts"
     );
     assert!(names("lin1 nas").is_empty(), "every word must match");
+}
+
+/// Every focusable node of every Devices sheet is painted, so `focused()` answers. A machine the
+/// search hides keeps only its room: a hidden Set Up button was a tab stop nobody could see, and
+/// its unread focus made the pixel scan panic on `devices.add.ssh.studio`.
+#[gpui_kit::test]
+fn every_sheet_node_reports_its_focus(cx: &mut TestAppContext) {
+    let view = screen(cx, &[("android", Os::Android)]);
+    let check = |cx: &mut TestAppContext, view: &Screen, what: &str| {
+        cx.update_window(view.handle, |_, window, _| {
+            for node in gpui_kit::base::test_support::snapshots(window) {
+                let path = node.path().to_vec();
+                let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| node.focused()));
+                assert!(ok.is_ok(), "{what}: no focus binding for {path:?}");
+            }
+        })
+        .unwrap();
+    };
+    check(cx, &view, "page");
+    attach_online(&view, cx);
+    for method in [AddMethod::Nearby, AddMethod::Online, AddMethod::Remote] {
+        view.devices
+            .update(cx, |state, cx| state.select_method(method, cx));
+        frame(cx, &view);
+        check(cx, &view, "add");
+    }
+    let ssh = "Host studio\n  HostName studio.local\n";
+    let tailscale = r#"{"Peer":{"b":{"HostName":"home-nas","DNSName":"home-nas.tail1234.ts.net.","TailscaleIPs":["100.88.3.17"]}}}"#;
+    let hosts = hushpen_core::remote::remote_hosts(ssh, tailscale).expect("a Tailscale status");
+    let devices = view.devices.clone();
+    cx.update_window(view.handle, |_, window, cx| {
+        devices.update(cx, |state, cx| {
+            state.set_hosts(hosts, cx);
+            state
+                .search
+                .update(cx, |input, cx| input.set_value("nas", window, cx));
+        })
+    })
+    .unwrap();
+    frame(cx, &view);
+    assert!(present(cx, &view, "devices.add.room.studio"));
+    check(cx, &view, "add, search hides a machine");
+    view.devices.update(cx, |state, cx| state.close(cx));
+    details(cx, &view, "android");
+    check(cx, &view, "details");
+}
+
+/// Answers `GET /models` with the fixture of OpenRouter, and keeps the address and key of every
+/// request it gets.
+#[derive(Default)]
+struct Models {
+    asked: std::sync::Mutex<Vec<(String, Option<String>)>>,
+}
+
+impl Models {
+    fn asked(&self) -> Vec<(String, Option<String>)> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+impl crate::net::endpoint::Transport for Models {
+    fn test_connection(
+        &self,
+        config: &crate::net::endpoint::Config,
+    ) -> Result<(), crate::net::endpoint::Failure> {
+        self.models(config).map(|_| ())
+    }
+
+    fn models(
+        &self,
+        config: &crate::net::endpoint::Config,
+    ) -> Result<String, crate::net::endpoint::Failure> {
+        self.asked
+            .lock()
+            .unwrap()
+            .push((config.url.clone(), config.key.clone()));
+        Ok(include_str!("../../../hushpen-core/tests/fixtures/openrouter-models.json").into())
+    }
+
+    fn complete(
+        &self,
+        _: &crate::net::endpoint::Config,
+        _: &str,
+        _: &str,
+        _: u32,
+    ) -> Result<String, crate::net::endpoint::Failure> {
+        unreachable!("Devices never asks for a completion")
+    }
+}
+
+fn attach_online(view: &Screen, cx: &mut TestAppContext) -> Arc<Models> {
+    let models = Arc::new(Models::default());
+    let transport = Arc::clone(&models);
+    view.devices
+        .update(cx, |state, _| state.attach_transport(transport));
+    models
+}
+
+/// Types into one of the Online sheet's fields.
+fn type_online(
+    cx: &mut TestAppContext,
+    view: &Screen,
+    field: fn(&Devices) -> Entity<InputState>,
+    text: &str,
+) {
+    let devices = view.devices.clone();
+    let text = text.to_owned();
+    cx.update_window(view.handle, |_, window, cx| {
+        let input = field(devices.read(cx));
+        input.update(cx, |input, cx| input.set_value(text, window, cx));
+    })
+    .unwrap();
+    frame(cx, view);
+}
+
+/// Everything saved: the settings and the secrets file.
+fn saved(view: &Screen) -> (serde_json::Map<String, serde_json::Value>, String) {
+    let secrets = std::fs::read_to_string(view.storage.secrets.path()).unwrap_or_default();
+    (view.storage.settings.values(), secrets)
+}
+
+#[gpui_kit::test]
+fn online_cleanup_lists_free_models_and_joins_the_cleanup_route(cx: &mut TestAppContext) {
+    let view = screen(cx, &[("android", Os::Android)]);
+    let models = attach_online(&view, cx);
+    view.devices
+        .update(cx, |state, cx| state.select_method(AddMethod::Online, cx));
+    frame(cx, &view);
+    // The list loads once, from the fixture, and only free text models show.
+    assert!(present(cx, &view, "devices.online.model.0"));
+    assert!(present(cx, &view, "devices.online.model.3"));
+    assert!(!present(cx, &view, "devices.online.model.4"));
+    assert!(
+        view.devices
+            .read_with(cx, |state, _| state.online.fetched_at > 0)
+    );
+    // A key is still missing, so Add waits.
+    click(cx, &view, "devices.online.model.0");
+    click(cx, &view, "devices.online.add");
+    assert!(!view.devices.read_with(cx, |state, _| state.has_online()));
+    type_online(cx, &view, |state| state.online_key.clone(), "sk-or-test");
+    click(cx, &view, "devices.online.add");
+    let url = hushpen_core::endpoint::OPENROUTER_URL;
+    assert_eq!(
+        view.storage.secrets.online_api_key(url).as_deref(),
+        Some("sk-or-test")
+    );
+    // Settings > Cleanup's endpoint is not touched.
+    assert_eq!(view.storage.secrets.endpoint_api_key(), None);
+    assert_eq!(
+        view.storage.settings.get("cleanup.llm.endpointUrl"),
+        Some(serde_json::json!(""))
+    );
+    // The free list is public: it never carries a key.
+    assert!(!models.asked().is_empty());
+    assert!(
+        models
+            .asked()
+            .iter()
+            .all(|(to, key)| to == url && key.is_none())
+    );
+    let remote = view.storage.settings.remote();
+    assert_eq!(remote.routes.cleanup, ["android", ONLINE, THIS_COMPUTER]);
+    assert_eq!(
+        view.devices.read_with(cx, |state, _| state.online_model()),
+        "nvidia/nemotron-3.5-lightning:free"
+    );
+    assert!(present(cx, &view, "devices.cleanup.online.badge"));
+    assert!(present(cx, &view, "devices.device.online"));
+    // The options save the rule and the unload time; Remove takes online cleanup out again.
+    // The options sit below the window's fold, so their saves run straight.
+    view.devices.update(cx, |state, cx| {
+        state.set_setting("cleanup.fallback", serde_json::json!("skip"), cx);
+        state.set_setting("cleanup.llm.unloadMinutes", serde_json::json!(5), cx);
+        assert_eq!(state.notice, None);
+    });
+    assert_eq!(
+        view.storage.settings.get("cleanup.fallback"),
+        Some(serde_json::json!("skip"))
+    );
+    assert_eq!(
+        view.storage.settings.get("cleanup.llm.unloadMinutes"),
+        Some(serde_json::json!(5))
+    );
+    view.devices
+        .update(cx, |state, cx| state.select_method(AddMethod::Online, cx));
+    frame(cx, &view);
+    click(cx, &view, "devices.online.remove");
+    assert_eq!(
+        view.storage.settings.remote().routes.cleanup,
+        ["android", THIS_COMPUTER]
+    );
+}
+
+#[gpui_kit::test]
+fn opening_and_closing_the_online_sheet_saves_nothing(cx: &mut TestAppContext) {
+    let view = screen(cx, &[("android", Os::Android)]);
+    attach_online(&view, cx);
+    let before = saved(&view);
+    view.devices
+        .update(cx, |state, cx| state.select_method(AddMethod::Online, cx));
+    frame(cx, &view);
+    click(cx, &view, "devices.online.model.1");
+    view.devices
+        .update(cx, |state, cx| state.set_service(Service::Custom, cx));
+    type_online(
+        cx,
+        &view,
+        |state| state.online_url.clone(),
+        "https://box.example/v1",
+    );
+    type_online(cx, &view, |state| state.online_key.clone(), "sk-typed");
+    type_online(cx, &view, |state| state.online_model_input.clone(), "m");
+    click(cx, &view, "devices.online.cancel");
+    assert_eq!(saved(&view), before);
+    // A typed key that was not added is dropped from the field.
+    view.devices
+        .update(cx, |state, cx| state.select_method(AddMethod::Online, cx));
+    frame(cx, &view);
+    assert_eq!(
+        view.devices.read_with(cx, |state, cx| state
+            .online_key
+            .read(cx)
+            .value()
+            .to_string()),
+        ""
+    );
+    assert_eq!(
+        view.devices.read_with(cx, |state, _| state.online_service),
+        Service::OpenRouter
+    );
+}
+
+#[gpui_kit::test]
+fn a_new_service_never_gets_the_key_of_the_old_one(cx: &mut TestAppContext) {
+    let view = screen(cx, &[("android", Os::Android)]);
+    let models = attach_online(&view, cx);
+    let openrouter = hushpen_core::endpoint::OPENROUTER_URL;
+    let other = "https://other.example/v1";
+    view.storage
+        .secrets
+        .set_online_api_key(Some("sk-or-old"), openrouter)
+        .unwrap();
+    view.devices
+        .update(cx, |state, cx| state.select_method(AddMethod::Online, cx));
+    frame(cx, &view);
+    view.devices
+        .update(cx, |state, cx| state.set_service(Service::Custom, cx));
+    type_online(cx, &view, |state| state.online_url.clone(), other);
+    type_online(cx, &view, |state| state.online_model_input.clone(), "m");
+    assert!(
+        !view
+            .devices
+            .read_with(cx, |state, cx| state.draft_key_saved(cx)),
+        "the sheet does not offer the old key for the new address"
+    );
+    click(cx, &view, "devices.online.add");
+    assert!(view.devices.read_with(cx, |state, _| state.has_online()));
+    assert_eq!(view.storage.secrets.online_api_key(other), None);
+    assert_eq!(
+        view.storage.secrets.online_api_key(openrouter),
+        None,
+        "the old key is dropped with its address"
+    );
+    assert!(
+        models
+            .asked()
+            .iter()
+            .all(|(to, key)| to != other && key.is_none())
+    );
 }

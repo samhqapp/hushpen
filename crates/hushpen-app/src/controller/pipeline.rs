@@ -88,7 +88,10 @@ impl Controller {
     /// How long the model step may take: the endpoint has its own limit, because a network
     /// round trip is not a local generation.
     pub(super) fn ai_timeout(&self) -> Duration {
-        let key = if self.ai_uses_endpoint() {
+        // A server or online cleanup that comes first waits as long as the endpoint does.
+        let key = if self.ai_uses_endpoint()
+            || crate::llm_host::local_is_fallback(&self.storage.settings.values())
+        {
             AI_ENDPOINT_TIMEOUT_SETTING
         } else {
             AI_TIMEOUT_SETTING

@@ -87,6 +87,8 @@ fn color_owners(nodes: &[Node]) -> Vec<(String, Rect)> {
             || node.is("Meter")
             || node.is("Status")
             || (node.is("Switch") && node.checked == Some(true))
+            // A picked radio fills its dot in the accent, like a switch that is on.
+            || (node.is("RadioButton") && node.checked == Some(true))
             || node.focused
             // A drop zone lights up in the accent while files are dragged over the window.
             || node.id.ends_with(".drop")

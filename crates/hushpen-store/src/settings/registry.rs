@@ -242,6 +242,32 @@ pub(super) static REGISTRY: &[Spec] = &[
         Kind::OptionalText(256),
         |_| json!("")
     ),
+    // Online cleanup of the Devices tab, apart from Settings > Cleanup's endpoint. Its key is
+    // in the secrets file, tied to the address.
+    spec!(
+        "cleanup.online.service",
+        Kind::Choice(&["openrouter", "custom"]),
+        |_| json!("openrouter")
+    ),
+    spec!("cleanup.online.url", Kind::OptionalText(2048), |_| json!(
+        ""
+    )),
+    spec!("cleanup.online.model", Kind::OptionalText(256), |_| json!(
+        ""
+    )),
+    // What a cleanup does when the device it tried fails (hushpen_core::remote::Fallback).
+    spec!(
+        "cleanup.fallback",
+        Kind::Choice(&["next", "skip", "local"]),
+        |_| json!("next")
+    ),
+    // When this computer unloads its cleanup model: "auto" follows engine.idlePolicy, 0 keeps
+    // it loaded, N unloads it after N idle minutes.
+    spec!(
+        "cleanup.llm.unloadMinutes",
+        Kind::AutoOrInt(0, 120),
+        |_| json!("auto")
+    ),
     spec!(
         "cleanup.profile",
         Kind::Choice(&["general", "message", "email", "notes"]),
