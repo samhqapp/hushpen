@@ -585,6 +585,10 @@ mod tests {
             reason(line(70.5), &nodes),
             Some("the faded edge of a control under a scroll edge")
         );
-        assert_eq!(reason(line(85.0), &nodes), None, "a line mid-button, past the fade");
+        assert_eq!(
+            reason(line(85.0), &nodes),
+            None,
+            "a line mid-button, past the fade"
+        );
     }
 }

@@ -895,7 +895,11 @@ fn the_processing_wave_holds_still_at_scale_two() {
         let (bars0, _) = wave_ink(first);
         let (mut sideways, mut off_middle) = (0.0f64, 0.0f64);
         for (index, frame) in frames.iter().enumerate() {
-            assert_eq!(frame.dimensions(), first.dimensions(), "{name} {index}: size");
+            assert_eq!(
+                frame.dimensions(),
+                first.dimensions(),
+                "{name} {index}: size"
+            );
             for y in 0..frame.height() {
                 for x in (0..60).chain(176..frame.width()) {
                     assert_eq!(
@@ -917,7 +921,13 @@ fn the_processing_wave_holds_still_at_scale_two() {
              distance from the middle line {off_middle:.3} px",
             bars0.len()
         );
-        assert!(sideways < 0.15, "{name}: a bar moved {sideways:.3} px sideways");
-        assert!(off_middle < 0.15, "{name}: the wave left the middle line by {off_middle:.3} px");
+        assert!(
+            sideways < 0.15,
+            "{name}: a bar moved {sideways:.3} px sideways"
+        );
+        assert!(
+            off_middle < 0.15,
+            "{name}: the wave left the middle line by {off_middle:.3} px"
+        );
     }
 }
