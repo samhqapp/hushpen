@@ -83,3 +83,58 @@ fn cancellation_interrupts_a_backpressured_audio_upload() {
     let _ = stop.send(());
     server_thread.join().unwrap();
 }
+
+/// A host that already serves another client closes the new connection. The load that waited
+/// on it must fail at once, not wait for a restart a paired link can never make.
+#[test]
+fn a_closed_paired_connection_fails_its_load_at_once() {
+    let server = Identity::generate().unwrap();
+    let client_identity = Identity::generate().unwrap();
+    let server_key = server.public();
+    let client_key = client_identity.public();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server_thread = std::thread::spawn(move || {
+        let (socket, _) = listener.accept().unwrap();
+        let mut stream =
+            RemoteStream::accept(socket, &server, &[client_key], None, Duration::from_secs(3))
+                .unwrap()
+                .stream;
+        assert_eq!(read_worker(&mut stream).unwrap(), WorkerKind::Speech);
+        let _hello = read_frame(&mut stream);
+    });
+    let session = RemoteStream::connect(
+        address,
+        &client_identity,
+        server_key,
+        None,
+        Duration::from_secs(3),
+        &Resolver::default(),
+    )
+    .unwrap();
+    let client = EngineClient::start_link(
+        Link::Remote(RemoteSpec::new(session.stream, WorkerKind::Speech)),
+        Timing::default(),
+        EngineLog::discard(),
+    );
+    let began = Instant::now();
+    let load = client.load_model(hushpen_engine::LoadSpec {
+        path: "model.bin".into(),
+        gpu: false,
+        threads: 1,
+        idle: hushpen_core::idle::Idle::KEEP,
+    });
+    assert!(matches!(
+        load.wait_timeout(Duration::from_secs(5)),
+        Some(Err(_))
+    ));
+    let job = client.transcribe(TranscribeSpec {
+        wav_path: "clip.wav".into(),
+        language: None,
+        prompt: None,
+    });
+    assert!(job.wait_timeout(Duration::from_secs(1)).is_some());
+    assert!(began.elapsed() < Duration::from_secs(5));
+    client.shutdown();
+    server_thread.join().unwrap();
+}

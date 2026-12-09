@@ -497,6 +497,70 @@ fn two_quick_dictations_both_go_in_in_the_order_they_were_spoken() {
     assert_eq!((m.state(), m.behind()), (State::Done, 0));
 }
 
+/// Run B is spoken while run A is still in the engine. B is recorded at once, but goes to the
+/// engine only after A has left it and the AI, so one paired worker is never asked twice.
+/// Both texts go in, A first, and the flow bar shows B the whole time.
+#[test]
+fn a_run_spoken_while_the_last_one_transcribes_waits_its_turn_and_loses_nothing() {
+    let mut m = two_quick_holds();
+    let stop_b = handle(&mut m, AppEvent::HoldUp, 2 * LATER);
+    assert!(stop_b.contains(&Effect::StopCapture {
+        session: 2,
+        keep: true
+    }));
+    assert!(
+        !stop_b.contains(&Effect::Transcribe { session: 2 }),
+        "B must not reach the engine while A is in it"
+    );
+    assert_eq!((m.state(), m.session()), (State::Transcribing, 2));
+    assert_eq!(
+        handle(&mut m, said(1, "first take"), 2 * LATER + 10),
+        vec![Effect::Clean {
+            session: 1,
+            raw: "first take".into()
+        }],
+        "B still waits while A is in the AI"
+    );
+    assert_eq!(
+        handle(&mut m, polished(1, "First."), 2 * LATER + 20),
+        vec![paste(1, "First."), Effect::Transcribe { session: 2 }]
+    );
+    assert_eq!((m.state(), m.session()), (State::Transcribing, 2));
+    handle(&mut m, said(2, "second take"), 2 * LATER + 30);
+    assert!(
+        handle(&mut m, polished(2, "Second."), 2 * LATER + 40).is_empty(),
+        "B's paste waits for A's"
+    );
+    assert_eq!(
+        handle(&mut m, AppEvent::Inserted { session: 1 }, 2 * LATER + 50),
+        vec![
+            done_row(1, "First."),
+            Effect::UpdatePasteLast {
+                text: "First.".into()
+            },
+            paste(2, "Second."),
+        ]
+    );
+    handle(&mut m, AppEvent::Inserted { session: 2 }, 2 * LATER + 60);
+    assert_eq!((m.state(), m.behind()), (State::Done, 0));
+}
+
+/// A failed older run lets the next recording start at once.
+#[test]
+fn a_failed_older_run_hands_the_engine_to_the_waiting_one() {
+    let mut m = two_quick_holds();
+    handle(&mut m, AppEvent::HoldUp, 2 * LATER);
+    let effects = handle(
+        &mut m,
+        AppEvent::TranscribeFailed {
+            session: 1,
+            code: "ENGINE_UNAVAILABLE",
+        },
+        2 * LATER + 10,
+    );
+    assert!(effects.contains(&Effect::Transcribe { session: 2 }));
+}
+
 #[test]
 fn the_new_session_shows_listening_while_the_older_one_finishes() {
     let mut m = reach(State::Inserting);
@@ -1070,23 +1134,23 @@ fn a_recovered_session_goes_in_after_the_older_one_that_came_back() {
         LATER + 600 + Config::default().cancelled_ms,
     );
     assert_eq!((m.state(), m.session()), (State::Transcribing, 1));
-    assert_eq!(
-        handle(&mut m, AppEvent::Recover, LATER + 1_200),
-        vec![Effect::Transcribe { session: 2 }]
+    assert!(
+        handle(&mut m, AppEvent::Recover, LATER + 1_200).is_empty(),
+        "the recovered recording waits while the older one is in the engine"
     );
     assert_eq!(
         (m.state(), m.session(), m.behind()),
         (State::Transcribing, 2, 1)
     );
-    handle(&mut m, said(2, "second"), LATER + 1_300);
-    assert!(
-        handle(&mut m, polished(2, "Second."), LATER + 1_300).is_empty(),
-        "the recovered text waits for the older one"
-    );
     handle(&mut m, transcribed(1), LATER + 1_400);
     assert_eq!(
         handle(&mut m, cleaned(1), LATER + 1_400),
-        vec![paste(1, CLEAN)]
+        vec![paste(1, CLEAN), Effect::Transcribe { session: 2 }]
+    );
+    handle(&mut m, said(2, "second"), LATER + 1_500);
+    assert!(
+        handle(&mut m, polished(2, "Second."), LATER + 1_500).is_empty(),
+        "the recovered text waits for the older paste"
     );
 }
 

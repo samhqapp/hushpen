@@ -14,6 +14,9 @@ struct Run {
     text: String,
     /// The `Insert` effect went out. A text waits until every older session has finished.
     sent: bool,
+    /// The `Transcribe` effect went out. A recording waits until every older session has
+    /// left the engine and the AI, so one paired worker serves the runs one by one.
+    working: bool,
 }
 
 impl Run {
@@ -25,6 +28,7 @@ impl Run {
             raw: String::new(),
             text: String::new(),
             sent: false,
+            working: false,
         }
     }
 
@@ -302,7 +306,10 @@ impl DictationMachine {
                 }
                 self.set_state(slot, State::Inserting, now);
                 self.slot_mut(slot).text = text;
-                self.release_insert().into_iter().collect()
+                self.release_insert()
+                    .into_iter()
+                    .chain(self.release_work())
+                    .collect()
             }
             AppEvent::Inserted { session } => {
                 let Some(slot) = self.find_sent(session) else {
@@ -393,7 +400,27 @@ impl DictationMachine {
             }
         }
         effects.extend(self.release_insert());
+        effects.extend(self.release_work());
         effects
+    }
+
+    /// The `Transcribe` of the oldest recording that waits for it, once no older session is
+    /// still in the engine or the AI. Runs start one by one, in the order they were spoken.
+    fn release_work(&mut self) -> Option<Effect> {
+        for run in self.behind.iter_mut().chain(std::iter::once(&mut self.run)) {
+            match run.state {
+                State::Cleaning => return None,
+                State::Transcribing if run.working => return None,
+                State::Transcribing => {
+                    run.working = true;
+                    return Some(Effect::Transcribe {
+                        session: run.session,
+                    });
+                }
+                _ => {}
+            }
+        }
+        None
     }
 
     /// The `Insert` of the oldest running session, once its text is ready. Only the oldest one
@@ -437,14 +464,15 @@ impl DictationMachine {
     fn stop_listening(&mut self, now: u64) -> Vec<Effect> {
         let session = self.run.session;
         self.enter(State::Transcribing, now);
-        vec![
+        let mut effects = vec![
             Effect::StopCapture {
                 session,
                 keep: true,
             },
             Effect::Cue(Cue::Stop),
-            Effect::Transcribe { session },
-        ]
+        ];
+        effects.extend(self.release_work());
+        effects
     }
 
     /// A tap: the recording is thrown away and leaves no row.
@@ -525,9 +553,7 @@ impl DictationMachine {
             self.behind.push(previous);
         }
         self.state_since = now;
-        vec![Effect::Transcribe {
-            session: held.session,
-        }]
+        self.release_work().into_iter().collect()
     }
 
     fn tick(&mut self, now: u64) -> Vec<Effect> {
