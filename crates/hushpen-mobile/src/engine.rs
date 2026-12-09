@@ -77,6 +77,7 @@ impl Engine {
                 gpu: hushpen_engine::gpu_for_load(),
                 threads: hushpen_core::threads::auto_threads(cpus),
                 idle: Idle::KEEP,
+                keep: false,
             })
             .wait_timeout(Duration::from_secs(120))
             .ok_or_else(|| MobileError::failed("speech model load timed out"))?

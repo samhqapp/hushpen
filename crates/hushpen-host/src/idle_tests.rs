@@ -14,7 +14,7 @@ use std::time::Duration;
 fn worker(kind: WorkerKind, answer: bool, remote: bool) -> (Link, Receiver<String>) {
     let protocol = match kind {
         WorkerKind::Speech => PROTOCOL_VERSION,
-        WorkerKind::Cleanup => LLM_PROTOCOL_VERSION,
+        WorkerKind::Cleanup | WorkerKind::Models => LLM_PROTOCOL_VERSION,
     };
     let (sent, received) = mpsc::channel();
     let serve = move |mut input: Box<dyn Read + Send>, mut output: Box<dyn Write + Send>| {
@@ -96,6 +96,7 @@ fn idle_speech(remote: bool) {
         gpu: false,
         threads: 1,
         idle: Idle::KEEP,
+        keep: false,
     });
     assert!(load.wait_timeout(Duration::from_secs(2)).unwrap().is_ok());
     assert_eq!(engine.status().restarts, 0);
@@ -131,6 +132,7 @@ fn active_speech(remote: bool) {
         gpu: false,
         threads: 1,
         idle: Idle::KEEP,
+        keep: false,
     });
     assert!(load.wait_timeout(Duration::from_secs(2)).unwrap().is_err());
     engine.shutdown();

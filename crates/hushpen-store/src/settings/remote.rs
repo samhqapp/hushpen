@@ -27,6 +27,9 @@ pub struct RemoteDevice {
     pub static_public_key: [u8; 32],
     pub transport: Transport,
     pub unload_rule: UnloadRule,
+    /// The speech model this computer asks a server to run (D-59), by catalog id. `None` runs
+    /// the model this computer uses.
+    pub speech_model: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,6 +154,7 @@ impl RemoteDevice {
             "staticPublicKey": self.static_public_key.to_vec(),
             "transport": match &self.transport { Transport::Lan => json!({"kind":"lan"}), Transport::Tailscale => json!({"kind":"tailscale"}), Transport::Ssh{host, tunnel} => json!({"kind":"ssh","host":host,"tunnel":tunnel}) },
             "unloadRule": match self.unload_rule { UnloadRule::KeepLoaded => json!({"kind":"keepLoaded"}), UnloadRule::AfterIdle(minutes) => json!({"kind":"afterIdle","minutes":minutes}), UnloadRule::WhenMemoryLow => json!({"kind":"whenMemoryLow"}), UnloadRule::WhileServerModeOpen => json!({"kind":"whileServerModeOpen"}) },
+            "speechModel": self.speech_model,
         })
     }
 
@@ -248,6 +252,9 @@ impl RemoteDevice {
             static_public_key,
             transport,
             unload_rule,
+            speech_model: text("speechModel")
+                .filter(|id| valid_id(id))
+                .map(str::to_owned),
         })
     }
 }

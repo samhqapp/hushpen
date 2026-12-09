@@ -1,0 +1,205 @@
+//! What a paired server holds in memory (D-59), for its Details sheet: read every few seconds
+//! while the sheet is open, with Load, Unload, and Load before you speak. Each request is one
+//! connection on a thread of its own, so a 120 s load never blocks the window.
+
+use super::{Devices, Sheet};
+use crate::hook;
+use crate::remote_models::Server;
+use futures::channel::oneshot;
+use gpui_kit::{Context, Task};
+use hushpen_core::remote::UnloadRule;
+use hushpen_core::remote::manage::{HostStatus, ModelsReply, ModelsRequest, Part};
+use std::time::Duration;
+
+/// How often the open sheet reads the memory of the server again.
+const POLL: Duration = Duration::from_secs(3);
+/// The idle time of a server whose Load before you speak goes off.
+const OFF_IDLE: u32 = 15;
+
+/// The memory of the server whose Details are open.
+#[derive(Default)]
+pub struct Memory {
+    pub device: String,
+    pub status: Option<HostStatus>,
+    /// The last read failed, in words.
+    pub error: Option<String>,
+    /// The part a Load or Unload runs for, until the server answers.
+    pub pending: Option<(Part, bool)>,
+    poll: Option<Task<()>>,
+}
+
+impl Devices {
+    /// Starts to read the memory of server `id` while its Details stay open.
+    pub(super) fn watch_memory(&mut self, id: &str, cx: &mut Context<Self>) {
+        let id = id.to_owned();
+        self.memory = Memory {
+            device: id.clone(),
+            ..Memory::default()
+        };
+        self.memory.poll = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(Some(server)) = this.update(cx, |devices, _| {
+                    let open = matches!(&devices.sheet, Some(Sheet::Detail(open)) if *open == id);
+                    open.then(|| Server::of(&devices.storage, &id))
+                }) else {
+                    break;
+                };
+                let reply = ask(server, ModelsRequest::Status).await;
+                if this
+                    .update(cx, |devices, cx| devices.read_memory(&id, reply, cx))
+                    .is_err()
+                {
+                    break;
+                }
+                cx.background_executor().timer(POLL).await;
+            }
+        }));
+    }
+
+    fn read_memory(
+        &mut self,
+        id: &str,
+        reply: Result<ModelsReply, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.memory.device != id {
+            return;
+        }
+        match reply {
+            Ok(ModelsReply::Status { status }) => {
+                self.memory.status = Some(status);
+                self.memory.error = None;
+            }
+            Ok(_) => {
+                self.memory.error = Some("The server sent an answer this app does not know.".into())
+            }
+            Err(error) => self.memory.error = Some(error),
+        }
+        cx.notify();
+    }
+
+    /// Load (always forced: it ignores the 10% rule) or Unload of one part on server `id`.
+    pub fn memory_action(&mut self, id: &str, part: Part, load: bool, cx: &mut Context<Self>) {
+        if self.memory.pending.is_some() {
+            return;
+        }
+        let request = if load {
+            let Some(file) = self.memory_file(id, part) else {
+                self.memory.error = Some("No model is picked for this part yet.".into());
+                cx.notify();
+                return;
+            };
+            ModelsRequest::Load {
+                part,
+                file,
+                force: true,
+            }
+        } else {
+            ModelsRequest::Unload { part }
+        };
+        self.memory.pending = Some((part, load));
+        hook::record_event("devices", &format!("memory {part:?} load={load}"));
+        self.send(id, request, cx);
+    }
+
+    /// Cancel of a load that runs: the server unloads the part, which also stops the load.
+    pub fn memory_cancel(&mut self, id: &str, part: Part, cx: &mut Context<Self>) {
+        self.memory.pending = Some((part, false));
+        self.send(id, ModelsRequest::Unload { part }, cx);
+    }
+
+    /// The file a Load sends: the one the server runs now, else the one this computer would
+    /// send it.
+    pub(super) fn memory_file(&self, id: &str, part: Part) -> Option<String> {
+        let status = self.memory.status.as_ref();
+        let running = status.and_then(|status| match part {
+            Part::Speech => status.speech.file.clone(),
+            Part::Cleanup => status.cleanup.file.clone(),
+        });
+        running.or_else(|| {
+            let catalog = hushpen_core::catalog::embedded();
+            let setting = |key: &str| {
+                self.storage
+                    .settings
+                    .get(key)
+                    .and_then(|value| value.as_str().map(|id| id.trim().to_owned()))
+                    .unwrap_or_default()
+            };
+            let entry = match part {
+                Part::Speech => {
+                    let picked = self
+                        .device(id)
+                        .and_then(|device| device.speech_model.clone());
+                    catalog.chosen_speech(&picked.unwrap_or_else(|| setting("dictation.modelId")))
+                }
+                Part::Cleanup => catalog.chosen_llm(&setting("cleanup.llm.modelId")),
+            };
+            entry.map(|entry| entry.files[0].file.clone())
+        })
+    }
+
+    /// Load before you speak on server `id`. On keeps every model the server holds in memory;
+    /// off goes back to unloading after 15 idle minutes. The server and this computer both
+    /// keep the choice: the server preloads after a restart, and jobs send the matching rule.
+    pub fn set_keep(&mut self, id: &str, on: bool, cx: &mut Context<Self>) {
+        let rule = if on {
+            UnloadRule::KeepLoaded
+        } else {
+            UnloadRule::AfterIdle(OFF_IDLE)
+        };
+        if self.unload(id, rule, cx).is_err() {
+            return;
+        }
+        hook::record_event("devices", &format!("keep {id} {on}"));
+        self.send(id, ModelsRequest::Keep { on }, cx);
+    }
+
+    /// Try Again after a failed load: Load before you speak loads with no memory check.
+    pub fn retry_keep(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.memory_action(id, Part::Speech, true, cx);
+    }
+
+    fn send(&mut self, id: &str, request: ModelsRequest, cx: &mut Context<Self>) {
+        let server = match Server::of(&self.storage, id) {
+            Ok(server) => server,
+            Err(error) => {
+                self.memory.error = Some(error);
+                self.memory.pending = None;
+                cx.notify();
+                return;
+            }
+        };
+        let id = id.to_owned();
+        cx.spawn(async move |this, cx| {
+            let reply = ask(Ok(server), request).await;
+            let _ = this.update(cx, |devices, cx| {
+                devices.memory.pending = None;
+                match reply {
+                    Ok(ModelsReply::Status { .. }) | Err(_) => devices.read_memory(&id, reply, cx),
+                    Ok(_) => cx.notify(),
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+}
+
+/// Runs one request on a thread of its own and waits for it without blocking.
+async fn ask(
+    server: Result<Server, String>,
+    request: ModelsRequest,
+) -> Result<ModelsReply, String> {
+    let (reply, answer) = oneshot::channel();
+    let spawned = std::thread::Builder::new()
+        .name("hushpen-server-models".into())
+        .spawn(move || {
+            let _ = reply.send(server.and_then(|server| server.call(&request)));
+        });
+    if spawned.is_err() {
+        return Err("Could not start the request.".into());
+    }
+    answer
+        .await
+        .unwrap_or_else(|_| Err("The request stopped.".into()))
+}

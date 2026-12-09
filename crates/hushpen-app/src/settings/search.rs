@@ -384,7 +384,16 @@ pub static ROWS: &[RowMeta] = &[
         "engine.idlePolicy",
         "When idle",
         &[
-            "memory", "ram", "swap", "page out", "pageout", "unload", "model", "keep",
+            "memory",
+            "ram",
+            "swap",
+            "page out",
+            "pageout",
+            "unload",
+            "model",
+            "keep",
+            "load before you speak",
+            "preload",
         ],
     ),
     RowMeta::new(
@@ -530,7 +539,7 @@ mod tests {
                 .all(|key| key.starts_with("shortcut."))
         );
         assert_eq!(keys("hotkey").len(), 6);
-        assert_eq!(keys("speak"), ["shortcut.readAloud"]);
+        assert_eq!(keys("speak"), ["shortcut.readAloud", "engine.idlePolicy"]);
         for alias in ["mute", "silence", "music", "pause"] {
             assert_eq!(keys(alias), ["audio.muteWhileDictating"]);
         }

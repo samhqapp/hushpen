@@ -85,6 +85,7 @@ pub fn attach(cx: &mut App, storage: Rc<Storage>) {
                         static_public_key: public_key,
                         transport: Transport::Lan,
                         unload_rule: UnloadRule::KeepLoaded,
+                        speech_model: None,
                     });
                     for route in [&mut settings.routes.speech, &mut settings.routes.cleanup] {
                         route.retain(|device| device != &id);

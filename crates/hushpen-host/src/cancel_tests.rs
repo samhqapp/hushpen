@@ -123,6 +123,7 @@ fn a_closed_paired_connection_fails_its_load_at_once() {
         gpu: false,
         threads: 1,
         idle: hushpen_core::idle::Idle::KEEP,
+        keep: false,
     });
     assert!(matches!(
         load.wait_timeout(Duration::from_secs(5)),

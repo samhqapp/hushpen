@@ -55,6 +55,10 @@ gpui-tray = { version = "=0.2.0", default-features = false, features = ["gpui-ki
 futures = { version = "=0.3.34", default-features = false, features = ["std"] }
 log = "=0.4.34"
 serde_json = "=1.0.151"
+# Typed JSON for the models session (versions already locked by GPUI).
+serde = { version = "=1.0.229", features = ["derive"] }
+# Free and resident memory on macOS (version already locked).
+libc = "=0.2.190"
 raw-window-handle = "=0.6.2"
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
 # Read aloud text: Markdown syntax removal and sentence bounds (versions already locked by GPUI).

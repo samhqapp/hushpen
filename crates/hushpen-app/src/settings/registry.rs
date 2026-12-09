@@ -26,6 +26,21 @@ impl Settings {
         cx.notify();
     }
 
+    /// Load before you speak is the Keep in memory rule (D-59). Off goes back to the default
+    /// rule of this system: Page out where it can, else Unload.
+    pub fn toggle_load_before_speak(&mut self, cx: &mut Context<Self>) {
+        let capabilities = hushpen_core::os::Os::current().capabilities(false, false);
+        let stored = self.stored_str("engine.idlePolicy");
+        let on = hushpen_core::idle::Policy::parse(Some(&stored), capabilities)
+            == hushpen_core::idle::Policy::Keep;
+        hook::record_event("settings", &format!("loadBeforeSpeak {}", !on));
+        // D-59: off unloads after 15 idle minutes, on every device.
+        if on {
+            self.set("engine.idleMinutes", json!(15), cx);
+        }
+        self.set_idle_policy(if on { "unload" } else { "keep" }, cx);
+    }
+
     pub fn set_idle_minutes(&mut self, value: i64, cx: &mut Context<Self>) {
         self.set("engine.idleMinutes", json!(value), cx);
         self.engine_changed(cx);

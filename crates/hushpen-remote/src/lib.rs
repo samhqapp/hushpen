@@ -12,6 +12,7 @@ pub use stream::{
 
 use hushpen_core::protocol::{self, FrameKind};
 use hushpen_core::remote::UnloadRule;
+use hushpen_core::remote::manage::{ModelsReply, ModelsRequest};
 use serde_json::json;
 use std::io::{self, Read, Write};
 
@@ -19,6 +20,31 @@ use std::io::{self, Read, Write};
 pub enum WorkerKind {
     Speech,
     Cleanup,
+    /// The `models` session of D-59: list, download, delete, load, unload, keep, status.
+    Models,
+}
+
+/// Sends one `models` request on a new connection and waits for the answer. A Download
+/// answers only after the file is fetched and verified, so this can wait for minutes.
+pub fn models_call(mut stream: RemoteStream, request: &ModelsRequest) -> io::Result<ModelsReply> {
+    select_worker(&mut stream, WorkerKind::Models)?;
+    stream.allow_idle_wait()?;
+    models_exchange(&mut stream, request)
+}
+
+fn models_exchange(
+    stream: &mut (impl Read + Write),
+    request: &ModelsRequest,
+) -> io::Result<ModelsReply> {
+    let value = serde_json::to_value(request).map_err(io::Error::other)?;
+    protocol::write_json(stream, &value).map_err(io::Error::other)?;
+    let frame = protocol::read_frame(stream)
+        .map_err(io::Error::other)?
+        .ok_or_else(|| invalid("the server closed the models session"))?;
+    if frame.kind != FrameKind::Json {
+        return Err(invalid("invalid models reply"));
+    }
+    serde_json::from_slice(&frame.payload).map_err(|_| invalid("invalid models reply"))
 }
 
 /// Selects a worker before its unchanged Hello and Ready frames.
@@ -34,6 +60,7 @@ pub fn select_worker_with_rule(
     let mut value = json!({"type": "remote_worker", "kind": match kind {
         WorkerKind::Speech => "speech",
         WorkerKind::Cleanup => "cleanup",
+        WorkerKind::Models => "models",
     }});
     if let Some(rule) = rule {
         value["unload"] = match rule {
@@ -68,6 +95,7 @@ pub fn read_worker_options(reader: &mut impl Read) -> io::Result<(WorkerKind, Op
     let kind = match value["kind"].as_str() {
         Some("speech") => WorkerKind::Speech,
         Some("cleanup") => WorkerKind::Cleanup,
+        Some("models") => WorkerKind::Models,
         _ => return Err(invalid("unknown worker kind")),
     };
     let rule = value
@@ -110,6 +138,41 @@ fn denied() -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_models_call_writes_one_request_and_reads_one_reply() {
+        let mut reply = Vec::new();
+        protocol::write_json(&mut reply, &json!({"type":"done"})).unwrap();
+        struct Both(std::io::Cursor<Vec<u8>>, Vec<u8>);
+        impl Read for Both {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                self.0.read(buf)
+            }
+        }
+        impl Write for Both {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.1.write(buf)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut both = Both(std::io::Cursor::new(reply), Vec::new());
+        assert_eq!(
+            models_exchange(&mut both, &ModelsRequest::List).unwrap(),
+            ModelsReply::Done
+        );
+        let sent = protocol::read_frame(&mut both.1.as_slice())
+            .unwrap()
+            .unwrap();
+        assert_eq!(sent.payload, br#"{"type":"list"}"#);
+        let mut bytes = Vec::new();
+        select_worker(&mut bytes, WorkerKind::Models).unwrap();
+        assert_eq!(
+            read_worker(&mut bytes.as_slice()).unwrap(),
+            WorkerKind::Models
+        );
+    }
 
     #[test]
     fn worker_selection_preserves_optional_unload_rules() {

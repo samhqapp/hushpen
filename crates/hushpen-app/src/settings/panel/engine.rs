@@ -10,17 +10,9 @@ use hushpen_core::os::Os;
 /// The thread counts offered besides Automatic, up to the CPUs of this computer.
 const THREAD_CHOICES: [i64; 7] = [1, 2, 4, 6, 8, 12, 16];
 
-/// The choices of this system with the line under the row for each.
+/// The choices of this system with the line under the row for each. Keep in memory is the
+/// Load before you speak switch now (D-59), so the menu offers only the rules that unload.
 const IDLE_CHOICES: &[(Policy, &str, &str)] = &[
-    (
-        Policy::Keep,
-        "Keep in memory",
-        if matches!(Os::current(), Os::Mac) {
-            "Stays loaded. macOS swaps it out when memory runs low."
-        } else {
-            "Stays loaded in memory."
-        },
-    ),
     (
         Policy::PageOut,
         "Page out",
@@ -38,8 +30,81 @@ fn stored_policy(page: &Page, cx: &App) -> Policy {
     Policy::parse(Some(&stored), Os::current().capabilities(false, false))
 }
 
+/// The speech model of this computer, with the memory it takes once loaded.
+fn speech_model(page: &Page, cx: &App) -> (String, String) {
+    let stored = page.settings.read(cx).stored_str("dictation.modelId");
+    hushpen_core::catalog::embedded()
+        .chosen_speech(stored.trim())
+        .map_or_else(
+            || ("The speech model".to_owned(), "N/A".to_owned()),
+            |entry| {
+                let name = entry.name.as_str();
+                let name = name.split_once(" by ").map_or(name, |(model, _)| model);
+                (
+                    name.to_owned(),
+                    format!("{:.1} GB", entry.bytes() as f64 / 1e9),
+                )
+            },
+        )
+}
+
+/// Load before you speak (D-59): on keeps the speech model loaded at all times, so dictation
+/// starts at once. It is the old Keep in memory choice of When idle, so it reads and writes
+/// `engine.idlePolicy` and the stored choice carries over.
+pub fn load_before_speak(page: &Page, cx: &mut App) -> AnyElement {
+    let on = stored_policy(page, cx) == Policy::Keep;
+    let (name, size) = speech_model(page, cx);
+    let detail = if on {
+        format!("{name} is ready. Uses about {size} while on.")
+    } else {
+        format!("Dictation starts at once. Uses about {size} while on.")
+    };
+    page.toggle(
+        "engine.loadBeforeSpeak",
+        "Load before you speak",
+        &detail,
+        on,
+        slots::LOAD_BEFORE_SPEAK,
+        Settings::toggle_load_before_speak,
+    )
+}
+
+/// While Load before you speak is on, When idle and Idle time read what it does, dimmed.
+fn kept(
+    page: &Page,
+    name: &'static str,
+    title: &'static str,
+    detail: &str,
+    current: String,
+    slot: usize,
+) -> AnyElement {
+    crate::ui::menu_row(
+        page.palette,
+        detail,
+        crate::ui::PopUp {
+            id: super::settings_id(name),
+            label: title,
+            current,
+            enabled: false,
+            focus: &page.focus[slot],
+            menu: None,
+        },
+        |_| {},
+    )
+}
+
 pub fn idle_policy(page: &Page, cx: &mut App) -> AnyElement {
     let policy = stored_policy(page, cx);
+    if policy == Policy::Keep {
+        return kept(
+            page,
+            "engine.idlePolicy",
+            "When idle",
+            "Stays loaded while Load before you speak is on",
+            "Keep in memory".to_owned(),
+            slots::IDLE_POLICY,
+        );
+    }
     let (_, label, detail) = IDLE_CHOICES
         .iter()
         .find(|(choice, ..)| *choice == policy)
@@ -75,17 +140,24 @@ pub fn idle_policy(page: &Page, cx: &mut App) -> AnyElement {
     )
 }
 
-/// The idle time counts only for Page out and Unload, so Keep in memory hides the row.
+/// The idle time counts only for Page out and Unload, so it is dim while the model stays loaded.
 pub fn idle_minutes(page: &Page, cx: &mut App) -> Vec<AnyElement> {
-    if stored_policy(page, cx) == Policy::Keep {
-        return Vec::new();
-    }
     let stored = page
         .settings
         .read(cx)
         .stored_f64("engine.idleMinutes")
         .unwrap_or(15.0) as i64;
     let detail = "Counted from the end of the last dictation or read-aloud.";
+    if stored_policy(page, cx) == Policy::Keep {
+        return vec![kept(
+            page,
+            "engine.idleMinutes",
+            "Idle time",
+            detail,
+            format!("{stored} minutes"),
+            slots::IDLE_MINUTES,
+        )];
+    }
     let menu = page.picker_open("engine.idleMinutes", cx).then(|| {
         let mut values = vec![5, 15, 30, 60, stored];
         values.sort_unstable();

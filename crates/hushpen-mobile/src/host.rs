@@ -1116,7 +1116,8 @@ mod tests {
                     path: destination,
                     gpu: false,
                     threads: 2,
-                    idle: hushpen_core::idle::Idle::KEEP
+                    idle: hushpen_core::idle::Idle::KEEP,
+                    keep: false,
                 })
                 .wait_timeout(Duration::from_secs(120))
                 .unwrap()

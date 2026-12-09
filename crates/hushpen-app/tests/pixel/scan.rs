@@ -267,6 +267,15 @@ fn reason(line: Line, nodes: &[Node]) -> Option<&'static str> {
         {
             return Some("a group line that an open menu cuts");
         }
+        // The menu covers the page, so a line wholly inside it is its own separator.
+        if line.horizontal
+            && line.at > low
+            && line.at < high
+            && line.from > start + TOLERANCE
+            && line.to < end - TOLERANCE
+        {
+            return Some("a separator between options of a menu");
+        }
     }
     if visible()
         .filter(|node| node.is("Slider"))

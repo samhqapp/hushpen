@@ -8,7 +8,7 @@ static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 /// Writes `bytes` to a unique temp file next to `path`, fsyncs it, and renames
 /// it over `path`. A reader sees the old file or the new one, never a mix.
-pub(crate) fn write(path: &Path, bytes: &[u8]) -> Result<()> {
+pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     write_with_mode(path, bytes, None)
 }
 

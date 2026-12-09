@@ -4,12 +4,17 @@
 mod cancel_tests;
 #[cfg(test)]
 mod idle_tests;
+mod models;
 mod session;
+pub use models::preload;
 pub use session::serve_session;
 
 use hushpen_core::idle::{Idle, IdleAction};
+use hushpen_core::memory;
 use hushpen_core::remote::UnloadRule;
-use hushpen_engine::{ChildSpec, EngineClient, EngineLog, LlmClient, Timing};
+use hushpen_engine::{
+    ChildSpec, EngineClient, EngineLog, EngineState, LlmClient, LoadSpec, Timing,
+};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,6 +32,11 @@ pub struct Workers {
     pub(crate) cleanup_rule: Mutex<UnloadRule>,
     pub(crate) os: hushpen_core::os::Os,
     pub(crate) system_cleanup: bool,
+    /// Load before you speak (D-59): every rule is KeepLoaded and speech reloads with no check.
+    pub(crate) keep: AtomicBool,
+    /// The speech model the keeper brings back after a crash. An Unload or a memory-low
+    /// unload clears it, so the keeper never undoes them.
+    pub(crate) wanted: Mutex<Option<LoadSpec>>,
     activity: Mutex<Activity>,
     memory_changed: Condvar,
     memory_epoch: Mutex<u64>,
@@ -118,6 +128,8 @@ impl Workers {
             cleanup_rule: Mutex::new(UnloadRule::KeepLoaded),
             os,
             system_cleanup,
+            keep: AtomicBool::new(false),
+            wanted: Mutex::new(None),
             activity: Mutex::new(Activity::default()),
             memory_changed: Condvar::new(),
             memory_epoch: Mutex::new(0),
@@ -167,6 +179,37 @@ impl Workers {
         self.rule_changed();
     }
 
+    /// The rule a session runs under: its own, unless Load before you speak is on.
+    pub(crate) fn session_rule(&self, requested: UnloadRule) -> UnloadRule {
+        if self.keep.load(Ordering::Acquire) {
+            UnloadRule::KeepLoaded
+        } else {
+            requested
+        }
+    }
+
+    /// D-59 auto reload: a speech model gone after a crash comes back once memory allows.
+    fn reload_wanted(&self) {
+        let Some(spec) = lock(&self.wanted).clone() else {
+            return;
+        };
+        let status = self.speech.status();
+        if status.state != EngineState::Ready
+            || (status.model.is_some() && status.held_back.is_none())
+            || self.speech_busy.load(Ordering::Acquire)
+        {
+            return;
+        }
+        if !spec.keep
+            && let Some((total, available)) = memory::system()
+            && !memory::room_after_load(total, available, memory::need_for(&spec.path))
+        {
+            return;
+        }
+        log::info!("MODEL_RELOAD {}", spec.path.display());
+        drop(self.speech.load_model(spec));
+    }
+
     pub(crate) fn rule_changed(&self) {
         let mut epoch = lock(&self.memory_epoch);
         *epoch = epoch.wrapping_add(1);
@@ -182,6 +225,7 @@ impl Workers {
         if *lock(&self.speech_rule) == UnloadRule::WhenMemoryLow
             && !self.speech_busy.load(Ordering::Acquire)
         {
+            *lock(&self.wanted) = None;
             self.speech.unload();
         }
         if *lock(&self.cleanup_rule) == UnloadRule::WhenMemoryLow
@@ -228,6 +272,20 @@ pub fn memory_low(meminfo: &str, pressure: &str) -> bool {
                 .and_then(|value| value.parse::<f64>().ok())
                 .is_some_and(|value| value >= 1.0)
     })
+}
+
+/// Checks every 30 seconds for a speech model to bring back. Ends with the workers.
+pub fn keep_models(workers: &Arc<Workers>) {
+    let workers = Arc::downgrade(workers);
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_secs(30));
+            let Some(workers) = workers.upgrade() else {
+                return;
+            };
+            workers.reload_wanted();
+        }
+    });
 }
 
 pub struct MemoryWatch {

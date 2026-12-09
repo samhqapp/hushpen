@@ -36,6 +36,7 @@ use hushpen_app::voices::{Parts as VoiceParts, VoiceLibrary};
 use hushpen_core::error::ENGINE_BAD_AUDIO;
 use hushpen_core::onboarding::{Session, Step};
 use hushpen_core::os::Os;
+use hushpen_core::remote::manage::{HostStatus, InMemory, MemoryState};
 use hushpen_core::remote::{Device, DeviceKind, Health, Probe, Serves, UnloadRule, remote_hosts};
 use hushpen_core::shortcut::{Bindings, Combo, Conflict, Platform};
 use hushpen_core::update::{Offer, Version};
@@ -177,8 +178,13 @@ pub enum Scene {
     DevicesBottom,
     /// Add a Device in one of its states.
     DevicesAdd(AddShot),
-    /// The details of a server that unloads its models after 30 idle minutes.
+    /// The details of a server that unloads its models after 30 idle minutes: its speech model
+    /// in memory, its cleanup model not loaded, and Load before you speak off.
     DevicesDetail,
+    /// The same server with Load before you speak on and a load that failed for memory.
+    DevicesKeep,
+    /// Models with the device pop-up open: This Mac, the paired servers, and Add Device.
+    ModelsDevice,
 }
 
 /// What the Add a Device sheet shows.
@@ -396,6 +402,8 @@ impl Scene {
             Scene::DevicesBottom => "devices-bottom".into(),
             Scene::DevicesAdd(shot) => shot.key().into(),
             Scene::DevicesDetail => "devices-detail".into(),
+            Scene::DevicesKeep => "devices-detail-keep".into(),
+            Scene::ModelsDevice => "models-device".into(),
         }
     }
 
@@ -448,14 +456,22 @@ impl Scene {
     fn on_devices(self) -> bool {
         matches!(
             self,
-            Scene::Devices | Scene::DevicesBottom | Scene::DevicesAdd(_) | Scene::DevicesDetail
+            Scene::Devices
+                | Scene::DevicesBottom
+                | Scene::DevicesAdd(_)
+                | Scene::DevicesDetail
+                | Scene::DevicesKeep
         )
     }
 
     pub fn devices() -> Vec<Scene> {
         let mut scenes = vec![Scene::Devices, Scene::DevicesBottom];
         scenes.extend(AddShot::ALL.into_iter().map(Scene::DevicesAdd));
-        scenes.push(Scene::DevicesDetail);
+        scenes.extend([
+            Scene::DevicesDetail,
+            Scene::DevicesKeep,
+            Scene::ModelsDevice,
+        ]);
         scenes
     }
 
@@ -495,6 +511,7 @@ impl Scene {
                 | Scene::VoicesAdd
                 | Scene::DevicesAdd(_)
                 | Scene::DevicesDetail
+                | Scene::DevicesKeep
         )
     }
 }
@@ -530,6 +547,7 @@ fn seed_devices(storage: &Storage) {
             static_public_key: [7; 32],
             transport,
             unload_rule,
+            speech_model: None,
         };
     let both = Serves {
         speech: true,
@@ -1309,9 +1327,16 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
         | Scene::ModelsDetails
         | Scene::ModelsSearch
         | Scene::ModelsNoMatch => seed_models(&storage),
-        Scene::Devices | Scene::DevicesBottom | Scene::DevicesAdd(_) | Scene::DevicesDetail => {
-            seed_devices(&storage)
+        Scene::ModelsDevice => {
+            seed_models(&storage);
+            seed_devices(&storage);
+            storage.remote.seed_health(device_health());
         }
+        Scene::Devices
+        | Scene::DevicesBottom
+        | Scene::DevicesAdd(_)
+        | Scene::DevicesDetail
+        | Scene::DevicesKeep => seed_devices(&storage),
         // Automatic names the CPU count, which differs between machines.
         Scene::Menu(_) => storage
             .settings
@@ -1652,11 +1677,64 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
     if let (Scene::DevicesAdd(shot), Some(devices)) = (scene, devices_entity.borrow().as_ref()) {
         stage_add_sheet(&mut cx, handle, devices, shot);
     }
+    if let (Scene::DevicesDetail | Scene::DevicesKeep, Some(devices)) =
+        (scene, devices_entity.borrow().as_ref())
+    {
+        stage_memory(&mut cx, devices, matches!(scene, Scene::DevicesKeep));
+    }
     let image = cx.capture_screenshot(handle).expect("capture the window");
     let nodes = cx
         .update_window(handle, |_, window, _| nodes_of(window))
         .expect("read the elements");
     Shot { image, nodes }
+}
+
+/// What the Office server reports in memory. With `keep`, Load before you speak is on and the
+/// speech load failed for memory; else speech is loaded and cleanup is not.
+fn stage_memory(cx: &mut HeadlessAppContext, devices: &Entity<Devices>, keep: bool) {
+    const GB: u64 = 1_000_000_000;
+    let part = |file: &str, state, bytes, detail: Option<&str>| InMemory {
+        file: Some(file.into()),
+        state,
+        bytes,
+        need: if file.starts_with("s1") {
+            8 * GB / 10
+        } else {
+            11 * GB / 10
+        },
+        detail: detail.map(str::to_owned),
+    };
+    let speech = if keep {
+        part(
+            "nemotron-labs-unified-asr-0.6b-q8_0.gguf",
+            MemoryState::Failed,
+            0,
+            Some("Office server has 0.6 GB free; it needs 1.1 GB"),
+        )
+    } else {
+        part(
+            "nemotron-labs-unified-asr-0.6b-q8_0.gguf",
+            MemoryState::Loaded,
+            11 * GB / 10,
+            None,
+        )
+    };
+    let status = HostStatus {
+        speech,
+        cleanup: part("s1-mini.gguf", MemoryState::NotLoaded, 0, None),
+        keep,
+        total: 8 * GB,
+        available: if keep { 6 * GB / 10 } else { 4 * GB },
+    };
+    devices.update(cx, |devices, cx| {
+        if keep {
+            let _ = devices.unload("office", UnloadRule::KeepLoaded, cx);
+        }
+        devices.memory.status = Some(status);
+        devices.memory.error = None;
+        cx.notify();
+    });
+    cx.run_until_parked();
 }
 
 /// Opens the view of `scene` and does what it shows.
@@ -1871,9 +1949,13 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             click(cx, handle, "sidebar.devices");
             click_scrolled(cx, handle, "devices.add");
         }
-        Scene::DevicesDetail => {
+        Scene::DevicesDetail | Scene::DevicesKeep => {
             click(cx, handle, "sidebar.devices");
             click_scrolled(cx, handle, "devices.device.office.info");
+        }
+        Scene::ModelsDevice => {
+            click(cx, handle, "sidebar.models");
+            click(cx, handle, "models.device");
         }
         Scene::EndpointFailure => {
             click(cx, handle, "sidebar.settings");

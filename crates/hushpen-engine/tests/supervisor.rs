@@ -102,6 +102,7 @@ fn unload_cancels_a_startup_load_before_ready_and_restart() {
         gpu: false,
         threads: 1,
         idle: hushpen_core::idle::Idle::KEEP,
+        keep: false,
     });
     client.unload();
     assert!(matches!(
@@ -170,6 +171,7 @@ fn unload_discards_a_late_loaded_reply_and_does_not_reload_after_restart() {
         gpu: false,
         threads: 1,
         idle: hushpen_core::idle::Idle::KEEP,
+        keep: false,
     });
     assert!(
         client.wait_for(Duration::from_secs(2), |status| status.state

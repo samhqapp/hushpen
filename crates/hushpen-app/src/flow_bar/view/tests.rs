@@ -361,11 +361,13 @@ fn the_wave_never_moves_up_or_down() {
             ..Props::new(BarState::Transcribing)
         }));
     }
-    looks.extend((0..400).map(|frame| Props {
-        levels: (0..WAVE_BARS)
-            .map(|bar| ((frame + bar as u64 * 7) % 23) as f32 / 22.0)
-            .collect(),
-        ..Props::new(BarState::Listening)
+    looks.extend((0..400).map(|frame| {
+        Props {
+            levels: (0..WAVE_BARS)
+                .map(|bar| ((frame + bar as u64 * 7) % 23) as f32 / 22.0)
+                .collect(),
+            ..Props::new(BarState::Listening)
+        }
     }));
     for props in &looks {
         let wave = drawn_wave(props).unwrap();

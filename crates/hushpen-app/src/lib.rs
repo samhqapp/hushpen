@@ -41,6 +41,7 @@ pub mod net;
 pub mod onboarding;
 pub mod read_aloud;
 pub mod remote_jobs;
+pub mod remote_models;
 pub mod settings;
 pub mod shell;
 pub mod shortcuts;

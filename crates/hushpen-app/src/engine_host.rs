@@ -201,6 +201,11 @@ pub fn wanted_load(
             hushpen_core::idle::Worker::Speech,
             hushpen_core::os::Os::current().capabilities(false, false),
         ),
+        // Load before you speak is the Keep rule (D-59): no unload, reload at once after a crash.
+        keep: hushpen_core::idle::Policy::parse(
+            settings.get("engine.idlePolicy").and_then(Value::as_str),
+            hushpen_core::os::Os::current().capabilities(false, false),
+        ) == hushpen_core::idle::Policy::Keep,
     })
 }
 

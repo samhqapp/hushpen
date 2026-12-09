@@ -317,6 +317,18 @@ impl Shell {
     /// Shows the model library in the Models view and repaints when it changes.
     pub fn attach_models(&mut self, models: Entity<Models>, cx: &mut Context<Self>) {
         cx.observe(&models, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(
+            &models,
+            |shell, _, intent: &models::ModelsIntent, cx| match intent {
+                models::ModelsIntent::AddDevice => {
+                    shell.select(View::Devices, cx);
+                    if let Some(devices) = shell.devices.clone() {
+                        devices.update(cx, |devices, cx| devices.open_add(cx));
+                    }
+                }
+            },
+        )
+        .detach();
         let scroll = self.content_scroll.clone();
         models.update(cx, |models, _| models.use_scroll(scroll));
         self.models = Some(models);

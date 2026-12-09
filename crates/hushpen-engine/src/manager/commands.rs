@@ -102,6 +102,7 @@ impl Manager {
                 self.model = None;
                 self.gpu = false;
                 self.current = None;
+                self.held_back = None;
                 self.publish();
             }
             Cmd::Shutdown => {}

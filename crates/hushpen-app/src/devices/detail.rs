@@ -3,7 +3,7 @@
 
 use super::panel;
 use super::sheet::{self, Page};
-use super::{Devices, Picker, Request, focus};
+use super::{Devices, Picker, Request, focus, server};
 use crate::hook;
 use crate::theme::{Palette, size, space};
 use crate::ui::{self, Kind};
@@ -32,6 +32,9 @@ pub(super) fn render(
     let name = device.device.name.clone();
     let mut body = Vec::new();
     body.extend(sheet::notice(palette, state));
+    if device.device.kind == DeviceKind::Server {
+        body.push(server::in_memory(palette, devices, device, cx));
+    }
     body.push(unload_section(palette, devices, device, cx));
     body.push(facts(palette, devices, device, cx));
     body.push(rename(palette, devices, device, cx));
@@ -124,7 +127,22 @@ fn unload_section(
 ) -> AnyElement {
     let state = devices.read(cx);
     let rule = device.unload_rule;
-    let allowed = allowed_rules(device.device.os);
+    let server = device.device.kind == DeviceKind::Server;
+    let footer = Some("Asleep on the lists means this rule unloaded the models.".to_owned());
+    // On a server, Load before you speak takes the place of Keep in memory (D-59).
+    let mut rows = Vec::new();
+    if server {
+        rows.push(server::keep_row(palette, devices, device, cx));
+        if rule == UnloadRule::KeepLoaded {
+            rows.extend(server::kept_rows(palette, devices, cx));
+            return sheet::section(palette, "detail.unload", rows, footer);
+        }
+    }
+    let allowed: Vec<UnloadKind> = allowed_rules(device.device.os)
+        .iter()
+        .copied()
+        .filter(|kind| !server || *kind != UnloadKind::KeepLoaded)
+        .collect();
     let id = device.device.id.clone();
     let menu = (state.menu == Some(Picker::Rule)).then(|| {
         allowed.iter().fold(
@@ -156,7 +174,7 @@ fn unload_section(
             },
         )
     });
-    let mut rows = vec![ui::menu_row(
+    rows.push(ui::menu_row(
         palette,
         "What the device does with loaded models",
         ui::PopUp {
@@ -168,7 +186,7 @@ fn unload_section(
             menu,
         },
         sheet::toggle(devices, Picker::Rule),
-    )];
+    ));
     if let UnloadRule::AfterIdle(current) = rule {
         let mut choices = IDLE_MINUTES.to_vec();
         if !choices.contains(&current) {
@@ -213,12 +231,7 @@ fn unload_section(
             sheet::toggle(devices, Picker::IdleTime),
         ));
     }
-    sheet::section(
-        palette,
-        "detail.unload",
-        rows,
-        Some("Asleep on the lists means this rule unloaded the models.".into()),
-    )
+    sheet::section(palette, "detail.unload", rows, footer)
 }
 
 /// The status with Check Now, how this computer reaches the device, and what it runs.

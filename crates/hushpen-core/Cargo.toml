@@ -14,3 +14,7 @@ workspace = true
 [dependencies]
 # The JSON export lists the keys in the order the writer inserts them.
 serde_json = { workspace = true, features = ["preserve_order"] }
+serde.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc.workspace = true

@@ -4,6 +4,7 @@ use hushpen_core::error;
 use hushpen_core::llm_protocol::{LLM_PROTOCOL_VERSION, LlmEvent, LlmRequest};
 use hushpen_core::protocol::{Event, FrameKind, PROTOCOL_VERSION, Request, read_frame, write_json};
 use hushpen_core::remote::UnloadRule;
+use hushpen_core::remote::manage::Part;
 use hushpen_engine::{
     ImportSpec, JobOutcome, LlmOutcome, LlmSpec, LlmWork, LoadSpec, TranscribeSpec,
 };
@@ -30,13 +31,17 @@ pub fn serve_session(
     rule: UnloadRule,
 ) -> io::Result<()> {
     let (kind, requested_rule) = read_worker_options(&mut stream)?;
+    if kind == WorkerKind::Models {
+        return crate::models::serve(stream, &workers, data);
+    }
     let rule = requested_rule.unwrap_or(rule);
     if !rule.allowed_on(workers.os) {
         return Err(invalid("unload rule is unavailable on this host"));
     }
+    let rule = workers.session_rule(rule);
     let gate = match kind {
         WorkerKind::Speech => workers.speech_session.as_ref(),
-        WorkerKind::Cleanup => &workers.cleanup_session,
+        WorkerKind::Cleanup | WorkerKind::Models => &workers.cleanup_session,
     };
     let _guard = gate.try_lock().map_err(|_| {
         io::Error::new(
@@ -46,7 +51,7 @@ pub fn serve_session(
     })?;
     *lock(match kind {
         WorkerKind::Speech => &workers.speech_rule,
-        WorkerKind::Cleanup => &workers.cleanup_rule,
+        WorkerKind::Cleanup | WorkerKind::Models => &workers.cleanup_rule,
     }) = rule;
     workers.rule_changed();
     stream.allow_idle_wait()?;
@@ -131,7 +136,7 @@ pub fn serve_session(
     for job in lock(&jobs).values() {
         match kind {
             WorkerKind::Speech => workers.speech.cancel(*job),
-            WorkerKind::Cleanup => workers.cleanup.cancel(*job),
+            WorkerKind::Cleanup | WorkerKind::Models => workers.cleanup.cancel(*job),
         }
     }
     result
@@ -140,7 +145,7 @@ pub fn serve_session(
 fn send(output: &Output, value: &Value) -> io::Result<()> {
     write_json(&mut *lock(output), value).map_err(io::Error::other)
 }
-fn invalid(message: &str) -> io::Error {
+pub(crate) fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
@@ -206,12 +211,15 @@ fn worker_threads(threads: u32, cores: usize) -> io::Result<usize> {
     Ok((threads as usize).min(cores.max(1)))
 }
 
-fn host_cores() -> usize {
+pub(crate) fn host_cores() -> usize {
     std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
 }
 
 /// The catalog pin of a requested model file and the host folder it belongs in.
-fn pin(incoming: &str, kind: ModelKind) -> io::Result<(&'static str, &'static catalog::ModelFile)> {
+pub(crate) fn pin(
+    incoming: &str,
+    kind: ModelKind,
+) -> io::Result<(&'static str, &'static catalog::ModelFile)> {
     let filename = incoming
         .rsplit(['/', '\\'])
         .next()
@@ -233,11 +241,12 @@ fn pin(incoming: &str, kind: ModelKind) -> io::Result<(&'static str, &'static ca
 /// One download at a time, so two sessions never write the same partial file.
 static FETCHING: Mutex<()> = Mutex::new(());
 
-type Download<'a> = &'a dyn Fn(&hushpen_store::net::download::Spec) -> Result<(), String>;
+pub(crate) type Download<'a> =
+    &'a dyn Fn(&hushpen_store::net::download::Spec) -> Result<(), String>;
 
 /// A catalog model the host does not have yet is downloaded and verified first, then checked
 /// like any other. A file that exists but fails verification is refused, never replaced.
-fn fetch_model(
+pub(crate) fn fetch_model(
     data: &Path,
     incoming: &str,
     kind: ModelKind,
@@ -280,7 +289,7 @@ fn fetch_model(
 }
 
 /// The real transfer: Hugging Face only, pinned size and sha256, `.verified` stamp on success.
-fn download(spec: &hushpen_store::net::download::Spec) -> Result<(), String> {
+pub(crate) fn download(spec: &hushpen_store::net::download::Spec) -> Result<(), String> {
     use hushpen_store::net::download::Downloader;
     use hushpen_store::net::fetch::UreqFetcher;
     use hushpen_store::net::policy::Policy;
@@ -295,7 +304,7 @@ fn download(spec: &hushpen_store::net::download::Spec) -> Result<(), String> {
         .map_err(|failure| failure.detail)
 }
 
-fn model_path(data: &Path, incoming: &str, kind: ModelKind) -> io::Result<PathBuf> {
+pub(crate) fn model_path(data: &Path, incoming: &str, kind: ModelKind) -> io::Result<PathBuf> {
     let (folder, pin) = pin(incoming, kind)?;
     let root = data.join(folder).canonicalize()?;
     let path = root.join(&pin.file).canonicalize()?;
@@ -338,6 +347,7 @@ fn speech(
         }
         Request::Ping => send(output, &Event::Pong.to_json()),
         Request::Unload => {
+            *lock(&workers.wanted) = None;
             workers.speech.unload();
             Ok(())
         }
@@ -354,12 +364,16 @@ fn speech(
                     );
                 }
             };
-            if let Err(problem) = pin(&path, ModelKind::Speech) {
-                return send(
-                    output,
-                    &Event::error(None, error::ENGINE_LOAD_FAILED, problem.to_string()).to_json(),
-                );
-            }
+            let file = match pin(&path, ModelKind::Speech) {
+                Ok((_, pin)) => pin.file.clone(),
+                Err(problem) => {
+                    return send(
+                        output,
+                        &Event::error(None, error::ENGINE_LOAD_FAILED, problem.to_string())
+                            .to_json(),
+                    );
+                }
+            };
             if workers.speech_busy.swap(true, Ordering::AcqRel) {
                 return Err(invalid("speech worker is busy"));
             }
@@ -370,23 +384,33 @@ fn speech(
             // A missing model downloads on this thread, so the session keeps answering pings.
             std::thread::spawn(move || {
                 let _activity = activity;
-                let load = fetch_model(&data, &path, ModelKind::Speech, &download).map(|path| {
-                    workers.speech.load_model(LoadSpec {
+                let spec =
+                    fetch_model(&data, &path, ModelKind::Speech, &download).map(|path| LoadSpec {
                         path,
                         gpu,
                         threads,
                         idle: idle(rule),
-                    })
+                        keep: workers.keep.load(Ordering::Acquire),
+                    });
+                let load = spec.as_ref().map(|spec| {
+                    workers
+                        .speech
+                        .load_model(spec.clone())
+                        .wait_timeout(Duration::from_secs(120))
                 });
-                let event = match load.map(|load| load.wait_timeout(Duration::from_secs(120))) {
+                let event = match load {
                     Err(problem) => {
                         Event::error(None, error::ENGINE_LOAD_FAILED, problem.to_string())
                     }
-                    Ok(Some(Ok(loaded))) => Event::Loaded {
-                        model: loaded.model,
-                        ms: loaded.ms,
-                        gpu: loaded.gpu,
-                    },
+                    Ok(Some(Ok(loaded))) => {
+                        *lock(&workers.wanted) = spec.ok();
+                        crate::models::remember(&data, Part::Speech, &file);
+                        Event::Loaded {
+                            model: loaded.model,
+                            ms: loaded.ms,
+                            gpu: loaded.gpu,
+                        }
+                    }
                     Ok(Some(Err(failure))) => {
                         Event::error(None, error::ENGINE_LOAD_FAILED, failure.detail)
                     }
@@ -602,6 +626,7 @@ fn cleanup(
             // A missing model downloads on this thread, so the session keeps answering pings.
             std::thread::spawn(move || {
                 let _activity = activity;
+                let file = path.clone();
                 let path = if workers.system_cleanup {
                     Ok(PathBuf::from("system"))
                 } else {
@@ -621,12 +646,19 @@ fn cleanup(
                     Err(problem) => {
                         LlmEvent::error(None, error::LLM_LOAD_FAILED, problem.to_string())
                     }
-                    Ok(Some(Ok(done))) => LlmEvent::Loaded {
-                        model: done.model,
-                        ms: done.ms,
-                        gpu: done.gpu,
-                        backend: done.backend,
-                    },
+                    Ok(Some(Ok(done))) => {
+                        if !workers.system_cleanup
+                            && let Ok((_, pin)) = pin(&file, ModelKind::Cleanup)
+                        {
+                            crate::models::remember(&data, Part::Cleanup, &pin.file);
+                        }
+                        LlmEvent::Loaded {
+                            model: done.model,
+                            ms: done.ms,
+                            gpu: done.gpu,
+                            backend: done.backend,
+                        }
+                    }
                     Ok(Some(Err(failure))) => {
                         LlmEvent::error(None, error::LLM_LOAD_FAILED, failure.detail)
                     }

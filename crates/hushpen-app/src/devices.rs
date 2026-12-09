@@ -3,7 +3,9 @@
 mod add;
 mod detail;
 mod focus;
+pub mod memory;
 pub mod panel;
+mod server;
 pub mod sheet;
 
 use crate::storage::Storage;
@@ -102,6 +104,8 @@ pub struct Devices {
     /// The Devices page shows, so it keeps probing.
     visible: bool,
     reprobe: Option<Task<()>>,
+    /// What the server whose Details are open holds in memory.
+    pub memory: memory::Memory,
 }
 
 impl EventEmitter<Request> for Devices {}
@@ -132,6 +136,7 @@ impl Devices {
             search: cx.new(|cx| InputState::new(window, cx).placeholder("Search")),
             visible: false,
             reprobe: None,
+            memory: memory::Memory::default(),
             name: cx.new(|cx| InputState::new(window, cx).placeholder("Device name")),
         }
     }
@@ -232,7 +237,7 @@ impl Devices {
     /// The name of the model that `device` (this computer for `None`) runs for `kind`, without
     /// its maker, so `S1-mini by Superwhisper` fits its column as `S1-mini`. Every device loads
     /// the model chosen on this computer, except that a phone cleans up text with the model of
-    /// its system.
+    /// its system and a server runs the speech model Models picked for it.
     pub fn model(&self, kind: ModelKind, device: Option<&RemoteDevice>) -> Option<String> {
         let chosen = |key: &str| {
             self.storage
@@ -245,7 +250,12 @@ impl Devices {
         let entry = match (kind, device.map(|device| device.device.os)) {
             (ModelKind::Cleanup, Some(Os::Android)) => return Some("Gemini Nano".into()),
             (ModelKind::Cleanup, Some(Os::Ios)) => return Some("Apple Intelligence".into()),
-            (ModelKind::Speech, _) => catalog.chosen_speech(&chosen("dictation.modelId")),
+            (ModelKind::Speech, _) => catalog.chosen_speech(
+                // A server can run its own speech model, picked in Models (D-59).
+                &device
+                    .and_then(|device| device.speech_model.clone())
+                    .unwrap_or_else(|| chosen("dictation.modelId")),
+            ),
             (ModelKind::Cleanup, _) => catalog.chosen_llm(&chosen("cleanup.llm.modelId")),
         };
         entry.map(|entry| {
@@ -307,6 +317,7 @@ impl Devices {
         self.progress.clear();
         self.menu = None;
         self.forgetting = false;
+        self.memory = memory::Memory::default();
         cx.notify();
     }
 
@@ -322,10 +333,14 @@ impl Devices {
             let name = device.device.name.clone();
             self.name
                 .update(cx, |input, cx| input.set_value(name, window, cx));
+            let server = device.device.kind == hushpen_core::remote::DeviceKind::Server;
             self.sheet = Some(Sheet::Detail(id.into()));
             self.notice = None;
             self.menu = None;
             self.forgetting = false;
+            if server {
+                self.watch_memory(id, cx);
+            }
             cx.notify();
         }
     }
