@@ -307,7 +307,10 @@ fn selected_view(scene: Scene) -> Option<View> {
         | Scene::Voices
         | Scene::VoicesAdd
         | Scene::DevicesAdd(_)
-        | Scene::DevicesDetail => None,
+        | Scene::DevicesDetail
+        | Scene::DevicesKeep => None,
+        // The open menu floats over the list with its own surface.
+        Scene::ModelsDevice => None,
         Scene::About | Scene::AboutBottom | Scene::AboutChecked => Some(View::About),
         Scene::Settings(_) | Scene::Menu(_) | Scene::EndpointFailure | Scene::ShortcutRecorder => {
             Some(View::Settings)

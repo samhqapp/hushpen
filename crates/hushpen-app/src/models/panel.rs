@@ -3,6 +3,7 @@
 //! ([`super::sheet`]). The model step of onboarding draws the speech rows with the same builder
 //! ([`speech_rows`]).
 
+use super::remote::Phase;
 use super::{DELETE, INFO, ModelState, Models, PRIMARY, Row, SET_DEFAULT, search};
 use crate::hook;
 use crate::theme::{self, BODY, Palette, SECONDARY, StyledType, size, space};
@@ -15,6 +16,7 @@ use gpui_kit::{
     linear_color_stop, linear_gradient, px,
 };
 use hushpen_core::catalog::{Languages, ModelKind};
+use hushpen_core::remote::THIS_COMPUTER;
 
 /// Where a row is drawn. Its hook ids are `models.<part>.<index>` in the Models view and
 /// `onboarding.model.<part>.<index>` on the model step, with the index of
@@ -49,6 +51,9 @@ struct RowView {
     /// Accuracy and speed in half dots, 1 to 10, of a speech or cleanup model with details.
     meters: Option<(u8, u8)>,
     focus: [FocusHandle; 4],
+    /// What a paired server is doing with the model, such as "Downloading", in place of the
+    /// state word.
+    busy: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,9 +154,12 @@ impl Section {
 
 pub fn render(models: &Entity<Models>, cx: &mut App) -> impl IntoElement + use<> {
     let palette = theme::palette(cx);
-    let (sections, notice, query, clear_focus, any_rows) = {
+    let (sections, notice, query, clear_focus, any_rows, server) = {
         let models = models.read(cx);
-        let default = models.effective();
+        let remote = models.remote();
+        let default = models
+            .remote_default()
+            .unwrap_or_else(|| models.effective());
         let in_use: Vec<String> = std::iter::once(default.clone())
             .chain(models.active_cleanup())
             .collect();
@@ -162,9 +170,11 @@ pub fn render(models: &Entity<Models>, cx: &mut App) -> impl IntoElement + use<>
                 .all_rows()
                 .iter()
                 .enumerate()
+                // A server holds speech and cleanup models, never voices.
+                .filter(move |(_, row)| remote.is_none() || models.remote_state(row).is_some())
                 .filter(move |(_, row)| in_use.contains(&row.entry.id) == active)
                 .filter(move |(_, row)| search::matches(row, query))
-                .map(move |(index, row)| (row.entry.kind, row_view(index, row, default)))
+                .map(move |(index, row)| (row.entry.kind, row_view(index, row, default, models)))
         };
         let mut sections: Vec<(Section, Vec<RowView>)> =
             vec![(Section::Active, shown(true).map(|(_, view)| view).collect())];
@@ -182,10 +192,15 @@ pub fn render(models: &Entity<Models>, cx: &mut App) -> impl IntoElement + use<>
             query,
             models.search.clear.clone(),
             !models.all_rows().is_empty(),
+            remote.map(|remote| (remote.name.clone(), remote.phase.clone())),
         )
     };
 
     let mut page = div().flex().flex_col().gap(px(space::XXL)).w_full();
+    let dimmed = matches!(&server, Some((_, Phase::Loading)));
+    if let Some((name, phase)) = &server {
+        page = page.children(server_notice(palette, models, name, phase));
+    }
     if let Some(message) = notice {
         page = page.child(ui::group(
             hook::id("models", "notices"),
@@ -210,20 +225,155 @@ pub fn render(models: &Entity<Models>, cx: &mut App) -> impl IntoElement + use<>
         .unwrap_or(1);
     for (section, views) in sections {
         let (title, help) = section.text();
+        let help = match (&server, section) {
+            (Some((name, _)), Section::Active) => {
+                format!("The models {name} runs when this Mac sends it your speech.")
+            }
+            _ => help.to_owned(),
+        };
         let key = section.key();
         let rows = views
             .into_iter()
             .map(|view| model_row(palette, models, view, Place::Models, slots))
             .collect();
-        page = page.child(ui::titled_section(
-            palette,
-            hook::id("models", &format!("heading.{key}")),
-            title,
-            ui::group(hook::id("models", &format!("list.{key}")), palette, rows),
-            Some((hook::id("models", &format!("help.{key}")), help.to_owned())),
-        ));
+        page = page.child(
+            div()
+                // While a server reads its list, the list it had last time shows dimmed.
+                .opacity(if dimmed { 0.45 } else { 1.0 })
+                .child(ui::titled_section(
+                    palette,
+                    hook::id("models", &format!("heading.{key}")),
+                    title,
+                    ui::group(hook::id("models", &format!("list.{key}")), palette, rows),
+                    Some((hook::id("models", &format!("help.{key}")), help)),
+                )),
+        );
     }
     page
+}
+
+/// The pop-up before the search that picks whose models the list shows: This Mac, a paired
+/// server with its reading, then Add Device….
+fn device_picker(palette: Palette, models: &Entity<Models>, cx: &App) -> AnyElement {
+    let state = models.read(cx);
+    let choices = state.device_choices();
+    let current = state.remote().map(|remote| remote.id.clone());
+    let current = current.as_deref().unwrap_or(THIS_COMPUTER);
+    let focus = &state.picker_focus;
+    let menu = state.device_menu_open().then(|| {
+        let close = {
+            let models = models.clone();
+            move |cx: &mut App| models.update(cx, |models, cx| models.close_device_menu(cx))
+        };
+        let count = choices.len();
+        let menu = choices.iter().enumerate().fold(
+            ui::Menu::new(hook::id("models", "device.list"), close),
+            |menu, (slot, choice)| {
+                let (models, id) = (models.clone(), choice.id.clone());
+                let menu = menu.option(
+                    hook::id("models", &format!("device.{}", choice.id)),
+                    choice.name.clone(),
+                    Some(choice.detail.clone()),
+                    choice.id == current,
+                    &focus[slot + 1],
+                    move |_, cx| models.update(cx, |models, cx| models.pick_device(&id, cx)),
+                );
+                let menu = menu.tone(if choice.ready && choice.id != THIS_COMPUTER {
+                    palette.success
+                } else {
+                    palette.label_secondary
+                });
+                if slot + 1 == count {
+                    menu.separator()
+                } else {
+                    menu
+                }
+            },
+        );
+        let models = models.clone();
+        menu.option(
+            hook::id("models", "device.add"),
+            "Add Device\u{2026}",
+            None,
+            false,
+            &focus[count + 1],
+            move |_, cx| models.update(cx, |models, cx| models.add_device(cx)),
+        )
+    });
+    let name = choices
+        .iter()
+        .find(|choice| choice.id == current)
+        .map_or_else(|| "This Mac".to_owned(), |choice| choice.name.clone());
+    let toggle = {
+        let models = models.clone();
+        move |_: &mut Window, cx: &mut App| {
+            models.update(cx, |models, cx| models.toggle_device_menu(cx))
+        }
+    };
+    ui::pop_up(
+        palette,
+        ui::PopUp {
+            id: hook::id("models", "device"),
+            label: "Device",
+            current: name,
+            enabled: true,
+            focus: &focus[0],
+            menu,
+        },
+        toggle,
+    )
+}
+
+/// The row over the list of a server: it reads the list, or it did not answer, with Try Again.
+fn server_notice(
+    palette: Palette,
+    models: &Entity<Models>,
+    name: &str,
+    phase: &Phase,
+) -> Option<AnyElement> {
+    let (text, kind, retry) = match phase {
+        Phase::Loaded => return None,
+        Phase::Loading => (
+            format!("Reading the model list on {name}\u{2026}"),
+            Notice::Info,
+            None,
+        ),
+        Phase::Failed(_) => {
+            let models = models.clone();
+            (
+                format!(
+                    "{name} did not answer. It may be asleep or offline. The list shows what {name} had last time."
+                ),
+                Notice::Failure,
+                Some(
+                    ui::button(
+                        palette,
+                        hook::id("models", "device.retry"),
+                        "Try Again",
+                        Kind::Plain,
+                        None,
+                        true,
+                        move |_, cx| models.update(cx, |models, cx| models.read_list(cx)),
+                    )
+                    .into_any_element(),
+                ),
+            )
+        }
+    };
+    Some(
+        ui::group(
+            hook::id("models", "device.notices"),
+            palette,
+            vec![ui::notice_row(
+                palette,
+                hook::id("models", "device.notice"),
+                text,
+                kind,
+                retry,
+            )],
+        )
+        .into_any_element(),
+    )
 }
 
 /// The speech rows as the model step of onboarding shows them: the rows of the Models view,
@@ -235,7 +385,7 @@ pub fn speech_rows(palette: Palette, models: &Entity<Models>, cx: &App) -> Vec<A
         let (start, rows) = models.of_kind(ModelKind::Speech);
         rows.iter()
             .enumerate()
-            .map(|(offset, row)| row_view(start + offset, row, &default))
+            .map(|(offset, row)| local_view(start + offset, row, &default))
             .collect()
     };
     let slots = widest_buttons(&views);
@@ -300,6 +450,7 @@ pub fn search_field(models: &Entity<Models>, cx: &App) -> Option<impl IntoElemen
             .flex()
             .items_center()
             .gap(px(space::SM))
+            .child(device_picker(palette, models, cx))
             .child(
                 div()
                     .w(px(size::SEARCH_FIELD_WIDTH))
@@ -323,7 +474,24 @@ pub fn search_field(models: &Entity<Models>, cx: &App) -> Option<impl IntoElemen
     )
 }
 
-fn row_view(index: usize, row: &Row, default: &str) -> RowView {
+/// The row as `models` shows it: on this computer, or on the picked server.
+fn row_view(index: usize, row: &Row, default: &str, models: &Models) -> RowView {
+    let mut view = local_view(index, row, default);
+    if let Some((state, busy)) = models.remote_state(row) {
+        view.state = state;
+        view.busy = busy;
+        view.updating = false;
+        if state != ModelState::Failed {
+            view.detail = match &row.entry.info {
+                Some(info) => info.description.clone(),
+                None => languages_text(row.entry.languages).to_owned(),
+            };
+        }
+    }
+    view
+}
+
+fn local_view(index: usize, row: &Row, default: &str) -> RowView {
     let detail = match (&row.entry.info, row.state) {
         (_, ModelState::Failed) => super::failure_text(&row.entry),
         (Some(info), _) => info.description.clone(),
@@ -348,6 +516,7 @@ fn row_view(index: usize, row: &Row, default: &str) -> RowView {
             .filter(|_| rated)
             .map(|info| (info.accuracy, info.speed)),
         focus: row.focus.clone(),
+        busy: None,
     }
 }
 
@@ -395,7 +564,10 @@ fn model_row(
     let index = view.index;
     // In the Models view the default sits under Active, which already says it is in use.
     let default = view.default && place == Place::Onboarding;
-    let word = state_word(palette, view.state, default, view.updating);
+    let word = match view.busy {
+        Some(busy) => Some((busy.to_owned(), palette.label_secondary)),
+        None => state_word(palette, view.state, default, view.updating),
+    };
     let name_line = div()
         .flex()
         .items_baseline()
@@ -705,6 +877,15 @@ fn button(
                     return;
                 };
                 // A refused action shows its reason in the notice row.
+                let _ = match (action, models.remote().is_some()) {
+                    (Action::Download, true) => models.remote_download(&id, cx),
+                    (Action::SetDefault, true) => models.remote_select(&id, cx),
+                    (Action::Delete, true) => models.remote_delete(&id, cx),
+                    _ => Ok(()),
+                };
+                if models.remote().is_some() {
+                    return;
+                }
                 let _ = match action {
                     Action::Download => models.download(&id, cx),
                     Action::Cancel => models.cancel(&id, cx),

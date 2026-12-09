@@ -8,6 +8,7 @@
 mod details;
 pub(crate) mod files;
 pub mod panel;
+pub mod remote;
 mod search;
 pub mod sheet;
 
@@ -27,6 +28,7 @@ use hushpen_core::error::{MODEL_HASH_MISMATCH, MODEL_NO_SPACE};
 use hushpen_core::models::{self as policy, Completion, Downloads};
 pub use hushpen_core::models::{ModelState, Notice};
 use hushpen_store::model_files;
+pub use remote::ModelsIntent;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -100,6 +102,11 @@ pub enum ModelEvent {
         id: String,
         ready: bool,
     },
+    /// An answer from a paired server, or the end of a probe for the device picker.
+    Remote {
+        device: String,
+        step: remote::RemoteStep,
+    },
 }
 
 pub struct Models {
@@ -118,6 +125,9 @@ pub struct Models {
     details: Option<usize>,
     pub(crate) sheet_focus: SheetFocus,
     search: search::Search,
+    picker: remote::Picker,
+    /// The device picker: its button, then its options; see [`remote::PICKER_SLOTS`].
+    pub(crate) picker_focus: Vec<FocusHandle>,
 }
 
 impl Models {
@@ -193,6 +203,10 @@ impl Models {
             details: None,
             sheet_focus: SheetFocus::new(cx),
             search: search::Search::default(),
+            picker: remote::Picker::default(),
+            picker_focus: (0..remote::PICKER_SLOTS)
+                .map(|_| cx.focus_handle().tab_stop(true))
+                .collect(),
         };
         for id in models.scan() {
             models.update_files(&id, cx);
@@ -367,6 +381,7 @@ impl Models {
                 }
             }
             ModelEvent::Finished { id, job, result } => self.finished(&id, job, result, cx),
+            ModelEvent::Remote { device, step } => self.remote_event(device, step, cx),
             ModelEvent::Verified { id, ready } => {
                 if let Some(index) = self.index_of(&id)
                     && let Some(state) = self.downloads.verified(&id, self.rows[index].state, ready)

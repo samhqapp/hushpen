@@ -18,7 +18,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
     Anchor, AnyElement, App, AppContext as _, BoxShadow, ClickEvent, Div, Entity, FocusHandle,
     Focusable as _, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent, ParentElement,
-    Pixels, Point, RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement,
+    Pixels, Point, RenderOnce, Rgba, Role, ScrollHandle, SharedString, StatefulInteractiveElement,
     Styled, Subscription, Window, div, point, px, svg, transparent_black,
 };
 use std::rc::Rc;
@@ -34,6 +34,10 @@ struct Choice {
     selected: bool,
     focus: FocusHandle,
     choose: Choose,
+    /// The color of `detail`, such as green for a device that answers.
+    tone: Option<Rgba>,
+    /// A hairline under the option, which sets the next options apart.
+    rule: bool,
 }
 
 /// The open menu of a pop-up button: the list box `list` and its options. `close` runs after a
@@ -71,7 +75,25 @@ impl Menu {
             selected,
             focus: focus.clone(),
             choose: Rc::new(choose),
+            tone: None,
+            rule: false,
         });
+        self
+    }
+
+    /// Colors the detail of the last option.
+    pub fn tone(mut self, tone: Rgba) -> Self {
+        if let Some(last) = self.choices.last_mut() {
+            last.tone = Some(tone);
+        }
+        self
+    }
+
+    /// Draws a hairline under the last option.
+    pub fn separator(mut self) -> Self {
+        if let Some(last) = self.choices.last_mut() {
+            last.rule = true;
+        }
         self
     }
 
@@ -426,10 +448,28 @@ fn panel(
             cx.stop_propagation();
         }
     };
-    let mut rows: Vec<AnyElement> = choices
-        .into_iter()
-        .map(|choice| option_row(palette, choice, &close, button))
-        .collect();
+    let mut rows: Vec<AnyElement> = Vec::new();
+    for choice in choices {
+        let rule = choice.rule;
+        rows.push(option_row(palette, choice, &close, button));
+        if rule {
+            // Half the hairline strength, as in a native menu.
+            rows.push(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .my(px(space::XS))
+                    .px(px(space::SM))
+                    .child(
+                        div()
+                            .h(theme::hairline())
+                            .bg(palette.separator)
+                            .opacity(0.5),
+                    )
+                    .into_any_element(),
+            );
+        }
+    }
     if rows.is_empty() {
         rows.push(no_matches(palette, &list));
     }
@@ -505,7 +545,10 @@ fn option_row(palette: Palette, choice: Choice, close: &Close, button: &FocusHan
         selected,
         focus,
         choose,
+        tone,
+        rule: _,
     } = choice;
+    let status_id = SharedString::from(format!("{id}.status"));
     let (close, button) = (Rc::clone(close), button.clone());
     let on_click = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
         choose(window, cx);
@@ -545,11 +588,25 @@ fn option_row(palette: Palette, choice: Choice, close: &Close, button: &FocusHan
         .focus_visible(move |style| style.border_color(palette.accent))
         .on_click(on_click)
         .child(check);
-    match detail {
-        Some(detail) => element
+    match (detail, tone) {
+        // A toned detail is a reading, such as a ping: a status at the right end like a value.
+        (Some(detail), Some(tone)) => element
+            .child(title(palette).flex_none().max_w_full().child(label))
+            .child(
+                secondary(palette)
+                    .id(status_id)
+                    .test_support()
+                    .role(Role::Status)
+                    .flex_1()
+                    .min_w_0()
+                    .text_right()
+                    .text_color(tone)
+                    .child(detail),
+            ),
+        (Some(detail), None) => element
             .child(title(palette).flex_none().max_w_full().child(label))
             .child(secondary(palette).flex_1().min_w_0().child(detail)),
-        None => element.child(title(palette).flex_1().min_w_0().child(label)),
+        (None, _) => element.child(title(palette).flex_1().min_w_0().child(label)),
     }
     .into_any_element()
 }

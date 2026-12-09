@@ -186,9 +186,7 @@ fn frame(style: Style, t: f32) -> Vec<Bead> {
                     let angle = TAU * (0.9 * x - t / RIBBON_MS);
                     Bead {
                         height: REST
-                            + RIBBON_STRETCH
-                                * (0.45 + 0.55 * (PI * x).sin())
-                                * (1.0 + angle.sin()),
+                            + RIBBON_STRETCH * (0.45 + 0.55 * (PI * x).sin()) * (1.0 + angle.sin()),
                         glow: 0.6 + 0.4 * (0.5 + 0.5 * angle.cos()),
                     }
                 }

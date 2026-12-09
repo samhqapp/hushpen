@@ -221,13 +221,38 @@ fn the_output_mute_switch_and_idle_pickers_write_the_selected_values(cx: &mut Te
     assert_eq!(value(&shown.rig, "audio.muteWhileDictating"), json!(false));
 
     search(cx, &shown, "memory");
-    let choices: &[&str] = if !hushpen_core::os::Os::current()
+    let page_out = hushpen_core::os::Os::current()
         .capabilities(false, false)
-        .page_out
-    {
-        &["keep", "unload"]
+        .page_out;
+    // Keep in memory is the Load before you speak switch (D-59): on writes `keep` and dims both
+    // pickers; off goes back to the default rule of the system.
+    cx.update_window(shown.handle, |_, window, cx| {
+        window.click("settings.engine.loadBeforeSpeak", cx)
+    })
+    .unwrap();
+    frame(cx, &shown);
+    let flipped = value(&shown.rig, "engine.idlePolicy");
+    cx.update_window(shown.handle, |_, window, cx| {
+        window.click("settings.engine.loadBeforeSpeak", cx)
+    })
+    .unwrap();
+    frame(cx, &shown);
+    let last = value(&shown.rig, "engine.idlePolicy");
+    let mut written = [flipped, last.clone()];
+    written.sort_by_key(|value| value != &json!("keep"));
+    assert_eq!(written, [json!("keep"), json!("unload")]);
+    assert_eq!(value(&shown.rig, "engine.idleMinutes"), json!(15));
+    if last == json!("keep") {
+        cx.update_window(shown.handle, |_, window, cx| {
+            window.click("settings.engine.loadBeforeSpeak", cx)
+        })
+        .unwrap();
+        frame(cx, &shown);
+    }
+    let choices: &[&str] = if page_out {
+        &["pageout", "unload"]
     } else {
-        &["keep", "pageout", "unload"]
+        &["unload"]
     };
     for policy in choices {
         cx.update_window(shown.handle, |_, window, cx| {
@@ -251,11 +276,7 @@ fn the_output_mute_switch_and_idle_pickers_write_the_selected_values(cx: &mut Te
         .unwrap();
         frame(cx, &shown);
         assert_eq!(value(&shown.rig, "engine.idlePolicy"), json!(policy));
-        assert_eq!(
-            has(cx, &shown, "settings.engine.idleMinutes"),
-            *policy != "keep",
-            "the idle time shows for page out and unload only"
-        );
+        assert!(has(cx, &shown, "settings.engine.idleMinutes"));
     }
     cx.update_window(shown.handle, |_, window, cx| {
         window.click("settings.engine.idleMinutes", cx)

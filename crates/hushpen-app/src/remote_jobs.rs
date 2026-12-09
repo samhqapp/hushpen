@@ -148,6 +148,12 @@ impl Router {
         };
     }
 
+    /// Sets the last probe readings, so a pixel scene shows pings without a network.
+    #[cfg(feature = "pixel-tests")]
+    pub fn seed_health(&self, health: BTreeMap<String, Health>) {
+        *self.health.lock().unwrap_or_else(|p| p.into_inner()) = health;
+    }
+
     pub fn snapshot(&self) -> BTreeMap<String, Health> {
         let mut health = self.health.lock().unwrap_or_else(|p| p.into_inner());
         for entry in health.values_mut() {
@@ -410,7 +416,7 @@ impl Routing {
                     Timing::default(),
                     EngineLog::discard(),
                 );
-                let loading = client.load_model(load.clone());
+                let loading = client.load_model(device_load(&load, device));
                 let loaded = wait_load(&token, |wait| loading.wait_timeout(wait));
                 let outcome = match loaded {
                     Some(Ok(_)) if !token.is_cancelled() => {
@@ -450,6 +456,23 @@ impl Routing {
                 reason,
             )),
         }
+    }
+}
+
+/// The load a server gets: the speech model picked for that server in Models (D-59), else the
+/// model this computer uses. The host keeps only the file name.
+fn device_load(load: &LoadSpec, device: &RemoteDevice) -> LoadSpec {
+    let file = device
+        .speech_model
+        .as_deref()
+        .and_then(|id| hushpen_core::catalog::embedded().whisper(id))
+        .map(|entry| entry.files[0].file.clone());
+    match file {
+        Some(file) => LoadSpec {
+            path: load.path.with_file_name(file),
+            ..load.clone()
+        },
+        None => load.clone(),
     }
 }
 

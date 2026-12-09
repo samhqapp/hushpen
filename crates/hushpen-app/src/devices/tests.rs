@@ -49,6 +49,7 @@ fn phone(id: &str, os: Os) -> RemoteDevice {
         } else {
             UnloadRule::KeepLoaded
         },
+        speech_model: None,
     }
 }
 

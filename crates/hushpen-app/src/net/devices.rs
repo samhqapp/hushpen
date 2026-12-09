@@ -421,6 +421,7 @@ fn paired(
         static_public_key,
         transport,
         unload_rule,
+        speech_model: None,
     }
 }
 
@@ -874,6 +875,7 @@ mod tests {
                     gpu: false,
                     threads: 4,
                     idle: hushpen_core::idle::Idle::KEEP,
+                    keep: false,
                 })
                 .wait_timeout(Duration::from_secs(120))
                 .unwrap()
