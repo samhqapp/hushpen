@@ -138,9 +138,13 @@ fn run() -> io::Result<()> {
         let sessions = Arc::clone(&sessions);
         sessions.fetch_add(1, Ordering::AcqRel);
         std::thread::spawn(move || {
-            if let Err(problem) = hushpen_host::serve_session(session.stream, workers, &data, rule)
-            {
-                log::warn!("REMOTE_SESSION_FAILED {problem}");
+            match hushpen_host::serve_session(session.stream, workers, &data, rule) {
+                // The app's Devices health probe connects and hangs up; that is not a failure.
+                Err(problem) if problem.kind() == std::io::ErrorKind::UnexpectedEof => {
+                    log::debug!("REMOTE_PROBE {problem}");
+                }
+                Err(problem) => log::warn!("REMOTE_SESSION_FAILED {problem}"),
+                Ok(()) => {}
             }
             sessions.fetch_sub(1, Ordering::AcqRel);
         });
