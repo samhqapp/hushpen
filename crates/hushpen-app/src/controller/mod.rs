@@ -664,12 +664,15 @@ impl Controller {
     }
 
     /// The listening session streams its words as it hears them, so the flow bar may show them.
+    /// Every model runs a live job now, but only Nemotron's shows words; the eager parts of the
+    /// others stay hidden until stop, so their pill stays compact.
     pub fn live_words(&self) -> bool {
         self.machine.state() == State::Listening
             && self
                 .runs
                 .get(&self.machine.session())
-                .is_some_and(|run| run.live.is_some())
+                .and_then(|run| run.live.as_ref())
+                .is_some_and(|live| live.model == hushpen_core::catalog::SPEECH_UNIFIED)
     }
 
     /// The language the engine detected for the shown words, as a whisper code.
