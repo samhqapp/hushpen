@@ -67,6 +67,37 @@ pub fn open(about: &Entity<About>, cx: &mut App) {
     }
 }
 
+/// Saves where the window is and forgets it, from the close button or Cmd+W.
+fn closing(storage: &crate::storage::Storage, window: &Window, cx: &mut App) {
+    let origin = window.bounds().origin;
+    let spot = json!({"x": f32::from(origin.x), "y": f32::from(origin.y)});
+    if let Err(error) = storage.settings.set_internal(POSITION_KEY, spot) {
+        log::warn!("the About window position could not be saved: {error}");
+    }
+    cx.remove_global::<Open>();
+}
+
+/// Cmd+W: closes the About window like its close button when it is the window in front. False
+/// when another window is in front.
+pub fn close_if_active(cx: &mut App) -> bool {
+    let Some(Open(handle)) = cx.try_global::<Open>() else {
+        return false;
+    };
+    let handle = *handle;
+    if cx.active_window() != Some(handle) {
+        return false;
+    }
+    let Some(view) = handle.downcast::<AboutWindow>() else {
+        return false;
+    };
+    let _ = view.update(cx, |view, window, cx| {
+        let storage = view.about.read(cx).storage.clone();
+        closing(&storage, window, cx);
+        window.remove_window();
+    });
+    true
+}
+
 /// The saved spot when the whole window still fits on a screen, else the middle of the main one.
 fn placed(about: &Entity<About>, cx: &App) -> Bounds<Pixels> {
     let window = size(px(metrics::WINDOW_WIDTH), px(metrics::WINDOW_HEIGHT));
@@ -107,12 +138,7 @@ impl AboutWindow {
         // shortcut: saved only on close, so a quit with the window open keeps the older spot;
         // save on move if that ever matters.
         window.on_window_should_close(cx, move |window, cx| {
-            let origin = window.bounds().origin;
-            let spot = json!({"x": f32::from(origin.x), "y": f32::from(origin.y)});
-            if let Err(error) = storage.settings.set_internal(POSITION_KEY, spot) {
-                log::warn!("the About window position could not be saved: {error}");
-            }
-            cx.remove_global::<Open>();
+            closing(&storage, window, cx);
             true
         });
         Self {
