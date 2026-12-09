@@ -270,6 +270,15 @@ fn build_binaries(root: &Path, test_feed: bool) -> Result<(), String> {
     if test_feed {
         command.args(["--features", "hushpen-app/update-test-feed"]);
     }
+    if cfg!(target_os = "macos") {
+        // Line tables go into `target/release/<bin>.dSYM` (dsymutil runs before the strip), so
+        // the shipped binary stays stripped and `cargo xtask symbols` can read the crash stack.
+        // RUSTFLAGS, not the profile: the profile's `debug` would also build ggml with cmake's
+        // RelWithDebInfo (-O2) instead of Release (-O3).
+        let mut flags = std::env::var("RUSTFLAGS").unwrap_or_default();
+        flags.push_str(" -C debuginfo=line-tables-only -C split-debuginfo=packed");
+        command.env("RUSTFLAGS", flags.trim());
+    }
     run_tool(command.env("GGML_NATIVE", "OFF"), "cargo build --release")
 }
 

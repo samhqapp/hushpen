@@ -136,6 +136,24 @@ jobs:
           cargo xtask package-verify --target ${{ matrix.target }}
           ls -l target/dist/${{ matrix.target }}
           ./target/release/hushpen${EXE_SUFFIX} --version | grep -F "$HUSHPEN_BUILD_VERSION"
+      # Crash reports carry the binary's UUID; IndieCrumb names their frames from this table.
+      # A failed upload only leaves this release's stacks as raw offsets, so it never blocks the release.
+      - name: Upload the crash symbol table to IndieCrumb
+        if: matrix.target == 'macos-arm64'
+        continue-on-error: true
+        env:
+          INDIECRUMB_SYMBOLS_KEY: ${{ secrets.INDIECRUMB_SYMBOLS_KEY }}
+        run: |
+          cargo xtask symbols --out target/hushpen-symbols.json
+          if [ -z "$INDIECRUMB_SYMBOLS_KEY" ]; then
+            echo "::warning::INDIECRUMB_SYMBOLS_KEY is not set: crash stacks of this release stay raw offsets"
+            exit 0
+          fi
+          gzip -9 -c target/hushpen-symbols.json > target/hushpen-symbols.json.gz
+          curl --fail-with-body -sS https://crumb.samhq.app/ic/v1/symbols \
+            -H "Authorization: Bearer $INDIECRUMB_SYMBOLS_KEY" \
+            -H 'Content-Type: application/json' -H 'Content-Encoding: gzip' \
+            --data-binary @target/hushpen-symbols.json.gz
       - name: Package the headless host
         if: runner.os == 'Linux'
         run: cargo xtask package-host --target ${{ matrix.target }}

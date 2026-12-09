@@ -20,7 +20,10 @@ pub fn start(data: &Path) -> Option<Arc<indiecrumb::Client>> {
         endpoint: "https://crumb.samhq.app".into(),
         key: KEY.into(),
         version: env!("CARGO_PKG_VERSION").into(),
-        build: String::new(),
+        // The same integer build the update check sends (2.6.1 is 2006001).
+        build: hushpen_core::update::Version::parse(hushpen_core::VERSION)
+            .map(|v| v.build().to_string())
+            .unwrap_or_default(),
         dir: data.join("indiecrumb"),
         // The hook only writes a local file; sending always waits for Send.
         enabled: true,
