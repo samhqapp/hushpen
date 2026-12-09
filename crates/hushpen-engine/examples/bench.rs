@@ -33,7 +33,9 @@ impl hushpen_engine::PcmSource for RealTime<'_> {
         self.at = end;
         let more = end < self.pcm.len();
         if !more {
-            self.stopped.get_or_insert_with(Instant::now);
+            // The talk ends when its last sample is due, even when a slow model reads it later:
+            // the user waits from then.
+            self.stopped.get_or_insert(due);
         }
         Ok(more)
     }

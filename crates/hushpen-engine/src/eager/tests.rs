@@ -307,6 +307,34 @@ fn a_part_that_drops_its_last_sentence_is_read_again() {
     }
 }
 
+/// A model that never gives words (or a detector that hears noise as speech) must not make
+/// every cut decode the whole recording again.
+#[test]
+fn retries_never_decode_the_recording_again_and_again() {
+    let plan: Vec<(bool, f32)> = (0..12).flat_map(|_| [(true, 6.0), (false, 1.0)]).collect();
+    let pcm = audio(&plan);
+    let mut decoded = 0;
+    transcribe(
+        &mut Growing { pcm: &pcm, at: 0 },
+        &TranscribeOptions::default(),
+        &CancelFlag::new(),
+        &mut |_| {},
+        &mut loudness,
+        &mut |part, _| {
+            decoded += part.len();
+            Ok(said("", part.len()))
+        },
+    )
+    .unwrap();
+    assert!(
+        // Each part at most once alone and once with the part before it, plus the first parts
+        // up to the retry limit; with no limit this grows with the square of the length.
+        decoded <= 4 * pcm.len(),
+        "decoded {decoded} of {}",
+        pcm.len()
+    );
+}
+
 #[test]
 fn without_a_detector_the_dictation_is_one_part() {
     let pcm = audio(&[(true, 6.0), (false, 1.0), (true, 3.0)]);
