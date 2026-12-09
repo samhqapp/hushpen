@@ -17,6 +17,7 @@ pub enum RowId {
     PasteLast,
     CommandMode,
     ReadAloud,
+    CleanSelection,
     ResetShortcuts,
     Microphone,
     InputGain,
@@ -240,6 +241,22 @@ pub static ROWS: &[RowMeta] = &[
             "disable",
             "speak",
             "voice",
+            "selection",
+        ],
+    ),
+    RowMeta::new(
+        CleanSelection,
+        Shortcuts,
+        "shortcut.cleanSelection",
+        "Clean up selection",
+        &[
+            "shortcut",
+            "hotkey",
+            "keyboard",
+            "key",
+            "disable",
+            "cleanup",
+            "fix",
             "selection",
         ],
     ),
@@ -541,7 +558,7 @@ mod tests {
                 .iter()
                 .all(|key| key.starts_with("shortcut."))
         );
-        assert_eq!(keys("hotkey").len(), 6);
+        assert_eq!(keys("hotkey").len(), 7);
         assert_eq!(keys("speak"), ["shortcut.readAloud", "engine.idlePolicy"]);
         for alias in ["mute", "silence", "music", "pause"] {
             assert_eq!(keys(alias), ["audio.muteWhileDictating"]);

@@ -107,6 +107,7 @@ fn every_event() -> Vec<AppEvent> {
             code: LLM_TIMEOUT,
         },
         AppEvent::ReadAloud,
+        AppEvent::CleanSelection,
         AppEvent::Recover,
         AppEvent::PartialText {
             session: 1,
@@ -139,10 +140,11 @@ fn variant_index(event: &AppEvent) -> usize {
         AppEvent::ReadAloud => 18,
         AppEvent::Recover => 19,
         AppEvent::PartialText { .. } => 20,
+        AppEvent::CleanSelection => 21,
     }
 }
 
-const VARIANTS: usize = 21;
+const VARIANTS: usize = 22;
 
 fn start_effects(session: u64) -> Vec<Effect> {
     vec![Effect::StartCapture { session }, Effect::Cue(Cue::Start)]
@@ -363,7 +365,7 @@ fn every_state_and_event_pair_has_an_asserted_outcome() {
         }
     }
     assert_eq!(pairs, State::ALL.len() * VARIANTS);
-    assert_eq!(pairs, 168);
+    assert_eq!(pairs, 176);
 }
 
 #[test]

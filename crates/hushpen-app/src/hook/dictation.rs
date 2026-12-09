@@ -31,6 +31,7 @@ fn event_named(name: &str) -> Option<AppEvent> {
         "flow-bar" => AppEvent::FlowBarClick,
         "esc" => AppEvent::Esc,
         "read-aloud" => AppEvent::ReadAloud,
+        "clean-selection" => AppEvent::CleanSelection,
         _ => return None,
     })
 }

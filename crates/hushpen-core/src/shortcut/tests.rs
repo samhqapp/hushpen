@@ -343,7 +343,8 @@ fn slots_have_stable_names_and_setting_keys() {
             "shortcut.handsFree",
             "shortcut.pasteLast",
             "shortcut.command",
-            "shortcut.readAloud"
+            "shortcut.readAloud",
+            "shortcut.cleanSelection"
         ]
     );
     for slot in Slot::ALL {
@@ -367,6 +368,7 @@ fn defaults() -> Bindings {
         paste_last: Some(combo("Ctrl+Alt+V", LINUX)),
         command: Some(combo("RightAlt+RightShift", LINUX)),
         read_aloud: Some(combo("Ctrl+Alt+S", LINUX)),
+        clean_selection: Some(combo("Ctrl+Alt+C", LINUX)),
     }
 }
 
@@ -733,6 +735,7 @@ fn a_bare_key_a_media_key_and_both_sides_of_ctrl_are_live_shortcuts() {
         paste_last: Some(mac("Ctrl+RightCtrl")),
         command: Some(mac("Key179")),
         read_aloud: None,
+        clean_selection: None,
     });
     let play = Phys::Named(Named::PlayPause);
     assert_eq!(app(engine.press(play)), [AppEvent::HoldDown]);
@@ -970,6 +973,54 @@ fn the_mac_default_option_tab_toggles_hands_free_and_keeps_its_tab_from_the_app(
     assert!(!engine.swallows(Phys::Char(' ')));
     engine.release(Phys::Char(' '));
     assert_eq!(app(engine.release(R_ALT)), [AppEvent::HoldUp]);
+}
+
+#[test]
+fn the_mac_default_option_1_cleans_the_selection_and_keeps_its_1_from_the_app() {
+    assert_eq!(Slot::CleanSelection.default_text(MAC), "Option+1");
+    let mut engine = Engine::new(bindings(&held(MAC), &BTreeSet::new(), &BTreeSet::new()));
+    engine.press(L_ALT);
+    assert_eq!(app(engine.press(Phys::Char('1'))), []);
+    assert!(engine.swallows(Phys::Char('1')), "the front app types no ¡");
+    assert_eq!(app(engine.release(Phys::Char('1'))), []);
+    assert_eq!(app(engine.release(L_ALT)), [AppEvent::CleanSelection]);
+}
+
+#[test]
+fn the_clean_up_default_is_free_of_every_other_default_and_a_taken_chord_is_refused() {
+    for platform in [MAC, LINUX] {
+        let others = held(platform);
+        let own = Setting::default_for(Slot::CleanSelection, platform);
+        assert_eq!(
+            check(
+                Slot::CleanSelection,
+                own.combo().unwrap(),
+                &others,
+                &BTreeSet::new()
+            ),
+            Ok(())
+        );
+        for slot in Slot::ALL.into_iter().filter(|s| *s != Slot::CleanSelection) {
+            assert_ne!(
+                others[&slot].combo(),
+                own.combo(),
+                "{slot:?} on {platform:?}"
+            );
+        }
+    }
+    let refusal = check(
+        Slot::PasteLast,
+        &combo("Option+1", MAC),
+        &held(MAC),
+        &BTreeSet::new(),
+    )
+    .unwrap_err();
+    assert_eq!(refusal.code, "SHORTCUT_RESERVED");
+    assert!(
+        refusal.message.contains("clean up selection"),
+        "{}",
+        refusal.message
+    );
 }
 
 #[test]

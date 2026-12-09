@@ -63,6 +63,8 @@ pub const COMMAND_NEEDS_AI: &str = "COMMAND_NEEDS_AI";
 pub const COMMAND_NEEDS_GENERAL_MODEL: &str = "COMMAND_NEEDS_GENERAL_MODEL";
 /// The read-aloud shortcut was pressed with nothing selected.
 pub const READ_NO_SELECTION: &str = "READ_NO_SELECTION";
+/// The clean-up-selection shortcut was pressed with nothing selected, or in a secure field.
+pub const CLEAN_NO_SELECTION: &str = "CLEAN_NO_SELECTION";
 pub const HISTORY_NEWER_SCHEMA: &str = "HISTORY_NEWER_SCHEMA";
 pub const HISTORY_WRITE_FAILED: &str = "HISTORY_WRITE_FAILED";
 pub const SETTINGS_CORRUPT: &str = "SETTINGS_CORRUPT";

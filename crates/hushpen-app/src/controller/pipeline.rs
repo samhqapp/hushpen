@@ -45,7 +45,7 @@ const AI_ENDPOINT_TIMEOUT_SETTING: &str = "cleanup.llm.endpointTimeoutMs";
 const AI_TIME_PER_WORD: Duration = Duration::from_millis(40);
 
 /// The model step's limit: the setting covers a short dictation, and longer text gets more.
-fn model_timeout(base: Duration, text: &str) -> Duration {
+pub(super) fn model_timeout(base: Duration, text: &str) -> Duration {
     let words = u32::try_from(text.split_whitespace().count()).unwrap_or(u32::MAX);
     base.saturating_add(AI_TIME_PER_WORD.saturating_mul(words))
 }
@@ -253,6 +253,23 @@ impl Controller {
     /// Plays the cue unless the user turned the sounds off. The settings are read each time, so
     /// a change takes effect on the next cue.
     pub(super) fn play_cue(&self, cue: Cue) {
+        let volume = self.cue_volume();
+        if let Some(audio) = &self.dictation_audio {
+            let mute = self
+                .storage
+                .settings
+                .get("audio.muteWhileDictating")
+                .and_then(|value| value.as_bool())
+                .unwrap_or(true);
+            audio(Some(cue), volume, mute);
+        }
+        if let (Some(volume), Some(cues)) = (volume, &self.cues) {
+            cues(cue, volume);
+        }
+    }
+
+    /// The cue volume, or `None` when the user turned the sounds off.
+    pub(super) fn cue_volume(&self) -> Option<f32> {
         let settings = &self.storage.settings;
         let on = settings
             .get(CUE_SOUNDS_SETTING)
@@ -261,17 +278,8 @@ impl Controller {
         let volume = settings
             .get(CUE_VOLUME_SETTING)
             .and_then(|value| value.as_f64())
-            .map_or(0.125, |volume| volume as f32);
-        if let Some(audio) = &self.dictation_audio {
-            let mute = settings
-                .get("audio.muteWhileDictating")
-                .and_then(|value| value.as_bool())
-                .unwrap_or(true);
-            audio(Some(cue), on.then_some(volume), mute);
-        }
-        if on && let Some(cues) = &self.cues {
-            cues(cue, volume);
-        }
+            .map_or(0.05, |volume| volume as f32);
+        on.then_some(volume)
     }
 
     /// The checks before a start: a start with no usable model or engine is refused before the
@@ -291,7 +299,10 @@ impl Controller {
                 | AppEvent::FlowBarClick
         );
         let command = matches!(event, AppEvent::CommandDown);
-        let repeats = matches!(event, AppEvent::PasteLast | AppEvent::ReadAloud);
+        let repeats = matches!(
+            event,
+            AppEvent::PasteLast | AppEvent::ReadAloud | AppEvent::CleanSelection
+        );
         let refused = match self.gate {
             KeyGate::Open => false,
             KeyGate::Closed => starts || command || repeats,
@@ -862,8 +873,14 @@ mod tests {
     fn the_model_limit_grows_with_the_dictated_words() {
         let base = Duration::from_secs(3);
         assert_eq!(model_timeout(base, ""), base);
-        assert_eq!(model_timeout(base, "one two three"), Duration::from_millis(3_120));
+        assert_eq!(
+            model_timeout(base, "one two three"),
+            Duration::from_millis(3_120)
+        );
         // A 100-word paragraph gets 7 s: oci2 needed up to 5.1 s for one.
-        assert_eq!(model_timeout(base, &"word ".repeat(100)), Duration::from_secs(7));
+        assert_eq!(
+            model_timeout(base, &"word ".repeat(100)),
+            Duration::from_secs(7)
+        );
     }
 }

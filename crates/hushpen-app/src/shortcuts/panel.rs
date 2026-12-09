@@ -51,6 +51,10 @@ fn text_of(slot: Slot) -> (&'static str, &'static str) {
             "Hold to speak an instruction for the selected text.",
         ),
         Slot::ReadAloud => ("Read aloud", "Reads the selected text out loud."),
+        Slot::CleanSelection => (
+            "Clean up selection",
+            "Cleans up the selected text in place. Undo brings it back.",
+        ),
     }
 }
 

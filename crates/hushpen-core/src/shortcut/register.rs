@@ -111,6 +111,7 @@ fn slot_name(slot: Slot) -> &'static str {
         Slot::PasteLast => "paste last",
         Slot::Command => "command mode",
         Slot::ReadAloud => "read aloud",
+        Slot::CleanSelection => "clean up selection",
     }
 }
 
@@ -168,5 +169,6 @@ pub fn bindings(
         paste_last: combo(Slot::PasteLast),
         command: combo(Slot::Command),
         read_aloud: combo(Slot::ReadAloud),
+        clean_selection: combo(Slot::CleanSelection),
     }
 }

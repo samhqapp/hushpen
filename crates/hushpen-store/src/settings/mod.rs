@@ -30,7 +30,8 @@ use std::time::Duration;
 /// Parakeet v3, so an existing user keeps the model they have instead of a 939 MB download.
 /// 7: new installs default to Cohere Transcribe 2 Nano. A schema 6 file with no speech choice
 /// is pinned to Nemotron Unified, the default it had.
-const SCHEMA_VERSION: i64 = 7;
+/// 8: the Sound volume default went from 12.5% to 5%.
+const SCHEMA_VERSION: i64 = 8;
 const SPEECH_KEY: &str = "dictation.modelId";
 const UNKNOWN_KEY: &str = "_unknown";
 
@@ -52,10 +53,11 @@ impl Old {
 /// Defaults that changed: the key, the old default, and the schema version that replaced it. A
 /// file older than that version that still stores the old default never had it chosen by the
 /// user, so the new default applies, unless another shortcut already holds its keys.
-const OLD_DEFAULTS: [(&str, Old, i64); 4] = [
+const OLD_DEFAULTS: [(&str, Old, i64); 5] = [
     ("audio.inputGain", Old::Number(1.0), 2),
     ("audio.cueVolume", Old::Number(0.5), 2),
     ("audio.cueVolume", Old::Number(0.25), 3),
+    ("audio.cueVolume", Old::Number(0.125), 8),
     // Linux keeps the gestures as its default, so there this changes nothing.
     ("shortcut.handsFree", Old::Text(BUILT_IN_HANDS_FREE), 4),
 ];

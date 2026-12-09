@@ -148,6 +148,9 @@ fn rows_of(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
         RowId::PasteLast => shortcuts::slot(page, hushpen_core::shortcut::Slot::PasteLast, cx),
         RowId::CommandMode => shortcuts::slot(page, hushpen_core::shortcut::Slot::Command, cx),
         RowId::ReadAloud => shortcuts::slot(page, hushpen_core::shortcut::Slot::ReadAloud, cx),
+        RowId::CleanSelection => {
+            shortcuts::slot(page, hushpen_core::shortcut::Slot::CleanSelection, cx)
+        }
         RowId::ResetShortcuts => shortcuts::reset(page, cx),
         RowId::Microphone => {
             let mic = page.settings.read(cx).mic.clone();
