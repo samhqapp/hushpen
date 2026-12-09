@@ -96,10 +96,7 @@
           'Nemotron Unified is recommended. Use Whisper for other languages or translation.')}${sec('Text cleanup',
           model('', 'S1-mini by Superwhisper', 1, 'Fast cleanup of English dictation. It cannot do Command Mode.', '484 MB') +
           model('', 'Qwen3.5 2B', 0, 'Cleanup in many languages, and edits for Command Mode.', '1.3 GB'),
-          'Fixes grammar and punctuation when AI cleanup is on. Choose the model in Settings.')}${sec('Voices',
-          model('', 'Kokoro 82M', 1, 'Natural English voices for Read aloud, made on this computer.', '148 MB') +
-          model('', 'Chatterbox Turbo', 0, 'Reads English aloud in a voice it copies from a short clip.', '726 MB') +
-          model('', 'Chatterbox Nano', 0, 'A smaller Chatterbox: copies a voice and reads English aloud.', '496 MB'))}</div>
+          'Fixes grammar and punctuation when AI cleanup is on. Choose the model in Settings.')}</div>
         <div class="msa-v" data-v="home"><div class="msa-g">
           <div class="msa-r">${ic('audio')}<span class="msa-t"><b>Dictation</b></span><span class="msa-ds">Ready</span><i class="msa-btn msa-rec">Record</i></div>
           <div class="msa-tr"><p class="msa-ph">Your words appear here and are copied to the clipboard.</p><p class="msa-tx"></p></div>
