@@ -73,6 +73,7 @@
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
 #include "ggml.h"
+#include "../hushpen_compat.h"
 
 namespace core_step_cache {
 
@@ -107,7 +108,7 @@ inline bool supports_graph(ggml_backend_t be, ggml_cgraph* gf, const char* tag) 
         if (node->op == GGML_OP_NONE)
             continue;
         if (!ggml_backend_supports_op(be, node)) {
-            std::fprintf(stderr, "%s: step-graph cache off — op %s unsupported on %s; using sched path\n", tag,
+            hushpen_log_info("%s: step-graph cache off — op %s unsupported on %s; using sched path\n", tag,
                          ggml_op_desc(node), ggml_backend_name(be));
             return false;
         }
@@ -213,14 +214,14 @@ struct Cache {
                 // and matched" from "the cache silently fell back and the two
                 // arms were the same code" — which look identical in both the
                 // transcript and the timing, and the second reads as success.
-                std::fprintf(stderr, "%s: step-graph cache ACTIVE — built bucket Lk=%d (width=%d, %d built)\n", tag, lk,
+                hushpen_log_info("%s: step-graph cache ACTIVE — built bucket Lk=%d (width=%d, %d built)\n", tag, lk,
                              width > 0 ? width : kDefaultWidth, n_builds);
                 entries.push_back(std::move(e));
                 return &entries.back();
             }
         }
 
-        std::fprintf(stderr, "%s: step-graph cache disabled at Lk=%d — %s; using the per-call path\n", tag, lk, why);
+        hushpen_log_info("%s: step-graph cache disabled at Lk=%d — %s; using the per-call path\n", tag, lk, why);
         if (e.galloc)
             ggml_gallocr_free(e.galloc);
         if (e.ctx0)
