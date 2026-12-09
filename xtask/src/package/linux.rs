@@ -50,7 +50,10 @@ pub fn build(ctx: &Ctx, formats: &[Format]) -> Result<Vec<PathBuf>, String> {
     let mut artifacts = Vec::new();
     for format in formats {
         let artifact = match format {
-            Format::AppImage => appimage(ctx)?,
+            Format::AppImage => {
+                apprun_mode(ctx)?;
+                appimage(ctx)?
+            }
             Format::Deb => deb(ctx, &deps)?,
             Format::Rpm => rpm(ctx, &deps)?,
             Format::TarGz => tar_gz(ctx)?,
@@ -315,6 +318,36 @@ fn tar_gz(ctx: &Ctx) -> Result<PathBuf, String> {
         "tar -czf",
     )?;
     Ok(artifact)
+}
+
+/// cargo-packager 0.11.8 saves its AppRun as 0764 and copies it into the AppDir as 0744, which
+/// appimagetool builds since 2026-11 refuse ("needs at least mode 0755"). It skips the download
+/// when the file is there, so fetch it first (same URL) and make it 0755.
+fn apprun_mode(ctx: &Ctx) -> Result<(), String> {
+    let cache = match std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from) {
+        Some(dir) if dir.is_absolute() => dir,
+        _ => PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?).join(".cache"),
+    };
+    let dir = cache.join(".cargo-packager/AppImage");
+    let arch = ctx.target.rpm_arch();
+    let apprun = dir.join(format!("AppRun-{arch}"));
+    if !apprun.exists() {
+        fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        let url = format!(
+            "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-{arch}"
+        );
+        run_tool(
+            Command::new("curl")
+                .args(["-fsSL", "-o"])
+                .arg(&apprun)
+                .arg(&url),
+            "curl AppRun",
+        )?;
+    }
+    #[cfg(unix)]
+    fs::set_permissions(&apprun, fs::Permissions::from_mode(0o755))
+        .map_err(|e| format!("cannot set the mode of {}: {e}", apprun.display()))?;
+    Ok(())
 }
 
 #[cfg(test)]
