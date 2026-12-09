@@ -37,6 +37,42 @@ pub fn button<F: Fn(&mut Window, &mut App) + 'static>(
     enabled: bool,
     press: F,
 ) -> impl IntoElement + use<F> {
+    push_button(palette, id, label, None, kind, focus, enabled, press)
+}
+
+/// A plain "Back" button with the chevron of the Settings sidebar's Back row before its label.
+pub fn back_button<F: Fn(&mut Window, &mut App) + 'static>(
+    palette: Palette,
+    id: SharedString,
+    focus: Option<&FocusHandle>,
+    press: F,
+) -> impl IntoElement + use<F> {
+    push_button(
+        palette,
+        id,
+        "Back",
+        Some(IconName::ChevronLeft),
+        Kind::Plain,
+        focus,
+        true,
+        press,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the arguments of button and its icon"
+)]
+fn push_button<F: Fn(&mut Window, &mut App) + 'static>(
+    palette: Palette,
+    id: SharedString,
+    label: &'static str,
+    icon: Option<IconName>,
+    kind: Kind,
+    focus: Option<&FocusHandle>,
+    enabled: bool,
+    press: F,
+) -> impl IntoElement + use<F> {
     hook::mark_disabled(&id, !enabled);
     let (fill, text, hover) = match (kind, enabled) {
         (Kind::Default, true) => (
@@ -86,6 +122,19 @@ pub fn button<F: Fn(&mut Window, &mut App) + 'static>(
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
             .on_click(on_click);
+    }
+    if let Some(icon) = icon {
+        // The chevron sits optically inside the padding, so the label keeps its place.
+        element = element
+            .gap(px(2.0))
+            .pl(px(size::BUTTON_PADDING - size::FOCUS_RING - 4.0))
+            .child(
+                svg()
+                    .path(icon.path())
+                    .size(px(size::QUIET_ICON))
+                    .flex_none()
+                    .text_color(text),
+            );
     }
     element.child(label)
 }
