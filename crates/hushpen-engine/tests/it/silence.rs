@@ -29,10 +29,11 @@ fn rms(pcm: &[f32]) -> f32 {
 fn quiet_speech_is_heard_and_noise_alone_stays_empty() {
     let mut engine = load(false);
     let speech = read_wav(&short_wav());
-    // -60 dBFS average, like the quiet FLEURS recordings the detector skipped.
-    let scale = 0.001 / rms(&speech);
+    // -66 dBFS average, like the quiet FLEURS recordings: the old detector dropped the first words.
+    let scale = 0.0005 / rms(&speech);
     let mut quiet = vec![0.0; 16_000];
-    quiet.extend(speech.iter().map(|s| s * scale));
+    // Rounded to 16-bit steps, as a real quiet recording arrives.
+    quiet.extend(speech.iter().map(|s| (s * scale * 32768.0).round() / 32768.0));
     quiet.resize(quiet.len() + 16_000, 0.0);
     let heard = engine
         .transcribe(&quiet, &english(), &CancelFlag::new())
