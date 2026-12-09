@@ -39,6 +39,17 @@ const AI_TIMEOUT_SETTING: &str = "cleanup.llm.timeoutMs";
 
 const AI_ENDPOINT_TIMEOUT_SETTING: &str = "cleanup.llm.endpointTimeoutMs";
 
+/// Extra time per dictated word for a local or server model. The model writes about as many
+/// words as it reads, and a CPU server writes about 30 words a second: a 100-word paragraph took
+/// up to 5 s on oci2 and always hit the flat 3 s limit.
+const AI_TIME_PER_WORD: Duration = Duration::from_millis(40);
+
+/// The model step's limit: the setting covers a short dictation, and longer text gets more.
+fn model_timeout(base: Duration, text: &str) -> Duration {
+    let words = u32::try_from(text.split_whitespace().count()).unwrap_or(u32::MAX);
+    base.saturating_add(AI_TIME_PER_WORD.saturating_mul(words))
+}
+
 impl Controller {
     /// Whether the settings ask for AI cleanup. The cleaner source picks the provider.
     pub(super) fn ai_wanted(&self) -> bool {
@@ -111,7 +122,11 @@ impl Controller {
             return;
         }
         let cleaner = self.ai.as_ref().and_then(|source| source());
-        let timeout = self.ai_timeout();
+        let timeout = if self.ai_uses_endpoint() {
+            self.ai_timeout()
+        } else {
+            model_timeout(self.ai_timeout(), &rule)
+        };
         let token = Arc::new(CancelToken::default());
         self.run_of(session).ai_cancel = Some(Arc::clone(&token));
         let progress = Arc::clone(&self.ai_progress);
@@ -833,5 +848,19 @@ fn finish_recording(
             lock(found).detail = Some(mic::stop_message(&error));
             Err(error.code)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_model_limit_grows_with_the_dictated_words() {
+        let base = Duration::from_secs(3);
+        assert_eq!(model_timeout(base, ""), base);
+        assert_eq!(model_timeout(base, "one two three"), Duration::from_millis(3_120));
+        // A 100-word paragraph gets 7 s: oci2 needed up to 5.1 s for one.
+        assert_eq!(model_timeout(base, &"word ".repeat(100)), Duration::from_secs(7));
     }
 }
