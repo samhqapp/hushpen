@@ -197,6 +197,8 @@ pub enum Request {
         job: u64,
         wav_path: String,
         language: Option<String>,
+        /// The dictionary prompt; only Whisper reads it.
+        prompt: Option<String>,
     },
     FinishLive {
         job: u64,
@@ -252,8 +254,10 @@ impl Request {
                 job,
                 wav_path,
                 language,
+                prompt,
             } => json!({
                 "type": "start_live", "job": job, "wav_path": wav_path, "language": language,
+                "prompt": prompt,
             }),
             Self::FinishLive { job } => json!({"type": "finish_live", "job": job}),
             Self::ImportFile {
@@ -299,6 +303,7 @@ impl Request {
                 job: fields.u64("job")?,
                 wav_path: fields.string("wav_path")?,
                 language: fields.optional_string("language")?,
+                prompt: fields.optional_string("prompt")?,
             }),
             "finish_live" => Ok(Self::FinishLive {
                 job: fields.u64("job")?,
@@ -771,6 +776,7 @@ mod tests {
                 job: 9,
                 wav_path: "/session.wav".into(),
                 language: None,
+                prompt: Some("Hushpen".into()),
             },
             Request::FinishLive { job: 9 },
             Request::Cancel { job: 7 },

@@ -181,14 +181,21 @@ impl Link {
 
 /// Sends the WAV in bounded binary frames before the normal transcription request.
 pub(crate) fn write_speech(writer: &mut impl Write, request: &Request) -> io::Result<()> {
-    if let Request::StartLive { job, language, .. } = request {
-        return write_json(
-            writer,
-            &serde_json::json!({
-                "type": "remote_live_start", "job": job, "language": language,
-            }),
-        )
-        .map_err(io::Error::other);
+    if let Request::StartLive {
+        job,
+        language,
+        prompt,
+        ..
+    } = request
+    {
+        let mut start = serde_json::json!({
+            "type": "remote_live_start", "job": job, "language": language,
+        });
+        // Only when set: a host from before eager dictation refuses unknown fields.
+        if let Some(prompt) = prompt {
+            start["prompt"] = prompt.as_str().into();
+        }
+        return write_json(writer, &start).map_err(io::Error::other);
     }
     let path = match request {
         Request::Transcribe { wav_path, .. } => Some(wav_path),
@@ -271,11 +278,12 @@ mod tests {
     }
 
     #[test]
-    fn live_start_only_sends_the_job_and_language_to_the_host() {
+    fn live_start_sends_only_the_job_language_and_prompt_to_the_host() {
         let request = Request::StartLive {
             job: 7,
             wav_path: "/private/capture.wav".into(),
             language: Some("en".into()),
+            prompt: Some("private words".into()),
         };
         let mut bytes = Vec::new();
         write_speech(&mut bytes, &request).unwrap();
@@ -283,7 +291,9 @@ mod tests {
         let sent: serde_json::Value = serde_json::from_slice(&frame.payload).unwrap();
         assert_eq!(
             sent,
-            serde_json::json!({"type": "remote_live_start", "job": 7, "language": "en"})
+            serde_json::json!({
+                "type": "remote_live_start", "job": 7, "language": "en", "prompt": "private words",
+            })
         );
     }
 

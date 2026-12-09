@@ -34,7 +34,7 @@ impl Input {
             .ok_or_else(|| invalid("invalid live audio request"))?;
         if fields
             .keys()
-            .any(|key| !matches!(key.as_str(), "type" | "job" | "language"))
+            .any(|key| !matches!(key.as_str(), "type" | "job" | "language" | "prompt"))
         {
             return Err(invalid("unknown live audio field"));
         }
@@ -45,6 +45,11 @@ impl Input {
             Value::Null => None,
             Value::String(code) if code.len() <= 16 => Some(code.clone()),
             _ => return Err(invalid("invalid live audio language")),
+        };
+        let prompt = match &request["prompt"] {
+            Value::Null => None,
+            Value::String(text) => Some(text.clone()),
+            _ => return Err(invalid("invalid live audio prompt")),
         };
         let audio = tempfile::Builder::new().suffix(".wav").tempfile_in(cache)?;
         let format = WavSpec {
@@ -66,7 +71,7 @@ impl Input {
             TranscribeSpec {
                 wav_path: audio.path().into(),
                 language,
-                prompt: None,
+                prompt,
             },
             Arc::new(move |text| *lock(&partial) = Some(text)),
         );
