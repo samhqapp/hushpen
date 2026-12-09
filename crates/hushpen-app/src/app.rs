@@ -693,6 +693,7 @@ fn follow_worker_settings(
             engine.follow_settings(&values);
             llm.apply_settings(&values);
             voices.apply_settings(&values);
+            crate::remote_models::sync_hosts(&storage, &values);
         }
     })
     .detach();

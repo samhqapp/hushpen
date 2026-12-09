@@ -69,7 +69,16 @@ pub(crate) fn answer(
             }
             Ok(status(workers))
         }
-        ModelsRequest::Keep { on } => keep(workers, data, on).map(|()| status(workers)),
+        ModelsRequest::Cancel { part } => {
+            match part {
+                Part::Speech => workers.speech.abort_load(),
+                Part::Cleanup => workers.cleanup.abort_load(),
+            }
+            Ok(status(workers))
+        }
+        ModelsRequest::Keep { on, speech } => {
+            keep(workers, data, on, speech).map(|()| status(workers))
+        }
         ModelsRequest::Status => Ok(status(workers)),
     };
     result.unwrap_or_else(|problem| ModelsReply::Failed {
@@ -209,8 +218,14 @@ fn speech_spec(workers: &Workers, path: PathBuf) -> LoadSpec {
     }
 }
 
-fn keep(workers: &Arc<Workers>, data: &Path, on: bool) -> io::Result<()> {
-    workers.keep.store(on, Ordering::Release);
+/// The app sends this on start and on each change of the switch or its speech model, so the
+/// same request again changes nothing.
+fn keep(workers: &Arc<Workers>, data: &Path, on: bool, speech: Option<String>) -> io::Result<()> {
+    // Only a file the host has can be the one it preloads.
+    if let Some(file) = speech.filter(|file| model_path(data, file, ModelKind::Speech).is_ok()) {
+        save(data, |saved| saved.speech = Some(file))?;
+    }
+    let was_on = workers.keep.swap(on, Ordering::AcqRel);
     save(data, |saved| saved.keep = on)?;
     // D-59: turning the switch off sets the idle rule to unload after 15 minutes.
     let rule = if on {
@@ -228,10 +243,19 @@ fn keep(workers: &Arc<Workers>, data: &Path, on: bool) -> io::Result<()> {
         }
         return Ok(());
     }
-    match saved(data).speech {
-        Some(file) => load(workers, data, Part::Speech, &file, true),
-        None => Ok(()),
+    let saved = saved(data);
+    let Some(file) = saved.speech.clone() else {
+        return Ok(());
+    };
+    let running = lock(&workers.wanted)
+        .as_ref()
+        .is_some_and(|spec| spec.path.ends_with(&file));
+    let state = in_memory(workers, &saved, Part::Speech).state;
+    // A load that runs already answers this request; another one would find the worker busy.
+    if was_on && (state == MemoryState::Loading || (running && state == MemoryState::Loaded)) {
+        return Ok(());
     }
+    load(workers, data, Part::Speech, &file, true)
 }
 
 /// At host start: restore the switch and, when it is on, load the saved speech model.
@@ -390,13 +414,26 @@ mod tests {
             workers.session_rule(UnloadRule::AfterIdle(5)),
             UnloadRule::AfterIdle(5)
         );
-        let reply = answer(ModelsRequest::Keep { on: true }, &workers, data, offline);
+        // A speech file the host does not have is never saved as the one it preloads.
+        let request = ModelsRequest::Keep {
+            on: true,
+            speech: Some("ggml-base.bin".into()),
+        };
+        let reply = answer(request, &workers, data, offline);
         assert!(matches!(reply, ModelsReply::Status { status } if status.keep));
         assert_eq!(
             workers.session_rule(UnloadRule::AfterIdle(5)),
             UnloadRule::KeepLoaded
         );
         assert!(saved(data).keep);
+        assert_eq!(saved(data).speech, None);
+        let reply = answer(
+            ModelsRequest::Cancel { part: Part::Speech },
+            &workers,
+            data,
+            offline,
+        );
+        assert!(matches!(reply, ModelsReply::Status { .. }));
 
         *lock(&workers.wanted) = Some(LoadSpec {
             path: data.join("model.bin"),

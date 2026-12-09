@@ -21,6 +21,9 @@ struct Options {
     rule: UnloadRule,
     pair: bool,
     json: bool,
+    clients: bool,
+    /// `unpair KEY_ID`: the client key to remove.
+    unpair: Option<String>,
 }
 
 fn main() -> std::process::ExitCode {
@@ -41,13 +44,19 @@ fn run() -> io::Result<()> {
     }
     if args.iter().any(|arg| arg == "--help") {
         println!(
-            "hushpen-host [pair [--json]] --data-dir ROOT [--listen IP:PORT] [--host NAME] [--name NAME] [--asr PATH] [--llm PATH] [--unload keep|idle:MINUTES|memory|open]"
+            "hushpen-host [pair [--json] | clients | unpair KEY_ID] --data-dir ROOT [--listen IP:PORT] [--host NAME] [--name NAME] [--asr PATH] [--llm PATH] [--unload keep|idle:MINUTES|memory|open]"
         );
         return Ok(());
     }
     let options = options(&args)?;
     std::fs::create_dir_all(options.data.join("config"))?;
     let initialization = state_lock(&options)?;
+    if options.clients {
+        return clients(&options);
+    }
+    if let Some(id) = &options.unpair {
+        return unpair(&options, id);
+    }
     let identity = identity(&options)?;
     if options.pair {
         return pair(&options, &identity);
@@ -121,6 +130,7 @@ fn run() -> io::Result<()> {
         if session.paired {
             offer = None;
         }
+        seen(&options, &session.peer_key);
         drop(state_lock);
         let data = options.data.clone();
         let workers = Arc::clone(&workers);
@@ -137,6 +147,85 @@ fn run() -> io::Result<()> {
     }
     workers.shutdown();
     Ok(())
+}
+
+fn seen_path(options: &Options) -> PathBuf {
+    options.data.join("config/clients-seen.json")
+}
+
+fn seen_times(options: &Options) -> serde_json::Map<String, serde_json::Value> {
+    std::fs::read(seen_path(options))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Remembers when each client key last connected, for `clients`. Called under the state lock.
+fn seen(options: &Options, key: &[u8; 32]) {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| time.as_secs());
+    let mut times = seen_times(options);
+    times.insert(key_id(key), json!(now));
+    let text = serde_json::Value::Object(times).to_string();
+    if let Err(problem) = hushpen_store::atomic::write(&seen_path(options), text.as_bytes()) {
+        log::warn!("CLIENT_SEEN_SAVE_FAILED {problem}");
+    }
+}
+
+/// One line per paired client: its key id (public) and when it last connected.
+fn clients(options: &Options) -> io::Result<()> {
+    let secrets = Secrets::open(&options.data.join("config")).map_err(io::Error::other)?;
+    let times = seen_times(options);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_secs();
+    for key in secrets.paired_clients() {
+        let id = key_id(&key);
+        let seen = times
+            .get(&id)
+            .and_then(serde_json::Value::as_u64)
+            .map_or_else(
+                || "never seen".to_owned(),
+                |at| format!("last seen {} min ago", now.saturating_sub(at) / 60),
+            );
+        println!("{id}  {seen}");
+    }
+    Ok(())
+}
+
+/// Removes the client with key id `id`. A running host refuses it from the next connection.
+fn unpair(options: &Options, id: &str) -> io::Result<()> {
+    let secrets = Secrets::open(&options.data.join("config")).map_err(io::Error::other)?;
+    let clients = secrets.paired_clients();
+    let kept = without(&clients, id);
+    if kept.len() == clients.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("no paired client has key id {id}; run `hushpen-host clients`"),
+        ));
+    }
+    secrets
+        .set_paired_clients(&kept)
+        .map_err(io::Error::other)?;
+    let mut times = seen_times(options);
+    if times.remove(id).is_some() {
+        let text = serde_json::Value::Object(times).to_string();
+        hushpen_store::atomic::write(&seen_path(options), text.as_bytes())
+            .map_err(io::Error::other)?;
+    }
+    println!("Removed client {id}. {} paired clients left.", kept.len());
+    Ok(())
+}
+
+/// The clients minus the one whose full key id is `id`; a prefix never matches.
+fn without(clients: &[[u8; 32]], id: &str) -> Vec<[u8; 32]> {
+    clients
+        .iter()
+        .filter(|key| key_id(key) != id.to_ascii_lowercase())
+        .copied()
+        .collect()
 }
 
 fn state_lock(options: &Options) -> io::Result<std::fs::File> {
@@ -230,11 +319,23 @@ fn options(args: &[String]) -> io::Result<Options> {
         rule: UnloadRule::KeepLoaded,
         pair: false,
         json: false,
+        clients: false,
+        unpair: None,
     };
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "pair" => options.pair = true,
+            "clients" => options.clients = true,
+            "unpair" => {
+                options.unpair = Some(
+                    args.next()
+                        .ok_or_else(|| {
+                            io::Error::new(io::ErrorKind::InvalidInput, "unpair needs a key id")
+                        })?
+                        .clone(),
+                );
+            }
             "--json" => options.json = true,
             "--data-dir" | "--listen" | "--host" | "--name" | "--asr" | "--llm" | "--unload" => {
                 let value = args.next().ok_or_else(|| {
@@ -333,5 +434,23 @@ mod tests {
         assert!(options(&["--data-dir".into(), "relative".into()]).is_err());
         assert!(parse_rule("idle:0").is_err());
         assert!(parse_rule("idle:5").is_ok());
+    }
+
+    #[test]
+    fn unpair_removes_only_the_client_with_that_full_key_id() {
+        let (mac, test) = ([1; 32], [2; 32]);
+        let id = key_id(&test);
+        assert_eq!(without(&[mac, test], &id), [mac]);
+        assert_eq!(without(&[mac, test], &id.to_uppercase()), [mac]);
+        assert_eq!(without(&[mac, test], &id[..8]).len(), 2, "no prefix match");
+        let parsed = options(&[
+            "unpair".into(),
+            id.clone(),
+            "--data-dir".into(),
+            "/data".into(),
+        ])
+        .unwrap();
+        assert_eq!(parsed.unpair, Some(id));
+        assert!(options(&["unpair".into()]).is_err());
     }
 }

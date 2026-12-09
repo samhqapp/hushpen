@@ -105,6 +105,25 @@ impl Manager {
                 self.held_back = None;
                 self.publish();
             }
+            Cmd::AbortLoad => {
+                let failure = Failure::new(
+                    hushpen_core::error::ENGINE_UNAVAILABLE,
+                    "the model load was cancelled",
+                );
+                let running = !self.sent_loads.is_empty();
+                for entry in self.unsent_loads.drain(..).chain(self.sent_loads.drain(..)) {
+                    if let Some(reply) = entry.reply {
+                        let _ = reply.send(Err(failure.clone()));
+                    }
+                }
+                // The child loads in one blocking call, so only a kill stops it. The restart
+                // loads `current`, the model it had before.
+                if running {
+                    self.down("load cancelled", super::Restart::Now);
+                } else {
+                    self.publish();
+                }
+            }
             Cmd::Shutdown => {}
         }
     }
