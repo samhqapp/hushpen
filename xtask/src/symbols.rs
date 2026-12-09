@@ -1,15 +1,13 @@
 //! `cargo xtask symbols --out <file> [--binary <path>]`: the IndieCrumb symbol table of the app.
 //!
 //! Input: macOS, the dSYM that `package` keeps at `target/release/hushpen.dSYM`; Linux, the
-//! unstripped `target/release/hushpen.debug` it keeps (or any Mach-O or ELF with a symbol table).
+//! unstripped `target/release/hushpen.debug` it keeps (or any Mach-O or ELF with a symbol table);
+//! Windows, the `target/release/hushpen.pdb` the /DEBUG link writes (never shipped).
 //! Output: `{debug_id, image, symbols: [{addr, name}]}`, where `debug_id` is the id crash frames carry
-//! (the Mach-O UUID, or the GNU build id in IndieCrumb's form) and `addr` the offset from the load
-//! address. The release workflow posts it to `https://crumb.samhq.app/ic/v1/symbols`, so crash stacks
-//! show function names.
-// shortcut: no Windows table. The release profile's `strip = "symbols"` links hushpen.exe with
-// /DEBUG:NONE, so it has no PDB GUID (frames send no debug_id) and no PDB to read. When Windows crash
-// reports need names: link hushpen-app with /DEBUG (strip "none" for that package, as on Linux) and
-// add a PDB reader here (llvm-pdbutil or the `pdb` crate).
+//! (the Mach-O UUID, the GNU build id, or the PDB GUID, in IndieCrumb's form) and `addr` the offset
+//! from the load address. The release workflow posts it to `https://crumb.samhq.app/ic/v1/symbols`, so
+//! crash stacks show function names. No file and line entries: one per line would pass the server's
+//! 200,000-entry cap.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -36,10 +34,15 @@ pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
     let binary = match binary {
         Some(binary) => binary,
         None if cfg!(target_os = "linux") => release.join("hushpen.debug"),
+        None if cfg!(windows) => release.join("hushpen.pdb"),
         None => dsym_dwarf(&release.join("hushpen.dSYM"))?,
     };
-    let head = std::fs::read(&binary)
-        .map_err(|e| format!("cannot read {}: {e}", binary.display()))?;
+    let head =
+        std::fs::read(&binary).map_err(|e| format!("cannot read {}: {e}", binary.display()))?;
+    if head.starts_with(b"Microsoft C/C++ MSF 7.00") {
+        let (id, symbols) = pdb_symbols(head)?;
+        return write(&out, &json(&id, symbols)?);
+    }
     let elf = head.starts_with(b"\x7fELF");
     let id = if elf {
         // Offsets in crash frames start at the first segment, at address 0 only in a PIE.
@@ -48,17 +51,69 @@ pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
         }
         build_id(&output(Command::new("readelf").arg("-n").arg(&binary))?)?
     } else {
-        debug_id(&output(Command::new("dwarfdump").arg("--uuid").arg(&binary))?)?
+        debug_id(&output(
+            Command::new("dwarfdump").arg("--uuid").arg(&binary),
+        )?)?
     };
     let nm = output(
         Command::new("nm")
             .args(["-n", "--defined-only"])
             .arg(&binary),
     )?;
-    let json = table(&id, &nm, !elf)?;
-    std::fs::write(&out, &json).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
+    write(&out, &table(&id, &nm, !elf)?)
+}
+
+fn write(out: &Path, json: &str) -> Result<(), String> {
+    std::fs::write(out, json).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
     println!("symbols: {} ({} bytes)", out.display(), json.len());
     Ok(())
+}
+
+/// The PDB's GUID and its code symbols as (RVA, raw name): every function the module streams describe
+/// (Rust's internal ones too, which LTO keeps out of the public list) plus the public functions.
+fn pdb_symbols(bytes: Vec<u8>) -> Result<(String, Vec<(u64, String)>), String> {
+    use pdb::FallibleIterator;
+    let bad = |e: pdb::Error| format!("cannot read the PDB: {e}");
+    let mut pdb = pdb::PDB::open(std::io::Cursor::new(bytes)).map_err(bad)?;
+    let id = guid_text(&pdb.pdb_information().map_err(bad)?.guid.to_bytes_le());
+    let map = pdb.address_map().map_err(bad)?;
+    let mut symbols = Vec::new();
+    let mut add = |symbol: pdb::Symbol| {
+        let (offset, name) = match symbol.parse() {
+            Ok(pdb::SymbolData::Procedure(p)) => (p.offset, p.name),
+            Ok(pdb::SymbolData::Public(p)) if p.function => (p.offset, p.name),
+            _ => return,
+        };
+        if let Some(rva) = offset.to_rva(&map) {
+            symbols.push((u64::from(rva.0), name.to_string().into_owned()));
+        }
+    };
+    let globals = pdb.global_symbols().map_err(bad)?;
+    globals
+        .iter()
+        .for_each(|s| {
+            add(s);
+            Ok(())
+        })
+        .map_err(bad)?;
+    let dbi = pdb.debug_information().map_err(bad)?;
+    let mut modules = dbi.modules().map_err(bad)?;
+    while let Some(module) = modules.next().map_err(bad)? {
+        if let Some(info) = pdb.module_info(&module).map_err(bad)? {
+            info.symbols()
+                .map_err(bad)?
+                .for_each(|s| {
+                    add(s);
+                    Ok(())
+                })
+                .map_err(bad)?;
+        }
+    }
+    // A procedure and its public symbol share an address; the procedure (listed later) wins.
+    symbols.reverse();
+    symbols.sort_by_key(|(addr, _)| *addr);
+    symbols.dedup_by_key(|(addr, _)| *addr);
+    Ok((id, symbols))
 }
 
 /// The one DWARF file inside a dSYM bundle (its name carries cargo's hash).
@@ -114,6 +169,13 @@ fn build_id(readelf: &str) -> Result<String, String> {
         .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16))
         .collect::<Result<_, _>>()
         .map_err(|_| format!("bad build id {hex}"))?;
+    Ok(guid_text(&bytes))
+}
+
+/// indiecrumb-rs's `le_guid_text`: a little-endian GUID (the RSDS record's, which the PDB repeats), or
+/// a GNU build id read as one: the first 16 bytes, zero-padded, with the first three fields
+/// byte-swapped (the Breakpad and Sentry rule).
+fn guid_text(bytes: &[u8]) -> String {
     let mut g = [0u8; 16];
     let n = bytes.len().min(16);
     g[..n].copy_from_slice(&bytes[..n]);
@@ -121,19 +183,18 @@ fn build_id(readelf: &str) -> Result<String, String> {
     g[4..6].reverse();
     g[6..8].reverse();
     let hex: String = g.iter().map(|b| format!("{b:02X}")).collect();
-    Ok(format!(
+    format!(
         "{}-{}-{}-{}-{}",
         &hex[..8],
         &hex[8..12],
         &hex[12..16],
         &hex[16..20],
         &hex[20..]
-    ))
+    )
 }
 
-/// The table JSON from `nm -n --defined-only`: code symbols only (`t`, `T`), Rust names demangled
-/// without the hash. Mach-O addresses are made relative to `__mh_execute_header`; a PIE ELF's are
-/// already offsets from its load address.
+/// The table JSON from `nm -n --defined-only`: code symbols only (`t`, `T`). Mach-O addresses are
+/// made relative to `__mh_execute_header`; a PIE ELF's are already offsets from its load address.
 fn table(debug_id: &str, nm: &str, macho: bool) -> Result<String, String> {
     let mut base = (!macho).then_some(0);
     let mut symbols: Vec<(u64, String)> = Vec::new();
@@ -153,10 +214,28 @@ fn table(debug_id: &str, nm: &str, macho: bool) -> Result<String, String> {
             continue;
         }
         // Mach-O puts `_` before every C-level name; Rust's are `__R...` or `__ZN...`.
-        let raw = if macho { raw.strip_prefix('_').unwrap_or(raw) } else { raw };
-        let mut name = match rustc_demangle::try_demangle(raw) {
+        let raw = if macho {
+            raw.strip_prefix('_').unwrap_or(raw)
+        } else {
+            raw
+        };
+        symbols.push((addr, raw.to_owned()));
+    }
+    let base = base.ok_or("nm listed no __mh_execute_header; is this a macOS executable?")?;
+    let symbols = symbols
+        .into_iter()
+        .filter_map(|(addr, name)| Some((addr.checked_sub(base)?, name)))
+        .collect();
+    json(debug_id, symbols)
+}
+
+/// The table JSON from symbols sorted by address: Rust names demangled without the hash.
+fn json(debug_id: &str, raw: Vec<(u64, String)>) -> Result<String, String> {
+    let mut symbols: Vec<(u64, String)> = Vec::new();
+    for (addr, raw) in raw {
+        let mut name = match rustc_demangle::try_demangle(&raw) {
             Ok(name) => format!("{name:#}"),
-            Err(_) => raw.to_owned(),
+            Err(_) => raw,
         };
         if let Some((cut, _)) = name.char_indices().nth(MAX_NAME) {
             name.truncate(cut);
@@ -166,7 +245,6 @@ fn table(debug_id: &str, nm: &str, macho: bool) -> Result<String, String> {
             symbols.push((addr, name));
         }
     }
-    let base = base.ok_or("nm listed no __mh_execute_header; is this a macOS executable?")?;
     if symbols.len() > MAX_SYMBOLS {
         return Err(format!(
             "{} symbols, the server takes at most {MAX_SYMBOLS}",
@@ -175,9 +253,7 @@ fn table(debug_id: &str, nm: &str, macho: bool) -> Result<String, String> {
     }
     let list: Vec<_> = symbols
         .into_iter()
-        .filter_map(|(addr, name)| {
-            Some(serde_json::json!({"addr": addr.checked_sub(base)?, "name": name}))
-        })
+        .map(|(addr, name)| serde_json::json!({"addr": addr, "name": name}))
         .collect();
     let json =
         serde_json::json!({"debug_id": debug_id, "image": "hushpen", "symbols": list}).to_string();
@@ -247,6 +323,15 @@ mod tests {
             "451A38B5-0679-79D2-0738-22A5CEB24C4B"
         );
         assert!(build_id("no notes").is_err());
+    }
+
+    #[test]
+    fn pdb_guid_matches_the_crash_frames() {
+        // RSDS and PDB info stream bytes of {01020304-0506-0708-090A-0B0C0D0E0F10}, the form dumpbin
+        // prints; indiecrumb-rs `le_guid_text` turns the same bytes into the same id (and pads short ids).
+        let raw = [4, 3, 2, 1, 6, 5, 8, 7, 9, 10, 11, 12, 13, 14, 15, 16];
+        assert_eq!(guid_text(&raw), "01020304-0506-0708-090A-0B0C0D0E0F10");
+        assert_eq!(guid_text(&[1, 2]), "00000201-0000-0000-0000-000000000000");
     }
 
     #[test]
