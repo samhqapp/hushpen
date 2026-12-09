@@ -10,7 +10,7 @@ pub fn check(page: &Page, cx: &mut App) -> AnyElement {
     page.toggle(
         "updates.check",
         "Check for updates",
-        "Asks GitHub for a newer version at most once a day. Nothing identifies you.",
+        "Looks for a newer version at most once a day.",
         on,
         slots::UPDATES_CHECK,
         Settings::toggle_update_check,
