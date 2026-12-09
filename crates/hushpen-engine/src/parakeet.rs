@@ -329,10 +329,10 @@ impl AsrEngine for ParakeetEngine {
             }
         }
         let mut input = Windows::new(source);
-        let mut segments = Vec::new();
+        let mut segments = windows::Join::default();
         while let Some((window, pcm)) = input.next(cancel)? {
             let words = self.run_window(pcm, cancel)?;
-            segments.extend(windows::own_segments(&window, words));
+            segments.add(&window, words);
             let last = window.keep_to == usize::MAX;
             progress(if last { 1.0 } else { input.fraction_read() });
         }
@@ -349,7 +349,7 @@ impl AsrEngine for ParakeetEngine {
             }
             crate::whisper::quiet_native_logs();
         }
-        let segments = windows::clip_to_audio(segments, input.audio_len());
+        let segments = windows::clip_to_audio(segments.into_segments(), input.audio_len());
         let text = segments
             .iter()
             .map(|segment| segment.text.as_str())

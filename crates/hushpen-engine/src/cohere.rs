@@ -119,7 +119,7 @@ impl AsrEngine for Cohere {
         // model's 8-piece GPU batch were 9% faster but peaked 340 MB higher). The model splits each
         // window at quiet points into pieces of up to 35 s; the overlap keeps an edge word whole.
         let mut input = Windows::new(source);
-        let mut segments = Vec::new();
+        let mut segments = windows::Join::default();
         let mut texts = Vec::new();
         while let Some((window, pcm)) = input.next(cancel)? {
             // SAFETY: the bounded window, language, and exclusive model are live throughout.
@@ -141,13 +141,13 @@ impl AsrEngine for Cohere {
             }
             let (text, words) = parse(&json)?;
             texts.push(text);
-            segments.extend(windows::own_segments(&window, words));
+            segments.add(&window, words);
             progress(input.fraction_read());
         }
         if texts.is_empty() {
             return Err(EngineError::NoAudio);
         }
-        let segments = windows::clip_to_audio(segments, input.audio_len());
+        let segments = windows::clip_to_audio(segments.into_segments(), input.audio_len());
         // One window keeps the model's own text with its punctuation; longer audio joins the
         // words each window owns, so the overlap is not written twice.
         let text = if texts.len() == 1 {

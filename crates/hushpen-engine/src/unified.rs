@@ -207,7 +207,7 @@ impl AsrEngine for Unified {
     ) -> Result<Transcript, EngineError> {
         let lang = language(options, self.english_only)?;
         let mut input = Windows::sized(source, WINDOW, OVERLAP);
-        let mut segments = Vec::new();
+        let mut segments = windows::Join::default();
         let mut resume = false;
         while let Some((window, pcm)) = input.next(cancel)? {
             // Save the decoder state where the next window starts: a cold decoder that starts
@@ -232,13 +232,10 @@ impl AsrEngine for Unified {
             if cancel.is_cancelled() {
                 return Err(EngineError::Cancelled);
             }
-            segments.extend(windows::own_segments(
-                &window,
-                transcript(&json, options)?.segments,
-            ));
+            segments.add(&window, transcript(&json, options)?.segments);
             progress(input.fraction_read());
         }
-        let segments = windows::clip_to_audio(segments, input.audio_len());
+        let segments = windows::clip_to_audio(segments.into_segments(), input.audio_len());
         let text = segments
             .iter()
             .map(|s| s.text.as_str())
