@@ -207,6 +207,14 @@ packages. Its required tag must name the version being released.
 `release-verify` requires them. The signed desktop update manifest keeps its
 desktop targets only. iOS archives are not GitHub release assets.
 
+The macOS job also uploads the crash symbol table: `cargo xtask package` keeps
+`target/release/hushpen.dSYM` (line tables only; the app stays stripped), and
+`cargo xtask symbols --out <file>` turns it into the IndieCrumb table, keyed by
+the binary's UUID. It goes to `crumb.samhq.app/ic/v1/symbols` with the repo
+secret `INDIECRUMB_SYMBOLS_KEY` (the Hushpen project's `ic_sk_` key). Without
+the secret the step warns and the release goes on; crash stacks then show raw
+offsets.
+
 Build a host archive on matching Linux hardware:
 
 ```sh

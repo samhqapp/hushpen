@@ -4147,8 +4147,8 @@ dependencies = [
 
 [[package]]
 name = "indiecrumb"
-version = "0.3.2"
-source = "git+https://github.com/samhqapp/indiecrumb-rs?tag=v0.3.2#8782043207231cf71bd024e0094f9defb60a9439"
+version = "0.4.0"
+source = "git+https://github.com/samhqapp/indiecrumb-rs?tag=v0.4.0#f662cb6f2067a6de6506d85157823177b77b3cec"
 dependencies = [
  "backtrace",
  "getrandom 0.3.4",
@@ -10470,6 +10470,7 @@ dependencies = [
  "hushpen-core",
  "minisign",
  "minisign-verify",
+ "rustc-demangle",
  "serde_json",
  "sha2 0.11.0",
 ]

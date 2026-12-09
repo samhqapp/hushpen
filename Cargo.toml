@@ -41,7 +41,7 @@ hushpen-speech = { path = "crates/hushpen-speech" }
 hushpen-store = { path = "crates/hushpen-store" }
 hushpen-testhook = { path = "crates/hushpen-testhook" }
 # Crash reports that wait for Send (MIT, the owner's own crate).
-indiecrumb = { git = "https://github.com/samhqapp/indiecrumb-rs", tag = "v0.3.2", features = ["crash", "feedback", "usage", "ureq", "gpui"] }
+indiecrumb = { git = "https://github.com/samhqapp/indiecrumb-rs", tag = "v0.4.0", features = ["crash", "feedback", "usage", "ureq", "gpui"] }
 # The floating guide beside System Settings (MIT, the owner's own crate).
 sam-permissions = { git = "https://github.com/samhqapp/sam-permissions-rs", tag = "v0.1.0" }
 
@@ -119,6 +119,8 @@ rusqlite = { version = "=0.41.0", features = ["bundled", "functions"] }
 # Free disk space (statvfs) before a model download (version already locked).
 rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs"] }
 sha2 = "=0.11.0"
+# xtask's crash symbol table (version already locked through backtrace).
+rustc-demangle = "=0.1.28"
 tempfile = "=3.27.0"
 ureq = { version = "=3.4.2", default-features = false, features = ["rustls", "gzip"] }
 
