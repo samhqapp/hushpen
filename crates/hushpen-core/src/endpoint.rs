@@ -240,12 +240,12 @@ pub fn chat_body(model: &str, system: &str, user: &str, max_tokens: u32) -> Stri
 /// Tags the model echoed are removed and the escapes undone.
 pub fn reply_text(body: &str) -> Option<String> {
     let reply: Value = serde_json::from_str(body).ok()?;
-    let content = reply
-        .get("choices")?
-        .get(0)?
-        .get("message")?
-        .get("content")?
-        .as_str()?;
+    let choice = reply.get("choices")?.get(0)?;
+    // A reply cut at the token limit is part of the text; it must never replace the whole.
+    if choice.get("finish_reason").and_then(Value::as_str) == Some("length") {
+        return None;
+    }
+    let content = choice.get("message")?.get("content")?.as_str()?;
     let cleaned = clean_output(content);
     let inner = cleaned
         .strip_prefix("<transcript>")
@@ -427,7 +427,7 @@ mod tests {
 
     #[test]
     fn the_reply_text_is_the_first_choice() {
-        let body = r#"{"choices":[{"message":{"role":"assistant","content":"  Hello there.\n"}}]}"#;
+        let body = r#"{"choices":[{"message":{"role":"assistant","content":"  Hello there.\n"},"finish_reason":"stop"}]}"#;
         assert_eq!(reply_text(body).as_deref(), Some("Hello there."));
     }
 
@@ -448,6 +448,7 @@ mod tests {
             r#"{"choices":[]}"#,
             r#"{"choices":[{"message":{}}]}"#,
             r#"{"choices":[{"message":{"content":null}}]}"#,
+            r#"{"choices":[{"message":{"content":"Cut off at"},"finish_reason":"length"}]}"#,
         ] {
             assert_eq!(reply_text(body), None, "{body}");
         }

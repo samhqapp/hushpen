@@ -136,7 +136,97 @@ impl Record {
 /// Runs the AI step for `rule`, the text the rules produced. `keep` are the dictionary words
 /// that the rule text has: an answer that drops one is rejected. A `None` result means the user
 /// cancelled and nothing should be inserted.
+///
+/// A long text is cleaned in pieces of at most [`PIECE_CHARS`], cut at sentence ends: a 10
+/// minute dictation does not fit S1-mini's 2048-token context with its answer. A piece the
+/// model fails keeps its rule text; after a timeout or a worker failure the rest keeps it too.
 pub fn run(
+    cleaner: Option<&dyn Cleaner>,
+    rule: &str,
+    keep: &[String],
+    timeout: Duration,
+    token: &CancelToken,
+    progress: &Progress,
+) -> Option<Record> {
+    let parts = pieces(rule, PIECE_CHARS);
+    if parts.len() < 2 {
+        return run_piece(cleaner, rule, keep, timeout, token, progress);
+    }
+    let began = Instant::now();
+    let mut text = String::new();
+    let mut used = 0;
+    let mut first_failure: Option<Record> = None;
+    let mut stopped = false;
+    for (piece, gap) in parts {
+        let mut piece_text = piece.to_owned();
+        if !stopped {
+            let piece_keep: Vec<String> = keep
+                .iter()
+                .filter(|phrase| hushpen_core::dictionary::contains_phrase(piece, phrase))
+                .cloned()
+                .collect();
+            let record = run_piece(cleaner, piece, &piece_keep, timeout, token, progress)?;
+            match record.text {
+                Some(cleaned) => {
+                    used += 1;
+                    piece_text = cleaned;
+                }
+                None => {
+                    stopped = record.outcome != Outcome::GuardRejected;
+                    first_failure.get_or_insert(record);
+                }
+            }
+        }
+        text.push_str(&piece_text);
+        text.push_str(gap);
+    }
+    Some(match first_failure {
+        Some(record) if used == 0 => Record {
+            ms: elapsed_ms(began),
+            ..record
+        },
+        _ => Record {
+            outcome: Outcome::Used,
+            code: Outcome::Used.code(None),
+            text: Some(text.trim_end().to_owned()),
+            ms: elapsed_ms(began),
+        },
+    })
+}
+
+/// The longest piece of text one cleanup job gets: about 250 words, near 350 tokens, so the
+/// prompt and an answer of the same size fit a 2048-token context with room to spare.
+const PIECE_CHARS: usize = 1500;
+
+/// `text` in pieces of at most `max` characters, each with the white space that followed it.
+/// A piece ends after a sentence end or a line break in its second half, else at a space.
+fn pieces(text: &str, max: usize) -> Vec<(&str, &str)> {
+    let mut out = Vec::new();
+    let mut rest = text.trim();
+    while rest.chars().count() > max {
+        let limit = rest
+            .char_indices()
+            .nth(max)
+            .map_or(rest.len(), |(at, _)| at);
+        let head = &rest[..limit];
+        let cut = head
+            .rmatch_indices(['.', '?', '!', '\n'])
+            .map(|(at, mark)| if mark == "\n" { at } else { at + mark.len() })
+            .find(|&at| at > limit / 2 && rest[at..].starts_with(char::is_whitespace))
+            .or_else(|| head.rfind(char::is_whitespace).filter(|&at| at > 0))
+            .unwrap_or(limit);
+        let piece = rest[..cut].trim_end();
+        let next = rest[cut..].trim_start();
+        out.push((piece, &rest[piece.len()..rest.len() - next.len()]));
+        rest = next;
+    }
+    if !rest.is_empty() {
+        out.push((rest, ""));
+    }
+    out
+}
+
+fn run_piece(
     cleaner: Option<&dyn Cleaner>,
     rule: &str,
     keep: &[String],
@@ -1125,6 +1215,123 @@ mod tests {
         assert_eq!(profile_of(&storage, Profile::General).prompt, "Other.");
         assert_eq!(family_of("s1-mini-q4_k_m"), PromptFamily::S1Mini);
         assert_eq!(family_of("qwen3.5-2b"), PromptFamily::Qwen35);
+    }
+
+    /// A model with S1-mini's limit in words: prompt and answer share `context` words, so a long
+    /// prompt gets only the first words of its answer, as the 10 minute dictation did.
+    struct Limited {
+        context: usize,
+        seen: Mutex<Vec<String>>,
+    }
+
+    impl Cleaner for Limited {
+        fn prepare(&self, _: &CancelToken, _: &Progress) -> Result<(), String> {
+            Ok(())
+        }
+        fn clean(&self, text: &str, _: &[String], _: Duration, _: &CancelToken) -> Attempt {
+            self.seen.lock().unwrap().push(text.to_owned());
+            let words: Vec<&str> = text.split_whitespace().collect();
+            let room = self.context.saturating_sub(words.len());
+            Attempt::Done(words[..room.min(words.len())].join(" "))
+        }
+        fn edit(&self, _: &str, _: &str, _: Duration, _: &CancelToken) -> Attempt {
+            Attempt::Cancelled
+        }
+    }
+
+    /// 1395 words, the 10 minute lecture's length.
+    fn ten_minutes() -> String {
+        "we talked about the plan for the launch today. ".repeat(155)
+    }
+
+    fn word_count(text: &str) -> usize {
+        text.split_whitespace().count()
+    }
+
+    #[test]
+    fn a_whole_text_answer_cut_at_the_limit_is_rejected() {
+        let limited = Limited {
+            context: 1636,
+            seen: Mutex::default(),
+        };
+        let rule = ten_minutes();
+        let record = run_piece(
+            Some(&limited),
+            &rule,
+            &[],
+            TIMEOUT,
+            &CancelToken::default(),
+            &Progress::default(),
+        )
+        .unwrap();
+        assert_eq!(record.outcome, Outcome::GuardRejected, "241 of 1395 words");
+        assert_eq!(
+            record.text, None,
+            "the rule text is used, never the cut one"
+        );
+    }
+
+    #[test]
+    fn a_ten_minute_dictation_comes_back_whole() {
+        let limited = Limited {
+            context: 1636,
+            seen: Mutex::default(),
+        };
+        let rule = ten_minutes();
+        let record = go_with(&limited, &rule);
+        assert_eq!(record.outcome, Outcome::Used);
+        assert_eq!(word_count(record.text.as_deref().unwrap()), 1395);
+        let seen = limited.seen.lock().unwrap();
+        assert!(seen.len() > 1);
+        assert!(
+            seen.iter()
+                .all(|piece| piece.chars().count() <= PIECE_CHARS)
+        );
+        assert!(
+            seen.iter().all(|piece| piece.ends_with('.')),
+            "cut at sentence ends"
+        );
+    }
+
+    fn go_with(cleaner: &dyn Cleaner, rule: &str) -> Record {
+        run(
+            Some(cleaner),
+            rule,
+            &[],
+            TIMEOUT,
+            &CancelToken::default(),
+            &Progress::default(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_failed_piece_keeps_its_rule_text_and_the_worker_is_not_asked_again() {
+        let fake = Fake::answering(Attempt::Failed(LLM_CRASHED.into()));
+        let rule = ten_minutes();
+        let record = go_with(&fake, &rule);
+        assert_eq!(record.outcome, Outcome::Error);
+        assert_eq!(record.text, None);
+        assert_eq!(fake.seen.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn pieces_keep_the_text_and_its_line_breaks() {
+        let text = format!(
+            "{}\n\n{}",
+            "One two. ".repeat(20).trim(),
+            "Three four. ".repeat(20)
+        );
+        let parts = pieces(&text, 180);
+        let joined: String = parts
+            .iter()
+            .map(|(piece, gap)| format!("{piece}{gap}"))
+            .collect();
+        assert_eq!(joined, text.trim());
+        assert_eq!(parts[0], ("One two. ".repeat(20).trim(), "\n\n"));
+        assert!(parts.iter().all(|(piece, _)| piece.chars().count() <= 180));
+        assert_eq!(pieces("no stop at all in this text", 10)[0].0, "no stop");
+        assert_eq!(pieces("short", 10), [("short", "")]);
     }
 
     #[test]
