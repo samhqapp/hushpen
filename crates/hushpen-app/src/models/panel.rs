@@ -44,7 +44,6 @@ struct RowView {
     name: String,
     detail: String,
     bytes: u64,
-    recommended: bool,
     /// A newly added model (`"new"` in the catalog).
     new: bool,
     state: ModelState,
@@ -471,7 +470,6 @@ fn local_view(index: usize, row: &Row, default: &str) -> RowView {
         name: row.entry.name.clone(),
         detail,
         bytes: row.entry.bytes(),
-        recommended: row.recommended,
         new: row.entry.new,
         state: row.state,
         updating: row.updating,
@@ -512,60 +510,57 @@ const SLOTS: usize = 3;
 /// The one badge a row shows, in this priority (D-40).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Badge {
-    /// The speech model a dictation uses.
+    /// The speech model a dictation uses, or the cleanup model AI cleanup uses.
     Default,
-    Recommended,
+    /// `"new"` in the catalog.
     New,
 }
 
 fn badge_of(view: &RowView) -> Option<Badge> {
     if view.default {
         Some(Badge::Default)
-    } else if view.recommended {
-        Some(Badge::Recommended)
     } else {
         view.new.then_some(Badge::New)
     }
 }
 
-/// The App Store capsule (owner, 2026-12-10): white caps on Apple blue, green, or indigo.
+/// The etched label (owner, 2026-12-10): a sunken gray plate with pressed-in gray text, the
+/// classic Mac OS look. No accent color.
 fn badge(palette: Palette, badge: Badge, place: Place, index: usize) -> AnyElement {
-    // Blue and green are the palette's accent and success; only indigo is the badge's own.
-    let (part, word, label, tone) = match badge {
-        Badge::Default => ("default", "DEFAULT", "Default", palette.accent),
-        Badge::Recommended => ("recommended", "RECOMMENDED", "Recommended", palette.success),
-        Badge::New => (
-            "new",
-            "NEW",
-            "New",
-            theme::rgba_of(if palette.appearance.is_dark() {
-                0x5E5CE6FF
-            } else {
-                0x5856D6FF
-            }),
-        ),
+    let (part, word) = match badge {
+        Badge::Default => ("default", "Default"),
+        Badge::New => ("new", "New"),
     };
+    let dark = palette.appearance.is_dark();
     // The layout box takes the word's width with see-through text; the canvas paints the
-    // capsule and the caps on whole device pixels.
+    // plate and the text on whole device pixels.
     div()
         .id(place.id(part, index))
         .test_support()
         .role(Role::Status)
-        .aria_label(label)
+        .aria_label(word)
         .relative()
         .flex_none()
         .h(px(BADGE_HEIGHT))
-        .px(px(5.0))
+        .px(px(6.0))
         .text_color(theme::rgba_of(0x00000000))
         .text_size(px(BADGE_TEXT))
-        .font_weight(FontWeight::BOLD)
+        .font_weight(FontWeight::SEMIBOLD)
         .line_height(px(BADGE_HEIGHT))
         .whitespace_nowrap()
         .child(word)
         .child(
             canvas(
                 |_, _, _| (),
-                move |bounds, (), window, cx| paint_badge(bounds, word, tone, window, cx),
+                move |bounds, (), window, cx| {
+                    paint_badge(
+                        bounds,
+                        word,
+                        Etch::of(dark, palette.label_secondary),
+                        window,
+                        cx,
+                    );
+                },
             )
             .absolute()
             .top_0()
@@ -578,54 +573,119 @@ fn badge(palette: Palette, badge: Badge, place: Place, index: usize) -> AnyEleme
 pub(super) const BADGE_HEIGHT: f32 = 15.0;
 const BADGE_TEXT: f32 = 10.0;
 
+/// The colors of the etched plate. The plate is opaque, made for the group fill it sits on, so
+/// its 1 pt top shadow and bottom light never mix with what is under it.
+#[derive(Clone, Copy)]
+struct Etch {
+    /// The 1 pt edge under the plate: light catching the lower lip.
+    light: Rgba,
+    /// The top edge: the plate's sunken shadow.
+    shadow: Rgba,
+    /// The plate, darker at the top than at the bottom.
+    plate: (Rgba, Rgba),
+    text: Rgba,
+    /// The 1 pt copy of the text that makes it look pressed in: above it in Dark, below in Light.
+    engrave: (Rgba, f32),
+}
+
+impl Etch {
+    fn of(dark: bool, text: Rgba) -> Self {
+        let rgba = theme::rgba_of;
+        if dark {
+            Self {
+                light: rgba(0x363636FF),
+                shadow: rgba(0x161616FF),
+                plate: (rgba(0x2E2E2EFF), rgba(0x383838FF)),
+                text,
+                engrave: (rgba(0x000000B3), -1.0),
+            }
+        } else {
+            Self {
+                light: rgba(0xFFFFFFFF),
+                shadow: rgba(0xC4C4C4FF),
+                plate: (rgba(0xDBDBDBFF), rgba(0xE4E4E4FF)),
+                text,
+                engrave: (rgba(0xFFFFFFD9), 1.0),
+            }
+        }
+    }
+}
+
 fn paint_badge(
     bounds: Bounds<Pixels>,
     word: &'static str,
-    tone: Rgba,
+    etch: Etch,
     window: &mut Window,
     cx: &mut App,
 ) {
     let font_size = px(BADGE_TEXT);
     let face = Font {
-        weight: FontWeight::BOLD,
+        weight: FontWeight::SEMIBOLD,
         ..font(theme::FONT_FAMILY)
     };
     let cap = f32::from(
         cx.text_system()
             .cap_height(cx.text_system().resolve_font(&face), font_size),
     );
-    let run = TextRun {
-        len: word.len(),
-        font: face,
-        color: theme::rgba_of(0xFFFFFFFF).into(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
+    let shape = |color: Rgba, window: &mut Window| {
+        let run = TextRun {
+            len: word.len(),
+            font: face.clone(),
+            color: color.into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        window
+            .text_system()
+            .shape_line(word.into(), font_size, &[run], None)
     };
-    let line = window
-        .text_system()
-        .shape_line(word.into(), font_size, &[run], None);
+    let line = shape(etch.text, window);
+    let scale = window.scale_factor();
     let (top, line_top) = badge_place(
         f32::from(bounds.origin.y),
         cap,
         f32::from(line.ascent),
         f32::from(line.descent),
-        window.scale_factor(),
+        scale,
     );
-    let capsule = Bounds::new(
-        point(bounds.origin.x, px(top)),
-        gpui_kit::size(bounds.size.width, px(BADGE_HEIGHT)),
+    let plate = |y: f32, height: f32| {
+        Bounds::new(
+            point(bounds.origin.x, px(y)),
+            gpui_kit::size(bounds.size.width, px(height)),
+        )
+    };
+    let radius = px(4.0);
+    // The edges and the engraving are one point, as the mock-up the owner picked draws them.
+    let pt = 1.0;
+    window.paint_quad(fill(plate(top, BADGE_HEIGHT + pt), etch.light).corner_radii(radius));
+    window.paint_quad(fill(plate(top, BADGE_HEIGHT), etch.shadow).corner_radii(radius));
+    window.paint_quad(
+        fill(
+            plate(top + pt, BADGE_HEIGHT - pt),
+            linear_gradient(
+                180.0,
+                linear_color_stop(etch.plate.0, 0.0),
+                linear_color_stop(etch.plate.1, 1.0),
+            ),
+        )
+        .corner_radii(radius),
     );
-    window.paint_quad(fill(capsule, tone).corner_radii(px(BADGE_HEIGHT / 2.0)));
     let left = bounds.origin.x + (bounds.size.width - line.width) / 2.0;
-    let _ = line.paint(
-        point(left, px(line_top)),
-        px(BADGE_HEIGHT),
-        TextAlign::Left,
-        None,
-        window,
-        cx,
-    );
+    let (engrave, offset) = etch.engrave;
+    for (line, y) in [
+        (shape(engrave, window), line_top + offset * pt),
+        (line, line_top),
+    ] {
+        let _ = line.paint(
+            point(left, px(y)),
+            px(BADGE_HEIGHT),
+            TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
+    }
 }
 
 /// Where a badge paints at `scale` device pixels per point, from the top its layout gave it:

@@ -20,7 +20,7 @@ pub(super) struct Search {
 }
 
 /// Whether `row` matches every word of `query`, in its name, description, languages, size, or
-/// the word Recommended, or the whole query is part of the name of its section. The section
+/// the word New of its badge, or the whole query is part of the name of its section. The section
 /// takes the whole query, so "text to speech" keeps the voices and not the speech to text rows.
 /// Case does not matter; an empty query matches every row.
 pub fn matches(row: &Row, query: &str) -> bool {
@@ -44,8 +44,8 @@ pub fn matches(row: &Row, query: &str) -> bool {
         haystack.push(' ');
         haystack.push_str(&info.description);
     }
-    if row.recommended {
-        haystack.push_str(" recommended");
+    if row.entry.new {
+        haystack.push_str(" new");
     }
     let haystack = haystack.to_lowercase();
     query

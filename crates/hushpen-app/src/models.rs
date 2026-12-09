@@ -22,7 +22,7 @@ pub use details::SheetFocus;
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui_kit::{Context, FocusHandle};
-use hushpen_core::catalog::{Catalog, Languages, ModelEntry, ModelKind, SPEECH_RECOMMENDED};
+use hushpen_core::catalog::{Catalog, Languages, ModelEntry, ModelKind};
 #[cfg(test)]
 use hushpen_core::error::{DOWNLOAD_FAILED, MODEL_HOST_BLOCKED};
 use hushpen_core::error::{MODEL_HASH_MISMATCH, MODEL_NO_SPACE};
@@ -77,9 +77,6 @@ pub(crate) const INFO: usize = 3;
 pub struct Row {
     pub entry: ModelEntry,
     pub state: ModelState,
-    /// The Recommended badge: the default speech or voice model, and the cleanup model this
-    /// computer is offered first.
-    pub recommended: bool,
     /// The download in progress replaces an earlier version of the model's files, which the
     /// app started on its own. The row shows Updating, never a failure.
     pub updating: bool,
@@ -186,7 +183,6 @@ impl Models {
         sweep_retired_llm(&storage.data.llm_models_dir());
         sweep_retired_speech(&storage, catalog);
         let offered = catalog.offered_llm();
-        let suggested = offered.first().map(|entry| entry.id.clone());
         let rows = speech_order(catalog)
             .into_iter()
             .chain(offered)
@@ -194,13 +190,6 @@ impl Models {
             .map(|entry| Row {
                 entry: entry.clone(),
                 state: ModelState::NotDownloaded,
-                recommended: match entry.kind {
-                    ModelKind::Cleanup => suggested.as_ref() == Some(&entry.id),
-                    ModelKind::Speech if catalog.whisper(SPEECH_RECOMMENDED).is_some() => {
-                        entry.id == SPEECH_RECOMMENDED
-                    }
-                    ModelKind::Speech | ModelKind::Voice => entry.default,
-                },
                 updating: false,
                 focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             })
@@ -671,7 +660,7 @@ impl Models {
                         "progress": row.state.percent(),
                         "active": kind == ModelKind::Speech && row.entry.id == active,
                         "default": row.entry.default,
-                        "recommended": row.recommended,
+                        "new": row.entry.new,
                         "files": row.entry.files.iter().map(|f| &f.file).collect::<Vec<_>>(),
                     })
                 })
@@ -693,19 +682,17 @@ impl Models {
 }
 
 /// The speech rows in view order (owner, 2026-12-10): the catalog default, then the
-/// Recommended model, then the new ones, then the rest from the smallest download up. Only the catalog decides it,
+/// new ones, then the rest, each from the smallest download up. Only the catalog decides it,
 /// so a download, delete, or new default never moves a row.
 fn speech_order(catalog: &Catalog) -> Vec<&ModelEntry> {
     let mut entries: Vec<_> = catalog.whisper.iter().collect();
     entries.sort_by_key(|entry| {
         let rank = if entry.default {
             0
-        } else if entry.id == SPEECH_RECOMMENDED {
-            1
         } else if entry.new {
-            2
+            1
         } else {
-            3
+            2
         };
         (rank, entry.bytes())
     });

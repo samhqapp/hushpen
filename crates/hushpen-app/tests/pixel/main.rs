@@ -480,7 +480,7 @@ fn speech_models_match_their_approved_baselines() {
     }
 }
 
-/// The white caps of each model badge sit in the middle of the capsule: the space above the cap
+/// The text of each etched model label sits in the middle of its plate: the space above the cap
 /// tops and the space below the baseline differ by half a point at most, in Light and Dark.
 #[test]
 fn model_badges_center_their_caps() {
@@ -492,12 +492,12 @@ fn model_badges_center_their_caps() {
             .filter(|node| {
                 node.visible
                     && (node.id.starts_with("models.default.")
-                        || node.id.starts_with("models.recommended."))
+                        || node.id.starts_with("models.new."))
             })
             .collect();
         assert!(badges.len() >= 2, "{appearance:?}: the badges are drawn");
         for node in badges {
-            let (top, bottom) = cap_gaps(&shot.image, node.rect);
+            let (top, bottom) = cap_gaps(&shot.image, node.rect, appearance);
             println!(
                 "BADGE {appearance:?} {} top {top:.2} bottom {bottom:.2}",
                 node.id
@@ -512,31 +512,37 @@ fn model_badges_center_their_caps() {
     }
 }
 
-/// The space in points above and below the white ink inside a badge capsule. A pixel's ink is
-/// how far it went from the capsule fill toward white; a part-covered edge row counts by its share.
-fn cap_gaps(image: &RgbaImage, rect: scan::Rect) -> (f32, f32) {
+/// The space in points above and below the text inside an etched label. A pixel's ink is how far
+/// it went from the plate, in that row, toward the text: lighter in Dark, darker in Light, so the
+/// pressed-in copy of the text (the other way) does not count. A part-covered edge row counts by
+/// its share.
+fn cap_gaps(image: &RgbaImage, rect: scan::Rect, appearance: Appearance) -> (f32, f32) {
     let scale = (image.width() / space::WINDOW_WIDTH as u32) as f32;
-    let min_channel = |x: f32, y: u32| {
+    let gray = |x: f32, y: u32| {
         let [r, g, b, _] = image.get_pixel(x as u32, y).0;
-        f32::from(r.min(g).min(b))
+        (f32::from(r) + f32::from(g) + f32::from(b)) / 3.0
     };
-    // The capsule paints from its layout top snapped to a whole pixel.
+    // The plate paints from its layout top snapped to a whole pixel.
     let top = (rect.y * scale).round();
     let bottom = top + rect.h * scale;
-    let middle = (top + bottom) as u32 / 2;
-    // The fill, in the round left end before the text starts.
-    let fill = min_channel((rect.x + rect.h / 4.0) * scale, middle);
-    let (left, right) = (
-        (rect.x + rect.h / 2.0) * scale,
-        (rect.right() - rect.h / 2.0) * scale,
-    );
-    let ink: Vec<(u32, f32)> = (top.ceil() as u32..bottom.floor() as u32)
+    // The plate in each row, left of the text; its edges and gradient change row by row.
+    let plate_x = (rect.x + 3.0) * scale;
+    let (left, right) = ((rect.x + 5.0) * scale, (rect.right() - 5.0) * scale);
+    let toward_text = if appearance.is_dark() { 1.0 } else { -1.0 };
+    let rows: Vec<(u32, f32)> = ((top + scale).ceil() as u32..(bottom - scale).floor() as u32)
         .map(|y| {
+            let plate = gray(plate_x, y);
             let most = (left as u32..right as u32)
-                .map(|x| ((min_channel(x as f32, y) - fill) / (255.0 - fill)).clamp(0.0, 1.0))
+                .map(|x| (gray(x as f32, y) - plate) * toward_text)
                 .fold(0.0, f32::max);
             (y, most)
         })
+        .collect();
+    // Full ink: the strongest pixel of the text, inside a stem.
+    let full = rows.iter().map(|&(_, most)| most).fold(0.0, f32::max);
+    let ink: Vec<(u32, f32)> = rows
+        .into_iter()
+        .map(|(y, most)| (y, most / full))
         .filter(|&(_, most)| most > 0.05)
         .collect();
     let (first, last) = (ink[0], ink[ink.len() - 1]);
