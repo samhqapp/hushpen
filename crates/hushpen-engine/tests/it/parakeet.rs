@@ -388,8 +388,9 @@ fn word_errors(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
-/// Eager dictation cuts the 45 s dictation in its pauses and gives the same words as one
-/// transcription of the whole recording, within a few words, ending on the last one.
+/// Eager dictation of the 45 s dictation said twice, with a 1 s breath between, cuts it and
+/// gives the same words as one transcription of the whole recording, within a few words.
+/// The fixture alone is read without 600 ms pauses, so it is never cut.
 #[test]
 fn parakeet_eager_dictation_matches_the_whole_transcript() {
     let Some(path) = assets_dir().map(|dir| dir.join("fixtures/dictation-45s.wav")) else {
@@ -397,7 +398,8 @@ fn parakeet_eager_dictation_matches_the_whole_transcript() {
         return;
     };
     let mut engine = load(cfg!(target_os = "macos"));
-    let pcm = read_wav(&path);
+    let once = read_wav(&path);
+    let pcm = [&once[..], &[0.0; 16_000], &once[..]].concat();
     let options = TranscribeOptions::default();
     let whole = words(
         &engine
