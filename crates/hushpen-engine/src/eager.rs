@@ -8,8 +8,8 @@
 //! (300 ms once the part is 20 s long), and a part of at least 5 s. The cut goes at the
 //! quietest 20 ms in the middle of that pause, so no word is split and no audio overlaps:
 //! every sample is in exactly one part. The parts' texts join with a space, in spoken order.
-//! A part that comes back with far fewer words than its speech is decoded again with the part
-//! before it (see `add_part`).
+//! A part with seconds of speech that no word covers is decoded again with the part before it
+//! (see `add_part`).
 
 use std::ops::Range;
 
@@ -29,8 +29,10 @@ const WARM_UP: usize = RATE / 2;
 const STEP: usize = RATE / 2;
 /// The cut looks for the quietest 20 ms.
 const QUIET: usize = RATE / 50;
-/// A part has lost its words below one letter per 8 s of speech; speech has about 12 a second.
-const LOST: usize = 8 * RATE;
+/// This much speech with no word on it, or within [`NEAR_WORD_MS`] of one, means the model
+/// dropped words.
+const LOST: usize = 3 * RATE / 2;
+const NEAR_WORD_MS: u64 = 500;
 
 /// Speech probabilities, one per whole 32 ms frame of the samples it is given.
 pub(crate) type Detector<'a> = dyn FnMut(&[f32]) -> Option<Vec<f32>> + 'a;
@@ -157,12 +159,30 @@ fn letters(text: &str) -> usize {
     text.chars().filter(|c| !c.is_whitespace()).count()
 }
 
-/// Decodes `pcm[start..end]` and adds it to `parts`. A part that comes back with fewer than one
-/// letter per [`LOST`] samples of speech the detector hears in it is decoded again together with
-/// the part before it, and the longer text wins: Parakeet gives no words for some parts that
-/// start on the last words of a sentence and reads the same audio fine with the part before it
-/// as lead-in. Returns false when such a part has no part before it; its audio then goes again
-/// with the next part.
+/// Samples of speech the detector hears in `pcm` with no word of `part` near it.
+fn unread(pcm: &[f32], part: Option<&Transcript>, detect: &mut Detector) -> usize {
+    let words: Vec<_> = part
+        .map_or(&[][..], |part| &part.segments)
+        .iter()
+        .filter(|word| !word.text.trim().is_empty())
+        .collect();
+    let heard = |(frame, &p): (usize, &f32)| {
+        let ms = (frame * FRAME * 1000 / RATE) as u64;
+        p >= 0.5
+            && !words
+                .iter()
+                .any(|w| w.start_ms <= ms + NEAR_WORD_MS && ms <= w.end_ms + NEAR_WORD_MS)
+    };
+    detect(pcm).map_or(0, |probs| {
+        probs.iter().enumerate().filter(|&f| heard(f)).count()
+    }) * FRAME
+}
+
+/// Decodes `pcm[start..end]` and adds it to `parts`. A part with [`LOST`] of speech that no word
+/// covers is decoded again together with the part before it, and the longer text wins: Parakeet
+/// reads some parts as empty, or drops their last sentence, and reads the same audio fine with
+/// the part before it as lead-in. Returns false when such a part has no part before it; its
+/// audio then goes again with the next part.
 fn add_part(
     pcm: &[f32],
     (start, end): (usize, usize),
@@ -177,12 +197,7 @@ fn add_part(
         Err(error) => Err(error),
     };
     let part = read(start)?;
-    let found = part.as_ref().map_or(0, |part| letters(&part.text));
-    let mut speech = || {
-        detect(&pcm[start..end]).map_or(0, |probs| probs.iter().filter(|&&p| p >= 0.5).count())
-            * FRAME
-    };
-    if found * LOST >= end - start || found * LOST >= speech() {
+    if unread(&pcm[start..end], part.as_ref(), detect) < LOST {
         parts.extend(part.map(|part| (start, part)));
         return Ok(true);
     }
@@ -190,7 +205,10 @@ fn add_part(
         return Ok(false);
     };
     match read(before)? {
-        Some(both) if letters(&both.text) > letters(&kept.text) + found => {
+        Some(both)
+            if letters(&both.text)
+                > letters(&kept.text) + part.as_ref().map_or(0, |part| letters(&part.text)) =>
+        {
             parts.push((before, both));
         }
         _ => {

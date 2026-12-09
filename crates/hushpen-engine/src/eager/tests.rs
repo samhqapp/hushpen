@@ -257,6 +257,56 @@ fn a_part_over_a_silent_join_and_a_level_jump_is_not_lost() {
     assert_eq!(at, (pcm.len() * 1000 / RATE) as u64, "{result:?}");
 }
 
+/// Like Parakeet on the 3 minute bench: a short part comes back with only its first sentence.
+/// It is decoded again with the part before it, so no second of speech is left without a word.
+#[test]
+fn a_part_that_drops_its_last_sentence_is_read_again() {
+    let pcm = audio(&[
+        (true, 10.0),
+        (false, 1.0),
+        (true, 6.0),
+        (false, 1.0),
+        (true, 3.0),
+    ]);
+    // One word a second; a part under 8 s gives only its first 3.
+    let mut decode = |part: &[f32], _: &TranscribeOptions| {
+        let seconds = part.len() / RATE;
+        let words = if seconds < 8 { seconds.min(3) } else { seconds };
+        let segments: Vec<Segment> = (0..words as u64)
+            .map(|s| Segment {
+                start_ms: s * 1000,
+                end_ms: s * 1000 + 1000,
+                text: "word".into(),
+            })
+            .collect();
+        Ok(Transcript {
+            text: vec!["word"; words].join(" "),
+            language: "en".into(),
+            segments,
+        })
+    };
+    let result = transcribe(
+        &mut Growing { pcm: &pcm, at: 0 },
+        &TranscribeOptions::default(),
+        &CancelFlag::new(),
+        &mut |_| {},
+        &mut loudness,
+        &mut decode,
+    )
+    .unwrap();
+    // A word in every second of the first 17 s, where the two longer talks are.
+    for second in 0..17 {
+        let ms = second * 1000;
+        assert!(
+            result
+                .segments
+                .iter()
+                .any(|w| w.start_ms <= ms && ms < w.end_ms),
+            "no word at {second} s: {result:?}"
+        );
+    }
+}
+
 #[test]
 fn without_a_detector_the_dictation_is_one_part() {
     let pcm = audio(&[(true, 6.0), (false, 1.0), (true, 3.0)]);
