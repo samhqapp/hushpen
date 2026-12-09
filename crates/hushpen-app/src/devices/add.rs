@@ -508,10 +508,17 @@ fn remote(palette: Palette, devices: &Entity<Devices>, cx: &App) -> Vec<AnyEleme
         )
     };
     let query = state.search.read(cx).value().to_string();
-    let host_line = |host: &RemoteHost, key: &str| {
+    // `room`: the row only holds the place of a machine the search hides, so it gets no Set Up.
+    // A hidden button is never painted, yet it stayed a tab stop nobody could see.
+    let host_line = |host: &RemoteHost, key: &str, room: bool| {
         let target = target(host);
         let trailing = if saved(&target) {
             ui::value(palette).child("Added").into_any_element()
+        } else if room {
+            div()
+                .flex_none()
+                .h(px(size::BUTTON_HEIGHT))
+                .into_any_element()
         } else {
             setup(format!("add.ssh.{}", host.name), target)
         };
@@ -530,7 +537,7 @@ fn remote(palette: Palette, devices: &Entity<Devices>, cx: &App) -> Vec<AnyEleme
         .partition(|host| host_matches(host, &query));
     let mut rows: Vec<AnyElement> = shown
         .iter()
-        .map(|host| host_line(host, "add.host"))
+        .map(|host| host_line(host, "add.host", false))
         .collect();
     // A machine the search hides keeps its room under the list, so the sheet, which sits in
     // the middle of the window, does not move while you type.
@@ -542,7 +549,7 @@ fn remote(palette: Palette, devices: &Entity<Devices>, cx: &App) -> Vec<AnyEleme
         .children(hidden.iter().flat_map(|host| {
             [
                 ui::line(palette).into_any_element(),
-                host_line(host, "add.room"),
+                host_line(host, "add.room", true),
             ]
         }));
     let typed = RemoteHost::typed(state.host.read(cx).value().as_ref()).map(|host| host.address);

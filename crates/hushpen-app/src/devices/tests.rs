@@ -708,3 +708,46 @@ fn the_machine_search_matches_every_word_in_any_case() {
     );
     assert!(names("lin1 nas").is_empty(), "every word must match");
 }
+
+/// Every focusable node of every Devices sheet is painted, so `focused()` answers. A machine the
+/// search hides keeps only its room: a hidden Set Up button was a tab stop nobody could see, and
+/// its unread focus made the pixel scan panic on `devices.add.ssh.studio`.
+#[gpui_kit::test]
+fn every_sheet_node_reports_its_focus(cx: &mut TestAppContext) {
+    let view = screen(cx, &[("android", Os::Android)]);
+    let check = |cx: &mut TestAppContext, view: &Screen, what: &str| {
+        cx.update_window(view.handle, |_, window, _| {
+            for node in gpui_kit::base::test_support::snapshots(window) {
+                let path = node.path().to_vec();
+                let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| node.focused()));
+                assert!(ok.is_ok(), "{what}: no focus binding for {path:?}");
+            }
+        })
+        .unwrap();
+    };
+    check(cx, &view, "page");
+    for method in [AddMethod::Nearby, AddMethod::Remote] {
+        view.devices.update(cx, |state, cx| state.select_method(method, cx));
+        frame(cx, &view);
+        check(cx, &view, "add");
+    }
+    let ssh = "Host studio\n  HostName studio.local\n";
+    let tailscale = r#"{"Peer":{"b":{"HostName":"home-nas","DNSName":"home-nas.tail1234.ts.net.","TailscaleIPs":["100.88.3.17"]}}}"#;
+    let hosts = hushpen_core::remote::remote_hosts(ssh, tailscale).expect("a Tailscale status");
+    let devices = view.devices.clone();
+    cx.update_window(view.handle, |_, window, cx| {
+        devices.update(cx, |state, cx| {
+            state.set_hosts(hosts, cx);
+            state
+                .search
+                .update(cx, |input, cx| input.set_value("nas", window, cx));
+        })
+    })
+    .unwrap();
+    frame(cx, &view);
+    assert!(present(cx, &view, "devices.add.room.studio"));
+    check(cx, &view, "add, search hides a machine");
+    view.devices.update(cx, |state, cx| state.close(cx));
+    details(cx, &view, "android");
+    check(cx, &view, "details");
+}
