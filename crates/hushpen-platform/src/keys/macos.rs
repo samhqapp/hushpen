@@ -19,7 +19,7 @@ use super::hub::Hub;
 use super::symbolic;
 use super::tap::{
     Decoder, HEALTH_INTERVAL, Health, KEYCODE_SPACE, MEDIA_CODE, Tap, TapAction, TapEvent,
-    TapGuard, named_keycode,
+    TapGuard, modifier_down, named_keycode,
 };
 use super::{Reason, RecordSink, Sink, Unavailable};
 use crate::keyboard_layout::{self, LayoutCache};
@@ -46,6 +46,9 @@ use std::time::{Duration, Instant};
 /// How long one run loop slice lasts before the thread looks at the flags again.
 const SLICE: Duration = Duration::from_millis(250);
 
+/// A tap that keeps being turned off is logged once a minute, not on every slice.
+const OFF_LOG_EVERY: Duration = Duration::from_secs(60);
+
 /// System Settings > Keyboard, where the Keyboard Shortcuts button is.
 const KEYBOARD_SETTINGS: &str = "x-apple.systempreferences:com.apple.Keyboard-Settings.extension";
 
@@ -68,8 +71,30 @@ unsafe extern "C" {
         info: *mut c_void,
     ) -> CFMachPortRef;
     fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
+    fn CGEventTapIsEnabled(tap: CFMachPortRef) -> bool;
     fn CGEventGetIntegerValueField(event: EventRef, field: u32) -> i64;
     fn CGEventGetFlags(event: EventRef) -> u64;
+    fn CGEventSourceKeyState(state: i32, key: u16) -> bool;
+    fn CGEventSourceFlagsState(state: i32) -> u64;
+}
+
+/// `kCGEventSourceStateCombinedSessionState`: the keys and posted events of this login session.
+const COMBINED_SESSION: i32 = 0;
+
+/// Whether macOS says the key is down now. A modifier counts as down when either its key state
+/// or its flag says so, so a hold is only let go when both agree it is up.
+fn system_key_down(keycode: i64) -> bool {
+    let Ok(code) = u16::try_from(keycode) else {
+        return true;
+    };
+    // SAFETY: plain reads of the session's key state.
+    let (key, flags) = unsafe {
+        (
+            CGEventSourceKeyState(COMBINED_SESSION, code),
+            CGEventSourceFlagsState(COMBINED_SESSION),
+        )
+    };
+    key || modifier_down(keycode, flags).unwrap_or(false)
 }
 
 /// `kCGSessionEventTap`, `kCGHeadInsertEventTap`, and the tap options.
@@ -197,6 +222,11 @@ impl Tap for InstalledTap {
     fn alive(&self) -> bool {
         // SAFETY: the port belongs to `self`, which is alive for this call.
         unsafe { CFMachPortIsValid(self.port.as_concrete_TypeRef()) != 0 }
+    }
+
+    fn enabled(&self) -> bool {
+        // SAFETY: as above.
+        unsafe { CGEventTapIsEnabled(self.port.as_concrete_TypeRef()) }
     }
 
     fn enable(&self) {
@@ -594,11 +624,37 @@ fn run(hub: &Arc<Hub>, layout: &LayoutCache, ready: mpsc::Sender<bool>) {
         }
     );
     let mut guard = TapGuard::new(first, Instant::now());
+    let mut last_off_log: Option<Instant> = None;
     loop {
         // SAFETY: a constant of the CoreFoundation framework.
         CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, SLICE, false);
-        if reenable.swap(false, Ordering::AcqRel) {
+        let told = reenable.swap(false, Ordering::AcqRel);
+        if told {
             guard.reenable();
+        }
+        // A tap can also go off with no disabled event, and while it is off no key reaches it.
+        if (guard.keep_enabled() || told)
+            && last_off_log.is_none_or(|at| at.elapsed() >= OFF_LOG_EVERY)
+        {
+            last_off_log = Some(Instant::now());
+            log::warn!(
+                "macOS turned the key tap off ({}); it is on again",
+                if told {
+                    "it said so"
+                } else {
+                    "found by the check"
+                }
+            );
+        }
+        let stale = decoder
+            .lock()
+            .map(|mut decoder| decoder.stale(Instant::now(), system_key_down))
+            .unwrap_or_default();
+        if !stale.is_empty() {
+            log::warn!("let go of {stale:?}: macOS says they are up, but the tap missed it");
+            for key in stale {
+                hub.release(key);
+            }
         }
         let health = guard.health_check(Instant::now(), || {
             if let Ok(mut decoder) = decoder.lock() {

@@ -6,7 +6,7 @@
 //! `kCGEventFlagMaskAlternate`, and so on), so this module compiles everywhere.
 
 use hushpen_core::shortcut::{Modifier, Named, Phys, Side};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 pub const KEYCODE_ESCAPE: i64 = 53;
@@ -234,22 +234,52 @@ pub enum TapAction {
     Ignore,
 }
 
+/// A key that is held this long by the tap's count while macOS says it is up lost its release.
+/// Long enough that a release still on its way to the tap is never cut short.
+pub const STALE_AFTER: Duration = Duration::from_secs(1);
+
 /// Turns tap events into key presses and releases.
 #[derive(Debug)]
 pub struct Decoder {
     /// The character keys on the current layout, by key code.
     chars: HashMap<i64, char>,
-    /// The modifiers that are down, so a flags event is a change or nothing.
-    down: BTreeSet<Phys>,
+    /// The keys that are down by the tap's count, by key code, with when they went down. A
+    /// flags event is a change or nothing, and [`Decoder::stale`] finds a release the tap missed.
+    held: BTreeMap<i64, (Phys, Instant)>,
     /// The Caps Lock state of the last Caps Lock event, so a press counts once.
     caps: Option<bool>,
+}
+
+/// Whether a flags event says the modifier `keycode` is down, or `None` for a key that is not a
+/// modifier. Both Options share one flag, so the key's own bit says which one is down; a
+/// synthetic event with no device bits has only the shared flag.
+pub fn modifier_down(keycode: i64, flags: u64) -> Option<bool> {
+    if keycode == KEYCODE_FN {
+        return Some(flags & FLAG_SECONDARY_FN != 0);
+    }
+    let key = MODIFIER_KEYS.iter().find(|key| key.keycode == keycode)?;
+    Some(if flags & DEVICE_BITS != 0 {
+        flags & key.device_bit != 0
+    } else {
+        flags & key.flag != 0
+    })
+}
+
+fn modifier_phys(keycode: i64) -> Option<Phys> {
+    if keycode == KEYCODE_FN {
+        return Some(Phys::Fn);
+    }
+    MODIFIER_KEYS
+        .iter()
+        .find(|key| key.keycode == keycode)
+        .map(|key| key.phys)
 }
 
 impl Decoder {
     pub fn new(chars: HashMap<i64, char>) -> Self {
         Self {
             chars,
-            down: BTreeSet::new(),
+            held: BTreeMap::new(),
             caps: None,
         }
     }
@@ -267,20 +297,25 @@ impl Decoder {
         }
     }
 
-    fn key(&self, keycode: i64, down: bool) -> TapAction {
-        if keycode == KEYCODE_ESCAPE {
-            return TapAction::Key(Phys::Esc, down);
+    fn key(&mut self, keycode: i64, down: bool) -> TapAction {
+        let phys = if keycode == KEYCODE_ESCAPE {
+            Phys::Esc
+        } else if let Some(named) = named_of(keycode) {
+            Phys::Named(named)
+        } else if let Some(c) = self.chars.get(&keycode) {
+            Phys::Char(*c)
+        } else {
+            match u32::try_from(keycode) {
+                Ok(code) if code < MEDIA_CODE => Phys::Code(code),
+                _ => return TapAction::Ignore,
+            }
+        };
+        if down {
+            self.held.entry(keycode).or_insert((phys, Instant::now()));
+        } else {
+            self.held.remove(&keycode);
         }
-        if let Some(named) = named_of(keycode) {
-            return TapAction::Key(Phys::Named(named), down);
-        }
-        match self.chars.get(&keycode) {
-            Some(c) => TapAction::Key(Phys::Char(*c), down),
-            None => match u32::try_from(keycode) {
-                Ok(code) if code < MEDIA_CODE => TapAction::Key(Phys::Code(code), down),
-                _ => TapAction::Ignore,
-            },
-        }
+        TapAction::Key(phys, down)
     }
 
     fn flags_changed(&mut self, keycode: i64, flags: u64) -> TapAction {
@@ -291,24 +326,14 @@ impl Decoder {
             }
             return TapAction::Tap(Phys::Named(Named::CapsLock));
         }
-        let (phys, pressed) = if keycode == KEYCODE_FN {
-            (Phys::Fn, flags & FLAG_SECONDARY_FN != 0)
-        } else if let Some(key) = MODIFIER_KEYS.iter().find(|key| key.keycode == keycode) {
-            // Both Options share one flag, so the key's own bit says which one is down. A
-            // synthetic event with no device bits has only the shared flag.
-            let pressed = if flags & DEVICE_BITS != 0 {
-                flags & key.device_bit != 0
-            } else {
-                flags & key.flag != 0
-            };
-            (key.phys, pressed)
-        } else {
+        let (Some(phys), Some(pressed)) = (modifier_phys(keycode), modifier_down(keycode, flags))
+        else {
             return TapAction::Ignore;
         };
         let changed = if pressed {
-            self.down.insert(phys)
+            self.held.insert(keycode, (phys, Instant::now())).is_none()
         } else {
-            self.down.remove(&phys)
+            self.held.remove(&keycode).is_some()
         };
         if changed {
             TapAction::Key(phys, pressed)
@@ -324,7 +349,25 @@ impl Decoder {
 
     /// A reinstalled tap cannot see the release of a key that went down before it.
     pub fn reset(&mut self) {
-        self.down.clear();
+        self.held.clear();
+    }
+
+    /// The keys held longer than [`STALE_AFTER`] that `is_down` says are up: their release
+    /// never reached the tap (the system turned the tap off for a moment, a secure field took
+    /// the key up, the Mac slept). They are forgotten here and the caller releases them, so the
+    /// next press of the key counts and a chord is not blocked by a key that is not down.
+    pub fn stale(&mut self, now: Instant, is_down: impl Fn(i64) -> bool) -> Vec<Phys> {
+        let lost: Vec<i64> = self
+            .held
+            .iter()
+            .filter(|(code, (_, since))| {
+                now.saturating_duration_since(*since) >= STALE_AFTER && !is_down(**code)
+            })
+            .map(|(code, _)| *code)
+            .collect();
+        lost.into_iter()
+            .filter_map(|code| self.held.remove(&code).map(|(phys, _)| phys))
+            .collect()
     }
 }
 
@@ -332,6 +375,8 @@ impl Decoder {
 pub trait Tap {
     /// The tap's port is still valid, so the system can still deliver events to it.
     fn alive(&self) -> bool;
+    /// The system has not turned the tap off.
+    fn enabled(&self) -> bool;
     fn enable(&self);
 }
 
@@ -360,6 +405,16 @@ impl<T: Tap> TapGuard<T> {
 
     pub fn reenable(&self) {
         self.tap.enable();
+    }
+
+    /// Turns on a live tap that the system turned off without telling its callback (after a
+    /// sleep, or a disabled event that never came). Returns whether it was off.
+    pub fn keep_enabled(&self) -> bool {
+        let off = self.tap.alive() && !self.tap.enabled();
+        if off {
+            self.tap.enable();
+        }
+        off
     }
 
     pub fn tap(&self) -> &T {
@@ -403,6 +458,7 @@ mod tests {
         Bindings, Combo, Engine, Output, Platform, Setting, Slot, bindings,
     };
     use std::cell::{Cell, RefCell};
+    use std::collections::BTreeSet;
     use std::rc::Rc;
 
     const KEYCODE_RIGHT_OPTION: i64 = 61;
@@ -761,10 +817,101 @@ mod tests {
         assert_eq!(events, [AppEvent::HoldDown, AppEvent::HoldUp]);
     }
 
+    /// A key whose release the tap missed blocks every chord and eats its own next press, until
+    /// the sweep asks macOS and lets it go.
+    #[test]
+    fn a_missed_release_is_let_go_by_the_sweep_and_the_shortcuts_work_again() {
+        let mut engine = Engine::new(mac_bindings());
+        let mut decoder = decoder();
+        // V went down; its release was lost while the tap was off.
+        run(&mut engine, &mut decoder, &[key_down(KEYCODE_V)]);
+        let left_option = FLAG_ALTERNATE | 0x0020;
+        let option_tab = [
+            flags(KEYCODE_LEFT_OPTION, left_option),
+            key_down(KEYCODE_TAB),
+            key_up(KEYCODE_TAB),
+            flags(KEYCODE_LEFT_OPTION, 0),
+        ];
+        assert_eq!(run(&mut engine, &mut decoder, &option_tab), []);
+
+        let start = Instant::now();
+        let up = |_: i64| false;
+        assert!(
+            decoder.stale(start, up).is_empty(),
+            "a key held under a second is never cut short"
+        );
+        let later = start + STALE_AFTER + Duration::from_millis(10);
+        assert!(
+            decoder.stale(later, |_| true).is_empty(),
+            "macOS says it is still down"
+        );
+        let lost = decoder.stale(later, up);
+        assert_eq!(lost, [Phys::Char('v')]);
+        for key in lost {
+            engine.release(key);
+        }
+        assert_eq!(
+            run(&mut engine, &mut decoder, &option_tab),
+            [AppEvent::HandsFreeToggle]
+        );
+    }
+
+    #[test]
+    fn a_stuck_hold_key_ends_its_hold_and_its_next_press_starts_one() {
+        let mut engine = Engine::new(Bindings {
+            hold: Some(Combo::parse("RightOption", Platform::Mac).unwrap()),
+            ..Bindings::default()
+        });
+        let mut decoder = decoder();
+        let press = flags(KEYCODE_RIGHT_OPTION, FLAG_ALTERNATE | 0x0040);
+        assert_eq!(
+            run(&mut engine, &mut decoder, &[press]),
+            [AppEvent::HoldDown]
+        );
+        // The release never came. A new press alone is not a change, so it would be lost.
+        assert_eq!(run(&mut engine, &mut decoder, &[press]), []);
+        let later = Instant::now() + STALE_AFTER + Duration::from_millis(10);
+        let mut ended = Vec::new();
+        for key in decoder.stale(later, |_| false) {
+            ended.extend(engine.release(key));
+        }
+        assert_eq!(ended, [Output::App(AppEvent::HoldUp)]);
+        assert_eq!(
+            run(
+                &mut engine,
+                &mut decoder,
+                &[press, flags(KEYCODE_RIGHT_OPTION, 0)]
+            ),
+            [AppEvent::HoldDown, AppEvent::HoldUp]
+        );
+    }
+
+    #[test]
+    fn a_changed_hold_key_works_at_once_and_the_old_one_does_nothing() {
+        let mut engine = Engine::new(mac_bindings());
+        let mut decoder = decoder();
+        engine.set_bindings(Bindings {
+            hold: Some(Combo::parse("Fn", Platform::Mac).unwrap()),
+            ..mac_bindings()
+        });
+        let events = run(
+            &mut engine,
+            &mut decoder,
+            &[
+                flags(KEYCODE_RIGHT_OPTION, FLAG_ALTERNATE),
+                flags(KEYCODE_RIGHT_OPTION, 0),
+                flags(KEYCODE_FN, FLAG_SECONDARY_FN),
+                flags(KEYCODE_FN, 0),
+            ],
+        );
+        assert_eq!(events, [AppEvent::HoldDown, AppEvent::HoldUp]);
+    }
+
     #[derive(Clone)]
     struct FakeTap {
         id: u32,
         alive: Rc<Cell<bool>>,
+        on: Rc<Cell<bool>>,
         enabled: Rc<RefCell<Vec<u32>>>,
     }
 
@@ -773,7 +920,12 @@ mod tests {
             self.alive.get()
         }
 
+        fn enabled(&self) -> bool {
+            self.on.get()
+        }
+
         fn enable(&self) {
+            self.on.set(true);
             self.enabled.borrow_mut().push(self.id);
         }
     }
@@ -782,8 +934,21 @@ mod tests {
         FakeTap {
             id,
             alive: Rc::new(Cell::new(true)),
+            on: Rc::new(Cell::new(true)),
             enabled: Rc::clone(enabled),
         }
+    }
+
+    #[test]
+    fn a_tap_the_system_turned_off_quietly_is_turned_on_again_once() {
+        let enabled = Rc::default();
+        let tap = fake(1, &enabled);
+        let guard = TapGuard::new(tap.clone(), Instant::now());
+        assert!(!guard.keep_enabled(), "a tap that is on is left alone");
+        tap.on.set(false);
+        assert!(guard.keep_enabled());
+        assert!(!guard.keep_enabled(), "on again, so nothing more to do");
+        assert_eq!(*enabled.borrow(), vec![1]);
     }
 
     #[test]
