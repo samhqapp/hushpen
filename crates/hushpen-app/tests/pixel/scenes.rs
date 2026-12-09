@@ -25,7 +25,7 @@ use hushpen_app::net::update::CheckError;
 use hushpen_app::onboarding::{Guide, Onboarding, Parts as OnboardingParts};
 use hushpen_app::read_aloud::{Parts as ReadParts, ReadAloud};
 use hushpen_app::settings::endpoint::EndpointForm;
-use hushpen_app::settings::{Parts as SettingsParts, Settings};
+use hushpen_app::settings::{Parts as SettingsParts, Settings, SettingsPage};
 use hushpen_app::shell::Shell;
 use hushpen_app::shortcuts::{KeyControl, Shortcuts};
 use hushpen_app::storage::{self, Storage};
@@ -230,16 +230,12 @@ impl AddShot {
     }
 }
 
-/// What a Settings baseline shows of the one long list.
+/// What a Settings baseline shows: one page of the drill-in sidebar, or a search across pages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsShot {
-    /// The top of the list, as the view opens.
-    Top,
-    /// Scrolled one page down.
-    Middle,
-    /// Scrolled to the end.
-    Bottom,
-    /// "audio" in the search field: rows from two sections under their headings.
+    /// A page as it opens from its row in the Settings sidebar.
+    Page(SettingsPage),
+    /// "audio" in the search field: rows from two pages under their headings.
     Search,
     /// A query no row matches.
     NoMatch,
@@ -335,10 +331,14 @@ impl FilesShot {
 }
 
 impl SettingsShot {
-    pub const ALL: [SettingsShot; 8] = [
-        SettingsShot::Top,
-        SettingsShot::Middle,
-        SettingsShot::Bottom,
+    pub const ALL: [SettingsShot; 12] = [
+        SettingsShot::Page(SettingsPage::General),
+        SettingsShot::Page(SettingsPage::Dictation),
+        SettingsShot::Page(SettingsPage::Shortcuts),
+        SettingsShot::Page(SettingsPage::Audio),
+        SettingsShot::Page(SettingsPage::Cleanup),
+        SettingsShot::Page(SettingsPage::Permissions),
+        SettingsShot::Page(SettingsPage::Advanced),
         SettingsShot::Search,
         SettingsShot::NoMatch,
         SettingsShot::Memory,
@@ -348,9 +348,7 @@ impl SettingsShot {
 
     fn key(self) -> &'static str {
         match self {
-            SettingsShot::Top => "top",
-            SettingsShot::Middle => "middle",
-            SettingsShot::Bottom => "bottom",
+            SettingsShot::Page(page) => page.key(),
             SettingsShot::Search => "search",
             SettingsShot::NoMatch => "search-empty",
             SettingsShot::Memory => "memory",
@@ -1869,8 +1867,9 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             cx.run_until_parked();
         }
         Scene::Menu(shot) => {
-            // The dictation group with its language menu sits at the top of Settings.
+            // The dictation group with its language menu leads Settings > Dictation.
             click(cx, handle, "sidebar.settings");
+            click(cx, handle, "sidebar.settings.dictation");
             click(cx, handle, "home.language");
             // The search field of the open menu already has the focus.
             let query = match shot {
@@ -1896,9 +1895,10 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
         Scene::Settings(shot) => {
             click(cx, handle, "sidebar.settings");
             match shot {
-                SettingsShot::Top => {}
-                SettingsShot::Middle => scroll_by(cx, handle, -480.0),
-                SettingsShot::Bottom => scroll_by(cx, handle, -5_000.0),
+                SettingsShot::Page(page) => {
+                    let row = format!("sidebar.settings.{}", page.key());
+                    click(cx, handle, &row);
+                }
                 SettingsShot::Search => type_search(cx, handle, "audio"),
                 SettingsShot::NoMatch => type_search(cx, handle, "zebra"),
                 SettingsShot::Memory | SettingsShot::MemoryKeep | SettingsShot::MemoryUnload => {
@@ -1908,14 +1908,17 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
         }
         Scene::ShortcutRecorder => {
             click(cx, handle, "sidebar.settings");
+            click(cx, handle, "sidebar.settings.shortcuts");
             click_scrolled(cx, handle, "settings.shortcut.hold");
         }
         Scene::EnhanceTune => {
             click(cx, handle, "sidebar.settings");
+            click(cx, handle, "sidebar.settings.audio");
             click_scrolled(cx, handle, "settings.audio.enhance.adjust");
         }
         Scene::EnhanceFind => {
             click(cx, handle, "sidebar.settings");
+            click(cx, handle, "sidebar.settings.audio");
             click_scrolled(cx, handle, "settings.audio.enhance.adjust");
             click(cx, handle, "enhance.find");
         }

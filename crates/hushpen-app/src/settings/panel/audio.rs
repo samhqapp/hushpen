@@ -11,30 +11,6 @@ use gpui_kit::{AnyElement, App, ParentElement as _, Styled as _, Window, div, px
 /// The lengths offered for a dictation, in minutes, inside the range the store accepts.
 const MINUTE_CHOICES: [i64; 7] = [2, 4, 6, 10, 15, 30, 60];
 
-pub fn microphone(page: &Page, cx: &mut App) -> AnyElement {
-    let (current, choices, focus) = {
-        let mic = page.settings.read(cx).mic.read(cx);
-        (mic.saved_label(), mic.choices(), mic.row_focus.clone())
-    };
-    let menu = page
-        .picker_open("audio.mic", cx)
-        .then(|| page.options("audio.mic", choices, &focus, select_mic));
-    page.menu(
-        "audio.mic",
-        "Microphone",
-        "The microphone dictation listens on.",
-        current,
-        slots::MIC,
-        menu,
-    )
-}
-
-fn select_mic(me: &mut Settings, id: &str, cx: &mut gpui_kit::Context<Settings>) {
-    let _ = me.mic.update(cx, |mic, cx| mic.select(id, cx));
-    me.picker = None;
-    cx.notify();
-}
-
 /// The boost slider runs from 100% at the left end to 200% at the right.
 pub fn input_gain(page: &Page, cx: &mut App) -> AnyElement {
     let gain = page

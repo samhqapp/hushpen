@@ -10,7 +10,7 @@ use super::playback::{self, KEY_STEP_MS, PlaybackInfo};
 use crate::controller::ReprocessState;
 use crate::hook;
 use crate::theme::{self, BUTTON, Palette, StyledType, radius, size, space};
-use crate::ui::{self, Kind, Notice};
+use crate::ui::{self, Notice};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::{
@@ -256,13 +256,10 @@ pub(super) fn detail_view(
         ui::row(palette)
             .id(hook::id("history", "detail-header"))
             .test_support()
-            .child(ui::button(
+            .child(ui::back_button(
                 palette,
                 hook::id("history", "back"),
-                "Back",
-                Kind::Plain,
                 Some(&back_focus),
-                true,
                 back,
             ))
             .child(ui::secondary(palette).flex_1().min_w_0().child(meta(&row)))

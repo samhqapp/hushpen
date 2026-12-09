@@ -10,7 +10,7 @@ use crate::history::{self, History, HistoryRequest};
 use crate::home::{self, Home, HomeRequest};
 use crate::hook;
 use crate::import::ImportRequest;
-use crate::mic::{self, Mic};
+use crate::mic::Mic;
 use crate::models::{self, Models};
 use crate::motion;
 use crate::onboarding::{self, Onboarding};
@@ -41,6 +41,10 @@ pub struct Shell {
     /// focused element, so without it the first Tab would reach no handler.
     shell_focus: FocusHandle,
     nav_focus: Vec<FocusHandle>,
+    /// The rows of the Settings sidebar: Back, then each page.
+    settings_focus: Vec<FocusHandle>,
+    /// The view Back returns to from Settings.
+    return_to: View,
     /// The Home | Transcribe | Read aloud tabs of the title bar.
     tab_focus: FocusHandle,
     home: Option<Entity<Home>>,
@@ -80,6 +84,10 @@ impl Shell {
                 .iter()
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
+            settings_focus: (0..=settings::SettingsPage::ALL.len())
+                .map(|_| cx.focus_handle().tab_stop(true))
+                .collect(),
+            return_to: View::Home,
             tab_focus: cx.focus_handle().tab_stop(true),
             home: None,
             mic: None,
@@ -367,6 +375,9 @@ impl Shell {
 
     pub fn select(&mut self, view: View, cx: &mut Context<Self>) {
         if self.active != view {
+            if view == View::Settings {
+                self.return_to = self.active;
+            }
             self.active = view;
             self.content_scroll.set_offset(Point::default());
             hook::record_event("view", view.key());
@@ -426,6 +437,69 @@ impl Shell {
         }
     }
 
+    /// Opens Settings on `page`: the deep link of the hook and of any "open Settings at X".
+    pub fn open_settings(&mut self, page: settings::SettingsPage, cx: &mut Context<Self>) {
+        self.select(View::Settings, cx);
+        if let Some(settings) = &self.settings {
+            settings.update(cx, |settings, cx| settings.open_page(page, cx));
+        }
+        cx.notify();
+    }
+
+    /// Back in the Settings sidebar: the main sidebar returns with the view Settings was opened
+    /// from.
+    pub fn back(&mut self, cx: &mut Context<Self>) {
+        if self.active == View::Settings {
+            self.select(self.return_to, cx);
+        }
+    }
+
+    /// The page Settings shows, or General before Settings is attached.
+    fn settings_page(&self, cx: &App) -> settings::SettingsPage {
+        self.settings
+            .as_ref()
+            .map_or(settings::SettingsPage::General, |s| s.read(cx).page)
+    }
+
+    /// Up, Down, Home, End, Enter, Space, and Esc on a row of the Settings sidebar. Row 0 is
+    /// Back; row `n` is page `n - 1`.
+    fn settings_nav_key(
+        &mut self,
+        row: usize,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let last = self.settings_focus.len() - 1;
+        let focus = |shell: &Self, at: usize, window: &mut Window, cx: &mut Context<Self>| {
+            window.focus(&shell.settings_focus[at], cx)
+        };
+        match event.keystroke.key.as_str() {
+            "enter" | "space" => match row.checked_sub(1) {
+                None => self.back_by_key(window, cx),
+                Some(page) => {
+                    if let Some(settings) = &self.settings {
+                        let page = settings::SettingsPage::ALL[page];
+                        settings.update(cx, |settings, cx| settings.open_page(page, cx));
+                    }
+                }
+            },
+            "escape" => self.back_by_key(window, cx),
+            "down" => focus(self, (row + 1).min(last), window, cx),
+            "up" => focus(self, row.saturating_sub(1), window, cx),
+            "home" => focus(self, 0, window, cx),
+            "end" => focus(self, last, window, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    /// Back from the keyboard: the focus lands on the Settings row of the main sidebar.
+    fn back_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.back(cx);
+        window.focus(&self.nav_focus[View::Settings.index()], cx);
+    }
+
     /// Focuses the sidebar row at `at`, counted in [`View::SIDEBAR`].
     fn focus_nav(&self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(view) = View::SIDEBAR.get(at) {
@@ -443,7 +517,18 @@ impl Shell {
         let index = View::SIDEBAR.iter().position(|v| *v == view).unwrap_or(0);
         let last = View::SIDEBAR.len() - 1;
         match event.keystroke.key.as_str() {
-            "enter" | "space" => self.select(view, cx),
+            "enter" | "space" => {
+                self.select(view, cx);
+                // The main sidebar swaps for the Settings one: the focus moves to its page row.
+                if view == View::Settings {
+                    let page = self.settings_page(cx);
+                    let row = 1 + settings::SettingsPage::ALL
+                        .iter()
+                        .position(|p| *p == page)
+                        .unwrap_or(0);
+                    window.focus(&self.settings_focus[row], cx);
+                }
+            }
             "down" => self.focus_nav((index + 1).min(last), window, cx),
             "up" => self.focus_nav(index.saturating_sub(1), window, cx),
             "home" => self.focus_nav(0, window, cx),
@@ -517,13 +602,133 @@ impl Shell {
     ) -> impl IntoElement + use<> {
         // The Transcribe and Read aloud tabs are part of Home.
         let active = view == self.active || (view == View::Home && self.active == View::Manual);
+        nav_row(
+            hook::id("sidebar", view.key()),
+            view.title(),
+            view.icon(),
+            active,
+            palette,
+            &self.nav_focus[view.index()],
+        )
+        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.select(view, cx)))
+        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+            this.nav_key(view, event, window, cx)
+        }))
+    }
+
+    /// The Settings sidebar: Back, the word Settings, and one row per page.
+    fn settings_items(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let page = self.settings_page(cx);
+        let back = nav_row(
+            hook::id("sidebar", "back"),
+            "Back",
+            gpui_kit::assets::IconName::ChevronLeft,
+            false,
+            palette,
+            &self.settings_focus[0],
+        )
+        .text_color(palette.label_secondary)
+        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.back(cx)))
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            this.settings_nav_key(0, event, window, cx)
+        }));
+        let heading = div()
+            .id(hook::id("sidebar", "settings.heading"))
+            .test_support()
+            .role(Role::Heading)
+            .aria_label("Settings")
+            .px(px(size::NAV_ITEM_PADDING))
+            .pt(px(space::XS))
+            .pb(px(space::XS))
+            .text_token(theme::HEADING)
+            .text_color(palette.label)
+            .child("Settings");
+        let mut items = vec![back.into_any_element(), heading.into_any_element()];
+        for (index, each) in settings::SettingsPage::ALL.into_iter().enumerate() {
+            let row = nav_row(
+                hook::id("sidebar", &format!("settings.{}", each.key())),
+                each.title(),
+                each.icon(),
+                each == page,
+                palette,
+                &self.settings_focus[index + 1],
+            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if let Some(settings) = &this.settings {
+                    settings.update(cx, |settings, cx| settings.open_page(each, cx));
+                }
+            }))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                this.settings_nav_key(index + 1, event, window, cx)
+            }));
+            items.push(row.into_any_element());
+        }
+        items
+    }
+
+    fn sidebar(&self, palette: Palette, swap: f32, cx: &mut Context<Self>) -> impl IntoElement {
+        let in_settings = self.active == View::Settings;
+        let items: Vec<AnyElement> = if in_settings {
+            self.settings_items(palette, cx)
+        } else {
+            View::SIDEBAR
+                .into_iter()
+                .map(|view| self.nav_item(view, palette, cx).into_any_element())
+                .collect()
+        };
+        let look = chrome::sidebar(cx);
+        let panel = div()
+            .id(hook::id("sidebar", "panel"))
+            .test_support()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(space::SIDEBAR_WIDTH))
+            .h_full()
+            .overflow_hidden()
+            .rounded_l(px(look.window_radius()));
+        // No fill where the sidebar is see-through: the native material on macOS, what is
+        // behind the window on a composited Linux.
+        let panel = match look.fill(palette.appearance.is_dark()) {
+            Some(fill) => panel.bg(fill),
+            None => panel,
+        };
+        let list = div()
+            .flex()
+            .flex_col()
+            .gap(px(space::XXS))
+            .px(px(space::SM))
+            .children(items);
+        // The swap slides the new list in a few points from the side it comes from: Settings
+        // from the right, the main list back from the left.
+        let list = if swap < 1.0 {
+            let from = if in_settings { 1.0 } else { -1.0 };
+            list.opacity(swap)
+                .left(px(from * 2.0 * motion::TRAVEL * (1.0 - swap)))
+        } else {
+            list
+        };
+        panel.child(self.sidebar_title(palette, cx)).child(list)
+    }
+}
+
+/// One row of a sidebar: the icon and the name, filled while `active`.
+fn nav_row(
+    id: gpui_kit::SharedString,
+    title: &'static str,
+    icon: gpui_kit::assets::IconName,
+    active: bool,
+    palette: Palette,
+    focus: &FocusHandle,
+) -> impl StatefulInteractiveElement + Styled + IntoElement + use<> {
+    {
         // The 2 px border is always there so the focus ring never shifts the row.
         let item = div()
-            .id(hook::id("sidebar", view.key()))
+            .id(id)
             .test_support()
-            .track_focus(&self.nav_focus[view.index()])
+            .track_focus(focus)
             .role(Role::Button)
-            .aria_label(view.title())
+            .aria_label(title)
             .flex()
             .items_center()
             .gap(px(space::SM))
@@ -537,11 +742,7 @@ impl Shell {
             .cursor_pointer()
             .text_token(BODY)
             .text_color(palette.label)
-            .focus_visible(move |style| style.border_color(palette.accent))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.select(view, cx)))
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                this.nav_key(view, event, window, cx)
-            }));
+            .focus_visible(move |style| style.border_color(palette.accent));
         let item = if active {
             item.bg(palette.selection)
         } else {
@@ -549,7 +750,7 @@ impl Shell {
         };
         item.child(
             svg()
-                .path(view.icon().path())
+                .path(icon.path())
                 .size(px(size::NAV_ICON))
                 .flex_none()
                 .text_color(if active {
@@ -558,40 +759,11 @@ impl Shell {
                     palette.label_secondary
                 }),
         )
-        .child(view.title())
+        .child(title)
     }
+}
 
-    fn sidebar(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let items: Vec<_> = View::SIDEBAR
-            .into_iter()
-            .map(|view| self.nav_item(view, palette, cx))
-            .collect();
-        let look = chrome::sidebar(cx);
-        let panel = div()
-            .id(hook::id("sidebar", "panel"))
-            .test_support()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w(px(space::SIDEBAR_WIDTH))
-            .h_full()
-            .rounded_l(px(look.window_radius()));
-        // No fill where the sidebar is see-through: the native material on macOS, what is
-        // behind the window on a composited Linux.
-        let panel = match look.fill(palette.appearance.is_dark()) {
-            Some(fill) => panel.bg(fill),
-            None => panel,
-        };
-        panel.child(self.sidebar_title(palette, cx)).child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(space::XXS))
-                .px(px(space::SM))
-                .children(items),
-        )
-    }
-
+impl Shell {
     /// The title sits in the title bar area, on the chrome center line with the window controls,
     /// and has no line under it. Settings puts its search field at the right end, on the same
     /// line. Home and Manual put the Home | Transcribe | Read aloud tabs there.
@@ -618,8 +790,16 @@ impl Shell {
                     .child(tabs)
             });
         // The Transcribe and Read aloud tabs keep the Home title.
+        // Settings names its page; a search shows rows of every page, so it says Settings.
+        let page = self
+            .settings
+            .as_ref()
+            .filter(|settings| settings.read(cx).query.trim().is_empty())
+            .map(|settings| settings.read(cx).page);
         let title = if on_home {
             View::Home.title()
+        } else if let Some(page) = page.filter(|_| self.active == View::Settings) {
+            page.title()
         } else {
             self.active.title()
         };
@@ -672,6 +852,17 @@ impl Shell {
 
     /// Esc in the search: the first clears the query, the next leaves the field.
     fn search_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // Enter in the Settings search opens the page of the first row it found.
+        if event.keystroke.key.as_str() == "enter"
+            && self.active == View::Settings
+            && let Some(settings) = self.settings.clone()
+        {
+            if settings.update(cx, |settings, cx| settings.open_first_hit(window, cx)) {
+                window.focus(&self.shell_focus, cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
         if event.keystroke.key.as_str() != "escape" {
             return;
         }
@@ -695,8 +886,17 @@ impl Shell {
     }
 
     /// Cmd+F on macOS, Ctrl+F on Linux: on a view with a search, the caret goes to it.
+    /// Cmd+[ (Ctrl+[ on Linux) anywhere in Settings, and Esc with nothing focused, go Back.
     fn find_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
+        if self.active == View::Settings
+            && ((keystroke.key.as_str() == "[" && keystroke.modifiers.secondary())
+                || (keystroke.key.as_str() == "escape" && self.shell_focus.is_focused(window)))
+        {
+            self.back(cx);
+            cx.stop_propagation();
+            return;
+        }
         if keystroke.key.as_str() != "f" || !keystroke.modifiers.secondary() {
             return;
         }
@@ -755,33 +955,17 @@ impl Shell {
                 Some(devices) => crate::devices::panel::render(devices, cx).into_any_element(),
                 None => placeholder(view, palette).into_any_element(),
             },
-            (mic, _, _, _, View::Settings) => {
-                // Record, the language, and the microphone test lead Settings; a search hides
-                // them, since they are not rows of the list.
-                let searching = self
-                    .settings
-                    .as_ref()
-                    .is_some_and(|settings| !settings.read(cx).query.is_empty());
+            (_, _, _, _, View::Settings) => {
+                // Record and the language lead the Dictation page; a search hides them, since
+                // they are not rows of the list.
+                let on_dictation = self.settings.as_ref().is_some_and(|settings| {
+                    let settings = settings.read(cx);
+                    settings.query.trim().is_empty()
+                        && settings.page == settings::SettingsPage::Dictation
+                });
                 let mut page = div().flex().flex_col().gap(px(space::XXL)).w_full();
-                if !searching {
-                    if let Some(dictation) = &self.dictation {
-                        page = page.child(ui::titled_section(
-                            palette,
-                            hook::id("settings", "dictation.heading"),
-                            "Dictation",
-                            dictation::panel::render(dictation, shell, cx),
-                            None,
-                        ));
-                    }
-                    if let Some(mic) = mic {
-                        page = page.child(ui::titled_section(
-                            palette,
-                            hook::id("settings", "mic.heading"),
-                            "Microphone test",
-                            mic::panel::render(mic, cx),
-                            None,
-                        ));
-                    }
+                if on_dictation && let Some(dictation) = &self.dictation {
+                    page = page.child(dictation::panel::render(dictation, shell, cx));
                 }
                 page.child(match &self.settings {
                     Some(settings) => {
@@ -975,15 +1159,24 @@ impl Render for Shell {
                     });
                 // The content of a newly picked view fades in and rises into place; the sidebar
                 // and the title bar stay still.
+                // A new Settings page arrives the same way.
+                let page = (self.active == View::Settings).then(|| self.settings_page(cx));
                 let arrival = motion::change(
                     hook::id("content", "view"),
-                    self.active,
+                    (self.active, page),
+                    motion::BASE,
+                    window,
+                    cx,
+                );
+                let swap = motion::change(
+                    hook::id("sidebar", "swap"),
+                    self.active == View::Settings,
                     motion::BASE,
                     window,
                     cx,
                 );
                 let (sidebar, content) = ui::covered(sheet.is_some(), || {
-                    let sidebar = self.sidebar(palette, cx).into_any_element();
+                    let sidebar = self.sidebar(palette, swap, cx).into_any_element();
                     (
                         sidebar,
                         self.content(&shell, palette, arrival, cx)
@@ -1249,7 +1442,64 @@ mod tests {
                     "{placeholder} after {id}"
                 );
             }
+            if view == View::Settings {
+                // Settings swaps the sidebar to its pages; Back brings the main list again.
+                assert!(!present(cx, handle, "sidebar.about"));
+                click(cx, handle, "sidebar.back");
+                assert_eq!(
+                    shell.read_with(cx, |shell, _| shell.active()),
+                    View::Devices,
+                    "Back returns to the view before Settings"
+                );
+            }
         }
+    }
+
+    #[gpui_kit::test]
+    fn the_settings_sidebar_opens_pages_and_goes_back_by_key(cx: &mut TestAppContext) {
+        use crate::settings::SettingsPage;
+        let (handle, shell) = open(cx);
+        let active = |cx: &mut TestAppContext| shell.read_with(cx, |shell, _| shell.active());
+        click(cx, handle, "sidebar.history");
+        click(cx, handle, "sidebar.settings");
+        for page in SettingsPage::ALL {
+            let id = format!("sidebar.settings.{}", page.key());
+            assert!(
+                present(cx, handle, Box::leak(id.into_boxed_str())),
+                "{page:?}"
+            );
+        }
+        assert!(present(cx, handle, "sidebar.back"));
+        assert!(
+            !present(cx, handle, "sidebar.home"),
+            "the main list is gone"
+        );
+
+        // Escape on a page row goes Back to the view before Settings.
+        click(cx, handle, "sidebar.settings.audio");
+        press(cx, handle, "escape");
+        assert_eq!(active(cx), View::History);
+        assert!(present(cx, handle, "sidebar.home"));
+
+        // Down and Up move in the page list; Cmd+[ or Ctrl+[ goes Back from anywhere in it.
+        click(cx, handle, "sidebar.settings");
+        click(cx, handle, "sidebar.settings.audio");
+        press(cx, handle, "down");
+        assert!(focused(cx, handle, "sidebar.settings.cleanup"));
+        press(cx, handle, "up");
+        assert!(focused(cx, handle, "sidebar.settings.audio"));
+
+        let secondary = if cfg!(target_os = "macos") {
+            "cmd-["
+        } else {
+            "ctrl-["
+        };
+        press(
+            cx,
+            handle,
+            Box::leak(secondary.to_string().into_boxed_str()),
+        );
+        assert_eq!(active(cx), View::History, "Cmd+[ goes Back");
     }
 
     #[gpui_kit::test]

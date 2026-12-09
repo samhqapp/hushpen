@@ -1,8 +1,9 @@
 //! The Settings list in a window: the headings, the search field in the toolbar, the empty
 //! result, Esc, Cmd+F or Ctrl+F, and the slider.
 
-use super::slots;
+use super::Section;
 use super::tests::{Rig, read, rig, value};
+use super::{SettingsPage, slots};
 use crate::shell::Shell;
 use crate::theme;
 use crate::views::View;
@@ -17,6 +18,7 @@ use serde_json::json;
 struct Shown {
     rig: Rig,
     handle: AnyWindowHandle,
+    shell: Entity<Shell>,
 }
 
 fn shown(cx: &mut TestAppContext) -> Shown {
@@ -46,7 +48,7 @@ fn shown(cx: &mut TestAppContext) -> Shown {
         shell.attach_settings(rig.settings.clone(), cx);
         shell.select(View::Settings, cx);
     });
-    let shown = Shown { rig, handle };
+    let shown = Shown { rig, handle, shell };
     frame(cx, &shown);
     shown
 }
@@ -123,39 +125,141 @@ fn search_focused(cx: &mut TestAppContext, shown: &Shown) -> bool {
     .unwrap()
 }
 
-#[gpui_kit::test]
-fn every_section_has_a_heading_above_its_group_in_page_order(cx: &mut TestAppContext) {
-    let shown = shown(cx);
-    let headings: Vec<f32> = [
-        "settings.general.heading",
-        "settings.audio.heading",
-        "settings.cleanup.heading",
-        "settings.engine.heading",
-        "settings.flowbar.heading",
-        "settings.storage.heading",
-        "settings.updates.heading",
-    ]
-    .into_iter()
-    .map(|id| {
-        cx.update_window(shown.handle, |_, window, _| {
-            f32::from(window.find(id).bounds().origin.y)
-        })
-        .unwrap()
+fn leak(id: String) -> &'static str {
+    Box::leak(id.into_boxed_str())
+}
+
+fn top(cx: &mut TestAppContext, shown: &Shown, id: &'static str) -> f32 {
+    cx.update_window(shown.handle, |_, window, _| {
+        f32::from(window.find(id).bounds().origin.y)
     })
-    .collect();
+    .unwrap()
+}
+
+fn click(cx: &mut TestAppContext, shown: &Shown, id: &'static str) {
+    cx.update_window(shown.handle, |_, window, cx| window.click(id, cx))
+        .unwrap();
+    frame(cx, shown);
+}
+
+fn page(cx: &TestAppContext, shown: &Shown) -> SettingsPage {
+    read(cx, &shown.rig, |me| me.page)
+}
+
+#[gpui_kit::test]
+fn each_page_shows_only_its_own_sections_and_names_the_others(cx: &mut TestAppContext) {
+    let shown = shown(cx);
+    assert_eq!(page(cx, &shown), SettingsPage::General, "General first");
+    for at in SettingsPage::ALL {
+        click(cx, &shown, leak(format!("sidebar.settings.{}", at.key())));
+        assert_eq!(page(cx, &shown), at);
+        for section in Section::ALL {
+            let group = leak(format!("settings.{}", section.key()));
+            if section.page() != at {
+                assert!(!has(cx, &shown, group), "{section:?} is not on {at:?}");
+            }
+        }
+    }
+    // A page's own section has no heading; the others on it do, in order.
+    click(cx, &shown, "sidebar.settings.general");
+    assert!(has(cx, &shown, "settings.general"));
+    assert!(!has(cx, &shown, "settings.general.heading"));
     assert!(
-        headings.windows(2).all(|pair| pair[0] < pair[1]),
-        "{headings:?}"
+        top(cx, &shown, "settings.flowbar.heading") < top(cx, &shown, "settings.updates.heading")
     );
+    click(cx, &shown, "sidebar.settings.audio");
+    assert!(
+        has(cx, &shown, "settings.audio.mic"),
+        "the one microphone row"
+    );
+    assert!(has(cx, &shown, "home.mic.picker") && has(cx, &shown, "home.mic.record"));
+    click(cx, &shown, "sidebar.settings.dictation");
     assert_eq!(
-        label(cx, &shown, "settings.audio.heading").as_deref(),
-        Some("Audio")
+        label(cx, &shown, "settings.recording.heading").as_deref(),
+        Some("Recording")
+    );
+    assert!(has(cx, &shown, "settings.audio.maxMinutes"));
+    assert!(has(cx, &shown, "settings.storage.retention"));
+    click(cx, &shown, "sidebar.settings.advanced");
+    assert!(
+        top(cx, &shown, "settings.engine.heading") < top(cx, &shown, "settings.storage.heading")
     );
     assert!(!has(cx, &shown, "settings.sections"), "no tab bar");
-    assert!(
-        !has(cx, &shown, "settings.shortcuts.heading"),
-        "no Shortcuts rows without the Shortcuts view"
+}
+
+#[gpui_kit::test]
+fn the_sidebar_swaps_to_the_pages_and_back_returns_the_main_list(cx: &mut TestAppContext) {
+    let shown = shown(cx);
+    let active = |cx: &mut TestAppContext| shown.shell.read_with(cx, |shell, _| shell.active());
+    assert!(has(cx, &shown, "sidebar.back"));
+    assert!(!has(cx, &shown, "sidebar.home"), "the main list is gone");
+    click(cx, &shown, "sidebar.settings.cleanup");
+    click(cx, &shown, "sidebar.back");
+    assert_eq!(
+        active(cx),
+        View::Home,
+        "Back lands on the view before Settings"
     );
+    assert!(has(cx, &shown, "sidebar.home"));
+    assert!(!has(cx, &shown, "sidebar.back"));
+
+    // The page is remembered, in the store too, for the menu bar's Settings and Cmd+,.
+    click(cx, &shown, "sidebar.settings");
+    assert_eq!(page(cx, &shown), SettingsPage::Cleanup);
+    assert_eq!(
+        shown.rig.storage.settings.get(super::LAST_PAGE),
+        Some(json!("cleanup"))
+    );
+    // The store refuses a key it does not know, so every page key must be one it takes.
+    for at in SettingsPage::ALL {
+        assert!(
+            shown
+                .rig
+                .storage
+                .settings
+                .set_internal(super::LAST_PAGE, json!(at.key()))
+                .is_ok(),
+            "add {:?} to SETTINGS_PAGES in the store registry",
+            at
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn enter_in_the_search_opens_the_page_of_the_first_hit_and_shows_its_row(cx: &mut TestAppContext) {
+    let shown = shown(cx);
+    press(cx, &shown, find_key());
+    cx.update_window(shown.handle, |_, window, cx| {
+        window.input("data folder", cx)
+    })
+    .unwrap();
+    frame(cx, &shown);
+    assert!(
+        has(cx, &shown, "settings.storage.dataFolder"),
+        "found on Advanced"
+    );
+    press(cx, &shown, "enter");
+    frame(cx, &shown);
+    assert_eq!(page(cx, &shown), SettingsPage::Advanced);
+    assert_eq!(read(cx, &shown.rig, |me| me.query.clone()), "");
+    let (row, pane) = cx
+        .update_window(shown.handle, |_, window, _| {
+            (
+                window.find("settings.storage.dataFolder").bounds(),
+                window.find("content.scroll").bounds(),
+            )
+        })
+        .unwrap();
+    assert!(
+        row.top() >= pane.top() && row.bottom() <= pane.bottom(),
+        "the row is in view: {row:?} in {pane:?}"
+    );
+
+    // "Show in Dictation" beside a heading opens that page too.
+    search(cx, &shown, "keep");
+    click(cx, &shown, "settings.recording.open");
+    assert_eq!(page(cx, &shown), SettingsPage::Dictation);
+    assert!(has(cx, &shown, "settings.storage.retention"));
 }
 
 #[gpui_kit::test]
@@ -202,8 +306,9 @@ fn typing_filters_to_the_matching_rows_under_their_headings(cx: &mut TestAppCont
     assert!(has(cx, &shown, "settings.general.launchAtLogin"));
     assert!(!has(cx, &shown, "settings.audio.mic"));
 
+    // An empty search shows the open page again.
     search(cx, &shown, "");
-    assert!(has(cx, &shown, "settings.audio.mic"));
+    assert!(!has(cx, &shown, "settings.audio.mic"));
     assert!(has(cx, &shown, "settings.general.launchAtLogin"));
 }
 
@@ -311,7 +416,7 @@ fn a_query_with_no_match_says_so_and_clear_brings_the_list_back(cx: &mut TestApp
         ""
     );
     assert!(!has(cx, &shown, "settings.search.empty"));
-    assert!(has(cx, &shown, "settings.general.heading"));
+    assert!(has(cx, &shown, "settings.general.launchAtLogin"));
 }
 
 #[gpui_kit::test]
