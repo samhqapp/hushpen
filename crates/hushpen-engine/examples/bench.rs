@@ -68,6 +68,11 @@ fn main() {
         engine.gpu_in_use(),
         options.threads
     );
+    // BENCH_LANG=de passes the spoken language, as the app's language setting does.
+    let transcribe = TranscribeOptions {
+        language: std::env::var("BENCH_LANG").ok(),
+        ..TranscribeOptions::default()
+    };
     for wav in &args[3..] {
         let pcm = read_wav(wav);
         for run in 0..runs {
@@ -87,7 +92,7 @@ fn main() {
             };
             let start = Instant::now();
             let out = engine
-                .transcribe(&pcm, &TranscribeOptions::default(), &CancelFlag::new())
+                .transcribe(&pcm, &transcribe, &CancelFlag::new())
                 .expect("transcribe");
             let secs = start.elapsed().as_secs_f64();
             done.store(true, Ordering::Relaxed);

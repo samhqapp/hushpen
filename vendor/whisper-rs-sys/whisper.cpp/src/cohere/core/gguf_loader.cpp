@@ -1293,7 +1293,7 @@ bool load_weights_split(const char* path, ggml_backend_t gpu_backend, ggml_backe
         }
     }
 
-    fprintf(stderr, "%s: weight residency: gpu=%zu MiB (%zu tensors), cpu=%zu MiB (%zu tensors)\n", tag,
+    hushpen_log_info("%s: weight residency: gpu=%zu MiB (%zu tensors), cpu=%zu MiB (%zu tensors)\n", tag,
             gpu_size / 1048576, gpu_tensors.size(), cpu_size / 1048576, cpu_tensors.size());
 
     gguf_free(gctx);
@@ -1554,7 +1554,7 @@ bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulW
         *n_repacked = (int)rep_tensors.size();
     // Name the buffer type. An A/B that does not say which extra buffer type
     // it selected is not reproducible — see the note on repack_buft().
-    fprintf(stderr, "%s: extra buffer type '%s': %zu MiB (%zu tensors) repacked, %zu MiB (%zu tensors) default\n", tag,
+    hushpen_log_info("%s: extra buffer type '%s': %zu MiB (%zu tensors) repacked, %zu MiB (%zu tensors) default\n", tag,
             ggml_backend_buft_name(rbuft), rep_size / 1048576, rep_tensors.size(), def_size / 1048576,
             def_tensors.size());
 
