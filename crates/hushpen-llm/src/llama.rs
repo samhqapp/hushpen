@@ -232,6 +232,11 @@ impl LlamaSession<'_> {
                 .map_err(|failure| generate_failed(failure.to_string()))?;
             index = 0;
         }
+        // No end token before the limit: the reply is cut off, and a cut text must never be
+        // pasted in place of the whole.
+        if written as usize >= max_tokens {
+            return Err(too_long());
+        }
         Ok((bytes, written))
     }
 }
@@ -303,7 +308,7 @@ fn next_chunk(tokens: usize, took: Duration) -> usize {
 fn too_long() -> JobError {
     JobError::failed(
         error::LLM_PROMPT_TOO_LONG,
-        "the prompt and the reply do not fit in the context",
+        "the prompt and the reply do not fit in the context or the token limit",
     )
 }
 

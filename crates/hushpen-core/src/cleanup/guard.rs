@@ -11,6 +11,10 @@ const MAX_RATIO_PERCENT: usize = 150;
 const SLACK_CHARS: usize = 40;
 /// The least share of the output's words that must appear in the input.
 const MIN_OVERLAP_PERCENT: usize = 50;
+/// The fewest output words, as a share of the input's, less [`SLACK_WORDS`]. Cleanup drops
+/// fillers and corrected words, never most of the text: a shorter answer was cut off.
+const MIN_WORDS_PERCENT: usize = 70;
+const SLACK_WORDS: usize = 5;
 /// Command Mode edits may grow: longest output is this many times the selection, plus slack.
 const COMMAND_MAX_RATIO: usize = 4;
 const COMMAND_SLACK_CHARS: usize = 400;
@@ -21,6 +25,8 @@ const REFUSAL_PREFIXES: [&str; 5] = ["i cannot", "i can't", "i can\u{2019}t", "a
 pub enum Rejection {
     Empty,
     TooLong,
+    /// Far fewer words than the input: the model stopped early or dropped part of the text.
+    TooShort,
     Refusal,
     LowOverlap,
     /// A dictionary word that the input had is gone from the output.
@@ -32,6 +38,7 @@ impl Rejection {
         match self {
             Rejection::Empty => "empty",
             Rejection::TooLong => "too_long",
+            Rejection::TooShort => "too_short",
             Rejection::Refusal => "refusal",
             Rejection::LowOverlap => "low_overlap",
             Rejection::DroppedPhrase => "dropped_phrase",
@@ -48,6 +55,10 @@ pub fn check(input: &str, output: &str) -> Result<String, Rejection> {
     let limit = input.chars().count() * MAX_RATIO_PERCENT / 100 + SLACK_CHARS;
     if output.chars().count() > limit {
         return Err(Rejection::TooLong);
+    }
+    let least = (words(input).len() * MIN_WORDS_PERCENT / 100).saturating_sub(SLACK_WORDS);
+    if words(output).len() < least {
+        return Err(Rejection::TooShort);
     }
     let lower = output.to_lowercase();
     if REFUSAL_PREFIXES
@@ -176,6 +187,34 @@ mod tests {
         assert_eq!(at_limit.chars().count(), 190);
         assert!(check(&input, &at_limit).is_ok());
         assert_eq!(check(&input, &(at_limit + "b")), Err(Rejection::TooLong));
+    }
+
+    #[test]
+    fn an_answer_cut_off_after_a_sixth_of_the_words_is_rejected() {
+        // The 10 minute case: S1-mini stopped after 241 of 1395 words, all of them in the input.
+        let input = "we talked about the plan for the launch. ".repeat(175);
+        let cut: String = input
+            .split_whitespace()
+            .take(241)
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(check(&input, &cut), Err(Rejection::TooShort));
+        let cleaned = input.replace("the plan for ", "plans for ");
+        assert!(
+            check(&input, &cleaned).is_ok(),
+            "dropping an eighth of the words is fine"
+        );
+        let much = input.replace("the plan for the ", "");
+        assert_eq!(
+            check(&input, &much),
+            Err(Rejection::TooShort),
+            "dropping half is not"
+        );
+    }
+
+    #[test]
+    fn a_short_correction_may_drop_most_of_its_words() {
+        assert!(check("no wait scratch that, Friday at ten", "Friday at 10.").is_ok());
     }
 
     #[test]
