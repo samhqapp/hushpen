@@ -233,12 +233,15 @@ fn assert_shell_tokens(
         return;
     }
     // The toolbar title sits on the content color: no line under the toolbar at its bottom edge.
+    // One level is the far tail of the About icon's shadow, which the scroll area clips there;
+    // a hairline is 10 or more.
     let toolbar_bottom = space::TOOLBAR_HEIGHT as u32;
     for x in (space::SIDEBAR_WIDTH as u32 + 4)..(space::WINDOW_WIDTH as u32 - 4) {
-        assert_eq!(
-            hex_at(image, x, toolbar_bottom),
-            hex_at(image, x, toolbar_bottom - 1),
-            "{name}: a line under the toolbar at x {x}"
+        assert_near(
+            &hex_at(image, x, toolbar_bottom),
+            &hex_at(image, x, toolbar_bottom - 1),
+            1,
+            &format!("{name}: a line under the toolbar at x {x}"),
         );
     }
 }
@@ -769,14 +772,27 @@ fn the_flow_bar_holds_its_size_while_it_animates() {
         work_ms: frame as u64 * 1000 / 30,
         ..Props::new(BarState::Transcribing)
     };
-    let states: [(&str, &dyn Fn(usize) -> Props); 2] =
-        [("listening", &listening), ("transcribing", &transcribing)];
+    // Cleaning right after Transcribing: the turn from the flow into the ribbon, then the
+    // ribbon on its own, until just before the long wait turns it calmer.
+    let cleaning = |frame: usize| Props {
+        stage: Stage::Cleaning,
+        from: Some(Stage::Transcribing.into()),
+        stage_ms: frame as u64 * 1000 / 30,
+        work_ms: 900 + frame as u64 * 1000 / 30,
+        ..Props::new(BarState::Transcribing)
+    };
+    let states: [(&str, &dyn Fn(usize) -> Props, Appearance); 4] = [
+        ("listening", &listening, Appearance::Dark),
+        ("transcribing", &transcribing, Appearance::Dark),
+        ("cleaning", &cleaning, Appearance::Dark),
+        ("cleaning-light", &cleaning, Appearance::Light),
+    ];
     let (canvas, gap, scale) = (400u32, 8u32, 2u32);
     let mut columns = Vec::new();
-    for (name, props_at) in states {
+    for (name, props_at, appearance) in states {
         let frames: Vec<RgbaImage> = (0..30)
             .map(|frame| {
-                let image = capture_flow_bar_in(props_at(frame), Appearance::Dark);
+                let image = capture_flow_bar_in(props_at(frame), appearance);
                 println!(
                     "FLOWBAR_PIXELS {name:>12} {frame:>2} +{:>4} ms  {} x {} px",
                     frame * 1000 / 30,
@@ -820,4 +836,88 @@ fn the_flow_bar_holds_its_size_while_it_animates() {
     strip
         .save(out.join("flowbar-frames.png"))
         .expect("write the strip");
+}
+
+/// The ink of the wave in a scale-two capture of the 118 pt pill: for each bar, the centre of
+/// its ink across and the ink's weight, plus the wave's ink centre up and down, in pixels.
+/// Ink is how much lighter a pixel is than the pill. Columns 60 to 176 hold the wave and
+/// nothing else: the round buttons sit in the ends.
+fn wave_ink(image: &RgbaImage) -> (Vec<f64>, f64) {
+    let pill = 0x1F as f64;
+    let ink = |x: u32, y: u32| {
+        let [r, g, b, _] = image.get_pixel(x, y).0;
+        ((r as f64 + g as f64 + b as f64) / 3.0 - pill).max(0.0)
+    };
+    let (mut bars, mut run, mut total, mut moment_y) = (Vec::new(), (0.0, 0.0), 0.0, 0.0);
+    // Rows 4..h-4 skip the pill's lighter 0.5 pt border, which would join every bar into one.
+    let rows = 4..image.height() - 4;
+    for x in 60..176 {
+        let column: f64 = rows.clone().map(|y| ink(x, y)).sum();
+        for y in rows.clone() {
+            moment_y += ink(x, y) * (y as f64 + 0.5);
+        }
+        total += column;
+        if column > 1.0 {
+            run = (run.0 + column, run.1 + column * (x as f64 + 0.5));
+        } else if run.0 > 0.0 {
+            bars.push(run.1 / run.0);
+            run = (0.0, 0.0);
+        }
+    }
+    if run.0 > 0.0 {
+        bars.push(run.1 / run.0);
+    }
+    (bars, moment_y / total.max(1.0))
+}
+
+/// The processing pill on a Retina screen (scale two), 60 frames at 60 fps: the pill never
+/// moves, every bar keeps its place across, and the wave stays on the middle line. A bar
+/// snapped to whole pixels would hop sideways or tilt the wave's centre by half a pixel.
+#[test]
+fn the_processing_wave_holds_still_at_scale_two() {
+    for (name, stage) in [
+        ("transcribing", Stage::Transcribing),
+        ("cleaning", Stage::Cleaning),
+    ] {
+        let frames: Vec<RgbaImage> = (0..60u64)
+            .map(|frame| {
+                capture_flow_bar(Props {
+                    stage,
+                    from: (stage == Stage::Cleaning).then(|| Stage::Transcribing.into()),
+                    stage_ms: frame * 1000 / 60,
+                    work_ms: 900 + frame * 1000 / 60,
+                    ..Props::new(BarState::Transcribing)
+                })
+            })
+            .collect();
+        let first = &frames[0];
+        let middle = first.height() as f64 / 2.0;
+        let (bars0, _) = wave_ink(first);
+        let (mut sideways, mut off_middle) = (0.0f64, 0.0f64);
+        for (index, frame) in frames.iter().enumerate() {
+            assert_eq!(frame.dimensions(), first.dimensions(), "{name} {index}: size");
+            for y in 0..frame.height() {
+                for x in (0..60).chain(176..frame.width()) {
+                    assert_eq!(
+                        frame.get_pixel(x, y),
+                        first.get_pixel(x, y),
+                        "{name} frame {index}: the pill moved at {x},{y}"
+                    );
+                }
+            }
+            let (bars, centre) = wave_ink(frame);
+            assert_eq!(bars.len(), bars0.len(), "{name} frame {index}: bar count");
+            for (a, b) in bars.iter().zip(&bars0) {
+                sideways = sideways.max((a - b).abs());
+            }
+            off_middle = off_middle.max((centre - middle).abs());
+        }
+        println!(
+            "WAVE_2X {name:>12}: {} bars, largest sideways move {sideways:.3} px, largest \
+             distance from the middle line {off_middle:.3} px",
+            bars0.len()
+        );
+        assert!(sideways < 0.15, "{name}: a bar moved {sideways:.3} px sideways");
+        assert!(off_middle < 0.15, "{name}: the wave left the middle line by {off_middle:.3} px");
+    }
 }
