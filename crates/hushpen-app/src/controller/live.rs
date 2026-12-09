@@ -67,11 +67,13 @@ pub(super) struct Draft {
     pub target: Target,
     pub span: Result<Box<dyn LiveSpan>, LiveError>,
     stable: StablePrefix,
+    /// Each partial is finished text (an eager part, D-62), so it is typed at once.
+    whole: bool,
     typed: String,
 }
 
 impl Controller {
-    pub(super) fn begin_draft(&self) -> Option<Draft> {
+    pub(super) fn begin_draft(&self, whole: bool) -> Option<Draft> {
         if self.gate != KeyGate::Open
             || !matches!(self.machine.mode(), Mode::Hold | Mode::HandsFree)
             || self.pasting_last.is_some()
@@ -88,6 +90,7 @@ impl Controller {
             target,
             span: Ok(span),
             stable: StablePrefix::default(),
+            whole,
             typed: String::new(),
         })
     }
@@ -136,7 +139,11 @@ impl Draft {
     }
 
     pub(super) fn partial<'a>(&mut self, text: &'a str) -> &'a str {
-        let (stable, tail) = self.stable.update(text);
+        let (stable, tail) = if self.whole {
+            (text.trim_end(), "")
+        } else {
+            self.stable.update(text)
+        };
         // A shorter prefix can mean a revision is still settling. Wait for the new word.
         if stable != self.typed && (!self.typed.starts_with(stable) || tail.is_empty()) {
             let (keep, add) = suffix_edit(&self.typed, stable);

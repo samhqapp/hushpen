@@ -51,6 +51,7 @@ impl Controller {
         self.last_text = Some(text.clone());
         let ready_unix_ms = unix_ms();
         let run = self.run_of(session);
+        let mut typed_into = None;
         let text = if let Some(draft) = &mut run.draft {
             let mut report = Report::new(&draft.target.label);
             report.restore = hushpen_core::insert::Restore::NotNeeded;
@@ -73,6 +74,7 @@ impl Controller {
                     return;
                 }
                 Some(rest) => {
+                    typed_into = draft.target.window;
                     run.remainder = Some(rest.to_owned());
                     rest.to_owned()
                 }
@@ -93,7 +95,15 @@ impl Controller {
         } else {
             text
         };
+        // The rest of a live draft never goes into another app (D-62).
+        let moved = match (&self.insert, typed_into) {
+            (InsertSupport::Ready(inserter), Some(window)) => {
+                inserter.target().window != Some(window)
+            }
+            _ => false,
+        };
         if delivery == Delivery::Paste
+            && !moved
             && let InsertSupport::Ready(inserter) = &self.insert
         {
             let inserter = Arc::clone(inserter);
@@ -103,6 +113,7 @@ impl Controller {
         }
         let note = match (delivery, &self.insert) {
             (Delivery::Copy, _) => "home",
+            _ if moved => "moved",
             (_, InsertSupport::Unavailable(_)) => "unavailable",
             _ => "no-inserter",
         };

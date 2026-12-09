@@ -312,11 +312,9 @@ impl Controller {
         self.notice = None;
         self.result = None;
         self.warned = false;
-        let draft = if self.models.read(cx).effective() == SPEECH_UNIFIED {
-            self.begin_draft()
-        } else {
-            None
-        };
+        // Nemotron types its stable words, the others each finished part (D-43, D-62).
+        let whole = self.models.read(cx).effective() != SPEECH_UNIFIED;
+        let draft = self.begin_draft(whole);
         self.runs.insert(session, super::runs::Run::default());
         match self.mic.update(cx, |mic, cx| {
             mic.start(crate::mic::CaptureUse::Dictation, cx)
@@ -606,7 +604,10 @@ impl Controller {
                 Some(JobOutcome::Failed(failure))
                     if failure.code != ENGINE_NO_SPEECH && !token.is_cancelled() =>
                 {
-                    log::warn!("{} live dictation failed, transcribing it whole", failure.code);
+                    log::warn!(
+                        "{} live dictation failed, transcribing it whole",
+                        failure.code
+                    );
                     whole(spec, token)
                 }
                 Some(outcome) => outcome,
