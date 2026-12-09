@@ -31,6 +31,9 @@ const SPOKEN_PUNCTUATION_SETTING: &str = "cleanup.spokenPunctuation";
 
 const AI_ENABLED_SETTING: &str = "cleanup.llm.enabled";
 
+/// Clean each eager part while the user talks (D-64).
+const AI_EAGER_SETTING: &str = "cleanup.llm.eager";
+
 const AI_PROVIDER_SETTING: &str = "cleanup.llm.provider";
 
 const AI_MODEL_SETTING: &str = "cleanup.llm.modelId";
@@ -103,20 +106,27 @@ impl Controller {
     /// can fail leaves the rule text as the answer; the pipeline hears `Cleaned` either way.
     pub(super) fn clean(&mut self, session: u64, raw: String, queue: &mut VecDeque<AppEvent>) {
         let rule = self.rule_cleanup(&raw);
-        let found = {
+        let (found, eager) = {
             let run = self.run_of(session);
             if let Some(draft) = &mut run.draft {
                 draft.finish_raw(&raw);
             }
+            let eager = run
+                .eager
+                .take()
+                .and_then(|eager| Some((eager.finish(&raw)?, eager)));
             run.pending.raw = raw;
             run.pending.rule = rule.clone();
-            Arc::clone(&run.found)
+            (Arc::clone(&run.found), eager)
         };
         let store = |last: &LastAi, record: ai_cleanup::Record| {
             lock(&found).ai = Some(record.clone());
             *last.lock().unwrap_or_else(|p| p.into_inner()) = Some((session, record));
         };
         if !self.ai_wanted() || rule.trim().is_empty() {
+            if let Some((_, eager)) = &eager {
+                eager.cancel();
+            }
             store(&self.last_ai, ai_cleanup::Record::off());
             queue.push_back(AppEvent::Cleaned {
                 session,
@@ -140,9 +150,17 @@ impl Controller {
         let keep = dictionary::phrases_in(&rule, &self.dictionary());
         let spawned = (self.spawn)(Box::new(move || {
             let rule = for_thread;
-            let Some(record) =
+            // The parts cleaned while the user talked, with the last one; else the whole text.
+            let early = eager.and_then(|(waiting, eager)| {
+                token.on_cancel(move || eager.cancel());
+                progress.set(Some(ai_cleanup::Phase::Cleaning));
+                let record = waiting.wait();
+                progress.set(None);
+                record
+            });
+            let Some(record) = early.or_else(|| {
                 ai_cleanup::run(cleaner.as_deref(), &rule, &keep, timeout, &token, &progress)
-            else {
+            }) else {
                 return;
             };
             let text = record.text.clone().unwrap_or_else(|| rule.clone());
@@ -227,6 +245,11 @@ impl Controller {
     /// which run either way. The settings and the dictionary are read each time, so a change
     /// takes effect on the next dictation.
     pub(super) fn rule_cleanup(&self, raw: &str) -> String {
+        self.rules()(raw)
+    }
+
+    /// [`Self::rule_cleanup`] with the settings and dictionary of now, for another thread.
+    fn rules(&self) -> impl Fn(&str) -> String + Send + Sync + 'static {
         let flag = |key: &str| {
             self.storage
                 .settings
@@ -234,15 +257,55 @@ impl Controller {
                 .and_then(|value| value.as_bool())
                 .unwrap_or(true)
         };
-        let cleaned = if flag(CLEANUP_RULES_SETTING) {
-            let options = cleanup::Options {
-                spoken_punctuation: flag(SPOKEN_PUNCTUATION_SETTING),
-            };
-            cleanup::clean(raw, &options)
-        } else {
-            raw.to_owned()
+        let rules = flag(CLEANUP_RULES_SETTING);
+        let options = cleanup::Options {
+            spoken_punctuation: flag(SPOKEN_PUNCTUATION_SETTING),
         };
-        dictionary::apply(&cleaned, &self.dictionary())
+        let entries = self.dictionary();
+        move |raw| {
+            let cleaned = if rules {
+                cleanup::clean(raw, &options)
+            } else {
+                raw.to_owned()
+            };
+            dictionary::apply(&cleaned, &entries)
+        }
+    }
+
+    /// The eager cleanup of a dictation that starts now, when AI cleanup and
+    /// `cleanup.llm.eager` are on and a cleaner is ready (D-64).
+    fn start_eager(&self) -> Option<Arc<ai_cleanup::eager::Eager>> {
+        let on = self
+            .storage
+            .settings
+            .get(AI_EAGER_SETTING)
+            .and_then(|value| value.as_bool())
+            .unwrap_or(true);
+        if !on || !self.ai_wanted() {
+            return None;
+        }
+        let cleaner = self.ai.as_ref().and_then(|source| source())?;
+        let rules = self.rules();
+        let entries = self.dictionary();
+        let (base, endpoint) = (self.ai_timeout(), self.ai_uses_endpoint());
+        ai_cleanup::eager::Eager::start(
+            cleaner,
+            Arc::new(move |raw: &str| {
+                let rule = rules(raw);
+                let keep = dictionary::phrases_in(&rule, &entries);
+                (rule, keep)
+            }),
+            Arc::new(move |rule: &str| {
+                if endpoint {
+                    base
+                } else {
+                    model_timeout(base, rule)
+                }
+            }),
+        )
+        .map_err(|error| log::warn!("{LLM_UNAVAILABLE} could not start eager cleanup: {error}"))
+        .ok()
+        .map(Arc::new)
     }
 
     /// The personal dictionary with the words of the packs that are on.
@@ -406,6 +469,21 @@ impl Controller {
             Arc::new(|_| {})
         };
         let (writer, partial) = super::live::Writer::for_draft(draft, partial);
+        let eager = if unified || self.machine.mode() == Mode::Command {
+            None
+        } else {
+            self.start_eager()
+        };
+        let partial: hushpen_engine::PartialSink = match &eager {
+            Some(eager) => {
+                let eager = Arc::clone(eager);
+                Arc::new(move |text: String| {
+                    eager.feed(&text);
+                    partial(text);
+                })
+            }
+            None => partial,
+        };
         let token = Arc::new(CancelToken::default());
         let live = if route.ids().iter().any(|id| id != THIS_COMPUTER) {
             let Some(load) = crate::engine_host::wanted_load(
@@ -445,6 +523,7 @@ impl Controller {
         };
         let run = self.run_of(session);
         run.writer = writer;
+        run.eager = eager;
         run.cancel = Some(token);
         run.live = Some(super::runs::Live {
             job: live,

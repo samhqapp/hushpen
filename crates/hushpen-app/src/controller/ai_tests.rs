@@ -168,7 +168,7 @@ fn the_endpoint_provider_runs_with_its_own_six_second_timeout(cx: &mut TestAppCo
     assert_eq!(pasted(&inserter), [corrected]);
     assert_eq!(only_row(&rig).llm_outcome.as_deref(), Some("used"));
     let calls = calls.lock().unwrap();
-    assert_eq!(calls.asked, 1);
+    assert_eq!(calls.seen.len(), 1, "one cleanup job");
     assert_eq!(calls.seen[0].1, Duration::from_secs(6));
 }
 
