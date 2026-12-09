@@ -530,22 +530,21 @@ fn badge_of(view: &RowView) -> Option<Badge> {
 
 /// The App Store capsule (owner, 2026-12-10): white caps on Apple blue, green, or indigo.
 fn badge(palette: Palette, badge: Badge, place: Place, index: usize) -> AnyElement {
-    let (part, word, label, light, dark) = match badge {
-        Badge::Default => ("default", "DEFAULT", "Default", 0x007AFFFF, 0x0A84FFFF),
-        Badge::Recommended => (
-            "recommended",
-            "RECOMMENDED",
-            "Recommended",
-            0x34C759FF,
-            0x30D158FF,
+    // Blue and green are the palette's accent and success; only indigo is the badge's own.
+    let (part, word, label, tone) = match badge {
+        Badge::Default => ("default", "DEFAULT", "Default", palette.accent),
+        Badge::Recommended => ("recommended", "RECOMMENDED", "Recommended", palette.success),
+        Badge::New => (
+            "new",
+            "NEW",
+            "New",
+            theme::rgba_of(if palette.appearance.is_dark() {
+                0x5E5CE6FF
+            } else {
+                0x5856D6FF
+            }),
         ),
-        Badge::New => ("new", "NEW", "New", 0x5856D6FF, 0x5E5CE6FF),
     };
-    let tone = theme::rgba_of(if palette.appearance.is_dark() {
-        dark
-    } else {
-        light
-    });
     // The layout box takes the word's width with see-through text; the canvas paints the
     // capsule and the caps on whole device pixels.
     div()
