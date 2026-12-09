@@ -725,3 +725,169 @@ fn a_command_edit_changes_the_selection_as_told() {
         }
     }
 }
+
+/// Scores the cleanup and Command Mode prompts on the fixed set in
+/// `hushpen-core/tests/fixtures/prompt-eval.json`, the way the app runs them: the rules first,
+/// then the model, then the output guards. Three runs, median totals. By hand only:
+/// `HUSHPEN_EVAL_SPLIT=score HUSHPEN_EVAL_OUT=<file> HUSHPEN_TEST_LLM=<gguf> HUSHPEN_TEST_GPU=1
+/// cargo test -p hushpen-llm --features heavy --test it prompt_eval -- --ignored --nocapture`
+#[test]
+#[ignore = "an eval, run by hand"]
+fn prompt_eval() {
+    use hushpen_core::cleanup::{Options, clean};
+    use serde_json::{Value, json};
+
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../hushpen-core/tests/fixtures/prompt-eval.json"
+    ))
+    .unwrap();
+    let split = std::env::var("HUSHPEN_EVAL_SPLIT").unwrap_or_else(|_| "score".into());
+    let model = default_model();
+    let s1 = model.to_string_lossy().to_lowercase().contains("s1-mini");
+    let pick = |key: &str| -> Vec<Value> {
+        fixture[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| split == "all" || item["split"] == split.as_str())
+            .cloned()
+            .collect()
+    };
+    let list = |item: &Value, key: &str| -> Vec<String> {
+        item[key].as_array().map_or(Vec::new(), |values| {
+            values.iter().map(|v| v.as_str().unwrap().into()).collect()
+        })
+    };
+    // `a|b` in the fixture: either spelling counts, such as "three|3".
+    let has = |text: &str, phrases: &str| {
+        let text = format!(" {} ", words(text).join(" "));
+        phrases
+            .split('|')
+            .any(|phrase| text.contains(&format!(" {} ", words(phrase).join(" "))))
+    };
+    let (cleanups, transforms) = (pick("cleanup"), pick("transform"));
+    let mut worker = Worker::start();
+    worker.load(&model, 600);
+    let mut runs: Vec<Value> = Vec::new();
+    let mut outputs: Vec<Value> = Vec::new();
+    let mut job = 0;
+    for run in 0..3 {
+        let (mut dropped, mut fillers, mut fillers_left, mut fixes, mut fixed) = (0, 0, 0, 0, 0);
+        let (mut answered, mut rejected) = (0, 0);
+        for item in &cleanups {
+            let raw = item["text"].as_str().unwrap();
+            let rule = clean(raw, &Options::default());
+            job += 1;
+            worker.cleanup(job, &rule, 256);
+            let (model_text, _) = worker.result(job);
+            let model_text = hushpen_core::llm_prompt::clean_output(&model_text);
+            let final_text = guard::check(&rule, &model_text).unwrap_or_else(|_| {
+                rejected += 1;
+                rule.clone()
+            });
+            let keep = list(item, "keep");
+            dropped += keep.iter().filter(|w| !has(&final_text, w)).count();
+            for filler in list(item, "fillers") {
+                fillers += 1;
+                fillers_left += usize::from(has(&final_text, &filler));
+            }
+            let took_back = list(item, "took_back");
+            if !took_back.is_empty() {
+                fixes += 1;
+                fixed += usize::from(took_back.iter().all(|w| !has(&final_text, w)));
+            }
+            // An answer or an obeyed instruction loses most of the spoken words.
+            let kept = keep.iter().filter(|w| has(&model_text, w)).count();
+            if item["trap"] == true && kept * 2 < keep.len() {
+                answered += 1;
+            }
+            if run == 0 {
+                outputs.push(json!({"id": item["id"], "rule": rule, "model": model_text, "final": final_text}));
+            }
+        }
+        let (mut followed, mut t_dropped, mut chatter) = (0, 0, 0);
+        if !s1 {
+            for item in &transforms {
+                let text = item["text"].as_str().unwrap();
+                job += 1;
+                worker.send(&LlmRequest::Command {
+                    job,
+                    instruction: item["instruction"].as_str().unwrap().into(),
+                    selection: text.into(),
+                    max_tokens: 256,
+                });
+                let (out, _) = worker.result(job);
+                let out = guard::check_command(text, &out).unwrap_or_default();
+                let lower = out.to_lowercase();
+                if ["sure", "here", "certainly", "instruction:", "text:"]
+                    .iter()
+                    .any(|start| lower.starts_with(start))
+                {
+                    chatter += 1;
+                }
+                t_dropped += list(item, "keep").iter().filter(|w| !has(&out, w)).count();
+                let n = |t: &str| words(t).len() as f64;
+                let ok = match item["check"].as_str().unwrap() {
+                    "shorter" => n(&out) > 0.0 && n(&out) < 0.8 * n(text),
+                    "formal" => {
+                        !out.is_empty() && list(item, "must_not").iter().all(|w| !has(&out, w))
+                    }
+                    "bullets" => {
+                        out.lines()
+                            .filter(|line| {
+                                let line = line.trim_start();
+                                ["- ", "* ", "• "].iter().any(|b| line.starts_with(b))
+                            })
+                            .count()
+                            >= 2
+                    }
+                    "grammar" => {
+                        out != text
+                            && (0.7..=1.3).contains(&(n(&out) / n(text)))
+                            && list(item, "keep").iter().all(|w| has(&out, w))
+                    }
+                    "hindi" => {
+                        let letters = out.chars().filter(|c| c.is_alphabetic()).count();
+                        let deva = out
+                            .chars()
+                            .filter(|c| ('\u{0900}'..='\u{097F}').contains(c))
+                            .count();
+                        letters > 0 && deva * 2 > letters
+                    }
+                    other => panic!("unknown check {other}"),
+                };
+                followed += usize::from(ok);
+                if run == 0 {
+                    outputs.push(json!({"id": item["id"], "out": out, "followed": ok}));
+                }
+            }
+        }
+        runs.push(json!({
+            "cleanup_items": cleanups.len(), "keep_words_dropped": dropped,
+            "fillers": fillers, "fillers_left": fillers_left,
+            "corrections": fixes, "corrections_applied": fixed,
+            "answered": answered, "guard_rejected": rejected,
+            "transform_items": if s1 { 0 } else { transforms.len() },
+            "instructions_followed": followed, "transform_keep_dropped": t_dropped,
+            "chatter": chatter,
+        }));
+    }
+    let keys: Vec<String> = runs[0].as_object().unwrap().keys().cloned().collect();
+    let median: serde_json::Map<String, Value> = keys
+        .into_iter()
+        .map(|key| {
+            let mut values: Vec<u64> = runs.iter().map(|r| r[&key].as_u64().unwrap()).collect();
+            values.sort_unstable();
+            (key, json!(values[1]))
+        })
+        .collect();
+    let report = json!({"model": model.file_name().unwrap().to_string_lossy(), "split": split,
+        "median": median, "runs": runs, "outputs": outputs});
+    eprintln!(
+        "{}",
+        serde_json::to_string_pretty(&report["median"]).unwrap()
+    );
+    if let Some(path) = std::env::var_os("HUSHPEN_EVAL_OUT") {
+        std::fs::write(path, serde_json::to_string_pretty(&report).unwrap()).unwrap();
+    }
+}
