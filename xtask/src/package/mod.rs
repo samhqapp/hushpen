@@ -279,7 +279,23 @@ fn build_binaries(root: &Path, test_feed: bool) -> Result<(), String> {
         flags.push_str(" -C debuginfo=line-tables-only -C split-debuginfo=packed");
         command.env("RUSTFLAGS", flags.trim());
     }
-    run_tool(command.env("GGML_NATIVE", "OFF"), "cargo build --release")
+    if cfg!(target_os = "linux") {
+        // The app links with its symbol table; `hushpen.debug` keeps it for `cargo xtask symbols`,
+        // and `strip` then ships the same stripped binary as before (the build id note stays).
+        command.args(["--config", "profile.release.package.hushpen-app.strip=\"none\""]);
+    }
+    run_tool(command.env("GGML_NATIVE", "OFF"), "cargo build --release")?;
+    if cfg!(target_os = "linux") {
+        // A build cargo found fresh left the binary stripped by the last run; its `.debug` still fits.
+        let app = target_dir(root).join("release").join(APP_BINARY);
+        let bytes = fs::read(&app).map_err(|e| format!("cannot read {}: {e}", app.display()))?;
+        if bytes.windows(8).any(|w| w == b".symtab\0") {
+            fs::copy(&app, app.with_extension("debug"))
+                .map_err(|e| format!("cannot copy {}: {e}", app.display()))?;
+            run_tool(Command::new("strip").arg("--strip-all").arg(&app), "strip")?;
+        }
+    }
+    Ok(())
 }
 
 pub fn sha256_hex(path: &Path) -> Result<String, String> {
