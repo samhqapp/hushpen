@@ -8,6 +8,49 @@ use std::collections::BTreeMap;
 /// The list is fetched again at most once in this time.
 pub const REFRESH_SECS: u64 = 24 * 60 * 60;
 
+/// Where online cleanup sends text, saved as `cleanup.online.service`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Service {
+    OpenRouter,
+    /// Any OpenAI-compatible service at an address the person types.
+    Custom,
+}
+
+impl Service {
+    pub const ALL: [Service; 2] = [Service::OpenRouter, Service::Custom];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Service::OpenRouter => "openrouter",
+            Service::Custom => "custom",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Service::OpenRouter => "OpenRouter",
+            Service::Custom => "Custom",
+        }
+    }
+
+    /// Unknown text counts as OpenRouter, the default.
+    pub fn parse(key: &str) -> Self {
+        if key == "custom" {
+            Service::Custom
+        } else {
+            Service::OpenRouter
+        }
+    }
+
+    /// The address requests go to: OpenRouter's own, or the typed one for Custom.
+    pub fn url(self, typed: &str) -> String {
+        match self {
+            Service::OpenRouter => crate::endpoint::OPENROUTER_URL.to_owned(),
+            Service::Custom => typed.trim().to_owned(),
+        }
+    }
+}
+
 /// One free model the person can pick.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FreeModel {
@@ -115,6 +158,19 @@ mod tests {
         assert_eq!(free_models("not json"), None);
         assert_eq!(free_models(r#"{"error":{"code":429}}"#), None);
         assert_eq!(free_models(r#"{"data":[]}"#), Some(Vec::new()));
+    }
+
+    #[test]
+    fn openrouter_ignores_a_typed_address_and_custom_uses_it() {
+        assert_eq!(
+            Service::parse("openrouter").url("https://evil.example/v1"),
+            crate::endpoint::OPENROUTER_URL
+        );
+        assert_eq!(
+            Service::parse("custom").url(" http://box:8080/v1 "),
+            "http://box:8080/v1"
+        );
+        assert_eq!(Service::parse("bogus"), Service::OpenRouter);
     }
 
     #[test]

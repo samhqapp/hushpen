@@ -14,7 +14,7 @@ use gpui_kit::{
     IntoElement, ParentElement, Pixels, Point, Render, Rgba, Role, SharedString,
     StatefulInteractiveElement, Styled, Window, canvas, div, px, svg,
 };
-use hushpen_core::endpoint::Preset;
+use hushpen_core::online::Service;
 use hushpen_core::remote::{DeviceKind, Fallback, ModelKind, ONLINE, Route, Status, THIS_COMPUTER};
 use hushpen_store::settings::{RemoteDevice, Transport};
 use serde_json::{Value, json};
@@ -229,7 +229,7 @@ fn route_row(
         Some(state.device(id)?)
     };
     let (name, icon) = match device {
-        None if online => (online_name(state, cx), IconName::Cloud),
+        None if online => (online_name(state), IconName::Cloud),
         None => ("This computer".to_owned(), IconName::Laptop),
         Some(device) => (device.device.name.clone(), kind_icon(device.device.kind)),
     };
@@ -241,7 +241,7 @@ fn route_row(
     let row = format!("{key}.{id}");
     let mut reading = reading(palette, state, id);
     if online {
-        reading = online_reading(palette, state, cx);
+        reading = online_reading(palette, state);
     }
     let (live, movable) = (state.settings.enabled, device.is_some() || online);
     let arrows = [(true, "up", "Move up"), (false, "down", "Move down")].map(|(up, way, tip)| {
@@ -575,16 +575,16 @@ pub(super) fn latency_cell(palette: Palette, row: &str, latency: Option<u32>) ->
 }
 
 /// The name of online cleanup in the lists: the service, such as OpenRouter.
-fn online_name(state: &Devices, cx: &App) -> String {
-    match state.preset(cx) {
-        Preset::Custom => "Online service".into(),
-        preset => preset.label().to_owned(),
+fn online_name(state: &Devices) -> String {
+    match state.online_service_saved() {
+        Service::Custom => "Online service".into(),
+        service => service.label().to_owned(),
     }
 }
 
 /// Online cleanup is Ready once it has what a request needs. The time is its last cleanup.
-fn online_reading(palette: Palette, state: &Devices, cx: &App) -> Reading {
-    let (word, tone) = if state.online_ready(cx) {
+fn online_reading(palette: Palette, state: &Devices) -> Reading {
+    let (word, tone) = if state.online_ready() {
         ("Ready", palette.success)
     } else {
         ("Not set up", palette.error)
@@ -622,8 +622,8 @@ fn online_row(
 ) -> AnyElement {
     let row = "device.online";
     let control = format!("{row}.info");
-    let reading = online_reading(palette, state, cx);
-    let name = online_name(state, cx);
+    let reading = online_reading(palette, state);
+    let name = online_name(state);
     let open = {
         let (devices, control) = (devices.clone(), control.clone());
         move |_: &mut Window, cx: &mut App| {
@@ -833,7 +833,7 @@ fn cleanup_options(
         rows.push(ui::notice_row(
             palette,
             hook::id("devices", "cleanup.privacy"),
-            online::privacy_note(state.preset(cx)),
+            online::privacy_note(state.online_service_saved()),
             Notice::Info,
             None,
         ));

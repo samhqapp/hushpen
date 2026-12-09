@@ -442,8 +442,9 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                     })
                 })
                 .ok();
-            if let (Some(form), Some(devices)) = (&endpoint_form, &devices) {
-                devices.update(cx, |devices, cx| devices.attach_endpoint(form.clone(), cx));
+            if let Some(devices) = &devices {
+                let transport = Arc::clone(&endpoint_transport);
+                devices.update(cx, |devices, _| devices.attach_transport(transport));
             }
             if let Some(form) = endpoint_form {
                 settings_view.update(cx, |settings, cx| settings.attach_endpoint(form, cx));

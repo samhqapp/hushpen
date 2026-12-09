@@ -14,6 +14,7 @@ use hushpen_core::cleanup::guard;
 use hushpen_core::cleanup::outcome::Outcome;
 use hushpen_core::error::{LLM_GUARD_REJECTED, LLM_UNAVAILABLE};
 use hushpen_core::llm_prompt::{Profile, PromptFamily, Target, Tuned, cleanup_prompt};
+use hushpen_core::online::Service;
 use hushpen_core::remote::ONLINE;
 use hushpen_engine::{LlmClient, LlmLoaded, LlmOutcome, LlmSpec, LlmState, LlmWork};
 use std::sync::Arc;
@@ -337,7 +338,7 @@ struct RoutedCleaner {
     routing: crate::remote_jobs::Routing,
     /// This computer, started only when a cleanup falls back to it.
     host: LlmHost,
-    /// Online cleanup on the endpoint of Settings > Cleanup, with the model it names.
+    /// Online cleanup at its own address and model, apart from Settings > Cleanup.
     online: EndpointCleaner,
     online_model: String,
     /// The file of the free model list, which keeps the last time of each online model.
@@ -359,15 +360,31 @@ impl RoutedCleaner {
             .unwrap_or("");
         let entry = hushpen_core::catalog::embedded().chosen_llm(id)?;
         let profile = profile(storage);
+        let text = |key: &str| {
+            values
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .trim()
+                .to_owned()
+        };
+        let url = Service::parse(&text("cleanup.online.service")).url(&text("cleanup.online.url"));
+        let online_model = text("cleanup.online.model");
+        let online = EndpointCleaner::new(
+            Arc::clone(transport),
+            crate::net::endpoint::Config {
+                key: storage.secrets.online_api_key(&url),
+                url,
+                model: online_model.clone(),
+                timeout: Duration::ZERO,
+            },
+        )
+        .with_profile(profile.clone());
         Some(Self {
             routing: crate::remote_jobs::Routing::from_storage(storage),
             host: host.clone(),
-            online: EndpointCleaner::from_storage(storage, Arc::clone(transport)),
-            online_model: values
-                .get("cleanup.llm.endpointModel")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
+            online,
+            online_model,
             speeds: crate::online_models::path(&storage.data),
             spec: LlmSpec::new(
                 storage

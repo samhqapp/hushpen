@@ -1,4 +1,4 @@
-//! `config/secrets.json`: `{"endpointApiKey": "..."}`, mode 0600.
+//! `config/secrets.json`: `{"endpointApiKey": "...", "onlineApiKey": {...}}`, mode 0600.
 //!
 //! Endpoint keys, the Noise private key, and live pairing offers stay out of settings, logs,
 //! and the test hook. The file is created private from its first byte (see
@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 const KEY_FIELD: &str = "endpointApiKey";
+/// Online cleanup's key with the address it was typed for: `{"key": "...", "url": "..."}`.
+const ONLINE_FIELD: &str = "onlineApiKey";
 const NOISE_FIELD: &str = "noiseStaticPrivateKey";
 const PAIR_FIELD: &str = "pairOffer";
 const CLIENTS_FIELD: &str = "pairedClients";
@@ -80,6 +82,33 @@ impl Secrets {
             return Err(Error::InvalidSetting(KEY_FIELD.into()));
         }
         self.set_field(KEY_FIELD, key.map(|key| Value::String(key.to_owned())))
+    }
+
+    /// Online cleanup's key, only for the address it was saved with, so a changed address
+    /// never gets the key of another service.
+    pub fn online_api_key(&self, url: &str) -> Option<String> {
+        let state = self.lock();
+        let saved = state.get(ONLINE_FIELD)?;
+        let same = saved
+            .get("url")
+            .and_then(Value::as_str)
+            .is_some_and(|saved| same_address(saved, url));
+        same.then(|| saved.get("key").and_then(Value::as_str))
+            .flatten()
+            .filter(|key| !key.is_empty())
+            .map(str::to_owned)
+    }
+
+    /// Saves online cleanup's key for `url`, or removes it for `None` or blank text.
+    pub fn set_online_api_key(&self, key: Option<&str>, url: &str) -> Result<()> {
+        let key = key.map(str::trim).filter(|key| !key.is_empty());
+        if let Some(key) = key
+            && !key_is_valid(key)
+        {
+            return Err(Error::InvalidSetting(ONLINE_FIELD.into()));
+        }
+        let value = key.map(|key| serde_json::json!({ "key": key, "url": url.trim() }));
+        self.set_field(ONLINE_FIELD, value)
     }
 
     pub fn noise_private_key(&self) -> Option<[u8; 32]> {
@@ -158,6 +187,12 @@ impl Secrets {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+}
+
+/// One address written two ways, such as with and without a trailing slash.
+fn same_address(a: &str, b: &str) -> bool {
+    let clean = |url: &str| url.trim().trim_end_matches('/').to_ascii_lowercase();
+    !clean(a).is_empty() && clean(a) == clean(b)
 }
 
 fn client_keys(value: &Value) -> Option<Vec<[u8; 32]>> {
@@ -242,6 +277,30 @@ mod tests {
         assert_eq!(secrets.endpoint_api_key().as_deref(), Some("sk-test-123"));
         let reopened = Secrets::open(tmp.path()).unwrap();
         assert_eq!(reopened.endpoint_api_key().as_deref(), Some("sk-test-123"));
+    }
+
+    #[test]
+    fn the_online_key_goes_only_to_the_address_it_was_saved_for() {
+        let (_tmp, secrets) = open();
+        let openrouter = "https://openrouter.ai/api/v1";
+        secrets
+            .set_online_api_key(Some("sk-or-1"), openrouter)
+            .unwrap();
+        assert_eq!(
+            secrets
+                .online_api_key("https://openrouter.ai/api/v1/")
+                .as_deref(),
+            Some("sk-or-1")
+        );
+        assert_eq!(secrets.online_api_key("https://evil.example/v1"), None);
+        assert_eq!(secrets.online_api_key(""), None);
+        assert_eq!(
+            secrets.endpoint_api_key(),
+            None,
+            "Settings > Cleanup keeps its own key"
+        );
+        secrets.set_online_api_key(None, openrouter).unwrap();
+        assert_eq!(secrets.online_api_key(openrouter), None);
     }
 
     #[test]

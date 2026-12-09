@@ -617,15 +617,8 @@ fn seed_devices(storage: &Storage) {
         .expect("store the devices");
     // Online cleanup on OpenRouter, with a saved key and a fresh list, so nothing is fetched.
     for (key, value) in [
-        ("cleanup.llm.endpointPreset", "openrouter"),
-        (
-            "cleanup.llm.endpointUrl",
-            hushpen_core::endpoint::OPENROUTER_URL,
-        ),
-        (
-            "cleanup.llm.endpointModel",
-            "nvidia/nemotron-3.5-lightning:free",
-        ),
+        ("cleanup.online.service", "openrouter"),
+        ("cleanup.online.model", "nvidia/nemotron-3.5-lightning:free"),
     ] {
         storage
             .settings
@@ -634,7 +627,7 @@ fn seed_devices(storage: &Storage) {
     }
     storage
         .secrets
-        .set_endpoint_api_key(Some("sk-or-pixel"))
+        .set_online_api_key(Some("sk-or-pixel"), hushpen_core::endpoint::OPENROUTER_URL)
         .expect("store the key");
     let path = hushpen_app::online_models::path(&storage.data);
     let body = include_str!("../../../hushpen-core/tests/fixtures/openrouter-models.json");
@@ -1686,15 +1679,9 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                     if scene.on_devices() {
                         let devices = cx.new(|cx| Devices::new(Rc::clone(&storage), window, cx));
                         devices.update(cx, |devices, cx| devices.set_health(device_health(), cx));
-                        let form = cx.new(|cx| {
-                            EndpointForm::new(
-                                Rc::clone(&storage),
-                                Arc::new(UreqTransport),
-                                window,
-                                cx,
-                            )
+                        devices.update(cx, |devices, _| {
+                            devices.attach_transport(Arc::new(UreqTransport))
                         });
-                        devices.update(cx, |devices, cx| devices.attach_endpoint(form, cx));
                         shell.update(cx, |shell, cx| shell.attach_devices(devices.clone(), cx));
                         *devices_slot.borrow_mut() = Some(devices);
                     }

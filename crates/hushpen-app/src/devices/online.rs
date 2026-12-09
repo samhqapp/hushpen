@@ -14,17 +14,15 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Entity, InteractiveElement, IntoElement, ParentElement, Role,
     StatefulInteractiveElement, Styled, Window, div, px, svg,
 };
-use hushpen_core::endpoint::Preset;
-
-const SERVICES: [Preset; 2] = [Preset::OpenRouter, Preset::Custom];
+use hushpen_core::online::Service;
 
 /// What leaves this computer, and what staying off it saves.
 pub(super) const MEMORY_NOTE: &str = "Running cleanup on a server or online saves memory on this \
      Mac and can be faster on slower computers.";
 
-pub(super) fn privacy_note(preset: Preset) -> String {
-    match preset {
-        Preset::OpenRouter => {
+pub(super) fn privacy_note(service: Service) -> String {
+    match service {
+        Service::OpenRouter => {
             "Online cleanup sends your text to OpenRouter and the company that runs the model."
                 .into()
         }
@@ -34,22 +32,16 @@ pub(super) fn privacy_note(preset: Preset) -> String {
 
 pub(super) fn body(palette: Palette, devices: &Entity<Devices>, cx: &App) -> Vec<AnyElement> {
     let state = devices.read(cx);
-    let Some(form) = state.endpoint.clone() else {
-        return Vec::new();
-    };
-    let preset = state.preset(cx);
-    let openrouter = preset == Preset::OpenRouter;
-    let (url, key, model, key_set) = {
-        let form = form.read(cx);
-        (
-            form.url.clone(),
-            form.key.clone(),
-            form.model.clone(),
-            form.key_is_set(),
-        )
-    };
+    let preset = state.online_service;
+    let openrouter = preset == Service::OpenRouter;
+    let (url, key, model) = (
+        state.online_url.clone(),
+        state.online_key.clone(),
+        state.online_model_input.clone(),
+    );
+    let key_set = state.draft_key_saved(cx);
     let menu = (state.menu == Some(Picker::Service)).then(|| {
-        SERVICES.iter().fold(
+        Service::ALL.iter().fold(
             ui::Menu::new(
                 hook::id("devices", "service.list"),
                 sheet::close_menu(devices),
@@ -187,7 +179,7 @@ fn model_rows(
     state: &Devices,
     cx: &App,
 ) -> Vec<AnyElement> {
-    let chosen = state.online_model();
+    let chosen = state.online_pick.clone();
     let mut rows: Vec<AnyElement> = state
         .online
         .models
@@ -316,7 +308,7 @@ pub(super) fn buttons(palette: Palette, devices: &Entity<Devices>, cx: &App) -> 
             if state.has_online() { "Save" } else { "Add" },
             Kind::Default,
             Some(&state.focus.get("online.add", cx)),
-            state.online_ready(cx),
+            state.draft_ready(cx),
             add,
         )
         .into_any_element(),

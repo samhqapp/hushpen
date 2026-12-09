@@ -9,13 +9,12 @@ pub mod panel;
 mod server;
 pub mod sheet;
 
+use crate::net::endpoint::{Config, Transport as Net};
 use crate::online_models;
-use crate::settings::endpoint::{EndpointForm, MODEL_SETTING};
 use crate::storage::Storage;
 use gpui_kit::component::input::InputState;
 use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, Task, Window};
-use hushpen_core::endpoint::Preset;
-use hushpen_core::online::Cache;
+use hushpen_core::online::{Cache, Service};
 use hushpen_core::os::Os;
 use hushpen_core::remote::{
     Device, Health, ModelKind, ONLINE, PairEvent, Pairing, RemoteHost, Route, THIS_COMPUTER,
@@ -26,6 +25,7 @@ use hushpen_store::settings::{RemoteDevice, RemoteSettings, Transport};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// How often the open page probes the paired devices again: the time a Ready answer holds.
@@ -122,8 +122,16 @@ pub struct Devices {
     reprobe: Option<Task<()>>,
     /// What the server whose Details are open holds in memory.
     pub memory: memory::Memory,
-    /// Settings > Cleanup's endpoint form, which online cleanup shares.
-    pub endpoint: Option<Entity<EndpointForm>>,
+    /// What fetches the free model list. Set once the app has its network transport.
+    transport: Option<Arc<dyn Net>>,
+    /// The window the inputs live in, so a sheet can load them from the settings.
+    window: gpui_kit::AnyWindowHandle,
+    /// The Online cleanup sheet as the person edits it. Saved only by Add.
+    pub online_service: Service,
+    pub online_pick: String,
+    pub online_url: Entity<InputState>,
+    pub online_key: Entity<InputState>,
+    pub online_model_input: Entity<InputState>,
     /// The free models of online cleanup and the last cleanup time of each.
     pub online: Cache,
     /// The free model list is being fetched.
@@ -161,14 +169,35 @@ impl Devices {
             reprobe: None,
             memory: memory::Memory::default(),
             name: cx.new(|cx| InputState::new(window, cx).placeholder("Device name")),
-            endpoint: None,
+            transport: None,
+            window: window.window_handle(),
+            online_service: Service::OpenRouter,
+            online_pick: String::new(),
+            online_url: Self::input(window, cx, "Address ending in /v1", false),
+            online_key: Self::input(window, cx, "API key", true),
+            online_model_input: Self::input(window, cx, "Model name", false),
             fetching: false,
         }
     }
 
-    pub fn attach_endpoint(&mut self, form: Entity<EndpointForm>, cx: &mut Context<Self>) {
-        cx.observe(&form, |_, _, cx| cx.notify()).detach();
-        self.endpoint = Some(form);
+    /// A sheet input that redraws the page as it changes, so Add follows what is typed.
+    fn input(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        placeholder: &'static str,
+        masked: bool,
+    ) -> Entity<InputState> {
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(placeholder)
+                .masked(masked)
+        });
+        cx.observe(&input, |_, _, cx| cx.notify()).detach();
+        input
+    }
+
+    pub fn attach_transport(&mut self, transport: Arc<dyn Net>) {
+        self.transport = Some(transport);
     }
 
     pub fn setting(&self, key: &str) -> Option<Value> {
@@ -186,11 +215,15 @@ impl Devices {
         cx.notify();
     }
 
-    /// The endpoint form's service, or OpenRouter before the form is attached.
-    pub fn preset(&self, cx: &gpui_kit::App) -> Preset {
-        self.endpoint
-            .as_ref()
-            .map_or(Preset::OpenRouter, |form| form.read(cx).preset())
+    fn text(&self, key: &str) -> String {
+        self.setting(key)
+            .and_then(|value| value.as_str().map(|text| text.trim().to_owned()))
+            .unwrap_or_default()
+    }
+
+    /// The saved service of online cleanup.
+    pub fn online_service_saved(&self) -> Service {
+        Service::parse(&self.text("cleanup.online.service"))
     }
 
     /// Online cleanup is in the cleanup route.
@@ -198,11 +231,9 @@ impl Devices {
         self.settings.routes.cleanup.iter().any(|id| id == ONLINE)
     }
 
-    /// The model online cleanup asks for, such as `nvidia/nemotron-3.5-lightning:free`.
+    /// The saved model of online cleanup, such as `nvidia/nemotron-3.5-lightning:free`.
     pub fn online_model(&self) -> String {
-        self.setting(MODEL_SETTING)
-            .and_then(|value| value.as_str().map(|id| id.trim().to_owned()))
-            .unwrap_or_default()
+        self.text("cleanup.online.model")
     }
 
     /// The short name of the online model for the route: `Nemotron 3.5 Lightning`.
@@ -218,13 +249,75 @@ impl Devices {
         name.trim_end_matches(" (free)").to_owned()
     }
 
-    /// Online cleanup has a model, an address, and a key where the service needs one.
-    pub fn online_ready(&self, cx: &gpui_kit::App) -> bool {
-        let key = self.storage.secrets.endpoint_api_key_set();
-        let url = self
-            .setting("cleanup.llm.endpointUrl")
-            .is_some_and(|value| value.as_str().is_some_and(|url| !url.trim().is_empty()));
-        !self.online_model().is_empty() && url && (key || self.preset(cx) != Preset::OpenRouter)
+    /// The saved online cleanup has a model, an address, and a key for that address where the
+    /// service needs one.
+    pub fn online_ready(&self) -> bool {
+        let service = self.online_service_saved();
+        let url = service.url(&self.text("cleanup.online.url"));
+        self.ready(service, &url, &self.online_model(), false)
+    }
+
+    fn ready(&self, service: Service, url: &str, model: &str, typed_key: bool) -> bool {
+        let key = typed_key || self.storage.secrets.online_api_key(url).is_some();
+        !model.is_empty() && !url.is_empty() && (key || service == Service::Custom)
+    }
+
+    /// The sheet's address: OpenRouter's own, or what is typed for Custom.
+    pub fn draft_url(&self, cx: &gpui_kit::App) -> String {
+        self.online_service
+            .url(self.online_url.read(cx).value().as_ref())
+    }
+
+    pub fn draft_model(&self, cx: &gpui_kit::App) -> String {
+        match self.online_service {
+            Service::OpenRouter => self.online_pick.clone(),
+            Service::Custom => self.online_model_input.read(cx).value().trim().to_owned(),
+        }
+    }
+
+    fn typed_key(&self, cx: &gpui_kit::App) -> String {
+        self.online_key.read(cx).value().trim().to_owned()
+    }
+
+    /// A key is saved for the sheet's address.
+    pub fn draft_key_saved(&self, cx: &gpui_kit::App) -> bool {
+        self.storage
+            .secrets
+            .online_api_key(&self.draft_url(cx))
+            .is_some()
+    }
+
+    /// The sheet holds enough for Add.
+    pub fn draft_ready(&self, cx: &gpui_kit::App) -> bool {
+        let typed = !self.typed_key(cx).is_empty();
+        self.ready(
+            self.online_service,
+            &self.draft_url(cx),
+            &self.draft_model(cx),
+            typed,
+        )
+    }
+
+    /// Fills the sheet from the saved online cleanup and empties the key field, so a typed key
+    /// that was not added is dropped.
+    fn load_online(&mut self, cx: &mut Context<Self>) {
+        self.online_service = self.online_service_saved();
+        self.online_pick = self.online_model();
+        let url = self.text("cleanup.online.url");
+        let model = self.online_model();
+        let inputs = [
+            (self.online_url.clone(), url),
+            (self.online_key.clone(), String::new()),
+            (self.online_model_input.clone(), model),
+        ];
+        let window = self.window;
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                for (input, text) in inputs {
+                    input.update(cx, |input, cx| input.set_value(text, window, cx));
+                }
+            });
+        });
     }
 
     /// About how much memory this computer's cleanup model holds while loaded, in MB.
@@ -237,18 +330,24 @@ impl Devices {
         Some(entry.info.as_ref()?.ram_idle_bytes / 1_000_000)
     }
 
-    /// Fetches the free model list of OpenRouter when it is a day old, or now for `force`.
+    /// Fetches OpenRouter's free model list when it is a day old, or now for `force`. The list
+    /// is public, so the request carries no key.
     pub fn refresh_models(&mut self, force: bool, cx: &mut Context<Self>) {
         let path = online_models::path(&self.storage.data);
         self.online = online_models::read(&path);
-        let Some(form) = &self.endpoint else {
+        let Some(transport) = self.transport.clone() else {
             return;
         };
         let due = force || self.online.due(online_models::now());
-        if self.fetching || !due || form.read(cx).preset() != Preset::OpenRouter {
+        if self.fetching || !due || self.online_service != Service::OpenRouter {
             return;
         }
-        let (transport, config) = form.read(cx).models_request();
+        let config = Config {
+            url: Service::OpenRouter.url(""),
+            model: String::new(),
+            key: None,
+            timeout: Duration::from_secs(15),
+        };
         self.fetching = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -274,17 +373,14 @@ impl Devices {
     }
 
     pub fn pick_online_model(&mut self, id: &str, cx: &mut Context<Self>) {
-        if let Some(form) = &self.endpoint {
-            form.update(cx, |form, cx| form.set_model(id, cx));
-        }
+        self.online_pick = id.to_owned();
         cx.notify();
     }
 
-    pub fn set_service(&mut self, preset: Preset, cx: &mut Context<Self>) {
+    /// Changes the sheet's service only; nothing is saved until Add.
+    pub fn set_service(&mut self, service: Service, cx: &mut Context<Self>) {
         self.menu = None;
-        if let Some(form) = &self.endpoint {
-            form.update(cx, |form, cx| form.set_preset(preset, cx));
-        }
+        self.online_service = service;
         self.refresh_models(false, cx);
         cx.notify();
     }
@@ -292,9 +388,43 @@ impl Devices {
     /// Puts online cleanup into the cleanup route before this computer and turns models on
     /// other devices on.
     pub fn add_online(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
-        if let Some(form) = &self.endpoint {
-            form.update(cx, |form, cx| form.save_key(cx));
+        if !self.draft_ready(cx) {
+            return Err("Online cleanup needs a model, an address, and a key.".into());
         }
+        let (url, typed) = (self.draft_url(cx), self.typed_key(cx));
+        let saved = [
+            (
+                "cleanup.online.service",
+                self.online_service.key().to_owned(),
+            ),
+            (
+                "cleanup.online.url",
+                self.online_url.read(cx).value().trim().to_owned(),
+            ),
+            ("cleanup.online.model", self.draft_model(cx)),
+        ]
+        .into_iter()
+        .try_for_each(|(key, value)| self.storage.settings.set(key, json!(value)))
+        .map_err(|error| error.to_string())
+        .and_then(|()| {
+            // A new key is tied to this address; an old key for another address is dropped.
+            let secrets = &self.storage.secrets;
+            if !typed.is_empty() {
+                secrets.set_online_api_key(Some(&typed), &url)
+            } else if secrets.online_api_key(&url).is_none() {
+                secrets.set_online_api_key(None, &url)
+            } else {
+                Ok(())
+            }
+            .map_err(|error| error.to_string())
+        });
+        if let Err(error) = saved {
+            let message = format!("Online cleanup could not be saved: {error}");
+            self.notice = Some(message.clone());
+            cx.notify();
+            return Err(message);
+        }
+        self.load_online(cx);
         let mut next = self.settings.clone();
         next.enabled = true;
         if !self.has_online() {
@@ -474,14 +604,7 @@ impl Devices {
             }
             AddMethod::Remote => cx.emit(Request::Hosts),
             AddMethod::Online => {
-                // A first setup starts on OpenRouter, unless the person typed their own service.
-                let typed = self.preset(cx) == Preset::Custom
-                    && self
-                        .setting("cleanup.llm.endpointUrl")
-                        .is_some_and(|url| url.as_str().is_some_and(|url| !url.is_empty()));
-                if !self.has_online() && !typed {
-                    self.set_service(Preset::OpenRouter, cx);
-                }
+                self.load_online(cx);
                 self.refresh_models(false, cx);
             }
         }
@@ -491,6 +614,7 @@ impl Devices {
     pub fn close(&mut self, cx: &mut Context<Self>) {
         cx.emit(Request::CancelOffer);
         self.sheet = None;
+        self.load_online(cx);
         self.pairing.apply(PairEvent::Cancel, now());
         self.qr.clear();
         self.code.clear();
