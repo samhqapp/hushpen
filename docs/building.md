@@ -225,8 +225,9 @@ cargo xtask package-host --target linux-x64
 Use `linux-arm64` on arm64. `--out <folder>` changes the destination;
 `--skip-build` packages existing Release binaries. `--native` builds for the
 build machine's own CPU into `dist/host-<target>-native`, for our own fixed
-servers (lin1, oci2): AI cleanup runs about 2x faster, because the portable
-llama.cpp build has no AVX2/FMA/F16C on x86 and no dot product on arm64. A
+servers (lin1, oci2). On oci2 (arm64) AI cleanup runs about 2x faster, because
+the portable llama.cpp build has no dot product there. On lin1 (x86) the
+median stayed the same and only the slowest jobs got faster. A
 native archive can crash on another CPU, so it never ships. The archive includes
 `hushpen-host`, `hushpen-asr`, `hushpen-llm`, the speech detector, the user
 service file, and license notices. Desktop SSH setup downloads the matching
