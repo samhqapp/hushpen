@@ -356,6 +356,30 @@ fn reason(line: Line, nodes: &[Node]) -> Option<&'static str> {
             }
         }
     }
+    // A scroll area fades its content over its top and bottom 20 px while more sits past that
+    // edge (`ui::edge_fade`). A control that crosses the band shows its edge where the fade lets
+    // it through, a few px inside its own bounds.
+    if line.horizontal {
+        let depth = hushpen_app::ui::FADE_DEPTH;
+        for area in visible().filter(|node| node.id.ends_with(".scroll")) {
+            let (top, bottom) = (area.rect.y, area.rect.bottom());
+            let in_band = line.at <= top + depth || line.at >= bottom - depth;
+            let faded_edge = visible().any(|node| {
+                let r = node.rect;
+                let crosses =
+                    (r.y < top + depth && r.bottom() > top + depth && r.y >= top - TOLERANCE)
+                        || (r.y < bottom - depth && r.bottom() > bottom - depth);
+                crosses
+                    && line.from >= r.x - TOLERANCE
+                    && line.to <= r.right() + TOLERANCE
+                    && line.at >= r.y
+                    && line.at <= r.bottom()
+            });
+            if in_band && line.at >= top && line.at <= bottom && faded_edge {
+                return Some("the faded edge of a control under a scroll edge");
+            }
+        }
+    }
     None
 }
 
@@ -531,6 +555,40 @@ mod tests {
                 "models.sheet.row.language".into(),
                 36.0
             )]
+        );
+    }
+
+    /// The Files queue scrolled down: Choose Files at y 67 crosses the 20 px fade under the
+    /// toolbar (52 to 72), so its top shows at y 70. The same line lower down is a stray line.
+    #[test]
+    fn a_control_edge_inside_the_scroll_fade_is_allowed_and_a_stray_line_is_not() {
+        let node = |id: &str, x, y, w, h| Node {
+            id: id.into(),
+            path: vec![id.into()],
+            role: None,
+            rect: Rect { x, y, w, h },
+            focused: false,
+            checked: None,
+            visible: true,
+        };
+        let nodes = [
+            node("content.scroll", 232.0, 52.0, 708.0, 548.0),
+            node("import.choose", 525.0, 67.0, 122.0, 28.0),
+        ];
+        let line = |at| Line {
+            horizontal: true,
+            at,
+            from: 530.0,
+            to: 642.0,
+        };
+        assert_eq!(
+            reason(line(70.5), &nodes),
+            Some("the faded edge of a control under a scroll edge")
+        );
+        assert_eq!(
+            reason(line(85.0), &nodes),
+            None,
+            "a line mid-button, past the fade"
         );
     }
 }
