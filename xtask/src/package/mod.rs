@@ -49,6 +49,9 @@ struct Options {
     /// Packages the app built with the `update-test-feed` feature, for the self-update tests.
     /// Such a build never ships, so it needs its own `--out` folder.
     test_feed: bool,
+    /// `package-host` only: builds for this machine's own CPU (`-C target-cpu=native`), for a
+    /// fixed server. Such an archive never ships, because it can crash on another CPU.
+    native: bool,
 }
 
 fn parse_args(args: &[String]) -> Result<Options, String> {
@@ -58,6 +61,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         out: None,
         skip_build: false,
         test_feed: false,
+        native: false,
     };
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
@@ -74,6 +78,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
             "--out" => options.out = Some(PathBuf::from(value("--out")?)),
             "--skip-build" => options.skip_build = true,
             "--test-feed" => options.test_feed = true,
+            "--native" => options.native = true,
             other => return Err(format!("unknown package argument {other:?}\n{USAGE}")),
         }
     }
@@ -339,6 +344,9 @@ fn write_sums(dist: &Path, artifacts: &[PathBuf]) -> Result<(), String> {
 
 pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
     let options = parse_args(args)?;
+    if options.native {
+        return Err("--native is for package-host only: installers must run on any CPU".into());
+    }
     let target = match options.target {
         Some(target) => target,
         None => Target::host()?,
@@ -459,6 +467,8 @@ mod tests {
         let options = parse_args(&args(&["--test-feed", "--out", "/x/feed-test"])).unwrap();
         assert!(options.test_feed);
         assert!(!parse_args(&args(&[])).unwrap().test_feed);
+        assert!(parse_args(&args(&["--native"])).unwrap().native);
+        assert!(run(Path::new("."), &args(&["--native"])).is_err());
     }
 
     #[test]

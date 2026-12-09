@@ -21,7 +21,9 @@ const FILES: [&str; 7] = [
 pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
     let options = super::parse_args(args)?;
     if options.formats.is_some() || options.test_feed {
-        return Err("package-host accepts --target, --out, and --skip-build only".into());
+        return Err(
+            "package-host accepts --target, --out, --skip-build, and --native only".into(),
+        );
     }
     let host = Target::host()?;
     let target = options.target.unwrap_or(host);
@@ -29,8 +31,15 @@ pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
         return Err("build each Linux host archive on its own native Linux runner".into());
     }
     if !options.skip_build {
+        let mut cargo = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
+        if options.native {
+            // llama-cpp-sys-2 turns GGML_NATIVE on only for this flag. Without it, ggml gets no
+            // AVX2/FMA/F16C on x86 and plain armv8-a (no dot product) on arm64: cleanup ran
+            // twice as slow on oci2 (a sentence 0.96 s, native 0.48 s).
+            cargo.env("RUSTFLAGS", "-C target-cpu=native");
+        }
         run_tool(
-            Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+            cargo
                 .current_dir(root)
                 .args([
                     "build",
@@ -58,9 +67,12 @@ pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
     {
         return Err(format!("the host binary version does not match {version}"));
     }
-    let dist = options
-        .out
-        .unwrap_or_else(|| output.join("dist").join(format!("host-{}", target.name())));
+    let suffix = if options.native { "-native" } else { "" };
+    let dist = options.out.unwrap_or_else(|| {
+        output
+            .join("dist")
+            .join(format!("host-{}{suffix}", target.name()))
+    });
     let archive = build(root, &output.join("release"), &dist, &version, target)?;
     write_sums(&dist, std::slice::from_ref(&archive))?;
     println!("host package passed: {}", archive.display());
