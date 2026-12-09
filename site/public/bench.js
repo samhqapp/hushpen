@@ -40,20 +40,25 @@
     }));
   });
 
-  // App hover card: every [data-app] shows the same card from window.BX_APPS.
+  // Hover card from window.BX_APPS: "<app> <model label>" (such as "hushpen P Mini") first, else "<app>".
   const A = window.BX_APPS || {};
+  const key = (el) => {
+    const m = el.closest('.bx-who')?.querySelector('i')?.firstChild?.textContent.trim();
+    return A[`${el.dataset.app} ${m}`] ? `${el.dataset.app} ${m}` : el.dataset.app;
+  };
   const card = document.createElement('div');
   card.className = 'bx-card'; card.setAttribute('role', 'tooltip'); card.id = 'bx-card'; card.hidden = true;
   document.body.appendChild(card);
   let timer, cur = null;
   function show(el) {
     clearTimeout(timer); cur = el;
-    const a = A[el.dataset.app]; if (!a) return;
+    const a = A[key(el)]; if (!a) return;
     card.innerHTML = `<b>${a.name}</b><p>${a.what}</p><dl>${Object.entries(a.rows).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
     card.hidden = false;
     const r = el.getBoundingClientRect(), w = card.offsetWidth, h = card.offsetHeight;
     let x = Math.min(Math.max(12, r.left), innerWidth - w - 12), y = r.bottom + 8;
     if (y + h > innerHeight - 8) y = r.top - h - 8;
+    y = Math.max(8, Math.min(y, innerHeight - h - 8)); // a tall model card fits neither side: keep it on screen
     card.style.left = x + scrollX + 'px'; card.style.top = y + scrollY + 'px';
     el.setAttribute('aria-describedby', 'bx-card');
   }
