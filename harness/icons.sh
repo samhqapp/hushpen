@@ -3,7 +3,7 @@
 # Builds every app icon file from assets/icons/<name>/: mark.svg is the full line art on the
 # 1024 tile, and mark-small.svg the bold head-and-pen crop for 48 and 64 px, where the full art
 # turns gray. Sizes up to 32 px show the solid head and pen of assets/icons/mark-tiny.svg instead.
-# It also renders the macOS menu bar glyphs from assets/hushpen-menubar-*.svg and the Linux
+# It also renders the macOS menu bar glyph from assets/hushpen-menubar-lady.svg and the Linux
 # tray glyphs from assets/hushpen-menubar.svg. classic ships; sari and waves are kept for seasonal use. Writes into
 # assets/ (or $ICON_OUT). Needs rsvg-convert, ImageMagick, iconutil, and Xcode 26 or later for
 # Assets.car, which macOS 26 and later draw; without it they shrink the .icns into a gray tile.
@@ -148,13 +148,11 @@ xcrun actool "$T/Hushpen.icon" --compile "$T/car" \
   --minimum-deployment-target 13.0 --platform macosx >/dev/null
 cp "$T/car/Assets.car" "$OUT/hushpen-app-icon.car"
 
-# The macOS menu bar glyphs (the Menu bar icon setting) are template images 16 points tall at
-# 2x, from assets/hushpen-menubar-<soft|solid|lady|classic>.svg. The Linux tray takes the quill
-# glyph scaled to fit a 32 px square, black for light panels and white for dark ones.
-for glyph in soft solid lady classic; do
-  rsvg-convert -h 32 "$REPO/assets/hushpen-menubar-$glyph.svg" -o "$T/menubar.png"
-  magick "$T/menubar.png" PNG32:"$OUT/hushpen-menubar-$glyph.png"
-done
+# The macOS menu bar glyph is a template image 16 points tall at 2x, from
+# assets/hushpen-menubar-lady.svg. The Linux tray takes the quill glyph scaled to fit a 32 px
+# square, black for light panels and white for dark ones.
+rsvg-convert -h 32 "$REPO/assets/hushpen-menubar-lady.svg" -o "$T/menubar.png"
+magick "$T/menubar.png" PNG32:"$OUT/hushpen-menubar-lady.png"
 rsvg-convert -w 32 -h 23 "$REPO/assets/hushpen-menubar.svg" -o "$T/tray.png"
 magick "$T/tray.png" -background none -gravity center -extent 32x32 PNG32:"$OUT/hushpen-tray-dark.png"
 magick "$OUT/hushpen-tray-dark.png" -fill white -colorize 100 PNG32:"$OUT/hushpen-tray-light.png"

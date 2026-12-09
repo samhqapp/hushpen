@@ -69,8 +69,7 @@ pub(crate) mod slots {
     pub const PROMPT: usize = 34;
     pub const SHARE_USAGE: usize = 35;
     pub const LOAD_BEFORE_SPEAK: usize = 36;
-    pub const MENU_BAR_ICON: usize = 37;
-    pub const COUNT: usize = 38;
+    pub const COUNT: usize = 37;
     /// The options of the open picker. One picker is open at a time, so they share a pool.
     pub const OPTIONS: usize = 12;
 }

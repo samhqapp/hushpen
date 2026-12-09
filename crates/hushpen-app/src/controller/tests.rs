@@ -1210,3 +1210,37 @@ fn the_hook_sees_the_prompt_of_a_dictation_in_the_state(cx: &mut TestAppContext)
     let pipeline = rig.controller.read_with(cx, |c, _| c.pipeline_json());
     assert_eq!(pipeline["prompt"], "Zyxtrel");
 }
+
+/// Every model runs a live job from the first frame now (eager parts), but only Nemotron shows
+/// words while the user talks: the pill of any other model keeps its compact listening width.
+#[gpui_kit::test]
+fn an_eager_live_job_with_no_words_keeps_the_pill_compact(cx: &mut TestAppContext) {
+    use crate::flow_bar::view::{LISTENING_SIZE, MAX_WIDTH, Props, size_of};
+    use hushpen_core::catalog::SPEECH_UNIFIED;
+    use hushpen_core::flow_bar::BarState;
+    let rig = rig(cx, &["base"], "base");
+    send_at(cx, &rig, 1_000, AppEvent::HoldDown).unwrap();
+    assert_eq!(machine_state(cx, &rig), State::Listening);
+    for (model, words, width) in [
+        ("base", false, LISTENING_SIZE.0),
+        (SPEECH_UNIFIED, true, MAX_WIDTH),
+    ] {
+        let live = rig.controller.update(cx, |controller, _| {
+            let session = controller.machine.session();
+            let (_, answer) = std::sync::mpsc::channel();
+            controller.run_of(session).live = Some(super::runs::Live {
+                job: crate::remote_jobs::LiveJob::Routed {
+                    closed: Arc::default(),
+                    answer,
+                },
+                model: model.to_owned(),
+                language: "en".into(),
+            });
+            controller.live_words()
+        });
+        assert_eq!(live, words, "{model}");
+        let mut props = Props::new(BarState::Listening);
+        props.live = live;
+        assert_eq!(size_of(&props).0, width, "{model}");
+    }
+}

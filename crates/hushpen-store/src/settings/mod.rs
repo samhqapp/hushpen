@@ -32,9 +32,6 @@ const SCHEMA_VERSION: i64 = 6;
 const SPEECH_KEY: &str = "dictation.modelId";
 const UNKNOWN_KEY: &str = "_unknown";
 
-/// The `menubar.icon` values, default first: the macOS menu bar glyph the user picked.
-pub const MENU_BAR_ICONS: &[&str] = &["soft", "solid", "lady", "classic"];
-
 /// A stored value, as it was written when it was the default.
 enum Old {
     Number(f64),

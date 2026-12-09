@@ -326,9 +326,6 @@ pub(super) static REGISTRY: &[Spec] = &[
     spec!("engine.idleMinutes", Kind::Int(5, 60), |_| json!(15)),
     spec!("startup.launchAtLogin", Kind::Bool, |_| json!(false)),
     spec!("startup.startHidden", Kind::Bool, |_| json!(false)),
-    spec!("menubar.icon", Kind::Choice(super::MENU_BAR_ICONS), |_| {
-        json!(super::MENU_BAR_ICONS[0])
-    }),
     spec!("updates.check", Kind::Bool, |_| json!(false)),
     spec!("updates.autoInstall", Kind::Bool, |_| json!(false)),
     spec!("updates.shareUsage", Kind::Bool, |_| json!(true)),
