@@ -86,6 +86,10 @@ const DISABLED_BY_TIMEOUT: u32 = 0xFFFF_FFFE;
 const DISABLED_BY_USER_INPUT: u32 = 0xFFFF_FFFF;
 /// `kCGKeyboardEventKeycode`.
 const FIELD_KEYCODE: u32 = 9;
+/// The undocumented fields of an `NX_SYSDEFINED` event that NSEvent's `subtype` and `data1` read;
+/// a test checks them against AppKit.
+const FIELD_SUBTYPE: u32 = 99;
+const FIELD_DATA1: u32 = 149;
 
 pub(super) struct MacKeys {
     hub: Arc<Hub>,
@@ -213,15 +217,16 @@ impl Drop for InstalledTap {
     }
 }
 
-/// The subtype and `data1` of a system defined event, which only AppKit reads.
-fn media_fields(event: EventRef) -> Option<(i64, i64)> {
-    objc2::rc::autoreleasepool(|_| {
-        // SAFETY: `event` is the live event the tap was handed; the AppKit type is the same
-        // CoreGraphics object.
-        let event = unsafe { &*(event as *const objc2_core_graphics::CGEvent) };
-        let ns = objc2_app_kit::NSEvent::eventWithCGEvent(event)?;
-        Some((i64::from(ns.subtype().0), ns.data1() as i64))
-    })
+/// The subtype and `data1` of a system defined event, read from the CGEvent itself: AppKit's
+/// `eventWithCGEvent` calls HIToolbox, which on macOS 27 kills the app off the main thread.
+fn media_fields(event: EventRef) -> (i64, i64) {
+    // SAFETY: `event` is the live event the tap was handed; reading a field has no side effect.
+    unsafe {
+        (
+            CGEventGetIntegerValueField(event, FIELD_SUBTYPE),
+            CGEventGetIntegerValueField(event, FIELD_DATA1),
+        )
+    }
 }
 
 fn tap_event(kind: u32, event: EventRef) -> Option<TapEvent> {
@@ -251,7 +256,7 @@ fn tap_event(kind: u32, event: EventRef) -> Option<TapEvent> {
             TapEvent::KeyUp { keycode, flags }
         }
         SYSTEM_DEFINED => {
-            let (subtype, data1) = media_fields(event)?;
+            let (subtype, data1) = media_fields(event);
             TapEvent::Media { subtype, data1 }
         }
         DISABLED_BY_TIMEOUT => TapEvent::DisabledByTimeout,
@@ -630,6 +635,37 @@ fn run(hub: &Arc<Hub>, layout: &LayoutCache, ready: mpsc::Sender<bool>) {
 mod tests {
     use super::*;
     use crate::keyboard_layout::{Table, layouts};
+
+    /// The tap reads a media key without AppKit and gets the same subtype and `data1` as NSEvent.
+    #[test]
+    fn media_fields_match_what_appkit_reads() {
+        use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
+        for (subtype, data1) in [
+            (8_i16, 0x0010_0A00_isize),
+            (8, 0x0010_0B00),
+            (7, 0x00AB_0B05),
+        ] {
+            let ns = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
+                NSEventType::SystemDefined,
+                objc2_foundation::NSPoint::new(0.0, 0.0),
+                NSEventModifierFlags(0),
+                0.0,
+                0,
+                None,
+                subtype,
+                data1,
+                0x77,
+            )
+            .expect("a system defined event");
+            let cg = ns.CGEvent().expect("its CGEvent");
+            let event = objc2::rc::Retained::as_ptr(&cg) as EventRef;
+            assert_eq!(
+                media_fields(event),
+                (i64::from(ns.subtype().0), ns.data1() as i64)
+            );
+            assert_eq!(media_fields(event), (i64::from(subtype), data1 as i64));
+        }
+    }
 
     #[test]
     fn the_switcher_note_and_guard_lines_name_only_the_switcher_hotkeys() {
