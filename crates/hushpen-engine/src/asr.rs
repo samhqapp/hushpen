@@ -217,6 +217,7 @@ pub trait AsrEngine {
         cancel: &CancelFlag,
         partial: &mut dyn FnMut(&str),
     ) -> Result<Transcript, EngineError> {
+        let (min_part, started) = (self.eager_min_part(), std::time::Instant::now());
         let mut silero = crate::eager::silero();
         let mut no_cuts = |_: &[f32]| None;
         let detect: &mut crate::eager::Detector = match &mut silero {
@@ -230,7 +231,14 @@ pub trait AsrEngine {
             partial,
             detect,
             &mut |pcm, options| self.transcribe(pcm, options, cancel),
+            min_part,
+            &|| started.elapsed(),
         )
+    }
+
+    /// The shortest part eager dictation cuts, in 16 kHz samples.
+    fn eager_min_part(&self) -> usize {
+        crate::eager::MIN_PART
     }
 
     /// Transcribe 16 kHz mono `f32` samples as `source` gives them. Setting `cancel` makes this
