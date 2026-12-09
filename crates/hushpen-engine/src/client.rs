@@ -60,10 +60,14 @@ impl Default for Timing {
 impl Timing {
     /// The AI worker says `Ready` only after it has set up its GPU backend, and on the first
     /// Metal start that took longer than the speech engine's 10 s. Everything else stays as
-    /// for the speech engine.
+    /// for the speech engine. A cancel gets 1.5 s: the worker's prompt chunks keep a 1 s cancel
+    /// bound, and the old 0.5 s grace killed a server worker that was still settling. The
+    /// restart then threw away the loaded model and its cached system prompt, so the next
+    /// cleanup timed out too.
     pub fn llm() -> Self {
         Self {
             ready_timeout: Duration::from_secs(60),
+            cancel_grace: Duration::from_millis(1_500),
             ..Self::default()
         }
     }
