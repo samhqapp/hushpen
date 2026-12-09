@@ -313,6 +313,11 @@ jobs:
           cargo xtask package-verify --target ${{ matrix.target }}
           ls -l target/dist/${{ matrix.target }}
           cat target/dist/${{ matrix.target }}/SHA256SUMS
+      # The release uploads this table; here it is only built, so a broken dSYM, .debug, or PDB shows up.
+      - name: Build the crash symbol table
+        run: |
+          cargo xtask symbols --out target/hushpen-symbols.json
+          head -c 300 target/hushpen-symbols.json
       - name: Keep the artifacts
         uses: actions/upload-artifact@v4
         with:

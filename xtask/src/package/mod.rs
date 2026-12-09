@@ -282,7 +282,23 @@ fn build_binaries(root: &Path, test_feed: bool) -> Result<(), String> {
     if cfg!(target_os = "linux") {
         // The app links with its symbol table; `hushpen.debug` keeps it for `cargo xtask symbols`,
         // and `strip` then ships the same stripped binary as before (the build id note stays).
-        command.args(["--config", "profile.release.package.hushpen-app.strip=\"none\""]);
+        command.args([
+            "--config",
+            "profile.release.package.hushpen-app.strip=\"none\"",
+        ]);
+    }
+    if cfg!(windows) {
+        // strip "none" links the app with /DEBUG instead of /DEBUG:NONE: hushpen.exe gets the RSDS
+        // record (the PDB GUID crash frames send) and `target/release/hushpen.pdb`, never shipped,
+        // keeps the names for `cargo xtask symbols`. Line tables add every function to the PDB, also
+        // the ones LTO makes internal. Rustflags through `--config` add to .cargo/config.toml's
+        // (RUSTFLAGS would replace them) and, as on macOS, leave ggml on cmake's Release build.
+        command.args([
+            "--config",
+            "profile.release.package.hushpen-app.strip=\"none\"",
+            "--config",
+            "target.x86_64-pc-windows-msvc.rustflags=[\"-C\",\"debuginfo=line-tables-only\"]",
+        ]);
     }
     run_tool(command.env("GGML_NATIVE", "OFF"), "cargo build --release")?;
     if cfg!(target_os = "linux") {

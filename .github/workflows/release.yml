@@ -164,11 +164,10 @@ jobs:
           cargo xtask package-verify --target ${{ matrix.target }}
           ls -l target/dist/${{ matrix.target }}
           ./target/release/hushpen${EXE_SUFFIX} --version | grep -F "$HUSHPEN_BUILD_VERSION"
-      # Crash reports carry the binary's id (Mach-O UUID, Linux build id); IndieCrumb names their frames from
-      # this table. A failed upload only leaves this release's stacks as raw offsets, so it never blocks the
-      # release. shortcut: no Windows table (see xtask/src/symbols.rs for the trigger).
+      # Crash reports carry the binary's id (Mach-O UUID, Linux build id, Windows PDB GUID); IndieCrumb names
+      # their frames from this table. A failed upload only leaves this release's stacks as raw offsets, so it
+      # never blocks the release.
       - name: Upload the crash symbol table to IndieCrumb
-        if: runner.os != 'Windows'
         continue-on-error: true
         env:
           INDIECRUMB_SYMBOLS_KEY: ${{ secrets.INDIECRUMB_SYMBOLS_KEY }}

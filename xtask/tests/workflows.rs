@@ -178,7 +178,8 @@ fn job(text: &str, name: &str) -> String {
 fn release_yml_is_dispatch_only_with_one_required_tag_input() {
     let text = release_yml();
     assert_eq!(triggers(&text), ["workflow_dispatch"]);
-    assert_eq!(input_names(&text), ["tag"]);
+    // `hotfix` is optional: it only skips the 7-day release cadence check.
+    assert_eq!(input_names(&text), ["tag", "hotfix"]);
     let tag = text.split("      tag:\n").nth(1).expect("tag input");
     let tag: Vec<&str> = tag
         .lines()
@@ -273,9 +274,12 @@ fn release_yml_signs_with_the_secret_key_in_the_release_job_only() {
         !job(&text, "verify").contains("secrets."),
         "verify needs no secret"
     );
-    assert!(
-        !job(&text, "package").contains("secrets."),
-        "builds need no secret"
+    // The only secret a build reads is the IndieCrumb key of the crash symbol upload.
+    let package = job(&text, "package");
+    assert_eq!(
+        package.matches("secrets.").count(),
+        package.matches("secrets.INDIECRUMB_SYMBOLS_KEY }}").count(),
+        "builds need no other secret"
     );
 }
 
