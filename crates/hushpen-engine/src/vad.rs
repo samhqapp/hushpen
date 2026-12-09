@@ -45,6 +45,59 @@ pub fn explicit_model_path(path: &Path) -> Result<String, EngineError> {
         })
 }
 
+/// Level evening with ffmpeg dynaudnorm's published defaults, not tuned on any clip: 500 ms
+/// frames, each lifted toward a 0.95 peak by at most 10x (20 dB), smoothed over 31 frames.
+const LEVEL_FRAME: usize = 8_000;
+const LEVEL_WINDOW: usize = 31;
+const LEVEL_PEAK: f32 = 0.95;
+const LEVEL_MAX_GAIN: f32 = 10.0;
+
+/// The audio with quiet stretches lifted, for the detector and the model. Silero scores quiet
+/// speech (a far or low mic) as silence, so without this whole sentences are never decoded.
+/// The 10x cap keeps room noise quiet: noise at -60 dBFS only reaches -40 dBFS.
+pub fn even_level(pcm: &[f32]) -> Vec<f32> {
+    let gains: Vec<f32> = pcm
+        .chunks(LEVEL_FRAME)
+        .map(|frame| {
+            let peak = frame.iter().fold(0.0f32, |max, s| max.max(s.abs()));
+            (LEVEL_PEAK / peak).min(LEVEL_MAX_GAIN)
+        })
+        .collect();
+    let half = LEVEL_WINDOW / 2;
+    let around = |i: usize| i.saturating_sub(half)..(i + half + 1).min(gains.len());
+    // The lowest gain nearby, then a Gaussian average: a loud frame is never lifted past its peak.
+    let lowest: Vec<f32> = (0..gains.len())
+        .map(|i| {
+            gains[around(i)]
+                .iter()
+                .copied()
+                .fold(LEVEL_MAX_GAIN, f32::min)
+        })
+        .collect();
+    let sigma = (LEVEL_WINDOW as f32 / 2.0 - 1.0) / 3.0 + 1.0 / 3.0;
+    let smooth: Vec<f32> = (0..lowest.len())
+        .map(|i| {
+            let (sum, weight) = around(i).fold((0.0, 0.0), |(sum, weight), j| {
+                let d = j as f32 - i as f32;
+                let w = (-d * d / (2.0 * sigma * sigma)).exp();
+                (sum + w * lowest[j], weight + w)
+            });
+            sum / weight
+        })
+        .collect();
+    pcm.iter()
+        .enumerate()
+        .map(|(n, &sample)| {
+            // Linear between frame centres, so the gain never steps.
+            let x = ((n as f32 - LEVEL_FRAME as f32 / 2.0) / LEVEL_FRAME as f32).max(0.0);
+            let i = (x as usize).min(smooth.len() - 1);
+            let next = (i + 1).min(smooth.len() - 1);
+            let t = (x - i as f32).min(1.0);
+            (sample * (smooth[i] + (smooth[next] - smooth[i]) * t)).clamp(-1.0, 1.0)
+        })
+        .collect()
+}
+
 pub fn params() -> WhisperVadParams {
     let mut params = WhisperVadParams::default();
     params.set_threshold(0.5);
@@ -58,6 +111,29 @@ pub fn params() -> WhisperVadParams {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn peak(pcm: &[f32]) -> f32 {
+        pcm.iter().fold(0.0, |max, s| max.max(s.abs()))
+    }
+
+    #[test]
+    fn quiet_speech_is_lifted_and_silence_and_loud_audio_are_not() {
+        let tone = |amplitude: f32, seconds: usize| -> Vec<f32> {
+            (0..16_000 * seconds)
+                .map(|n| amplitude * (n as f32 * 0.1).sin())
+                .collect()
+        };
+        // -40 dBFS speech level comes up 20 dB, the cap.
+        let quiet = even_level(&tone(0.01, 20));
+        assert!((peak(&quiet) - 0.1).abs() < 0.005, "{}", peak(&quiet));
+        // A loud part is never pushed past the 0.95 peak, even next to a quiet part.
+        let mut mixed = tone(0.01, 10);
+        mixed.extend(tone(0.9, 10));
+        assert!(peak(&even_level(&mixed)) <= 0.96);
+        assert!(even_level(&vec![0.0; 16_000]).iter().all(|&s| s == 0.0));
+        assert!(even_level(&[]).is_empty());
+        assert_eq!(even_level(&[0.5]).len(), 1);
+    }
 
     #[test]
     fn explicit_detector_paths_never_fall_back_to_executable_resources() {

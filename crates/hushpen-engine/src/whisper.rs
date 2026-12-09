@@ -281,6 +281,7 @@ impl WhisperEngine {
         options: &TranscribeOptions,
         cancel: &CancelFlag,
     ) -> Result<(Vec<Segment>, String), EngineError> {
+        let pcm = &crate::vad::even_level(pcm);
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
         params.set_n_threads(i32::try_from(self.threads).unwrap_or(i32::MAX));
         params.set_language(language);
