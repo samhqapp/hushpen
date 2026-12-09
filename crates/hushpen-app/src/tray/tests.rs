@@ -56,20 +56,17 @@ fn the_hook_model_reports_the_same_labels() {
 #[cfg(not(target_os = "macos"))]
 #[test]
 fn a_dark_panel_gets_the_white_glyph_and_a_light_panel_the_black_one() {
-    assert_eq!(glyph_for(WindowAppearance::Dark, None), GLYPH_WHITE);
-    assert_eq!(glyph_for(WindowAppearance::VibrantDark, None), GLYPH_WHITE);
-    assert_eq!(glyph_for(WindowAppearance::Light, None), GLYPH_BLACK);
-    assert_eq!(glyph_for(WindowAppearance::VibrantLight, None), GLYPH_BLACK);
+    assert_eq!(glyph_for(WindowAppearance::Dark), GLYPH_WHITE);
+    assert_eq!(glyph_for(WindowAppearance::VibrantDark), GLYPH_WHITE);
+    assert_eq!(glyph_for(WindowAppearance::Light), GLYPH_BLACK);
+    assert_eq!(glyph_for(WindowAppearance::VibrantLight), GLYPH_BLACK);
 }
 
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_always_gets_the_menu_bar_glyph_that_the_system_tints() {
     for appearance in [WindowAppearance::Dark, WindowAppearance::Light] {
-        assert_eq!(
-            glyph_for(appearance, Some("lady")),
-            menu_bar_glyph(Some("lady"))
-        );
+        assert_eq!(glyph_for(appearance), MENU_BAR_GLYPH);
     }
 }
 
@@ -85,37 +82,19 @@ fn a_linux_panel_item_is_named_hushpen() {
     assert_eq!(panel_title(), Some("Hushpen"));
 }
 
-/// Every `menubar.icon` value the store accepts has its own bundled glyph; a missing or unknown
-/// value, such as one from a newer build, falls back to the soft default.
 #[test]
-fn every_menu_bar_icon_setting_has_its_glyph_and_unknown_values_get_soft() {
-    use hushpen_store::settings::MENU_BAR_ICONS;
-    let keys: Vec<&str> = MENU_BAR_GLYPHS.iter().map(|(key, _)| *key).collect();
-    assert_eq!(keys, MENU_BAR_ICONS);
-    for (key, glyph) in MENU_BAR_GLYPHS {
-        assert_eq!(menu_bar_glyph(Some(key)), glyph, "{key}");
-    }
-    let soft = MENU_BAR_GLYPHS[0].1;
-    assert_eq!(MENU_BAR_ICONS[0], "soft");
-    assert_eq!(menu_bar_glyph(None), soft);
-    assert_eq!(menu_bar_glyph(Some("quill")), soft);
-}
-
-#[test]
-fn every_menu_bar_glyph_is_16_points_tall_at_2x() {
-    for (key, glyph) in MENU_BAR_GLYPHS {
-        let be = |at: usize| u32::from_be_bytes(glyph[at..at + 4].try_into().unwrap());
-        assert_eq!(&glyph[12..16], b"IHDR", "{key}");
-        assert_eq!(be(20), 32, "{key}");
-        assert!((24..=32).contains(&be(16)), "{key}");
-    }
+fn the_menu_bar_glyph_is_16_points_tall_at_2x() {
+    let be = |at: usize| u32::from_be_bytes(MENU_BAR_GLYPH[at..at + 4].try_into().unwrap());
+    assert_eq!(&MENU_BAR_GLYPH[12..16], b"IHDR");
+    assert_eq!(be(20), 32);
+    assert!((24..=32).contains(&be(16)));
 }
 
 #[gpui_kit::test]
 fn every_glyph_becomes_an_icon(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     for appearance in [WindowAppearance::Dark, WindowAppearance::Light] {
-        let icon = cx.update(|cx| icon_for(appearance, None, cx));
+        let icon = cx.update(|cx| icon_for(appearance, cx));
         assert!(icon.is_some(), "{appearance:?}");
     }
 }
@@ -126,13 +105,13 @@ fn every_glyph_becomes_an_icon(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_macos_icon_is_a_template_image_16_points_tall(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
-    for (key, _) in MENU_BAR_GLYPHS {
+    for appearance in [WindowAppearance::Dark, WindowAppearance::Light] {
         let icon = cx
-            .update(|cx| icon_for(WindowAppearance::Dark, Some(key), cx))
+            .update(|cx| icon_for(appearance, cx))
             .expect("the glyph becomes an icon");
         let image = icon.to_ns_image().expect("the icon becomes an NSImage");
-        assert!(image.isTemplate(), "{key}");
-        assert_eq!(image.size().height, 16.0, "{key}");
+        assert!(image.isTemplate(), "{appearance:?}");
+        assert_eq!(image.size().height, 16.0, "{appearance:?}");
     }
 }
 
@@ -142,7 +121,7 @@ fn the_macos_icon_is_a_template_image_16_points_tall(cx: &mut TestAppContext) {
 fn the_macos_icon_is_named_hushpen_for_accessibility(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let icon = cx
-        .update(|cx| icon_for(WindowAppearance::Dark, None, cx))
+        .update(|cx| icon_for(WindowAppearance::Dark, cx))
         .expect("the glyph becomes an icon");
     let image = icon.to_ns_image().expect("the icon becomes an NSImage");
     assert_eq!(
