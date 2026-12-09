@@ -2,6 +2,7 @@
 #include "backend.hpp"
 #include "buffered_streaming.hpp"
 #include "ggml_graph.hpp"
+#include "tdt.hpp"
 #include "tokenizer.hpp"
 #include "transcription_json.hpp"
 
@@ -76,9 +77,11 @@ hushpen_unified_model* hushpen_unified_load(const char* path, bool use_gpu, int 
         if (!model->backend.handle()) throw std::runtime_error("Could not initialize Unified ggml backend");
         if (!model->loader.load(path)) throw std::runtime_error("Could not load Unified GGUF");
         const auto& config = model->loader.config();
-        if (!config.unified.present || !config.prompt.present || config.sample_rate != 16000 ||
-            !config.tdt_durations.empty())
-            throw std::runtime_error("Expected a multilingual Unified RNNT GGUF");
+        // Nemotron Unified (multilingual RNNT with a language prompt), or an English TDT model.
+        const bool unified = config.unified.present && config.prompt.present && config.tdt_durations.empty();
+        const bool tdt = !config.unified.present && !config.prompt.present && !config.tdt_durations.empty();
+        if (config.sample_rate != 16000 || !(unified || tdt))
+            throw std::runtime_error("Expected a Unified RNNT or a TDT GGUF");
         if (!model->loader.realize_weights(model->backend.handle()))
             throw std::runtime_error("Could not allocate Unified weights on the selected backend");
         return model.release();
@@ -92,7 +95,9 @@ const char* hushpen_unified_batch(hushpen_unified_model* model, const float* pcm
         BackendScope scope(model->backend);
         const auto& ml = model->loader;
         const auto& cfg = ml.config();
-        const int language = cfg.prompt.resolve_index_or_throw(lang ? lang : "");
+        const bool tdt = !cfg.tdt_durations.empty();
+        // A TDT model has no language prompt; the engine checks the language.
+        const int language = tdt ? 0 : cfg.prompt.resolve_index_or_throw(lang ? lang : "");
         const pk::PredictionNet pred(ml);
         // Copy first: the state saved below replaces model->carry.
         pk::RnntDecodeState st = resume ? model->carry : pk::rnnt_decode_init(pred);
@@ -115,7 +120,8 @@ const char* hushpen_unified_batch(hushpen_unified_model* model, const float* pcm
         pk::MelFrontend(ml).compute(std::vector<float>(pcm, pcm + n), features, n_mels, mel_frames);
         const auto t1 = clock::now();
         pk::Encoder(ml).forward(features, n_mels, mel_frames, encoded, channels, frames);
-        pk::PromptKernel(ml).apply(encoded, channels, frames, language, projected);
+        if (tdt) projected.swap(encoded);
+        else pk::PromptKernel(ml).apply(encoded, channels, frames, language, projected);
         const auto t2 = clock::now();
         // The encoder stores [channel, time]. The RNNT decoder consumes one time step per row.
         std::vector<float> rows(projected.size());
@@ -136,9 +142,20 @@ const char* hushpen_unified_batch(hushpen_unified_model* model, const float* pcm
                                    nullptr, out);
             for (auto& token : *out) token.frame += from;
         };
-        decode(0, split, &tokens);
-        if (save_at >= 0) model->carry = st;
-        decode(split, frames, &later);
+        if (tdt) {
+            // Durations can step past `split`; the next window re-reads those few frames.
+            std::vector<float> enc_proj;
+            joint.precompute_enc_proj(rows, frames, channels, enc_proj);
+            const int t = pk::tdt_decode_range(pred, joint, enc_proj, 0, split, cfg.tdt_durations, st,
+                                               cfg.blank_id, cfg.max_symbols, &tokens);
+            if (save_at >= 0) model->carry = st;
+            pk::tdt_decode_range(pred, joint, enc_proj, t, frames, cfg.tdt_durations, st, cfg.blank_id,
+                                 cfg.max_symbols, &later);
+        } else {
+            decode(0, split, &tokens);
+            if (save_at >= 0) model->carry = st;
+            decode(split, frames, &later);
+        }
         tokens.insert(tokens.end(), later.begin(), later.end());
         const auto& ids = st.hyp;
         if (timings)
