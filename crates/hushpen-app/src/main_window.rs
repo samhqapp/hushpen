@@ -300,7 +300,12 @@ pub fn show_unfocused(cx: &mut App) {
 /// so the native calls stay deferred, as in [`show`]. The Dock has made the app active by then;
 /// a background `open -g` has not, and then the window comes back without taking the front.
 pub fn reopened(cx: &mut App) {
-    if hushpen_platform::file_services::app_is_active() {
+    reopen_with(hushpen_platform::file_services::app_is_active(), cx);
+}
+
+/// [`reopened`] with the app's active state given, so a test sets it without AppKit.
+fn reopen_with(active: bool, cx: &mut App) {
+    if active {
         show(cx);
     } else {
         show_unfocused(cx);
@@ -555,12 +560,25 @@ mod tests {
         cx.update(step_aside);
         cx.run_until_parked();
         assert_eq!(calls.hidden.get(), 1);
-        cx.update(reopened);
+        cx.update(|cx| reopen_with(true, cx));
         assert_eq!(cx.update(|cx| away(cx)), None);
         cx.run_until_parked();
         assert_eq!(calls.shown.get(), 1);
         assert_eq!(calls.activated.get(), 1);
         assert_eq!(*calls.log.borrow(), ["hide", "show", "activate"]);
+    }
+
+    #[gpui_kit::test]
+    fn a_reopen_while_the_app_is_not_active_shows_the_window_without_the_front(
+        cx: &mut TestAppContext,
+    ) {
+        let handle = window(cx);
+        let calls = cx.update(|cx| install_fake(cx, handle, true));
+        cx.update(step_aside);
+        cx.update(|cx| reopen_with(false, cx));
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| away(cx)), None);
+        assert_eq!(*calls.log.borrow(), ["hide", "show-unfocused"]);
     }
 
     #[gpui_kit::test]
@@ -590,7 +608,7 @@ mod tests {
     fn a_reopen_makes_its_native_calls_after_the_app_is_free(cx: &mut TestAppContext) {
         let handle = window(cx);
         let native = cx.update(|cx| install_reentrant(cx, handle, true, cx.to_async()));
-        cx.update(reopened);
+        cx.update(|cx| reopen_with(true, cx));
         cx.run_until_parked();
         assert_eq!(native.calls.get(), 2, "the order front and the activation");
     }

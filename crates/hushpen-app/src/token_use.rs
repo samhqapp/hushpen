@@ -8,11 +8,11 @@ use std::path::{Path, PathBuf};
 
 /// Where a token may be used: a file under `src`, the function that holds the use, the token.
 /// A use inside `focus_visible(..)` is a focus ring and is allowed anywhere.
-const ALLOWED: [(&str, &str, &str); 23] = [
+const ALLOWED: [(&str, &str, &str); 29] = [
     // The drop zone outlines in it while files are dragged over the window, as a drop target.
     ("import/panel.rs", "drop_zone", "accent"),
     // The default button fills with it; the plain button is a link and takes it for text.
-    ("ui/controls.rs", "button", "accent"),
+    ("ui/controls.rs", "push_button", "accent"),
     // The track of a switch that is on, and the filled part of a slider.
     ("ui/controls.rs", "switch", "accent"),
     ("ui/controls.rs", "slider", "accent"),
@@ -25,6 +25,12 @@ const ALLOWED: [(&str, &str, &str); 23] = [
     ("import/panel.rs", "status_of", "success"),
     ("import/panel.rs", "status_of", "error"),
     ("models/panel.rs", "state_word", "error"),
+    // A ready device in the Models device menu, and the Loaded, Failed, and Could not load
+    // words of the In memory group.
+    ("models/panel.rs", "device_picker", "success"),
+    ("devices/server.rs", "part_row", "success"),
+    ("devices/server.rs", "part_row", "error"),
+    ("devices/server.rs", "keep_row", "error"),
     (
         "onboarding/panel/permissions.rs",
         "permission_row",
@@ -47,6 +53,9 @@ const ALLOWED: [(&str, &str, &str); 23] = [
     ("import/panel.rs", "item_row", "accent"),
     ("home.rs", "map", "accent"),
     ("models/panel.rs", "meters", "accent"),
+    // The Default and Recommended capsules of a model row are the accent and success colors.
+    ("models/panel.rs", "badge", "accent"),
+    ("models/panel.rs", "badge", "success"),
     // The "Show all" link of Home's Recent list, and the check a copied row shows for a moment.
     ("home.rs", "recent_list", "accent"),
     ("home.rs", "recent_row", "success"),
