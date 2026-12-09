@@ -7,6 +7,7 @@
 - Models has a device picker: see, download, delete, and pick models on a paired server. A server's Details sheet can load and unload its models and keep them loaded.
 - A paired host downloads a missing model by itself, and a failed device now says why.
 - Dictations run one at a time, and a dropped paired host fails fast.
+- Paired servers get your Load before you speak choice and speech model, live runs on one server take turns, and Cancel stops a model load. `hushpen-host clients` and `hushpen-host unpair` list and remove paired clients.
 - The flow bar pill keeps one size while a state shows, and its wave no longer shakes or bobs.
 - Add a Device can search the Remote machine list, and device status no longer stays on Checking.
 - Crash reports carry the real build number and readable function names.
