@@ -549,7 +549,12 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                     shell: shell.clone(),
                 },
             );
-            let tray = tray::install(cx, &tray_controller);
+            let menu_bar = storage.settings.get("menubar.icon");
+            let tray = tray::install(
+                cx,
+                &tray_controller,
+                menu_bar.as_ref().and_then(|value| value.as_str()),
+            );
             if wayland {
                 // Holds the shell while no window does, so its views and state survive a close.
                 let (storage, shell, tray) = (Rc::clone(&storage), shell.clone(), tray.clone());

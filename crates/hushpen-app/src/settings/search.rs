@@ -10,6 +10,7 @@ use RowId::*;
 pub enum RowId {
     LaunchAtLogin,
     StartHidden,
+    MenuBarIcon,
     HoldKey,
     HandsFree,
     PasteLast,
@@ -125,6 +126,13 @@ pub static ROWS: &[RowMeta] = &[
         "general.startHidden",
         "Start hidden",
         &["startup", "tray", "menu bar", "background", "minimized"],
+    ),
+    RowMeta::new(
+        MenuBarIcon,
+        General,
+        "general.menuBarIcon",
+        "Menu bar icon",
+        &["menu bar", "tray", "icon", "status", "glyph"],
     ),
     RowMeta::new(
         HoldKey,
