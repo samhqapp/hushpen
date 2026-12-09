@@ -79,6 +79,9 @@ th[aria-sort="ascending"] button > span:first-child::after { opacity: 1; border-
 .bx-grid .us { background: var(--shine-col), var(--tint); }
 .bx-full td small, .bx-wait td small { display: block; margin-top: 2px; font-size: 12px; color: var(--ink3); }
 .bx-wait td b { font-weight: 600; }
+.bx-eager .bx-bar + .bx-bar { margin-top: 6px; }
+.bx-eager .bx-bar i { min-width: 3px; }
+.bx-eager th small { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--ink3); }
 .bx-full td:nth-child(n+2) { width: 24%; }
 /* only the sorted column draws its bar; the others show the number alone */
 .bx-full .bx-bar i { display: none; } .bx-full .bx-bar { grid-template-columns: 1fr; } .bx-full .bx-bar b { text-align: left; font-weight: 400; }
