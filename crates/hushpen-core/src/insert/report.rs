@@ -82,6 +82,7 @@ impl Report {
             Some("no-target") => "No app had the focus, so the text is on your clipboard.",
             Some("override") => "Paste is off for this app, so the text is on your clipboard.",
             Some("own-window") => "Hushpen had the focus, so the text is on your clipboard.",
+            Some("moved") => "You switched apps, so the rest of the text is on your clipboard.",
             Some("no-paste" | "unavailable" | "no-inserter") => {
                 "Hushpen could not press the paste key, so the text is on your clipboard."
             }

@@ -82,10 +82,116 @@ fn draft() -> (Draft, Arc<Mutex<Field>>) {
             },
             span: Ok(Box::new(span)),
             stable: Default::default(),
+            whole: false,
             typed: String::new(),
         },
         field,
     )
+}
+
+/// A draft fed finished eager parts (D-62).
+fn parts_draft() -> (Draft, Arc<Mutex<Field>>) {
+    let (mut draft, field) = draft();
+    draft.whole = true;
+    (draft, field)
+}
+
+#[test]
+fn each_finished_part_is_typed_at_once_with_no_doubled_or_lost_words_at_the_joins() {
+    let (mut draft, field) = parts_draft();
+    assert_eq!(draft.partial("We met at noon."), "");
+    assert_eq!(field.lock().unwrap().text, "Before: We met at noon.");
+    assert_eq!(draft.partial("We met at noon. Then we left. "), "");
+    draft.finish_raw("We met at noon. Then we left. It rained");
+    assert_eq!(
+        draft.finish(
+            "We met at noon. Then we left. It rained",
+            "We met at noon. Then we left. It rained."
+        ),
+        Some("")
+    );
+    let field = field.lock().unwrap();
+    assert_eq!(
+        field.text,
+        "Before: We met at noon. Then we left. It rained."
+    );
+    assert_eq!(
+        field.edits,
+        [
+            (0, "We met at noon.".into()),
+            (15, " Then we left.".into()),
+            (29, " It rained".into()),
+            (39, ".".into()),
+        ]
+    );
+}
+
+#[test]
+fn a_retry_that_rewrites_the_last_part_fixes_only_its_changed_words() {
+    let (mut draft, field) = parts_draft();
+    draft.partial("Send the reply");
+    // The retry read the last part again with the part before it, and got more words.
+    draft.partial("Send the report today.");
+    draft.finish_raw("Send the report today.");
+    assert_eq!(
+        draft.finish("Send the report today.", "Send the report today."),
+        Some("")
+    );
+    let field = field.lock().unwrap();
+    assert_eq!(field.text, "Before: Send the report today.");
+    assert_eq!(field.edits[1], (12, "ort today.".into()));
+}
+
+#[test]
+fn parts_sent_back_to_back_are_typed_in_spoken_order() {
+    let (draft, field) = parts_draft();
+    let (writer, partial) = Writer::start(draft, Arc::new(|_| {})).unwrap();
+    partial("one.".into());
+    partial("one. two.".into());
+    partial("one. two. three.".into());
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while field.lock().unwrap().edits.len() < 3 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    drop(writer.stop());
+    let field = field.lock().unwrap();
+    assert_eq!(field.text, "Before: one. two. three.");
+    assert_eq!(
+        field.edits,
+        [
+            (0, "one.".into()),
+            (4, " two.".into()),
+            (9, " three.".into())
+        ]
+    );
+}
+
+#[gpui_kit::test]
+fn when_focus_moved_to_another_app_the_rest_goes_on_the_clipboard_not_into_that_app(
+    cx: &mut TestAppContext,
+) {
+    let rig = rig(cx, &["base"], "base");
+    let inserter = FakeInserter::pasted_into("Other", Chord::CtrlV);
+    inserter.target.lock().unwrap().window = Some(9);
+    attach_inserter(cx, &rig, &inserter);
+    send_at(cx, &rig, 1_000, AppEvent::HoldDown).unwrap();
+    let (mut draft, field) = parts_draft();
+    draft.partial("blue");
+    // The user clicked into another app, so the span no longer matches.
+    field.lock().unwrap().text.push_str(" [elsewhere]");
+    rig.controller.update(cx, |controller, _| {
+        controller.run_of(controller.machine.session()).draft = Some(draft);
+    });
+    say(&rig, outcome_text("blue boat sails", "en"));
+    send_at(cx, &rig, 3_000, AppEvent::HoldUp).unwrap();
+    settle(cx, &rig);
+    assert!(inserter.calls.lock().unwrap().is_empty());
+    assert_eq!(clipboard(cx).as_deref(), Some(" boat sails"));
+    let notice = rig
+        .controller
+        .read_with(cx, |c, _| c.notice().map(|n| n.message.clone()));
+    assert!(notice.is_some_and(|n| n.contains("switched apps")));
+    assert_eq!(field.lock().unwrap().text, "Before: blue [elsewhere]");
 }
 
 #[test]
