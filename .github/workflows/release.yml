@@ -10,6 +10,11 @@ on:
         description: Existing tag to build and draft, for example v2.0.0-rc.1
         type: string
         required: true
+      hotfix:
+        description: Release cadence override. Leave empty normally. Fill with the crash, data loss, security, or broken buy, license, or update bug this release fixes.
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -28,6 +33,29 @@ jobs:
       version: ${{ steps.tag.outputs.version }}
       prerelease: ${{ steps.tag.outputs.prerelease }}
     steps:
+      # Owner rule: at most one release per 7 days. Only a hotfix with a stated reason skips it.
+      - name: Check the release cadence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOTFIX: ${{ inputs.hotfix }}
+        run: |
+          last=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .published_at' | sort | tail -n 1)
+          if [ -z "$last" ]; then
+            echo "No published release yet, so the cadence gate does not apply."
+            exit 0
+          fi
+          next=$(date -u -d "$last + 7 days" +%Y-%m-%d)
+          echo "Newest published release: $last. Next release allowed from $next."
+          if [ $(( $(date +%s) - $(date -d "$last" +%s) )) -ge 604800 ]; then
+            exit 0
+          fi
+          if [ -z "${HOTFIX//[[:space:]]/}" ]; then
+            echo "::error::the newest release is under 7 days old ($last). The next release is allowed from $next. To skip the wait for a hotfix, dispatch again with the hotfix input set to what it fixes."
+            exit 1
+          fi
+          echo "::warning::release cadence skipped for a hotfix: $HOTFIX"
+          printf '### Release cadence skipped (hotfix)\n\nReason: %s\n\nNewest published release was %s.\n' "$HOTFIX" "$last" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v4
         with:
           ref: refs/tags/${{ inputs.tag }}
