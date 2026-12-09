@@ -520,7 +520,9 @@ fn cap_gaps(image: &RgbaImage, rect: scan::Rect) -> (f32, f32) {
         let [r, g, b, _] = image.get_pixel(x as u32, y).0;
         f32::from(r.min(g).min(b))
     };
-    let (top, bottom) = (rect.y * scale, (rect.y + rect.h) * scale);
+    // The capsule paints from its layout top snapped to a whole pixel.
+    let top = (rect.y * scale).round();
+    let bottom = top + rect.h * scale;
     let middle = (top + bottom) as u32 / 2;
     // The fill, in the round left end before the text starts.
     let fill = min_channel((rect.x + rect.h / 4.0) * scale, middle);

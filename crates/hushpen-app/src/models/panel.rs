@@ -11,9 +11,10 @@ use crate::ui::{self, Kind, Notice};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::{
-    AnyElement, App, Background, Entity, FocusHandle, Font, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Rgba, Role, SharedString, StatefulInteractiveElement, Styled,
-    Window, div, font, linear_color_stop, linear_gradient, px,
+    AnyElement, App, Background, Bounds, Entity, FocusHandle, Font, FontWeight, InteractiveElement,
+    IntoElement, ParentElement, Pixels, Rgba, Role, SharedString, StatefulInteractiveElement,
+    Styled, TextAlign, TextRun, Window, canvas, div, fill, font, linear_color_stop,
+    linear_gradient, point, px,
 };
 use hushpen_core::catalog::{Languages, ModelKind};
 use hushpen_core::remote::THIS_COMPUTER;
@@ -200,7 +201,7 @@ pub fn render(models: &Entity<Models>, cx: &mut App) -> impl IntoElement + use<>
         let key = kind.key();
         let rows = views
             .into_iter()
-            .map(|view| model_row(palette, models, view, Place::Models, cx))
+            .map(|view| model_row(palette, models, view, Place::Models))
             .collect();
         page = page.child(
             div()
@@ -356,7 +357,7 @@ pub fn speech_rows(palette: Palette, models: &Entity<Models>, cx: &App) -> Vec<A
     };
     views
         .into_iter()
-        .map(|view| model_row(palette, models, view, Place::Onboarding, cx))
+        .map(|view| model_row(palette, models, view, Place::Onboarding))
         .collect()
 }
 
@@ -528,9 +529,7 @@ fn badge_of(view: &RowView) -> Option<Badge> {
 }
 
 /// The App Store capsule (owner, 2026-12-10): white caps on Apple blue, green, or indigo.
-fn badge(palette: Palette, badge: Badge, place: Place, index: usize, cx: &App) -> AnyElement {
-    const HEIGHT: f32 = 15.0;
-    const TEXT: f32 = 10.0;
+fn badge(palette: Palette, badge: Badge, place: Place, index: usize) -> AnyElement {
     let (part, word, label, light, dark) = match badge {
         Badge::Default => ("default", "DEFAULT", "Default", 0x007AFFFF, 0x0A84FFFF),
         Badge::Recommended => (
@@ -547,50 +546,108 @@ fn badge(palette: Palette, badge: Badge, place: Place, index: usize, cx: &App) -
     } else {
         light
     });
-    let weight = FontWeight::BOLD;
-    // Caps have no descenders, so center the cap height, not the line box. gpui puts the
-    // baseline (ascent - descent) / 2 below the middle of the line; move it to cap height / 2.
-    let text = cx.text_system();
-    let id = text.resolve_font(&Font {
-        weight,
-        ..font(theme::FONT_FAMILY)
-    });
-    let size = px(TEXT);
-    let (ascent, descent, cap) = (
-        f32::from(text.ascent(id, size)),
-        f32::from(text.descent(id, size)).abs(),
-        f32::from(text.cap_height(id, size)),
-    );
-    let nudge = (cap - ascent + descent) / 2.0;
+    // The layout box takes the word's width with see-through text; the canvas paints the
+    // capsule and the caps on whole device pixels.
     div()
         .id(place.id(part, index))
         .test_support()
         .role(Role::Status)
         .aria_label(label)
+        .relative()
         .flex_none()
-        .h(px(HEIGHT))
+        .h(px(BADGE_HEIGHT))
         .px(px(5.0))
-        .rounded_full()
-        .bg(tone)
-        .text_color(theme::rgba_of(0xFFFFFFFF))
-        .text_size(size)
-        .font_weight(weight)
-        .line_height(px(HEIGHT))
+        .text_color(theme::rgba_of(0x00000000))
+        .text_size(px(BADGE_TEXT))
+        .font_weight(FontWeight::BOLD)
+        .line_height(px(BADGE_HEIGHT))
         .whitespace_nowrap()
-        .child(div().relative().top(px(nudge)).child(word))
+        .child(word)
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, (), window, cx| paint_badge(bounds, word, tone, window, cx),
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
         .into_any_element()
+}
+
+pub(super) const BADGE_HEIGHT: f32 = 15.0;
+const BADGE_TEXT: f32 = 10.0;
+
+fn paint_badge(
+    bounds: Bounds<Pixels>,
+    word: &'static str,
+    tone: Rgba,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let font_size = px(BADGE_TEXT);
+    let face = Font {
+        weight: FontWeight::BOLD,
+        ..font(theme::FONT_FAMILY)
+    };
+    let cap = f32::from(
+        cx.text_system()
+            .cap_height(cx.text_system().resolve_font(&face), font_size),
+    );
+    let run = TextRun {
+        len: word.len(),
+        font: face,
+        color: theme::rgba_of(0xFFFFFFFF).into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = window
+        .text_system()
+        .shape_line(word.into(), font_size, &[run], None);
+    let (top, line_top) = badge_place(
+        f32::from(bounds.origin.y),
+        cap,
+        f32::from(line.ascent),
+        f32::from(line.descent),
+        window.scale_factor(),
+    );
+    let capsule = Bounds::new(
+        point(bounds.origin.x, px(top)),
+        gpui_kit::size(bounds.size.width, px(BADGE_HEIGHT)),
+    );
+    window.paint_quad(fill(capsule, tone).corner_radii(px(BADGE_HEIGHT / 2.0)));
+    let left = bounds.origin.x + (bounds.size.width - line.width) / 2.0;
+    let _ = line.paint(
+        point(left, px(line_top)),
+        px(BADGE_HEIGHT),
+        TextAlign::Left,
+        None,
+        window,
+        cx,
+    );
+}
+
+/// Where a badge paints at `scale` device pixels per point, from the top its layout gave it:
+/// the capsule top on a whole device pixel, and the top of the text line whose baseline lands
+/// on a whole device pixel with the same space above the caps as below the baseline. Caps have
+/// no descenders, so the cap height is centered, not the line box. gpui puts the baseline
+/// `(line height - ascent - descent) / 2 + ascent` below the line top.
+pub(super) fn badge_place(top: f32, cap: f32, ascent: f32, descent: f32, scale: f32) -> (f32, f32) {
+    let snap = |value: f32| (value * scale).round() / scale;
+    let top = snap(top);
+    let baseline = top + BADGE_HEIGHT - snap((BADGE_HEIGHT - cap) / 2.0);
+    (
+        top,
+        baseline - (BADGE_HEIGHT - ascent - descent) / 2.0 - ascent,
+    )
 }
 
 /// The name, its badge, and the state word over the description; then, lightest to heaviest,
 /// the meters, the size, and the icon buttons. Every column has a fixed width and the buttons
 /// have fixed slots, so no state change moves a column, in this row or any other.
-fn model_row(
-    palette: Palette,
-    models: &Entity<Models>,
-    view: RowView,
-    place: Place,
-    cx: &App,
-) -> AnyElement {
+fn model_row(palette: Palette, models: &Entity<Models>, view: RowView, place: Place) -> AnyElement {
     let index = view.index;
     let word =
         match view.busy {
@@ -614,7 +671,7 @@ fn model_row(
                 .test_support()
                 .child(view.name.clone()),
         )
-        .children(badge_of(&view).map(|kind| badge(palette, kind, place, index, cx)))
+        .children(badge_of(&view).map(|kind| badge(palette, kind, place, index)))
         .children(word.map(|(text, tone)| {
             div()
                 .id(place.id("state", index))

@@ -1122,3 +1122,30 @@ mod button_tests {
         assert_eq!(order(cx), ids, "the rows never move");
     }
 }
+
+/// At 1x and 2x, from any layout top: the capsule top and the baseline land on whole device
+/// pixels, and the space above the caps and below the baseline differs by half a point at most.
+#[test]
+fn a_badge_centers_its_caps_on_whole_pixels() {
+    use super::panel::{BADGE_HEIGHT, badge_place};
+    // Bold 10 px caps: SF on the Mac, Inter on Linux (cap height, ascent, descent).
+    for (cap, ascent, descent) in [(7.05, 9.52, 2.41), (7.27, 9.69, 2.42)] {
+        for scale in [1.0f32, 2.0] {
+            for layout_top in [0.0, 10.3, 33.5, 47.75, 120.49] {
+                let (top, line_top) = badge_place(layout_top, cap, ascent, descent, scale);
+                let baseline = line_top + (BADGE_HEIGHT - ascent - descent) / 2.0 + ascent;
+                let whole = |value: f32| ((value * scale) - (value * scale).round()).abs() < 1e-3;
+                assert!(
+                    whole(top) && whole(baseline),
+                    "{scale}x {layout_top}: {top} {baseline}"
+                );
+                assert!((top - layout_top).abs() <= 0.5 / scale);
+                let (above, below) = (baseline - cap - top, top + BADGE_HEIGHT - baseline);
+                assert!(
+                    (above - below).abs() <= 0.5,
+                    "{scale}x {cap}: {above} above, {below} below"
+                );
+            }
+        }
+    }
+}
