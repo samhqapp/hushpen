@@ -217,7 +217,8 @@ pub(crate) fn silero() -> Option<Box<Detector<'static>>> {
     params.set_n_threads(1);
     let mut vad = whisper_rs::WhisperVadContext::new(&path, params).ok()?;
     Some(Box::new(move |pcm: &[f32]| {
-        vad.detect_speech(pcm).ok()?;
+        // Lifted like the batch path's detector input, so a far or low mic still gets cuts.
+        vad.detect_speech(&crate::vad::even_level(pcm)).ok()?;
         Some(vad.probabilities().to_vec())
     }))
 }
