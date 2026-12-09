@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 pub const OLLAMA_URL: &str = "http://localhost:11434/v1";
 pub const LM_STUDIO_URL: &str = "http://localhost:1234/v1";
+pub const OPENROUTER_URL: &str = "https://openrouter.ai/api/v1";
 
 /// The longest key the app stores. Real keys are far shorter.
 pub const MAX_KEY_CHARS: usize = 512;
@@ -18,17 +19,24 @@ const LOOPBACK_HOSTS: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
 pub enum Preset {
     Ollama,
     LmStudio,
+    OpenRouter,
     Custom,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 3] = [Preset::Ollama, Preset::LmStudio, Preset::Custom];
+    pub const ALL: [Preset; 4] = [
+        Preset::Ollama,
+        Preset::LmStudio,
+        Preset::OpenRouter,
+        Preset::Custom,
+    ];
 
     /// The value stored in `cleanup.llm.endpointPreset`.
     pub fn key(self) -> &'static str {
         match self {
             Preset::Ollama => "ollama",
             Preset::LmStudio => "lmstudio",
+            Preset::OpenRouter => "openrouter",
             Preset::Custom => "custom",
         }
     }
@@ -37,6 +45,7 @@ impl Preset {
         match self {
             Preset::Ollama => "Ollama",
             Preset::LmStudio => "LM Studio",
+            Preset::OpenRouter => "OpenRouter",
             Preset::Custom => "Custom",
         }
     }
@@ -46,6 +55,7 @@ impl Preset {
         match self {
             Preset::Ollama => Some(OLLAMA_URL),
             Preset::LmStudio => Some(LM_STUDIO_URL),
+            Preset::OpenRouter => Some(OPENROUTER_URL),
             Preset::Custom => None,
         }
     }

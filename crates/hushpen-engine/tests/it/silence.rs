@@ -33,7 +33,11 @@ fn quiet_speech_is_heard_and_noise_alone_stays_empty() {
     let scale = 0.0005 / rms(&speech);
     let mut quiet = vec![0.0; 16_000];
     // Rounded to 16-bit steps, as a real quiet recording arrives.
-    quiet.extend(speech.iter().map(|s| (s * scale * 32768.0).round() / 32768.0));
+    quiet.extend(
+        speech
+            .iter()
+            .map(|s| (s * scale * 32768.0).round() / 32768.0),
+    );
     quiet.resize(quiet.len() + 16_000, 0.0);
     let heard = engine
         .transcribe(&quiet, &english(), &CancelFlag::new())

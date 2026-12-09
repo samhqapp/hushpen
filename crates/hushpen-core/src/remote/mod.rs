@@ -13,6 +13,59 @@ use crate::os::Os;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const THIS_COMPUTER: &str = "this-computer";
+/// Online cleanup on the endpoint the settings name, such as OpenRouter. It only joins the
+/// cleanup route, and it counts as ready like this computer: a failed call moves on.
+pub const ONLINE: &str = "online";
+
+/// What a cleanup does when the device it tried fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Fallback {
+    /// Try the next device in the route, as speech always does.
+    #[default]
+    Next,
+    /// Keep the rule text, with no further try.
+    Skip,
+    /// Go straight to this computer.
+    ThisComputer,
+}
+
+impl Fallback {
+    pub const ALL: [Fallback; 3] = [Fallback::Next, Fallback::Skip, Fallback::ThisComputer];
+
+    /// The value of `cleanup.fallback`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Fallback::Next => "next",
+            Fallback::Skip => "skip",
+            Fallback::ThisComputer => "local",
+        }
+    }
+
+    pub fn parse(key: Option<&str>) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|rule| Some(rule.key()) == key)
+            .unwrap_or_default()
+    }
+
+    /// The devices still worth a try after one failed, in route order. `None`: stop and keep
+    /// the rule text.
+    pub fn after_failure(self, left: &[String]) -> Option<Vec<String>> {
+        match self {
+            Fallback::Next => Some(left.to_vec()),
+            Fallback::Skip => None,
+            Fallback::ThisComputer => left
+                .iter()
+                .any(|id| id == THIS_COMPUTER)
+                .then(|| vec![THIS_COMPUTER.to_owned()]),
+        }
+    }
+}
+
+/// Devices that need no probe: this computer, and online cleanup, which a call tests.
+fn always_ready(id: &str) -> bool {
+    id == THIS_COMPUTER || id == ONLINE
+}
 
 /// Try overlay addresses before the SSH hostname and the host's offered address.
 pub fn ssh_pair_hosts(hostname: Option<&str>, tailscale: &str, offered_host: &str) -> Vec<String> {
@@ -160,9 +213,7 @@ pub fn pick(route: &Route, health: &BTreeMap<String, Health>, now: u64) -> Choic
     route
         .ids
         .iter()
-        .find(|id| {
-            id.as_str() == THIS_COMPUTER || health.get(*id).is_some_and(|health| health.ready(now))
-        })
+        .find(|id| always_ready(id) || health.get(*id).is_some_and(|health| health.ready(now)))
         .map(|id| Choice::Device(id.clone()))
         .unwrap_or(Choice::Refuse(Refusal::NoReadyDevice))
 }
@@ -174,7 +225,7 @@ pub fn next_probe<'a>(
     now: u64,
 ) -> Option<&'a str> {
     for id in route.ids() {
-        if id == THIS_COMPUTER || health.get(id).is_some_and(|health| health.ready(now)) {
+        if always_ready(id) || health.get(id).is_some_and(|health| health.ready(now)) {
             return None;
         }
         if health.get(id).is_none_or(|health| health.probe_due(now)) {

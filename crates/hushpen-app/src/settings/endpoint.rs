@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 const URL_SETTING: &str = "cleanup.llm.endpointUrl";
-const MODEL_SETTING: &str = "cleanup.llm.endpointModel";
+pub(crate) const MODEL_SETTING: &str = "cleanup.llm.endpointModel";
 const PRESET_SETTING: &str = "cleanup.llm.endpointPreset";
 const TIMEOUT_SETTING: &str = "cleanup.llm.endpointTimeoutMs";
 
@@ -177,6 +177,18 @@ impl EndpointForm {
                 input.update(cx, |state, cx| state.set_value(text, window, cx));
             });
         });
+    }
+
+    /// Picks the model, as the free model list of Devices does.
+    pub fn set_model(&mut self, model: &str, cx: &mut Context<Self>) {
+        self.save_text(MODEL_SETTING, model, cx);
+        self.show_in(&self.model.clone(), model.to_owned(), cx);
+        cx.notify();
+    }
+
+    /// What a fetch of the model list needs, for the free models of online cleanup.
+    pub fn models_request(&self) -> (Arc<dyn Transport>, Config) {
+        (Arc::clone(&self.transport), self.config())
     }
 
     /// Writes the typed key to the secrets file and empties the field, so the key is never

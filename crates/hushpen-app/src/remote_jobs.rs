@@ -2,7 +2,9 @@
 
 use crate::controller::{CancelToken, Runner, monotonic_ms};
 use crate::storage::Storage;
-use hushpen_core::remote::{self, Choice, Health, ModelKind, Probe, THIS_COMPUTER};
+use hushpen_core::remote::{
+    self, Choice, Fallback, Health, ModelKind, ONLINE, Probe, THIS_COMPUTER,
+};
 use hushpen_engine::{
     EngineClient, EngineLog, Failure, JobOutcome, Link, LoadSpec, RemoteSpec, Timing,
     TranscribeSpec,
@@ -212,6 +214,8 @@ pub struct Routing {
     router: Arc<Router>,
     pub settings: RemoteSettings,
     private_key: Option<[u8; 32]>,
+    /// What a failed cleanup tries next. Speech always tries the next device.
+    fallback: Fallback,
 }
 
 pub fn local_models_allowed(values: &Map<String, Value>) -> bool {
@@ -247,6 +251,13 @@ impl Routing {
             router: Arc::clone(&storage.remote),
             settings,
             private_key,
+            fallback: Fallback::parse(
+                storage
+                    .settings
+                    .get("cleanup.fallback")
+                    .as_ref()
+                    .and_then(Value::as_str),
+            ),
         }
     }
 
@@ -270,11 +281,52 @@ impl Routing {
         &self,
         kind: ModelKind,
         token: &CancelToken,
+        remote_job: impl FnMut(&RemoteDevice, RemoteStream) -> Result<T, String>,
+        local_job: impl FnOnce() -> T,
+        notice: impl FnMut(String),
+    ) -> Result<T, String> {
+        self.run_with_online(
+            kind,
+            token,
+            remote_job,
+            None::<fn() -> Result<T, String>>,
+            local_job,
+            notice,
+        )
+    }
+
+    /// [`Routing::run`] with the job of online cleanup ([`ONLINE`] in the route). `None` makes
+    /// online cleanup a failed try.
+    pub fn run_with_online<T>(
+        &self,
+        kind: ModelKind,
+        token: &CancelToken,
         mut remote_job: impl FnMut(&RemoteDevice, RemoteStream) -> Result<T, String>,
+        mut online_job: Option<impl FnMut() -> Result<T, String>>,
         local_job: impl FnOnce() -> T,
         mut notice: impl FnMut(String),
     ) -> Result<T, String> {
         let configured = self.settings.route(kind);
+        let fallback = match kind {
+            ModelKind::Speech => Fallback::Next,
+            ModelKind::Cleanup => self.fallback,
+        };
+        // After a failed try, the fallback rule may rule out the rest of the route.
+        let give_up = |attempted: &mut BTreeSet<String>| -> bool {
+            let left: Vec<String> = configured
+                .ids()
+                .iter()
+                .filter(|id| !attempted.contains(*id))
+                .cloned()
+                .collect();
+            match fallback.after_failure(&left) {
+                Some(keep) => {
+                    attempted.extend(left.into_iter().filter(|id| !keep.contains(id)));
+                    false
+                }
+                None => true,
+            }
+        };
         let health = &self.router.health;
         let mut attempted = BTreeSet::new();
         let mut connected = BTreeMap::new();
@@ -363,6 +415,29 @@ impl Routing {
                     }
                     return Ok(local_job());
                 }
+                Choice::Device(id) if id == ONLINE => {
+                    if !attempted.insert(id.clone()) {
+                        return Err("No device finished the job.".into());
+                    }
+                    let result = online_job
+                        .as_mut()
+                        .map_or_else(|| Err("is not set up.".to_owned()), |job| job());
+                    match result {
+                        Ok(done) => {
+                            self.router.failed(&id, None);
+                            return Ok(done);
+                        }
+                        Err(detail) => {
+                            log::warn!("REMOTE_JOB_FAILED online {detail}");
+                            let reason = format!("Online cleanup {detail}");
+                            self.router.failed(&id, Some(reason.clone()));
+                            failed_name = Some("Online cleanup".to_owned());
+                            if give_up(&mut attempted) {
+                                return Err(reason);
+                            }
+                        }
+                    }
+                }
                 Choice::Device(id) => {
                     let Some(device) = self
                         .settings
@@ -395,9 +470,20 @@ impl Routing {
                     health
                         .lock()
                         .unwrap_or_else(|p| p.into_inner())
-                        .entry(id)
+                        .entry(id.clone())
                         .or_default()
                         .record(Probe::Unreachable, monotonic_ms());
+                    if give_up(&mut attempted) {
+                        let failures = self
+                            .router
+                            .failures
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner());
+                        return Err(failures
+                            .get(&id)
+                            .cloned()
+                            .unwrap_or_else(|| format!("{name} did not answer.")));
+                    }
                 }
             }
         }
@@ -556,6 +642,7 @@ mod tests {
                 ..Default::default()
             },
             private_key: None,
+            fallback: Fallback::Next,
         };
         let result = routing.run(
             ModelKind::Speech,
@@ -579,6 +666,7 @@ mod tests {
             router: Arc::default(),
             settings,
             private_key: None,
+            fallback: Fallback::Next,
         };
         let run = || {
             routing.run(
@@ -608,6 +696,120 @@ mod tests {
             run().unwrap_err(),
             "oc2 could not load the speech model: model has not passed verification"
         );
+    }
+
+    /// A cleanup route of online cleanup, a device that answers, and this computer.
+    fn online_routing(fallback: Fallback) -> Routing {
+        let mut settings = RemoteSettings {
+            enabled: true,
+            ..Default::default()
+        };
+        settings.routes.cleanup = vec![ONLINE.into(), "box".into(), THIS_COMPUTER.into()];
+        settings.devices = vec![RemoteDevice {
+            device: remote::Device {
+                id: "box".into(),
+                name: "box".into(),
+                kind: remote::DeviceKind::Server,
+                os: hushpen_core::os::Os::Linux,
+                serves: remote::Serves {
+                    speech: true,
+                    cleanup: true,
+                },
+            },
+            address: "127.0.0.1:9".into(),
+            static_public_key: [0; 32],
+            transport: Transport::Lan,
+            unload_rule: remote::UnloadRule::KeepLoaded,
+            speech_model: None,
+        }];
+        let router = Arc::new(Router::default());
+        router
+            .health
+            .lock()
+            .unwrap()
+            .entry("box".into())
+            .or_default()
+            .record(Probe::Ready { latency_ms: 3 }, monotonic_ms());
+        Routing {
+            router,
+            settings,
+            private_key: None,
+            fallback,
+        }
+    }
+
+    #[test]
+    fn online_cleanup_runs_first() {
+        let routing = online_routing(Fallback::Next);
+        let done = routing.run_with_online(
+            ModelKind::Cleanup,
+            &CancelToken::default(),
+            |_, _| panic!("online answered first"),
+            Some(|| Ok("online")),
+            || panic!("online answered first"),
+            |_| {},
+        );
+        assert_eq!(done, Ok("online"));
+    }
+
+    #[test]
+    fn a_failed_online_cleanup_follows_the_fallback_rule() {
+        let run = |fallback| {
+            let routing = online_routing(fallback);
+            let mut local = false;
+            let mut notice = None;
+            let result = routing.run_with_online(
+                ModelKind::Cleanup,
+                &CancelToken::default(),
+                |_, _| Ok("box"),
+                Some(|| Err("timed out during cleanup.".to_owned())),
+                || {
+                    local = true;
+                    "local"
+                },
+                |text| notice = Some(text),
+            );
+            // The device "box" has no key here, so a try of it fails to connect and backs off.
+            let tried_box = routing.router.health.lock().unwrap()["box"].latency_ms != Some(3);
+            (result, local, tried_box, notice)
+        };
+        // Next: the device, which fails to connect, then this computer.
+        let (result, local, tried_box, notice) = run(Fallback::Next);
+        assert_eq!(result, Ok("local"));
+        assert!(local && tried_box);
+        assert_eq!(
+            notice.as_deref(),
+            Some("Using this computer. box did not answer.")
+        );
+        // This computer: the device is never tried.
+        let (result, local, tried_box, notice) = run(Fallback::ThisComputer);
+        assert_eq!(result, Ok("local"));
+        assert!(local && !tried_box);
+        assert_eq!(
+            notice.as_deref(),
+            Some("Using this computer. Online cleanup did not answer.")
+        );
+        // Skip: the rule text stays, nothing else runs.
+        let (result, local, tried_box, _) = run(Fallback::Skip);
+        assert_eq!(
+            result,
+            Err("Online cleanup timed out during cleanup.".to_owned())
+        );
+        assert!(!local && !tried_box);
+    }
+
+    #[test]
+    fn speech_ignores_the_cleanup_fallback_rule() {
+        let mut routing = online_routing(Fallback::Skip);
+        routing.settings.routes.speech = vec!["box".into(), THIS_COMPUTER.into()];
+        let result = routing.run(
+            ModelKind::Speech,
+            &CancelToken::default(),
+            |_, _| Ok("box"),
+            || "local",
+            |_| {},
+        );
+        assert_eq!(result, Ok("local"));
     }
 
     #[test]

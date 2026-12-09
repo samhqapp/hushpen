@@ -4,7 +4,7 @@ use super::SettingsStore;
 use crate::{Error, Result};
 use hushpen_core::os::Os;
 use hushpen_core::remote::{
-    Device, DeviceKind, ModelKind, Route, Serves, THIS_COMPUTER, UnloadRule,
+    Device, DeviceKind, ModelKind, ONLINE, Route, Serves, THIS_COMPUTER, UnloadRule,
 };
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
@@ -75,6 +75,7 @@ impl RemoteSettings {
                 ids.into_iter()
                     .filter(|id| {
                         id == THIS_COMPUTER
+                            || (id == ONLINE && kind == ModelKind::Cleanup)
                             || devices.iter().any(|device: &RemoteDevice| {
                                 device.device.id == *id && device.device.serves.contains(kind)
                             })

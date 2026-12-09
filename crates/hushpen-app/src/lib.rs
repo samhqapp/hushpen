@@ -39,6 +39,7 @@ pub mod native;
 mod native_window_calls;
 pub mod net;
 pub mod onboarding;
+pub mod online_models;
 pub mod read_aloud;
 pub mod remote_jobs;
 pub mod remote_models;

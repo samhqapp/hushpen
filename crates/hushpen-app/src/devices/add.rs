@@ -20,9 +20,10 @@ use hushpen_core::remote::{PairFailure, Pairing, RemoteHost};
 use hushpen_store::settings::Transport;
 use std::sync::Arc;
 
-const METHODS: [(AddMethod, &str, &str); 2] = [
+const METHODS: [(AddMethod, &str, &str); 3] = [
     (AddMethod::Nearby, "nearby", "Nearby"),
     (AddMethod::Remote, "remote", "Remote"),
+    (AddMethod::Online, "online", "Online cleanup"),
 ];
 
 /// The steps of a server setup, in the order the service reports them.
@@ -59,18 +60,28 @@ pub(super) fn render(
         AddMethod::Nearby if comparing => body.extend(compare(palette, devices, cx)),
         AddMethod::Nearby => body.extend(nearby(palette, devices, cx)),
         AddMethod::Remote => body.extend(remote(palette, devices, cx)),
+        AddMethod::Online => body.extend(super::online::body(palette, devices, cx)),
     }
+    let online = method == AddMethod::Online;
     let right = if comparing {
         vec![cancel(palette, devices, cx), pair(palette, devices, cx)]
+    } else if online {
+        super::online::buttons(palette, devices, cx)
     } else {
         vec![sheet::done(palette, devices, cx)]
     };
     Page {
         title: "Add a Device".into(),
-        subtitle: "Pick where to look. Hushpen sets up what it finds.".into(),
+        subtitle: if online {
+            "A server you own, or an online cleanup service.".into()
+        } else {
+            "Pick where to look. Hushpen sets up what it finds.".into()
+        },
         label: "Add a Device".into(),
         body,
-        left: None,
+        left: online
+            .then(|| super::online::remove(palette, devices, cx))
+            .flatten(),
         right,
     }
 }
@@ -101,11 +112,11 @@ fn methods(palette: Palette, devices: &Entity<Devices>, method: AddMethod, cx: &
                 };
                 devices.update(cx, |state, cx| {
                     if next == method {
-                        let again = match next {
-                            AddMethod::Nearby => Request::Discover,
-                            AddMethod::Remote => Request::Hosts,
-                        };
-                        state.request(again, cx);
+                        match next {
+                            AddMethod::Nearby => state.request(Request::Discover, cx),
+                            AddMethod::Remote => state.request(Request::Hosts, cx),
+                            AddMethod::Online => state.refresh_models(true, cx),
+                        }
                     } else {
                         state.select_method(next, cx);
                     }

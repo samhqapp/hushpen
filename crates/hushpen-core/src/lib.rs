@@ -21,6 +21,7 @@ pub mod memory;
 pub mod mic_session;
 pub mod models;
 pub mod onboarding;
+pub mod online;
 pub mod os;
 pub mod paths;
 pub mod permission;

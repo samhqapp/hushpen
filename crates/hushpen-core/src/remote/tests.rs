@@ -529,3 +529,50 @@ fn the_fallback_notice_only_replaces_the_working_and_result_message() {
         assert_eq!(working_notice(state, Some("notice")), None);
     }
 }
+
+#[test]
+fn online_cleanup_is_picked_in_route_order_without_a_probe() {
+    let route = Route::new(vec!["lin1".into(), ONLINE.into()], false);
+    assert_eq!(route.ids(), ["lin1", ONLINE, THIS_COMPUTER]);
+    let mut health = BTreeMap::new();
+    // lin1 has no answer yet, so it is probed first; online never needs one.
+    assert_eq!(next_probe(&route, &health, 0), Some("lin1"));
+    health
+        .entry("lin1".to_owned())
+        .or_insert_with(Health::default)
+        .record(Probe::Unreachable, 0);
+    assert_eq!(next_probe(&route, &health, 0), None);
+    assert_eq!(pick(&route, &health, 0), Choice::Device(ONLINE.into()));
+    let first = Route::new(vec![ONLINE.into(), "lin1".into()], true);
+    assert_eq!(
+        pick(&first, &BTreeMap::new(), 0),
+        Choice::Device(ONLINE.into())
+    );
+}
+
+#[test]
+fn online_cleanup_moves_like_a_device_and_this_computer_stays_last() {
+    let mut route = Route::new(vec!["lin1".into(), ONLINE.into()], false);
+    assert!(route.move_device(ONLINE, true));
+    assert_eq!(route.ids(), [ONLINE, "lin1", THIS_COMPUTER]);
+    assert!(route.move_to(ONLINE, 9));
+    assert_eq!(route.ids(), ["lin1", ONLINE, THIS_COMPUTER]);
+}
+
+#[test]
+fn the_fallback_rule_decides_what_a_failed_cleanup_tries_next() {
+    let left: Vec<String> = vec!["oci2".into(), ONLINE.into(), THIS_COMPUTER.into()];
+    assert_eq!(Fallback::Next.after_failure(&left), Some(left.clone()));
+    assert_eq!(Fallback::Skip.after_failure(&left), None);
+    assert_eq!(
+        Fallback::ThisComputer.after_failure(&left),
+        Some(vec![THIS_COMPUTER.to_owned()])
+    );
+    // With local models off, "this computer" has nothing left to run.
+    assert_eq!(Fallback::ThisComputer.after_failure(&left[..2]), None);
+    for rule in Fallback::ALL {
+        assert_eq!(Fallback::parse(Some(rule.key())), rule);
+    }
+    assert_eq!(Fallback::parse(None), Fallback::Next);
+    assert_eq!(Fallback::parse(Some("odd")), Fallback::Next);
+}

@@ -2,6 +2,7 @@ use super::*;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{TestAppContext, WindowOptions};
 use hushpen_core::remote::{DeviceKind, PairFailure, Serves, THIS_COMPUTER};
+use std::sync::Arc;
 
 fn rig(cx: &mut TestAppContext) -> (tempfile::TempDir, Rc<Storage>, Entity<Devices>) {
     let dir = tempfile::tempdir().unwrap();
@@ -726,8 +727,10 @@ fn every_sheet_node_reports_its_focus(cx: &mut TestAppContext) {
         .unwrap();
     };
     check(cx, &view, "page");
-    for method in [AddMethod::Nearby, AddMethod::Remote] {
-        view.devices.update(cx, |state, cx| state.select_method(method, cx));
+    attach_online(cx, &view);
+    for method in [AddMethod::Nearby, AddMethod::Online, AddMethod::Remote] {
+        view.devices
+            .update(cx, |state, cx| state.select_method(method, cx));
         frame(cx, &view);
         check(cx, &view, "add");
     }
@@ -750,4 +753,102 @@ fn every_sheet_node_reports_its_focus(cx: &mut TestAppContext) {
     view.devices.update(cx, |state, cx| state.close(cx));
     details(cx, &view, "android");
     check(cx, &view, "details");
+}
+
+/// Answers `GET /models` with the fixture of OpenRouter, and nothing else.
+struct Models;
+
+impl crate::net::endpoint::Transport for Models {
+    fn test_connection(
+        &self,
+        _: &crate::net::endpoint::Config,
+    ) -> Result<(), crate::net::endpoint::Failure> {
+        Ok(())
+    }
+
+    fn models(
+        &self,
+        _: &crate::net::endpoint::Config,
+    ) -> Result<String, crate::net::endpoint::Failure> {
+        Ok(include_str!("../../../hushpen-core/tests/fixtures/openrouter-models.json").into())
+    }
+
+    fn complete(
+        &self,
+        _: &crate::net::endpoint::Config,
+        _: &str,
+        _: &str,
+        _: u32,
+    ) -> Result<String, crate::net::endpoint::Failure> {
+        unreachable!("Devices never asks for a completion")
+    }
+}
+
+fn attach_online(cx: &mut TestAppContext, view: &Screen) {
+    let (devices, storage) = (view.devices.clone(), Rc::clone(&view.storage));
+    cx.update_window(view.handle, |_, window, cx| {
+        let form = cx.new(|cx| {
+            crate::settings::endpoint::EndpointForm::new(storage, Arc::new(Models), window, cx)
+        });
+        devices.update(cx, |state, cx| state.attach_endpoint(form, cx));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn online_cleanup_lists_free_models_and_joins_the_cleanup_route(cx: &mut TestAppContext) {
+    let view = screen(cx, &[("android", Os::Android)]);
+    attach_online(cx, &view);
+    view.devices
+        .update(cx, |state, cx| state.select_method(AddMethod::Online, cx));
+    frame(cx, &view);
+    // The list loads once, from the fixture, and only free text models show.
+    assert!(present(cx, &view, "devices.online.model.0"));
+    assert!(present(cx, &view, "devices.online.model.3"));
+    assert!(!present(cx, &view, "devices.online.model.4"));
+    assert!(
+        view.devices
+            .read_with(cx, |state, _| state.online.fetched_at > 0)
+    );
+    // A key is still missing, so Add waits.
+    click(cx, &view, "devices.online.model.0");
+    click(cx, &view, "devices.online.add");
+    assert!(!view.devices.read_with(cx, |state, _| state.has_online()));
+    view.storage
+        .secrets
+        .set_endpoint_api_key(Some("sk-or-test"))
+        .unwrap();
+    frame(cx, &view);
+    click(cx, &view, "devices.online.add");
+    let remote = view.storage.settings.remote();
+    assert_eq!(remote.routes.cleanup, ["android", ONLINE, THIS_COMPUTER]);
+    assert_eq!(
+        view.devices.read_with(cx, |state, _| state.online_model()),
+        "nvidia/nemotron-3.5-lightning:free"
+    );
+    assert!(present(cx, &view, "devices.cleanup.online.badge"));
+    assert!(present(cx, &view, "devices.device.online"));
+    // The options save the rule and the unload time; Remove takes online cleanup out again.
+    // The options sit below the window's fold, so their saves run straight.
+    view.devices.update(cx, |state, cx| {
+        state.set_setting("cleanup.fallback", serde_json::json!("skip"), cx);
+        state.set_setting("cleanup.llm.unloadMinutes", serde_json::json!(5), cx);
+        assert_eq!(state.notice, None);
+    });
+    assert_eq!(
+        view.storage.settings.get("cleanup.fallback"),
+        Some(serde_json::json!("skip"))
+    );
+    assert_eq!(
+        view.storage.settings.get("cleanup.llm.unloadMinutes"),
+        Some(serde_json::json!(5))
+    );
+    view.devices
+        .update(cx, |state, cx| state.select_method(AddMethod::Online, cx));
+    frame(cx, &view);
+    click(cx, &view, "devices.online.remove");
+    assert_eq!(
+        view.storage.settings.remote().routes.cleanup,
+        ["android", THIS_COMPUTER]
+    );
 }

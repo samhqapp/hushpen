@@ -14,6 +14,7 @@ use hushpen_core::cleanup::guard;
 use hushpen_core::cleanup::outcome::Outcome;
 use hushpen_core::error::{LLM_GUARD_REJECTED, LLM_UNAVAILABLE};
 use hushpen_core::llm_prompt::{Profile, PromptFamily, Target, Tuned, cleanup_prompt};
+use hushpen_core::remote::ONLINE;
 use hushpen_engine::{LlmClient, LlmLoaded, LlmOutcome, LlmSpec, LlmState, LlmWork};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -308,15 +309,18 @@ pub fn cleaner_for(
         .settings
         .get("cleanup.llm.provider")
         .is_some_and(|provider| provider.as_str() == Some("endpoint"));
+    let remote = storage.settings.remote();
+    // Online cleanup in the route makes the route decide, whatever Settings > Cleanup names.
+    let online = remote.routes.cleanup.iter().any(|id| id == ONLINE);
+    if remote.enabled && (online || !endpoint) {
+        return RoutedCleaner::of(storage, host, transport)
+            .map(|cleaner| Box::new(cleaner) as Box<dyn Cleaner>);
+    }
     if endpoint {
         return Some(Box::new(EndpointCleaner::from_storage(
             storage,
             Arc::clone(transport),
         )));
-    }
-    if storage.settings.remote().enabled {
-        return RoutedCleaner::of(storage, host)
-            .map(|cleaner| Box::new(cleaner) as Box<dyn Cleaner>);
     }
     HostCleaner::of(host, profile(storage)).map(|cleaner| Box::new(cleaner) as Box<dyn Cleaner>)
 }
@@ -331,14 +335,23 @@ pub struct HostCleaner {
 
 struct RoutedCleaner {
     routing: crate::remote_jobs::Routing,
-    local: Option<HostCleaner>,
+    /// This computer, started only when a cleanup falls back to it.
+    host: LlmHost,
+    /// Online cleanup on the endpoint of Settings > Cleanup, with the model it names.
+    online: EndpointCleaner,
+    online_model: String,
+    /// The file of the free model list, which keeps the last time of each online model.
+    speeds: std::path::PathBuf,
     spec: LlmSpec,
     profile: Tuned,
     notice: std::sync::Mutex<Option<String>>,
 }
 
+/// How long a fallback waits for this computer's worker to start and load its model.
+const LOCAL_START: Duration = Duration::from_secs(20);
+
 impl RoutedCleaner {
-    fn of(storage: &Storage, host: &LlmHost) -> Option<Self> {
+    fn of(storage: &Storage, host: &LlmHost, transport: &Arc<dyn Transport>) -> Option<Self> {
         let values = storage.settings.values();
         let id = values
             .get("cleanup.llm.modelId")
@@ -348,7 +361,14 @@ impl RoutedCleaner {
         let profile = profile(storage);
         Some(Self {
             routing: crate::remote_jobs::Routing::from_storage(storage),
-            local: HostCleaner::of(host, profile.clone()),
+            host: host.clone(),
+            online: EndpointCleaner::from_storage(storage, Arc::clone(transport)),
+            online_model: values
+                .get("cleanup.llm.endpointModel")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            speeds: crate::online_models::path(&storage.data),
             spec: LlmSpec::new(
                 storage
                     .data
@@ -360,10 +380,37 @@ impl RoutedCleaner {
         })
     }
 
-    fn work(&self, work: LlmWork, timeout: Duration, token: &CancelToken) -> Attempt {
+    /// This computer's worker for a fallback: started now if a server or online cleanup came
+    /// first, and given up to [`LOCAL_START`] to load its model.
+    fn local(&self, token: &CancelToken) -> Option<HostCleaner> {
+        let (client, spec) = self.host.ensure_started()?;
+        let deadline = Instant::now() + LOCAL_START;
+        while !token.is_cancelled() && Instant::now() < deadline {
+            let status = client.status();
+            if status.model.is_some() || matches!(status.state, LlmState::Ready | LlmState::Stopped)
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        Some(HostCleaner {
+            client,
+            spec,
+            profile: self.profile.clone(),
+        })
+    }
+
+    fn work(
+        &self,
+        work: LlmWork,
+        timeout: Duration,
+        token: &CancelToken,
+        online: impl FnOnce() -> Attempt,
+    ) -> Attempt {
         use hushpen_core::remote::ModelKind;
         use hushpen_engine::{EngineLog, Link, RemoteSpec, Timing};
-        let result = self.routing.run(
+        let mut online = Some(online);
+        let result = self.routing.run_with_online(
             ModelKind::Cleanup,
             token,
             |device, stream| {
@@ -397,8 +444,24 @@ impl RoutedCleaner {
                 client.shutdown();
                 attempt
             },
+            Some(|| {
+                let started = Instant::now();
+                let attempt = online.take().map_or(Attempt::Cancelled, |job| job());
+                match attempt {
+                    Attempt::Failed(code) => Err(format!("could not clean up: {code}")),
+                    Attempt::TimedOut => Err("timed out during cleanup.".into()),
+                    done => {
+                        if matches!(done, Attempt::Done(_)) {
+                            let ms =
+                                u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
+                            crate::online_models::note_speed(&self.speeds, &self.online_model, ms);
+                        }
+                        Ok(done)
+                    }
+                }
+            }),
             || {
-                let Some(local) = &self.local else {
+                let Some(local) = self.local(token) else {
                     return Attempt::Failed(LLM_UNAVAILABLE.into());
                 };
                 match local.prepare(token, &Progress::default()) {
@@ -450,6 +513,7 @@ impl Cleaner for RoutedCleaner {
             },
             timeout,
             token,
+            || self.online.clean(text, keep, timeout, token),
         )
     }
     fn edit(
@@ -467,6 +531,7 @@ impl Cleaner for RoutedCleaner {
             },
             timeout,
             token,
+            || self.online.edit(instruction, selection, timeout, token),
         )
     }
 }
@@ -819,8 +884,12 @@ mod tests {
             .set("remote.noLocalModels", json!(true))
             .unwrap();
         let host = LlmHost::with_program(&storage.data, directory.path().join("missing-worker"));
-        let cleaner =
-            RoutedCleaner::of(&storage, &host).expect("a remote route needs no local file");
+        let cleaner = RoutedCleaner::of(
+            &storage,
+            &host,
+            &(Arc::new(crate::net::endpoint::UreqTransport) as Arc<dyn Transport>),
+        )
+        .expect("a remote route needs no local file");
         assert_eq!(
             cleaner.clean("hello", &[], TIMEOUT, &CancelToken::default()),
             Attempt::Failed(LLM_UNAVAILABLE.into())

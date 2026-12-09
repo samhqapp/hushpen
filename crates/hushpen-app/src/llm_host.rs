@@ -13,19 +13,26 @@ use hushpen_store::model_files;
 use serde_json::{Map, Value};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 struct State {
     client: Option<LlmClient>,
     /// The load the running worker was last given.
     applied: Option<LlmSpec>,
+    /// The load the settings want while a server or online cleanup comes first: nothing starts
+    /// until [`LlmHost::ensure_started`] needs this computer as the fallback.
+    deferred: Option<LlmSpec>,
+    /// [`LlmHost::ensure_started`] started the worker, so a deferring setting keeps it.
+    on_demand: bool,
 }
 
+/// A handle on the one cleanup worker; clones share it.
+#[derive(Clone)]
 pub struct LlmHost {
     models_dir: PathBuf,
     log_path: PathBuf,
     program: PathBuf,
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
 }
 
 impl LlmHost {
@@ -39,10 +46,12 @@ impl LlmHost {
             models_dir: data.llm_models_dir(),
             log_path: data.llm_log_path(),
             program,
-            state: Mutex::new(State {
+            state: Arc::new(Mutex::new(State {
                 client: None,
                 applied: None,
-            }),
+                deferred: None,
+                on_demand: false,
+            })),
         }
     }
 
@@ -79,8 +88,14 @@ impl LlmHost {
     pub fn apply_settings(&self, settings: &Map<String, Value>) {
         let cpus = std::thread::available_parallelism().map_or(2, usize::from);
         let wanted = wanted_load(settings, &self.models_dir, cpus);
+        let deferring = local_is_fallback(settings);
         let mut state = self.lock();
-        let Some(wanted) = wanted else {
+        if !deferring {
+            state.on_demand = false;
+        }
+        state.deferred = wanted.clone().filter(|_| deferring);
+        let Some(wanted) = wanted.filter(|_| !deferring || state.on_demand) else {
+            state.on_demand = false;
             if let Some(client) = state.client.take() {
                 state.applied = None;
                 // Waiting for the child to exit must not hold the lock or the UI thread.
@@ -91,6 +106,24 @@ impl LlmHost {
         if state.applied.as_ref() == Some(&wanted) && state.client.is_some() {
             return;
         }
+        self.start_load(&mut state, wanted);
+    }
+
+    /// The worker for a cleanup that fell back to this computer: started and given its model
+    /// now when a server or online cleanup comes first. `None` when the settings want no model.
+    pub fn ensure_started(&self) -> Option<(LlmClient, LlmSpec)> {
+        let mut state = self.lock();
+        if state.client.is_none()
+            && let Some(wanted) = state.deferred.clone()
+        {
+            log::info!("LLM_ON_DEMAND this computer runs a cleanup that fell back to it");
+            state.on_demand = true;
+            self.start_load(&mut state, wanted);
+        }
+        Some((state.client.clone()?, state.applied.clone()?))
+    }
+
+    fn start_load(&self, state: &mut State, wanted: LlmSpec) {
         let client = state
             .client
             .get_or_insert_with(|| self.start_client())
@@ -138,6 +171,16 @@ impl LlmHost {
             client.shutdown();
         }
     }
+}
+
+/// A server or online cleanup comes before this computer in the cleanup route, so the local
+/// model stays out of memory until a cleanup falls back to it.
+pub fn local_is_fallback(settings: &Map<String, Value>) -> bool {
+    hushpen_store::settings::RemoteSettings::from_values(settings)
+        .route(hushpen_core::remote::ModelKind::Cleanup)
+        .ids()
+        .first()
+        .is_some_and(|id| id != hushpen_core::remote::THIS_COMPUTER)
 }
 
 /// The load the settings ask for, or `None` while AI cleanup is off, uses the endpoint, names no
@@ -337,6 +380,39 @@ mod tests {
         let client = host.client().expect("the worker starts");
         assert!(client.wait_for(Duration::from_secs(5), |s| s.pid.is_some()));
         host.apply_settings(&settings(json!({"cleanup.llm.enabled": false})));
+        assert!(host.client().is_none());
+        host.shutdown();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn online_first_keeps_the_local_model_out_until_a_cleanup_falls_back() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let data = DataDir::open(data_dir.path()).unwrap();
+        let models = data.llm_models_dir();
+        std::fs::create_dir_all(&models).unwrap();
+        stamped_model(&models, "m");
+        let host = LlmHost::with_program(&data, PathBuf::from("/bin/sh"));
+        let mut online_first = on("m");
+        online_first.insert("remote.enabled".into(), json!(true));
+        online_first.insert(
+            "remote.routes".into(),
+            json!({"speech": ["this-computer"], "cleanup": ["online", "this-computer"]}),
+        );
+        assert!(local_is_fallback(&online_first));
+        host.apply_settings(&online_first);
+        assert!(host.client().is_none(), "launch loads nothing");
+        let (client, spec) = host.ensure_started().expect("the fallback starts it");
+        assert_eq!(spec.path, models.join("m.gguf"));
+        assert!(client.wait_for(Duration::from_secs(5), |s| s.pid.is_some()));
+        host.apply_settings(&online_first);
+        assert!(host.client().is_some(), "the next settings pass keeps it");
+        // This computer first again: the worker runs as before, and a later online-first
+        // setting stops it.
+        host.apply_settings(&on("m"));
+        assert!(!local_is_fallback(&on("m")));
+        assert!(host.client().is_some());
+        host.apply_settings(&online_first);
         assert!(host.client().is_none());
         host.shutdown();
     }

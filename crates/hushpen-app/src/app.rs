@@ -248,11 +248,14 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                 models.update(cx, |models, cx| models.attach_search(window, cx))
             });
             shell.update(cx, |shell, cx| shell.attach_models(models.clone(), cx));
-            if let Ok(devices) = handle.update(cx, |_, window, cx| {
-                cx.new(|cx| crate::devices::Devices::new(Rc::clone(&storage), window, cx))
-            }) {
-                crate::net::devices::attach(&devices, Rc::clone(&storage), cx);
-                shell.update(cx, |shell, cx| shell.attach_devices(devices, cx));
+            let devices = handle
+                .update(cx, |_, window, cx| {
+                    cx.new(|cx| crate::devices::Devices::new(Rc::clone(&storage), window, cx))
+                })
+                .ok();
+            if let Some(devices) = &devices {
+                crate::net::devices::attach(devices, Rc::clone(&storage), cx);
+                shell.update(cx, |shell, cx| shell.attach_devices(devices.clone(), cx));
             }
             let dictionary = handle
                 .update(cx, |_, window, cx| {
@@ -439,6 +442,9 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                     })
                 })
                 .ok();
+            if let (Some(form), Some(devices)) = (&endpoint_form, &devices) {
+                devices.update(cx, |devices, cx| devices.attach_endpoint(form.clone(), cx));
+            }
             if let Some(form) = endpoint_form {
                 settings_view.update(cx, |settings, cx| settings.attach_endpoint(form, cx));
             }

@@ -4,16 +4,22 @@ mod add;
 mod detail;
 mod focus;
 pub mod memory;
+mod online;
 pub mod panel;
 mod server;
 pub mod sheet;
 
+use crate::online_models;
+use crate::settings::endpoint::{EndpointForm, MODEL_SETTING};
 use crate::storage::Storage;
 use gpui_kit::component::input::InputState;
 use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, Task, Window};
+use hushpen_core::endpoint::Preset;
+use hushpen_core::online::Cache;
 use hushpen_core::os::Os;
 use hushpen_core::remote::{
-    Device, Health, ModelKind, PairEvent, Pairing, RemoteHost, Route, UnloadRule,
+    Device, Health, ModelKind, ONLINE, PairEvent, Pairing, RemoteHost, Route, THIS_COMPUTER,
+    UnloadRule,
 };
 use hushpen_remote::discovery::FoundDevice;
 use hushpen_store::settings::{RemoteDevice, RemoteSettings, Transport};
@@ -57,6 +63,8 @@ pub enum Request {
 pub enum AddMethod {
     Nearby,
     Remote,
+    /// Text cleanup on a service such as OpenRouter, as one more entry of the cleanup route.
+    Online,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +78,14 @@ pub enum Sheet {
 pub enum Picker {
     Rule,
     IdleTime,
+    /// The service of online cleanup: OpenRouter or Custom.
+    Service,
+    /// How long a server or online cleanup has to answer.
+    Wait,
+    /// What a failed server or online cleanup does next.
+    Fallback,
+    /// When this computer's cleanup model leaves memory.
+    Unload,
 }
 
 pub struct Devices {
@@ -106,6 +122,12 @@ pub struct Devices {
     reprobe: Option<Task<()>>,
     /// What the server whose Details are open holds in memory.
     pub memory: memory::Memory,
+    /// Settings > Cleanup's endpoint form, which online cleanup shares.
+    pub endpoint: Option<Entity<EndpointForm>>,
+    /// The free models of online cleanup and the last cleanup time of each.
+    pub online: Cache,
+    /// The free model list is being fetched.
+    pub fetching: bool,
 }
 
 impl EventEmitter<Request> for Devices {}
@@ -113,6 +135,7 @@ impl EventEmitter<Request> for Devices {}
 impl Devices {
     pub fn new(storage: Rc<Storage>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
+            online: online_models::read(&online_models::path(&storage.data)),
             settings: storage.settings.remote(),
             storage,
             health: BTreeMap::new(),
@@ -138,7 +161,157 @@ impl Devices {
             reprobe: None,
             memory: memory::Memory::default(),
             name: cx.new(|cx| InputState::new(window, cx).placeholder("Device name")),
+            endpoint: None,
+            fetching: false,
         }
+    }
+
+    pub fn attach_endpoint(&mut self, form: Entity<EndpointForm>, cx: &mut Context<Self>) {
+        cx.observe(&form, |_, _, cx| cx.notify()).detach();
+        self.endpoint = Some(form);
+    }
+
+    pub fn setting(&self, key: &str) -> Option<Value> {
+        self.storage.settings.get(key)
+    }
+
+    pub fn set_setting(&mut self, key: &str, value: Value, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.notice = self
+            .storage
+            .settings
+            .set(key, value)
+            .err()
+            .map(|error| format!("The setting could not be saved: {error}"));
+        cx.notify();
+    }
+
+    /// The endpoint form's service, or OpenRouter before the form is attached.
+    pub fn preset(&self, cx: &gpui_kit::App) -> Preset {
+        self.endpoint
+            .as_ref()
+            .map_or(Preset::OpenRouter, |form| form.read(cx).preset())
+    }
+
+    /// Online cleanup is in the cleanup route.
+    pub fn has_online(&self) -> bool {
+        self.settings.routes.cleanup.iter().any(|id| id == ONLINE)
+    }
+
+    /// The model online cleanup asks for, such as `nvidia/nemotron-3.5-lightning:free`.
+    pub fn online_model(&self) -> String {
+        self.setting(MODEL_SETTING)
+            .and_then(|value| value.as_str().map(|id| id.trim().to_owned()))
+            .unwrap_or_default()
+    }
+
+    /// The short name of the online model for the route: `Nemotron 3.5 Lightning`.
+    pub fn online_model_name(&self) -> String {
+        let id = self.online_model();
+        let name = self
+            .online
+            .models
+            .iter()
+            .find(|model| model.id == id)
+            .map_or(id.as_str(), |model| model.name.as_str());
+        let name = name.split_once(": ").map_or(name, |(_, rest)| rest);
+        name.trim_end_matches(" (free)").to_owned()
+    }
+
+    /// Online cleanup has a model, an address, and a key where the service needs one.
+    pub fn online_ready(&self, cx: &gpui_kit::App) -> bool {
+        let key = self.storage.secrets.endpoint_api_key_set();
+        let url = self
+            .setting("cleanup.llm.endpointUrl")
+            .is_some_and(|value| value.as_str().is_some_and(|url| !url.trim().is_empty()));
+        !self.online_model().is_empty() && url && (key || self.preset(cx) != Preset::OpenRouter)
+    }
+
+    /// About how much memory this computer's cleanup model holds while loaded, in MB.
+    pub fn local_cleanup_mb(&self) -> Option<u64> {
+        let stored = self
+            .setting("cleanup.llm.modelId")
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        let entry = hushpen_core::catalog::embedded().chosen_llm(&stored)?;
+        Some(entry.info.as_ref()?.ram_idle_bytes / 1_000_000)
+    }
+
+    /// Fetches the free model list of OpenRouter when it is a day old, or now for `force`.
+    pub fn refresh_models(&mut self, force: bool, cx: &mut Context<Self>) {
+        let path = online_models::path(&self.storage.data);
+        self.online = online_models::read(&path);
+        let Some(form) = &self.endpoint else {
+            return;
+        };
+        let due = force || self.online.due(online_models::now());
+        if self.fetching || !due || form.read(cx).preset() != Preset::OpenRouter {
+            return;
+        }
+        let (transport, config) = form.read(cx).models_request();
+        self.fetching = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let body = transport.models(&config).map_err(|f| f.reason())?;
+                    online_models::store(&path, &body, online_models::now())
+                })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                state.fetching = false;
+                match result {
+                    Ok(cache) => state.online = cache,
+                    Err(reason) => {
+                        state.notice = Some(format!("The free models did not load. {reason}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn pick_online_model(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(form) = &self.endpoint {
+            form.update(cx, |form, cx| form.set_model(id, cx));
+        }
+        cx.notify();
+    }
+
+    pub fn set_service(&mut self, preset: Preset, cx: &mut Context<Self>) {
+        self.menu = None;
+        if let Some(form) = &self.endpoint {
+            form.update(cx, |form, cx| form.set_preset(preset, cx));
+        }
+        self.refresh_models(false, cx);
+        cx.notify();
+    }
+
+    /// Puts online cleanup into the cleanup route before this computer and turns models on
+    /// other devices on.
+    pub fn add_online(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        if let Some(form) = &self.endpoint {
+            form.update(cx, |form, cx| form.save_key(cx));
+        }
+        let mut next = self.settings.clone();
+        next.enabled = true;
+        if !self.has_online() {
+            let ids = &mut next.routes.cleanup;
+            let at = ids
+                .iter()
+                .position(|id| id == THIS_COMPUTER)
+                .unwrap_or(ids.len());
+            ids.insert(at, ONLINE.to_owned());
+        }
+        self.save(next, cx)
+    }
+
+    pub fn remove_online(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        let mut next = self.settings.clone();
+        next.routes.cleanup.retain(|id| id != ONLINE);
+        self.save(next, cx)
     }
 
     fn save(&mut self, next: RemoteSettings, cx: &mut Context<Self>) -> Result<(), String> {
@@ -300,6 +473,17 @@ impl Devices {
                 );
             }
             AddMethod::Remote => cx.emit(Request::Hosts),
+            AddMethod::Online => {
+                // A first setup starts on OpenRouter, unless the person typed their own service.
+                let typed = self.preset(cx) == Preset::Custom
+                    && self
+                        .setting("cleanup.llm.endpointUrl")
+                        .is_some_and(|url| url.as_str().is_some_and(|url| !url.is_empty()));
+                if !self.has_online() && !typed {
+                    self.set_service(Preset::OpenRouter, cx);
+                }
+                self.refresh_models(false, cx);
+            }
         }
         cx.notify();
     }

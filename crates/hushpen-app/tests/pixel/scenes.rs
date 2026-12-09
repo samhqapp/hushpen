@@ -37,7 +37,9 @@ use hushpen_core::error::ENGINE_BAD_AUDIO;
 use hushpen_core::onboarding::{Session, Step};
 use hushpen_core::os::Os;
 use hushpen_core::remote::manage::{HostStatus, InMemory, MemoryState};
-use hushpen_core::remote::{Device, DeviceKind, Health, Probe, Serves, UnloadRule, remote_hosts};
+use hushpen_core::remote::{
+    Device, DeviceKind, Health, ONLINE, Probe, Serves, UnloadRule, remote_hosts,
+};
 use hushpen_core::shortcut::{Bindings, Combo, Conflict, Platform};
 use hushpen_core::update::{Offer, Version};
 use hushpen_engine::{
@@ -204,10 +206,12 @@ pub enum AddShot {
     WrongCode,
     /// The two minutes ran out.
     Expired,
+    /// Online cleanup: OpenRouter, the saved key, and the free models with their last times.
+    Online,
 }
 
 impl AddShot {
-    pub const ALL: [AddShot; 7] = [
+    pub const ALL: [AddShot; 8] = [
         AddShot::Nearby,
         AddShot::Confirm,
         AddShot::Fallback,
@@ -215,6 +219,7 @@ impl AddShot {
         AddShot::RemoteSearch,
         AddShot::WrongCode,
         AddShot::Expired,
+        AddShot::Online,
     ];
 
     fn key(self) -> &'static str {
@@ -226,6 +231,7 @@ impl AddShot {
             AddShot::RemoteSearch => "devices-add-remote-search",
             AddShot::WrongCode => "devices-add-wrong-code",
             AddShot::Expired => "devices-add-expired",
+            AddShot::Online => "devices-add-online",
         }
     }
 }
@@ -597,13 +603,45 @@ fn seed_devices(storage: &Storage) {
         ],
         routes: Routes {
             speech: vec!["pixel-10".into(), "office".into(), "iphone".into()],
-            cleanup: vec!["office".into(), "pixel-10".into(), "studio".into()],
+            cleanup: vec![
+                "office".into(),
+                ONLINE.into(),
+                "pixel-10".into(),
+                "studio".into(),
+            ],
         },
     };
     storage
         .settings
         .set_remote(&remote)
         .expect("store the devices");
+    // Online cleanup on OpenRouter, with a saved key and a fresh list, so nothing is fetched.
+    for (key, value) in [
+        ("cleanup.llm.endpointPreset", "openrouter"),
+        (
+            "cleanup.llm.endpointUrl",
+            hushpen_core::endpoint::OPENROUTER_URL,
+        ),
+        (
+            "cleanup.llm.endpointModel",
+            "nvidia/nemotron-3.5-lightning:free",
+        ),
+    ] {
+        storage
+            .settings
+            .set(key, json!(value))
+            .expect("store the online setting");
+    }
+    storage
+        .secrets
+        .set_endpoint_api_key(Some("sk-or-pixel"))
+        .expect("store the key");
+    let path = hushpen_app::online_models::path(&storage.data);
+    let body = include_str!("../../../hushpen-core/tests/fixtures/openrouter-models.json");
+    hushpen_app::online_models::store(&path, body, hushpen_app::online_models::now())
+        .expect("store the free models");
+    hushpen_app::online_models::note_speed(&path, "nvidia/nemotron-3.5-lightning:free", 1480);
+    hushpen_app::online_models::note_speed(&path, "openrouter/free", 1906);
 }
 
 /// What the last probe of each device found: two answer, a phone has Server mode closed, and
@@ -701,6 +739,7 @@ fn stage_add_sheet(
                     devices.attempt_failed("That code did not match.".into(), 2, None, cx)
                 }
                 AddShot::Expired => devices.expired(cx),
+                AddShot::Online => devices.select_method(AddMethod::Online, cx),
             }
         })
     })
@@ -1647,6 +1686,15 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                     if scene.on_devices() {
                         let devices = cx.new(|cx| Devices::new(Rc::clone(&storage), window, cx));
                         devices.update(cx, |devices, cx| devices.set_health(device_health(), cx));
+                        let form = cx.new(|cx| {
+                            EndpointForm::new(
+                                Rc::clone(&storage),
+                                Arc::new(UreqTransport),
+                                window,
+                                cx,
+                            )
+                        });
+                        devices.update(cx, |devices, cx| devices.attach_endpoint(form, cx));
                         shell.update(cx, |shell, cx| shell.attach_devices(devices.clone(), cx));
                         *devices_slot.borrow_mut() = Some(devices);
                     }

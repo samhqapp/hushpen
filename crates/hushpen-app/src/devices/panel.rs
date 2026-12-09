@@ -2,6 +2,7 @@
 //! each kind of model, and the paired devices with their status. The page under the switch fades
 //! and takes no input while models on other devices are off.
 
+use super::{AddMethod, Picker, online, sheet};
 use super::{Devices, focus};
 use crate::theme::{self, Palette, size, space};
 use crate::ui::{self, Kind, Notice};
@@ -13,8 +14,10 @@ use gpui_kit::{
     IntoElement, ParentElement, Pixels, Point, Render, Rgba, Role, SharedString,
     StatefulInteractiveElement, Styled, Window, canvas, div, px, svg,
 };
-use hushpen_core::remote::{DeviceKind, ModelKind, Route, Status, THIS_COMPUTER};
+use hushpen_core::endpoint::Preset;
+use hushpen_core::remote::{DeviceKind, Fallback, ModelKind, ONLINE, Route, Status, THIS_COMPUTER};
 use hushpen_store::settings::{RemoteDevice, Transport};
+use serde_json::{Value, json};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -85,7 +88,8 @@ pub fn render(devices: &Entity<Devices>, cx: &mut App) -> impl IntoElement {
             ModelKind::Cleanup,
             cx,
         ))
-        .child(device_section(palette, devices, state, cx));
+        .child(device_section(palette, devices, state, cx))
+        .child(cleanup_options(palette, devices, state, cx));
     page.child(general)
         .child(dimmed(hook::id("devices", "dim"), live, below))
 }
@@ -218,19 +222,28 @@ fn route_row(
     id: &str,
     cx: &App,
 ) -> Option<AnyElement> {
-    let device = if id == THIS_COMPUTER {
+    let online = id == ONLINE;
+    let device = if id == THIS_COMPUTER || online {
         None
     } else {
         Some(state.device(id)?)
     };
     let (name, icon) = match device {
+        None if online => (online_name(state, cx), IconName::Cloud),
         None => ("This computer".to_owned(), IconName::Laptop),
         Some(device) => (device.device.name.clone(), kind_icon(device.device.kind)),
     };
-    let model = state.model(kind, device).unwrap_or_default();
+    let model = if online {
+        state.online_model_name()
+    } else {
+        state.model(kind, device).unwrap_or_default()
+    };
     let row = format!("{key}.{id}");
-    let reading = reading(palette, state, id);
-    let (live, movable) = (state.settings.enabled, device.is_some());
+    let mut reading = reading(palette, state, id);
+    if online {
+        reading = online_reading(palette, state, cx);
+    }
+    let (live, movable) = (state.settings.enabled, device.is_some() || online);
     let arrows = [(true, "up", "Move up"), (false, "down", "Move down")].map(|(up, way, tip)| {
         let can_move = state.settings.enabled && route.clone().move_device(id, up);
         let control = format!("{row}.{way}");
@@ -290,6 +303,7 @@ fn route_row(
             name.clone(),
             None,
         ))
+        .children(online.then(|| online_badge(palette, &row)))
         .child(model_cell(palette, &row, model))
         .child(latency_cell(palette, &row, reading.latency))
         .child(status_cell(palette, &row, &reading).w(px(size::DEVICE_STATUS_WIDTH)))
@@ -417,6 +431,9 @@ fn device_section(
         .iter()
         .map(|device| device_row(palette, devices, state, device, cx))
         .collect();
+    if state.has_online() {
+        rows.push(online_row(palette, devices, state, cx));
+    }
     if rows.is_empty() {
         rows.push(ui::notice_row(
             palette,
@@ -555,4 +572,280 @@ pub(super) fn latency_cell(palette: Palette, row: &str, latency: Option<u32>) ->
         .text_right()
         .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
         .child(text)
+}
+
+/// The name of online cleanup in the lists: the service, such as OpenRouter.
+fn online_name(state: &Devices, cx: &App) -> String {
+    match state.preset(cx) {
+        Preset::Custom => "Online service".into(),
+        preset => preset.label().to_owned(),
+    }
+}
+
+/// Online cleanup is Ready once it has what a request needs. The time is its last cleanup.
+fn online_reading(palette: Palette, state: &Devices, cx: &App) -> Reading {
+    let (word, tone) = if state.online_ready(cx) {
+        ("Ready", palette.success)
+    } else {
+        ("Not set up", palette.error)
+    };
+    Reading {
+        word,
+        tone,
+        latency: state.online.speeds.get(&state.online_model()).copied(),
+    }
+}
+
+/// The "Online" tag after the name of online cleanup, at `<row>.badge`.
+fn online_badge(palette: Palette, row: &str) -> impl IntoElement {
+    let mut tint = palette.accent;
+    tint.a = 0.16;
+    ui::secondary(palette)
+        .id(hook::id("devices", &format!("{row}.badge")))
+        .test_support()
+        .role(Role::Status)
+        .aria_label("Online")
+        .flex_none()
+        .px(px(space::XS + space::XXS))
+        .rounded(px(crate::theme::radius::BUTTON))
+        .bg(tint)
+        .text_color(palette.accent)
+        .child("Online")
+}
+
+/// Online cleanup in Your devices, with Details that open its setup.
+fn online_row(
+    palette: Palette,
+    devices: &Entity<Devices>,
+    state: &Devices,
+    cx: &App,
+) -> AnyElement {
+    let row = "device.online";
+    let control = format!("{row}.info");
+    let reading = online_reading(palette, state, cx);
+    let name = online_name(state, cx);
+    let open = {
+        let (devices, control) = (devices.clone(), control.clone());
+        move |_: &mut Window, cx: &mut App| {
+            devices.update(cx, |state, cx| {
+                state.focus.opened_by(&control);
+                state.select_method(AddMethod::Online, cx);
+            })
+        }
+    };
+    ui::row(palette)
+        .id(hook::id("devices", row))
+        .test_support()
+        .child(ui::icon(palette, IconName::Cloud))
+        .child(ui::named_lines(
+            palette,
+            hook::id("devices", &format!("{row}.title")),
+            name.clone(),
+            Some((
+                hook::id("devices", &format!("{row}.route")),
+                "Text cleanup only".into(),
+            )),
+        ))
+        .child(latency_cell(palette, row, reading.latency))
+        .child(status_cell(palette, row, &reading).w(px(size::DEVICE_STATUS_WIDTH)))
+        .child(ui::icon_button_enabled(
+            palette,
+            hook::id("devices", &control),
+            IconName::Info,
+            format!("{name} details"),
+            "Details",
+            &state.focus.get(&control, cx),
+            state.settings.enabled,
+            open,
+        ))
+        .into_any_element()
+}
+
+/// The wait times a server or online cleanup can get, in ms.
+const WAITS: [u64; 4] = [3_000, 6_000, 10_000, 20_000];
+/// When this computer's cleanup model leaves memory: Auto follows Settings > Engine.
+const UNLOADS: [(&str, &str); 6] = [
+    ("auto", "Like other models"),
+    ("0", "Keep loaded"),
+    ("5", "After 5 min idle"),
+    ("15", "After 15 min idle"),
+    ("30", "After 30 min idle"),
+    ("60", "After 1 hour idle"),
+];
+
+fn fallback_label(rule: Fallback) -> &'static str {
+    match rule {
+        Fallback::Next => "Try the next device",
+        Fallback::ThisComputer => "Use this computer",
+        Fallback::Skip => "Skip cleanup",
+    }
+}
+
+/// How long a server or online cleanup waits, what a failure does, and when this computer's
+/// cleanup model leaves memory, with what that saves.
+fn cleanup_options(
+    palette: Palette,
+    devices: &Entity<Devices>,
+    state: &Devices,
+    cx: &App,
+) -> AnyElement {
+    let wait = state
+        .setting("cleanup.llm.endpointTimeoutMs")
+        .and_then(|value| value.as_u64())
+        .unwrap_or(6_000);
+    let rule = Fallback::parse(
+        state
+            .setting("cleanup.fallback")
+            .as_ref()
+            .and_then(Value::as_str),
+    );
+    let unload = match state.setting("cleanup.llm.unloadMinutes") {
+        Some(Value::Number(count)) => count.to_string(),
+        _ => "auto".to_owned(),
+    };
+    let choose = |key: &'static str, value: Value| {
+        let devices = devices.clone();
+        move |_: &mut Window, cx: &mut App| {
+            devices.update(cx, |state, cx| state.set_setting(key, value.clone(), cx))
+        }
+    };
+    let menu = |picker: Picker,
+                list: &str,
+                options: Vec<(String, String, bool, Value)>,
+                key: &'static str| {
+        (state.menu == Some(picker)).then(|| {
+            options.into_iter().fold(
+                ui::Menu::new(hook::id("devices", list), sheet::close_menu(devices)),
+                |menu, (option, label, chosen, value)| {
+                    menu.option(
+                        hook::id("devices", &option),
+                        label,
+                        None,
+                        chosen,
+                        &state.focus.get(&option, cx),
+                        choose(key, value),
+                    )
+                },
+            )
+        })
+    };
+    let seconds = |ms: u64| format!("{} s", ms / 1000);
+    let mut waits = WAITS.to_vec();
+    if !waits.contains(&wait) {
+        waits.push(wait);
+        waits.sort_unstable();
+    }
+    let wait_menu = menu(
+        Picker::Wait,
+        "wait.list",
+        waits
+            .iter()
+            .map(|&ms| (format!("wait.{ms}"), seconds(ms), ms == wait, json!(ms)))
+            .collect(),
+        "cleanup.llm.endpointTimeoutMs",
+    );
+    let fallback_menu = menu(
+        Picker::Fallback,
+        "fallback.list",
+        Fallback::ALL
+            .iter()
+            .map(|&each| {
+                let label = fallback_label(each).to_owned();
+                (
+                    format!("fallback.{}", each.key()),
+                    label,
+                    each == rule,
+                    json!(each.key()),
+                )
+            })
+            .collect(),
+        "cleanup.fallback",
+    );
+    let unload_label = UNLOADS.iter().find(|(key, _)| *key == unload).map_or_else(
+        || format!("After {unload} min idle"),
+        |(_, label)| (*label).to_owned(),
+    );
+    let unload_menu = menu(
+        Picker::Unload,
+        "unload.list",
+        UNLOADS
+            .iter()
+            .map(|&(key, label)| {
+                let value = key
+                    .parse::<u64>()
+                    .map_or(json!("auto"), |count| json!(count));
+                (
+                    format!("unload.{key}"),
+                    label.to_owned(),
+                    key == unload,
+                    value,
+                )
+            })
+            .collect(),
+        "cleanup.llm.unloadMinutes",
+    );
+    let memory = state.local_cleanup_mb().map_or_else(
+        || "When this computer's cleanup model leaves memory".to_owned(),
+        |mb| format!("This computer uses about {mb} MB for cleanup while it is loaded"),
+    );
+    let mut rows = vec![
+        ui::menu_row(
+            palette,
+            "How long a server or online cleanup has to answer",
+            ui::PopUp {
+                id: hook::id("devices", "wait"),
+                label: "Wait for an answer",
+                current: seconds(wait),
+                enabled: state.settings.enabled,
+                focus: &state.focus.get("wait", cx),
+                menu: wait_menu,
+            },
+            sheet::toggle(devices, Picker::Wait),
+        ),
+        ui::menu_row(
+            palette,
+            "When a server or online cleanup does not answer",
+            ui::PopUp {
+                id: hook::id("devices", "fallback"),
+                label: "If it fails",
+                current: fallback_label(rule).to_owned(),
+                enabled: state.settings.enabled,
+                focus: &state.focus.get("fallback", cx),
+                menu: fallback_menu,
+            },
+            sheet::toggle(devices, Picker::Fallback),
+        ),
+        ui::menu_row(
+            palette,
+            &memory,
+            ui::PopUp {
+                id: hook::id("devices", "unload"),
+                label: "Unload this computer's model",
+                current: unload_label,
+                enabled: state.settings.enabled,
+                focus: &state.focus.get("unload", cx),
+                menu: unload_menu,
+            },
+            sheet::toggle(devices, Picker::Unload),
+        ),
+    ];
+    if state.has_online() {
+        rows.push(ui::notice_row(
+            palette,
+            hook::id("devices", "cleanup.privacy"),
+            online::privacy_note(state.preset(cx)),
+            Notice::Info,
+            None,
+        ));
+    }
+    ui::titled_section(
+        palette,
+        hook::id("devices", "heading.cleanupOptions"),
+        "Cleanup options",
+        ui::group(hook::id("devices", "cleanupOptions"), palette, rows),
+        Some((
+            hook::id("devices", "cleanupOptions.help"),
+            online::MEMORY_NOTE.to_owned(),
+        )),
+    )
 }
