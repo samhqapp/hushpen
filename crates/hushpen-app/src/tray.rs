@@ -32,8 +32,36 @@ const TITLE: &str = "Hushpen";
 const GLYPH_BLACK: &[u8] = include_bytes!("../../../assets/hushpen-tray-dark.png");
 /// White glyph, for a dark panel.
 const GLYPH_WHITE: &[u8] = include_bytes!("../../../assets/hushpen-tray-light.png");
-/// The macOS menu bar glyph: black on clear at 2x (22 by 16 points), shown as a template image.
-const MENU_BAR_GLYPH: &[u8] = include_bytes!("../../../assets/hushpen-menubar.png");
+/// The macOS menu bar glyphs by `menubar.icon` value: black on clear at 2x, 16 points tall (32
+/// pixels), shown as template images. Soft is the solid square at 85% alpha, which a template
+/// image keeps, so the system tints it as a dimmer block.
+const MENU_BAR_GLYPHS: [(&str, &[u8]); 4] = [
+    (
+        "soft",
+        include_bytes!("../../../assets/hushpen-menubar-soft.png"),
+    ),
+    (
+        "solid",
+        include_bytes!("../../../assets/hushpen-menubar-solid.png"),
+    ),
+    (
+        "lady",
+        include_bytes!("../../../assets/hushpen-menubar-lady.png"),
+    ),
+    (
+        "classic",
+        include_bytes!("../../../assets/hushpen-menubar-classic.png"),
+    ),
+];
+
+/// The glyph for a `menubar.icon` value. A missing or unknown value gets the soft one.
+pub fn menu_bar_glyph(value: Option<&str>) -> &'static [u8] {
+    let (_, glyph) = MENU_BAR_GLYPHS
+        .iter()
+        .find(|(key, _)| Some(*key) == value)
+        .unwrap_or(&MENU_BAR_GLYPHS[0]);
+    glyph
+}
 
 /// One entry of the menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,10 +167,11 @@ pub fn listening(controller: &Entity<Controller>, cx: &App) -> bool {
 }
 
 /// Which glyph reads on the panel. macOS gets the menu bar glyph as a template image, which the
-/// system tints for Light and Dark; Linux panels do not tint, so a dark panel gets the white glyph.
-pub fn glyph_for(appearance: WindowAppearance) -> &'static [u8] {
+/// system tints for Light and Dark; `menu_bar` is the `menubar.icon` setting. Linux panels do not
+/// tint, so a dark panel gets the white glyph, and the setting does not apply there.
+pub fn glyph_for(appearance: WindowAppearance, menu_bar: Option<&str>) -> &'static [u8] {
     if hushpen_core::os::Os::current() == hushpen_core::os::Os::Mac {
-        return MENU_BAR_GLYPH;
+        return menu_bar_glyph(menu_bar);
     }
     match appearance {
         WindowAppearance::Dark | WindowAppearance::VibrantDark => GLYPH_WHITE,
@@ -156,10 +185,10 @@ pub fn panel_title() -> Option<&'static str> {
     (hushpen_core::os::Os::current() != hushpen_core::os::Os::Mac).then_some(TITLE)
 }
 
-fn icon_for(appearance: WindowAppearance, cx: &App) -> Option<Icon> {
-    let image = Image::from_bytes(ImageFormat::Png, glyph_for(appearance).to_vec());
+fn icon_for(appearance: WindowAppearance, menu_bar: Option<&str>, cx: &App) -> Option<Icon> {
+    let image = Image::from_bytes(ImageFormat::Png, glyph_for(appearance, menu_bar).to_vec());
     let builder = Icon::from_gpui(&image, cx);
-    // The glyph is 44 by 32 pixels, drawn at 2x (22 by 16 points). The template flag lets macOS
+    // The glyph is 32 pixels tall, drawn at 2x (16 points). The template flag lets macOS
     // tint it for a Light or Dark menu bar; without it the glyph stays black.
     #[cfg(target_os = "macos")]
     let built = builder
@@ -245,14 +274,34 @@ fn open_view(shell: &WeakEntity<Shell>, view: View, cx: &mut App) {
 
 /// Keeps the tray handle alive for the whole run. Dropping it removes the icon.
 struct Held {
-    _tray: Tray,
+    tray: Tray,
 }
 
 impl gpui_kit::Global for Held {}
 
+/// Swaps the macOS menu bar glyph to this `menubar.icon` value at once, with no restart. Linux
+/// panels keep their own glyph, so it does nothing there.
+pub fn set_menu_bar_icon(value: &str, cx: &mut App) {
+    if hushpen_core::os::Os::current() != hushpen_core::os::Os::Mac {
+        return;
+    }
+    let Some(tray) = cx.try_global::<Held>().map(|held| held.tray.clone()) else {
+        return;
+    };
+    if let Some(icon) = icon_for(cx.window_appearance(), Some(value), cx)
+        && let Err(error) = tray.set_icon(icon, cx)
+    {
+        log::warn!("the menu bar icon could not be swapped: {error}");
+    }
+}
+
 /// Shows the tray icon. `None` when the platform refuses it; the app then runs with no tray and
 /// the main window minimizes on close.
-pub fn install(cx: &mut App, controller: &Entity<Controller>) -> Option<Tray> {
+pub fn install(
+    cx: &mut App,
+    controller: &Entity<Controller>,
+    menu_bar: Option<&str>,
+) -> Option<Tray> {
     let appearance = cx.window_appearance();
     let mut builder = Tray::builder().tooltip(TITLE).menu({
         let controller = controller.downgrade();
@@ -266,7 +315,7 @@ pub fn install(cx: &mut App, controller: &Entity<Controller>) -> Option<Tray> {
     if let Some(title) = panel_title() {
         builder = builder.title(title);
     }
-    if let Some(icon) = icon_for(appearance, cx) {
+    if let Some(icon) = icon_for(appearance, menu_bar, cx) {
         builder = builder.icon(icon);
     }
     let tray = match builder.build(cx) {
@@ -276,9 +325,7 @@ pub fn install(cx: &mut App, controller: &Entity<Controller>) -> Option<Tray> {
             return None;
         }
     };
-    cx.set_global(Held {
-        _tray: tray.clone(),
-    });
+    cx.set_global(Held { tray: tray.clone() });
 
     let mut last = listening(controller, cx);
     let live = tray.clone();
@@ -305,7 +352,7 @@ pub fn follow_appearance(cx: &mut App, window: AnyWindowHandle, tray: &Tray) {
     let _ = window.update(cx, |_, window, _| {
         window
             .observe_window_appearance(move |window, cx| {
-                if let Some(icon) = icon_for(window.appearance(), cx)
+                if let Some(icon) = icon_for(window.appearance(), None, cx)
                     && let Err(error) = tray.set_icon(icon, cx)
                 {
                     log::warn!("the tray icon could not be swapped: {error}");

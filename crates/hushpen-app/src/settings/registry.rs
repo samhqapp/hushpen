@@ -11,6 +11,14 @@ impl Settings {
         self.flip("startup.startHidden", cx);
     }
 
+    /// Saves the menu bar icon and swaps the glyph in the menu bar at once.
+    pub fn set_menu_bar_icon(&mut self, value: &str, cx: &mut Context<Self>) {
+        self.set("menubar.icon", json!(value), cx);
+        crate::tray::set_menu_bar_icon(&self.stored_str("menubar.icon"), cx);
+        self.picker = None;
+        cx.notify();
+    }
+
     pub fn toggle_sounds(&mut self, cx: &mut Context<Self>) {
         self.flip("audio.cueSounds", cx);
     }

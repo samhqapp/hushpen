@@ -141,6 +141,7 @@ fn rows_of(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
     match row {
         RowId::LaunchAtLogin => vec![general::launch_at_login(page, cx)],
         RowId::StartHidden => vec![general::start_hidden(page, cx)],
+        RowId::MenuBarIcon => general::menu_bar_icon(page, cx),
         RowId::HoldKey => shortcuts::slot(page, hushpen_core::shortcut::Slot::Hold, cx),
         RowId::HandsFree => shortcuts::slot(page, hushpen_core::shortcut::Slot::HandsFree, cx),
         RowId::PasteLast => shortcuts::slot(page, hushpen_core::shortcut::Slot::PasteLast, cx),
