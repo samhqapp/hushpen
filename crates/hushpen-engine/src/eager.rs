@@ -8,6 +8,8 @@
 //! (300 ms once the part is 20 s long), and a part of at least 5 s. The cut goes at the
 //! quietest 20 ms in the middle of that pause, so no word is split and no audio overlaps:
 //! every sample is in exactly one part. The parts' texts join with a space, in spoken order.
+//! A part with seconds of speech that no word covers is decoded again with the part before it
+//! (see `add_part`).
 
 use std::ops::Range;
 
@@ -27,6 +29,10 @@ const WARM_UP: usize = RATE / 2;
 const STEP: usize = RATE / 2;
 /// The cut looks for the quietest 20 ms.
 const QUIET: usize = RATE / 50;
+/// This much speech with no word on it, or within [`NEAR_WORD_MS`] of one, means the model
+/// dropped words.
+const LOST: usize = 3 * RATE / 2;
+const NEAR_WORD_MS: u64 = 500;
 
 /// Speech probabilities, one per whole 32 ms frame of the samples it is given.
 pub(crate) type Detector<'a> = dyn FnMut(&[f32]) -> Option<Vec<f32>> + 'a;
@@ -148,6 +154,71 @@ fn join(parts: Vec<(usize, Transcript)>) -> Transcript {
     }
 }
 
+/// Letters in a text, spaces not counted.
+fn letters(text: &str) -> usize {
+    text.chars().filter(|c| !c.is_whitespace()).count()
+}
+
+/// Samples of speech the detector hears in `pcm` with no word of `part` near it.
+fn unread(pcm: &[f32], part: Option<&Transcript>, detect: &mut Detector) -> usize {
+    let words: Vec<_> = part
+        .map_or(&[][..], |part| &part.segments)
+        .iter()
+        .filter(|word| !word.text.trim().is_empty())
+        .collect();
+    let heard = |(frame, &p): (usize, &f32)| {
+        let ms = (frame * FRAME * 1000 / RATE) as u64;
+        p >= 0.5
+            && !words
+                .iter()
+                .any(|w| w.start_ms <= ms + NEAR_WORD_MS && ms <= w.end_ms + NEAR_WORD_MS)
+    };
+    detect(pcm).map_or(0, |probs| {
+        probs.iter().enumerate().filter(|&f| heard(f)).count()
+    }) * FRAME
+}
+
+/// Decodes `pcm[start..end]` and adds it to `parts`. A part with [`LOST`] of speech that no word
+/// covers is decoded again together with the part before it, and the longer text wins: Parakeet
+/// reads some parts as empty, or drops their last sentence, and reads the same audio fine with
+/// the part before it as lead-in. Returns false when such a part has no part before it; its
+/// audio then goes again with the next part.
+fn add_part(
+    pcm: &[f32],
+    (start, end): (usize, usize),
+    parts: &mut Vec<(usize, Transcript)>,
+    options: &TranscribeOptions,
+    detect: &mut Detector,
+    decode: &mut Decode,
+) -> Result<bool, EngineError> {
+    let mut read = |from: usize| match decode(&pcm[from..end], options) {
+        Ok(part) => Ok(Some(part)),
+        Err(EngineError::NoAudio) => Ok(None),
+        Err(error) => Err(error),
+    };
+    let part = read(start)?;
+    if unread(&pcm[start..end], part.as_ref(), detect) < LOST {
+        parts.extend(part.map(|part| (start, part)));
+        return Ok(true);
+    }
+    let Some((before, kept)) = parts.pop() else {
+        return Ok(false);
+    };
+    match read(before)? {
+        Some(both)
+            if letters(&both.text)
+                > letters(&kept.text) + part.as_ref().map_or(0, |part| letters(&part.text)) =>
+        {
+            parts.push((before, both));
+        }
+        _ => {
+            parts.push((before, kept));
+            parts.extend(part.map(|part| (start, part)));
+        }
+    }
+    Ok(true)
+}
+
 /// Follows a growing recording, transcribes each finished part while the user still talks,
 /// and returns the whole text once the recording closes. With no cut (a short dictation, or no
 /// detector) this is the same single transcription as before.
@@ -172,24 +243,23 @@ pub(crate) fn transcribe(
             && let Some(cut) = next_cut(&pcm, start, floor, &mut checked, &mut speech_end, detect)
         {
             floor = cut;
-            let part = match decode(&pcm[start..cut], &options) {
-                Ok(part) if !part.text.trim().is_empty() => part,
-                // The detector heard speech, but the model gave no words (Parakeet does this on
-                // some short parts that it reads fine in a longer one): keep the audio for the
-                // next part, which must end in a later pause, so no words are lost.
-                Ok(_) | Err(EngineError::NoAudio) => continue,
-                Err(error) => return Err(error),
-            };
+            // A first part with no words keeps its audio for the next part, which must end in
+            // a later pause, so no words are lost.
+            if !add_part(&pcm, (start, cut), &mut parts, &options, detect, decode)? {
+                continue;
+            }
+            start = cut;
             // Later parts keep the language the first one heard, so Auto does not flip.
             let auto = options
                 .language
                 .as_deref()
                 .is_none_or(|code| code.starts_with(hushpen_core::language::AUTO));
-            if auto && part.language != "und" {
+            if let Some((_, part)) = parts.last()
+                && auto
+                && part.language != "und"
+            {
                 options.language = Some(part.language.clone());
             }
-            parts.push((start, part));
-            start = cut;
             partial(&join(parts.clone()).text);
         }
         if !more {
@@ -200,11 +270,14 @@ pub(crate) fn transcribe(
         return decode(&pcm, &options);
     }
     if start < pcm.len() {
-        match decode(&pcm[start..], &options) {
-            Ok(last) => parts.push((start, last)),
-            Err(EngineError::NoAudio) => {}
-            Err(error) => return Err(error),
-        }
+        add_part(
+            &pcm,
+            (start, pcm.len()),
+            &mut parts,
+            &options,
+            detect,
+            decode,
+        )?;
     }
     Ok(join(parts))
 }
