@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.6.2
+
+- Fixes a crash on macOS 27: pressing Caps Lock no longer quits Hushpen.
+- New speech models: Cohere Transcribe 2 and 2 Nano, with 14 languages including Japanese, Chinese, Korean, and Arabic.
+- Models has a device picker: see, download, delete, and pick models on a paired server. A server's Details sheet can load and unload its models and keep them loaded.
+- A paired host downloads a missing model by itself, and a failed device now says why.
+- Dictations run one at a time, and a dropped paired host fails fast.
+- The flow bar pill keeps one size while a state shows, and its wave no longer shakes or bobs.
+- Add a Device can search the Remote machine list, and device status no longer stays on Checking.
+- Crash reports carry the real build number and readable function names.
+
 ## 2.6.1
 
 - Hushpen 2.5.0 can verify this update when you check for a new version.
