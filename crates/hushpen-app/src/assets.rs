@@ -79,7 +79,14 @@ icon_assets!(
         Gauge,
         Flame,
         Hourglass,
-        File
+        File,
+        // The Settings pages in the sidebar.
+        ToggleLeft,
+        AudioWaveform,
+        Type,
+        ShieldCheck,
+        SlidersHorizontal,
+        ChevronLeft
     ]
 );
 
