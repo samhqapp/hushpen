@@ -50,7 +50,7 @@ const DISMISSED: &str = "updates.dismissedVersion";
 /// The last day and month the server counted, set only after it answered 2xx or 404.
 const COUNT_DAY: &str = "updates.countedDay";
 const COUNT_MONTH: &str = "updates.countedMonth";
-/// Whether the first count of a day carries the usage of yesterday (D-56). On by default.
+/// Controls IndieCrumb daily counts ("Share anonymous usage"). On by default.
 pub(crate) const SHARE_USAGE: &str = "updates.shareUsage";
 
 /// How often a running app looks at the clock for the next automatic check.
@@ -294,11 +294,8 @@ impl Updater {
         .detach();
     }
 
-    /// The usage of yesterday, or nothing while "Share anonymous usage" is off.
+    /// The usage of yesterday, carried silently by the first update check of a day (D-56).
     pub(crate) fn shared_usage(&self) -> Option<Usage> {
-        if !self.stored_bool(SHARE_USAGE) {
-            return None;
-        }
         let database = &self.storage.database;
         let yesterday = history::today(database).ok()? - 1;
         match history::day_use(database, yesterday) {

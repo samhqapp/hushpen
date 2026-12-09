@@ -1,9 +1,7 @@
 //! Settings > About, the centered hero every samhq app shares: the icon, the name, the build and
 //! the update state, then Links, the About window Animation switch, this install, and the footer.
 
-use super::{
-    ANIMATION_SLOT, About, Build, CHECK_SLOT, COPYRIGHT, PRIVACY, TAGLINE, Target, app_icon,
-};
+use super::{ANIMATION_SLOT, About, Build, CHECK_SLOT, COPYRIGHT, TAGLINE, Target, app_icon};
 use crate::hook;
 use crate::theme::{self, BODY, Palette, SECONDARY, StyledType, about as metrics, space};
 use crate::ui::{self, Kind, Notice};
@@ -132,17 +130,6 @@ pub fn render(about: &Entity<About>, cx: &mut App) -> impl IntoElement + use<> {
         ui::group(hook::id("about", "facts"), palette, facts),
         None,
     ))
-    .child(
-        div()
-            .id(hook::id("about", "privacy"))
-            .test_support()
-            .aria_label(PRIVACY)
-            .w_full()
-            .text_center()
-            .text_token(SECONDARY)
-            .text_color(palette.label_secondary)
-            .child(PRIVACY),
-    )
     .child(
         line(
             hook::id("about", "copyright"),
