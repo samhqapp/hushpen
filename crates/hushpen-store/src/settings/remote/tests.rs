@@ -17,6 +17,7 @@ fn phone() -> RemoteDevice {
         static_public_key: [7; 32],
         transport: Transport::Lan,
         unload_rule: UnloadRule::AfterIdle(30),
+        speech_model: Some("parakeet-tdt-0.6b-v3".into()),
     }
 }
 
