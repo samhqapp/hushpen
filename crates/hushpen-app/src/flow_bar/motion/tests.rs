@@ -269,8 +269,7 @@ fn no_change_between_two_looks_jumps_in_size_opacity_scale_or_wave() {
                 {
                     for (a, b) in a.iter().zip(&b) {
                         assert!(
-                            (a.height - b.height).abs() <= MAX_BAR_STEP
-                                && (a.lift - b.lift).abs() <= MAX_BAR_STEP,
+                            (a.height - b.height).abs() <= MAX_BAR_STEP,
                             "{name}: a wave bar jumps at {at}: {a:?} {b:?}"
                         );
                         assert!((a.alpha - b.alpha).abs() <= MAX_CONTENT_STEP, "{name}");

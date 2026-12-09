@@ -1,5 +1,5 @@
-//! The processing animation of the flow bar: a small wave of beads that floats and flows
-//! while the words are transcribed and cleaned up. Each stage has its own look, and a wait
+//! The processing animation of the flow bar: a small wave of beads that flows around the
+//! pill's middle line while the words are transcribed and cleaned up. Each stage has its own look, and a wait
 //! that runs long turns once to a calmer look, so the pill never seems stuck. Every frame is a
 //! pure function of the time, so the pixel tests draw any moment from plain data.
 
@@ -19,7 +19,7 @@ pub enum Stage {
 pub enum Style {
     /// Bars that rise and fall in a wave that travels from left to right.
     Flow,
-    /// A dotted line that traces a moving sine.
+    /// Dots that stretch from the middle line in a sine that travels from left to right.
     Ribbon,
     /// Rings that move out from the middle, slower than the flow.
     Ripple,
@@ -36,21 +36,17 @@ pub const BEAD_WIDTH: f32 = 2.0;
 pub const BEAD_GAP: f32 = 2.0;
 const REST: f32 = 3.0;
 const TALL: f32 = 16.0;
-/// How far the ribbon's dots move up and down.
-const RIBBON_LIFT: f32 = 5.0;
+/// How far the ribbon's dots stretch above and below the middle line.
+const RIBBON_STRETCH: f32 = 5.0;
 /// After this long in one stage the wave turns to the calmer look of the stage.
 pub const LONG_WAIT_MS: u64 = 2_000;
 /// One look turns into the next over this time.
 const BLEND_MS: f32 = 420.0;
-/// The gentle float of the whole wave.
-const BOB_MS: f32 = 2_600.0;
-const BOB_PX: f32 = 1.5;
 
-/// One bead on one frame: its height, how far it sits above the middle line, and its opacity.
+/// One bead on one frame: its height, centred on the middle line, and its opacity.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Bead {
     pub height: f32,
-    pub lift: f32,
     pub glow: f32,
 }
 
@@ -131,7 +127,6 @@ fn blend(mix: Mix, t: f32) -> Vec<Bead> {
     let mut beads = vec![
         Bead {
             height: 0.0,
-            lift: 0.0,
             glow: 0.0,
         };
         BEADS
@@ -143,15 +138,10 @@ fn blend(mix: Mix, t: f32) -> Vec<Bead> {
         }
         for (bead, look) in beads.iter_mut().zip(frame(style, t)) {
             bead.height += look.height * part;
-            bead.lift += look.lift * part;
             bead.glow += look.glow * part;
         }
     }
     beads
-}
-/// The whole wave's float above the middle line, `ms` into the processing.
-pub fn bob(ms: u64) -> f32 {
-    BOB_PX * (TAU * ms as f32 / BOB_MS).sin()
 }
 
 /// The wave with Reduce Motion: one still frame of the stage's look, a calm hump in the
@@ -189,15 +179,16 @@ fn frame(style: Style, t: f32) -> Vec<Bead> {
                     let wave = 0.5 + 0.5 * (TAU * (1.1 * x - t / FLOW_MS)).sin();
                     Bead {
                         height: REST + (TALL - REST) * hump * wave,
-                        lift: 0.0,
                         glow: 0.55 + 0.45 * wave,
                     }
                 }
                 Style::Ribbon => {
                     let angle = TAU * (0.9 * x - t / RIBBON_MS);
                     Bead {
-                        height: REST,
-                        lift: RIBBON_LIFT * (0.45 + 0.55 * (PI * x).sin()) * angle.sin(),
+                        height: REST
+                            + RIBBON_STRETCH
+                                * (0.45 + 0.55 * (PI * x).sin())
+                                * (1.0 + angle.sin()),
                         glow: 0.6 + 0.4 * (0.5 + 0.5 * angle.cos()),
                     }
                 }
@@ -206,7 +197,6 @@ fn frame(style: Style, t: f32) -> Vec<Bead> {
                     let wave = 0.5 + 0.5 * (TAU * (0.9 * away - t / RIPPLE_MS)).cos();
                     Bead {
                         height: REST + (TALL - REST) * (1.0 - 0.55 * away) * wave,
-                        lift: 0.0,
                         glow: 0.5 + 0.5 * wave,
                     }
                 }
@@ -217,7 +207,6 @@ fn frame(style: Style, t: f32) -> Vec<Bead> {
                     let outline = hump * (0.8 + 0.2 * (3.0 * TAU * x).cos());
                     Bead {
                         height: REST + (TALL - REST) * (0.2 + 0.8 * swell) * outline,
-                        lift: 0.0,
                         glow: 0.55 + 0.45 * swell,
                     }
                 }
@@ -327,7 +316,6 @@ mod tests {
             for pair in frames.windows(2) {
                 for (a, b) in pair[0].iter().zip(&pair[1]) {
                     assert!((a.height - b.height).abs() < 2.5, "{a:?} {b:?}");
-                    assert!((a.lift - b.lift).abs() < 1.0, "{a:?} {b:?}");
                     assert!((a.glow - b.glow).abs() < 0.1, "{a:?} {b:?}");
                 }
             }
@@ -335,11 +323,6 @@ mod tests {
                 assert!(
                     (REST - 0.01..=TALL + 0.01).contains(&bead.height),
                     "{bead:?}"
-                );
-                let top = bead.lift.abs() + bead.height / 2.0 + BOB_PX;
-                assert!(
-                    top <= 13.0,
-                    "{bead:?} reaches {top} from the middle of a 32 px pill"
                 );
                 assert!((0.3..=1.0).contains(&bead.glow), "{bead:?}");
             }
@@ -357,6 +340,5 @@ mod tests {
         let middle = still[BEADS / 2].height;
         assert!(still.iter().all(|bead| bead.height <= middle + 0.01));
         assert!(still[0].height < middle / 2.0);
-        assert!((bob(0)).abs() < 0.01 && bob(650) > 1.4);
     }
 }

@@ -54,12 +54,11 @@ pub const UNDO_HOVER: &str = "Undo";
 pub const HISTORY_LABEL: &str = "Open history";
 pub const RECOVER_LABEL: &str = "Recover";
 
-/// One bar of a waveform on one frame: its height, how far it sits above the middle line, and
-/// its opacity.
+/// One bar of a waveform on one frame: its height and its opacity. Every bar is centred on the
+/// pill's middle line, so the wave never moves up or down.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WaveBar {
     pub height: f32,
-    pub lift: f32,
     pub alpha: f32,
 }
 
@@ -289,33 +288,25 @@ fn own_wave(props: &Props) -> Option<Vec<WaveBar>> {
                     .enumerate()
                     .map(|(index, height)| WaveBar {
                         height: (height * pinch(index, count)).max(BAR_WIDTH),
-                        lift: 0.0,
                         alpha: if height > WAVE_REST + 0.5 { 1.0 } else { QUIET },
                     })
                     .collect(),
             )
         }
         BarState::Transcribing => {
-            let (beads, bob) = if props.still {
-                (working::still(props.stage), 0.0)
+            let beads = if props.still {
+                working::still(props.stage)
             } else {
-                (
-                    working::beads(props.stage, props.from, props.stage_ms, props.work_ms),
-                    working::bob(props.work_ms),
-                )
+                working::beads(props.stage, props.from, props.stage_ms, props.work_ms)
             };
             let count = beads.len();
             Some(
                 beads
                     .into_iter()
                     .enumerate()
-                    .map(|(index, bead)| {
-                        let pinch = pinch(index, count);
-                        WaveBar {
-                            height: (bead.height * pinch).max(BEAD_WIDTH),
-                            lift: bead.lift * pinch + bob,
-                            alpha: bead.glow,
-                        }
+                    .map(|(index, bead)| WaveBar {
+                        height: (bead.height * pinch(index, count)).max(BEAD_WIDTH),
+                        alpha: bead.glow,
                     })
                     .collect(),
             )
@@ -338,7 +329,6 @@ pub fn drawn_wave(props: &Props) -> Option<Vec<WaveBar>> {
                 let from = from.get(index).copied().unwrap_or(*to);
                 WaveBar {
                     height: mix(from.height, to.height),
-                    lift: mix(from.lift, to.lift),
                     alpha: mix(from.alpha, to.alpha),
                 }
             })
@@ -562,8 +552,8 @@ fn wave(props: &Props) -> impl IntoElement {
         .w(px(working::width()))
         .h(px(HEIGHT))
         .child(
-            // Paths, not divs: GPUI snaps every div and quad to whole device pixels, so the
-            // wave's slow float and each bar's lift moved in 1 px hops that shook the pill.
+            // Paths, not divs: GPUI snaps every div and quad to whole device pixels, so a
+            // bar's height change moved its ends in 1 px hops that shook the pill.
             canvas(
                 |_, _, _| (),
                 move |area, _, window, _| {
@@ -589,7 +579,7 @@ pub fn bar_rects(bars: &[WaveBar]) -> Vec<(f32, f32, f32, f32)> {
         .enumerate()
         .map(|(index, bar)| {
             let x = left + index as f32 * 2.0 * BAR_WIDTH;
-            let y = (HEIGHT - bar.height) / 2.0 - bar.lift;
+            let y = (HEIGHT - bar.height) / 2.0;
             (x, y, BAR_WIDTH, bar.height)
         })
         .collect()

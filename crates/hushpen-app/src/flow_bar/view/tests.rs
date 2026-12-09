@@ -347,37 +347,36 @@ fn a_turning_wave_starts_from_the_old_bars_and_ends_on_the_new_ones() {
     );
 }
 
-/// The processing wave floats and its bars lift, slowly. Its bars are drawn where
-/// [`bar_rects`] puts them, unrounded, so from one 16 ms frame to the next the wave glides by a
-/// fraction of a point. GPUI rounded the old div bars to whole pixels, and the whole wave hopped
-/// 1 px in one frame, which read as the pill shaking.
+/// Every wave bar stays centred on the pill's middle line on every frame: the bars only grow
+/// and shrink. A float of the whole wave or a lift of one bar read as the pill moving up and
+/// down, so any move of a bar's centre fails here.
 #[test]
-fn the_processing_wave_glides_with_no_whole_pixel_hops() {
-    let middle = |frame: u64| {
-        let props = Props {
+fn the_wave_never_moves_up_or_down() {
+    let mut looks = Vec::new();
+    for stage in [Stage::Transcribing, Stage::Cleaning, Stage::Preparing] {
+        looks.extend((0..400).map(|frame| Props {
+            stage,
             stage_ms: frame * 16,
             work_ms: frame * 16,
             ..Props::new(BarState::Transcribing)
-        };
-        let rects = bar_rects(&drawn_wave(&props).unwrap());
-        rects.iter().map(|(_, y, _, h)| y + h / 2.0).sum::<f32>() / rects.len() as f32
-    };
-    let frames: Vec<f32> = (0..400).map(middle).collect();
-    let step = frames
-        .windows(2)
-        .map(|pair| (pair[1] - pair[0]).abs())
-        .fold(0.0, f32::max);
-    assert!(step < 0.25, "the wave moved {step} pt in one frame");
-    assert!(
-        frames.iter().any(|y| (y - y.round()).abs() > 0.1),
-        "the wave sits on whole points only, so it moves in hops"
-    );
-    let (low, high) = frames
-        .iter()
-        .fold((f32::MAX, f32::MIN), |(lo, hi), y| (lo.min(*y), hi.max(*y)));
-    let centre = HEIGHT / 2.0;
-    assert!(
-        (low + high) / 2.0 - centre < 1.0 && centre - (low + high) / 2.0 < 1.0,
-        "the wave floats around the pill's middle line, not below or above it: {low}..{high}"
-    );
+        }));
+    }
+    looks.extend((0..400).map(|frame| Props {
+        levels: (0..WAVE_BARS)
+            .map(|bar| ((frame + bar as u64 * 7) % 23) as f32 / 22.0)
+            .collect(),
+        ..Props::new(BarState::Listening)
+    }));
+    for props in &looks {
+        let wave = drawn_wave(props).unwrap();
+        for (_, y, _, h) in bar_rects(&wave) {
+            let centre = y + h / 2.0;
+            assert!(
+                (centre - HEIGHT / 2.0).abs() < 1e-4,
+                "{:?} {:?}: a bar's centre sits at {centre}, not on the middle line",
+                props.state,
+                props.stage
+            );
+        }
+    }
 }
