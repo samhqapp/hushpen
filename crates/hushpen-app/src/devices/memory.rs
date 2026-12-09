@@ -25,6 +25,8 @@ pub struct Memory {
     pub error: Option<String>,
     /// The part a Load or Unload runs for, until the server answers.
     pub pending: Option<(Part, bool)>,
+    /// Cancel stopped the load of this part, so its failed answer is no error.
+    cancelled: Option<Part>,
     poll: Option<Task<()>>,
 }
 
@@ -98,14 +100,17 @@ impl Devices {
             ModelsRequest::Unload { part }
         };
         self.memory.pending = Some((part, load));
+        self.memory.cancelled = None;
         hook::record_event("devices", &format!("memory {part:?} load={load}"));
         self.send(id, request, cx);
     }
 
-    /// Cancel of a load that runs: the server unloads the part, which also stops the load.
+    /// Cancel of a load that runs: the server stops the load, and the part keeps the model it
+    /// had before.
     pub fn memory_cancel(&mut self, id: &str, part: Part, cx: &mut Context<Self>) {
         self.memory.pending = Some((part, false));
-        self.send(id, ModelsRequest::Unload { part }, cx);
+        self.memory.cancelled = Some(part);
+        self.send(id, ModelsRequest::Cancel { part }, cx);
     }
 
     /// The file a Load sends: the one the server runs now, else the one this computer would
@@ -116,26 +121,27 @@ impl Devices {
             Part::Speech => status.speech.file.clone(),
             Part::Cleanup => status.cleanup.file.clone(),
         });
-        running.or_else(|| {
-            let catalog = hushpen_core::catalog::embedded();
-            let setting = |key: &str| {
-                self.storage
+        running.or_else(|| match part {
+            Part::Speech => self.speech_file(id),
+            Part::Cleanup => {
+                let chosen = self
+                    .storage
                     .settings
-                    .get(key)
+                    .get("cleanup.llm.modelId")
                     .and_then(|value| value.as_str().map(|id| id.trim().to_owned()))
-                    .unwrap_or_default()
-            };
-            let entry = match part {
-                Part::Speech => {
-                    let picked = self
-                        .device(id)
-                        .and_then(|device| device.speech_model.clone());
-                    catalog.chosen_speech(&picked.unwrap_or_else(|| setting("dictation.modelId")))
-                }
-                Part::Cleanup => catalog.chosen_llm(&setting("cleanup.llm.modelId")),
-            };
-            entry.map(|entry| entry.files[0].file.clone())
+                    .unwrap_or_default();
+                hushpen_core::catalog::embedded()
+                    .chosen_llm(&chosen)
+                    .map(|entry| entry.files[0].file.clone())
+            }
         })
+    }
+
+    /// The speech file this computer wants server `id` to run.
+    fn speech_file(&self, id: &str) -> Option<String> {
+        let values = self.storage.settings.values();
+        self.device(id)
+            .and_then(|device| crate::remote_models::speech_file(&values, device))
     }
 
     /// Load before you speak on server `id`. On keeps every model the server holds in memory;
@@ -151,7 +157,8 @@ impl Devices {
             return;
         }
         hook::record_event("devices", &format!("keep {id} {on}"));
-        self.send(id, ModelsRequest::Keep { on }, cx);
+        let speech = self.speech_file(id);
+        self.send(id, ModelsRequest::Keep { on, speech }, cx);
     }
 
     /// Try Again after a failed load: Load before you speak loads with no memory check.
@@ -170,10 +177,18 @@ impl Devices {
             }
         };
         let id = id.to_owned();
+        let load = match &request {
+            ModelsRequest::Load { part, .. } => Some(*part),
+            _ => None,
+        };
         cx.spawn(async move |this, cx| {
             let reply = ask(Ok(server), request).await;
             let _ = this.update(cx, |devices, cx| {
                 devices.memory.pending = None;
+                if load.is_some() && devices.memory.cancelled.take() == load && reply.is_err() {
+                    cx.notify();
+                    return;
+                }
                 match reply {
                     Ok(ModelsReply::Status { .. }) | Err(_) => devices.read_memory(&id, reply, cx),
                     Ok(_) => cx.notify(),

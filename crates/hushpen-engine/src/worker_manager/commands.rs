@@ -39,6 +39,21 @@ impl<P: Protocol> Manager<P> {
                     self.write(&P::unload());
                 }
             }
+            Cmd::AbortLoad => {
+                let failure = crate::Failure::new(P::UNAVAILABLE, "the model load was cancelled");
+                let running = !self.sent_loads.is_empty();
+                for entry in self.unsent_loads.drain(..).chain(self.sent_loads.drain(..)) {
+                    if let Some(reply) = entry.reply {
+                        let _ = reply.send(Err(failure.clone()));
+                    }
+                }
+                // Only a kill stops the blocking load; the restart keeps the model it had.
+                if running {
+                    self.down("load cancelled", super::Restart::Now);
+                } else {
+                    self.publish();
+                }
+            }
             Cmd::Shutdown => {}
         }
     }

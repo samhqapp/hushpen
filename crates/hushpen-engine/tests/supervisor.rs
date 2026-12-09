@@ -204,6 +204,40 @@ fn unload_discards_a_late_loaded_reply_and_does_not_reload_after_restart() {
 }
 
 #[test]
+fn abort_load_stops_a_hanging_load_at_once_and_leaves_no_model() {
+    let dir = tempfile::tempdir().unwrap();
+    // The child never answers the load, and pings do not end it within the test.
+    let timing = Timing {
+        pong_timeout: Duration::from_secs(60),
+        ..fast()
+    };
+    let client = EngineClient::start(deaf_ready_child(dir.path()), timing, EngineLog::discard());
+    assert!(client.wait_for(Duration::from_secs(2), |s| s.state == EngineState::Ready));
+    let first = client.status().pid;
+    let load = client.load_model(LoadSpec {
+        path: dir.path().join("model.bin"),
+        gpu: false,
+        threads: 1,
+        idle: hushpen_core::idle::Idle::KEEP,
+        keep: false,
+    });
+    assert!(client.wait_for(Duration::from_secs(2), |s| s.state == EngineState::Loading));
+    let started = Instant::now();
+    client.abort_load();
+    assert!(matches!(
+        load.wait_timeout(Duration::from_secs(1)),
+        Some(Err(_))
+    ));
+    assert!(
+        client.wait_for(Duration::from_secs(1), |s| s.state == EngineState::Ready
+            && s.pid != first)
+    );
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!(client.status().model.is_none());
+    client.shutdown();
+}
+
+#[test]
 fn a_child_that_cannot_start_is_retried_with_growing_delays() {
     let dir = tempfile::tempdir().unwrap();
     let (log, log_path) = log_in(dir.path());

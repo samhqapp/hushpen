@@ -55,6 +55,9 @@ pub struct Router {
     /// Why the last job failed on a device that did connect, so a refusal while it backs off
     /// still names the real cause.
     failures: Mutex<BTreeMap<String, String>>,
+    /// What each server last got from `remote_models::sync_hosts`.
+    pub(crate) host_sync: Mutex<crate::remote_models::HostSync>,
+    live_turns: Arc<live::Turns>,
 }
 
 /// The order to try: a device added over SSH starts with the route that last worked, or the one
@@ -245,6 +248,11 @@ impl Routing {
             settings,
             private_key,
         }
+    }
+
+    /// The place in line of a paired live run that starts now.
+    pub(crate) fn live_turn(&self) -> live::Turn {
+        self.router.live_turns.take()
     }
 
     fn connect(&self, device: &RemoteDevice) -> io::Result<RemoteStream> {

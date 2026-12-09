@@ -165,6 +165,9 @@ pub(crate) enum Cmd<P: Protocol> {
         job: u64,
     },
     Unload,
+    /// Stops a model load that runs: the child is killed and comes back with the model it
+    /// had before.
+    AbortLoad,
     Shutdown,
 }
 
@@ -329,6 +332,11 @@ impl<P: Protocol> WorkerClient<P> {
     /// Drops the model now. The next job loads it again.
     pub fn unload(&self) {
         self.send(Cmd::Unload);
+    }
+
+    /// Cancel of a load: the load stops now and fails, and the model loaded before comes back.
+    pub fn abort_load(&self) {
+        self.send(Cmd::AbortLoad);
     }
 
     /// Stops the child (a `Shutdown` frame, then a kill after 1 s) and the supervisor thread.

@@ -36,9 +36,17 @@ pub enum ModelsRequest {
     Unload {
         part: Part,
     },
-    /// Load before you speak. Answered with `Status`.
+    /// Stops a load that runs for the part; the part keeps the model it had. Answered with
+    /// `Status`.
+    Cancel {
+        part: Part,
+    },
+    /// Load before you speak. `speech` is the model the app wants the host to run; a host that
+    /// has the file saves it, and loads it when `on`. Answered with `Status`.
     Keep {
         on: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        speech: Option<String>,
     },
     Status,
 }
@@ -111,6 +119,15 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<ModelsRequest>(&text).unwrap(),
             request
+        );
+        // An older app sends Keep with no model, and an older host ignores the model.
+        let old: ModelsRequest = serde_json::from_str(r#"{"type":"keep","on":true}"#).unwrap();
+        assert_eq!(
+            old,
+            ModelsRequest::Keep {
+                on: true,
+                speech: None
+            }
         );
         let memory = InMemory {
             file: None,

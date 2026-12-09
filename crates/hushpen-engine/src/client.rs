@@ -232,6 +232,9 @@ pub(crate) enum Cmd {
         job: u64,
     },
     Unload,
+    /// Stops a model load that runs: the child is killed and comes back with the model it
+    /// had before.
+    AbortLoad,
     Shutdown,
 }
 
@@ -294,6 +297,11 @@ pub struct EngineClient {
 impl EngineClient {
     pub fn unload(&self) {
         let _ = self.inner.commands.send(manager::Msg::Cmd(Cmd::Unload));
+    }
+
+    /// Cancel of a load: the load stops now and fails, and the model loaded before comes back.
+    pub fn abort_load(&self) {
+        let _ = self.inner.commands.send(manager::Msg::Cmd(Cmd::AbortLoad));
     }
     /// Starts the supervisor thread, which starts the child at once.
     pub fn start(spec: ChildSpec, timing: Timing, log: Arc<EngineLog>) -> Self {
