@@ -79,6 +79,25 @@
       "source_page": "https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF"
     },
     {
+      "id": "tdt_ctc-110m-q8_0",
+      "kind": "speech",
+      "name": "Parakeet TDT-CTC 110M",
+      "file": "tdt_ctc-110m-q8_0.gguf",
+      "bytes": 177796224,
+      "sha256": "614feee3a990cf0e672b0314f4da0c80ae8da9094507f5ccb7c42e43b5fc5a12",
+      "url": "https://huggingface.co/mudler/parakeet-cpp-gguf/resolve/07a08a3a405d20c5434b9a1442f6e6cf571f57ad/tdt_ctc-110m-q8_0.gguf",
+      "license": "CC-BY-4.0",
+      "languages": "english",
+      "description": "The smallest download, 178 MB. English only. No translation.",
+      "speed": 5,
+      "accuracy": 4.5,
+      "quantization": "Q8_0",
+      "ram_idle_bytes": 310000000,
+      "ram_peak_bytes": 490000000,
+      "recommended_for": "English dictation on small or older computers",
+      "source_page": "https://huggingface.co/mudler/parakeet-cpp-gguf"
+    },
+    {
       "id": "large-v3-turbo-q5_0",
       "kind": "speech",
       "name": "Whisper Large v3 Turbo Q5",

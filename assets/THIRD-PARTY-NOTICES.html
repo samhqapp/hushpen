@@ -7586,7 +7586,7 @@ SOFTWARE.</pre>
 </section>
 <section class="manual" id="parakeet-model">
 <h3>Parakeet speech model</h3>
-<p>NVIDIA Parakeet TDT 0.6B v3 (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), Copyright NVIDIA Corporation. Creative Commons Attribution 4.0 International (https://creativecommons.org/licenses/by/4.0/). Hushpen downloads the Q4_K quantized conversion by ggml-org from https://huggingface.co/ggml-org/parakeet-GGUF on request. The conversion changes the weight format and precision. NVIDIA does not endorse Hushpen.</p>
+<p>NVIDIA Parakeet TDT 0.6B v3 (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), Copyright NVIDIA Corporation. Creative Commons Attribution 4.0 International (https://creativecommons.org/licenses/by/4.0/). Hushpen downloads the Q4_K quantized conversion by ggml-org from https://huggingface.co/ggml-org/parakeet-GGUF on request. The conversion changes the weight format and precision. Hushpen also downloads mudler's Q8_0 conversion of NVIDIA Parakeet TDT-CTC 110M (https://huggingface.co/nvidia/parakeet-tdt_ctc-110m), same copyright and license, from https://huggingface.co/mudler/parakeet-cpp-gguf on request. It runs in parakeet.cpp, whose license is under the Nemotron Labs Unified section. NVIDIA does not endorse Hushpen.</p>
 <pre>Creative Commons Attribution 4.0 International
 
  Creative Commons Corporation (“Creative Commons”) is not a law firm and does not provide legal services or legal advice. Distribution of Creative Commons public licenses does not create a lawyer-client or other relationship. Creative Commons makes its licenses and related information available on an “as-is” basis. Creative Commons gives no warranties regarding its licenses, any material licensed under their terms and conditions, or any related information. Creative Commons disclaims all liability for damages resulting from their use to the fullest extent possible.
@@ -8535,8 +8535,8 @@ SOFTWARE.</pre>
 </section>
 <h2>Rust crates</h2>
 <ul class="crates">
-<li><a href="#Apache-2.0">Apache License 2.0</a> (569)</li>
-<li><a href="#MIT">MIT License</a> (181)</li>
+<li><a href="#Apache-2.0">Apache License 2.0</a> (571)</li>
+<li><a href="#MIT">MIT License</a> (182)</li>
 <li><a href="#ISC">ISC License</a> (22)</li>
 <li><a href="#MPL-2.0">Mozilla Public License 2.0</a> (22)</li>
 <li><a href="#Unicode-3.0">Unicode License v3</a> (19)</li>
@@ -11853,6 +11853,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 <li>anstyle 1.0.14 (<a href="https://github.com/rust-cli/anstyle.git">https://github.com/rust-cli/anstyle.git</a>)</li>
 <li>crc32fast 1.5.2 (<a href="https://github.com/srijs/rust-crc32fast">https://github.com/srijs/rust-crc32fast</a>)</li>
 <li>easyfft 0.4.2 (<a href="https://github.com/WalterSmuts/easyfft">https://github.com/WalterSmuts/easyfft</a>)</li>
+<li>fallible-iterator 0.2.0 (<a href="https://github.com/sfackler/rust-fallible-iterator">https://github.com/sfackler/rust-fallible-iterator</a>)</li>
 <li>fallible-iterator 0.3.0 (<a href="https://github.com/sfackler/rust-fallible-iterator">https://github.com/sfackler/rust-fallible-iterator</a>)</li>
 <li>fallible-streaming-iterator 0.1.9 (<a href="https://github.com/sfackler/fallible-streaming-iterator">https://github.com/sfackler/fallible-streaming-iterator</a>)</li>
 <li>float-ord 0.3.2 (<a href="https://github.com/notriddle/rust-float-ord">https://github.com/notriddle/rust-float-ord</a>)</li>
@@ -15317,6 +15318,7 @@ limitations under the License.</pre>
 <li>parking 2.2.1 (<a href="https://github.com/smol-rs/parking">https://github.com/smol-rs/parking</a>)</li>
 <li>parking_lot 0.12.5 (<a href="https://github.com/Amanieu/parking_lot">https://github.com/Amanieu/parking_lot</a>)</li>
 <li>parking_lot_core 0.9.12 (<a href="https://github.com/Amanieu/parking_lot">https://github.com/Amanieu/parking_lot</a>)</li>
+<li>pdb 0.8.0 (<a href="https://github.com/willglynn/pdb">https://github.com/willglynn/pdb</a>)</li>
 <li>percent-encoding 2.3.2 (<a href="https://github.com/servo/rust-url/">https://github.com/servo/rust-url/</a>)</li>
 <li>piper 0.2.5 (<a href="https://github.com/smol-rs/piper">https://github.com/smol-rs/piper</a>)</li>
 <li>pkg-config 0.3.34 (<a href="https://github.com/rust-lang/pkg-config-rs">https://github.com/rust-lang/pkg-config-rs</a>)</li>
@@ -25240,6 +25242,34 @@ SOFTWARE.
 
 Copyright (c) HarfBuzz developers
 Copyright (c) 2020 Yevhenii Reizner
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the &quot;Software&quot;), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+</pre>
+</section>
+<section class="license" id="MIT">
+<h3>MIT License</h3>
+<ul>
+<li>scroll 0.11.0 (<a href="https://github.com/m4b/scroll">https://github.com/m4b/scroll</a>)</li>
+</ul>
+<pre>The MIT License (MIT)
+
+Copyright (c) m4b 2016
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the &quot;Software&quot;), to deal

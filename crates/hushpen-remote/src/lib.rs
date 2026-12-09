@@ -83,7 +83,8 @@ pub fn read_worker(reader: &mut impl Read) -> io::Result<WorkerKind> {
 pub fn read_worker_options(reader: &mut impl Read) -> io::Result<(WorkerKind, Option<UnloadRule>)> {
     let frame = protocol::read_frame(reader)
         .map_err(io::Error::other)?
-        .ok_or_else(|| invalid("missing worker choice"))?;
+        // A health probe hangs up right after the handshake; callers tell it apart by this kind.
+        .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "missing worker choice"))?;
     if frame.kind != FrameKind::Json || frame.payload.len() > 256 {
         return Err(invalid("invalid worker choice"));
     }
@@ -171,6 +172,19 @@ mod tests {
         assert_eq!(
             read_worker(&mut bytes.as_slice()).unwrap(),
             WorkerKind::Models
+        );
+    }
+
+    #[test]
+    fn a_hang_up_before_the_worker_choice_reads_as_end_of_stream() {
+        let empty: &[u8] = &[];
+        let error = read_worker(&mut &*empty).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+        let mut bytes = Vec::new();
+        protocol::write_json(&mut bytes, &json!({"type":"other"})).unwrap();
+        assert_ne!(
+            read_worker(&mut bytes.as_slice()).unwrap_err().kind(),
+            io::ErrorKind::UnexpectedEof
         );
     }
 

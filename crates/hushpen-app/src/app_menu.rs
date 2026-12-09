@@ -1,7 +1,9 @@
-//! The macOS menu bar: Hushpen (About, Settings, Hide, Quit) and Edit (Undo, Cut, Copy, Paste,
-//! Select All). Other systems have no application menu bar, so [`install`] does nothing there.
+//! The macOS menu bar: Hushpen (About, Settings, Hide, Quit), Edit (Undo, Cut, Copy, Paste,
+//! Select All), and Window (Close Window). Other systems have no application menu bar, so
+//! [`install`] does nothing there.
 
-use crate::actions::{HideHushpen, QuitHushpen, ShowAbout, ShowSettings};
+use crate::actions::{CloseWindow, HideHushpen, QuitHushpen, ShowAbout, ShowSettings};
+use crate::main_window;
 #[cfg(target_os = "macos")]
 use gpui_kit::KeyBinding;
 use gpui_kit::component::input::{Copy, Cut, Paste, SelectAll, Undo};
@@ -26,7 +28,21 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::os_action("Paste", Paste, OsAction::Paste),
             MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
         ]),
+        Menu::new("Window").items([MenuItem::action("Close Window", CloseWindow)]),
     ]
+}
+
+/// Cmd+W: closes the window in front the way its close button does. The main window (with
+/// Settings inside it) hides to the menu bar, or minimizes with no tray; the About window
+/// closes. The flow bar never closes from a key, so dictation keeps working.
+pub fn close_window(cx: &mut App) {
+    if crate::about::close_window_if_active(cx) {
+        return;
+    }
+    let active = cx.active_window();
+    if active.is_some() && active == main_window::handle(cx) {
+        main_window::step_aside(cx);
+    }
 }
 
 /// Puts the menus in the menu bar, with the keys that macOS users expect for them.
@@ -37,7 +53,9 @@ pub fn install(cx: &mut App) {
             KeyBinding::new("cmd-q", QuitHushpen, None),
             KeyBinding::new("cmd-,", ShowSettings, None),
             KeyBinding::new("cmd-h", HideHushpen, None),
+            KeyBinding::new("cmd-w", CloseWindow, None),
         ]);
+        cx.on_action(|_: &CloseWindow, cx| close_window(cx));
         cx.set_menus(menus());
     }
     #[cfg(not(target_os = "macos"))]
@@ -47,6 +65,7 @@ pub fn install(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::AppContext as _;
 
     fn titles(menu: &Menu) -> Vec<String> {
         menu.items
@@ -66,6 +85,70 @@ mod tests {
             titles(&menus[0]),
             ["About Hushpen", "Settings…", "Hide Hushpen", "Quit Hushpen"]
         );
+    }
+
+    #[test]
+    fn the_window_menu_has_close_window() {
+        let menus = menus();
+        assert_eq!(menus[2].name, "Window");
+        assert_eq!(titles(&menus[2]), ["Close Window"]);
+    }
+
+    struct Blank;
+
+    impl gpui_kit::Render for Blank {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            _: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            gpui_kit::div()
+        }
+    }
+
+    fn open(cx: &mut gpui_kit::TestAppContext) -> gpui_kit::AnyWindowHandle {
+        cx.update(|cx| {
+            gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |_, cx| {
+                cx.new(|_| Blank)
+            })
+            .expect("open test window")
+            .0
+        })
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui_kit::test]
+    fn cmd_w_hides_the_main_window_and_keeps_the_app(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.update(install);
+        let main = open(cx);
+        let calls = cx.update(|cx| main_window::testkit::install_fake(cx, main, true));
+        cx.update_window(main, |_, window, _| window.activate_window())
+            .unwrap();
+        cx.simulate_keystrokes(main, "cmd-w");
+        cx.run_until_parked();
+        assert_eq!(calls.hidden.get(), 1);
+        assert_eq!(
+            cx.update(|cx| main_window::away(cx)),
+            Some(main_window::Away::Hidden)
+        );
+        assert!(cx.update(|cx| cx.windows().contains(&main)), "only hidden");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui_kit::test]
+    fn cmd_w_in_another_window_leaves_the_main_window_alone(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.update(install);
+        let main = open(cx);
+        let calls = cx.update(|cx| main_window::testkit::install_fake(cx, main, true));
+        let other = open(cx);
+        cx.update_window(other, |_, window, _| window.activate_window())
+            .unwrap();
+        cx.simulate_keystrokes(other, "cmd-w");
+        cx.run_until_parked();
+        assert_eq!(calls.hidden.get(), 0);
+        assert_eq!(cx.update(|cx| main_window::away(cx)), None);
     }
 
     #[test]
