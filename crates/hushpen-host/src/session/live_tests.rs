@@ -74,6 +74,7 @@ fn paired_live_forwards_new_pcm_before_close_and_discards_host_audio_on_disconne
             gpu: false,
             threads: 1,
             idle: Idle::KEEP,
+            keep: false,
         })
         .wait_timeout(wait)
         .unwrap()

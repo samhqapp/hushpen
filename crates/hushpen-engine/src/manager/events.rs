@@ -5,8 +5,8 @@ use super::{Inflight, LoadEntry, Manager, Restart};
 use crate::client::{Failure, ImportProgress, JobOutcome, Loaded, Transcription};
 use crate::engine_log::Level;
 use crate::server::model_name;
-use hushpen_core::error;
 use hushpen_core::protocol::{Event, PROTOCOL_VERSION};
+use hushpen_core::{error, memory};
 use std::time::Instant;
 
 impl Manager {
@@ -74,6 +74,7 @@ impl Manager {
                 self.model = Some(model.clone());
                 self.gpu = gpu;
                 self.current = Some(entry.spec);
+                self.held_back = None;
                 // The status is published before the answer, so a caller that reads it next sees the model.
                 self.publish();
                 if let Some(reply) = entry.reply {
@@ -150,15 +151,19 @@ impl Manager {
             "READY",
             &format!("pid={pid} version={version} gpu_available={}", on_off(gpu)),
         );
-        // A restart brings the dictation model back without anyone asking.
+        // A restart brings the dictation model back without anyone asking, when memory allows.
         if self.unsent_loads.is_empty()
             && let Some(spec) = self.current.clone()
         {
-            self.unsent_loads.push_back(LoadEntry {
-                spec,
-                discarded: false,
-                reply: None,
-            });
+            self.held_back = self.reload_refusal(&spec);
+            match &self.held_back {
+                Some(why) => self.log.write(Level::Warn, "RELOAD_HELD", why),
+                None => self.unsent_loads.push_back(LoadEntry {
+                    spec,
+                    discarded: false,
+                    reply: None,
+                }),
+            }
         }
         while let Some(entry) = self.unsent_loads.pop_front() {
             self.send_load(entry);
@@ -167,6 +172,18 @@ impl Manager {
             self.send_job(pending.job, &pending.work, pending.progress, pending.reply);
         }
         self.publish();
+    }
+
+    /// D-59: a local child reloads only when 10% of RAM stays free after the load. Load before
+    /// you speak skips the check. A paired server checks its own memory.
+    fn reload_refusal(&self, spec: &crate::LoadSpec) -> Option<String> {
+        if spec.keep || !matches!(self.spec, crate::Link::Child(_)) {
+            return None;
+        }
+        let (total, available) = memory::system()?;
+        let need = memory::need_for(&spec.path);
+        (!memory::room_after_load(total, available, need))
+            .then(|| memory::refusal(total, available, need))
     }
 
     /// Answers a job and writes its line to `engine.log`.

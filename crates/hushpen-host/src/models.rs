@@ -1,0 +1,417 @@
+//! The `models` session (D-59) and `config/models.json`: the speech and cleanup model the host
+//! runs and the Load before you speak switch, so a restart preloads the same model.
+
+use crate::session::{Download, download, fetch_model, host_cores, invalid, model_path, pin};
+use crate::{Workers, idle, lock};
+use hushpen_core::catalog::{self, ModelKind};
+use hushpen_core::memory;
+use hushpen_core::protocol::{FrameKind, read_frame, write_json};
+use hushpen_core::remote::UnloadRule;
+use hushpen_core::remote::manage::{
+    HostFile, HostStatus, InMemory, MemoryState, ModelsReply, ModelsRequest, Part,
+};
+use hushpen_engine::{EngineState, Failure, LlmSpec, LlmState, LoadSpec};
+use hushpen_remote::RemoteStream;
+use serde_json::{Value, json};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// Answers one request after another until the app closes the connection.
+pub(crate) fn serve(
+    mut stream: RemoteStream,
+    workers: &Arc<Workers>,
+    data: &Path,
+) -> io::Result<()> {
+    stream.allow_idle_wait()?;
+    while let Some(frame) = read_frame(&mut stream).map_err(io::Error::other)? {
+        if frame.kind != FrameKind::Json {
+            return Err(invalid("expected a models request"));
+        }
+        let request = serde_json::from_slice(&frame.payload)
+            .map_err(|_| invalid("invalid models request"))?;
+        let reply = answer(request, workers, data, &download);
+        let reply = serde_json::to_value(&reply).map_err(io::Error::other)?;
+        write_json(&mut stream, &reply).map_err(io::Error::other)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn answer(
+    request: ModelsRequest,
+    workers: &Arc<Workers>,
+    data: &Path,
+    download: Download,
+) -> ModelsReply {
+    let status = |workers: &Workers| ModelsReply::Status {
+        status: status(workers, data),
+    };
+    let result = match request {
+        ModelsRequest::List => Ok(ModelsReply::Files { files: list(data) }),
+        ModelsRequest::Download { part, file } => {
+            fetch_model(data, &file, kind(part), download).map(|_| ModelsReply::Done)
+        }
+        ModelsRequest::Delete { part, file } => {
+            delete(workers, data, part, &file).map(|()| ModelsReply::Done)
+        }
+        ModelsRequest::Load { part, file, force } => {
+            load(workers, data, part, &file, force).map(|()| status(workers))
+        }
+        ModelsRequest::Unload { part } => {
+            match part {
+                Part::Speech => {
+                    *lock(&workers.wanted) = None;
+                    workers.speech.unload();
+                }
+                Part::Cleanup => workers.cleanup.unload(),
+            }
+            Ok(status(workers))
+        }
+        ModelsRequest::Keep { on } => keep(workers, data, on).map(|()| status(workers)),
+        ModelsRequest::Status => Ok(status(workers)),
+    };
+    result.unwrap_or_else(|problem| ModelsReply::Failed {
+        detail: problem.to_string(),
+    })
+}
+
+fn kind(part: Part) -> ModelKind {
+    match part {
+        Part::Speech => ModelKind::Speech,
+        Part::Cleanup => ModelKind::Cleanup,
+    }
+}
+
+fn list(data: &Path) -> Vec<HostFile> {
+    let catalog = catalog::embedded();
+    [
+        (Part::Speech, &catalog.whisper),
+        (Part::Cleanup, &catalog.llm),
+    ]
+    .into_iter()
+    .flat_map(|(part, entries)| {
+        entries
+            .iter()
+            .flat_map(|entry| &entry.files)
+            .filter(move |file| model_path(data, &file.file, kind(part)).is_ok())
+            .map(move |file| HostFile {
+                part,
+                file: file.file.clone(),
+            })
+    })
+    .collect()
+}
+
+fn delete(workers: &Workers, data: &Path, part: Part, file: &str) -> io::Result<()> {
+    let (folder, pin) = pin(file, kind(part))?;
+    let memory = in_memory(workers, &saved(data), part);
+    if memory.file.as_deref() == Some(pin.file.as_str())
+        && matches!(memory.state, MemoryState::Loaded | MemoryState::Loading)
+    {
+        return Err(io::Error::other(format!(
+            "{} is in memory, unload it first",
+            pin.file
+        )));
+    }
+    hushpen_store::model_files::remove(&data.join(folder).join(&pin.file))?;
+    if part == Part::Speech
+        && lock(&workers.wanted)
+            .as_ref()
+            .is_some_and(|spec| spec.path.ends_with(&pin.file))
+    {
+        *lock(&workers.wanted) = None;
+    }
+    save(data, |saved| {
+        if saved.file(part).as_deref() == Some(pin.file.as_str()) {
+            *saved.file(part) = None;
+        }
+    })
+}
+
+/// A user's Load: waits for it, then the host runs this model for the part.
+fn load(
+    workers: &Arc<Workers>,
+    data: &Path,
+    part: Part,
+    file: &str,
+    force: bool,
+) -> io::Result<()> {
+    let path = model_path(data, file, kind(part))?;
+    if let Some((total, available)) = memory::system() {
+        let need = memory::need_for(&path);
+        if !memory::may_load(force, total, available, need) {
+            return Err(io::Error::other(memory::refusal(total, available, need)));
+        }
+    }
+    let busy = match part {
+        Part::Speech => &workers.speech_busy,
+        Part::Cleanup => &workers.cleanup_busy,
+    };
+    if busy.swap(true, Ordering::AcqRel) {
+        return Err(io::Error::other(
+            "the worker is busy, try again in a moment",
+        ));
+    }
+    let _activity = workers.job_started();
+    let wait = Duration::from_secs(120);
+    let loaded = match part {
+        Part::Speech => {
+            let spec = speech_spec(workers, path);
+            let loaded = loaded(workers.speech.load_model(spec.clone()).wait_timeout(wait));
+            if loaded.is_ok() {
+                *lock(&workers.wanted) = Some(spec);
+            }
+            loaded
+        }
+        Part::Cleanup => loaded(
+            workers
+                .cleanup
+                .load_model(LlmSpec {
+                    gpu: cfg!(target_os = "macos"),
+                    threads: hushpen_core::threads::auto_threads(host_cores()),
+                    idle: idle(*lock(&workers.cleanup_rule)),
+                    ..LlmSpec::new(path)
+                })
+                .wait_timeout(wait),
+        ),
+    };
+    busy.store(false, Ordering::Release);
+    loaded?;
+    remember(data, part, file);
+    Ok(())
+}
+
+fn loaded<T>(result: Option<Result<T, Failure>>) -> io::Result<()> {
+    match result {
+        Some(Ok(_)) => Ok(()),
+        Some(Err(failure)) => Err(io::Error::other(failure.detail)),
+        None => Err(io::Error::other("the model load timed out")),
+    }
+}
+
+/// The last session's GPU and threads, else this host's own.
+fn speech_spec(workers: &Workers, path: PathBuf) -> LoadSpec {
+    let keep = workers.keep.load(Ordering::Acquire);
+    let previous = lock(&workers.wanted).clone();
+    LoadSpec {
+        path,
+        gpu: previous
+            .as_ref()
+            .map_or(cfg!(target_os = "macos"), |spec| spec.gpu),
+        threads: previous.as_ref().map_or_else(
+            || hushpen_core::threads::auto_threads(host_cores()),
+            |spec| spec.threads,
+        ),
+        idle: idle(workers.session_rule(*lock(&workers.speech_rule))),
+        keep,
+    }
+}
+
+fn keep(workers: &Arc<Workers>, data: &Path, on: bool) -> io::Result<()> {
+    workers.keep.store(on, Ordering::Release);
+    save(data, |saved| saved.keep = on)?;
+    // D-59: turning the switch off sets the idle rule to unload after 15 minutes.
+    let rule = if on {
+        UnloadRule::KeepLoaded
+    } else {
+        UnloadRule::AfterIdle(15)
+    };
+    if rule.allowed_on(workers.os) {
+        workers.set_unload_rule(rule);
+    }
+    if !on {
+        if let Some(spec) = lock(&workers.wanted).as_mut() {
+            spec.keep = false;
+            spec.idle = idle(rule);
+        }
+        return Ok(());
+    }
+    match saved(data).speech {
+        Some(file) => load(workers, data, Part::Speech, &file, true),
+        None => Ok(()),
+    }
+}
+
+/// At host start: restore the switch and, when it is on, load the saved speech model.
+pub fn preload(workers: &Arc<Workers>, data: &Path) {
+    let saved = saved(data);
+    if !saved.keep {
+        return;
+    }
+    workers.keep.store(true, Ordering::Release);
+    workers.set_unload_rule(UnloadRule::KeepLoaded);
+    if let Some(file) = saved.speech
+        && let Ok(path) = model_path(data, &file, ModelKind::Speech)
+    {
+        let spec = speech_spec(workers, path);
+        *lock(&workers.wanted) = Some(spec.clone());
+        drop(workers.speech.load_model(spec));
+    }
+}
+
+fn status(workers: &Workers, data: &Path) -> HostStatus {
+    let saved = saved(data);
+    let (total, available) = memory::system().unwrap_or((0, 0));
+    HostStatus {
+        speech: in_memory(workers, &saved, Part::Speech),
+        cleanup: in_memory(workers, &saved, Part::Cleanup),
+        keep: workers.keep.load(Ordering::Acquire),
+        total,
+        available,
+    }
+}
+
+fn in_memory(workers: &Workers, saved: &Saved, part: Part) -> InMemory {
+    let (pid, model, loading, down, held_back) = match part {
+        Part::Speech => {
+            let status = workers.speech.status();
+            let wanted = lock(&workers.wanted).is_some();
+            (
+                status.pid,
+                status.model.is_some(),
+                status.state == EngineState::Loading,
+                matches!(status.state, EngineState::Backoff | EngineState::Stopped),
+                status.held_back.filter(|_| wanted),
+            )
+        }
+        Part::Cleanup => {
+            let status = workers.cleanup.status();
+            (
+                status.pid,
+                status.model.is_some(),
+                status.state == LlmState::Loading,
+                matches!(status.state, LlmState::Backoff | LlmState::Stopped),
+                None,
+            )
+        }
+    };
+    let file = match part {
+        Part::Speech => saved.speech.clone(),
+        Part::Cleanup => saved.cleanup.clone(),
+    };
+    let need = file
+        .as_deref()
+        .map_or(0, |file| memory::need_for(Path::new(file)));
+    let bytes = pid.and_then(memory::resident).unwrap_or(0);
+    // The child keeps its model name after an idle unload, so a quarter of the need in RAM
+    // tells a loaded model from an empty worker.
+    let (state, detail) = if loading {
+        (MemoryState::Loading, None)
+    } else if down {
+        (
+            MemoryState::Failed,
+            Some("the worker stopped and restarts by itself".to_owned()),
+        )
+    } else if model && bytes >= need / 4 {
+        (MemoryState::Loaded, None)
+    } else {
+        (MemoryState::NotLoaded, held_back)
+    };
+    InMemory {
+        file,
+        bytes: if state == MemoryState::Loaded {
+            bytes
+        } else {
+            0
+        },
+        state,
+        need,
+        detail,
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Saved {
+    pub(crate) speech: Option<String>,
+    pub(crate) cleanup: Option<String>,
+    pub(crate) keep: bool,
+}
+
+impl Saved {
+    fn file(&mut self, part: Part) -> &mut Option<String> {
+        match part {
+            Part::Speech => &mut self.speech,
+            Part::Cleanup => &mut self.cleanup,
+        }
+    }
+}
+
+fn state_path(data: &Path) -> PathBuf {
+    data.join("config/models.json")
+}
+
+pub(crate) fn saved(data: &Path) -> Saved {
+    let Ok(text) = std::fs::read_to_string(state_path(data)) else {
+        return Saved::default();
+    };
+    let value: Value = serde_json::from_str(&text).unwrap_or_default();
+    let file = |key: &str| value[key].as_str().map(str::to_owned);
+    Saved {
+        speech: file("speech"),
+        cleanup: file("cleanup"),
+        keep: value["keep"].as_bool().unwrap_or(false),
+    }
+}
+
+/// One writer at a time, so two sessions never lose each other's change.
+static SAVING: Mutex<()> = Mutex::new(());
+
+fn save(data: &Path, change: impl FnOnce(&mut Saved)) -> io::Result<()> {
+    let _one = lock(&SAVING);
+    let mut saved = saved(data);
+    change(&mut saved);
+    let value = json!({"speech": saved.speech, "cleanup": saved.cleanup, "keep": saved.keep});
+    std::fs::create_dir_all(data.join("config"))?;
+    hushpen_store::atomic::write(&state_path(data), value.to_string().as_bytes())
+        .map_err(io::Error::other)
+}
+
+/// A model loaded for a part becomes the one the host runs and preloads.
+pub(crate) fn remember(data: &Path, part: Part, file: &str) {
+    if let Err(problem) = save(data, |saved| *saved.file(part) = Some(file.to_owned())) {
+        log::warn!("MODELS_SAVE_FAILED {problem}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keep_forces_keep_loaded_and_unload_clears_the_wanted_model() {
+        let directory = tempfile::tempdir().unwrap();
+        let data = directory.path();
+        let missing = data.join("missing-worker");
+        let workers = Workers::start(missing.clone(), missing, data).unwrap();
+        let offline: Download = &|_| Err("offline".to_owned());
+        assert_eq!(
+            workers.session_rule(UnloadRule::AfterIdle(5)),
+            UnloadRule::AfterIdle(5)
+        );
+        let reply = answer(ModelsRequest::Keep { on: true }, &workers, data, offline);
+        assert!(matches!(reply, ModelsReply::Status { status } if status.keep));
+        assert_eq!(
+            workers.session_rule(UnloadRule::AfterIdle(5)),
+            UnloadRule::KeepLoaded
+        );
+        assert!(saved(data).keep);
+
+        *lock(&workers.wanted) = Some(LoadSpec {
+            path: data.join("model.bin"),
+            gpu: false,
+            threads: 1,
+            idle: hushpen_core::idle::Idle::KEEP,
+            keep: true,
+        });
+        answer(
+            ModelsRequest::Unload { part: Part::Speech },
+            &workers,
+            data,
+            offline,
+        );
+        assert!(lock(&workers.wanted).is_none());
+        workers.shutdown();
+    }
+}

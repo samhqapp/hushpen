@@ -117,6 +117,8 @@ struct Manager {
     model: Option<String>,
     gpu: bool,
     restarts: u32,
+    /// Why the restart reload of `current` waits, until a load or an unload.
+    held_back: Option<String>,
     stopped: bool,
 }
 
@@ -144,6 +146,7 @@ impl Manager {
             model: None,
             gpu: false,
             restarts: 0,
+            held_back: None,
             stopped: false,
         }
     }
@@ -218,6 +221,7 @@ impl Manager {
             status.model = self.model.clone();
             status.gpu = self.gpu;
             status.restarts = self.restarts;
+            status.held_back = self.held_back.clone();
         });
     }
 }

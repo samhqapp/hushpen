@@ -77,6 +77,8 @@ pub struct LoadSpec {
     pub threads: usize,
     /// What the child does with the model after a stretch without a job.
     pub idle: Idle,
+    /// Load before you speak: never idle-unload, reload after a crash with no memory check.
+    pub keep: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,6 +162,8 @@ pub struct Status {
     pub gpu: bool,
     /// How many times the child went down and was scheduled to restart.
     pub restarts: u32,
+    /// Why the model did not come back after a restart, such as too little free memory.
+    pub held_back: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -246,6 +250,7 @@ impl Shared {
                 model: None,
                 gpu: false,
                 restarts: 0,
+                held_back: None,
             }),
             changed: Condvar::new(),
         }

@@ -2,6 +2,7 @@
 
 mod health;
 mod list;
+pub mod manage;
 mod pairing;
 
 pub use health::{Health, Probe, Status};

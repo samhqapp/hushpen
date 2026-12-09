@@ -69,6 +69,7 @@ pub(super) fn load_spec(path: &Path) -> LoadSpec {
         gpu: false,
         threads: 2,
         idle: Idle::KEEP,
+        keep: false,
     }
 }
 

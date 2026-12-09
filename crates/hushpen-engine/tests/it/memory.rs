@@ -73,6 +73,7 @@ fn load(client: &EngineClient, model: &Path, threads: usize) -> String {
             gpu: std::env::var("HUSHPEN_MEM_GPU").map_or(true, |value| value != "0"),
             threads,
             idle: Idle::KEEP,
+            keep: false,
         })
         .wait()
         .expect("load")
@@ -157,6 +158,7 @@ fn engine_memory_over_many_clips() {
             gpu,
             threads: hushpen_core::threads::auto_threads(cpus),
             idle: Idle::KEEP,
+            keep: false,
         })
         .wait()
         .expect("load");
