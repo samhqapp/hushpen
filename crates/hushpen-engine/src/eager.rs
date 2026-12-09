@@ -10,8 +10,13 @@
 //! every sample is in exactly one part. The parts' texts join with a space, in spoken order.
 //! A part with seconds of speech that no word covers is decoded again with the part before it
 //! (see `add_part`).
+//!
+//! Whisper reads audio in 30 s blocks and pads a shorter part to a full block, so its parts are
+//! at least [`WHISPER_PART`]. A model that reads slower than real time in this dictation stops
+//! cutting, and the rest is read in one piece at the end: eager never adds to the wait.
 
 use std::ops::Range;
+use std::time::Duration;
 
 use crate::asr::{CancelFlag, EngineError, PcmSource, TranscribeOptions, Transcript};
 
@@ -20,7 +25,10 @@ const RATE: usize = 16_000;
 const FRAME: usize = 512;
 const PAUSE_MS: usize = 600;
 const LONG_PART_PAUSE_MS: usize = 300;
-const MIN_PART: usize = 5 * RATE;
+pub(crate) const MIN_PART: usize = 5 * RATE;
+/// Cut at the next pause after this, so a part about fills one 30 s Whisper block once the
+/// Whisper VAD drops its pauses.
+pub(crate) const WHISPER_PART: usize = 27 * RATE;
 const LONG_PART: usize = 20 * RATE;
 /// The detector looks at the last 2.5 s every 0.5 s. Its first 0.5 s only warms the model up:
 /// Silero starts each call from a fresh state, so its first frames read as quiet.
@@ -97,12 +105,13 @@ fn next_cut(
     floor: usize,
     checked: &mut usize,
     speech_end: &mut Option<usize>,
+    min_part: usize,
     detect: &mut Detector,
 ) -> Option<usize> {
     while *checked + STEP <= pcm.len() {
         *checked += STEP;
         let end = *checked;
-        if end - start < MIN_PART {
+        if end - start < min_part {
             continue;
         }
         let from = end.saturating_sub(WINDOW).max(start);
@@ -117,7 +126,7 @@ fn next_cut(
         };
         if let Some(quiet) = pause(&probs, from, warm_up, speech_end, pause_ms) {
             let cut = quietest(pcm, quiet);
-            if cut - start >= MIN_PART {
+            if cut - start >= min_part {
                 *speech_end = None;
                 *checked = cut;
                 return Some(cut);
@@ -225,7 +234,9 @@ fn add_part(
 
 /// Follows a growing recording, transcribes each finished part while the user still talks,
 /// and returns the whole text once the recording closes. With no cut (a short dictation, or no
-/// detector) this is the same single transcription as before.
+/// detector) this is the same single transcription as before. Parts are at least `min_part`
+/// long; `clock` is the time since any fixed point, to tell how fast the model reads.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn transcribe(
     source: &mut dyn PcmSource,
     options: &TranscribeOptions,
@@ -233,10 +244,13 @@ pub(crate) fn transcribe(
     partial: &mut dyn FnMut(&str),
     detect: &mut Detector,
     decode: &mut Decode,
+    min_part: usize,
+    clock: &dyn Fn() -> Duration,
 ) -> Result<Transcript, EngineError> {
     let mut pcm = Vec::new();
     let mut parts: Vec<(usize, Transcript)> = Vec::new();
     let (mut start, mut floor, mut checked, mut speech_end) = (0, 0, 0, None);
+    let (mut busy, mut slow) = (Duration::ZERO, false);
     let mut options = options.clone();
     loop {
         if cancel.is_cancelled() {
@@ -244,12 +258,27 @@ pub(crate) fn transcribe(
         }
         let more = source.read(&mut pcm)?;
         while more
-            && let Some(cut) = next_cut(&pcm, start, floor, &mut checked, &mut speech_end, detect)
+            && !slow
+            && let Some(cut) = next_cut(
+                &pcm,
+                start,
+                floor,
+                &mut checked,
+                &mut speech_end,
+                min_part,
+                detect,
+            )
         {
             floor = cut;
+            let began = clock();
+            let added = add_part(&pcm, (start, cut), &mut parts, &options, detect, decode)?;
+            busy += clock().saturating_sub(began);
+            // A model that reads the talk so far slower than it was spoken only falls further
+            // behind with each part: the rest goes in one piece at the end.
+            slow = busy > Duration::from_secs_f64(cut as f64 / RATE as f64);
             // A first part with no words keeps its audio for the next part, which must end in
             // a later pause, so no words are lost.
-            if !add_part(&pcm, (start, cut), &mut parts, &options, detect, decode)? {
+            if !added {
                 continue;
             }
             start = cut;

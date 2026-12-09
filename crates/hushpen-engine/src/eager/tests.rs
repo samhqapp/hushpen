@@ -1,7 +1,29 @@
 use super::*;
 use crate::asr::Segment;
 use std::cell::RefCell;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// Eager dictation with the usual 5 s parts and a real clock.
+fn transcribe(
+    source: &mut dyn PcmSource,
+    options: &TranscribeOptions,
+    cancel: &CancelFlag,
+    partial: &mut dyn FnMut(&str),
+    detect: &mut Detector,
+    decode: &mut Decode,
+) -> Result<Transcript, EngineError> {
+    let started = Instant::now();
+    super::transcribe(
+        source,
+        options,
+        cancel,
+        partial,
+        detect,
+        decode,
+        MIN_PART,
+        &|| started.elapsed(),
+    )
+}
 
 /// Loud noise for speech, near zero for a pause.
 fn audio(plan: &[(bool, f32)]) -> Vec<f32> {
@@ -333,6 +355,63 @@ fn retries_never_decode_the_recording_again_and_again() {
         "decoded {decoded} of {}",
         pcm.len()
     );
+}
+
+/// Whisper pads every part to a 30 s block, so short parts would each cost a full block.
+#[test]
+fn whisper_parts_about_fill_its_30_s_block() {
+    let plan: Vec<(bool, f32)> = (0..10).flat_map(|_| [(true, 6.0), (false, 1.0)]).collect();
+    let pcm = audio(&plan);
+    let mut lengths = Vec::new();
+    super::transcribe(
+        &mut Growing { pcm: &pcm, at: 0 },
+        &TranscribeOptions::default(),
+        &CancelFlag::new(),
+        &mut |_| {},
+        &mut loudness,
+        &mut |part, _| {
+            lengths.push(part.len());
+            Ok(said("words", part.len()))
+        },
+        WHISPER_PART,
+        &|| Duration::ZERO,
+    )
+    .unwrap();
+    assert!(lengths.len() >= 2, "{lengths:?}");
+    let (last, cut) = lengths.split_last().unwrap();
+    assert!(
+        cut.iter().all(|&len| (27 * RATE..30 * RATE).contains(&len)),
+        "{lengths:?}"
+    );
+    assert!(*last > 0);
+}
+
+/// A model that reads slower than the user talks would add to the wait with every part, so
+/// it stops cutting and reads the rest in one piece at the end.
+#[test]
+fn a_model_slower_than_real_time_reads_the_rest_in_one_piece() {
+    let plan: Vec<(bool, f32)> = (0..6).flat_map(|_| [(true, 6.0), (false, 1.0)]).collect();
+    let pcm = audio(&plan);
+    let now = std::cell::Cell::new(Duration::ZERO);
+    let mut lengths = Vec::new();
+    super::transcribe(
+        &mut Growing { pcm: &pcm, at: 0 },
+        &TranscribeOptions::default(),
+        &CancelFlag::new(),
+        &mut |_| {},
+        &mut loudness,
+        &mut |part, _| {
+            // Two seconds of reading for each second of talk.
+            now.set(now.get() + Duration::from_secs_f64(2.0 * part.len() as f64 / RATE as f64));
+            lengths.push(part.len());
+            Ok(said("words", part.len()))
+        },
+        MIN_PART,
+        &|| now.get(),
+    )
+    .unwrap();
+    assert_eq!(lengths.len(), 2, "{lengths:?}");
+    assert_eq!(lengths.iter().sum::<usize>(), pcm.len(), "{lengths:?}");
 }
 
 #[test]

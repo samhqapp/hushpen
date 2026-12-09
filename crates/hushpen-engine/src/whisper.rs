@@ -187,6 +187,10 @@ impl AsrEngine for WhisperEngine {
         self.gpu
     }
 
+    fn eager_min_part(&self) -> usize {
+        crate::eager::WHISPER_PART
+    }
+
     fn page_out(&mut self) -> std::io::Result<u64> {
         crate::pageout::page_out(&self.weights)
     }
