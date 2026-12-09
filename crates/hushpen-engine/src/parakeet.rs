@@ -149,6 +149,7 @@ impl ParakeetEngine {
         pcm: &[f32],
         cancel: &CancelFlag,
     ) -> Result<Vec<Segment>, EngineError> {
+        let pcm = &crate::vad::even_level(pcm);
         let speech = self
             .vad
             .segments_from_samples(crate::vad::params(), pcm)

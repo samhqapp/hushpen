@@ -20,6 +20,57 @@ fn silence_after_speech_has_no_text() {
     }
 }
 
+fn rms(pcm: &[f32]) -> f32 {
+    (pcm.iter().map(|s| s * s).sum::<f32>() / pcm.len() as f32).sqrt()
+}
+
+/// A far or low mic: the speech detector once heard this as silence and dropped every word.
+#[test]
+fn quiet_speech_is_heard_and_noise_alone_stays_empty() {
+    let mut engine = load(false);
+    let speech = read_wav(&short_wav());
+    // -60 dBFS average, like the quiet FLEURS recordings the detector skipped.
+    let scale = 0.001 / rms(&speech);
+    let mut quiet = vec![0.0; 16_000];
+    quiet.extend(speech.iter().map(|s| s * scale));
+    quiet.resize(quiet.len() + 16_000, 0.0);
+    let heard = engine
+        .transcribe(&quiet, &english(), &CancelFlag::new())
+        .unwrap();
+    assert_expected_words(&heard.text);
+
+    // Room noise alone: white hiss and low rumble, quiet to loud, 10 s each.
+    let mut seed = 1u32;
+    let white: Vec<f32> = (0..16_000 * 10)
+        .map(|_| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            seed as f32 / u32::MAX as f32 * 2.0 - 1.0
+        })
+        .collect();
+    let mut level = 0.0;
+    let rumble: Vec<f32> = white
+        .iter()
+        .map(|s| {
+            level = level * 0.995 + s * 0.05;
+            level
+        })
+        .collect();
+    for noise in [&white, &rumble] {
+        for dbfs in [-60.0f32, -45.0, -30.0] {
+            let scale = 10f32.powf(dbfs / 20.0) / rms(noise);
+            let pcm: Vec<f32> = noise.iter().map(|s| s * scale).collect();
+            let result = engine
+                .transcribe(&pcm, &english(), &CancelFlag::new())
+                .unwrap();
+            assert!(
+                result.text.is_empty(),
+                "noise at {dbfs} dBFS: {}",
+                result.text
+            );
+        }
+    }
+}
+
 #[test]
 fn silence_gaps_keep_words_and_original_timestamps() {
     let mut engine = load(false);
