@@ -208,16 +208,24 @@ pub trait AsrEngine {
     fn gpu_in_use(&self) -> bool;
 
     /// Decode a growing microphone recording and report its current text after each change.
+    /// Models without their own live decoder transcribe it eagerly: each part that ends in a
+    /// pause is done while the user still talks (see `eager`).
     fn transcribe_live(
         &mut self,
-        _source: &mut dyn PcmSource,
-        _options: &TranscribeOptions,
-        _cancel: &CancelFlag,
-        _partial: &mut dyn FnMut(&str),
+        source: &mut dyn PcmSource,
+        options: &TranscribeOptions,
+        cancel: &CancelFlag,
+        partial: &mut dyn FnMut(&str),
     ) -> Result<Transcript, EngineError> {
-        Err(EngineError::Failed(
-            "This model does not support live dictation.".into(),
-        ))
+        let mut silero = crate::eager::silero();
+        let mut no_cuts = |_: &[f32]| None;
+        let detect: &mut crate::eager::Detector = match &mut silero {
+            Some(silero) => silero.as_mut(),
+            None => &mut no_cuts,
+        };
+        crate::eager::transcribe(source, options, cancel, partial, detect, &mut |pcm, options| {
+            self.transcribe(pcm, options, cancel)
+        })
     }
 
     /// Transcribe 16 kHz mono `f32` samples as `source` gives them. Setting `cancel` makes this

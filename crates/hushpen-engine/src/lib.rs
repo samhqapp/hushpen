@@ -8,6 +8,7 @@ mod client;
 #[allow(unsafe_code)]
 mod cohere;
 mod cpu;
+mod eager;
 mod engine_log;
 mod entry;
 mod in_process;

@@ -347,10 +347,11 @@ impl Controller {
         draft: Option<super::live::Draft>,
         cx: &Context<Self>,
     ) {
+        // Every model starts at capture: Nemotron types as it hears, the others transcribe each
+        // finished sentence while the user still talks (D-60).
         let models = self.models.read(cx);
-        if models.effective() != SPEECH_UNIFIED {
-            return;
-        }
+        let model = models.effective().to_owned();
+        let unified = model == SPEECH_UNIFIED;
         let local = self
             .engine
             .live_client
@@ -362,19 +363,28 @@ impl Controller {
         let language = self.language();
         let spec = TranscribeSpec {
             wav_path: wav.to_owned(),
-            language: live_language(&language),
-            prompt: None,
+            language: if unified {
+                live_language(&language)
+            } else {
+                dictation_language(&model, &language)
+            },
+            prompt: dictionary::prompt_for_model(&model, &self.dictionary()),
         };
-        let partial: hushpen_engine::PartialSink = Arc::new(move |text| {
-            let _ = events.unbounded_send((AppEvent::PartialText { session, text }, None));
-        });
+        // Only Nemotron's text shows while the user talks; eager parts stay hidden until stop.
+        let partial: hushpen_engine::PartialSink = if unified {
+            Arc::new(move |text| {
+                let _ = events.unbounded_send((AppEvent::PartialText { session, text }, None));
+            })
+        } else {
+            Arc::new(|_| {})
+        };
         let (writer, partial) = super::live::Writer::for_draft(draft, partial);
         let token = Arc::new(CancelToken::default());
         let live = if route.ids().iter().any(|id| id != THIS_COMPUTER) {
             let Some(load) = crate::engine_host::wanted_load(
                 &self.storage.settings.values(),
                 &self.storage.data.whisper_models_dir(),
-                SPEECH_UNIFIED,
+                &model,
                 std::thread::available_parallelism().map_or(2, usize::from),
             ) else {
                 return;
@@ -411,6 +421,7 @@ impl Controller {
         run.cancel = Some(token);
         run.live = Some(super::runs::Live {
             job: live,
+            model,
             language,
         });
     }
@@ -525,9 +536,10 @@ impl Controller {
 
     pub(super) fn transcribe(&mut self, session: u64, model: &str, queue: &mut VecDeque<AppEvent>) {
         let (live, model, language) = match self.run_of(session).live.take() {
-            Some(live) => (Some(live.job), SPEECH_UNIFIED, live.language),
-            None => (None, model, self.language()),
+            Some(live) => (Some(live.job), live.model, live.language),
+            None => (None, model.to_owned(), self.language()),
         };
+        let model = model.as_str();
         let prompt = dictionary::prompt_for_model(model, &self.dictionary());
         let run = self.run_of(session);
         let Some(wav) = run.wav.clone() else {
@@ -574,9 +586,10 @@ impl Controller {
                 ));
                 return;
             }
-            let outcome = if let Some(job) = live {
-                job.finish(&token)
-            } else if routing.settings.enabled {
+            let whole = |spec, token| {
+                if !routing.settings.enabled {
+                    return engine(spec, token);
+                }
                 match load {
                     Some(load) => routing.speech(load, spec, token, engine, None, |notice| {
                         lock(&found).remote_notice = Some(notice)
@@ -586,8 +599,18 @@ impl Controller {
                         "No speech model is selected.",
                     )),
                 }
-            } else {
-                engine(spec, token)
+            };
+            let outcome = match live.map(|job| job.finish(&token)) {
+                // A live job that failed (an older paired host, a lost connection) still has
+                // the whole recording on disk: transcribe it the usual way.
+                Some(JobOutcome::Failed(failure))
+                    if failure.code != ENGINE_NO_SPEECH && !token.is_cancelled() =>
+                {
+                    log::warn!("{} live dictation failed, transcribing it whole", failure.code);
+                    whole(spec, token)
+                }
+                Some(outcome) => outcome,
+                None => whole(spec, token),
             };
             let event = match outcome {
                 JobOutcome::Done(done) => {

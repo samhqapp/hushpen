@@ -212,6 +212,7 @@ fn read_requests(
                 job,
                 wav_path,
                 language,
+                prompt,
             } => {
                 let closed = Arc::new(AtomicBool::new(false));
                 if register(jobs, job, output, Some(Arc::clone(&closed))) {
@@ -220,7 +221,8 @@ fn read_requests(
                         wav_path: PathBuf::from(wav_path),
                         options: TranscribeOptions {
                             language,
-                            ..Default::default()
+                            prompt,
+                            translate: false,
                         },
                         capture_closed: Some(closed),
                     });
@@ -969,6 +971,7 @@ mod tests {
             job: 1,
             wav_path: path.to_string_lossy().into_owned(),
             language: None,
+            prompt: None,
         });
         writer.write(&[0.25; 16000]).unwrap();
         let first = session.next();

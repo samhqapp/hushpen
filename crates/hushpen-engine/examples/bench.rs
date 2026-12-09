@@ -3,6 +3,8 @@
 //! the app's default options. Prints one JSON line per load and per run; the load is not timed
 //! into a run. On macOS each run line also carries the process phys_footprint and its peak.
 //! usage: bench <model> <detector> <runs> <wav>...
+//! BENCH_EAGER=1 plays each WAV in real time into live dictation, as the microphone would, and
+//! times Stop (the last sample) to text; a plain run's secs is that time for a batch decode.
 //! The site's bench clips and the 5, 10 and 30 minute files hold private speech: keep them and
 //! the output outside the repository.
 
@@ -12,7 +14,34 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// The WAV as the microphone gives it: 100 ms at a time, no faster than real time.
+struct RealTime<'a> {
+    pcm: &'a [f32],
+    at: usize,
+    started: Instant,
+    stopped: Option<Instant>,
+}
+
+impl hushpen_engine::PcmSource for RealTime<'_> {
+    fn read(&mut self, out: &mut Vec<f32>) -> Result<bool, hushpen_engine::EngineError> {
+        let end = (self.at + 1600).min(self.pcm.len());
+        let due = self.started + Duration::from_secs_f64(end as f64 / 16_000.0);
+        std::thread::sleep(due.saturating_duration_since(Instant::now()));
+        out.extend_from_slice(&self.pcm[self.at..end]);
+        self.at = end;
+        let more = end < self.pcm.len();
+        if !more {
+            self.stopped.get_or_insert_with(Instant::now);
+        }
+        Ok(more)
+    }
+
+    fn fraction_read(&self) -> f32 {
+        0.0
+    }
+}
 
 fn read_wav(path: &str) -> Vec<f32> {
     let mut reader = hound::WavReader::open(path).expect("wav");
@@ -91,10 +120,23 @@ fn main() {
                 })
             };
             let start = Instant::now();
-            let out = engine
-                .transcribe(&pcm, &transcribe, &CancelFlag::new())
-                .expect("transcribe");
-            let secs = start.elapsed().as_secs_f64();
+            let (out, secs) = if std::env::var_os("BENCH_EAGER").is_some() {
+                let mut source = RealTime {
+                    pcm: &pcm,
+                    at: 0,
+                    started: start,
+                    stopped: None,
+                };
+                let out = engine
+                    .transcribe_live(&mut source, &transcribe, &CancelFlag::new(), &mut |_| {})
+                    .expect("transcribe");
+                (out, source.stopped.unwrap_or(start).elapsed().as_secs_f64())
+            } else {
+                let out = engine
+                    .transcribe(&pcm, &transcribe, &CancelFlag::new())
+                    .expect("transcribe");
+                (out, start.elapsed().as_secs_f64())
+            };
             done.store(true, Ordering::Relaxed);
             sampler.join().unwrap();
             let (mb, peak) = footprint_mb();

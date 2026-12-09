@@ -1,0 +1,191 @@
+use super::*;
+use crate::asr::Segment;
+use std::cell::RefCell;
+use std::time::Duration;
+
+/// Loud noise for speech, near zero for a pause.
+fn audio(plan: &[(bool, f32)]) -> Vec<f32> {
+    let mut pcm = Vec::new();
+    for &(speech, seconds) in plan {
+        let n = (seconds * RATE as f32) as usize;
+        pcm.extend((0..n).map(|i| {
+            let wave = ((i * 7919) % 200) as f32 / 100.0 - 1.0;
+            if speech { 0.3 * wave } else { 0.001 * wave }
+        }));
+    }
+    pcm
+}
+
+/// A detector that hears speech where the frame is loud, like Silero on clean audio.
+fn loudness(pcm: &[f32]) -> Option<Vec<f32>> {
+    Some(
+        pcm.chunks(FRAME)
+            .map(|frame| {
+                let rms = (frame.iter().map(|s| s * s).sum::<f32>() / frame.len() as f32).sqrt();
+                if rms > 0.05 { 0.9 } else { 0.1 }
+            })
+            .collect(),
+    )
+}
+
+/// A recording that grows by 100 ms per read, as the microphone writes it.
+struct Growing<'a> {
+    pcm: &'a [f32],
+    at: usize,
+}
+
+impl PcmSource for Growing<'_> {
+    fn read(&mut self, out: &mut Vec<f32>) -> Result<bool, EngineError> {
+        if self.at >= self.pcm.len() {
+            return Ok(false);
+        }
+        let end = (self.at + RATE / 10).min(self.pcm.len());
+        out.extend_from_slice(&self.pcm[self.at..end]);
+        self.at = end;
+        Ok(true)
+    }
+
+    fn fraction_read(&self) -> f32 {
+        0.0
+    }
+}
+
+fn said(text: &str, samples: usize) -> Transcript {
+    Transcript {
+        text: text.into(),
+        language: "en".into(),
+        segments: vec![Segment {
+            start_ms: 0,
+            end_ms: (samples * 1000 / RATE) as u64,
+            text: text.into(),
+        }],
+    }
+}
+
+/// Runs a dictation and returns the text and each part's sample range.
+fn run(pcm: &[f32], mut wait: impl FnMut(usize)) -> (Transcript, Vec<Range<usize>>) {
+    let parts = RefCell::new(Vec::<Range<usize>>::new());
+    let result = transcribe(
+        &mut Growing { pcm, at: 0 },
+        &TranscribeOptions::default(),
+        &CancelFlag::new(),
+        &mut |_| {},
+        &mut loudness,
+        &mut |part, _| {
+            // Each part starts where the last ended and holds the same samples as the recording.
+            let start = parts.borrow().last().map_or(0, |last| last.end);
+            assert_eq!(part, &pcm[start..start + part.len()]);
+            let index = parts.borrow().len();
+            parts.borrow_mut().push(start..start + part.len());
+            wait(index);
+            Ok(said(&format!("part{index}"), part.len()))
+        },
+    )
+    .unwrap();
+    (result, parts.into_inner())
+}
+
+#[test]
+fn a_cut_lands_only_inside_a_pause_and_every_sample_is_in_one_part() {
+    // 6 s of speech, a 1 s pause, 3 s of speech.
+    let pcm = audio(&[(true, 6.0), (false, 1.0), (true, 3.0)]);
+    let (_, parts) = run(&pcm, |_| {});
+    assert_eq!(parts.len(), 2, "{parts:?}");
+    let cut = parts[0].end;
+    // At least 100 ms of quiet on each side of the cut.
+    assert!((6 * RATE + RATE / 10..7 * RATE - RATE / 10).contains(&cut), "cut at {cut}");
+    assert_eq!(parts[0].start, 0);
+    assert_eq!(parts[1], cut..pcm.len(), "no gap and no overlap");
+}
+
+#[test]
+fn a_short_pause_or_a_short_dictation_is_never_cut() {
+    let short_pause = audio(&[(true, 6.0), (false, 0.4), (true, 3.0)]);
+    assert_eq!(run(&short_pause, |_| {}).1.len(), 1);
+    let short = audio(&[(true, 3.0), (false, 1.0), (true, 1.0)]);
+    assert_eq!(run(&short, |_| {}).1, [0..short.len()]);
+}
+
+#[test]
+fn silence_before_any_speech_is_not_a_cut() {
+    let pcm = audio(&[(false, 7.0), (true, 2.0)]);
+    let parts = run(&pcm, |_| {}).1;
+    assert_eq!(parts.len(), 1, "{parts:?}");
+}
+
+#[test]
+fn a_long_part_takes_a_shorter_pause() {
+    let pcm = audio(&[(true, 21.0), (false, 0.4), (true, 2.0)]);
+    let (_, parts) = run(&pcm, |_| {});
+    assert_eq!(parts.len(), 2, "{parts:?}");
+    assert!((21 * RATE..21 * RATE + 2 * RATE / 5).contains(&parts[0].end));
+}
+
+/// Parts run one at a time on the same engine, so a slow first part still comes first: the
+/// second cannot start, let alone finish, before it.
+#[test]
+fn text_keeps_spoken_order_when_the_first_part_is_slow() {
+    let pcm = audio(&[
+        (true, 6.0),
+        (false, 1.0),
+        (true, 6.0),
+        (false, 1.0),
+        (true, 2.0),
+    ]);
+    let (result, parts) = run(&pcm, |index| {
+        if index == 0 {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    });
+    assert_eq!(parts.len(), 3);
+    assert_eq!(result.text, "part0 part1 part2");
+    let starts: Vec<u64> = result.segments.iter().map(|s| s.start_ms).collect();
+    assert!(starts.is_sorted(), "{starts:?}");
+    assert_eq!(starts[1], (parts[1].start * 1000 / RATE) as u64);
+}
+
+#[test]
+fn parts_after_the_first_keep_its_language() {
+    let pcm = audio(&[(true, 6.0), (false, 1.0), (true, 2.0)]);
+    let asked = RefCell::new(Vec::new());
+    transcribe(
+        &mut Growing { pcm: &pcm, at: 0 },
+        &TranscribeOptions {
+            language: Some("auto:en,de".into()),
+            ..Default::default()
+        },
+        &CancelFlag::new(),
+        &mut |_| {},
+        &mut loudness,
+        &mut |part, options| {
+            asked.borrow_mut().push(options.language.clone());
+            let mut said = said("words", part.len());
+            said.language = "de".into();
+            Ok(said)
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        asked.into_inner(),
+        [Some("auto:en,de".into()), Some("de".into())]
+    );
+}
+
+#[test]
+fn without_a_detector_the_dictation_is_one_part() {
+    let pcm = audio(&[(true, 6.0), (false, 1.0), (true, 3.0)]);
+    let mut calls = 0;
+    let result = transcribe(
+        &mut Growing { pcm: &pcm, at: 0 },
+        &TranscribeOptions::default(),
+        &CancelFlag::new(),
+        &mut |_| {},
+        &mut |_| None,
+        &mut |part, _| {
+            calls += 1;
+            Ok(said("whole", part.len()))
+        },
+    )
+    .unwrap();
+    assert_eq!((calls, result.text.as_str()), (1, "whole"));
+}

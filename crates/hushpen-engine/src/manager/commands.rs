@@ -226,6 +226,7 @@ impl Manager {
                 job,
                 wav_path: spec.wav_path.to_string_lossy().into_owned(),
                 language: spec.language.clone(),
+                prompt: spec.prompt.clone(),
             },
             Work::Import(spec) => Request::ImportFile {
                 job,

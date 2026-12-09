@@ -43,6 +43,7 @@ pub(super) struct Run {
 
 pub(super) struct Live {
     pub job: crate::remote_jobs::LiveJob,
+    pub model: String,
     pub language: String,
 }
 

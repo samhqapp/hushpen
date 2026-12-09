@@ -353,3 +353,61 @@ fn parakeet_dictation_and_files_work_through_the_child() {
         );
     }
 }
+
+/// A recording that grows by 100 ms per read, as the microphone writes it.
+struct Growing<'a>(&'a [f32], usize);
+
+impl hushpen_engine::PcmSource for Growing<'_> {
+    fn read(&mut self, out: &mut Vec<f32>) -> Result<bool, EngineError> {
+        let end = (self.1 + 1600).min(self.0.len());
+        out.extend_from_slice(&self.0[self.1..end]);
+        self.1 = end;
+        Ok(end < self.0.len())
+    }
+
+    fn fraction_read(&self) -> f32 {
+        0.0
+    }
+}
+
+/// Word-level edit distance: words added, dropped, or changed.
+fn word_errors(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<_>, Vec<_>) = (a.split(' ').collect(), b.split(' ').collect());
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, word) in a.iter().enumerate() {
+        let mut last = row[0];
+        row[0] = i + 1;
+        for j in 0..b.len() {
+            let next = (last + usize::from(*word != b[j])).min(row[j] + 1).min(row[j + 1] + 1);
+            last = row[j + 1];
+            row[j + 1] = next;
+        }
+    }
+    row[b.len()]
+}
+
+/// Eager dictation cuts the 45 s dictation in its pauses and gives the same words as one
+/// transcription of the whole recording, within a few words, ending on the last one.
+#[test]
+fn parakeet_eager_dictation_matches_the_whole_transcript() {
+    let Some(path) = assets_dir().map(|dir| dir.join("fixtures/dictation-45s.wav")) else {
+        eprintln!("skipped: HUSHPEN_TEST_ASSETS is not set");
+        return;
+    };
+    let mut engine = load(cfg!(target_os = "macos"));
+    let pcm = read_wav(&path);
+    let options = TranscribeOptions::default();
+    let whole = words(&engine.transcribe(&pcm, &options, &CancelFlag::new()).unwrap().text);
+    let mut cuts = 0;
+    let eager = engine
+        .transcribe_live(&mut Growing(&pcm, 0), &options, &CancelFlag::new(), &mut |_| {
+            cuts += 1
+        })
+        .unwrap();
+    let eager = words(&eager.text);
+    let errors = word_errors(&whole, &eager);
+    eprintln!("cuts={cuts} errors={errors}\nwhole: {whole}\neager: {eager}");
+    assert!(cuts >= 1, "the dictation was never cut");
+    assert!(errors * 20 <= whole.split(' ').count(), "more than 5% of words differ");
+    assert!(eager.ends_with("the final word of this dictation is lighthouse"), "{eager}");
+}
