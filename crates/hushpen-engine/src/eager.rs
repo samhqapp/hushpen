@@ -33,6 +33,9 @@ const QUIET: usize = RATE / 50;
 /// dropped words.
 const LOST: usize = 3 * RATE / 2;
 const NEAR_WORD_MS: u64 = 500;
+/// A retry decodes at most this much, so retries that follow each other never grow into
+/// decoding the whole recording again and again.
+const RETRY_MAX: usize = 2 * LONG_PART;
 
 /// Speech probabilities, one per whole 32 ms frame of the samples it is given.
 pub(crate) type Detector<'a> = dyn FnMut(&[f32]) -> Option<Vec<f32>> + 'a;
@@ -197,7 +200,8 @@ fn add_part(
         Err(error) => Err(error),
     };
     let part = read(start)?;
-    if unread(&pcm[start..end], part.as_ref(), detect) < LOST {
+    let before = parts.last().map_or(start, |(at, _)| *at);
+    if end - before > RETRY_MAX || unread(&pcm[start..end], part.as_ref(), detect) < LOST {
         parts.extend(part.map(|part| (start, part)));
         return Ok(true);
     }
