@@ -10,6 +10,24 @@ use std::time::Instant;
 
 impl Manager {
     pub(super) fn command(&mut self, command: Cmd) {
+        if self.stopped {
+            // Only a paired link stops while its client lives; its connection is gone for good.
+            let failure = Failure::new(
+                hushpen_core::error::ENGINE_UNAVAILABLE,
+                "the paired device closed the connection",
+            );
+            match command {
+                Cmd::Load { reply, .. } => {
+                    let _ = reply.send(Err(failure));
+                    return;
+                }
+                Cmd::Transcribe { reply, .. } => {
+                    let _ = reply.send(JobOutcome::Failed(failure));
+                    return;
+                }
+                _ => {}
+            }
+        }
         match command {
             Cmd::Load { spec, reply } => {
                 let entry = LoadEntry {

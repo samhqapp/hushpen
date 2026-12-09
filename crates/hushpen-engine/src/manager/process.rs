@@ -142,6 +142,9 @@ impl Manager {
             Restart::Now => Duration::ZERO,
         };
         self.next_start = Some(Instant::now() + delay);
+        if self.spec.is_remote() {
+            self.end_remote(reason);
+        }
         self.restarts += 1;
         self.model = None;
         self.gpu = false;
@@ -159,6 +162,26 @@ impl Manager {
             ),
         );
         self.publish();
+    }
+
+    /// A paired connection is one-shot: a dropped one never comes back, so the load and the
+    /// jobs that waited for it fail now instead of waiting for a restart that cannot happen.
+    /// A host that already serves another client closes the connection this way.
+    pub(super) fn end_remote(&mut self, reason: &str) {
+        let failure = Failure::new(
+            error::ENGINE_UNAVAILABLE,
+            format!("the paired device closed the connection ({reason})"),
+        );
+        for pending in self.pending.drain(..) {
+            let _ = pending.reply.send(JobOutcome::Failed(failure.clone()));
+        }
+        for entry in self.unsent_loads.drain(..) {
+            if let Some(reply) = entry.reply {
+                let _ = reply.send(Err(failure.clone()));
+            }
+        }
+        self.next_start = None;
+        self.stopped = true;
     }
 
     pub(super) fn stop(&mut self) {
