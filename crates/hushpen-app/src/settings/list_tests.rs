@@ -495,7 +495,7 @@ fn the_volume_slider_follows_a_press_and_the_arrow_keys(cx: &mut TestAppContext)
     search(cx, &shown, "volume");
     assert_eq!(
         reading(cx, &shown, "audio.cueVolume").as_deref(),
-        Some("12.5%"),
+        Some("5%"),
         "the default"
     );
     cx.update_window(shown.handle, |_, window, cx| {

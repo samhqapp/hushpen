@@ -421,6 +421,7 @@ fn with_the_hold_key_off_the_key_stays_live_for_hands_free_only(cx: &mut TestApp
             paste_last: Some(combo("Ctrl+Alt+V")),
             command: Some(combo("RightAlt+RightShift")),
             read_aloud: Some(combo("Ctrl+Alt+S")),
+            clean_selection: Some(combo("Ctrl+Alt+C")),
             ..Bindings::default()
         }
     );

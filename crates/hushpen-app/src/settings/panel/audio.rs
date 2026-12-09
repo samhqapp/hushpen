@@ -123,7 +123,7 @@ pub fn cue_volume(page: &Page, cx: &mut App) -> AnyElement {
         .settings
         .read(cx)
         .stored_f64("audio.cueVolume")
-        .unwrap_or(0.125);
+        .unwrap_or(0.05);
     let settings = page.settings.clone();
     let volume = volume as f32;
     ui::slider_row(

@@ -133,6 +133,8 @@ pub enum AppEvent {
     PasteLast,
     /// The "Read aloud" shortcut. The controller answers it; no session starts.
     ReadAloud,
+    /// The "Clean up selection" shortcut. The controller answers it; no session starts.
+    CleanSelection,
     /// Time reached [`DictationMachine::next_deadline_ms`].
     Tick,
     CaptureError {

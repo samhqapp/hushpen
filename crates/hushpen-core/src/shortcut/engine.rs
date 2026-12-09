@@ -60,6 +60,7 @@ pub struct Bindings {
     pub paste_last: Option<Combo>,
     pub command: Option<Combo>,
     pub read_aloud: Option<Combo>,
+    pub clean_selection: Option<Combo>,
 }
 
 impl Bindings {
@@ -70,6 +71,7 @@ impl Bindings {
             self.command.as_ref(),
             self.paste_last.as_ref(),
             self.read_aloud.as_ref(),
+            self.clean_selection.as_ref(),
             self.hands_free.as_ref().and_then(HandsFree::combo),
         ]
         .into_iter()
@@ -176,6 +178,7 @@ pub struct Engine {
     hands_free_armed: bool,
     paste_last_armed: bool,
     read_aloud_armed: bool,
+    clean_selection_armed: bool,
     /// Esc belongs to the pipeline: it is sent on as [`AppEvent::Esc`].
     escape: bool,
     recorder: Option<Recorder>,
@@ -194,6 +197,7 @@ impl Engine {
             hands_free_armed: false,
             paste_last_armed: false,
             read_aloud_armed: false,
+            clean_selection_armed: false,
             escape: false,
             recorder: None,
             swallowed: BTreeSet::new(),
@@ -240,6 +244,7 @@ impl Engine {
         self.hands_free_armed = false;
         self.paste_last_armed = false;
         self.read_aloud_armed = false;
+        self.clean_selection_armed = false;
         self.hold_on = self.hold_satisfied();
         self.command_on = self.command_satisfied();
         out
@@ -255,6 +260,7 @@ impl Engine {
         self.hands_free_armed = false;
         self.paste_last_armed = false;
         self.read_aloud_armed = false;
+        self.clean_selection_armed = false;
     }
 
     pub fn stop_recording(&mut self) {
@@ -393,6 +399,12 @@ impl Engine {
             &self.down,
             &self.claimed,
         );
+        press_toggle(
+            self.bindings.clean_selection.as_ref(),
+            &mut self.clean_selection_armed,
+            &self.down,
+            &self.claimed,
+        );
         out
     }
 
@@ -438,6 +450,14 @@ impl Engine {
         ) {
             out.push(Output::App(AppEvent::ReadAloud));
         }
+        if release_toggle(
+            self.bindings.clean_selection.as_ref(),
+            &mut self.clean_selection_armed,
+            &self.down,
+            &self.claimed,
+        ) {
+            out.push(Output::App(AppEvent::CleanSelection));
+        }
         out
     }
 
@@ -449,6 +469,7 @@ impl Engine {
         self.hands_free_armed = false;
         self.paste_last_armed = false;
         self.read_aloud_armed = false;
+        self.clean_selection_armed = false;
         if let Some(recorder) = &mut self.recorder {
             recorder.held.clear();
         }

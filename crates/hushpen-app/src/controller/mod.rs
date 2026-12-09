@@ -74,6 +74,9 @@ mod speak_tests;
 pub(crate) mod testkit;
 #[cfg(test)]
 mod tests;
+mod tidy;
+#[cfg(test)]
+mod tidy_tests;
 mod undo;
 #[cfg(test)]
 mod undo_tests;
@@ -345,6 +348,9 @@ pub struct Controller {
     /// The selection read of the read-aloud shortcut that is waiting.
     speaking: Option<u64>,
     spoken: UnboundedSender<command::SelectionRead>,
+    /// The clean-up-selection run that waits for its read or its cleanup.
+    tidying: Option<tidy::Tidying>,
+    tidied: UnboundedSender<tidy::TidyAnswer>,
     /// The newest refused Command Mode start.
     flash: Option<Flash>,
     flash_seq: u64,
@@ -409,6 +415,16 @@ impl Controller {
                     .update(cx, |me, cx| me.spoken_selection(answer, cx))
                     .is_err()
                 {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let (tidied, steps) = unbounded();
+        cx.spawn(async move |this, cx| {
+            let mut steps = steps;
+            while let Some(step) = steps.next().await {
+                if this.update(cx, |me, cx| me.tidy_answer(step, cx)).is_err() {
                     break;
                 }
             }
@@ -512,6 +528,8 @@ impl Controller {
             speaker: None,
             speaking: None,
             spoken,
+            tidying: None,
+            tidied,
             flash: None,
             flash_seq: 0,
             armed: None,
@@ -830,6 +848,11 @@ impl Controller {
             }
             if event == AppEvent::ReadAloud {
                 self.read_aloud_pressed(cx);
+                changed = true;
+                continue;
+            }
+            if event == AppEvent::CleanSelection {
+                self.clean_selection_pressed(cx);
                 changed = true;
                 continue;
             }

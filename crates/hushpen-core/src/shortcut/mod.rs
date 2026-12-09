@@ -63,15 +63,18 @@ pub enum Slot {
     Command,
     /// Reads the selected text aloud, and stops the reading the next time.
     ReadAloud,
+    /// Cleans up the selected text like a dictation and puts it back in its place.
+    CleanSelection,
 }
 
 impl Slot {
-    pub const ALL: [Slot; 5] = [
+    pub const ALL: [Slot; 6] = [
         Slot::Hold,
         Slot::HandsFree,
         Slot::PasteLast,
         Slot::Command,
         Slot::ReadAloud,
+        Slot::CleanSelection,
     ];
 
     /// The name used in hook ids and the hook state.
@@ -82,6 +85,7 @@ impl Slot {
             Slot::PasteLast => "pasteLast",
             Slot::Command => "command",
             Slot::ReadAloud => "readAloud",
+            Slot::CleanSelection => "cleanSelection",
         }
     }
 
@@ -105,6 +109,7 @@ impl Slot {
             Slot::PasteLast => "shortcut.pasteLast",
             Slot::Command => "shortcut.command",
             Slot::ReadAloud => "shortcut.readAloud",
+            Slot::CleanSelection => "shortcut.cleanSelection",
         }
     }
 
@@ -123,6 +128,9 @@ impl Slot {
             Slot::Command => "RightAlt+RightShift",
             Slot::ReadAloud if mac => "Ctrl+Cmd+S",
             Slot::ReadAloud => "Ctrl+Alt+S",
+            // Option+1 only types "¡" on a Mac; Alt+1 picks the first tab on Linux.
+            Slot::CleanSelection if mac => "Option+1",
+            Slot::CleanSelection => "Ctrl+Alt+C",
         }
     }
 }

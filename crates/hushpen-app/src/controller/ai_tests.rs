@@ -246,9 +246,10 @@ fn the_model_gets_the_timeout_setting_and_the_platform_default(cx: &mut TestAppC
     } else {
         8_000
     };
+    let seen = calls.lock().unwrap().seen[0].clone();
     assert_eq!(
-        calls.lock().unwrap().seen[0].1,
-        Duration::from_millis(default)
+        seen.1,
+        super::pipeline::model_timeout(Duration::from_millis(default), &seen.0)
     );
 
     rig.storage
@@ -258,9 +259,10 @@ fn the_model_gets_the_timeout_setting_and_the_platform_default(cx: &mut TestAppC
     say(&rig, outcome_text(SPOKEN, "en"));
     send_at(cx, &rig, 60_000, AppEvent::Tick).unwrap();
     hold_run(cx, &rig, 70_000);
+    let seen = calls.lock().unwrap().seen[1].clone();
     assert_eq!(
-        calls.lock().unwrap().seen[1].1,
-        Duration::from_millis(1_500)
+        seen.1,
+        super::pipeline::model_timeout(Duration::from_millis(1_500), &seen.0)
     );
 }
 

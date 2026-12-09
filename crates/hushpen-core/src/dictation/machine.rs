@@ -240,7 +240,9 @@ impl DictationMachine {
                 }
                 _ => Vec::new(),
             },
-            AppEvent::ReadAloud | AppEvent::PartialText { .. } => Vec::new(),
+            AppEvent::ReadAloud | AppEvent::CleanSelection | AppEvent::PartialText { .. } => {
+                Vec::new()
+            }
             AppEvent::Tick => self.tick(now),
             AppEvent::CaptureError { code } => {
                 if self.run.state != State::Listening {

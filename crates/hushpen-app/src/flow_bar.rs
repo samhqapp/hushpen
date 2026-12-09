@@ -240,9 +240,15 @@ impl FlowBar {
 
         let (mut shown, stage) = {
             let controller = self.controller.read(cx);
+            // A clean-up of the selection has no session; the pill shows it as a cleanup.
+            let pipeline = if controller.tidying() {
+                State::Cleaning
+            } else {
+                controller.state()
+            };
             let stage = if controller.ai_phase() == Some(Phase::Preparing) {
                 Stage::Preparing
-            } else if controller.state() == State::Cleaning {
+            } else if pipeline == State::Cleaning {
                 Stage::Cleaning
             } else {
                 Stage::Transcribing
@@ -251,7 +257,7 @@ impl FlowBar {
                 state_for(
                     &mut self.display,
                     Input {
-                        pipeline: controller.state(),
+                        pipeline,
                         failure: controller.failure_code(),
                         copied: controller.copied_only(),
                         undo: controller.undo_offered(),
