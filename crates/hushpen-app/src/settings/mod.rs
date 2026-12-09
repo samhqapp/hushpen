@@ -1,5 +1,6 @@
-//! The Settings view: one list of grouped sections with a search, the controls that write the
-//! settings store, launch at login, and the data folder move.
+//! The Settings view: six pages of grouped sections that the sidebar swaps to, a search across
+//! all of them, the controls that write the settings store, launch at login, and the data
+//! folder move.
 
 mod ai;
 mod data_folder;
@@ -34,7 +35,6 @@ pub(crate) use prompt::render as prompt_sheet;
 pub(crate) mod slots {
     pub const LOGIN: usize = 0;
     pub const HIDDEN: usize = 1;
-    pub const MIC: usize = 2;
     pub const SOUNDS: usize = 3;
     pub const CUE_VOLUME: usize = 4;
     pub const MAX_MINUTES: usize = 5;
@@ -74,54 +74,137 @@ pub(crate) mod slots {
     pub const OPTIONS: usize = 12;
 }
 
-/// The sections of the Settings list, in page order. Each has a heading above its group.
+/// The page Settings showed last, so the next visit opens on it.
+pub const LAST_PAGE: &str = "ui.lastSettingsPage";
+
+/// The pages of Settings. The sidebar swaps to them while Settings is open (D-26).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsPage {
+    General,
+    Dictation,
+    Shortcuts,
+    Audio,
+    Cleanup,
+    Permissions,
+    Advanced,
+}
+
+impl SettingsPage {
+    pub const ALL: [SettingsPage; 7] = [
+        SettingsPage::General,
+        SettingsPage::Dictation,
+        SettingsPage::Shortcuts,
+        SettingsPage::Audio,
+        SettingsPage::Cleanup,
+        SettingsPage::Permissions,
+        SettingsPage::Advanced,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            SettingsPage::General => "General",
+            SettingsPage::Dictation => "Dictation",
+            SettingsPage::Shortcuts => "Shortcuts",
+            SettingsPage::Audio => "Audio",
+            SettingsPage::Cleanup => "Cleanup",
+            SettingsPage::Permissions => "Permissions",
+            SettingsPage::Advanced => "Advanced",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            SettingsPage::General => "general",
+            SettingsPage::Dictation => "dictation",
+            SettingsPage::Shortcuts => "shortcuts",
+            SettingsPage::Audio => "audio",
+            SettingsPage::Cleanup => "cleanup",
+            SettingsPage::Permissions => "permissions",
+            SettingsPage::Advanced => "advanced",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<SettingsPage> {
+        Self::ALL.into_iter().find(|page| page.key() == key)
+    }
+
+    pub fn icon(self) -> gpui_kit::assets::IconName {
+        use gpui_kit::assets::IconName;
+        match self {
+            SettingsPage::General => IconName::ToggleLeft,
+            SettingsPage::Dictation => IconName::AudioWaveform,
+            SettingsPage::Shortcuts => IconName::Keyboard,
+            SettingsPage::Audio => IconName::Volume2,
+            SettingsPage::Cleanup => IconName::Type,
+            SettingsPage::Permissions => IconName::ShieldCheck,
+            SettingsPage::Advanced => IconName::SlidersHorizontal,
+        }
+    }
+}
+
+/// The sections of Settings, in page order. Each has a heading above its group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     General,
+    FlowBar,
+    Updates,
+    Recording,
     Shortcuts,
     Audio,
     Cleanup,
     Engine,
-    FlowBar,
     Storage,
-    Updates,
 }
 
 impl Section {
-    pub const ALL: [Section; 8] = [
+    pub const ALL: [Section; 9] = [
         Section::General,
+        Section::FlowBar,
+        Section::Updates,
+        Section::Recording,
         Section::Shortcuts,
         Section::Audio,
         Section::Cleanup,
         Section::Engine,
-        Section::FlowBar,
         Section::Storage,
-        Section::Updates,
     ];
 
     pub fn title(self) -> &'static str {
         match self {
             Section::General => "General",
+            Section::FlowBar => "Flow bar",
+            Section::Updates => "Updates",
+            Section::Recording => "Recording",
             Section::Shortcuts => "Shortcuts",
             Section::Audio => "Audio",
             Section::Cleanup => "Cleanup",
             Section::Engine => "Engine",
-            Section::FlowBar => "Flow bar",
             Section::Storage => "Storage",
-            Section::Updates => "Updates",
         }
     }
 
     pub fn key(self) -> &'static str {
         match self {
             Section::General => "general",
+            Section::FlowBar => "flowbar",
+            Section::Updates => "updates",
+            Section::Recording => "recording",
             Section::Shortcuts => "shortcuts",
             Section::Audio => "audio",
             Section::Cleanup => "cleanup",
             Section::Engine => "engine",
-            Section::FlowBar => "flowbar",
             Section::Storage => "storage",
-            Section::Updates => "updates",
+        }
+    }
+
+    pub fn page(self) -> SettingsPage {
+        match self {
+            Section::General | Section::FlowBar | Section::Updates => SettingsPage::General,
+            Section::Recording => SettingsPage::Dictation,
+            Section::Shortcuts => SettingsPage::Shortcuts,
+            Section::Audio => SettingsPage::Audio,
+            Section::Cleanup => SettingsPage::Cleanup,
+            Section::Engine | Section::Storage => SettingsPage::Advanced,
         }
     }
 
@@ -159,6 +242,10 @@ pub struct Settings {
     /// What the search field holds. It is never saved.
     pub(crate) query: String,
     pub(crate) search: Option<Entity<InputState>>,
+    /// The page the sidebar picked. A search shows the matching rows of every page.
+    pub(crate) page: SettingsPage,
+    /// The row a search hit opened, which the next frame scrolls into view.
+    pub(crate) reveal: Option<search::RowId>,
     /// The scroll position of the content pane, which a new query puts back at the top.
     scroll: Option<ScrollHandle>,
     ai: Option<AiParts>,
@@ -203,7 +290,14 @@ impl Settings {
             restart,
         } = parts;
         cx.observe(&mic, |_, _, cx| cx.notify()).detach();
+        let page = storage
+            .settings
+            .get(LAST_PAGE)
+            .and_then(|value| value.as_str().and_then(SettingsPage::from_key))
+            .unwrap_or(SettingsPage::General);
         let mut me = Self {
+            page,
+            reveal: None,
             storage,
             mic,
             permissions: None,
@@ -349,6 +443,73 @@ impl Settings {
         cx.notify();
     }
 
+    /// Shows `page` from its top and saves it for the next visit.
+    pub fn open_page(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
+        self.picker = None;
+        self.reveal = None;
+        if self.page == page {
+            return;
+        }
+        self.page = page;
+        if let Some(scroll) = &self.scroll {
+            scroll.set_offset(Point::default());
+        }
+        hook::record_event("settings_page", page.key());
+        if let Err(error) = self
+            .storage
+            .settings
+            .set_internal(LAST_PAGE, json!(page.key()))
+        {
+            log::warn!("could not save the settings page: {error}");
+        }
+        cx.notify();
+    }
+
+    /// A search hit: clears the search, opens the page of `row`, and scrolls the row into view.
+    pub fn open_hit(&mut self, row: search::RowId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(meta) = search::ROWS.iter().find(|meta| meta.id == row) else {
+            return;
+        };
+        self.search_for("", window, cx);
+        self.open_page(meta.section.page(), cx);
+        self.reveal = Some(row);
+        cx.notify();
+    }
+
+    /// Enter in the search field opens the first row the query found. False when none did.
+    pub fn open_first_hit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.query.trim().is_empty() {
+            return false;
+        }
+        match search::visible(&self.query).first() {
+            Some(row) => {
+                self.open_hit(*row, window, cx);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The revealed row was laid out at `row`: scroll the pane so it shows with room above it.
+    pub(crate) fn reveal_at(&mut self, row: gpui_kit::Bounds<gpui_kit::Pixels>) {
+        self.reveal = None;
+        let Some(scroll) = &self.scroll else {
+            return;
+        };
+        let view = scroll.bounds();
+        if row.top() >= view.top() && row.bottom() <= view.bottom() {
+            return;
+        }
+        let offset = scroll.offset();
+        let margin = gpui_kit::px(crate::theme::space::XXL);
+        let target = offset.y - (row.top() - view.top() - margin);
+        let lowest = -scroll.max_offset().y;
+        scroll.set_offset(Point::new(
+            offset.x,
+            target.min(gpui_kit::px(0.0)).max(lowest),
+        ));
+    }
+
     /// Types `query` into the search field like a user does.
     pub fn search_for(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(search) = &self.search {
@@ -389,6 +550,7 @@ impl Settings {
         let mut sections: Vec<&str> = shown.iter().map(|meta| meta.section.key()).collect();
         sections.dedup();
         json!({
+            "page": self.page.key(),
             "query": self.query,
             "rows": shown.iter().map(|meta| meta.key).collect::<Vec<_>>(),
             "sections": sections,

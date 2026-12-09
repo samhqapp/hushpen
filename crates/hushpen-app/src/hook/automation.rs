@@ -6,6 +6,7 @@
 //! GPUI main thread answers, so every reading and every click happens where
 //! the UI lives.
 
+use crate::settings::SettingsPage;
 use crate::shell::Shell;
 use crate::views::View;
 use futures::StreamExt;
@@ -348,8 +349,25 @@ fn open_view(cx: &mut App, shell: &Entity<Shell>, args: &Value) -> Result<Value,
         let known: Vec<_> = View::ALL.iter().map(|view| view.key()).collect();
         format!("unknown view '{key}'; one of: {}", known.join(", "))
     })?;
-    shell.update(cx, |shell, cx| shell.select(view, cx));
-    Ok(json!({"view": view.key()}))
+    // Settings takes an optional page, such as {"view": "settings", "page": "audio"}.
+    let page = match args.get("page").and_then(Value::as_str) {
+        Some(key) if view == View::Settings => {
+            Some(SettingsPage::from_key(key).ok_or_else(|| {
+                let known: Vec<_> = SettingsPage::ALL.iter().map(|page| page.key()).collect();
+                format!("unknown page '{key}'; one of: {}", known.join(", "))
+            })?)
+        }
+        Some(_) => return Err("only the settings view takes a page".to_string()),
+        None => None,
+    };
+    shell.update(cx, |shell, cx| match page {
+        Some(page) => shell.open_settings(page, cx),
+        None => shell.select(view, cx),
+    });
+    Ok(match page {
+        Some(page) => json!({"view": view.key(), "page": page.key()}),
+        None => json!({"view": view.key()}),
+    })
 }
 
 fn window_section(cx: &mut App, window: AnyWindowHandle) -> Value {
@@ -907,7 +925,25 @@ mod tests {
     #[gpui_kit::test]
     fn open_view_refuses_unknown_views_and_missing_arguments(cx: &mut TestAppContext) {
         let fixture = open(cx);
-        for args in [json!({"view": "nowhere"}), Value::Null] {
+        // Settings takes a page; other views and unknown pages are refused.
+        let deep = Call::RunAction {
+            name: "open-view".into(),
+            args: json!({"view": "settings", "page": "audio"}),
+        };
+        let Ok(Answer::Value(value)) = ask(cx, &fixture, deep) else {
+            panic!("open-view with a page failed");
+        };
+        assert_eq!(value, json!({"view": "settings", "page": "audio"}));
+        assert_eq!(
+            fixture.shell.read_with(cx, |shell, _| shell.active()),
+            View::Settings
+        );
+        for args in [
+            json!({"view": "nowhere"}),
+            Value::Null,
+            json!({"view": "settings", "page": "nowhere"}),
+            json!({"view": "home", "page": "audio"}),
+        ] {
             let call = Call::RunAction {
                 name: "open-view".into(),
                 args,

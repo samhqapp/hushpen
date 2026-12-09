@@ -27,6 +27,7 @@ use hushpen_app::assets::{AppAssets, register_fonts};
 use hushpen_app::flow_bar::view::{CANCELLED_TEXT, Preview, Props, WAVE_BARS, measure_in, size_of};
 use hushpen_app::flow_bar::working::{LONG_WAIT_MS, Mix, Stage};
 use hushpen_app::mic::{MicBackend, MicSession};
+use hushpen_app::settings::SettingsPage;
 use hushpen_app::theme::{self, Appearance, chrome, space};
 use hushpen_app::views::View;
 use hushpen_audio::{CaptureError, EventSink, InputDevice};
@@ -204,7 +205,13 @@ fn assert_shell_tokens(
             view
         }
     });
-    for (index, view) in View::SIDEBAR.into_iter().enumerate() {
+    // Settings swaps the sidebar for its own page list, so the main rows are not there.
+    let main_rows = if selected == Some(View::Settings) {
+        &[][..]
+    } else {
+        &View::SIDEBAR[..]
+    };
+    for (index, view) in main_rows.iter().copied().enumerate() {
         let (x, y) = nav_fill_point(index as u32);
         let want = if Some(view) == selected {
             selection.clone()
@@ -360,8 +367,7 @@ fn check_scenes(scenes: &[Scene], appearance: Appearance) {
         if let Some(view) = selected_view(*scene) {
             let scrolled = matches!(
                 scene,
-                Scene::Settings(SettingsShot::Middle | SettingsShot::Bottom)
-                    | Scene::AboutBottom
+                Scene::AboutBottom
                     | Scene::ModelsBottom
                     | Scene::DevicesBottom
                     | Scene::Files(FilesShot::Queue)
@@ -383,7 +389,7 @@ const TALL: f32 = 900.0;
 fn tall_scenes() -> Vec<Scene> {
     vec![
         Scene::Home,
-        Scene::Settings(SettingsShot::Top),
+        Scene::Settings(SettingsShot::Page(SettingsPage::General)),
         Scene::Models,
         Scene::Files(FilesShot::Empty),
         Scene::Files(FilesShot::Queue),
@@ -558,7 +564,7 @@ fn a_settings_search_keeps_the_matching_rows_under_their_headings() {
     for id in [
         "settings.audio.heading",
         "settings.audio.mic",
-        "settings.storage.heading",
+        "settings.recording.heading",
         "settings.storage.retention",
     ] {
         assert!(shown(id), "{id} shows");

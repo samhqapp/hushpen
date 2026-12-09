@@ -1629,12 +1629,11 @@ mod window {
         });
         settings.update(cx, |me, cx| {
             me.attach_permissions(fixture.onboarding.clone(), cx);
-            me.set_query("permissions".into(), cx);
         });
         let (handle, shell) = open_shell(cx, &fixture);
         shell.update(cx, |shell, cx| {
-            shell.attach_settings(settings, cx);
-            shell.select(crate::views::View::Settings, cx);
+            shell.attach_settings(settings.clone(), cx);
+            shell.open_settings(crate::settings::SettingsPage::Permissions, cx);
         });
         frame(cx, handle);
         assert!(present(cx, handle, "settings.permissions.open.microphone"));
@@ -1645,6 +1644,32 @@ mod window {
         .unwrap();
         frame(cx, handle);
         assert!(present(cx, handle, "settings.permissions.notice"));
+        assert!(
+            !present(cx, handle, "settings.permissions.heading"),
+            "the toolbar names the page"
+        );
+
+        // Only the Permissions page has the rows; a search finds them with a link to it.
+        shell.update(cx, |shell, cx| {
+            shell.open_settings(crate::settings::SettingsPage::General, cx)
+        });
+        frame(cx, handle);
+        assert!(!present(cx, handle, "settings.permissions.open.microphone"));
+        cx.update_window(handle, |_, window, cx| {
+            settings.update(cx, |me, cx| me.search_for("microphone", window, cx))
+        })
+        .unwrap();
+        frame(cx, handle);
+        assert!(present(cx, handle, "settings.permissions.heading"));
+        cx.update_window(handle, |_, window, cx| {
+            window.click("settings.permissions.open", cx)
+        })
+        .unwrap();
+        frame(cx, handle);
+        assert_eq!(
+            settings.read_with(cx, |me, _| me.page),
+            crate::settings::SettingsPage::Permissions
+        );
     }
 
     fn open(cx: &mut TestAppContext, fixture: &Fixture) -> AnyWindowHandle {

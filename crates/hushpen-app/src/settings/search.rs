@@ -1,7 +1,9 @@
 //! The row registry of the Settings list: every row in page order, its section, and the words a
 //! search finds it by.
 
-use super::Section::{self, Audio, Cleanup, Engine, FlowBar, General, Shortcuts, Storage, Updates};
+use super::Section::{
+    self, Audio, Cleanup, Engine, FlowBar, General, Recording, Shortcuts, Storage, Updates,
+};
 use RowId::*;
 
 /// One row of the Settings list. A row may draw more than one line, such as the options of an
@@ -127,6 +129,77 @@ pub static ROWS: &[RowMeta] = &[
         &["startup", "tray", "menu bar", "background", "minimized"],
     ),
     RowMeta::new(
+        ShowFlowBar,
+        FlowBar,
+        "flowbar.enabled",
+        "Show the flow bar",
+        &["overlay", "pill", "hud", "floating"],
+    ),
+    RowMeta::new(
+        FlowBarIdle,
+        FlowBar,
+        "flowbar.idle",
+        "Show when idle",
+        &["overlay", "always", "visible"],
+    ),
+    RowMeta::new(
+        FlowBarPosition,
+        FlowBar,
+        "flowbar.position",
+        "Position",
+        &["overlay", "top", "bottom", "place"],
+    ),
+    RowMeta::new(
+        UpdateCheck,
+        Updates,
+        "updates.check",
+        "Check for updates",
+        &["update", "version", "release", "github"],
+    ),
+    RowMeta::new(
+        AutoInstall,
+        Updates,
+        "updates.autoInstall",
+        "Install updates automatically",
+        &["update", "auto", "download"],
+    ),
+    RowMeta::new(
+        UpdateStatus,
+        Updates,
+        "updates.status",
+        "Check now",
+        &["update", "version", "release notes", "restart"],
+    ),
+    RowMeta::new(
+        ShareUsage,
+        Updates,
+        "updates.shareUsage",
+        "Share anonymous usage",
+        &["privacy", "telemetry", "analytics", "statistics"],
+    ),
+    // The row keys keep their old section names: they are hook ids that scripts use.
+    RowMeta::new(
+        MaxLength,
+        Recording,
+        "audio.maxMinutes",
+        "Maximum length",
+        &[
+            "maximum",
+            "limit",
+            "length",
+            "minutes",
+            "duration",
+            "recording",
+        ],
+    ),
+    RowMeta::new(
+        Retention,
+        Recording,
+        "storage.retention",
+        "Keep dictation audio",
+        &["retention", "delete", "recordings", "history", "days"],
+    ),
+    RowMeta::new(
         HoldKey,
         Shortcuts,
         "shortcut.hold",
@@ -238,20 +311,6 @@ pub static ROWS: &[RowMeta] = &[
         "audio.cueVolume",
         "Sound volume",
         &["cue", "volume", "loud", "beep", "sound"],
-    ),
-    RowMeta::new(
-        MaxLength,
-        Audio,
-        "audio.maxMinutes",
-        "Maximum length",
-        &[
-            "maximum",
-            "limit",
-            "length",
-            "minutes",
-            "duration",
-            "recording",
-        ],
     ),
     RowMeta::new(
         Rules,
@@ -406,67 +465,11 @@ pub static ROWS: &[RowMeta] = &[
         ],
     ),
     RowMeta::new(
-        ShowFlowBar,
-        FlowBar,
-        "flowbar.enabled",
-        "Show the flow bar",
-        &["overlay", "pill", "hud", "floating"],
-    ),
-    RowMeta::new(
-        FlowBarIdle,
-        FlowBar,
-        "flowbar.idle",
-        "Show when idle",
-        &["overlay", "always", "visible"],
-    ),
-    RowMeta::new(
-        FlowBarPosition,
-        FlowBar,
-        "flowbar.position",
-        "Position",
-        &["overlay", "top", "bottom", "place"],
-    ),
-    RowMeta::new(
         DataFolder,
         Storage,
         "storage.dataFolder",
         "Data folder",
         &["location", "path", "directory", "move", "disk"],
-    ),
-    RowMeta::new(
-        Retention,
-        Storage,
-        "storage.retention",
-        "Keep dictation audio",
-        &["retention", "delete", "recordings", "history", "days"],
-    ),
-    RowMeta::new(
-        UpdateCheck,
-        Updates,
-        "updates.check",
-        "Check for updates",
-        &["update", "version", "release", "github"],
-    ),
-    RowMeta::new(
-        AutoInstall,
-        Updates,
-        "updates.autoInstall",
-        "Install updates automatically",
-        &["update", "auto", "download"],
-    ),
-    RowMeta::new(
-        UpdateStatus,
-        Updates,
-        "updates.status",
-        "Check now",
-        &["update", "version", "release notes", "restart"],
-    ),
-    RowMeta::new(
-        ShareUsage,
-        Updates,
-        "updates.shareUsage",
-        "Share anonymous usage",
-        &["privacy", "telemetry", "analytics", "statistics"],
     ),
 ];
 

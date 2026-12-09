@@ -51,9 +51,9 @@ fn home(cx: &mut TestAppContext) -> Home {
     shell.update(cx, |shell, cx| {
         shell.attach_mic(rig.mic.clone(), cx);
         shell.attach_dictation(rig.dictation.clone(), cx);
-        // The Dictation and Microphone test groups sit at the top of Settings.
-        shell.select(crate::views::View::Settings, cx);
     });
+    // The Microphone row leads Settings > Audio.
+    testkit::open_settings(cx, &rig, &shell, crate::settings::SettingsPage::Audio);
     let home = Home { rig, handle };
     act(cx, &home, |_, _| {});
     // Lets the content pane settle after the switch to Settings, so its rise does not mix with
@@ -145,7 +145,7 @@ fn the_menu_drops_into_place_each_time_it_opens(cx: &mut TestAppContext) {
 fn the_microphone_menu_floats_out_of_its_group_with_eight_whole_options(cx: &mut TestAppContext) {
     let home = home(cx);
     open_mics(cx, &home);
-    let group = bounds(cx, &home, "home.mic");
+    let group = bounds(cx, &home, "settings.audio.mic");
     let button = bounds(cx, &home, "home.mic.picker");
     let list = bounds(cx, &home, "home.mic.list");
     assert_eq!(list.size.height, px(size::MENU_LIST_MAX_HEIGHT));
@@ -172,7 +172,7 @@ fn the_microphone_menu_floats_out_of_its_group_with_eight_whole_options(cx: &mut
     assert!(rows[..8].iter().all(ElementSnapshot::visible));
     assert!(
         rows[7].bounds().bottom() > group.bottom(),
-        "the group does not cut the menu"
+        "the menu floats out of its row and is not cut"
     );
     assert!(!rows[8].visible(), "the ninth option waits for a scroll");
     assert_eq!(rows[0].selected(), Some(true), "Default is the chosen one");
@@ -296,6 +296,7 @@ fn a_press_outside_only_closes_the_menu(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_language_menu_floats_over_the_microphone_group(cx: &mut TestAppContext) {
     let home = home(cx);
+    click(cx, &home, "sidebar.settings.dictation");
     click(cx, &home, "home.language");
     let list = bounds(cx, &home, "home.language.list");
     let dictation = bounds(cx, &home, "home.dictation");

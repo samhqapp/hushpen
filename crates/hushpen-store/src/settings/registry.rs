@@ -341,6 +341,7 @@ pub(super) static REGISTRY: &[Spec] = &[
     spec!(internal "updates.countedMonth", Kind::OptionalText(7), |_| json!("")),
     spec!(internal "overlay.customPos", Kind::Position, |_| Value::Null),
     spec!(internal "ui.lastView", Kind::Choice(VIEWS), |_| json!("home")),
+    spec!(internal "ui.lastSettingsPage", Kind::Choice(SETTINGS_PAGES), |_| json!("general")),
     spec!(internal "ui.windowHeight", Kind::Int(600, 4000), |_| json!(600)),
     spec!(internal "ui.aboutWindowPos", Kind::Position, |_| Value::Null),
 ];
@@ -356,6 +357,17 @@ const VIEWS: &[&str] = &[
     "devices",
     "settings",
     "about",
+];
+
+/// The pages of the Settings sidebar, which the app saves as the last page.
+const SETTINGS_PAGES: &[&str] = &[
+    "general",
+    "dictation",
+    "shortcuts",
+    "audio",
+    "cleanup",
+    "permissions",
+    "advanced",
 ];
 
 pub(super) fn find(key: &str) -> Option<&'static Spec> {
@@ -509,6 +521,14 @@ mod tests {
         assert_eq!(spec.sanitize(&json!("files")), Some(json!("files")));
         assert_eq!(spec.sanitize(&json!("manual")), None);
         assert_eq!(spec.sanitize(&json!("onboarding")), None);
+    }
+
+    #[test]
+    fn the_last_settings_page_is_internal_and_takes_only_a_page_key() {
+        let spec = find("ui.lastSettingsPage").unwrap();
+        assert!(spec.internal);
+        assert_eq!(spec.sanitize(&json!("audio")), Some(json!("audio")));
+        assert_eq!(spec.sanitize(&json!("engine")), None);
     }
 
     #[test]

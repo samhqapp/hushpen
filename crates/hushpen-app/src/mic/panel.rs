@@ -1,16 +1,12 @@
-//! The microphone group on the Home view: one row with the microphone pop-up and the test
-//! button, the level meter while a test runs, and the notice.
+//! The Microphone row of Settings > Audio: the microphone pop-up and the test button in one row,
+//! the level meter while a test runs, and the notice. The controls keep their `home.mic.*` hook
+//! ids, which the harness scripts use.
 
 use super::{CaptureState, CaptureUse, Mic};
 use crate::hook;
 use crate::theme::{self, Palette, space};
 use crate::ui::{self, Kind, Notice};
-use gpui_kit::TestSupportExt as _;
-use gpui_kit::assets::IconName;
-use gpui_kit::{
-    App, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
-    px,
-};
+use gpui_kit::{AnyElement, App, Entity, FocusHandle, ParentElement, Styled, Window, div, px};
 use hushpen_audio::DEFAULT_ID;
 
 struct Snapshot {
@@ -28,7 +24,9 @@ struct Snapshot {
     row_focus: Vec<FocusHandle>,
 }
 
-pub fn render(mic: &Entity<Mic>, cx: &mut App) -> impl IntoElement + use<> {
+/// The lines of the row, for the Audio group: `settings.audio.mic`, then the meter and the
+/// notice when they show.
+pub fn rows(mic: &Entity<Mic>, cx: &mut App) -> Vec<AnyElement> {
     let view = {
         let mic = mic.read(cx);
         let listening = mic.state() == CaptureState::Listening;
@@ -48,7 +46,7 @@ pub fn render(mic: &Entity<Mic>, cx: &mut App) -> impl IntoElement + use<> {
     };
 
     let palette = theme::palette(cx);
-    let mut rows = vec![header(palette, mic, &view).into_any_element()];
+    let mut rows = vec![header(palette, mic, &view)];
     if view.testing {
         rows.push(ui::meter_row(palette, "home", &view.meter, true));
     }
@@ -61,10 +59,10 @@ pub fn render(mic: &Entity<Mic>, cx: &mut App) -> impl IntoElement + use<> {
             None,
         ));
     }
-    ui::group(hook::id("home", "mic"), palette, rows)
+    rows
 }
 
-fn header(palette: Palette, mic: &Entity<Mic>, view: &Snapshot) -> impl IntoElement + use<> {
+fn header(palette: Palette, mic: &Entity<Mic>, view: &Snapshot) -> AnyElement {
     let test = {
         let mic = mic.clone();
         move |_: &mut Window, cx: &mut App| {
@@ -91,24 +89,14 @@ fn header(palette: Palette, mic: &Entity<Mic>, view: &Snapshot) -> impl IntoElem
     } else if view.testing {
         "Listening"
     } else {
-        "Dictation listens on this microphone"
+        "The microphone dictation listens on."
     };
-    let detail = ui::secondary(palette)
-        .id(hook::id("home", "mic.status"))
-        .test_support()
-        .child(detail);
-    let label = if view.testing {
-        "Stop test"
-    } else {
-        "Test microphone"
-    };
-    ui::icon_row(
+    let label = if view.testing { "Stop test" } else { "Test" };
+    ui::labeled_row(
         palette,
-        IconName::Mic,
-        ui::title(palette).child("Microphone"),
-        Some(detail.into_any_element()),
-    )
-    .child(
+        hook::id("settings", "audio.mic"),
+        "Microphone",
+        Some(detail.to_owned()),
         div()
             .flex_none()
             .flex()

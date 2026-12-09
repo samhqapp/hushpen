@@ -156,6 +156,32 @@ pub struct Rig {
     _tmp: tempfile::TempDir,
 }
 
+/// Settings on the rig's store and microphone, opened on `page` in `shell`: the Microphone row
+/// lives on Audio, Record and the language on Dictation.
+pub fn open_settings(
+    cx: &mut TestAppContext,
+    rig: &Rig,
+    shell: &Entity<crate::shell::Shell>,
+    page: crate::settings::SettingsPage,
+) {
+    let settings = cx.new(|cx| {
+        crate::settings::Settings::new(
+            crate::settings::Parts {
+                storage: Rc::clone(&rig.storage),
+                mic: rig.mic.clone(),
+                login: None,
+                default_data_dir: Some(rig.storage.data.root().to_path_buf()),
+                restart: Some(Rc::new(|_, _, _, _| Ok(()))),
+            },
+            cx,
+        )
+    });
+    shell.update(cx, |shell, cx| {
+        shell.attach_settings(settings, cx);
+        shell.open_settings(page, cx);
+    });
+}
+
 /// `files` are the models on disk (`base`, `tiny.en`, `PARAKEET_ID`, `TURBO_ID`, `SMALL_ID`);
 /// `chosen` is `dictation.modelId`.
 pub fn rig(cx: &mut TestAppContext, files: &[&str], chosen: &str) -> Rig {

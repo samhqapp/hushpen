@@ -1,5 +1,6 @@
-//! The Settings view: one scrolling list of sections, each a heading above a group, filtered by
-//! the search field in the toolbar. Every control has a stable hook id: `settings.<section>.<name>`.
+//! The Settings view: the sections of the page the sidebar picked, each a heading above a group.
+//! The search field in the toolbar shows the matching rows of every page instead. Every control
+//! has a stable hook id: `settings.<section>.<name>`.
 
 mod audio;
 mod cleanup;
@@ -12,10 +13,10 @@ mod storage;
 mod updates;
 
 use super::search::{self, ROWS, RowId};
-use super::{Section, Settings, slots};
+use super::{Section, Settings, SettingsPage, slots};
 use crate::hook;
 use crate::shortcuts::Shortcuts;
-use crate::theme::{self, Palette, size, space};
+use crate::theme::{self, Palette, StyledType as _, size, space};
 use crate::ui::{self, Kind, Notice};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::InputState;
@@ -23,6 +24,7 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     SharedString, Styled, div, px,
 };
+use gpui_kit::{StatefulInteractiveElement as _, TestSupportExt as _};
 use std::rc::Rc;
 
 /// What a row builder reads: the colors, the view, and the focus handles of its controls.
@@ -147,7 +149,10 @@ fn rows_of(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
         RowId::CommandMode => shortcuts::slot(page, hushpen_core::shortcut::Slot::Command, cx),
         RowId::ReadAloud => shortcuts::slot(page, hushpen_core::shortcut::Slot::ReadAloud, cx),
         RowId::ResetShortcuts => shortcuts::reset(page, cx),
-        RowId::Microphone => vec![audio::microphone(page, cx)],
+        RowId::Microphone => {
+            let mic = page.settings.read(cx).mic.clone();
+            crate::mic::panel::rows(&mic, cx)
+        }
         RowId::InputGain => vec![audio::input_gain(page, cx)],
         RowId::Enhance => vec![audio::enhance(page, cx)],
         RowId::MuteOutput => vec![audio::mute_output(page, cx)],
@@ -206,12 +211,26 @@ pub fn render(
         )
     };
     let visible = search::visible(&query);
+    // A search shows the matching rows of every page; with none, the page the sidebar picked.
+    let searching = !query.trim().is_empty();
+    let (shown_page, reveal) = {
+        let me = settings.read(cx);
+        (me.page, me.reveal)
+    };
     let mut sections = Vec::new();
     for section in Section::ALL {
+        if !searching && section.page() != shown_page {
+            continue;
+        }
         let mut rows = Vec::new();
         for meta in ROWS.iter().filter(|meta| meta.section == section) {
             if visible.contains(&meta.id) {
-                rows.extend(rows_of(meta.id, &page, cx));
+                let mut lines = rows_of(meta.id, &page, cx);
+                if reveal == Some(meta.id) && !lines.is_empty() {
+                    let first = lines.remove(0);
+                    lines.insert(0, revealed(settings, first));
+                }
+                rows.extend(lines);
             }
         }
         if section == Section::Shortcuts
@@ -221,10 +240,18 @@ pub fn render(
             rows.insert(0, notice);
         }
         if !rows.is_empty() {
-            sections.push(section_of(palette, section, rows));
+            let link = searching.then(|| open_link(&page, section, &visible));
+            // A page's own section needs no heading: the toolbar already names it.
+            let titled = searching || section.title() != shown_page.title();
+            sections.push(section_of(palette, section, rows, titled, link.flatten()));
         }
     }
-    if let Some(permissions) = settings.read(cx).permissions.clone() {
+    let permissions = settings
+        .read(cx)
+        .permissions
+        .clone()
+        .filter(|_| searching || shown_page == SettingsPage::Permissions);
+    if let Some(permissions) = permissions {
         let mut rows = crate::onboarding::panel::permissions::rows(
             palette,
             &permissions,
@@ -244,13 +271,45 @@ pub fn render(
             ));
         }
         if !rows.is_empty() {
-            sections.push(ui::titled_section(
-                palette,
-                settings_id("permissions.heading"),
-                "Permissions",
-                ui::group(settings_id("permissions"), palette, rows),
-                None,
-            ));
+            let group = ui::group(settings_id("permissions"), palette, rows);
+            // On its own page the toolbar names it; a search gives it a heading and a link.
+            sections.push(if searching {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::XS + space::XXS))
+                    .w_full()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(space::SM))
+                            .child(ui::heading(
+                                palette,
+                                settings_id("permissions.heading"),
+                                "Permissions",
+                            ))
+                            .child(page_link(
+                                palette,
+                                settings_id("permissions.open"),
+                                SettingsPage::Permissions,
+                                {
+                                    let settings = settings.clone();
+                                    move |window, cx| {
+                                        settings.update(cx, |me, cx| {
+                                            me.search_for("", window, cx);
+                                            me.open_page(SettingsPage::Permissions, cx);
+                                        });
+                                    }
+                                },
+                            )),
+                    )
+                    .child(ui::section(palette, group, None))
+                    .into_any_element()
+            } else {
+                ui::section(palette, group, None).into_any_element()
+            });
         }
     }
     let mut list = div()
@@ -272,26 +331,124 @@ pub fn render(
             )],
         ));
     }
-    if sections.is_empty() {
+    if searching && sections.is_empty() {
         list = list.child(no_match(&page, &query));
     }
     list.children(sections)
 }
 
-/// The heading, the group, and the help line of one section.
-fn section_of(palette: Palette, section: Section, rows: Vec<AnyElement>) -> AnyElement {
-    ui::titled_section(
-        palette,
-        settings_id(&format!("{}.heading", section.key())),
-        section.title(),
-        ui::group(settings_id(section.key()), palette, rows),
-        section.footer().map(|text| {
-            (
-                settings_id(&format!("{}.help", section.key())),
-                text.to_owned(),
+/// The heading, the group, and the help line of one section. In a search the heading carries a
+/// link to the page the section lives on.
+fn section_of(
+    palette: Palette,
+    section: Section,
+    rows: Vec<AnyElement>,
+    titled: bool,
+    link: Option<AnyElement>,
+) -> AnyElement {
+    let group = ui::group(settings_id(section.key()), palette, rows);
+    let footer = section.footer().map(|text| {
+        (
+            settings_id(&format!("{}.help", section.key())),
+            text.to_owned(),
+        )
+    });
+    if !titled {
+        return ui::section(palette, group, footer).into_any_element();
+    }
+    let heading_id = settings_id(&format!("{}.heading", section.key()));
+    let Some(link) = link else {
+        return ui::titled_section(palette, heading_id, section.title(), group, footer);
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(space::XS + space::XXS))
+        .w_full()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(space::SM))
+                .child(ui::heading(palette, heading_id, section.title()))
+                .child(link),
+        )
+        .child(ui::section(palette, group, footer))
+        .into_any_element()
+}
+
+/// "Show in Audio" at the right of a search heading: opens the page and scrolls to the first row
+/// of the section the search found.
+fn open_link(page: &Page, section: Section, visible: &[RowId]) -> Option<AnyElement> {
+    let row = ROWS
+        .iter()
+        .find(|meta| meta.section == section && visible.contains(&meta.id))?
+        .id;
+    let settings = page.settings.clone();
+    Some(page_link(
+        page.palette,
+        settings_id(&format!("{}.open", section.key())),
+        section.page(),
+        move |window, cx| settings.update(cx, |me, cx| me.open_hit(row, window, cx)),
+    ))
+}
+
+/// "Show in <page>" with a chevron, at the right of a search heading.
+fn page_link(
+    palette: Palette,
+    id: gpui_kit::SharedString,
+    to: SettingsPage,
+    open: impl Fn(&mut gpui_kit::Window, &mut App) + 'static,
+) -> AnyElement {
+    let text = format!("Show in {}", to.title());
+    div()
+        .id(id)
+        .test_support()
+        .role(gpui_kit::Role::Link)
+        .aria_label(text.clone())
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(space::XXS))
+        .px(px(size::ROW_PADDING))
+        .cursor_pointer()
+        .text_token(crate::theme::SECONDARY)
+        .text_color(palette.label_secondary)
+        .hover(move |style| style.text_color(palette.label))
+        .child(text)
+        .child(
+            gpui_kit::svg()
+                .path(IconName::ChevronRight.path())
+                .size(px(size::NAV_ICON * 0.7))
+                .text_color(palette.label_tertiary),
+        )
+        .on_click(move |_, window, cx| open(window, cx))
+        .into_any_element()
+}
+
+/// The first line of the row a search hit opened, which reports where it was laid out so the
+/// pane can scroll to it.
+fn revealed(settings: &Entity<Settings>, line: AnyElement) -> AnyElement {
+    let settings = settings.clone();
+    div()
+        .relative()
+        .w_full()
+        .child(line)
+        .child(
+            gpui_kit::canvas(
+                move |bounds, window, cx| {
+                    settings.update(cx, |me, _| me.reveal_at(bounds));
+                    window.refresh();
+                },
+                |_, _, _, _| {},
             )
-        }),
-    )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
+        .into_any_element()
 }
 
 /// The group that says no row matches, with a button that clears the search.
