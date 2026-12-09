@@ -119,36 +119,13 @@ fn section_text(kind: ModelKind) -> (&'static str, &'static str) {
     match kind {
         ModelKind::Speech => (
             "Speech to Text",
-            "Nemotron Unified is recommended. Parakeet is faster on long files. Use Whisper for other languages or translation.",
+            "Cohere Transcribe 2 Nano is the default. Parakeet TDT-CTC 110M is the small pick for English. Nemotron Unified types as you talk. Use Whisper for other languages or translation.",
         ),
         ModelKind::Cleanup => (
             "Text cleanup",
             "Fixes grammar and punctuation when AI cleanup is on. Choose the model in Settings.",
         ),
         ModelKind::Voice => ("Text to Speech", "Reads text and files aloud."),
-    }
-}
-
-/// A section of the Models view: Active, which holds the models a dictation uses, or a kind.
-#[derive(Clone, Copy)]
-enum Section {
-    Active,
-    Kind(ModelKind),
-}
-
-impl Section {
-    fn key(self) -> &'static str {
-        match self {
-            Section::Active => "active",
-            Section::Kind(kind) => kind.key(),
-        }
-    }
-
-    fn text(self) -> (&'static str, &'static str) {
-        match self {
-            Section::Active => ("Active", "The models Hushpen uses when you dictate."),
-            Section::Kind(kind) => section_text(kind),
-        }
     }
 }
 
@@ -160,30 +137,26 @@ pub fn render(models: &Entity<Models>, cx: &mut App) -> impl IntoElement + use<>
         let default = models
             .remote_default()
             .unwrap_or_else(|| models.effective());
-        let in_use: Vec<String> = std::iter::once(default.clone())
-            .chain(models.active_cleanup())
-            .collect();
+        let cleanup = models.active_cleanup();
         let query = models.query().to_owned();
-        let shown = |active: bool| {
-            let (default, in_use, query) = (&default, &in_use, &query);
-            models
-                .all_rows()
-                .iter()
-                .enumerate()
-                // A server holds speech and cleanup models, never voices.
-                .filter(move |(_, row)| remote.is_none() || models.remote_state(row).is_some())
-                .filter(move |(_, row)| in_use.contains(&row.entry.id) == active)
-                .filter(move |(_, row)| search::matches(row, query))
-                .map(move |(index, row)| (row.entry.kind, row_view(index, row, default, models)))
-        };
-        let mut sections: Vec<(Section, Vec<RowView>)> =
-            vec![(Section::Active, shown(true).map(|(_, view)| view).collect())];
-        for kind in ModelKind::ALL {
-            let views = shown(false)
-                .filter(|(of, _)| *of == kind)
-                .map(|(_, view)| view)
-                .collect();
-            sections.push((Section::Kind(kind), views));
+        // Every row stays in its kind's section in catalog order, whatever its state, so a
+        // download, a delete or a new default never moves a row.
+        let mut sections: Vec<(ModelKind, Vec<RowView>)> = ModelKind::ALL
+            .into_iter()
+            .map(|kind| (kind, Vec::new()))
+            .collect();
+        for (index, row) in models.all_rows().iter().enumerate() {
+            // A server holds speech and cleanup models, never voices.
+            if (remote.is_some() && models.remote_state(row).is_none())
+                || !search::matches(row, &query)
+            {
+                continue;
+            }
+            let mut view = row_view(index, row, &default, models);
+            view.default |= cleanup.as_deref() == Some(row.entry.id.as_str());
+            if let Some((_, views)) = sections.iter_mut().find(|(kind, _)| *kind == view.kind) {
+                views.push(view);
+            }
         }
         sections.retain(|(_, views)| !views.is_empty());
         (
@@ -214,27 +187,18 @@ pub fn render(models: &Entity<Models>, cx: &mut App) -> impl IntoElement + use<>
             )],
         ));
     }
+    if query.is_empty() {
+        page = page.children(super::in_use::group(palette, models, cx));
+    }
     if sections.is_empty() && any_rows && !query.is_empty() {
         page = page.child(no_match(palette, models, &query, clear_focus.as_ref()));
     }
-    // One button area for the whole screen, so the meters line up across sections.
-    let slots = sections
-        .iter()
-        .map(|(_, views)| widest_buttons(views))
-        .max()
-        .unwrap_or(1);
-    for (section, views) in sections {
-        let (title, help) = section.text();
-        let help = match (&server, section) {
-            (Some((name, _)), Section::Active) => {
-                format!("The models {name} runs when this Mac sends it your speech.")
-            }
-            _ => help.to_owned(),
-        };
-        let key = section.key();
+    for (kind, views) in sections {
+        let (title, help) = section_text(kind);
+        let key = kind.key();
         let rows = views
             .into_iter()
-            .map(|view| model_row(palette, models, view, Place::Models, slots))
+            .map(|view| model_row(palette, models, view, Place::Models))
             .collect();
         page = page.child(
             div()
@@ -245,7 +209,7 @@ pub fn render(models: &Entity<Models>, cx: &mut App) -> impl IntoElement + use<>
                     hook::id("models", &format!("heading.{key}")),
                     title,
                     ui::group(hook::id("models", &format!("list.{key}")), palette, rows),
-                    Some((hook::id("models", &format!("help.{key}")), help)),
+                    Some((hook::id("models", &format!("help.{key}")), help.to_owned())),
                 )),
         );
     }
@@ -388,10 +352,9 @@ pub fn speech_rows(palette: Palette, models: &Entity<Models>, cx: &App) -> Vec<A
             .map(|(offset, row)| local_view(start + offset, row, &default))
             .collect()
     };
-    let slots = widest_buttons(&views);
     views
         .into_iter()
-        .map(|view| model_row(palette, models, view, Place::Onboarding, slots))
+        .map(|view| model_row(palette, models, view, Place::Onboarding))
         .collect()
 }
 
@@ -520,53 +483,42 @@ fn local_view(index: usize, row: &Row, default: &str) -> RowView {
     }
 }
 
-/// The buttons a row offers in its state, after Details. Only a speech model can be made the
-/// default here; Settings chooses the cleanup model, and Read aloud the voice. A failed row
-/// offers all three, so the user can replace it, choose it (which says why it cannot be used),
-/// or delete it.
-fn actions(view: &RowView) -> Vec<Action> {
+/// The two slots after Details: the middle one, then the last one. Each action has one slot, so
+/// a download, a delete or a new default never moves a button, and the last slot (Download,
+/// Cancel or Delete) lines up in every row. Only a speech model can be made the default here;
+/// Settings chooses the cleanup model, and Read aloud the voice. A failed row offers Download
+/// again and Delete.
+fn actions(view: &RowView) -> [Option<Action>; 2] {
     let speech = view.kind == ModelKind::Speech;
     match view.state {
-        ModelState::NotDownloaded => vec![Action::Download],
-        ModelState::Downloading { .. } => vec![Action::Cancel],
-        ModelState::Verifying => Vec::new(),
-        ModelState::Ready if speech && !view.default => vec![Action::SetDefault, Action::Delete],
-        ModelState::Ready => vec![Action::Delete],
-        ModelState::Failed if speech => {
-            vec![Action::Download, Action::SetDefault, Action::Delete]
+        ModelState::NotDownloaded => [None, Some(Action::Download)],
+        ModelState::Downloading { .. } => [None, Some(Action::Cancel)],
+        ModelState::Verifying => [None, None],
+        ModelState::Ready if speech && !view.default => {
+            [Some(Action::SetDefault), Some(Action::Delete)]
         }
-        ModelState::Failed => vec![Action::Download, Action::Delete],
+        ModelState::Ready => [None, Some(Action::Delete)],
+        ModelState::Failed => [Some(Action::Download), Some(Action::Delete)],
     }
 }
 
-/// The buttons a row shows: Details and the actions of its state.
-fn button_count(view: &RowView) -> usize {
-    1 + actions(view).len()
-}
-
-/// The most buttons any of `views` shows now, which sets the width of the button column of
-/// their section.
-fn widest_buttons(views: &[RowView]) -> usize {
-    views.iter().map(button_count).max().unwrap_or(1)
-}
+/// Details and the two action slots: every row reserves all three, in every state.
+const SLOTS: usize = 3;
 
 /// The name, Recommended, and the state word over the description; then, lightest to heaviest,
-/// the meters, the size, and the icon buttons. The size and the buttons pack to the right end of
-/// a box as wide as the size and `slots` buttons, so the last button ends at the row's padding,
-/// a row with fewer buttons moves its size right, and the meters line up from row to row.
-fn model_row(
-    palette: Palette,
-    models: &Entity<Models>,
-    view: RowView,
-    place: Place,
-    slots: usize,
-) -> AnyElement {
+/// the meters, the size, and the icon buttons. Every column has a fixed width and the buttons
+/// have fixed slots, so no state change moves a column, in this row or any other.
+fn model_row(palette: Palette, models: &Entity<Models>, view: RowView, place: Place) -> AnyElement {
     let index = view.index;
-    // In the Models view the default sits under Active, which already says it is in use.
-    let default = view.default && place == Place::Onboarding;
     let word = match view.busy {
         Some(busy) => Some((busy.to_owned(), palette.label_secondary)),
-        None => state_word(palette, view.state, default, view.updating),
+        // The cleanup model AI cleanup uses is "In use"; only a speech model is a default.
+        None => state_word(palette, view.state, view.default, view.updating).map(|(text, tone)| {
+            match view.kind {
+                ModelKind::Speech => (text, tone),
+                _ => (text.replace("Default", "In use"), tone),
+            }
+        }),
     };
     let name_line = div()
         .flex()
@@ -644,7 +596,7 @@ fn model_row(
                 .gap(px(space::SM))
                 .w(px(size::MODEL_SIZE_WIDTH
                     + space::SM
-                    + ui::icon_group_width(slots, size::MODEL_ICON_GAP)))
+                    + ui::icon_group_width(SLOTS, size::MODEL_ICON_GAP)))
                 .child(
                     ui::value(palette)
                         .id(place.id("size", index))
@@ -754,8 +706,7 @@ fn meter(
     ui::tooltip(line, text)
 }
 
-/// Details, then Download or Cancel, Set as default, and Delete, as many as the row's state
-/// offers, in a group exactly as wide as its buttons, so a missing button leaves no hole.
+/// Details, then the two action slots of [`actions`], in a group of fixed width.
 fn icon_buttons(
     palette: Palette,
     models: &Entity<Models>,
@@ -778,13 +729,18 @@ fn icon_buttons(
         )
         .into_any_element()
     };
-    ui::icon_group(button_count(view), size::MODEL_ICON_GAP)
+    ui::icon_group(SLOTS, size::MODEL_ICON_GAP)
         .child(details)
-        .children(
-            actions(view)
-                .into_iter()
-                .map(|action| button(palette, models, place, view, action)),
-        )
+        .children(actions(view).into_iter().map(|action| {
+            match action {
+                Some(action) => button(palette, models, place, view, action),
+                // An empty slot keeps its place, so the next button never moves.
+                None => div()
+                    .flex_none()
+                    .size(px(size::BUTTON_HEIGHT))
+                    .into_any_element(),
+            }
+        }))
         .into_any_element()
 }
 

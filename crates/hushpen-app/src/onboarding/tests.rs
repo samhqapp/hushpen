@@ -2132,8 +2132,8 @@ mod window {
         assert_eq!(delete.0, select.0 + step);
         assert_eq!(
             rect(cx, handle, "onboarding.model.info.1".into()).0,
-            select.0,
-            "a row with two buttons packs against the right end"
+            details.0,
+            "every row has the same three slots, so Details sits in one column"
         );
         assert_eq!(
             rect(cx, handle, "onboarding.model.delete.1".into()).0,

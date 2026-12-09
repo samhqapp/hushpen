@@ -164,6 +164,8 @@ pub struct Status {
     pub restarts: u32,
     /// Why the model did not come back after a restart, such as too little free memory.
     pub held_back: Option<String>,
+    /// When the last load or job ended; the child's idle time counts from here.
+    pub last_used: Option<Instant>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -254,6 +256,7 @@ impl Shared {
                 gpu: false,
                 restarts: 0,
                 held_back: None,
+                last_used: None,
             }),
             changed: Condvar::new(),
         }

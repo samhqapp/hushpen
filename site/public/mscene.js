@@ -1,6 +1,6 @@
 // Models scene: one story in four beats in the Hushpen window, drawn as the app draws it (DESIGN.md,
-// Light) at 940 by 600 points on a 1184 by 720 desktop. Nemotron Unified downloads (939 MB) and passes its
-// check, dictation works, AI cleanup with S1-mini is turned on in Settings, and the same spoken words
+// Light) at 940 by 600 points on a 1184 by 720 desktop. Cohere Transcribe 2 Nano downloads (504 MB) and passes
+// its check, dictation works, AI cleanup with S1-mini is turned on in Settings, and the same spoken words
 // come out cleaner. The desktop zooms to fit the column; below a zoom of CAM it keeps that zoom, so the
 // text stays readable, and pans to follow the pointer. The beats loop only while the scene is on
 // screen; with Reduce Motion it shows one still, final frame. The step rail follows the beats.
@@ -18,7 +18,7 @@
   const RULES = ['So', 'basically', 'the', 'report', 'is', 'late,', 'sorry.'];
   const CLEAN = 'The report is late. Sorry about that.';
   const STEPS = [
-    ['Download Hushpen N', '939 MB, checked when it lands'],
+    ['Download Hushpen C Nano', '504 MB, checked when it lands'],
     ['Dictate', 'Press Option + Tab and talk'],
     ['Turn on S1-mini', 'AI cleanup on your Mac'],
     ['Cleaner text', 'Same words, tidied up'],
@@ -60,11 +60,11 @@
     t.kill = () => { t.alive = false; t.pend.forEach(p => { clearTimeout(p.h); p.rej(STOP); }); t.pend.clear(); };
     return t;
   }
-  async function say(el, list, w, ms) {
+  // Cohere Nano types when you stop, so the words land together after the talk, never one by one
+  const put = (el, list) => {
     el.classList.remove('done');
-    el.innerHTML = '';
-    for (let i = 0; i < list.length; i++) { el.insertAdjacentHTML('beforeend', `${i ? ' ' : ''}<span class="w">${list[i]}</span>`); await w(ms); }
-  }
+    el.innerHTML = list.map((t, i) => `${i ? ' ' : ''}<span class="w">${t}</span>`).join('');
+  };
   const strike = (el, idx) => { const ws = el.querySelectorAll('.w'); idx.forEach(i => ws[i] && ws[i].classList.add('x')); };
   const land = (el, inner) => { el.classList.remove('done'); el.innerHTML = inner; void el.offsetWidth; el.classList.add('done'); };
   const smooth = p => p * p * (3 - 2 * p);
@@ -80,20 +80,20 @@
   const sec = (h, rows, ft) => `<h5>${h}</h5><div class="msa-g">${rows}</div>${ft ? `<p class="msa-ft">${ft}</p>` : ''}`;
   const NAV = [['house', 'Home'], ['clock', 'History'], ['files', 'Manual'], ['bookA', 'Dictionary'], ['cpu', 'Models'], ['settings', 'Settings'], ['info', 'About']];
 
-  region.innerHTML = `<div class="msa" role="img" aria-label="The Hushpen window. Nemotron Unified downloads and passes its check, dictation types the words, AI cleanup with S1-mini is turned on in Settings, and the same words come out cleaner."><div class="msa-desk">${mbar('Hushpen', ['File', 'Edit', 'View', 'Window', 'Help'])}
+  region.innerHTML = `<div class="msa" role="img" aria-label="The Hushpen window. Cohere Transcribe 2 Nano downloads and passes its check, dictation types the words when you stop talking, AI cleanup with S1-mini is turned on in Settings, and the same words come out cleaner."><div class="msa-desk">${mbar('Hushpen', ['File', 'Edit', 'View', 'Window', 'Help'])}
     <div class="msa-win"><i class="msa-tl"><b></b><b></b></i>
       <div class="msa-sb"><b class="msa-name">Hushpen</b><div class="msa-nav">${NAV.map(([k, n]) => `<span data-n="${n.toLowerCase()}">${ic(k)}${n}</span>`).join('')}</div></div>
       <div class="msa-pane">
         <div class="msa-tb"><b class="msa-ti">Models</b><span class="msa-q">${ic('search')}Search</span></div>
         <div class="msa-v" data-v="models">${sec('Speech recognition',
-          model('msa-pk', 'Nemotron Labs Unified ASR 0.6B Q8', 1, 'Fast mode shows text as you speak. Supports 25 European languages.', '939 MB') +
+          model('', 'Nemotron Labs Unified ASR 0.6B Q8', 0, 'Fast mode shows text as you speak. Supports 25 European languages.', '939 MB') +
           model('', 'Parakeet v3 Q4', 0, 'Accurate dictation in English and 24 other European languages. No translation.', '416 MB') +
-          model('', 'Cohere Transcribe 2 Nano Q8', 0, 'Small and very fast. Supports 14 languages, including Japanese, Chinese, Korean and Arabic.', '504 MB') +
+          model('msa-pk', 'Cohere Transcribe 2 Nano Q8', 0, 'Small and very fast. Supports 14 languages, including Japanese, Chinese, Korean and Arabic. No translation.', '504 MB') +
           model('', 'Cohere Transcribe 2 Q4', 0, 'The larger Cohere model, for the best accuracy. Supports 14 languages.', '1.25 GB') +
+          model('', 'Parakeet TDT-CTC 110M Q8', 1, 'The smallest download, 178 MB. English only. No translation.', '178 MB') +
           model('', 'Whisper Large v3 Turbo Q5', 0, 'For Hindi and other languages outside Parakeet&rsquo;s 25. No translation.', '574 MB') +
-          model('', 'Whisper Small Q5', 0, 'Transcribes many languages and translates speech to English.', '190 MB') +
-          model('', 'Whisper Base Q5', 0, 'Fast and small, for older or slower computers.', '60 MB'),
-          'Nemotron Unified is recommended. Use Whisper for other languages or translation.')}${sec('Text cleanup',
+          model('', 'Whisper Small Q5', 0, 'Transcribes many languages and translates speech to English.', '190 MB'),
+          'Parakeet TDT-CTC 110M is recommended for English. Use Whisper for other languages or translation.')}${sec('Text cleanup',
           model('', 'S1-mini by Superwhisper', 1, 'Fast cleanup of English dictation. It cannot do Command Mode.', '484 MB') +
           model('', 'Qwen3.5 2B', 0, 'Cleanup in many languages, and edits for Command Mode.', '1.3 GB'),
           'Fixes grammar and punctuation when AI cleanup is on. Choose the model in Settings.')}</div>
@@ -210,8 +210,9 @@
       await go('home', w, tr);
       fb.set('listening').show(); talk(true); await w(160);
       tr.classList.add('has');
-      await say(tx, RAW, w, 80);
-      fb.set('transcribing'); talk(false); strike(tx, RULE_X); await w(420);
+      await w(RAW.length * 80);
+      fb.set('transcribing'); talk(false); await w(240);
+      put(tx, RAW); await w(120); strike(tx, RULE_X); await w(300);
       land(tx, RULES.join(' ')); fb.set('copied');
       await w(1100);
     },
@@ -228,8 +229,10 @@
     async w => {
       await go('home', w, tr);
       fb.set('listening').show(); talk(true); await w(140);
-      await say(tx, RAW, w, 70);
-      fb.set('cleaning'); talk(false); strike(tx, AI_X); await w(640);
+      tx.classList.remove('done'); tx.innerHTML = '';
+      await w(RAW.length * 70);
+      fb.set('cleaning'); talk(false); await w(200);
+      put(tx, RAW); await w(120); strike(tx, AI_X); await w(520);
       land(tx, CLEAN); fb.set('copied');
       await w(1300); fb.hide(); await w(300);
     },

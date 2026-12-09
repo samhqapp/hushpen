@@ -75,6 +75,8 @@ impl Manager {
                 self.gpu = gpu;
                 self.current = Some(entry.spec);
                 self.held_back = None;
+                self.shared
+                    .update(|status| status.last_used = Some(Instant::now()));
                 // The status is published before the answer, so a caller that reads it next sees the model.
                 self.publish();
                 if let Some(reply) = entry.reply {
@@ -206,6 +208,8 @@ impl Manager {
                 outcome
             };
         self.log_job(job, &inflight, &outcome, timings);
+        self.shared
+            .update(|status| status.last_used = Some(Instant::now()));
         let _ = inflight.reply.send(outcome);
     }
 

@@ -37,8 +37,14 @@ pub const COHERE_LANGUAGES: [&str; 14] = [
 /// Parakeet v3: the phone default, and the desktop choice kept for installs from before
 /// Nemotron Unified became the desktop default (settings schema 6).
 pub const SPEECH_DEFAULT: &str = "parakeet-v3-q4_k";
-/// Nemotron Unified: the desktop default for new installs (`"default": true` in the catalog).
+/// Nemotron Unified: the desktop default from settings schema 6 to 7, kept for those installs.
 pub const SPEECH_UNIFIED: &str = "nemotron-labs-unified-asr-0.6b-q8_0";
+/// Cohere Transcribe 2 Nano: the desktop default for new installs (`"default": true` in the
+/// catalog, settings schema 7).
+pub const SPEECH_NANO: &str = "cohere-transcribe-2-nano-q8_0";
+/// Parakeet TDT-CTC 110M: the speech row marked Recommended (owner, 2026-12-10), the small
+/// English pick. A catalog without it marks its default instead.
+pub const SPEECH_RECOMMENDED: &str = "tdt_ctc-110m-q8_0";
 pub const SPEECH_TURBO: &str = "large-v3-turbo-q5_0";
 pub const VAD_FILE: &str = "ggml-silero-v5.1.2.bin";
 pub const VAD_BYTES: u64 = 885_098;

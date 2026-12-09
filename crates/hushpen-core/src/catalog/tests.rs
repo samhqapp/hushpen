@@ -290,7 +290,9 @@ fn exactly_one_model_is_the_default() {
     let defaults: Vec<_> = embedded().whisper.iter().filter(|e| e.default).collect();
     assert_eq!(defaults.len(), 1);
     assert_eq!(embedded().default_whisper(), Some(defaults[0]));
-    assert_eq!(defaults[0].id, SPEECH_UNIFIED);
+    assert_eq!(defaults[0].id, SPEECH_NANO);
+    // The Models view marks this row Recommended; a renamed id would silently mark the default.
+    assert!(embedded().whisper(SPEECH_RECOMMENDED).is_some());
 }
 
 #[test]
@@ -298,11 +300,7 @@ fn retired_speech_choices_fall_back_without_changing_supported_choices() {
     let catalog = embedded();
     for id in RETIRED_SPEECH.iter().copied().chain(["", "unknown"]) {
         assert!(catalog.whisper(id).is_none(), "{id}");
-        assert_eq!(
-            catalog.chosen_speech(id).unwrap().id,
-            SPEECH_UNIFIED,
-            "{id}"
-        );
+        assert_eq!(catalog.chosen_speech(id).unwrap().id, SPEECH_NANO, "{id}");
     }
     for id in IDS {
         assert_eq!(catalog.chosen_speech(id).unwrap().id, id);

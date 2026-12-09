@@ -39,6 +39,7 @@ icon_assets!(
         Info,
         X,
         Minus,
+        Plus,
         Mic,
         Keyboard,
         Shield,

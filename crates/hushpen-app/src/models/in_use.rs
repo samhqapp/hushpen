@@ -1,0 +1,561 @@
+//! In use: the group at the top of the Models view. It names the speech model your shortcut
+//! runs right now and where (this computer, or the first ready server of the speech route),
+//! what runs it (GPU or CPU, threads), the memory it holds since it loaded (now, lowest,
+//! highest, average), and when it leaves memory. The local rule is the `engine.idlePolicy` and
+//! `engine.idleMinutes` settings, changed here too; a server shows its own unload rule.
+
+use super::Models;
+use super::panel::format_size;
+use super::remote::RemoteStep;
+use crate::controller::monotonic_ms;
+use crate::hook;
+use crate::theme::Palette;
+use crate::ui;
+use gpui_kit::assets::IconName;
+use gpui_kit::{
+    AnyElement, App, Context, Entity, FocusHandle, IntoElement, ParentElement, Styled, div, px,
+};
+use hushpen_core::idle::{IdleAction, Policy};
+use hushpen_core::remote::ModelKind;
+use hushpen_core::remote::manage::{HostStatus, MemoryState, ModelsReply, ModelsRequest};
+use hushpen_core::remote::{self, Choice, THIS_COMPUTER, UnloadRule};
+use hushpen_store::settings::RemoteDevice;
+use serde_json::json;
+use std::time::{Duration, Instant};
+
+/// How often the memory of the loaded model is read while the view shows.
+pub(super) const SAMPLE: Duration = Duration::from_secs(5);
+/// A server is asked for its memory, and the speech route probed, this often while the view shows.
+const ASK_SERVER: Duration = Duration::from_secs(20);
+/// The idle times the − and + buttons step through, in minutes; the setting takes 5 to 60.
+const MINUTES: [u64; 7] = [5, 10, 15, 20, 30, 45, 60];
+
+/// The memory of one load, from the readings since it loaded. A new load starts over.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Memory {
+    key: String,
+    pub now: u64,
+    pub min: u64,
+    pub max: u64,
+    sum: u128,
+    count: u64,
+}
+
+impl Memory {
+    /// Adds a reading of `bytes` for the load `key`, such as the process id and model file.
+    pub fn record(&mut self, key: &str, bytes: u64) {
+        if self.key != key {
+            *self = Self {
+                key: key.to_owned(),
+                ..Self::default()
+            };
+        }
+        if bytes == 0 {
+            return;
+        }
+        self.now = bytes;
+        self.min = if self.count == 0 {
+            bytes
+        } else {
+            self.min.min(bytes)
+        };
+        self.max = self.max.max(bytes);
+        self.sum += u128::from(bytes);
+        self.count += 1;
+    }
+
+    pub fn average(&self) -> u64 {
+        if self.count == 0 {
+            0
+        } else {
+            u64::try_from(self.sum / u128::from(self.count)).unwrap_or(u64::MAX)
+        }
+    }
+
+    fn text(&self) -> Option<String> {
+        (self.count > 0).then(|| {
+            format!(
+                "{} now · lowest {} · highest {} · average {}",
+                format_size(self.now),
+                format_size(self.min),
+                format_size(self.max),
+                format_size(self.average())
+            )
+        })
+    }
+}
+
+/// What the view keeps between samples.
+pub(super) struct InUse {
+    local: Memory,
+    server: Memory,
+    /// The last answer of the server that would run the shortcut.
+    host: Option<(String, HostStatus)>,
+    asked: Option<Instant>,
+    /// When the view last drew; the samples run only while it shows.
+    pub(super) drawn: std::cell::Cell<Option<Instant>>,
+    /// Keep loaded or Unload, then − and +.
+    pub(super) focus: [FocusHandle; 3],
+}
+
+impl InUse {
+    pub(super) fn new(cx: &mut App) -> Self {
+        Self {
+            local: Memory::default(),
+            server: Memory::default(),
+            host: None,
+            asked: None,
+            drawn: std::cell::Cell::new(None),
+            focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+        }
+    }
+}
+
+/// Where the shortcut runs if you press it now.
+enum Target {
+    Local,
+    Server(RemoteDevice),
+    Nothing,
+}
+
+impl Models {
+    fn target(&self) -> Target {
+        let settings = self.storage.settings.remote();
+        let route = settings.route(ModelKind::Speech);
+        let health = self.storage.remote.snapshot();
+        match remote::pick(&route, &health, monotonic_ms()) {
+            Choice::Device(id) if id == THIS_COMPUTER => Target::Local,
+            Choice::Device(id) => settings
+                .devices
+                .into_iter()
+                .find(|device| device.device.id == id)
+                .map_or(Target::Nothing, Target::Server),
+            Choice::Refuse(_) => Target::Nothing,
+        }
+    }
+
+    /// One sample: the memory of the local model, and every [`ASK_SERVER`] a probe of the speech
+    /// route and the memory of the server that would run. Nothing runs while the view is hidden.
+    pub(super) fn sample_in_use(&mut self, cx: &mut Context<Self>) {
+        let shown = self
+            .in_use
+            .drawn
+            .get()
+            .is_some_and(|at| at.elapsed() < SAMPLE * 2);
+        if !shown {
+            return;
+        }
+        if let Some(engine) = &self.engine {
+            let status = engine.status();
+            let bytes = status
+                .pid
+                .and_then(hushpen_core::memory::resident)
+                .unwrap_or(0);
+            let key = format!("{:?} {:?}", status.pid, status.model);
+            self.in_use.local.record(&key, bytes);
+        }
+        let due = self
+            .in_use
+            .asked
+            .is_none_or(|at| at.elapsed() >= ASK_SERVER);
+        let settings = self.storage.settings.remote();
+        if due && settings.enabled && !settings.devices.is_empty() {
+            self.in_use.asked = Some(Instant::now());
+            self.probe_servers();
+            if let Target::Server(device) = self.target() {
+                let id = device.device.id.clone();
+                self.call(&id, ModelsRequest::Status, |reply| {
+                    RemoteStep::HostStatus(reply.and_then(|reply| match reply {
+                        ModelsReply::Status { status } => Ok(status),
+                        _ => Err("The server sent an answer this app does not know.".into()),
+                    }))
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn host_status(&mut self, device: String, status: Result<HostStatus, String>) {
+        match status {
+            Ok(status) => {
+                let key = format!("{device} {:?}", status.speech.file);
+                let bytes = if status.speech.state == MemoryState::Loaded {
+                    status.speech.bytes
+                } else {
+                    0
+                };
+                self.in_use.server.record(&key, bytes);
+                self.in_use.host = Some((device, status));
+            }
+            Err(detail) => {
+                log::info!("MODELS_IN_USE status {device}: {detail}");
+                self.in_use.host = None;
+            }
+        }
+    }
+
+    /// Keep loaded (`keep`) or the unload rule of this system (`unload`, or `pageout` where it
+    /// can), the same setting as Load before you speak.
+    pub fn set_idle_policy(&mut self, policy: &str, cx: &mut Context<Self>) {
+        self.set_engine("engine.idlePolicy", json!(policy), cx);
+    }
+
+    /// Steps the idle time to the next or the previous choice of [`MINUTES`].
+    pub fn step_idle_minutes(&mut self, up: bool, cx: &mut Context<Self>) {
+        let now = idle_minutes(&self.storage.settings.values());
+        let next = if up {
+            MINUTES.iter().copied().find(|minutes| *minutes > now)
+        } else {
+            MINUTES.iter().rev().copied().find(|minutes| *minutes < now)
+        };
+        if let Some(minutes) = next {
+            self.set_engine("engine.idleMinutes", json!(minutes), cx);
+        }
+    }
+
+    fn set_engine(&mut self, key: &str, value: serde_json::Value, cx: &mut Context<Self>) {
+        if let Err(error) = self.storage.settings.set(key, value.clone()) {
+            log::warn!("MODELS_IN_USE could not save {key}: {error}");
+            return;
+        }
+        hook::record_event("models", &format!("set {key} {value}"));
+        self.load_active();
+        cx.notify();
+    }
+}
+
+fn idle_minutes(values: &serde_json::Map<String, serde_json::Value>) -> u64 {
+    values
+        .get("engine.idleMinutes")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(15)
+}
+
+fn minutes(count: u64) -> String {
+    if count == 1 {
+        "1 minute".to_owned()
+    } else {
+        format!("{count} minutes")
+    }
+}
+
+/// The catalog name of a speech file, or the file itself.
+fn speech_name(file: &str) -> String {
+    hushpen_core::catalog::embedded()
+        .whisper
+        .iter()
+        .find(|entry| entry.files.first().is_some_and(|first| first.file == file))
+        .map_or_else(|| file.to_owned(), |entry| entry.name.clone())
+}
+
+fn fact(palette: Palette, part: &str, title: &str, value: Option<String>) -> AnyElement {
+    fact_with(palette, part, title, value, None)
+}
+
+fn fact_with(
+    palette: Palette,
+    part: &str,
+    title: &str,
+    value: Option<String>,
+    trailing: Option<AnyElement>,
+) -> AnyElement {
+    ui::fact_row(
+        palette,
+        hook::id("models", &format!("inUse.{part}")),
+        hook::id("models", &format!("inUse.{part}.value")),
+        title,
+        value,
+        trailing,
+    )
+}
+
+/// The In use group, or nothing while a server's list is picked.
+pub(super) fn group(palette: Palette, models: &Entity<Models>, cx: &App) -> Option<AnyElement> {
+    let state = models.read(cx);
+    if state.remote().is_some() {
+        return None;
+    }
+    state.in_use.drawn.set(Some(Instant::now()));
+    let values = state.storage.settings.values();
+    let rows = match state.target() {
+        Target::Local => local_rows(palette, models, state, &values),
+        Target::Server(device) => server_rows(palette, state, &device),
+        Target::Nothing => vec![fact(
+            palette,
+            "runsOn",
+            "Runs on",
+            Some(remote::Refusal::NoReadyDevice.message().to_owned()),
+        )],
+    };
+    Some(
+        ui::titled_section(
+            palette,
+            hook::id("models", "heading.inUse"),
+            "In use",
+            ui::group(hook::id("models", "list.inUse"), palette, rows),
+            Some((
+                hook::id("models", "help.inUse"),
+                "The model your shortcut runs if you press it now.".to_owned(),
+            )),
+        )
+        .into_any_element(),
+    )
+}
+
+fn local_rows(
+    palette: Palette,
+    models: &Entity<Models>,
+    state: &Models,
+    values: &serde_json::Map<String, serde_json::Value>,
+) -> Vec<AnyElement> {
+    let default = hushpen_core::catalog::embedded()
+        .default_whisper()
+        .map(|entry| entry.id.clone())
+        .unwrap_or_default();
+    let cpus = std::thread::available_parallelism().map_or(2, usize::from);
+    let Some(spec) = crate::engine_host::wanted_load(
+        values,
+        &state.storage.data.whisper_models_dir(),
+        &default,
+        cpus,
+    ) else {
+        return vec![fact(palette, "model", "Model", None)];
+    };
+    let file = spec
+        .path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    // No engine (a test window) reads as nothing loaded.
+    let status = state.engine.as_ref().map(|engine| engine.status());
+    let last_used = status.as_ref().and_then(|status| status.last_used);
+    let loaded_here = status.as_ref().is_some_and(|status| {
+        status.model.as_deref() == Some(hushpen_engine::model_name(&spec.path).as_str())
+    });
+    let gpu = status
+        .as_ref()
+        .filter(|_| loaded_here)
+        .map_or(spec.gpu, |status| status.gpu);
+    let processor = if gpu {
+        let name = if cfg!(target_os = "macos") {
+            "GPU (Metal)"
+        } else {
+            "GPU"
+        };
+        format!("{name} and CPU, {} threads", spec.threads)
+    } else {
+        format!("CPU, {} threads", spec.threads)
+    };
+    let idle_left = (spec.idle.secs > 0)
+        .then(|| last_used.map(|at| spec.idle.secs.saturating_sub(at.elapsed().as_secs())))
+        .flatten();
+    let asleep = loaded_here && idle_left == Some(0) && spec.idle.action == IdleAction::Unload;
+    let memory = if loaded_here && !asleep {
+        state.in_use.local.text()
+    } else {
+        Some("Not loaded. It loads when you press the shortcut.".to_owned())
+    };
+    let policy = Policy::parse(
+        values
+            .get("engine.idlePolicy")
+            .and_then(serde_json::Value::as_str),
+        hushpen_core::os::Os::current().capabilities(false, false),
+    );
+    let after = minutes(idle_minutes(values));
+    let rule = match policy {
+        Policy::Keep => "Always loaded".to_owned(),
+        Policy::Unload | Policy::PageOut => {
+            let verb = if policy == Policy::Unload {
+                "Unloads"
+            } else {
+                "Pages out"
+            };
+            match idle_left {
+                Some(left) if left > 0 && loaded_here => {
+                    format!(
+                        "{verb} after {after} idle · {} left",
+                        minutes(left.div_ceil(60))
+                    )
+                }
+                _ => format!("{verb} after {after} idle"),
+            }
+        }
+    };
+    vec![
+        fact(
+            palette,
+            "model",
+            "Model",
+            Some(format!("{} · {file}", speech_name(&file))),
+        ),
+        fact(
+            palette,
+            "runsOn",
+            "Runs on",
+            Some(format!("This computer · {processor}")),
+        ),
+        fact(palette, "memory", "Memory", memory),
+        fact_with(
+            palette,
+            "rule",
+            "Stays in memory",
+            Some(rule),
+            Some(rule_controls(palette, models, state, policy)),
+        ),
+    ]
+}
+
+/// Keep loaded or the unload rule, then − and + for the idle time while the model unloads.
+fn rule_controls(
+    palette: Palette,
+    models: &Entity<Models>,
+    state: &Models,
+    policy: Policy,
+) -> AnyElement {
+    let unload = if hushpen_core::os::Os::current()
+        .capabilities(false, false)
+        .page_out
+    {
+        ("pageout", "Page out")
+    } else {
+        ("unload", "Unload")
+    };
+    let chosen = if policy == Policy::Keep {
+        "keep"
+    } else {
+        unload.0
+    };
+    let choose = {
+        let models = models.clone();
+        move |key: &'static str, _: &mut gpui_kit::Window, cx: &mut App| {
+            models.update(cx, |models, cx| models.set_idle_policy(key, cx));
+        }
+    };
+    let focus = &state.in_use.focus;
+    let step = |up: bool| {
+        let models = models.clone();
+        move |_: &mut gpui_kit::Window, cx: &mut App| {
+            models.update(cx, |models, cx| models.step_idle_minutes(up, cx));
+        }
+    };
+    let timed = policy != Policy::Keep;
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .child(ui::segmented(
+            palette,
+            hook::id("models", "inUse.policy"),
+            "Stays in memory",
+            &[("keep", "Keep loaded"), unload],
+            84.0,
+            chosen,
+            &focus[0],
+            choose,
+        ))
+        .child(ui::icon_button_enabled(
+            palette,
+            hook::id("models", "inUse.less"),
+            IconName::Minus,
+            "Shorter idle time".to_owned(),
+            "Shorter",
+            &focus[1],
+            timed,
+            step(false),
+        ))
+        .child(ui::icon_button_enabled(
+            palette,
+            hook::id("models", "inUse.more"),
+            IconName::Plus,
+            "Longer idle time".to_owned(),
+            "Longer",
+            &focus[2],
+            timed,
+            step(true),
+        ))
+        .into_any_element()
+}
+
+fn server_rows(palette: Palette, state: &Models, device: &RemoteDevice) -> Vec<AnyElement> {
+    let name = device.device.name.clone();
+    let values = state.storage.settings.values();
+    let host = state
+        .in_use
+        .host
+        .as_ref()
+        .filter(|(id, _)| *id == device.device.id)
+        .map(|(_, status)| status);
+    let file = host
+        .and_then(|status| status.speech.file.clone())
+        .or_else(|| crate::remote_models::speech_file(&values, device));
+    let then_local = state
+        .storage
+        .settings
+        .remote()
+        .route(ModelKind::Speech)
+        .ids()
+        .iter()
+        .any(|id| id == THIS_COMPUTER);
+    let runs_on = if then_local {
+        format!("{name} (server) · this computer if it does not answer")
+    } else {
+        format!("{name} (server)")
+    };
+    let memory = match host.map(|status| status.speech.state) {
+        Some(MemoryState::Loaded) => state.in_use.server.text(),
+        Some(MemoryState::Loading) => Some("Loading".to_owned()),
+        Some(MemoryState::NotLoaded) => {
+            Some("Not loaded. It loads when you press the shortcut.".to_owned())
+        }
+        Some(MemoryState::Failed) => host
+            .and_then(|status| status.speech.detail.clone())
+            .or_else(|| Some("The load failed".to_owned())),
+        None => None,
+    };
+    let rule = match device.unload_rule {
+        UnloadRule::KeepLoaded => "Always loaded (Load before you speak)".to_owned(),
+        UnloadRule::AfterIdle(count) => format!("Unloads after {} idle", minutes(count.into())),
+        UnloadRule::WhenMemoryLow => "Unloads when memory is low".to_owned(),
+        UnloadRule::WhileServerModeOpen => "Loaded while Server mode is open".to_owned(),
+    };
+    vec![
+        fact(
+            palette,
+            "model",
+            "Model",
+            file.map(|file| format!("{} · {file}", speech_name(&file))),
+        ),
+        fact(palette, "runsOn", "Runs on", Some(runs_on)),
+        fact(palette, "memory", "Memory", memory),
+        fact(
+            palette,
+            "rule",
+            "Stays in memory",
+            Some(format!("{rule} · change it in Devices")),
+        ),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Memory;
+
+    #[test]
+    fn memory_keeps_the_lowest_highest_and_average_of_one_load() {
+        let mut memory = Memory::default();
+        memory.record("1 nano", 300);
+        memory.record("1 nano", 100);
+        memory.record("1 nano", 200);
+        assert_eq!(
+            (memory.now, memory.min, memory.max, memory.average()),
+            (200, 100, 300, 200)
+        );
+        // A reading of nothing (no process) leaves the numbers as they were.
+        memory.record("1 nano", 0);
+        assert_eq!(memory.now, 200);
+        // A new load starts over.
+        memory.record("2 nano", 50);
+        assert_eq!((memory.min, memory.max, memory.average()), (50, 50, 50));
+    }
+}

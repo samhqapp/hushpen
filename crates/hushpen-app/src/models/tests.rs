@@ -5,7 +5,8 @@ use sha2::{Digest, Sha256};
 
 const ALPHA: &[u8] = b"alpha model bytes";
 const BETA: &[u8] = b"beta model bytes!";
-const GAMMA: &[u8] = b"gamma model byte";
+// Speech rows sort by size, so the fixture rows stay alpha, beta, gamma only at equal sizes.
+const GAMMA: &[u8] = b"gamma model bytes";
 
 #[test]
 fn startup_replaces_retired_speech_and_removes_only_retired_files() {
@@ -131,6 +132,17 @@ fn transfer(
     + 'static,
 ) -> Arc<Transfer> {
     Arc::new(run)
+}
+
+#[test]
+fn speech_rows_put_the_default_then_recommended_then_the_smallest_first() {
+    let catalog = hushpen_core::catalog::embedded();
+    let order = speech_order(catalog);
+    assert_eq!(order[0].id, hushpen_core::catalog::SPEECH_NANO);
+    assert_eq!(order[1].id, SPEECH_RECOMMENDED);
+    let rest: Vec<_> = order[2..].iter().map(|entry| entry.bytes()).collect();
+    assert!(rest.is_sorted(), "{rest:?}");
+    assert_eq!(order.len(), catalog.whisper.len());
 }
 
 /// Writes the model the way the real downloader ends: the file and its stamp.
@@ -793,7 +805,7 @@ mod search_tests {
         handle
     }
 
-    fn render(cx: &mut TestAppContext, handle: AnyWindowHandle) {
+    pub(super) fn render(cx: &mut TestAppContext, handle: AnyWindowHandle) {
         cx.run_until_parked();
         cx.update_window(handle, |_, window, cx| window.render_frame(cx))
             .unwrap();
@@ -978,18 +990,13 @@ mod button_tests {
         (f32::from(a) - f32::from(b)).abs() < 0.01
     }
 
-    /// Checks each row of `rows`, given as the part name of its last button and how many buttons
-    /// it has: the last button ends at the row padding, the others follow Details with no hole,
-    /// and the size ends right before Details.
-    fn assert_packed_right(
-        cx: &mut TestAppContext,
-        handle: AnyWindowHandle,
-        rows: &[(&str, usize)],
-    ) {
+    /// Checks each row of `rows`, given as the part name of its last button: every row has the
+    /// same three slots, so Details, the middle slot, and the last button sit in one column in
+    /// every row, the last button ends at the row padding, and the size ends right before Details.
+    fn assert_fixed_slots(cx: &mut TestAppContext, handle: AnyWindowHandle, rows: &[&str]) {
         let gap = px(crate::theme::size::MODEL_ICON_GAP);
         let side = px(crate::theme::size::BUTTON_HEIGHT);
-        let group = |buttons: usize| side * buttons as f32 + gap * (buttons - 1) as f32;
-        for (index, (last, buttons)) in rows.iter().enumerate() {
+        for (index, last) in rows.iter().enumerate() {
             let row = bounds(cx, handle, &format!("models.row.{index}"));
             let last = bounds(cx, handle, &format!("models.{last}.{index}"));
             let info = bounds(cx, handle, &format!("models.info.{index}"));
@@ -1007,25 +1014,19 @@ mod button_tests {
                 "row {index}: the last button ends at the row padding"
             );
             assert!(
-                near(info.left(), last.right() - group(*buttons)),
-                "row {index}: Details starts the {buttons} buttons"
+                near(info.left(), last.right() - side * 3.0 - gap * 2.0),
+                "row {index}: Details starts the three slots"
             );
-            if *buttons == 2 {
-                assert!(
-                    near(last.left(), info.right() + gap),
-                    "row {index}: no hole after Details"
-                );
-            }
             let size = bounds(cx, handle, &format!("models.size.{index}"));
             assert!(
                 near(size.right() + px(crate::theme::space::SM), info.left()),
-                "row {index}: the size sits right before Details, with no hole"
+                "row {index}: the size sits right before Details"
             );
         }
     }
 
     #[gpui_kit::test]
-    fn the_buttons_of_a_row_sit_against_its_right_end_with_no_hole(cx: &mut TestAppContext) {
+    fn every_row_has_the_same_three_slots(cx: &mut TestAppContext) {
         // alpha is the default, beta is downloaded, gamma is not.
         let rig = super::rig(
             cx,
@@ -1037,7 +1038,7 @@ mod button_tests {
         let handle = window(cx, &rig);
         let gap = px(crate::theme::size::MODEL_ICON_GAP);
 
-        assert_packed_right(cx, handle, &[("delete", 2), ("delete", 3), ("download", 2)]);
+        assert_fixed_slots(cx, handle, &["delete", "delete", "download"]);
         let info = bounds(cx, handle, "models.info.1");
         let select = bounds(cx, handle, "models.select.1");
         assert!(near(select.left(), info.right() + gap));
@@ -1047,17 +1048,66 @@ mod button_tests {
         ));
     }
 
+    /// Where the parts of each row sit: its top, and the left edges of the name, the size, and
+    /// Details, plus the right edge of the last slot.
+    fn columns(cx: &mut TestAppContext, handle: AnyWindowHandle, rows: usize) -> Vec<[f32; 5]> {
+        (0..rows)
+            .map(|index| {
+                let at = |cx: &mut TestAppContext, part: &str| {
+                    bounds(cx, handle, &format!("models.{part}.{index}"))
+                };
+                let row = at(cx, "row");
+                [
+                    f32::from(row.top()),
+                    f32::from(at(cx, "name").left()),
+                    f32::from(at(cx, "size").left()),
+                    f32::from(at(cx, "info").left()),
+                    f32::from(row.right()),
+                ]
+            })
+            .collect()
+    }
+
     #[gpui_kit::test]
-    fn rows_of_two_buttons_pack_right_with_the_size_beside_them(cx: &mut TestAppContext) {
-        // alpha is the default and no row has a star, so no row has more than two buttons.
-        let rig = super::rig(cx, &[("alpha", ALPHA)], Some("alpha"), instant());
+    fn rows_keep_their_order_and_columns_through_delete_download_and_default(
+        cx: &mut TestAppContext,
+    ) {
+        // beta is the only row with three buttons; deleting it once shrank every row's buttons.
+        let rig = super::rig(
+            cx,
+            &[("alpha", ALPHA), ("beta", BETA)],
+            Some("alpha"),
+            instant(),
+        );
         settle(cx, &rig);
         let handle = window(cx, &rig);
+        let before = columns(cx, handle, 3);
+        let order = |cx: &mut TestAppContext| {
+            rig.models.read_with(cx, |models, _| {
+                let ids: Vec<_> = models
+                    .rows()
+                    .iter()
+                    .map(|row| row.entry.id.clone())
+                    .collect();
+                ids
+            })
+        };
+        let ids = order(cx);
 
-        assert_packed_right(
-            cx,
-            handle,
-            &[("delete", 2), ("download", 2), ("download", 2)],
-        );
+        act(cx, &rig, |models, cx| models.delete("beta", cx)).unwrap();
+        super::search_tests::render(cx, handle);
+        assert_eq!(columns(cx, handle, 3), before, "after delete");
+        assert_fixed_slots(cx, handle, &["delete", "download", "download"]);
+
+        act(cx, &rig, |models, cx| models.download("gamma", cx)).unwrap();
+        settle(cx, &rig);
+        super::search_tests::render(cx, handle);
+        assert_eq!(columns(cx, handle, 3), before, "after download");
+
+        act(cx, &rig, |models, cx| models.select("gamma", cx)).unwrap();
+        settle(cx, &rig);
+        super::search_tests::render(cx, handle);
+        assert_eq!(columns(cx, handle, 3), before, "after a new default");
+        assert_eq!(order(cx), ids, "the rows never move");
     }
 }

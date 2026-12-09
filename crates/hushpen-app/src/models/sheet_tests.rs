@@ -371,10 +371,10 @@ fn the_view_groups_models_and_offers_set_as_default_only_for_other_speech_rows(
     settle(cx, &rig);
     let handle = window(cx, &rig);
     assert!(
-        !present(cx, handle, "models.heading.speech"),
-        "the one speech model is under Active"
+        !present(cx, handle, "models.heading.active"),
+        "rows stay in their kind's section, in catalog order"
     );
-    for kind in ["active", "cleanup", "voice"] {
+    for kind in ["speech", "cleanup", "voice"] {
         assert!(
             present(cx, handle, &format!("models.heading.{kind}")),
             "{kind}"
@@ -397,12 +397,8 @@ fn the_view_groups_models_and_offers_set_as_default_only_for_other_speech_rows(
         !present(cx, handle, "models.select.0"),
         "the speech model is already the default"
     );
-    for index in 0..3 {
-        assert!(
-            !present(cx, handle, &format!("models.state.{index}")),
-            "no word for a downloaded model; Active says which is in use"
-        );
-    }
+    // With no Active section, the default speech row says so after its name.
+    assert_eq!(label(cx, handle, "models.state.0"), "Default");
     assert!(
         present(cx, handle, "models.accuracy.1"),
         "cleanup rows have meters"
@@ -593,5 +589,42 @@ fn no_tooltip_shows_over_the_details_sheet(cx: &mut TestAppContext) {
     assert!(
         !present(cx, handle, TOOLTIP),
         "the tooltip stays over the sheet"
+    );
+}
+
+#[gpui_kit::test]
+fn in_use_names_the_local_model_and_edits_the_idle_rule(cx: &mut TestAppContext) {
+    let (rig, _) = rig(cx);
+    rig.storage
+        .settings
+        .set("engine.idlePolicy", json!("unload"))
+        .unwrap();
+    let handle = window(cx, &rig);
+    assert!(present(cx, handle, "models.heading.inUse"));
+    let runs_on = label(cx, handle, "models.inUse.runsOn.value");
+    assert!(runs_on.starts_with("This computer · "), "{runs_on}");
+    // No engine child in a test, so nothing is in memory.
+    assert!(label(cx, handle, "models.inUse.memory.value").starts_with("Not loaded"));
+    assert!(label(cx, handle, "models.inUse.rule.value").contains("after 15 minutes idle"));
+
+    click(cx, handle, "models.inUse.more");
+    let minutes = rig
+        .storage
+        .settings
+        .values()
+        .get("engine.idleMinutes")
+        .cloned();
+    assert_eq!(minutes, Some(json!(20)), "+ steps 15 to the next choice");
+    click(cx, handle, "models.inUse.policy.keep");
+    let policy = rig
+        .storage
+        .settings
+        .values()
+        .get("engine.idlePolicy")
+        .cloned();
+    assert_eq!(policy, Some(json!("keep")));
+    assert_eq!(
+        label(cx, handle, "models.inUse.rule.value"),
+        "Always loaded"
     );
 }
