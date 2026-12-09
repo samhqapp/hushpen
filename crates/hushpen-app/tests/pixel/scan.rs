@@ -260,10 +260,18 @@ fn reason(line: Line, nodes: &[Node]) -> Option<&'static str> {
         if (near_low || near_high) && line.from >= start - TOLERANCE && line.to <= end + TOLERANCE {
             return Some("the edge of a menu");
         }
+        // Near the menu's top or bottom, its rounded corner cuts the line a few px further in.
+        const CORNER: f32 = 8.0;
+        let reach = if line.at - low < CORNER || high - line.at < CORNER {
+            CORNER
+        } else {
+            TOLERANCE
+        };
         if line.horizontal
             && line.at > low
             && line.at < high
-            && ((line.to - start).abs() <= TOLERANCE || (line.from - end).abs() <= TOLERANCE)
+            && ((line.to >= start - TOLERANCE && line.to <= start + reach)
+                || (line.from <= end + TOLERANCE && line.from >= end - reach))
         {
             return Some("a group line that an open menu cuts");
         }

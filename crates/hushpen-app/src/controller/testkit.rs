@@ -83,9 +83,10 @@ impl MicSession for FakeSession {
 
 pub const BASE: &[u8] = b"base model bytes";
 pub const TINY_EN: &[u8] = b"tiny english model";
-const PARAKEET: &[u8] = b"parakeet model";
-const TURBO: &[u8] = b"turbo model";
-const SMALL: &[u8] = b"small model";
+// Speech rows sort by size after the default, so these grow in catalog order.
+const PARAKEET: &[u8] = b"parakeet model bytes";
+const TURBO: &[u8] = b"turbo model bytes here";
+const SMALL: &[u8] = b"small model bytes, the end";
 
 /// The ids of the shipped models that the option tests choose. Like `base` and `tiny.en`, their
 /// files are fake bodies that nothing loads.

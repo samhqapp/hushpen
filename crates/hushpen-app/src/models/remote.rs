@@ -58,6 +58,8 @@ pub enum RemoteStep {
     },
     /// A probe for the picker ended; the menu reads the new health.
     Probed,
+    /// The memory and model of the server that would run the shortcut, for In use.
+    HostStatus(Result<hushpen_core::remote::manage::HostStatus, String>),
 }
 
 /// One option of the picker.
@@ -152,7 +154,7 @@ impl Models {
         cx.notify();
     }
 
-    fn probe_servers(&self) {
+    pub(super) fn probe_servers(&self) {
         let Ok(identity) = crate::remote_jobs::identity(&self.storage.secrets) else {
             return;
         };
@@ -225,7 +227,7 @@ impl Models {
     }
 
     /// Runs `request` on the server `device` on a worker thread.
-    fn call(
+    pub(super) fn call(
         &self,
         device: &str,
         request: ModelsRequest,
@@ -251,10 +253,18 @@ impl Models {
         step: RemoteStep,
         cx: &mut Context<Self>,
     ) {
-        if let RemoteStep::Probed = step {
-            cx.notify();
-            return;
-        }
+        let step = match step {
+            RemoteStep::Probed => {
+                cx.notify();
+                return;
+            }
+            RemoteStep::HostStatus(status) => {
+                self.host_status(device, status);
+                cx.notify();
+                return;
+            }
+            step => step,
+        };
         let Some(remote) = self
             .picker
             .remote
@@ -292,7 +302,7 @@ impl Models {
                 hook::record_event("models", &format!("remote {op:?} {id}"));
                 self.read_list(cx);
             }
-            RemoteStep::Probed => {}
+            RemoteStep::Probed | RemoteStep::HostStatus(_) => {}
         }
         cx.notify();
     }

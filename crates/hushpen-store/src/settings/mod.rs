@@ -28,7 +28,9 @@ use std::time::Duration;
 /// 5: paired devices and model routes, disabled until the user turns them on.
 /// 6: new installs default to Nemotron Unified. An older file with no speech choice is pinned to
 /// Parakeet v3, so an existing user keeps the model they have instead of a 939 MB download.
-const SCHEMA_VERSION: i64 = 6;
+/// 7: new installs default to Cohere Transcribe 2 Nano. A schema 6 file with no speech choice
+/// is pinned to Nemotron Unified, the default it had.
+const SCHEMA_VERSION: i64 = 7;
 const SPEECH_KEY: &str = "dictation.modelId";
 const UNKNOWN_KEY: &str = "_unknown";
 
@@ -257,17 +259,20 @@ fn parse(bytes: &[u8], os: Os) -> Option<(State, bool)> {
             }
         }
     }
-    if schema_version < 6
+    // An empty choice ran the catalog default of its schema, so it is pinned to that model.
+    let pinned = match schema_version {
+        ..6 => Some(hushpen_core::catalog::SPEECH_DEFAULT),
+        6 => Some(hushpen_core::catalog::SPEECH_UNIFIED),
+        _ => None,
+    };
+    if let Some(pinned) = pinned
         && state
             .values
             .get(SPEECH_KEY)
             .and_then(Value::as_str)
             .is_some_and(|id| id.trim().is_empty())
     {
-        state.values.insert(
-            SPEECH_KEY.into(),
-            json!(hushpen_core::catalog::SPEECH_DEFAULT),
-        );
+        state.values.insert(SPEECH_KEY.into(), json!(pinned));
         changed = true;
     }
     changed |= REGISTRY
@@ -334,14 +339,25 @@ mod tests {
             stored(json!({SPEECH_KEY: "small-q5_1"})),
             json!("small-q5_1")
         );
-        // A fresh install stores no choice, so the catalog default (Nemotron Unified) applies.
+        // A fresh install stores no choice, so the catalog default (Cohere Nano) applies.
         let root = tempfile::tempdir().unwrap();
         assert_eq!(
             SettingsStore::open(root.path()).unwrap().get(SPEECH_KEY),
             Some(json!(""))
         );
-        // Once migrated, an empty choice stays empty.
+        // A schema 6 install with no choice ran Nemotron Unified and keeps it.
         let bytes = json!({"schemaVersion": 6, "values": {SPEECH_KEY: ""}}).to_string();
+        assert_eq!(
+            parse(bytes.as_bytes(), Os::Mac).unwrap().0.values[SPEECH_KEY],
+            json!(hushpen_core::catalog::SPEECH_UNIFIED)
+        );
+        let bytes = json!({"schemaVersion": 6, "values": {SPEECH_KEY: "base-q5_1"}}).to_string();
+        assert_eq!(
+            parse(bytes.as_bytes(), Os::Mac).unwrap().0.values[SPEECH_KEY],
+            json!("base-q5_1")
+        );
+        // Once migrated, an empty choice stays empty.
+        let bytes = json!({"schemaVersion": 7, "values": {SPEECH_KEY: ""}}).to_string();
         assert_eq!(
             parse(bytes.as_bytes(), Os::Mac).unwrap().0.values[SPEECH_KEY],
             json!("")

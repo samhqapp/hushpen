@@ -7,6 +7,7 @@
 
 mod details;
 pub(crate) mod files;
+mod in_use;
 pub mod panel;
 pub mod remote;
 mod search;
@@ -21,7 +22,7 @@ pub use details::SheetFocus;
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui_kit::{Context, FocusHandle};
-use hushpen_core::catalog::{Catalog, Languages, ModelEntry, ModelKind};
+use hushpen_core::catalog::{Catalog, Languages, ModelEntry, ModelKind, SPEECH_RECOMMENDED};
 #[cfg(test)]
 use hushpen_core::error::{DOWNLOAD_FAILED, MODEL_HOST_BLOCKED};
 use hushpen_core::error::{MODEL_HASH_MISMATCH, MODEL_NO_SPACE};
@@ -128,6 +129,7 @@ pub struct Models {
     picker: remote::Picker,
     /// The device picker: its button, then its options; see [`remote::PICKER_SLOTS`].
     pub(crate) picker_focus: Vec<FocusHandle>,
+    in_use: in_use::InUse,
 }
 
 impl Models {
@@ -165,6 +167,18 @@ impl Models {
             }
         })
         .detach();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(in_use::SAMPLE).await;
+                if this
+                    .update(cx, |models, cx| models.sample_in_use(cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
         let swept = model_files::sweep_partials(&storage.data.downloads_dir(), STALE_PARTIAL);
         if swept > 0 {
             log::info!("MODELS_SWEPT removed {swept} partial downloads older than 7 days");
@@ -173,9 +187,8 @@ impl Models {
         sweep_retired_speech(&storage, catalog);
         let offered = catalog.offered_llm();
         let suggested = offered.first().map(|entry| entry.id.clone());
-        let rows = catalog
-            .whisper
-            .iter()
+        let rows = speech_order(catalog)
+            .into_iter()
             .chain(offered)
             .chain(&catalog.voice)
             .map(|entry| Row {
@@ -183,6 +196,9 @@ impl Models {
                 state: ModelState::NotDownloaded,
                 recommended: match entry.kind {
                     ModelKind::Cleanup => suggested.as_ref() == Some(&entry.id),
+                    ModelKind::Speech if catalog.whisper(SPEECH_RECOMMENDED).is_some() => {
+                        entry.id == SPEECH_RECOMMENDED
+                    }
                     ModelKind::Speech | ModelKind::Voice => entry.default,
                 },
                 updating: false,
@@ -207,6 +223,7 @@ impl Models {
             picker_focus: (0..remote::PICKER_SLOTS)
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
+            in_use: in_use::InUse::new(cx),
         };
         for id in models.scan() {
             models.update_files(&id, cx);
@@ -673,6 +690,26 @@ impl Models {
             "voice_models": list(ModelKind::Voice),
         })
     }
+}
+
+/// The speech rows in view order (owner, 2026-12-10): the catalog default, then the
+/// Recommended model, then the new ones, then the rest from the smallest download up. Only the catalog decides it,
+/// so a download, delete, or new default never moves a row.
+fn speech_order(catalog: &Catalog) -> Vec<&ModelEntry> {
+    let mut entries: Vec<_> = catalog.whisper.iter().collect();
+    entries.sort_by_key(|entry| {
+        let rank = if entry.default {
+            0
+        } else if entry.id == SPEECH_RECOMMENDED {
+            1
+        } else if entry.new {
+            2
+        } else {
+            3
+        };
+        (rank, entry.bytes())
+    });
+    entries
 }
 
 /// Deletes the files of cleanup models an earlier version offered, such as Gemma 4 E2B (3.1 GB).
