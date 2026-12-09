@@ -2102,8 +2102,12 @@ mod window {
             "no word for a downloaded model"
         );
         assert_eq!(
-            label(cx, handle, "onboarding.model.state.1").as_deref(),
+            label(cx, handle, "onboarding.model.default.1").as_deref(),
             Some("Default")
+        );
+        assert!(
+            !present(cx, handle, "onboarding.model.state.1"),
+            "the Default badge replaces the state word"
         );
         assert!(
             !present(cx, handle, "onboarding.model.select.1"),

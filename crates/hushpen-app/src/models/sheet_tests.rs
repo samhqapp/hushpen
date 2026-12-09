@@ -390,15 +390,19 @@ fn the_view_groups_models_and_offers_set_as_default_only_for_other_speech_rows(
     }
     for index in 0..3 {
         assert!(present(cx, handle, &format!("models.info.{index}")));
-        assert!(present(cx, handle, &format!("models.recommended.{index}")));
         assert!(present(cx, handle, &format!("models.delete.{index}")));
     }
+    // One badge per row: the default speech row says Default, not Recommended too.
+    assert!(!present(cx, handle, "models.recommended.0"));
+    assert!(present(cx, handle, "models.recommended.1"));
+    assert!(present(cx, handle, "models.recommended.2"));
     assert!(
         !present(cx, handle, "models.select.0"),
         "the speech model is already the default"
     );
-    // With no Active section, the default speech row says so after its name.
-    assert_eq!(label(cx, handle, "models.state.0"), "Default");
+    // The default speech row has the Default badge after its name, and no state word.
+    assert_eq!(label(cx, handle, "models.default.0"), "Default");
+    assert!(!present(cx, handle, "models.state.0"));
     assert!(
         present(cx, handle, "models.accuracy.1"),
         "cleanup rows have meters"

@@ -143,6 +143,17 @@ fn speech_rows_put_the_default_then_recommended_then_the_smallest_first() {
     let rest: Vec<_> = order[2..].iter().map(|entry| entry.bytes()).collect();
     assert!(rest.is_sorted(), "{rest:?}");
     assert_eq!(order.len(), catalog.whisper.len());
+
+    // A model marked new comes right after Recommended, even when it is the biggest.
+    let mut catalog = catalog.clone();
+    let biggest = order.last().unwrap().id.clone();
+    catalog
+        .whisper
+        .iter_mut()
+        .find(|entry| entry.id == biggest)
+        .unwrap()
+        .new = true;
+    assert_eq!(speech_order(&catalog)[2].id, biggest);
 }
 
 /// Writes the model the way the real downloader ends: the file and its stamp.

@@ -480,6 +480,69 @@ fn speech_models_match_their_approved_baselines() {
     }
 }
 
+/// The white caps of each model badge sit in the middle of the capsule: the space above the cap
+/// tops and the space below the baseline differ by half a point at most, in Light and Dark.
+#[test]
+fn model_badges_center_their_caps() {
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        let shot = scenes::capture(Scene::Models, appearance);
+        let badges: Vec<_> = shot
+            .nodes
+            .iter()
+            .filter(|node| {
+                node.visible
+                    && (node.id.starts_with("models.default.")
+                        || node.id.starts_with("models.recommended."))
+            })
+            .collect();
+        assert!(badges.len() >= 2, "{appearance:?}: the badges are drawn");
+        for node in badges {
+            let (top, bottom) = cap_gaps(&shot.image, node.rect);
+            println!(
+                "BADGE {appearance:?} {} top {top:.2} bottom {bottom:.2}",
+                node.id
+            );
+            assert!(
+                (top - bottom).abs() <= 0.5,
+                "{appearance:?} {}: {top:.2} pt above the caps, {bottom:.2} pt below; \
+                 center the cap height, not the line box",
+                node.id
+            );
+        }
+    }
+}
+
+/// The space in points above and below the white ink inside a badge capsule. A pixel's ink is
+/// how far it went from the capsule fill toward white; a part-covered edge row counts by its share.
+fn cap_gaps(image: &RgbaImage, rect: scan::Rect) -> (f32, f32) {
+    let scale = (image.width() / space::WINDOW_WIDTH as u32) as f32;
+    let min_channel = |x: f32, y: u32| {
+        let [r, g, b, _] = image.get_pixel(x as u32, y).0;
+        f32::from(r.min(g).min(b))
+    };
+    let (top, bottom) = (rect.y * scale, (rect.y + rect.h) * scale);
+    let middle = (top + bottom) as u32 / 2;
+    // The fill, in the round left end before the text starts.
+    let fill = min_channel((rect.x + rect.h / 4.0) * scale, middle);
+    let (left, right) = (
+        (rect.x + rect.h / 2.0) * scale,
+        (rect.right() - rect.h / 2.0) * scale,
+    );
+    let ink: Vec<(u32, f32)> = (top.ceil() as u32..bottom.floor() as u32)
+        .map(|y| {
+            let most = (left as u32..right as u32)
+                .map(|x| ((min_channel(x as f32, y) - fill) / (255.0 - fill)).clamp(0.0, 1.0))
+                .fold(0.0, f32::max);
+            (y, most)
+        })
+        .filter(|&(_, most)| most > 0.05)
+        .collect();
+    let (first, last) = (ink[0], ink[ink.len() - 1]);
+    let ink_top = first.0 as f32 + (1.0 - first.1);
+    let ink_bottom = last.0 as f32 + last.1;
+    ((ink_top - top) / scale, (bottom - ink_bottom) / scale)
+}
+
 /// Every scene has one Light and one Dark baseline, at 940x600 at scale two, that differ and
 /// follow the palette; no baseline of the old window size or of a scene that is gone is left.
 #[test]

@@ -166,6 +166,8 @@ pub struct ModelEntry {
     pub languages: Languages,
     /// The model the app proposes first among its kind.
     pub default: bool,
+    /// `"new": true`: a newly added model; Models shows a New badge when it has no other badge.
+    pub new: bool,
     /// `None` in a schema 1 catalog.
     pub info: Option<ModelInfo>,
 }
@@ -414,6 +416,7 @@ fn parse_entry(item: &Value, kind: ModelKind, schema: u64) -> Result<ModelEntry,
             .get("default")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        new: item.get("new").and_then(Value::as_bool).unwrap_or(false),
         info: if schema >= DETAILS_SCHEMA {
             Some(parse_info(item, &id)?)
         } else {

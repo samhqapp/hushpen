@@ -693,9 +693,8 @@ impl Models {
 }
 
 /// The speech rows in view order (owner, 2026-12-10): the catalog default, then the
-/// Recommended model, then the rest from the smallest download up. Only the catalog decides it,
+/// Recommended model, then the new ones, then the rest from the smallest download up. Only the catalog decides it,
 /// so a download, delete, or new default never moves a row.
-// shortcut: no New rank yet, the catalog has no "new" field; add it with the badge PR.
 fn speech_order(catalog: &Catalog) -> Vec<&ModelEntry> {
     let mut entries: Vec<_> = catalog.whisper.iter().collect();
     entries.sort_by_key(|entry| {
@@ -703,8 +702,10 @@ fn speech_order(catalog: &Catalog) -> Vec<&ModelEntry> {
             0
         } else if entry.id == SPEECH_RECOMMENDED {
             1
-        } else {
+        } else if entry.new {
             2
+        } else {
+            3
         };
         (rank, entry.bytes())
     });
