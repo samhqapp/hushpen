@@ -20,7 +20,7 @@ members = [
 exclude = ["vendor/chrono", "vendor/snow", "vendor/whisper-rs-sys"]
 
 [workspace.package]
-version = "2.6.1"
+version = "2.6.2"
 edition = "2024"
 rust-version = "1.99"
 license = "AGPL-3.0-or-later"
