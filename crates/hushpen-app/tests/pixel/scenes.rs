@@ -1562,11 +1562,12 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                         });
                         settings.update(cx, |settings, cx| settings.attach_endpoint(form, cx));
                     }
-                    // A fixed commit and date, so the baselines do not change with each commit.
+                    // A fixed version, commit, and date, so a version bump or a new commit
+                    // does not change the baselines.
                     let build = Build {
+                        version: "1.0.0",
                         commit: Some("1a2b3c4"),
                         date: Some("2026-05-15"),
-                        ..Build::current()
                     };
                     let about = cx.new(|cx| {
                         About::new(Rc::clone(&storage), Rc::new(SystemOpener), build, cx)
