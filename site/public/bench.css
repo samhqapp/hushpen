@@ -125,6 +125,9 @@ sup.bx-fn { font-size: 10px; color: var(--ink2); margin-left: 1px; }
 .bx-grid td.r1 { background: var(--g1bg); color: #04230F; font-weight: 700; }
 .bx-grid td.ra { background: var(--abg); color: var(--a2); }
 .bx-grid td.rr { background: var(--r2bg); color: var(--r2); font-weight: 600; }
+.bx-lang { max-width: 720px; }
+.bx-lang thead th.bx-acc, .bx-lang tbody th { width: 34%; }
+.bx-grid td.bx-na { font-size: 12px; color: var(--ink3); white-space: normal; line-height: 1.25; }
 .bx-key { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 12px; font-size: 13px; color: var(--ink2); }
 .bx-key span::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 6px; border-radius: 3px; vertical-align: -2px; background: var(--c); }
 
