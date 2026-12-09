@@ -12,6 +12,7 @@ actions!(
         ShowSettings,
         ShowAbout,
         HideHushpen,
+        CloseWindow,
         QuitHushpen,
     ]
 );

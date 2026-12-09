@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 pub(crate) use panel::render;
-pub use window::open as open_window;
+pub use window::{close_if_active as close_window_if_active, open as open_window};
 
 /// Whether the glow of the About window breathes. Reduce Motion stops it too.
 const ANIMATION_KEY: &str = "about.animation";
