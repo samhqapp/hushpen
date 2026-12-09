@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Free Speech to Text for Mac, Windows and Linux | Hushpen</title>
-<meta name="description" content="Free, open source voice typing. Hushpen turns speech into text in any app, offline with Nemotron, Parakeet and Whisper, on Mac, Windows and Linux.">
+<meta name="description" content="Free, open source voice typing. Hushpen turns speech into text in any app, offline with Nemotron, Parakeet, Cohere and Whisper, on Mac, Windows and Linux.">
 <link rel="canonical" href="https://hushpen.samhq.app/speech-to-text">
 <meta name="robots" content="index,follow,max-image-preview:large">
 <meta name="theme-color" content="#F2F2F4">
@@ -13,14 +13,14 @@
 <meta property="og:locale" content="en_US">
 <meta property="og:url" content="https://hushpen.samhq.app/speech-to-text">
 <meta property="og:title" content="Free Speech to Text for Mac, Windows and Linux | Hushpen">
-<meta property="og:description" content="Press a key, talk, and the text appears in any app. Offline Nemotron, Parakeet and Whisper models, no account, no word limit, and open source.">
+<meta property="og:description" content="Press a key, talk, and the text appears in any app. Offline Nemotron, Parakeet, Cohere and Whisper models, no account, no word limit, and open source.">
 <meta property="og:image" content="https://hushpen.samhq.app/assets/og-card.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Hushpen: free and open source dictation for Mac, Windows and Linux">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Free Speech to Text for Mac, Windows and Linux | Hushpen">
-<meta name="twitter:description" content="Press a key, talk, and the text appears in any app. Offline Nemotron, Parakeet and Whisper models, no account, no word limit, and open source.">
+<meta name="twitter:description" content="Press a key, talk, and the text appears in any app. Offline Nemotron, Parakeet, Cohere and Whisper models, no account, no word limit, and open source.">
 <meta name="twitter:image" content="https://hushpen.samhq.app/assets/og-card.jpg">
 <meta name="twitter:image:alt" content="Hushpen: free and open source dictation for Mac, Windows and Linux">
 <link rel="icon" href="/assets/favicon.png">
@@ -32,7 +32,7 @@
 <script src="/vendor/alpine-3.14.9.min.js" defer></script>
 <script type="application/ld+json">
 {"@context":"https://schema.org","@graph":[
-{"@type":"WebPage","@id":"https://hushpen.samhq.app/speech-to-text#page","url":"https://hushpen.samhq.app/speech-to-text","name":"Free Speech to Text for Mac, Windows and Linux | Hushpen","description":"Free, open source voice typing with offline Nemotron, Parakeet and Whisper models.","inLanguage":"en","isPartOf":{"@id":"https://hushpen.samhq.app/#website"},"about":{"@id":"https://hushpen.samhq.app/#app"},"dateModified":"2026-11-12","breadcrumb":{"@id":"https://hushpen.samhq.app/speech-to-text#crumbs"},"primaryImageOfPage":{"@type":"ImageObject","url":"https://hushpen.samhq.app/assets/og-card.jpg","width":1200,"height":630}},
+{"@type":"WebPage","@id":"https://hushpen.samhq.app/speech-to-text#page","url":"https://hushpen.samhq.app/speech-to-text","name":"Free Speech to Text for Mac, Windows and Linux | Hushpen","description":"Free, open source voice typing with offline Nemotron, Parakeet, Cohere and Whisper models.","inLanguage":"en","isPartOf":{"@id":"https://hushpen.samhq.app/#website"},"about":{"@id":"https://hushpen.samhq.app/#app"},"dateModified":"2026-11-12","breadcrumb":{"@id":"https://hushpen.samhq.app/speech-to-text#crumbs"},"primaryImageOfPage":{"@type":"ImageObject","url":"https://hushpen.samhq.app/assets/og-card.jpg","width":1200,"height":630}},
 {"@type":"BreadcrumbList","@id":"https://hushpen.samhq.app/speech-to-text#crumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"Hushpen","item":"https://hushpen.samhq.app/"},{"@type":"ListItem","position":2,"name":"Speech to text","item":"https://hushpen.samhq.app/speech-to-text"}]},
 {"@type":"SoftwareApplication","@id":"https://hushpen.samhq.app/#app","name":"Hushpen","url":"https://hushpen.samhq.app/","applicationCategory":"UtilitiesApplication","operatingSystem":"macOS, Windows, Linux","isAccessibleForFree":true,"license":"https://www.gnu.org/licenses/agpl-3.0.html","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}},
 {"@type":"FAQPage","mainEntity":[
@@ -93,7 +93,7 @@
   </section>
 
   <section class="cp-s" aria-labelledby="models">
-    <h2 id="models">Five offline models. <span>Pick one.</span></h2>
+    <h2 id="models">Seven offline models. <span>Pick one.</span></h2>
     <p>Every model runs on your computer. Whisper runs through whisper.cpp, an open source program that runs OpenAI's Whisper on ordinary computers. Download a model once, when you ask, and you never need the internet to dictate again.</p>
     <div class="cp-body cp-tbl plain models">
       <table>
@@ -102,6 +102,8 @@
         <tbody>
           <tr><th scope="row" title="Nemotron Unified Q8">Hushpen N <small>Recommended</small></th><td data-l="Size">939 MB</td><td data-l="Good for">English and 24 other European languages. Text shows as you speak.</td></tr>
           <tr><th scope="row" title="Parakeet v3 Q4">Hushpen P</th><td data-l="Size">416 MB</td><td data-l="Good for">English and 24 other European languages.</td></tr>
+          <tr><th scope="row" title="Cohere Transcribe 2 Nano Q8">Hushpen C Nano</th><td data-l="Size">504 MB</td><td data-l="Good for">14 languages, including Japanese, Chinese, Korean and Arabic. Small and very fast.</td></tr>
+          <tr><th scope="row" title="Cohere Transcribe 2 Q4">Hushpen C</th><td data-l="Size">1.25 GB</td><td data-l="Good for">The same 14 languages, a little more accurate.</td></tr>
           <tr><th scope="row" title="Whisper Large v3 Turbo Q5">Hushpen Turbo</th><td data-l="Size">574 MB</td><td data-l="Good for">Hindi and other languages outside Hushpen P's 25.</td></tr>
           <tr><th scope="row" title="Whisper Small Q5">Hushpen Small</th><td data-l="Size">190 MB</td><td data-l="Good for">Many languages, and translation of speech to English.</td></tr>
           <tr><th scope="row" title="Whisper Base Q5">Hushpen Base</th><td data-l="Size">60 MB</td><td data-l="Good for">Older or slower computers.</td></tr>

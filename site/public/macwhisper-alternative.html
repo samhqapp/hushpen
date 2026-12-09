@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MacWhisper Alternative: Free and Open Source | Hushpen</title>
-<meta name="description" content="A free, open source MacWhisper alternative for dictation. Hushpen runs Whisper, Nemotron and Parakeet on your computer, on Mac, Windows and Linux.">
+<meta name="description" content="A free, open source MacWhisper alternative for dictation. Hushpen runs Whisper, Nemotron, Parakeet and Cohere on your computer, on Mac, Windows and Linux.">
 <link rel="canonical" href="https://hushpen.samhq.app/macwhisper-alternative">
 <meta name="robots" content="index,follow,max-image-preview:large">
 <meta name="theme-color" content="#F2F2F4">
@@ -37,7 +37,7 @@
 {"@type":"SoftwareApplication","@id":"https://hushpen.samhq.app/#app","name":"Hushpen","url":"https://hushpen.samhq.app/","applicationCategory":"UtilitiesApplication","operatingSystem":"macOS, Windows, Linux","isAccessibleForFree":true,"license":"https://www.gnu.org/licenses/agpl-3.0.html","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}},
 {"@type":"FAQPage","mainEntity":[
 {"@type":"Question","name":"Is Hushpen a free alternative to MacWhisper?","acceptedAnswer":{"@type":"Answer","text":"Yes, for dictation and for transcribing audio files. Hushpen is free and open source. MacWhisper has a free version, and MacWhisper Pro is a one-time payment."}},
-{"@type":"Question","name":"Does Hushpen run Whisper on my computer like MacWhisper?","acceptedAnswer":{"@type":"Answer","text":"Yes. Hushpen runs Whisper Large v3 Turbo, Small and Base with whisper.cpp on your computer, and it runs Nemotron Unified and Parakeet v3. Your audio is not sent to a cloud service for transcription."}},
+{"@type":"Question","name":"Does Hushpen run Whisper on my computer like MacWhisper?","acceptedAnswer":{"@type":"Answer","text":"Yes. Hushpen runs Whisper Large v3 Turbo, Small and Base with whisper.cpp on your computer, and it runs Nemotron Unified, Parakeet v3 and Cohere Transcribe 2. Your audio is not sent to a cloud service for transcription."}},
 {"@type":"Question","name":"Can Hushpen transcribe audio files like MacWhisper?","acceptedAnswer":{"@type":"Answer","text":"Yes. Manual takes audio files, keeps them in a queue, and exports TXT, SRT, VTT and JSON. It does not have the speaker recognition, watch folders or YouTube links that MacWhisper Pro lists."}},
 {"@type":"Question","name":"Does Hushpen work on Windows and Linux?","acceptedAnswer":{"@type":"Answer","text":"Yes. Hushpen runs on Windows x64 (preview) and on Linux x64 and arm64, as well as on Mac with Apple silicon. MacWhisper is a Mac app, with an iPhone and iPad app."}}
 ]}
@@ -80,7 +80,7 @@
           <tr><th scope="row">Where speech to text runs</th><td data-l="Hushpen"><b>On your computer.</b></td><td data-l="MacWhisper">On your Mac. Its page says all transcription is done on your device. Pro can also use cloud services with your own API keys.</td></tr>
           <tr><th scope="row">Open source</th><td data-l="Hushpen"><b>Yes.</b> AGPL-3.0-or-later, on GitHub.</td><td data-l="MacWhisper">No open-source license listed.</td></tr>
           <tr><th scope="row">Platforms</th><td data-l="Hushpen">Mac (Apple silicon), Windows x64 (preview), Linux x64 and arm64. <!-- archived 2026-11-22: phone app, bring back later. Was: iOS and Android are coming soon. --></td><td data-l="MacWhisper">Mac, plus an iPhone and iPad app.</td></tr>
-          <tr><th scope="row">Speech models</th><td data-l="Hushpen" title="Hushpen N is Nemotron Unified, Hushpen P is Parakeet v3, and Turbo, Small and Base are Whisper Large v3 Turbo, Whisper Small and Whisper Base">Hushpen N, Hushpen P, and Hushpen Turbo, Small and Base.</td><td data-l="MacWhisper">Whisper models, some for Pro only. Pro adds Parakeet v2 and v3 and Qwen3-ASR.</td></tr>
+          <tr><th scope="row">Speech models</th><td data-l="Hushpen" title="Hushpen N is Nemotron Unified, Hushpen P is Parakeet v3, Hushpen C and C Nano are Cohere Transcribe 2 and 2 Nano, and Turbo, Small and Base are Whisper Large v3 Turbo, Whisper Small and Whisper Base">Hushpen N, Hushpen P, Hushpen C and C Nano, and Hushpen Turbo, Small and Base.</td><td data-l="MacWhisper">Whisper models, some for Pro only. Pro adds Parakeet v2 and v3 and Qwen3-ASR.</td></tr>
           <tr><th scope="row">Speed with Whisper Turbo</th><!-- mw-speed --><td data-l="Hushpen"><b>1.4x quicker.</b> 30 minutes of talk is done in 64.8s. One minute takes 2.76s.</td><td data-l="MacWhisper">The same 30 minutes takes 95.5s, and one minute 4.95s. Same model, same Mac.</td><!-- /mw-speed --></tr>
           <tr><th scope="row">Dictation in any app</th><td data-l="Hushpen"><b>Yes.</b> Hold a key, talk, and the text is pasted. Optional AI cleanup with a local model.</td><td data-l="MacWhisper">Yes. System-wide dictation with Whisper.</td></tr>
           <tr><th scope="row">Audio files</th><td data-l="Hushpen">Drop files in a queue. Export TXT, SRT, VTT or JSON.</td><td data-l="MacWhisper">Deep file tools: speaker recognition, batch transcription, watch folders, subtitles and YouTube links, many in Pro.</td></tr>
@@ -114,7 +114,7 @@
     <h2 id="switch">Try Hushpen <span>in three steps.</span></h2>
     <ol class="cp-body cp-steps">
       <li><b>Download Hushpen</b><span>Get the free app for Mac, Windows or Linux. No account, no sign-up.</span></li>
-      <li><b>Pick a speech model</b><span>Hushpen Turbo, Small and Base are there, and so is Hushpen P. Hushpen N is the recommended model. Models download only when you ask.</span></li>
+      <li><b>Pick a speech model</b><span>Hushpen Turbo, Small and Base are there, and so are Hushpen P, Hushpen C and C Nano. Hushpen N is the recommended model. Models download only when you ask.</span></li>
       <li><b>Dictate or drop a file</b><span>Hold Right Option and talk, or open Manual and drop audio files into the queue.</span></li>
     </ol>
     <p>You don't have to pick just one. Plenty of people keep MacWhisper for interviews and use Hushpen for everyday dictation.</p>
@@ -124,7 +124,7 @@
     <h2 id="faq">Questions.</h2>
     <div class="cp-body cp-faq">
       <details class="faq" open><summary>Is Hushpen a free alternative to MacWhisper?</summary><p>Yes, for dictation and for transcribing audio files. Hushpen is free and open source. MacWhisper has a free version, and MacWhisper Pro is a one-time payment.</p></details>
-      <details class="faq"><summary>Does Hushpen run Whisper on my computer like MacWhisper?</summary><p>Yes. Hushpen Turbo, Small and Base are Whisper models, run with whisper.cpp on your computer, and Hushpen also runs Hushpen N and Hushpen P. Your audio is not sent to a cloud service for transcription.</p></details>
+      <details class="faq"><summary>Does Hushpen run Whisper on my computer like MacWhisper?</summary><p>Yes. Hushpen Turbo, Small and Base are Whisper models, run with whisper.cpp on your computer, and Hushpen also runs Hushpen N, Hushpen P, Hushpen C and C Nano. Your audio is not sent to a cloud service for transcription.</p></details>
       <details class="faq"><summary>Can Hushpen transcribe audio files like MacWhisper?</summary><p>Yes. Manual takes audio files, keeps them in a queue, and exports TXT, SRT, VTT and JSON. It does not have the speaker recognition, watch folders or YouTube links that MacWhisper Pro lists.</p></details>
       <details class="faq"><summary>Does Hushpen work on Windows and Linux?</summary><p>Yes. Hushpen runs on Windows x64 (preview) and on Linux x64 and arm64, as well as on Mac with Apple silicon. MacWhisper is a Mac app, with an iPhone and iPad app.</p></details>
     </div>

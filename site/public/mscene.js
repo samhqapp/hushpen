@@ -88,6 +88,8 @@
         <div class="msa-v" data-v="models">${sec('Speech recognition',
           model('msa-pk', 'Nemotron Labs Unified ASR 0.6B Q8', 1, 'Fast mode shows text as you speak. Supports 25 European languages.', '939 MB') +
           model('', 'Parakeet v3 Q4', 0, 'Accurate dictation in English and 24 other European languages. No translation.', '416 MB') +
+          model('', 'Cohere Transcribe 2 Nano Q8', 0, 'Small and very fast. Supports 14 languages, including Japanese, Chinese, Korean and Arabic.', '504 MB') +
+          model('', 'Cohere Transcribe 2 Q4', 0, 'The larger Cohere model, for the best accuracy. Supports 14 languages.', '1.25 GB') +
           model('', 'Whisper Large v3 Turbo Q5', 0, 'For Hindi and other languages outside Parakeet&rsquo;s 25. No translation.', '574 MB') +
           model('', 'Whisper Small Q5', 0, 'Transcribes many languages and translates speech to English.', '190 MB') +
           model('', 'Whisper Base Q5', 0, 'Fast and small, for older or slower computers.', '60 MB'),
