@@ -17,9 +17,18 @@ const WINDOW: usize = 40 * windows::SAMPLE_RATE;
 /// Each side keeps 3 s past the handover, so a word cut at a window edge is whole in one.
 const OVERLAP: usize = 6 * windows::SAMPLE_RATE;
 
+/// English Parakeet TDT GGUFs from the same converter, such as `tdt_ctc-110m-q8_0.gguf`.
+/// They run batch only, with no language prompt.
+pub(crate) fn is_tdt(model: &Path) -> bool {
+    model
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with("tdt_ctc-"))
+}
+
 pub(crate) struct Unified {
     model: NonNull<ffi::hushpen_unified_model>,
     weights: Vec<Range<usize>>,
+    english_only: bool,
 }
 
 impl Unified {
@@ -37,7 +46,11 @@ impl Unified {
             ffi::hushpen_unified_load(name.as_ptr(), options.gpu, threads)
         });
         let model = NonNull::new(ptr).ok_or_else(|| EngineError::LoadFailed(last_error()))?;
-        Ok(Self { model, weights })
+        Ok(Self {
+            model,
+            weights,
+            english_only: is_tdt(path),
+        })
     }
 }
 
@@ -68,11 +81,16 @@ fn last_error() -> String {
         .into_owned()
 }
 
-fn language(options: &TranscribeOptions) -> Result<CString, EngineError> {
+fn language(options: &TranscribeOptions, english_only: bool) -> Result<CString, EngineError> {
     if options.translate {
         return Err(EngineError::TranslateUnsupported);
     }
-    let code = options.language.as_deref().unwrap_or("auto");
+    // The app turns the language picker off for English-only models, so any saved choice means English.
+    let code = match options.language.as_deref() {
+        _ if english_only => "en",
+        Some(code) => code,
+        None => "auto",
+    };
     if code != "auto" && !hushpen_core::catalog::PARAKEET_LANGUAGES.contains(&code) {
         return Err(EngineError::BadLanguage(code.into()));
     }
@@ -128,7 +146,7 @@ impl AsrEngine for Unified {
         cancel: &CancelFlag,
         partial: &mut dyn FnMut(&str),
     ) -> Result<Transcript, EngineError> {
-        let lang = language(options)?;
+        let lang = language(options, self.english_only)?;
         // SAFETY: the exclusive model outlives the stream and the native call copies its language.
         let stream = unsafe { ffi::hushpen_unified_begin(self.model.as_ptr(), lang.as_ptr()) };
         let stream = Stream(NonNull::new(stream).ok_or_else(|| EngineError::Failed(last_error()))?);
@@ -187,7 +205,7 @@ impl AsrEngine for Unified {
         cancel: &CancelFlag,
         progress: &mut dyn FnMut(f32),
     ) -> Result<Transcript, EngineError> {
-        let lang = language(options)?;
+        let lang = language(options, self.english_only)?;
         let mut input = Windows::sized(source, WINDOW, OVERLAP);
         let mut segments = Vec::new();
         let mut resume = false;
@@ -229,9 +247,7 @@ impl AsrEngine for Unified {
             .to_owned();
         Ok(Transcript {
             text,
-            language: options
-                .language
-                .clone()
+            language: Some(lang.to_string_lossy().into_owned())
                 .filter(|s| s != "auto")
                 .unwrap_or_else(|| "und".into()),
             segments,

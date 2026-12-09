@@ -66,7 +66,9 @@ fn load_with_detector(
     options: LoadOptions,
     detector: Option<&Path>,
 ) -> Result<Box<dyn AsrEngine>, EngineError> {
-    if crate::server::model_name(model) == hushpen_core::catalog::SPEECH_UNIFIED {
+    if crate::server::model_name(model) == hushpen_core::catalog::SPEECH_UNIFIED
+        || crate::unified::is_tdt(model)
+    {
         return Ok(Box::new(crate::unified::Unified::load(model, options)?));
     }
     if crate::cohere::is_cohere(model) {

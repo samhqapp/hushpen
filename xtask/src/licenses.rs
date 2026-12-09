@@ -115,7 +115,7 @@ pub const SECTIONS: &[Section] = &[
     Section {
         id: "parakeet-model",
         title: "Parakeet speech model",
-        note: "NVIDIA Parakeet TDT 0.6B v3 (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), Copyright NVIDIA Corporation. Creative Commons Attribution 4.0 International (https://creativecommons.org/licenses/by/4.0/). Hushpen downloads the Q4_K quantized conversion by ggml-org from https://huggingface.co/ggml-org/parakeet-GGUF on request. The conversion changes the weight format and precision. NVIDIA does not endorse Hushpen.",
+        note: "NVIDIA Parakeet TDT 0.6B v3 (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), Copyright NVIDIA Corporation. Creative Commons Attribution 4.0 International (https://creativecommons.org/licenses/by/4.0/). Hushpen downloads the Q4_K quantized conversion by ggml-org from https://huggingface.co/ggml-org/parakeet-GGUF on request. The conversion changes the weight format and precision. Hushpen also downloads mudler's Q8_0 conversion of NVIDIA Parakeet TDT-CTC 110M (https://huggingface.co/nvidia/parakeet-tdt_ctc-110m), same copyright and license, from https://huggingface.co/mudler/parakeet-cpp-gguf on request. It runs in parakeet.cpp, whose license is under the Nemotron Labs Unified section. NVIDIA does not endorse Hushpen.",
         texts: &["packaging/licenses/manual/cc-by-4.0.txt"],
     },
     Section {

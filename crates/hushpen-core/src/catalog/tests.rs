@@ -1,11 +1,12 @@
 use super::*;
 use serde_json::json;
 
-const IDS: [&str; 7] = [
+const IDS: [&str; 8] = [
     SPEECH_UNIFIED,
     SPEECH_DEFAULT,
     "cohere-transcribe-2-nano-q8_0",
     "cohere-transcribe-2-q4_k",
+    "tdt_ctc-110m-q8_0",
     "large-v3-turbo-q5_0",
     "small-q5_1",
     "base-q5_1",
@@ -87,6 +88,10 @@ fn every_entry_has_a_hash_a_size_a_language_field_and_a_huggingface_url() {
             assert_eq!(file.file, format!("{}.gguf", entry.id));
             assert_eq!(entry.languages, Languages::Cohere);
             assert_eq!(entry.license, "Apache-2.0");
+        } else if entry.id.starts_with("tdt_ctc-") {
+            assert_eq!(file.file, format!("{}.gguf", entry.id));
+            assert_eq!(entry.languages, Languages::English);
+            assert_eq!(entry.license, "CC-BY-4.0");
         } else {
             assert_eq!(file.file, format!("ggml-{}.bin", entry.id));
             assert_eq!(entry.languages, Languages::Multilingual);

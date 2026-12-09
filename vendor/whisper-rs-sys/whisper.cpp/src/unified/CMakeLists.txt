@@ -18,6 +18,7 @@ target_sources(parakeet PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/relpos_attention.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/rnnt.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/subsampling.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tdt.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/ternary.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/ternary_kernels_neon.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/ternary_kernels_x86.cpp
