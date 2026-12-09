@@ -93,7 +93,10 @@ fn a_cut_lands_only_inside_a_pause_and_every_sample_is_in_one_part() {
     assert_eq!(parts.len(), 2, "{parts:?}");
     let cut = parts[0].end;
     // At least 100 ms of quiet on each side of the cut.
-    assert!((6 * RATE + RATE / 10..7 * RATE - RATE / 10).contains(&cut), "cut at {cut}");
+    assert!(
+        (6 * RATE + RATE / 10..7 * RATE - RATE / 10).contains(&cut),
+        "cut at {cut}"
+    );
     assert_eq!(parts[0].start, 0);
     assert_eq!(parts[1], cut..pcm.len(), "no gap and no overlap");
 }
@@ -169,6 +172,40 @@ fn parts_after_the_first_keep_its_language() {
         asked.into_inner(),
         [Some("auto:en,de".into()), Some("de".into())]
     );
+}
+
+/// A part the model reads as empty is not dropped: its audio goes again with the next part.
+#[test]
+fn a_part_with_no_words_is_decoded_again_with_the_next() {
+    let pcm = audio(&[
+        (true, 6.0),
+        (false, 1.0),
+        (true, 6.0),
+        (false, 1.0),
+        (true, 2.0),
+    ]);
+    let mut lengths = Vec::new();
+    let result = transcribe(
+        &mut Growing { pcm: &pcm, at: 0 },
+        &TranscribeOptions::default(),
+        &CancelFlag::new(),
+        &mut |_| {},
+        &mut loudness,
+        &mut |part, _| {
+            lengths.push(part.len());
+            let text = if lengths.len() == 1 { "" } else { "words" };
+            Ok(said(text, part.len()))
+        },
+    )
+    .unwrap();
+    // Every decode before the last starts at sample 0 again, so the second covers the first.
+    assert!(lengths[1] > lengths[0], "{lengths:?}");
+    assert_eq!(
+        lengths.iter().skip(1).sum::<usize>(),
+        pcm.len(),
+        "{lengths:?}"
+    );
+    assert_eq!(result.text, "words words");
 }
 
 #[test]

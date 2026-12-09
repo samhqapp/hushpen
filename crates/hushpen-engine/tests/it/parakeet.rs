@@ -378,7 +378,9 @@ fn word_errors(a: &str, b: &str) -> usize {
         let mut last = row[0];
         row[0] = i + 1;
         for j in 0..b.len() {
-            let next = (last + usize::from(*word != b[j])).min(row[j] + 1).min(row[j + 1] + 1);
+            let next = (last + usize::from(*word != b[j]))
+                .min(row[j] + 1)
+                .min(row[j + 1] + 1);
             last = row[j + 1];
             row[j + 1] = next;
         }
@@ -397,17 +399,31 @@ fn parakeet_eager_dictation_matches_the_whole_transcript() {
     let mut engine = load(cfg!(target_os = "macos"));
     let pcm = read_wav(&path);
     let options = TranscribeOptions::default();
-    let whole = words(&engine.transcribe(&pcm, &options, &CancelFlag::new()).unwrap().text);
+    let whole = words(
+        &engine
+            .transcribe(&pcm, &options, &CancelFlag::new())
+            .unwrap()
+            .text,
+    );
     let mut cuts = 0;
     let eager = engine
-        .transcribe_live(&mut Growing(&pcm, 0), &options, &CancelFlag::new(), &mut |_| {
-            cuts += 1
-        })
+        .transcribe_live(
+            &mut Growing(&pcm, 0),
+            &options,
+            &CancelFlag::new(),
+            &mut |_| cuts += 1,
+        )
         .unwrap();
     let eager = words(&eager.text);
     let errors = word_errors(&whole, &eager);
     eprintln!("cuts={cuts} errors={errors}\nwhole: {whole}\neager: {eager}");
     assert!(cuts >= 1, "the dictation was never cut");
-    assert!(errors * 20 <= whole.split(' ').count(), "more than 5% of words differ");
-    assert!(eager.ends_with("the final word of this dictation is lighthouse"), "{eager}");
+    assert!(
+        errors * 20 <= whole.split(' ').count(),
+        "more than 5% of words differ"
+    );
+    assert!(
+        eager.ends_with("the final word of this dictation is lighthouse"),
+        "{eager}"
+    );
 }

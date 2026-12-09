@@ -223,9 +223,14 @@ pub trait AsrEngine {
             Some(silero) => silero.as_mut(),
             None => &mut no_cuts,
         };
-        crate::eager::transcribe(source, options, cancel, partial, detect, &mut |pcm, options| {
-            self.transcribe(pcm, options, cancel)
-        })
+        crate::eager::transcribe(
+            source,
+            options,
+            cancel,
+            partial,
+            detect,
+            &mut |pcm, options| self.transcribe(pcm, options, cancel),
+        )
     }
 
     /// Transcribe 16 kHz mono `f32` samples as `source` gives them. Setting `cancel` makes this

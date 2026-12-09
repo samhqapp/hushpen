@@ -67,7 +67,12 @@ fn pause(
 fn quietest(pcm: &[f32], range: Range<usize>) -> usize {
     let quarter = range.len() / 4;
     let (from, to) = (range.start + quarter, range.end - quarter);
-    let energy = |at: usize| pcm[at..(at + QUIET).min(pcm.len())].iter().map(|s| s * s).sum::<f32>();
+    let energy = |at: usize| {
+        pcm[at..(at + QUIET).min(pcm.len())]
+            .iter()
+            .map(|s| s * s)
+            .sum::<f32>()
+    };
     (from..to.saturating_sub(QUIET).max(from + 1))
         .step_by(QUIET / 4)
         .min_by(|a, b| energy(*a).total_cmp(&energy(*b)))
@@ -75,10 +80,12 @@ fn quietest(pcm: &[f32], range: Range<usize>) -> usize {
 }
 
 /// Finds the next cut in `pcm[start..]`, looking at windows that end in `checked..pcm.len()`.
+/// Audio before `floor` (the last cut) is not judged again.
 /// Moves `checked` and `speech_end` along; returns the cut as an index into `pcm`.
 fn next_cut(
     pcm: &[f32],
     start: usize,
+    floor: usize,
     checked: &mut usize,
     speech_end: &mut Option<usize>,
     detect: &mut Detector,
@@ -93,7 +100,7 @@ fn next_cut(
         let mut probs = detect(&pcm[from..end])?;
         // Only whole frames: a part-filled last frame has no reliable probability.
         probs.truncate((end - from) / FRAME);
-        let warm_up = if from == start { 0 } else { WARM_UP };
+        let warm_up = if from == start { 0 } else { WARM_UP }.max(floor.saturating_sub(from));
         let pause_ms = if end - start >= LONG_PART {
             LONG_PART_PAUSE_MS
         } else {
@@ -154,20 +161,23 @@ pub(crate) fn transcribe(
 ) -> Result<Transcript, EngineError> {
     let mut pcm = Vec::new();
     let mut parts: Vec<(usize, Transcript)> = Vec::new();
-    let (mut start, mut checked, mut speech_end) = (0, 0, None);
+    let (mut start, mut floor, mut checked, mut speech_end) = (0, 0, 0, None);
     let mut options = options.clone();
     loop {
         if cancel.is_cancelled() {
             return Err(EngineError::Cancelled);
         }
         let more = source.read(&mut pcm)?;
-        while more && let Some(cut) = next_cut(&pcm, start, &mut checked, &mut speech_end, detect) {
+        while more
+            && let Some(cut) = next_cut(&pcm, start, floor, &mut checked, &mut speech_end, detect)
+        {
+            floor = cut;
             let part = match decode(&pcm[start..cut], &options) {
-                Ok(part) => part,
-                Err(EngineError::NoAudio) => {
-                    start = cut;
-                    continue;
-                }
+                Ok(part) if !part.text.trim().is_empty() => part,
+                // The detector heard speech, but the model gave no words (Parakeet does this on
+                // some short parts that it reads fine in a longer one): keep the audio for the
+                // next part, which must end in a later pause, so no words are lost.
+                Ok(_) | Err(EngineError::NoAudio) => continue,
                 Err(error) => return Err(error),
             };
             // Later parts keep the language the first one heard, so Auto does not flip.
