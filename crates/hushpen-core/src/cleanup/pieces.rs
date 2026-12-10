@@ -57,9 +57,67 @@ pub fn joins_next(before: &str, next: &str) -> bool {
     !ends_sentence || continues || corrects
 }
 
+/// Where the last sentence of `cleaned` (the model's text for `raw`) starts: its byte offset in
+/// `cleaned`, and the offset in `raw` of the words it came from. A dictation without spoken
+/// punctuation has no sentence ends of its own, so the model's are the only place to cut it.
+/// `None` when `cleaned` has one sentence or its first words are not found in `raw`.
+pub fn last_sentence(raw: &str, cleaned: &str) -> Option<(usize, usize)> {
+    let cleaned = cleaned.trim_end();
+    let at = cleaned
+        .char_indices()
+        .zip(cleaned.char_indices().skip(1))
+        .filter(|((_, mark), (_, after))| ['.', '?', '!'].contains(mark) && after.is_whitespace())
+        .map(|(_, (after, _))| after)
+        .last()?;
+    let start = at + cleaned[at..].len() - cleaned[at..].trim_start().len();
+    let anchor: Vec<String> = cleaned[start..]
+        .split_whitespace()
+        .take(2)
+        .map(plain)
+        .collect();
+    let words: Vec<(usize, String)> = raw
+        .split_whitespace()
+        .map(|word| (word.as_ptr() as usize - raw.as_ptr() as usize, plain(word)))
+        .collect();
+    let found = (1..words.len()).rev().find(|&i| {
+        anchor
+            .iter()
+            .enumerate()
+            .all(|(k, word)| !word.is_empty() && words.get(i + k).is_some_and(|w| &w.1 == word))
+    })?;
+    Some((start, words[found].0))
+}
+
+/// A word in lower case without its punctuation, to match the model's words to the speaker's.
+fn plain(word: &str) -> String {
+    word.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_sentence_the_model_wrote_is_found_in_the_raw_words() {
+        let raw = "um book the room for ten tell priya the invoice is due friday";
+        let cleaned = "Book the room for 10. Tell Priya the invoice is due Friday.";
+        let (start, at) = last_sentence(raw, cleaned).unwrap();
+        assert_eq!(&cleaned[start..], "Tell Priya the invoice is due Friday.");
+        assert_eq!(&raw[at..], "tell priya the invoice is due friday");
+        assert_eq!(
+            last_sentence(raw, "Book the room for 10 and tell Priya."),
+            None
+        );
+        assert_eq!(
+            last_sentence(raw, "Book the room. Call Sam at noon."),
+            None,
+            "words the speaker did not say"
+        );
+        assert_eq!(last_sentence(raw, "It costs 4.99 dollars."), None);
+    }
 
     #[test]
     fn pieces_keep_the_text_and_its_line_breaks() {

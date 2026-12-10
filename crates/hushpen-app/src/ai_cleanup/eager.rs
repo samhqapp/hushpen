@@ -1,12 +1,13 @@
 //! Eager cleanup (D-64): while the user talks, each finished eager part (D-60) is cleaned on its
 //! own, so at Stop only the last part is left. A part that continues the sentence before it, or
-//! corrects it ("no wait"), is joined to that part and the two are cleaned again together, so
-//! no cut lands inside a sentence or between a word and its correction.
+//! corrects it ("no wait"), is cleaned again with the last sentence the model wrote for the text
+//! before it, so no cut lands inside a sentence or between a word and its correction, and a
+//! dictation without spoken punctuation is still cut at the model's sentence ends.
 
 use super::{Cleaner, PIECE_CHARS, Progress, Record, run};
 use crate::controller::CancelToken;
 use hushpen_core::cleanup::outcome::Outcome;
-use hushpen_core::cleanup::pieces::joins_next;
+use hushpen_core::cleanup::pieces::{joins_next, last_sentence};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -29,48 +30,60 @@ pub struct Eager {
 struct State {
     /// The joined text of the parts so far, as the engine sent it.
     seen: String,
-    /// The raw text of each group, in spoken order.
-    groups: Vec<String>,
+    /// How many parts were queued.
+    parts: usize,
     /// A retry changed text that was already sent: the whole text is cleaned at Stop instead.
     broken: bool,
-    jobs: Option<Sender<(usize, String)>>,
-    worker: Option<JoinHandle<Vec<Option<Done>>>>,
+    jobs: Option<Sender<String>>,
+    /// The cleaned groups in spoken order, or `None` when a cancel stopped the worker.
+    worker: Option<JoinHandle<Option<Vec<Done>>>>,
 }
 
 impl Eager {
-    /// Starts the worker that cleans each group as it comes, one at a time.
+    /// Starts the worker that cleans each part as it comes, one at a time.
     pub fn start(cleaner: Box<dyn Cleaner>, rules: Rules, limit: Limit) -> std::io::Result<Self> {
         let token = Arc::new(CancelToken::default());
-        let (jobs, queue) = channel::<(usize, String)>();
+        let (jobs, queue) = channel::<String>();
         let cancel = Arc::clone(&token);
         let worker = std::thread::Builder::new()
             .name("hushpen-eager-cleanup".into())
             .spawn(move || {
-                let mut done: Vec<Option<Done>> = Vec::new();
-                for (index, raw) in queue {
-                    let (rule, keep) = rules(&raw);
-                    let record = if rule.trim().is_empty() {
-                        Record::off()
-                    } else {
-                        let Some(record) = run(
-                            Some(cleaner.as_ref()),
-                            &rule,
-                            &keep,
-                            limit(&rule),
-                            &cancel,
-                            &Progress::default(),
-                        ) else {
-                            break;
-                        };
-                        record
-                    };
-                    if done.len() <= index {
-                        done.resize_with(index + 1, || None);
+                let clean = |raw: &str| -> Option<Done> {
+                    let (rule, keep) = rules(raw);
+                    if rule.trim().is_empty() {
+                        return Some((rule, Record::off()));
                     }
-                    // A later job for the same group is its joined text: it replaces the first.
-                    done[index] = Some((rule, record));
+                    let progress = Progress::default();
+                    let record = run(
+                        Some(cleaner.as_ref()),
+                        &rule,
+                        &keep,
+                        limit(&rule),
+                        &cancel,
+                        &progress,
+                    )?;
+                    Some((rule, record))
+                };
+                let mut done: Vec<Done> = Vec::new();
+                // The last group: its raw text and its cleanup, open to the next part.
+                let mut open: Option<(String, Done)> = None;
+                for part in queue {
+                    let raw = match open.take() {
+                        Some((raw, last)) if raw.len() < PIECE_CHARS && joins_next(&raw, &part) => {
+                            let tail = keep_all_but_last_sentence(&raw, last, &mut done);
+                            format!("{tail} {part}")
+                        }
+                        Some((_, last)) => {
+                            done.push(last);
+                            part
+                        }
+                        None => part,
+                    };
+                    let cleaned = clean(&raw)?;
+                    open = Some((raw, cleaned));
                 }
-                done
+                done.extend(open.map(|(_, last)| last));
+                Some(done)
             })?;
         Ok(Self {
             state: Mutex::new(State {
@@ -110,14 +123,13 @@ impl Eager {
         let waiting = {
             let mut state = self.lock();
             match raw.strip_prefix(state.seen.as_str()) {
-                Some(tail) if !state.broken && !state.groups.is_empty() => {
+                Some(tail) if !state.broken && state.parts > 0 => {
                     let tail = tail.trim().to_owned();
                     if !tail.is_empty() {
                         state.add(tail);
                     }
                     state.jobs = None;
                     state.worker.take().map(|worker| Waiting {
-                        groups: state.groups.len(),
                         worker,
                         began: Instant::now(),
                     })
@@ -141,23 +153,33 @@ impl Eager {
 }
 
 impl State {
-    /// Queues `part` alone, or joined to the group before it when it continues or corrects it.
     fn add(&mut self, part: String) {
-        let join = self
-            .groups
-            .last()
-            .is_some_and(|last| last.len() < PIECE_CHARS && joins_next(last, &part));
-        if join && let Some(last) = self.groups.last_mut() {
-            last.push(' ');
-            last.push_str(&part);
-        } else {
-            self.groups.push(part);
-        }
-        let index = self.groups.len() - 1;
+        self.parts += 1;
         if let Some(jobs) = &self.jobs {
-            let _ = jobs.send((index, self.groups[index].clone()));
+            let _ = jobs.send(part);
         }
     }
+}
+
+/// Keeps every sentence the model wrote for `raw` but the last in `done`, and gives back the raw
+/// words of that last sentence, to be cleaned again with the part that continues or corrects it.
+/// All of `raw` when the model wrote one sentence, failed, or its words are not found.
+fn keep_all_but_last_sentence(raw: &str, (rule, record): Done, done: &mut Vec<Done>) -> String {
+    let Some(cleaned) = record.text.as_deref() else {
+        return raw.to_owned();
+    };
+    let Some((start, at)) = last_sentence(raw, cleaned) else {
+        return raw.to_owned();
+    };
+    let head = cleaned[..start].trim_end().to_owned();
+    done.push((
+        rule,
+        Record {
+            text: Some(head),
+            ..record
+        },
+    ));
+    raw[at..].to_owned()
 }
 
 impl Drop for Eager {
@@ -172,8 +194,7 @@ impl Drop for Eager {
 
 /// The groups of a finished dictation, still being cleaned.
 pub struct Waiting {
-    groups: usize,
-    worker: JoinHandle<Vec<Option<Done>>>,
+    worker: JoinHandle<Option<Vec<Done>>>,
     began: Instant,
 }
 
@@ -182,14 +203,11 @@ impl Waiting {
     /// so a group has no answer. The record is `Used` when the model's text was used for at
     /// least one group; a group it failed keeps its rule text. `ms` is the wait after Stop.
     pub fn wait(self) -> Option<Record> {
-        let done = self.worker.join().ok()?;
-        if done.len() != self.groups || done.iter().any(Option::is_none) {
-            return None;
-        }
-        let mut text = Vec::with_capacity(self.groups);
+        let done = self.worker.join().ok()??;
+        let mut text = Vec::with_capacity(done.len());
         let mut first_failure = None;
         let mut used = false;
-        for (rule, record) in done.into_iter().flatten() {
+        for (rule, record) in done {
             match record.text {
                 Some(cleaned) => {
                     used = true;
@@ -285,6 +303,70 @@ mod tests {
                 .unwrap()
                 .contains(&"Book the room for ten.".to_owned()),
             "the first part was cleaned early and its answer replaced"
+        );
+    }
+
+    /// Writes known texts back with sentence ends, as a model does for unpunctuated speech.
+    struct Punctuator(Arc<Mutex<Vec<String>>>);
+
+    impl Cleaner for Punctuator {
+        fn prepare(&self, _: &CancelToken, _: &Progress) -> Result<(), String> {
+            Ok(())
+        }
+        fn clean(&self, text: &str, _: &[String], _: Duration, _: &CancelToken) -> Attempt {
+            self.0.lock().unwrap().push(text.to_owned());
+            Attempt::Done(
+                match text {
+                    "book the room for ten tell priya the invoice is due friday" => {
+                        "Book the room for ten. Tell Priya the invoice is due Friday."
+                    }
+                    "tell priya the invoice is due friday i mean monday then send the slides" => {
+                        "Tell Priya the invoice is due Monday. Then send the slides."
+                    }
+                    "then send the slides to the team" => "Then send the slides to the team.",
+                    other => other,
+                }
+                .to_owned(),
+            )
+        }
+        fn edit(&self, _: &str, _: &str, _: Duration, _: &CancelToken) -> Attempt {
+            Attempt::Cancelled
+        }
+    }
+
+    #[test]
+    fn an_unpunctuated_part_is_cut_at_the_last_sentence_the_model_wrote() {
+        let asked = Arc::default();
+        let eager = Eager::start(
+            Box::new(Punctuator(Arc::clone(&asked))),
+            Arc::new(|raw: &str| (raw.to_owned(), Vec::new())),
+            Arc::new(|_: &str| Duration::from_secs(3)),
+        )
+        .unwrap();
+        let first = "book the room for ten tell priya the invoice is due friday";
+        let second = format!("{first} i mean monday then send the slides");
+        eager.feed(first);
+        eager.feed(&second);
+        let record = eager
+            .finish(&format!("{second} to the team"))
+            .unwrap()
+            .wait()
+            .unwrap();
+        assert_eq!(
+            record.text.as_deref(),
+            Some(
+                "Book the room for ten. Tell Priya the invoice is due Monday. \
+                 Then send the slides to the team."
+            )
+        );
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [
+                first,
+                "tell priya the invoice is due friday i mean monday then send the slides",
+                "then send the slides to the team",
+            ],
+            "each job has only the last sentence before it, not the whole dictation"
         );
     }
 
