@@ -233,7 +233,7 @@ impl AsrEngine for WhisperEngine {
             .filter_map(get_lang_id)
             .collect();
 
-        let mut segments = Vec::new();
+        let mut segments = windows::Join::default();
         let mut detected = language.map(str::to_owned);
         let mut input = Windows::new(source);
         let mut number = 0;
@@ -257,10 +257,10 @@ impl AsrEngine for WhisperEngine {
                 detected.get_or_insert(language_used);
             }
             let last = window.keep_to == usize::MAX;
-            segments.extend(windows::own_segments(&window, found));
+            segments.add(&window, found);
             progress(if last { 1.0 } else { input.fraction_read() });
         }
-        let segments = windows::clip_to_audio(segments, input.audio_len());
+        let segments = windows::clip_to_audio(segments.into_segments(), input.audio_len());
         let text = segments
             .iter()
             .map(|s| s.text.as_str())

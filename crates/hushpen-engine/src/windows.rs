@@ -118,20 +118,158 @@ impl<'a> Windows<'a> {
     }
 }
 
-/// Move the window-relative segments to input time and keep the ones this window owns.
-pub fn own_segments(window: &Window, segments: Vec<Segment>) -> Vec<Segment> {
-    let offset_ms = (window.start * 1000 / SAMPLE_RATE) as u64;
-    segments
-        .into_iter()
-        .map(|s| Segment {
-            start_ms: s.start_ms + offset_ms,
-            end_ms: s.end_ms + offset_ms,
-            text: s.text,
-        })
-        .filter(|s| {
-            let mid_samples = ((s.start_ms + s.end_ms) / 2) as usize * SAMPLE_RATE / 1000;
-            (window.keep_from..window.keep_to).contains(&mid_samples)
-        })
+fn ms(samples: usize) -> u64 {
+    (samples * 1000 / SAMPLE_RATE) as u64
+}
+
+/// How far a word's time may be off between the two windows that both heard it. Whisper
+/// times a whole segment, so a word inside a long one is placed by its share of the text.
+const SEAM_SLACK_MS: u64 = 5_000;
+
+/// Joins the segments of neighboring windows. Both windows hear the overlap and each cuts it
+/// into segments its own way, so keeping whole segments by time wrote a phrase twice when its
+/// two versions fell on both sides of the hand-over ("we your majesty ness" twice). The seam
+/// goes in the middle of the longest run of words both windows wrote for the overlap instead:
+/// a phrase heard twice is written once, and one said twice lines up with itself and stays twice.
+#[derive(Debug, Default)]
+pub struct Join {
+    segments: Vec<Segment>,
+    /// The end of the last window, in input time.
+    end_ms: u64,
+}
+
+/// One word of a segment: its byte offset (with the space before it) and its time.
+#[derive(Debug, Clone, Copy)]
+struct Word {
+    segment: usize,
+    at: usize,
+    start_ms: u64,
+    mid_ms: u64,
+}
+
+impl Join {
+    /// Adds a window's segments, in time from the start of the window.
+    pub fn add(&mut self, window: &Window, found: Vec<Segment>) {
+        let offset = ms(window.start);
+        let mut found: Vec<Segment> = found
+            .into_iter()
+            .map(|s| Segment {
+                start_ms: s.start_ms + offset,
+                end_ms: s.end_ms + offset,
+                text: s.text,
+            })
+            .collect();
+        if !self.segments.is_empty() && !found.is_empty() {
+            self.seam(window, &mut found);
+        }
+        self.segments.append(&mut found);
+        self.end_ms = ms(window.end);
+    }
+
+    pub fn into_segments(self) -> Vec<Segment> {
+        self.segments
+    }
+
+    fn seam(&mut self, window: &Window, found: &mut Vec<Segment>) {
+        let (from, to) = (ms(window.start), self.end_ms);
+        let first = self
+            .segments
+            .iter()
+            .position(|s| s.end_ms + SEAM_SLACK_MS > from)
+            .unwrap_or(self.segments.len());
+        let old = words(&self.segments[first..]);
+        let new = words(found);
+        let old_keys: Vec<String> = old.iter().map(|w| key(&self.segments[first..], w)).collect();
+        let new_keys: Vec<String> = new.iter().map(|w| key(found, w)).collect();
+        let near = |i: usize, j: usize| {
+            !old_keys[i].is_empty()
+                && old_keys[i] == new_keys[j]
+                && old[i].mid_ms + SEAM_SLACK_MS > from
+                && new[j].mid_ms < to + SEAM_SLACK_MS
+                && old[i].mid_ms.abs_diff(new[j].mid_ms) <= SEAM_SLACK_MS
+        };
+        // Longest common run of words; on a tie the one whose two copies are closest in time.
+        let mut run = vec![0_usize; new.len() + 1];
+        let mut best: Option<(usize, u64, usize, usize)> = None;
+        for (i, word) in old.iter().enumerate() {
+            for j in (0..new.len()).rev() {
+                run[j + 1] = if near(i, j) { run[j] + 1 } else { 0 };
+                let len = run[j + 1];
+                let gap = word.mid_ms.abs_diff(new[j].mid_ms);
+                if len >= 2 && best.is_none_or(|(l, g, ..)| len > l || (len == l && gap < g)) {
+                    best = Some((len, gap, i + 1 - len, j + 1 - len));
+                }
+            }
+        }
+        let (old_cut, new_cut) = match best {
+            Some((len, _, i, j)) => (i + len / 2, j + len / 2),
+            // No shared run: hand over at the middle of the overlap, word by word.
+            None => {
+                let middle = ms(window.keep_from);
+                (
+                    old.iter().position(|w| w.mid_ms >= middle).unwrap_or(old.len()),
+                    new.iter().position(|w| w.mid_ms >= middle).unwrap_or(new.len()),
+                )
+            }
+        };
+        if let Some(cut) = old.get(old_cut) {
+            let index = first + cut.segment;
+            self.segments.truncate(index + 1);
+            let last = &mut self.segments[index];
+            last.text.truncate(cut.at);
+            last.end_ms = cut.start_ms.max(last.start_ms);
+            if last.text.trim().is_empty() {
+                self.segments.pop();
+            }
+        }
+        match new.get(new_cut) {
+            Some(cut) => {
+                found.drain(..cut.segment);
+                let head = &mut found[0];
+                head.text.drain(..cut.at);
+                head.start_ms = cut.start_ms.min(head.end_ms);
+            }
+            None => found.clear(),
+        }
+    }
+}
+
+/// The words of `segments`, each timed by its share of its segment's text.
+fn words(segments: &[Segment]) -> Vec<Word> {
+    let mut all = Vec::new();
+    for (segment, s) in segments.iter().enumerate() {
+        let len = s.text.len().max(1) as u64;
+        let time = |at: usize| s.start_ms + (s.end_ms.saturating_sub(s.start_ms)) * at as u64 / len;
+        let mut starts = vec![0];
+        let mut prev_space = false;
+        for (at, c) in s.text.char_indices() {
+            if c.is_whitespace() && !prev_space && at > 0 {
+                starts.push(at);
+            }
+            prev_space = c.is_whitespace();
+        }
+        starts.push(s.text.len());
+        for pair in starts.windows(2) {
+            all.push(Word {
+                segment,
+                at: pair[0],
+                start_ms: time(pair[0]),
+                mid_ms: time((pair[0] + pair[1]) / 2),
+            });
+        }
+    }
+    all
+}
+
+/// A word without case or punctuation, so "Majesty," and "majesty" match.
+fn key(segments: &[Segment], word: &Word) -> String {
+    let text = &segments[word.segment].text[word.at..];
+    let text = text.trim_start();
+    let end = text.find(char::is_whitespace).unwrap_or(text.len());
+    text[..end]
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
         .collect()
 }
 
@@ -325,21 +463,71 @@ mod tests {
         assert_eq!(spans, [(0, 1_000), (1_500, 2_000)]);
     }
 
+    /// The text of the first two windows of a 300 s input, joined. The second starts at 110 s.
+    fn join(first: Vec<Segment>, second: Vec<Segment>) -> (String, Vec<Segment>) {
+        let windows = ramp(300 * SAMPLE_RATE, &[4_096]);
+        let mut join = Join::default();
+        join.add(&windows[0], first);
+        join.add(&windows[1], second);
+        let segments = join.into_segments();
+        let text = segments.iter().map(|s| s.text.as_str()).collect();
+        (text, segments)
+    }
+
     #[test]
     fn segments_move_to_input_time_and_the_overlap_is_split_once() {
-        let second = ramp(300 * SAMPLE_RATE, &[4_096])[1];
-        // The second window starts at 110 s and owns segments from 115 s.
-        let kept = own_segments(
-            &second,
+        let (text, segments) = join(
             vec![
-                seg(0, 2_000, "in the overlap, first half"),
-                seg(6_000, 8_000, "in the overlap, second half"),
-                seg(30_000, 32_000, "later"),
+                seg(100_000, 108_000, " early"),
+                seg(111_000, 113_000, " in the overlap, first half"),
+            ],
+            vec![
+                seg(1_000, 3_000, " in the overlap, first half"),
+                seg(6_000, 8_000, " in the overlap, second half"),
+                seg(30_000, 32_000, " later"),
             ],
         );
-        let texts: Vec<_> = kept.iter().map(|s| s.text.as_str()).collect();
-        assert_eq!(texts, ["in the overlap, second half", "later"]);
-        assert_eq!(kept[0].start_ms, 116_000);
-        assert_eq!(kept[1].end_ms, 142_000);
+        assert_eq!(
+            text,
+            " early in the overlap, first half in the overlap, second half later"
+        );
+        assert_eq!(segments.last().map(|s| s.end_ms), Some(142_000));
+    }
+
+    #[test]
+    fn a_phrase_both_windows_heard_is_written_once() {
+        // The first window's segment ends before the hand-over at 115 s, the second window's
+        // version of the same words ends after it, so both used to be kept.
+        let (text, _) = join(
+            vec![seg(110_000, 114_500, " and so we your majesty ness")],
+            vec![seg(2_000, 8_000, " we your majestiness said the king")],
+        );
+        assert_eq!(text, " and so we your majestiness said the king");
+    }
+
+    #[test]
+    fn a_phrase_said_twice_is_kept_twice() {
+        let (text, _) = join(
+            vec![
+                seg(103_000, 107_000, " hello there"),
+                seg(111_000, 113_000, " hello there"),
+                seg(117_500, 119_000, " friend"),
+            ],
+            vec![
+                seg(1_000, 3_000, " hello there"),
+                seg(7_500, 9_000, " friend"),
+                seg(20_000, 22_000, " later"),
+            ],
+        );
+        assert_eq!(text, " hello there hello there friend later");
+    }
+
+    #[test]
+    fn with_no_shared_words_the_overlap_is_split_at_its_middle() {
+        let (text, _) = join(
+            vec![seg(111_000, 113_000, " alpha"), seg(117_000, 119_000, " beta")],
+            vec![seg(1_000, 3_000, " gamma"), seg(7_000, 9_000, " delta")],
+        );
+        assert_eq!(text, " alpha delta");
     }
 }
