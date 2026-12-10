@@ -24,6 +24,8 @@ pub(super) struct Run {
     pub partial: Option<String>,
     pub cancel: Option<Arc<CancelToken>>,
     pub ai_cancel: Option<Arc<CancelToken>>,
+    /// Cleans each finished eager part while the user talks (D-64).
+    pub eager: Option<Arc<ai_cleanup::eager::Eager>>,
     /// What the history row needs from the steps before the save.
     pub pending: history::Pending,
     /// Text for the notice of this session, when the failing part knows more than the code.
@@ -62,6 +64,9 @@ impl Run {
     }
 
     pub(super) fn cancel_live(&mut self) {
+        if let Some(eager) = self.eager.take() {
+            eager.cancel();
+        }
         if self.live.take().is_some()
             && let Some(token) = self.cancel.take()
         {

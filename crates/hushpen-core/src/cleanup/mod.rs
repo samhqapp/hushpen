@@ -2,6 +2,7 @@
 
 pub mod guard;
 pub mod outcome;
+pub mod pieces;
 pub mod rules;
 mod token;
 

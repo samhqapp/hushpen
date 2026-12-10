@@ -2,6 +2,7 @@
 //! counts only the generation, and checks the answer. Every way it can go wrong ends in the rule
 //! text, never in an error for the user.
 
+pub mod eager;
 mod endpoint;
 
 pub use endpoint::EndpointCleaner;
@@ -12,6 +13,7 @@ use crate::net::endpoint::Transport;
 use crate::storage::Storage;
 use hushpen_core::cleanup::guard;
 use hushpen_core::cleanup::outcome::Outcome;
+use hushpen_core::cleanup::pieces::pieces;
 use hushpen_core::error::{LLM_GUARD_REJECTED, LLM_UNAVAILABLE};
 use hushpen_core::llm_prompt::{Profile, PromptFamily, Target, Tuned, cleanup_prompt};
 use hushpen_core::online::Service;
@@ -196,35 +198,7 @@ pub fn run(
 
 /// The longest piece of text one cleanup job gets: about 250 words, near 350 tokens, so the
 /// prompt and an answer of the same size fit a 2048-token context with room to spare.
-const PIECE_CHARS: usize = 1500;
-
-/// `text` in pieces of at most `max` characters, each with the white space that followed it.
-/// A piece ends after a sentence end or a line break in its second half, else at a space.
-fn pieces(text: &str, max: usize) -> Vec<(&str, &str)> {
-    let mut out = Vec::new();
-    let mut rest = text.trim();
-    while rest.chars().count() > max {
-        let limit = rest
-            .char_indices()
-            .nth(max)
-            .map_or(rest.len(), |(at, _)| at);
-        let head = &rest[..limit];
-        let cut = head
-            .rmatch_indices(['.', '?', '!', '\n'])
-            .map(|(at, mark)| if mark == "\n" { at } else { at + mark.len() })
-            .find(|&at| at > limit / 2 && rest[at..].starts_with(char::is_whitespace))
-            .or_else(|| head.rfind(char::is_whitespace).filter(|&at| at > 0))
-            .unwrap_or(limit);
-        let piece = rest[..cut].trim_end();
-        let next = rest[cut..].trim_start();
-        out.push((piece, &rest[piece.len()..rest.len() - next.len()]));
-        rest = next;
-    }
-    if !rest.is_empty() {
-        out.push((rest, ""));
-    }
-    out
-}
+pub const PIECE_CHARS: usize = 1500;
 
 fn run_piece(
     cleaner: Option<&dyn Cleaner>,
@@ -1313,25 +1287,6 @@ mod tests {
         assert_eq!(record.outcome, Outcome::Error);
         assert_eq!(record.text, None);
         assert_eq!(fake.seen.lock().unwrap().len(), 1);
-    }
-
-    #[test]
-    fn pieces_keep_the_text_and_its_line_breaks() {
-        let text = format!(
-            "{}\n\n{}",
-            "One two. ".repeat(20).trim(),
-            "Three four. ".repeat(20)
-        );
-        let parts = pieces(&text, 180);
-        let joined: String = parts
-            .iter()
-            .map(|(piece, gap)| format!("{piece}{gap}"))
-            .collect();
-        assert_eq!(joined, text.trim());
-        assert_eq!(parts[0], ("One two. ".repeat(20).trim(), "\n\n"));
-        assert!(parts.iter().all(|(piece, _)| piece.chars().count() <= 180));
-        assert_eq!(pieces("no stop at all in this text", 10)[0].0, "no stop");
-        assert_eq!(pieces("short", 10), [("short", "")]);
     }
 
     #[test]
