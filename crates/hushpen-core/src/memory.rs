@@ -130,19 +130,18 @@ mod platform {
         Some((total, pages.saturating_mul(page)))
     }
 
+    /// The physical footprint, the number Activity Monitor shows. The resident size misses the
+    /// model weights in Metal buffers: 20 MB where the footprint was 562 MB.
     pub fn resident(pid: u32) -> Option<u64> {
-        // SAFETY: the buffer is a zeroed `proc_taskinfo` and its exact size is passed.
+        // SAFETY: the buffer is a zeroed `rusage_info_v2`, the struct the V2 flavor fills.
         unsafe {
-            let mut info: libc::proc_taskinfo = zeroed();
-            let size = size_of::<libc::proc_taskinfo>() as libc::c_int;
-            let read = libc::proc_pidinfo(
+            let mut info: libc::rusage_info_v2 = zeroed();
+            let read = libc::proc_pid_rusage(
                 libc::c_int::try_from(pid).ok()?,
-                libc::PROC_PIDTASKINFO,
-                0,
+                libc::RUSAGE_INFO_V2,
                 (&raw mut info).cast(),
-                size,
             );
-            (read == size).then_some(info.pti_resident_size)
+            (read == 0).then_some(info.ri_phys_footprint)
         }
     }
 }
@@ -207,5 +206,14 @@ mod tests {
         let (total, available) = system().unwrap();
         assert!(total > 0 && available <= total);
         assert!(resident(std::process::id()).unwrap() > 0);
+    }
+
+    #[test]
+    fn the_reading_counts_memory_the_process_wrote() {
+        let before = resident(std::process::id()).unwrap();
+        let held = vec![1u8; 64 << 20];
+        let after = resident(std::process::id()).unwrap();
+        assert!(after >= before + (48 << 20), "{before} -> {after}");
+        drop(held);
     }
 }
