@@ -191,6 +191,10 @@ impl AsrEngine for WhisperEngine {
         crate::eager::WHISPER_PART
     }
 
+    fn detector(&self) -> Option<&str> {
+        Some(&self.vad_model)
+    }
+
     fn page_out(&mut self) -> std::io::Result<u64> {
         crate::pageout::page_out(&self.weights)
     }

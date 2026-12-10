@@ -315,10 +315,13 @@ pub(crate) fn transcribe(
     Ok(join(parts))
 }
 
-/// The bundled Silero model as a [`Detector`]. `None` when it cannot load (a phone bundle
-/// without the resource folder): then the dictation is transcribed whole at the end.
-pub(crate) fn silero() -> Option<Box<Detector<'static>>> {
-    let path = crate::vad::model_path().ok()?;
+/// The Silero model as a [`Detector`]: the file the engine was loaded with, else the bundled
+/// one. `None` when it cannot load: then the dictation is transcribed whole at the end.
+pub(crate) fn silero(supplied: Option<&str>) -> Option<Box<Detector<'static>>> {
+    let path = match supplied {
+        Some(path) => path.to_owned(),
+        None => crate::vad::model_path().ok()?,
+    };
     let mut params = whisper_rs::WhisperVadContextParams::default();
     params.set_n_threads(1);
     let mut vad = whisper_rs::WhisperVadContext::new(&path, params).ok()?;
