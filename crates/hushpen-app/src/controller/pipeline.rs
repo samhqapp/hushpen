@@ -280,7 +280,7 @@ impl Controller {
             .settings
             .get(AI_EAGER_SETTING)
             .and_then(|value| value.as_bool())
-            .unwrap_or(true);
+            .unwrap_or(false);
         if !on || !self.ai_wanted() {
             return None;
         }
