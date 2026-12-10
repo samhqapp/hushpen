@@ -66,6 +66,7 @@ pub struct ParakeetEngine {
     decoders: Vec<Decoder>,
     gpu: bool,
     vad: WhisperVadContext,
+    detector: String,
     /// The mappings that hold the weights, for a page-out. Empty where none is possible.
     weights: Vec<Range<usize>>,
 }
@@ -125,6 +126,7 @@ impl ParakeetEngine {
             decoders: Vec::with_capacity(count),
             gpu,
             vad,
+            detector,
             weights,
         };
         for _ in 0..count {
@@ -290,6 +292,10 @@ impl Drop for ParakeetEngine {
 impl AsrEngine for ParakeetEngine {
     fn gpu_in_use(&self) -> bool {
         self.gpu
+    }
+
+    fn detector(&self) -> Option<&str> {
+        Some(&self.detector)
     }
 
     fn page_out(&mut self) -> std::io::Result<u64> {

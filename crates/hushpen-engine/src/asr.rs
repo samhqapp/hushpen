@@ -218,7 +218,7 @@ pub trait AsrEngine {
         partial: &mut dyn FnMut(&str),
     ) -> Result<Transcript, EngineError> {
         let (min_part, started) = (self.eager_min_part(), std::time::Instant::now());
-        let mut silero = crate::eager::silero();
+        let mut silero = crate::eager::silero(self.detector());
         let mut no_cuts = |_: &[f32]| None;
         let detect: &mut crate::eager::Detector = match &mut silero {
             Some(silero) => silero.as_mut(),
@@ -234,6 +234,12 @@ pub trait AsrEngine {
             min_part,
             &|| started.elapsed(),
         )
+    }
+
+    /// The speech detector file this engine was loaded with, so eager dictation cuts with the
+    /// same one. `None` uses the bundled detector.
+    fn detector(&self) -> Option<&str> {
+        None
     }
 
     /// The shortest part eager dictation cuts, in 16 kHz samples.

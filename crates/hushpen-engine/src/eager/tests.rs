@@ -434,3 +434,18 @@ fn without_a_detector_the_dictation_is_one_part() {
     .unwrap();
     assert_eq!((calls, result.text.as_str()), (1, "whole"));
 }
+
+#[test]
+fn eager_cuts_with_the_detector_the_engine_was_given() {
+    let bundled = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets")
+        .join(hushpen_core::catalog::VAD_FILE);
+    let dir = tempfile::tempdir().unwrap();
+    let supplied = dir.path().join("phone-detector.bin");
+    std::fs::copy(bundled, &supplied).unwrap();
+    assert!(silero(supplied.to_str()).is_some());
+    // A supplied file that is gone must not quietly fall back to one beside the program.
+    let missing = dir.path().join("missing.bin");
+    assert!(silero(missing.to_str()).is_none());
+    assert!(silero(None).is_some());
+}
