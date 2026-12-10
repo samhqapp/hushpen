@@ -128,7 +128,9 @@ fn a_short_pause_or_a_short_dictation_is_never_cut() {
     let short_pause = audio(&[(true, 6.0), (false, 0.4), (true, 3.0)]);
     assert_eq!(run(&short_pause, |_| {}).1.len(), 1);
     let short = audio(&[(true, 3.0), (false, 1.0), (true, 1.0)]);
-    assert_eq!(run(&short, |_| {}).1, [0..short.len()]);
+    let parts = run(&short, |_| {}).1;
+    assert_eq!(parts.len(), 1, "{parts:?}");
+    assert_eq!(parts[0], 0..short.len());
 }
 
 #[test]
