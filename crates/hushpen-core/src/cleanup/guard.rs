@@ -15,6 +15,9 @@ const MIN_OVERLAP_PERCENT: usize = 50;
 /// fillers and corrected words, never most of the text: a shorter answer was cut off.
 const MIN_WORDS_PERCENT: usize = 70;
 const SLACK_WORDS: usize = 5;
+/// The most input words one stretch of the output may lose: a correction takes back a few
+/// words ("ten no wait eleven thirty" loses 4), a longer run is a sentence the model dropped.
+const MAX_DROPPED_RUN: usize = 12;
 /// Command Mode edits may grow: longest output is this many times the selection, plus slack.
 const COMMAND_MAX_RATIO: usize = 4;
 const COMMAND_SLACK_CHARS: usize = 400;
@@ -29,6 +32,8 @@ pub enum Rejection {
     TooShort,
     Refusal,
     LowOverlap,
+    /// One stretch of the input is gone from the output, though the word count still passes.
+    DroppedRun,
     /// A dictionary word that the input had is gone from the output.
     DroppedPhrase,
 }
@@ -41,6 +46,7 @@ impl Rejection {
             Rejection::TooShort => "too_short",
             Rejection::Refusal => "refusal",
             Rejection::LowOverlap => "low_overlap",
+            Rejection::DroppedRun => "dropped_run",
             Rejection::DroppedPhrase => "dropped_phrase",
         }
     }
@@ -70,7 +76,42 @@ pub fn check(input: &str, output: &str) -> Result<String, Rejection> {
     if overlap_percent(input, output) < MIN_OVERLAP_PERCENT {
         return Err(Rejection::LowOverlap);
     }
+    if longest_dropped_run(input, output) > MAX_DROPPED_RUN {
+        return Err(Rejection::DroppedRun);
+    }
     Ok(output.to_owned())
+}
+
+/// The most input words lost in one stretch: the words between two words the output kept in
+/// order (longest common subsequence), less the output words in the same stretch, so a rewrite
+/// ("three hundred and twenty" as "320") loses little and a dropped sentence loses all of it.
+fn longest_dropped_run(input: &str, output: &str) -> usize {
+    let (a, b) = (words(input), words(output));
+    let (n, m) = (a.len(), b.len());
+    // kept[i][j]: the most words a[i..] and b[j..] share in order.
+    let mut kept = vec![vec![0u16; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            kept[i][j] = if a[i] == b[j] {
+                kept[i + 1][j + 1] + 1
+            } else {
+                kept[i + 1][j].max(kept[i][j + 1])
+            };
+        }
+    }
+    let (mut i, mut j, mut lost, mut added, mut worst) = (0, 0, 0usize, 0usize, 0usize);
+    while i < n && j < m {
+        if a[i] == b[j] {
+            worst = worst.max(lost.saturating_sub(added));
+            (lost, added) = (0, 0);
+            (i, j) = (i + 1, j + 1);
+        } else if kept[i + 1][j] >= kept[i][j + 1] {
+            (lost, i) = (lost + 1, i + 1);
+        } else {
+            (added, j) = (added + 1, j + 1);
+        }
+    }
+    worst.max((lost + n - i).saturating_sub(added + m - j))
 }
 
 /// Like [`check`], and the output must also still have every phrase in `keep` (the dictionary
@@ -209,6 +250,23 @@ mod tests {
             check(&input, &much),
             Err(Rejection::TooShort),
             "dropping half is not"
+        );
+    }
+
+    #[test]
+    fn an_answer_that_drops_one_sentence_is_rejected_though_its_word_count_passes() {
+        let rule = "set the alarm for six tomorrow the plumber comes at nine so leave the gate \
+                    open and put the dog in the back room please call the bank about the card \
+                    then book the train for friday and send the notes to Ravi";
+        let dropped = "Set the alarm for 6 tomorrow. Please call the bank about the card, then \
+                       book the train for Friday and send the notes to Ravi.";
+        assert_eq!(check(rule, dropped), Err(Rejection::DroppedRun));
+        let cleaned = "Set the alarm for 6 tomorrow. The plumber comes at 9, so leave the gate \
+                       open and put the dog in the back room. Please call the bank about the \
+                       card, then book the train for Friday and send the notes to Ravi.";
+        assert!(
+            check(rule, cleaned).is_ok(),
+            "numbers written as digits lose nothing"
         );
     }
 
