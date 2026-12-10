@@ -216,7 +216,7 @@ pub(super) static REGISTRY: &[Spec] = &[
     spec!("cleanup.rules", Kind::Bool, |_| json!(true)),
     spec!("cleanup.spokenPunctuation", Kind::Bool, |_| json!(true)),
     spec!("cleanup.llm.enabled", Kind::Bool, |_| json!(false)),
-    spec!("cleanup.llm.eager", Kind::Bool, |_| json!(false)),
+    spec!("cleanup.llm.eager", Kind::Bool, |_| json!(true)),
     spec!(
         "cleanup.llm.provider",
         Kind::Choice(&["local", "endpoint"]),
