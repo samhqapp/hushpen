@@ -311,6 +311,19 @@ fn reason(line: Line, nodes: &[Node]) -> Option<&'static str> {
     {
         return Some("the edge of an image");
     }
+    // The etched Default and New label of a model row has a top shadow and a bottom light.
+    let etched = |id: &str| {
+        ["models.", "onboarding.model."].iter().any(|place| {
+            id.strip_prefix(place)
+                .is_some_and(|rest| rest.starts_with("default.") || rest.starts_with("new."))
+        })
+    };
+    if visible()
+        .filter(|node| etched(&node.id))
+        .any(|node| node.rect.inflated(BLEED).has(x, y))
+    {
+        return Some("the etched edge of a model label");
+    }
     // A sheet has a hairline edge. The page around it is dimmed under the scrim, and its own
     // scene scans it undimmed.
     for sheet in visible().filter(|node| node.is("Dialog")) {

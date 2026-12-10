@@ -36,7 +36,7 @@ fn catalog(bytes: u64) -> &'static Catalog {
     let single = |id: &str, kind: &str, file: &str, body: &[u8], bytes: u64| {
         let mut entry = json!({"id": id, "kind": kind, "name": id.to_uppercase(), "file": file,
             "bytes": bytes, "sha256": sha(body), "url": format!("https://huggingface.co/test/repo/resolve/main/{file}"),
-            "license": "MIT", "languages": "english", "default": true});
+            "license": "MIT", "languages": "english", "default": true, "new": true});
         entry
             .as_object_mut()
             .unwrap()
@@ -119,22 +119,20 @@ fn voice_state(cx: &mut TestAppContext, rig: &Rig) -> ModelState {
 }
 
 #[gpui_kit::test]
-fn every_kind_has_its_rows_in_view_order_and_the_recommended_ones_are_marked(
-    cx: &mut TestAppContext,
-) {
+fn every_kind_has_its_rows_in_view_order_and_the_new_ones_are_marked(cx: &mut TestAppContext) {
     let (rig, _) = rig(cx);
     rig.models.read_with(cx, |models, _| {
         let rows: Vec<_> = models
             .all_rows()
             .iter()
-            .map(|row| (row.entry.id.as_str(), row.entry.kind, row.recommended))
+            .map(|row| (row.entry.id.as_str(), row.entry.kind, row.entry.new))
             .collect();
         assert_eq!(
             rows,
             [
                 ("speech", ModelKind::Speech, true),
                 ("qwen3.5-2b", ModelKind::Cleanup, true),
-                ("voice", ModelKind::Voice, true),
+                ("voice", ModelKind::Voice, false),
             ]
         );
         assert_eq!(models.of_kind(ModelKind::Voice).0, 2);
@@ -143,7 +141,7 @@ fn every_kind_has_its_rows_in_view_order_and_the_recommended_ones_are_marked(
             state["voice_models"][0]["files"],
             json!(["a.onnx", "b.bin"])
         );
-        assert_eq!(state["llm_models"][0]["recommended"], true);
+        assert_eq!(state["llm_models"][0]["new"], true);
     });
 }
 
@@ -392,10 +390,10 @@ fn the_view_groups_models_and_offers_set_as_default_only_for_other_speech_rows(
         assert!(present(cx, handle, &format!("models.info.{index}")));
         assert!(present(cx, handle, &format!("models.delete.{index}")));
     }
-    // One badge per row: the default speech row says Default, not Recommended too.
-    assert!(!present(cx, handle, "models.recommended.0"));
-    assert!(present(cx, handle, "models.recommended.1"));
-    assert!(present(cx, handle, "models.recommended.2"));
+    // One badge per row: the default speech row is new too, but says only Default.
+    assert!(!present(cx, handle, "models.new.0"));
+    assert!(present(cx, handle, "models.new.1"));
+    assert!(!present(cx, handle, "models.new.2"), "the voice is not new");
     assert!(
         !present(cx, handle, "models.select.0"),
         "the speech model is already the default"

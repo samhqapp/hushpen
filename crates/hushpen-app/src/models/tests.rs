@@ -135,16 +135,18 @@ fn transfer(
 }
 
 #[test]
-fn speech_rows_put_the_default_then_recommended_then_the_smallest_first() {
+fn speech_rows_put_the_default_then_new_then_the_smallest_first() {
     let catalog = hushpen_core::catalog::embedded();
     let order = speech_order(catalog);
     assert_eq!(order[0].id, hushpen_core::catalog::SPEECH_NANO);
-    assert_eq!(order[1].id, SPEECH_RECOMMENDED);
+    // Parakeet TDT-CTC 110M, the small English pick, is marked new (owner, 2026-12-10).
+    assert_eq!(order[1].id, "tdt_ctc-110m-q8_0");
+    assert!(order[1].new);
     let rest: Vec<_> = order[2..].iter().map(|entry| entry.bytes()).collect();
     assert!(rest.is_sorted(), "{rest:?}");
     assert_eq!(order.len(), catalog.whisper.len());
 
-    // A model marked new comes right after Recommended, even when it is the biggest.
+    // Another model marked new comes right after it, even when it is the biggest.
     let mut catalog = catalog.clone();
     let biggest = order.last().unwrap().id.clone();
     catalog
@@ -689,7 +691,7 @@ mod search_tests {
             json!({"id": id, "kind": kind, "name": name, "file": format!("{id}.{}", if kind == "cleanup" { "gguf" } else { "bin" }),
                 "bytes": bytes, "sha256": sha(id.as_bytes()),
                 "url": format!("https://huggingface.co/test/{id}.bin"),
-                "license": "MIT", "languages": languages, "default": id == "base",
+                "license": "MIT", "languages": languages, "default": id == "base", "new": id == "large",
                 "description": text, "speed": 3, "accuracy": 3, "quantization": "INT8",
                 "ram_idle_bytes": 1, "ram_peak_bytes": 2, "recommended_for": "Tests",
                 "source_page": "https://huggingface.co/test/repo"})
@@ -765,7 +767,11 @@ mod search_tests {
             "size, as the row shows it"
         );
         assert_eq!(shown(cx, &rig, "mb"), ["base", "kokoro"], "size unit");
-        assert_eq!(shown(cx, &rig, "recommended"), ["base", "qwen3.5-2b"]);
+        assert_eq!(
+            shown(cx, &rig, "new"),
+            ["large"],
+            "the word of the New badge"
+        );
         assert!(shown(cx, &rig, "zebra").is_empty());
         assert!(
             shown(cx, &rig, "kokoro zebra").is_empty(),

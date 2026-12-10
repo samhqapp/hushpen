@@ -291,8 +291,6 @@ fn exactly_one_model_is_the_default() {
     assert_eq!(defaults.len(), 1);
     assert_eq!(embedded().default_whisper(), Some(defaults[0]));
     assert_eq!(defaults[0].id, SPEECH_NANO);
-    // The Models view marks this row Recommended; a renamed id would silently mark the default.
-    assert!(embedded().whisper(SPEECH_RECOMMENDED).is_some());
 }
 
 #[test]

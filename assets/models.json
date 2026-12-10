@@ -82,6 +82,7 @@
       "id": "tdt_ctc-110m-q8_0",
       "kind": "speech",
       "name": "Parakeet TDT-CTC 110M",
+      "new": true,
       "file": "tdt_ctc-110m-q8_0.gguf",
       "bytes": 177796224,
       "sha256": "614feee3a990cf0e672b0314f4da0c80ae8da9094507f5ccb7c42e43b5fc5a12",
