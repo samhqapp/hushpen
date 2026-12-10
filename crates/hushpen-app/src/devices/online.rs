@@ -201,7 +201,7 @@ fn model_rows(
                 }
             };
             let (radio, tone) = if picked {
-                (IconName::CircleDot, palette.accent)
+                (IconName::CircleDot, palette.label)
             } else {
                 (IconName::Circle, palette.label_tertiary)
             };
@@ -260,7 +260,7 @@ fn model_rows(
 }
 
 fn free_tag(palette: Palette, row: &str) -> impl IntoElement {
-    let mut tint = palette.success;
+    let mut tint = palette.label_secondary;
     tint.a = 0.16;
     ui::secondary(palette)
         .id(hook::id("devices", &format!("{row}.free")))
@@ -271,7 +271,6 @@ fn free_tag(palette: Palette, row: &str) -> impl IntoElement {
         .px(px(space::XS + space::XXS))
         .rounded(px(radius::BUTTON))
         .bg(tint)
-        .text_color(palette.success)
         .child("Free")
 }
 

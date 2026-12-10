@@ -598,7 +598,7 @@ fn online_reading(palette: Palette, state: &Devices) -> Reading {
 
 /// The "Online" tag after the name of online cleanup, at `<row>.badge`.
 fn online_badge(palette: Palette, row: &str) -> impl IntoElement {
-    let mut tint = palette.accent;
+    let mut tint = palette.label_secondary;
     tint.a = 0.16;
     ui::secondary(palette)
         .id(hook::id("devices", &format!("{row}.badge")))
@@ -609,7 +609,6 @@ fn online_badge(palette: Palette, row: &str) -> impl IntoElement {
         .px(px(space::XS + space::XXS))
         .rounded(px(crate::theme::radius::BUTTON))
         .bg(tint)
-        .text_color(palette.accent)
         .child("Online")
 }
 
