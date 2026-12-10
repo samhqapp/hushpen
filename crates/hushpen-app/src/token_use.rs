@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 /// Where a token may be used: a file under `src`, the function that holds the use, the token.
 /// A use inside `focus_visible(..)` is a focus ring and is allowed anywhere.
-const ALLOWED: [(&str, &str, &str); 27] = [
+const ALLOWED: [(&str, &str, &str); 29] = [
     // The drop zone outlines in it while files are dragged over the window, as a drop target.
     ("import/panel.rs", "drop_zone", "accent"),
     // The default button fills with it; the plain button is a link and takes it for text.
@@ -46,6 +46,9 @@ const ALLOWED: [(&str, &str, &str); 27] = [
     // The status word of a device, and a failed step of a server setup.
     ("devices/panel.rs", "reading", "success"),
     ("devices/panel.rs", "reading", "error"),
+    // The same words for online cleanup: Ready, or Not set up.
+    ("devices/panel.rs", "online_reading", "success"),
+    ("devices/panel.rs", "online_reading", "error"),
     ("devices/add.rs", "steps", "error"),
     // Progress and data: the file stack on the drop card, a file's progress ring, the Home
     // activity map, and the blue accuracy dots of a model row.
