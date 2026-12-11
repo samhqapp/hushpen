@@ -142,6 +142,15 @@ pub(super) fn in_memory(
         ]
         .into_iter()
         .map(|(part, title, memory)| part_row(palette, devices, &id, part, title, memory, cx))
+        .chain(state.memory.failed.clone().map(|failed| {
+            ui::notice_row(
+                palette,
+                hook::id("devices", "memory.failed"),
+                failed,
+                ui::Notice::Failure,
+                None,
+            )
+        }))
         .collect(),
     };
     ui::titled_section(
