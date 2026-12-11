@@ -21,9 +21,11 @@ use hushpen_core::idle::{IdleAction, Policy};
 use hushpen_core::remote::ModelKind;
 use hushpen_core::remote::manage::{HostStatus, MemoryState, ModelsReply, ModelsRequest};
 use hushpen_core::remote::{self, Choice, THIS_COMPUTER, UnloadRule};
-use hushpen_store::settings::RemoteDevice;
+use hushpen_store::settings::{RemoteDevice, SettingsStore};
 use serde_json::json;
 use std::time::{Duration, Instant};
+
+const EXPANDED: &str = "ui.modelsInUseExpanded";
 
 /// How often the memory of the loaded model is read while the view shows.
 pub(super) const SAMPLE: Duration = Duration::from_secs(5);
@@ -138,20 +140,20 @@ pub(super) struct InUse {
     pub(super) drawn: std::cell::Cell<Option<Instant>>,
     /// Keep loaded or Unload, then − and +.
     pub(super) focus: [FocusHandle; 3],
-    /// The group starts folded to its heading; the samples run only while it is open.
+    /// The samples run only while the group is open.
     pub(super) expanded: bool,
     grace: Grace<RemoteDevice>,
 }
 
 impl InUse {
-    pub(super) fn new(cx: &mut App) -> Self {
+    pub(super) fn new(settings: &SettingsStore, cx: &mut App) -> Self {
         Self {
             local: Memory::default(),
             server: Memory::default(),
             host: None,
             asked: None,
             drawn: std::cell::Cell::new(None),
-            expanded: false,
+            expanded: settings.get(EXPANDED) == Some(json!(true)),
             grace: Grace::default(),
             focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
         }
@@ -204,9 +206,13 @@ impl Models {
 
     /// Opens or folds the group. Opening samples at once, so the rows fill without a wait.
     pub fn toggle_in_use(&mut self, cx: &mut Context<Self>) {
-        self.in_use.expanded = !self.in_use.expanded;
-        hook::record_event("models", &format!("inUse expanded {}", self.in_use.expanded));
-        if self.in_use.expanded {
+        let expanded = !self.in_use.expanded;
+        self.in_use.expanded = expanded;
+        if let Err(error) = self.storage.settings.set_internal(EXPANDED, json!(expanded)) {
+            log::warn!("MODELS_IN_USE could not save {EXPANDED}: {error}");
+        }
+        hook::record_event("models", &format!("inUse expanded {expanded}"));
+        if expanded {
             self.in_use.drawn.set(Some(Instant::now()));
             self.sample_in_use(cx);
         }
