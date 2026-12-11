@@ -1,19 +1,23 @@
 package com.mandalsuraj.hushpen.ime
 
+import android.content.SharedPreferences
 import android.view.inputmethod.EditorInfo
 import androidx.compose.runtime.Immutable
 import com.mandalsuraj.hushpen.R
+import java.io.File
 
 enum class KeyboardTheme { System, Light, Dark }
 enum class HapticStrength { Light, Medium, Strong }
 enum class MicMode { TapAndHold, TapOnly, HoldOnly }
+enum class OneHanded { Off, Left, Right }
+enum class KeyLayout { Qwerty, Qwertz, Azerty }
+enum class ToolbarItem { Clipboard, PasteLast, Presets, Language, Undo, ReadAloud, Edit, QuickSettings, KeyboardPicker }
 
-/** Every keyboard option. The repository stores it; the view and the input method read it. */
 @Immutable
 data class KeyboardPrefs(
     val sound: Boolean = false,
     val haptics: Boolean = true,
-    val hapticStrength: HapticStrength = HapticStrength.Medium,
+    val hapticStrength: HapticStrength = HapticStrength.Light,
     val popups: Boolean = true,
     val autoCap: Boolean = true,
     val doubleSpace: Boolean = true,
@@ -25,10 +29,148 @@ data class KeyboardPrefs(
     val autoStart: Boolean = false,
     val warmMinutes: Int = 5,
     val trailingSpace: Boolean = true,
+    val heightStep: Int = 2,
+    val resizeHandle: Boolean = true,
+    val oneHanded: OneHanded = OneHanded.Off,
+    val numberRow: Boolean = false,
+    val longPressMs: Int = 300,
+    val keyBorders: Boolean = true,
+    val soundVolume: Int = 40,
+    val symbolHints: Boolean = false,
+    val layout: KeyLayout = KeyLayout.Qwerty,
+    val pins: List<ToolbarItem> = DefaultPins,
+    val cue: Boolean = false,
+    val maxMinutes: Int = 6,
+    val muteOthers: Boolean = false,
+    val livePreview: Boolean = true,
+    val clipboard: Boolean = true,
+    val clipImages: Boolean = true,
+    val clipMaxItems: Int = 200,
+    val clipMaxAgeDays: Int = 30,
+    val noiseSuppressor: Boolean = false,
+    val autoGain: Boolean = false,
+    val echoCanceler: Boolean = false,
+    val inputGain: Int = 100,
 ) {
-    companion object {
-        val WarmChoices = listOf(0, 1, 5, 15)
+    fun togglePin(item: ToolbarItem) = copy(pins = if (item in pins) pins - item else pins + item)
+
+    fun movePin(item: ToolbarItem, by: Int): KeyboardPrefs {
+        val from = pins.indexOf(item)
+        val to = from + by
+        if (from < 0 || to !in pins.indices) return this
+        return copy(pins = pins.toMutableList().apply { add(to, removeAt(from)) })
     }
+
+    fun resized(by: Int) = copy(heightStep = (heightStep + by).coerceIn(0, HeightSteps - 1))
+
+    internal fun write(editor: SharedPreferences.Editor): SharedPreferences.Editor = editor
+        .putBoolean("kb.sound", sound)
+        .putBoolean("haptics", haptics)
+        .putString("kb.hapticStrength", hapticStrength.name)
+        .putBoolean("kb.popups", popups)
+        .putBoolean("kb.autoCap", autoCap)
+        .putBoolean("kb.doubleSpace", doubleSpace)
+        .putBoolean("kb.capsLock", capsLock)
+        .putBoolean("kb.trackpad", trackpad)
+        .putBoolean("kb.numberHints", numberHints)
+        .putString("kb.theme", theme.name)
+        .putString("kb.micMode", micMode.name)
+        .putBoolean("kb.autoStart", autoStart)
+        .putInt("kb.warmMinutes", warmMinutes)
+        .putBoolean("kb.trailingSpace", trailingSpace)
+        .putInt("kb.heightStep", heightStep)
+        .putBoolean("kb.resizeHandle", resizeHandle)
+        .putString("kb.oneHanded", oneHanded.name)
+        .putBoolean("kb.numberRow", numberRow)
+        .putInt("kb.longPressMs", longPressMs)
+        .putBoolean("kb.keyBorders", keyBorders)
+        .putInt("kb.soundVolume", soundVolume)
+        .putBoolean("kb.symbolHints", symbolHints)
+        .putString("kb.layout", layout.name)
+        .putString("kb.pins", encodePins(pins))
+        .putBoolean("kb.cue", cue)
+        .putInt("kb.maxMinutes", maxMinutes)
+        .putBoolean("kb.muteOthers", muteOthers)
+        .putBoolean("kb.livePreview", livePreview)
+        .putBoolean("kb.clipboard", clipboard)
+        .putBoolean("kb.clipImages", clipImages)
+        .putInt("kb.clipMaxItems", clipMaxItems)
+        .putInt("kb.clipMaxAgeDays", clipMaxAgeDays)
+        .putBoolean("kb.noiseSuppressor", noiseSuppressor)
+        .putBoolean("kb.autoGain", autoGain)
+        .putBoolean("kb.echoCanceler", echoCanceler)
+        .putInt("kb.inputGain", inputGain)
+
+    companion object {
+        const val HeightSteps = 5
+        val WarmChoices = listOf(0, 1, 5, 15)
+        val LongPressChoices = listOf(200, 250, 300, 400, 500, 650)
+        val MaxMinuteChoices = listOf(3, 6, 10, 15)
+        val VolumeChoices = listOf(10, 25, 40, 60, 80, 100)
+        val ClipCountChoices = listOf(50, 100, 200, 500)
+        val ClipAgeChoices = listOf(1, 7, 30, 90, 0)
+        val GainChoices = listOf(50, 75, 100, 150, 200, 300)
+        val DefaultPins = listOf(ToolbarItem.Clipboard, ToolbarItem.Presets, ToolbarItem.Undo, ToolbarItem.QuickSettings)
+
+        fun encodePins(pins: List<ToolbarItem>) = pins.joinToString(",") { it.name }
+
+        fun decodePins(text: String?): List<ToolbarItem> = if (text == null) DefaultPins else text.split(',')
+            .mapNotNull { name -> ToolbarItem.entries.firstOrNull { it.name == name } }.distinct()
+
+        internal fun read(preferences: SharedPreferences): KeyboardPrefs {
+            val d = KeyboardPrefs()
+            fun flag(key: String, default: Boolean) = preferences.getBoolean(key, default)
+            fun pick(key: String, choices: List<Int>, default: Int) = preferences.getInt(key, default).takeIf { it in choices } ?: default
+            return KeyboardPrefs(
+                sound = flag("kb.sound", d.sound),
+                haptics = flag("haptics", d.haptics),
+                hapticStrength = enumOr(preferences.getString("kb.hapticStrength", null), d.hapticStrength),
+                popups = flag("kb.popups", d.popups),
+                autoCap = flag("kb.autoCap", d.autoCap),
+                doubleSpace = flag("kb.doubleSpace", d.doubleSpace),
+                capsLock = flag("kb.capsLock", d.capsLock),
+                trackpad = flag("kb.trackpad", d.trackpad),
+                numberHints = flag("kb.numberHints", d.numberHints),
+                theme = enumOr(preferences.getString("kb.theme", null), d.theme),
+                micMode = enumOr(preferences.getString("kb.micMode", null), d.micMode),
+                autoStart = flag("kb.autoStart", d.autoStart),
+                warmMinutes = preferences.getInt("kb.warmMinutes", d.warmMinutes).coerceIn(0, 60),
+                trailingSpace = flag("kb.trailingSpace", d.trailingSpace),
+                heightStep = preferences.getInt("kb.heightStep", d.heightStep).coerceIn(0, HeightSteps - 1),
+                resizeHandle = flag("kb.resizeHandle", d.resizeHandle),
+                oneHanded = enumOr(preferences.getString("kb.oneHanded", null), d.oneHanded),
+                numberRow = flag("kb.numberRow", d.numberRow),
+                longPressMs = preferences.getInt("kb.longPressMs", d.longPressMs).coerceIn(150, 1000),
+                keyBorders = flag("kb.keyBorders", d.keyBorders),
+                soundVolume = preferences.getInt("kb.soundVolume", d.soundVolume).coerceIn(0, 100),
+                symbolHints = flag("kb.symbolHints", d.symbolHints),
+                layout = enumOr(preferences.getString("kb.layout", null), d.layout),
+                pins = decodePins(preferences.getString("kb.pins", null)),
+                cue = flag("kb.cue", d.cue),
+                maxMinutes = pick("kb.maxMinutes", MaxMinuteChoices, d.maxMinutes),
+                muteOthers = flag("kb.muteOthers", d.muteOthers),
+                livePreview = flag("kb.livePreview", d.livePreview),
+                clipboard = flag("kb.clipboard", d.clipboard),
+                clipImages = flag("kb.clipImages", d.clipImages),
+                clipMaxItems = pick("kb.clipMaxItems", ClipCountChoices, d.clipMaxItems),
+                clipMaxAgeDays = pick("kb.clipMaxAgeDays", ClipAgeChoices, d.clipMaxAgeDays),
+                noiseSuppressor = flag("kb.noiseSuppressor", d.noiseSuppressor),
+                autoGain = flag("kb.autoGain", d.autoGain),
+                echoCanceler = flag("kb.echoCanceler", d.echoCanceler),
+                inputGain = preferences.getInt("kb.inputGain", d.inputGain).coerceIn(25, 400),
+            )
+        }
+
+        private inline fun <reified T : Enum<T>> enumOr(name: String?, default: T): T =
+            enumValues<T>().firstOrNull { it.name == name } ?: default
+    }
+}
+
+interface KeyboardEditor {
+    fun selectedText(): String
+    fun replaceSelection(original: String, text: String): Boolean
+    fun paste(text: String): Boolean
+    fun pasteImage(file: File, mime: String): Boolean
 }
 
 /** What the return key shows for the focused editor. [HushpenInputMethod] decides what it does. */

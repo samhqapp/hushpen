@@ -330,46 +330,12 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     override suspend fun setHaptics(enabled: Boolean) = setKeyboardPrefs(mutableKeyboard.value.copy(haptics = enabled))
 
     override suspend fun setKeyboardPrefs(prefs: KeyboardPrefs) = withContext(Dispatchers.IO) {
-        check(preferences.edit()
-            .putBoolean("kb.sound", prefs.sound)
-            .putBoolean("haptics", prefs.haptics)
-            .putString("kb.hapticStrength", prefs.hapticStrength.name)
-            .putBoolean("kb.popups", prefs.popups)
-            .putBoolean("kb.autoCap", prefs.autoCap)
-            .putBoolean("kb.doubleSpace", prefs.doubleSpace)
-            .putBoolean("kb.capsLock", prefs.capsLock)
-            .putBoolean("kb.trackpad", prefs.trackpad)
-            .putBoolean("kb.numberHints", prefs.numberHints)
-            .putString("kb.theme", prefs.theme.name)
-            .putString("kb.micMode", prefs.micMode.name)
-            .putBoolean("kb.autoStart", prefs.autoStart)
-            .putInt("kb.warmMinutes", prefs.warmMinutes)
-            .putBoolean("kb.trailingSpace", prefs.trailingSpace)
-            .commit()) { "Could not save the keyboard settings." }
+        check(prefs.write(preferences.edit()).commit()) { "Could not save the keyboard settings." }
         mutableKeyboard.value = prefs
         mutableHaptics.value = prefs.haptics
     }
 
-    private fun readKeyboardPrefs(): KeyboardPrefs {
-        val defaults = KeyboardPrefs()
-        fun flag(key: String, default: Boolean) = preferences.getBoolean(key, default)
-        return KeyboardPrefs(
-            sound = flag("kb.sound", defaults.sound),
-            haptics = flag("haptics", defaults.haptics),
-            hapticStrength = enumOr(preferences.getString("kb.hapticStrength", null), defaults.hapticStrength),
-            popups = flag("kb.popups", defaults.popups),
-            autoCap = flag("kb.autoCap", defaults.autoCap),
-            doubleSpace = flag("kb.doubleSpace", defaults.doubleSpace),
-            capsLock = flag("kb.capsLock", defaults.capsLock),
-            trackpad = flag("kb.trackpad", defaults.trackpad),
-            numberHints = flag("kb.numberHints", defaults.numberHints),
-            theme = enumOr(preferences.getString("kb.theme", null), defaults.theme),
-            micMode = enumOr(preferences.getString("kb.micMode", null), defaults.micMode),
-            autoStart = flag("kb.autoStart", defaults.autoStart),
-            warmMinutes = preferences.getInt("kb.warmMinutes", defaults.warmMinutes).coerceIn(0, 60),
-            trailingSpace = flag("kb.trailingSpace", defaults.trailingSpace),
-        )
-    }
+    private fun readKeyboardPrefs(): KeyboardPrefs = KeyboardPrefs.read(preferences)
 
     private inline fun <reified T : Enum<T>> enumOr(name: String?, default: T): T =
         enumValues<T>().firstOrNull { it.name == name } ?: default
