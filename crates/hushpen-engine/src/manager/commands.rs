@@ -124,7 +124,12 @@ impl Manager {
                     self.publish();
                 }
             }
-            Cmd::Shutdown => {}
+            Cmd::Restart if !self.spec.is_remote() => {
+                self.current = None;
+                self.held_back = None;
+                self.down("device changed", super::Restart::Now);
+            }
+            Cmd::Restart | Cmd::Shutdown => {}
         }
     }
 

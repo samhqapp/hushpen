@@ -34,6 +34,7 @@ pub(super) fn render(
     body.extend(sheet::notice(palette, state));
     if device.device.kind == DeviceKind::Server {
         body.push(server::in_memory(palette, devices, device, cx));
+        body.extend(server::run_on_section(palette, devices, device, cx));
     }
     body.push(unload_section(palette, devices, device, cx));
     body.push(facts(palette, devices, device, cx));

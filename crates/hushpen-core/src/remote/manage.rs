@@ -49,6 +49,14 @@ pub enum ModelsRequest {
         speech: Option<String>,
     },
     Status,
+    /// Where the host's models run and with how many CPU threads (`None` is Auto). The host
+    /// saves it, starts its workers again on that device, and reloads the models it held.
+    /// Answered with `Status` once the reloads finish, or `Failed`.
+    Options {
+        run_on: RunOn,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        threads: Option<usize>,
+    },
     /// Device sharing (D-60). Each is answered with `Share` or `Failed`.
     Share,
     ShareSet {
@@ -83,6 +91,29 @@ pub struct ShareStatus {
     pub people: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_key: Option<String>,
+}
+
+/// The device a host runs its speech and cleanup models on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RunOn {
+    /// The fastest device the host measured (D-65).
+    #[default]
+    Auto,
+    /// One GPU, by its index in [`HostStatus::gpus`].
+    Gpu {
+        index: usize,
+    },
+    Cpu,
+}
+
+/// A GPU the host can run models on, such as "AMD Radeon RX 570 Series".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostGpu {
+    pub index: usize,
+    pub name: String,
+    /// Built into the processor and sharing its memory, not a card of its own.
+    pub integrated: bool,
 }
 
 /// A verified catalog file on the host.
@@ -126,6 +157,17 @@ pub struct HostStatus {
     pub total: u64,
     /// Memory free for a new load in bytes.
     pub available: u64,
+    /// The GPUs the host can pick from; empty on a host without a GPU build or an older one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gpus: Vec<HostGpu>,
+    #[serde(default)]
+    pub run_on: RunOn,
+    /// CPU threads per model; `None` is Auto.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<usize>,
+    /// CPU cores; 0 from an older host.
+    #[serde(default)]
+    pub cores: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -182,10 +224,46 @@ mod tests {
                 keep: false,
                 total: 1,
                 available: 1,
+                gpus: vec![HostGpu {
+                    index: 1,
+                    name: "AMD Radeon Vega 8 Graphics".into(),
+                    integrated: true,
+                }],
+                run_on: RunOn::Gpu { index: 1 },
+                threads: Some(4),
+                cores: 8,
             },
         };
         let text = serde_json::to_string(&reply).unwrap();
         assert!(text.contains(r#""state":"not_loaded""#));
         assert_eq!(serde_json::from_str::<ModelsReply>(&text).unwrap(), reply);
+        assert!(
+            text.contains(r#""run_on":{"kind":"gpu","index":1}"#),
+            "{text}"
+        );
+        // An older host sends no GPU list, choice, or cores.
+        let old = text
+            .replace(r#","gpus":[{"index":1,"name":"AMD Radeon Vega 8 Graphics","integrated":true}],"run_on":{"kind":"gpu","index":1},"threads":4,"cores":8"#, "");
+        let ModelsReply::Status { status } = serde_json::from_str(&old).unwrap() else {
+            panic!("a status");
+        };
+        assert_eq!(
+            (
+                status.gpus.len(),
+                status.run_on,
+                status.threads,
+                status.cores
+            ),
+            (0, RunOn::Auto, None, 0)
+        );
+        let options: ModelsRequest =
+            serde_json::from_str(r#"{"type":"options","run_on":{"kind":"cpu"}}"#).unwrap();
+        assert_eq!(
+            options,
+            ModelsRequest::Options {
+                run_on: RunOn::Cpu,
+                threads: None
+            }
+        );
     }
 }

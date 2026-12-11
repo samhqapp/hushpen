@@ -66,9 +66,10 @@ impl Manager {
                     Level::Info,
                     "LOADED",
                     &format!(
-                        "model={model} threads={} gpu={} ms={ms}",
+                        "model={model} threads={} gpu={} ms={ms}{}",
                         entry.spec.threads,
-                        on_off(gpu)
+                        on_off(gpu),
+                        self.device(gpu)
                     ),
                 );
                 self.model = Some(model.clone());
@@ -136,6 +137,15 @@ impl Manager {
         }
     }
 
+    /// ` device="AMD Radeon RX 570 Series"` for a local child; a paired device logs its own.
+    fn device(&self, gpu: bool) -> String {
+        if self.spec.is_remote() {
+            String::new()
+        } else {
+            format!(" device=\"{}\"", crate::gpu_pick::device(gpu))
+        }
+    }
+
     fn on_ready(&mut self, version: &str, gpu: bool) {
         let Some(running) = self.running.as_mut() else {
             return;
@@ -151,7 +161,11 @@ impl Manager {
         self.log.write(
             Level::Info,
             "READY",
-            &format!("pid={pid} version={version} gpu_available={}", on_off(gpu)),
+            &format!(
+                "pid={pid} version={version} gpu_available={}{}",
+                on_off(gpu),
+                self.device(gpu)
+            ),
         );
         // A restart brings the dictation model back without anyone asking, when memory allows.
         if self.unsent_loads.is_empty()
