@@ -2,6 +2,31 @@ use super::*;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext as _, Bounds, Pixels, TestAppContext, WindowBounds, WindowOptions};
 
+#[test]
+fn progress_sweeps_across_the_wave_from_the_left() {
+    let fills = |progress| std::array::from_fn(|i| bar_fill(i, WAVE_BARS, progress));
+    for progress in [None, Some(-0.1), Some(0.0)] {
+        assert_eq!(fills(progress), [0.0; WAVE_BARS]);
+    }
+    assert_eq!(
+        fills(Some(0.5)),
+        [1.0, 1.0, 1.0, 1.0, 1.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0]
+    );
+    for progress in [1.0, 1.1] {
+        assert_eq!(fills(Some(progress)), [1.0; WAVE_BARS]);
+    }
+}
+
+#[test]
+fn only_filled_bars_gain_blue_and_opacity() {
+    let primary = Hsla::from(rgb(color::TEXT_PRIMARY));
+    let blue = Hsla::from(rgb(crate::theme::dark::ACCENT >> 8));
+    assert_eq!(bar_tone(0.0, 0.3), primary.opacity(0.3));
+    assert_eq!(bar_tone(1.0, 0.3), blue);
+    assert_eq!(bar_tone(0.5, 0.3).a, 0.825);
+    assert_eq!(bar_tone(0.5, 0.9).a, 0.9);
+}
+
 /// A look with a line of `width` points.
 fn line(state: BarState, message: &str, width: f32) -> Props {
     Props {

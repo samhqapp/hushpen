@@ -543,10 +543,28 @@ fn balanced(
         .child(round_button(round, bar, appear))
 }
 
+fn bar_fill(index: usize, count: usize, progress: Option<f32>) -> f32 {
+    let pos = progress.unwrap_or_default().clamp(0.0, 1.0) * count as f32;
+    (pos - index as f32).clamp(0.0, 1.0)
+}
+
+fn bar_tone(fill: f32, alpha: f32) -> Hsla {
+    let primary = rgb(color::TEXT_PRIMARY);
+    if fill == 0.0 {
+        return Hsla::from(primary).opacity(alpha);
+    }
+    let blue = rgb(crate::theme::dark::ACCENT >> 8);
+    let alpha = alpha.max(0.65 + 0.35 * fill).clamp(0.0, 1.0);
+    Hsla::from(primary.blend(blue.alpha(fill))).opacity(alpha)
+}
+
 /// The waveform in the middle of the pill: the listening level meter or the processing wave,
 /// or one turning into the other.
 fn wave(props: &Props) -> impl IntoElement {
     let bars = drawn_wave(props).unwrap_or_default();
+    let progress = (props.state == BarState::Transcribing)
+        .then_some(props.progress)
+        .flatten();
     div()
         .id(hook::id("flowbar", "wave"))
         .test_support()
@@ -559,10 +577,10 @@ fn wave(props: &Props) -> impl IntoElement {
             canvas(
                 |_, _, _| (),
                 move |area, _, window, _| {
-                    for (bar, rect) in bars.iter().zip(bar_rects(&bars)) {
+                    for (index, rect) in bar_rects(&bars).into_iter().enumerate() {
                         if let Some(path) = rounded_bar(area.origin, rect) {
-                            let tone: Hsla = rgb(color::TEXT_PRIMARY).into();
-                            window.paint_path(path, tone.opacity(bar.alpha));
+                            let fill = bar_fill(index, bars.len(), progress);
+                            window.paint_path(path, bar_tone(fill, bars[index].alpha));
                         }
                     }
                 },

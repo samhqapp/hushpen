@@ -819,6 +819,34 @@ fn the_transcribing_pill_says_when_the_ai_model_is_loading(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn the_still_wave_tracks_transcription_and_cleanup_until_idle(cx: &mut TestAppContext) {
+    let (rig, _) = setup(cx);
+    ai_answers(cx, &rig, Attempt::Done(CORRECTED.into()), Ok(()));
+    let bar = bar_on(cx, rig);
+    send_at(cx, &bar.rig, 1_000, AppEvent::HoldDown).unwrap();
+    send_at(cx, &bar.rig, 3_000, AppEvent::HoldUp).unwrap();
+    assert_eq!(bar.state(cx), BarState::Transcribing);
+    let props = bar.props(cx);
+    assert!(props.still);
+    assert!((0.0..0.75).contains(&props.progress.unwrap()));
+
+    let decode = bar.rig.work.borrow_mut().pop_front().unwrap();
+    decode();
+    cx.run_until_parked();
+    bar.tick(cx);
+    let props = bar.props(cx);
+    assert_eq!(props.stage, Stage::Cleaning);
+    assert!((0.75..=1.0).contains(&props.progress.unwrap()));
+
+    settle(cx, &bar.rig);
+    bar.tick(cx);
+    assert_eq!(bar.props(cx).progress, None);
+    bar.at(10_000 + UNDO_WINDOW_MS + RESULT_FLASH_MS);
+    assert_eq!(bar.state(cx), BarState::Idle);
+    assert_eq!(bar.props(cx).progress, None);
+}
+
+#[gpui_kit::test]
 fn the_processing_wave_runs_on_its_own_clock_and_stands_still_with_reduce_motion(
     cx: &mut TestAppContext,
 ) {
