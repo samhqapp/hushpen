@@ -29,9 +29,23 @@ pub struct Memory {
     pub failed: Option<String>,
     /// A Run on or Threads change runs until the server has its models back.
     pub options_pending: bool,
+    pub options_failed: Option<String>,
     /// Cancel stopped the load of this part, so its failed answer is no error.
     cancelled: Option<Part>,
     poll: Option<Task<()>>,
+}
+
+impl Memory {
+    fn update_status(&mut self, mut status: HostStatus) {
+        if self.options_pending
+            && let Some(current) = &self.status
+        {
+            status.run_on = current.run_on;
+            status.threads = current.threads;
+        }
+        self.status = Some(status);
+        self.error = None;
+    }
 }
 
 impl Devices {
@@ -72,10 +86,7 @@ impl Devices {
             return;
         }
         match reply {
-            Ok(ModelsReply::Status { status }) => {
-                self.memory.status = Some(status);
-                self.memory.error = None;
-            }
+            Ok(ModelsReply::Status { status }) => self.memory.update_status(status),
             Ok(_) => {
                 self.memory.error = Some("The server sent an answer this app does not know.".into())
             }
@@ -182,6 +193,7 @@ impl Devices {
             status.threads = threads;
         }
         self.memory.options_pending = true;
+        self.memory.options_failed = None;
         hook::record_event(
             "devices",
             &format!("options {run_on:?} threads={threads:?}"),
@@ -195,37 +207,38 @@ impl Devices {
     }
 
     fn send(&mut self, id: &str, request: ModelsRequest, cx: &mut Context<Self>) {
-        let server = match Server::of(&self.storage, id) {
-            Ok(server) => server,
-            Err(error) => {
-                self.memory.failed = Some(error);
-                self.memory.pending = None;
-                cx.notify();
-                return;
-            }
-        };
+        let server = Server::of(&self.storage, id);
+        let options = matches!(request, ModelsRequest::Options { .. });
         let id = id.to_owned();
         let load = match &request {
             ModelsRequest::Load { part, .. } => Some(*part),
             _ => None,
         };
-        self.memory.failed = None;
+        if !options {
+            self.memory.failed = None;
+        }
         cx.spawn(async move |this, cx| {
-            let reply = ask(Ok(server), request).await;
+            let reply = ask(server, request).await;
             let _ = this.update(cx, |devices, cx| {
-                devices.memory.pending = None;
-                devices.memory.options_pending = false;
+                if devices.memory.device != id {
+                    return;
+                }
+                if options {
+                    devices.memory.options_pending = false;
+                } else {
+                    devices.memory.pending = None;
+                }
                 let cancelled = load.is_some() && devices.memory.cancelled.take() == load;
                 match reply {
                     Ok(ModelsReply::Status { .. }) => devices.read_memory(&id, reply, cx),
                     // A cancelled load answers with a failure that is no error.
                     _ if cancelled => cx.notify(),
-                    Ok(ModelsReply::Failed { detail }) => {
-                        devices.memory.failed = Some(detail);
-                        cx.notify();
-                    }
-                    Err(error) => {
-                        devices.memory.failed = Some(error);
+                    Ok(ModelsReply::Failed { detail: error }) | Err(error) => {
+                        if options {
+                            devices.memory.options_failed = Some(error);
+                        } else {
+                            devices.memory.failed = Some(error);
+                        }
                         cx.notify();
                     }
                     Ok(_) => cx.notify(),
@@ -235,6 +248,46 @@ impl Devices {
         .detach();
         cx.notify();
     }
+}
+
+#[test]
+fn polls_refresh_memory_without_replacing_pending_options() {
+    use hushpen_core::remote::manage::{InMemory, MemoryState};
+
+    let part = InMemory {
+        file: None,
+        state: MemoryState::NotLoaded,
+        bytes: 0,
+        need: 0,
+        detail: None,
+        runs_on: None,
+    };
+    let mut status = HostStatus {
+        speech: part.clone(),
+        cleanup: part,
+        keep: false,
+        total: 100,
+        available: 20,
+        gpus: vec![],
+        run_on: RunOn::Cpu,
+        threads: Some(2),
+        cores: 4,
+    };
+    let mut memory = Memory {
+        status: Some(status.clone()),
+        options_pending: true,
+        ..Memory::default()
+    };
+    status.run_on = RunOn::Auto;
+    status.threads = None;
+    status.available = 40;
+    memory.update_status(status.clone());
+    let shown = memory.status.as_ref().unwrap();
+    assert_eq!((shown.run_on, shown.threads), (RunOn::Cpu, Some(2)));
+    assert_eq!(shown.available, 40);
+    memory.options_pending = false;
+    memory.update_status(status.clone());
+    assert_eq!(memory.status, Some(status));
 }
 
 /// Runs one request on a thread of its own and waits for it without blocking.

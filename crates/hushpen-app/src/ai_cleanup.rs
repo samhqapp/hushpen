@@ -450,12 +450,16 @@ impl RoutedCleaner {
             online,
             online_model,
             speeds: crate::online_models::path(&storage.data),
-            spec: LlmSpec::new(
-                storage
-                    .data
-                    .llm_models_dir()
-                    .join(format!("{}.gguf", entry.id)),
-            ),
+            spec: LlmSpec {
+                // Older hosts still take their GPU setting from the client.
+                gpu: true,
+                ..LlmSpec::new(
+                    storage
+                        .data
+                        .llm_models_dir()
+                        .join(format!("{}.gguf", entry.id)),
+                )
+            },
             profile,
             notice: std::sync::Mutex::default(),
         })
@@ -971,6 +975,7 @@ mod tests {
             &(Arc::new(crate::net::endpoint::UreqTransport) as Arc<dyn Transport>),
         )
         .expect("a remote route needs no local file");
+        assert!(cleaner.spec.gpu);
         assert_eq!(
             cleaner.clean("hello", &[], TIMEOUT, &CancelToken::default()),
             Attempt::Failed(LLM_UNAVAILABLE.into())

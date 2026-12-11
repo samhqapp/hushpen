@@ -18,7 +18,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Answers one request after another until the app closes the connection.
 pub(crate) fn serve(
@@ -233,12 +233,11 @@ pub(crate) fn load_claimed(
     }
 }
 
-/// Every load's GPU and threads with the owner's Run on and Threads applied: CPU only turns
-/// the GPU off, a picked GPU turns it on, and a thread count replaces the asked one.
-pub(crate) fn options(data: &Path, gpu: bool, threads: usize) -> (bool, usize) {
+/// The host chooses the processor. Only the thread count can come from the client.
+pub(crate) fn options(data: &Path, _gpu: bool, threads: usize) -> (bool, usize) {
     let saved = saved(data);
     let gpu = match saved.run_on {
-        RunOn::Auto => gpu,
+        RunOn::Auto => host_gpu(),
         RunOn::Gpu { .. } => true,
         RunOn::Cpu => false,
     };
@@ -282,11 +281,35 @@ fn set_options(
             host_cores()
         )));
     }
-    if workers.speech_busy.load(Ordering::Acquire) || workers.cleanup_busy.load(Ordering::Acquire) {
-        return Err(io::Error::other(
-            "the server is busy, try again in a moment",
-        ));
+    // Reserve both workers through the restart so no job or second change can slip in.
+    let until = Instant::now() + Duration::from_secs(20);
+    loop {
+        if !workers.speech_busy.swap(true, Ordering::AcqRel) {
+            if !workers.cleanup_busy.swap(true, Ordering::AcqRel) {
+                break;
+            }
+            workers.speech_busy.store(false, Ordering::Release);
+        }
+        if Instant::now() >= until {
+            return Err(io::Error::other(
+                "the server is busy, try again in a moment",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
+    let result = apply_options(workers, data, run_on, threads, pick);
+    workers.cleanup_busy.store(false, Ordering::Release);
+    workers.speech_busy.store(false, Ordering::Release);
+    result
+}
+
+fn apply_options(
+    workers: &Arc<Workers>,
+    data: &Path,
+    run_on: RunOn,
+    threads: Option<usize>,
+    pick: Option<Pick>,
+) -> io::Result<()> {
     save(data, |saved| {
         saved.run_on = run_on;
         saved.threads = threads;
@@ -309,7 +332,9 @@ fn set_options(
     let failed: Vec<String> = held
         .into_iter()
         .filter_map(|(part, file)| {
-            load(workers, data, part, &file, true)
+            let _activity = workers.job_started();
+            checked_path(data, part, &file, true)
+                .and_then(|path| load_claimed(workers, data, part, path))
                 .err()
                 .map(|problem| format!("{file}: {problem}"))
         })
@@ -337,8 +362,7 @@ fn host_gpu() -> bool {
     hushpen_engine::gpu_available()
 }
 
-/// The last session's GPU and threads, saved so a preload after a restart loads what the app
-/// asks for next (else that first dictation reloads the model), else this host's own.
+/// Reuse the last session's thread count so the first dictation need not reload the model.
 fn speech_spec(workers: &Workers, data: &Path, path: PathBuf) -> LoadSpec {
     let keep = workers.keep.load(Ordering::Acquire);
     let previous = lock(&workers.wanted)
@@ -441,35 +465,45 @@ fn status(workers: &Workers, data: &Path) -> HostStatus {
 }
 
 fn in_memory(workers: &Workers, saved: &Saved, part: Part) -> InMemory {
-    let mut gpu = false;
-    let (pid, model, loading, down, held_back) = match part {
+    match part {
         Part::Speech => {
             let status = workers.speech.status();
             let wanted = lock(&workers.wanted).is_some();
-            gpu = status.gpu;
-            (
+            model_memory(
+                saved.speech.clone(),
                 status.pid,
+                status.gpu,
                 status.holds_model(),
                 status.state == EngineState::Loading,
                 matches!(status.state, EngineState::Backoff | EngineState::Stopped),
                 status.held_back.filter(|_| wanted),
             )
         }
-        Part::Cleanup => {
-            let status = workers.cleanup.status();
-            (
-                status.pid,
-                status.model.is_some(),
-                status.state == LlmState::Loading,
-                matches!(status.state, LlmState::Backoff | LlmState::Stopped),
-                None,
-            )
-        }
-    };
-    let file = match part {
-        Part::Speech => saved.speech.clone(),
-        Part::Cleanup => saved.cleanup.clone(),
-    };
+        Part::Cleanup => cleanup_memory(saved, workers.cleanup.status()),
+    }
+}
+
+fn cleanup_memory(saved: &Saved, status: hushpen_engine::LlmStatus) -> InMemory {
+    model_memory(
+        saved.cleanup.clone(),
+        status.pid,
+        status.gpu,
+        status.model.is_some(),
+        status.state == LlmState::Loading,
+        matches!(status.state, LlmState::Backoff | LlmState::Stopped),
+        None,
+    )
+}
+
+fn model_memory(
+    file: Option<String>,
+    pid: Option<u32>,
+    gpu: bool,
+    model: bool,
+    loading: bool,
+    down: bool,
+    held_back: Option<String>,
+) -> InMemory {
     let need = file
         .as_deref()
         .map_or(0, |file| memory::need_for(Path::new(file)));
@@ -498,9 +532,7 @@ fn in_memory(workers: &Workers, saved: &Saved, part: Part) -> InMemory {
         state,
         need,
         detail,
-        // The speech worker reports its GPU; the cleanup worker uses the same pick.
-        runs_on: (state == MemoryState::Loaded && part == Part::Speech)
-            .then(|| hushpen_engine::gpu_pick::processor(gpu)),
+        runs_on: (state == MemoryState::Loaded).then(|| gpu_pick::processor(gpu)),
     }
 }
 
@@ -602,6 +634,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cleanup_reports_its_processor_only_while_loaded() {
+        let mut status = hushpen_engine::LlmStatus {
+            pid: None,
+            state: LlmState::Ready,
+            model: Some("cleanup".into()),
+            backend: None,
+            gpu: true,
+            unloaded: None,
+            restarts: 0,
+        };
+        let memory = |status| cleanup_memory(&Saved::default(), status);
+        for gpu in [true, false] {
+            status.gpu = gpu;
+            assert_eq!(
+                memory(status.clone()).runs_on,
+                Some(gpu_pick::processor(gpu))
+            );
+        }
+        status.model = None;
+        assert_eq!(memory(status).runs_on, None);
+    }
+
+    #[test]
+    fn options_wait_for_dictation_to_finish() {
+        let directory = tempfile::tempdir().unwrap();
+        let data = directory.path();
+        let missing = data.join("missing-worker");
+        let workers = Workers::start(missing.clone(), missing, data).unwrap();
+        assert!(workers.claim(Part::Speech));
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(75));
+                workers.speech_busy.store(false, Ordering::Release);
+            });
+            set_options(&workers, data, RunOn::Auto, Some(1)).unwrap();
+            assert!(!workers.speech_busy.load(Ordering::Acquire));
+            assert!(!workers.cleanup_busy.load(Ordering::Acquire));
+            assert_eq!(saved(data).threads, Some(1));
+        });
+        workers.shutdown();
+    }
+
+    #[test]
     fn keep_forces_keep_loaded_and_unload_clears_the_wanted_model() {
         let directory = tempfile::tempdir().unwrap();
         let data = directory.path();
@@ -651,7 +726,7 @@ mod tests {
     }
 
     #[test]
-    fn a_preload_after_a_restart_uses_the_last_session_load_options() {
+    fn a_preload_after_a_restart_uses_host_gpu_and_last_session_threads() {
         let directory = tempfile::tempdir().unwrap();
         let data = directory.path();
         let missing = data.join("missing-worker");
@@ -668,7 +743,7 @@ mod tests {
         let preload = speech_spec(&workers, data, session.path.clone());
         assert_eq!(
             (preload.gpu, preload.threads),
-            (session.gpu, session.threads)
+            (host_gpu(), session.threads)
         );
         workers.shutdown();
     }
@@ -684,16 +759,15 @@ mod tests {
             })
             .unwrap();
         };
-        // Auto keeps what the load asked for.
-        assert_eq!(options(data, true, 3), (true, 3));
-        assert_eq!(options(data, false, 3), (false, 3));
+        assert_eq!(options(data, true, 3), (host_gpu(), 3));
+        assert_eq!(options(data, false, 3), (host_gpu(), 3));
         set(RunOn::Cpu, Some(1));
         assert_eq!(options(data, true, 3), (false, 1));
         set(RunOn::Gpu { index: 1 }, None);
         assert_eq!(options(data, false, 3), (true, 3));
         // More threads than cores are cut to the cores.
         set(RunOn::Auto, Some(host_cores() + 8));
-        assert_eq!(options(data, true, 3), (true, host_cores()));
+        assert_eq!(options(data, true, 3), (host_gpu(), host_cores()));
         // A session load saves the app's own choice; the preload builder applies the owner's.
         set(RunOn::Cpu, Some(2));
         let session = LoadSpec {
