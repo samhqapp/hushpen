@@ -444,6 +444,10 @@ impl Worker {
             gpu: model.gpu && self.gpu_available,
             threads: model.threads.max(1),
         };
+        if options.gpu {
+            // Before: a just downloaded or hashed model fills the cache the GPU buffer needs.
+            crate::pageout::drop_file_cache(&model.path);
+        }
         let engine = match (self.loader)(&model.path, options) {
             // A GPU that loads but fails a model (driver, memory, a missing shader) costs speed,
             // not the model: load again on the CPU.
@@ -459,6 +463,9 @@ impl Worker {
             }
             other => other?,
         };
+        if engine.gpu_in_use() {
+            crate::pageout::drop_file_cache(&model.path);
+        }
         *lock(&self.held_model) = File::open(&model.path).ok();
         Ok(engine)
     }

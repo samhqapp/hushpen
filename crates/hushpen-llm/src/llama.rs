@@ -103,6 +103,10 @@ impl Backend for LlamaRuntime {
                 )
             })
         };
+        if layers > 0 {
+            // Before: a just downloaded or hashed model fills the cache the GPU buffer needs.
+            pageout::drop_file_cache(&spec.path);
+        }
         let (mut model, mut weights) = load(layers);
         if model.is_err() && layers > 0 {
             // A GPU that fails the model (driver, memory) costs speed, not cleanup.
@@ -133,6 +137,9 @@ impl Backend for LlamaRuntime {
             ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
             gpu: layers > 0,
         };
+        if info.gpu {
+            pageout::drop_file_cache(&spec.path);
+        }
         Ok(body(&mut session, info))
     }
 }
