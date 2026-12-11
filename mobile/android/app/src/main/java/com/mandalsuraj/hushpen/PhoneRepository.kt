@@ -260,6 +260,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             currentCoroutineContext().ensureActive()
             val model = mutableSelected.value
             engine.load(model)
+            lastModel = model
             currentCoroutineContext().ensureActive()
             engine.transcribeWith(wav.absolutePath, language(), dictionary.prompt(model)).text
         }
@@ -270,6 +271,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         speech.withLock {
             val model = mutableSelected.value
             engine.load(model)
+            lastModel = model
             var waited = 0
             while (wav.length() < 44 && waited < 1_000) {
                 delay(10)
@@ -288,8 +290,9 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         val prefs = mutableDictation.value
         val enabled = mutableCleanup.value
         if (enabled && !nativeSystem.available() && local.ready()) releaseSpeech()
-        val cleaned = cleanTextWith(raw, if (enabled) system else null, CleanupOptions(prefs.rules, prefs.spokenPunctuation, prefs.profile)).text
-        dictionary.apply(cleaned)
+        val cleaned = cleanTextWith(raw, if (enabled) system else null, CleanupOptions(prefs.rules, prefs.spokenPunctuation, prefs.profile))
+        lastOutcome = cleaned.outcome
+        dictionary.apply(cleaned.text)
     }
 
     override suspend fun setDictationPrefs(prefs: DictationPrefs) = withContext(Dispatchers.IO) {
@@ -382,7 +385,9 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     override fun stopServing() = serverController.stop()
 
     private val dataDir get() = File(context.filesDir, "hushpen")
-    private val historyStore by lazy { History(dataDir.absolutePath) }
+    private val historyStore by lazy { History(dataDir.apply { mkdirs() }.absolutePath) }
+    @Volatile private var lastModel = ""
+    @Volatile private var lastOutcome = "off"
     private val mutablePresets = MutableStateFlow(builtInPresets())
     val presets: StateFlow<List<CleanupPreset>> = mutablePresets
     private val mutableOnline = MutableStateFlow(OnlinePrefs())
@@ -392,33 +397,31 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     suspend fun saveHistory(raw: String, text: String, spokenMs: Long, tookMs: Long) = withContext(Dispatchers.IO) {
         if (text.isBlank()) return@withContext
-        historyStore.save(NewHistoryEntry(System.currentTimeMillis(), spokenMs.coerceAtLeast(0).toULong(), tookMs.coerceAtLeast(0).toULong(), raw, text, mutableSelected.value, language().orEmpty(), if (mutableCleanup.value) "used" else "off"))
+        historyStore.save(NewHistoryEntry(System.currentTimeMillis(), spokenMs.coerceAtLeast(0).toULong(), tookMs.coerceAtLeast(0).toULong(), raw, text, lastModel, language().orEmpty(), lastOutcome))
         Unit
     }
 
     suspend fun history(query: String, limit: Int, offset: Int): List<HistoryItem> = withContext(Dispatchers.IO) {
-        historyStore.page(query, null, (limit + offset).coerceAtLeast(1).toUInt()).entries.drop(offset).map {
+        historyStore.list(query, limit.coerceAtLeast(1).toUInt(), offset.coerceAtLeast(0).toUInt()).map {
             HistoryItem(it.id, it.text, it.rawText, it.createdMs, it.spokenMs.toLong(), it.modelId.ifEmpty { null })
         }
     }
 
-    suspend fun deleteHistory(ids: List<String>) = withContext(Dispatchers.IO) { ids.forEach(historyStore::delete) }
+    suspend fun deleteHistory(ids: List<String>) = withContext(Dispatchers.IO) { historyStore.deleteMany(ids) }
 
     suspend fun clearHistory() = withContext(Dispatchers.IO) { historyStore.clear() }
 
     suspend fun exportHistory(format: String): File = withContext(Dispatchers.IO) {
         val folder = File(context.cacheDir, "export").apply { mkdirs() }
-        File(folder, "hushpen-history.$format").apply {
-            writeText(history("", 100_000, 0).joinToString("\n\n") { it.text })
-        }
+        folder.listFiles()?.forEach(File::delete)
+        File(folder, "hushpen-history.${format.lowercase()}").also { historyStore.export(format.lowercase(), it.absolutePath) }
     }
 
     suspend fun historyStats(sinceMs: Long): HistoryStats = withContext(Dispatchers.IO) {
-        val rows = historyStore.activity(sinceMs)
-        HistoryStats(rows.sumOf { it.words.toLong() }, rows.size.toLong(), rows.sumOf { it.spokenMs.toLong() })
+        historyStore.totals(sinceMs).let { HistoryStats(it.words.toLong(), it.dictations.toLong(), it.spokenMs.toLong()) }
     }
 
-    suspend fun lastText(): String? = history("", 1, 0).firstOrNull()?.text
+    suspend fun lastText(): String? = withContext(Dispatchers.IO) { historyStore.lastText() }
 
     suspend fun rewrite(text: String, instruction: String): String = text
 

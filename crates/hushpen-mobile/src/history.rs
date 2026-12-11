@@ -4,6 +4,7 @@
 //! so the phone keeps it in a small table of its own that goes with the row.
 
 use crate::{MobileError, lock};
+use hushpen_core::export::{self, Format, Item};
 use hushpen_store::db::Database;
 use hushpen_store::history::{self, Cursor, Row};
 use rusqlite::params;
@@ -67,10 +68,26 @@ pub struct HistoryActivity {
     pub device: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct HistoryTotals {
+    pub words: u64,
+    pub dictations: u64,
+    pub spoken_ms: u64,
+}
+
+struct Resume {
+    query: String,
+    offset: u32,
+    cursor: Cursor,
+}
+
 #[derive(uniffi::Object)]
 pub struct History {
     db: Mutex<Database>,
+    resume: Mutex<Option<Resume>>,
 }
+
+const EXPORT_PAGE: usize = 500;
 
 fn words(text: &str) -> u32 {
     u32::try_from(text.split_whitespace().count()).unwrap_or(u32::MAX)
@@ -113,7 +130,10 @@ impl History {
         db.connection()
             .execute_batch(PHONE_RUN)
             .map_err(MobileError::failed)?;
-        Ok(Arc::new(Self { db: Mutex::new(db) }))
+        Ok(Arc::new(Self {
+            db: Mutex::new(db),
+            resume: Mutex::new(None),
+        }))
     }
 
     /// Keeps one finished dictation and returns its id. Text with no words is not kept.
@@ -174,6 +194,89 @@ impl History {
         })
     }
 
+    pub fn list(
+        &self,
+        query: String,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<HistoryEntry>, MobileError> {
+        let db = lock(&self.db);
+        let limit = limit.max(1);
+        let resumed = lock(&self.resume)
+            .take()
+            .filter(|resume| offset > 0 && resume.offset == offset && resume.query == query);
+        let (after, skip) = match resumed {
+            Some(resume) => (Some(resume.cursor), 0),
+            None => (None, offset as usize),
+        };
+        let page = history::page(&db, &query, after.as_ref(), skip + limit as usize)
+            .map_err(MobileError::failed)?;
+        let mut entries = Vec::with_capacity(limit as usize);
+        for row in page.rows.into_iter().skip(skip) {
+            let took = took_ms(&db, &row.id)?;
+            entries.push(entry_of(row, took));
+        }
+        if let Some(cursor) = page.next {
+            *lock(&self.resume) = Some(Resume {
+                query,
+                offset: offset.saturating_add(limit),
+                cursor,
+            });
+        }
+        Ok(entries)
+    }
+
+    pub fn last_text(&self) -> Result<Option<String>, MobileError> {
+        Ok(history::newest(&lock(&self.db))
+            .map_err(MobileError::failed)?
+            .and_then(|row| row.final_text))
+    }
+
+    pub fn totals(&self, since_ms: i64) -> Result<HistoryTotals, MobileError> {
+        let rows = self.activity(since_ms)?;
+        Ok(HistoryTotals {
+            words: rows.iter().map(|row| u64::from(row.words)).sum(),
+            dictations: rows.len() as u64,
+            spoken_ms: rows.iter().map(|row| row.spoken_ms).sum(),
+        })
+    }
+
+    pub fn delete_many(&self, ids: Vec<String>) -> Result<(), MobileError> {
+        let db = lock(&self.db);
+        *lock(&self.resume) = None;
+        for id in ids {
+            history::delete(&db, &id).map_err(MobileError::failed)?;
+        }
+        Ok(())
+    }
+
+    pub fn export(&self, format: String, path: String) -> Result<u32, MobileError> {
+        let db = lock(&self.db);
+        let mut rows = Vec::new();
+        let mut after = None;
+        loop {
+            let page = history::page(&db, "", after.as_ref(), EXPORT_PAGE)
+                .map_err(MobileError::failed)?;
+            rows.extend(page.rows);
+            match page.next {
+                Some(cursor) => after = Some(cursor),
+                None => break,
+            }
+        }
+        let count = u32::try_from(rows.len()).unwrap_or(u32::MAX);
+        let text = match format.as_str() {
+            "csv" => csv(&rows),
+            "txt" | "json" => {
+                let format = Format::from_key(&format)
+                    .ok_or_else(|| MobileError::invalid("unknown export format"))?;
+                export::render(format, &rows.into_iter().map(item_of).collect::<Vec<_>>())
+            }
+            _ => return Err(MobileError::invalid("unknown export format")),
+        };
+        std::fs::write(path, text).map_err(MobileError::failed)?;
+        Ok(count)
+    }
+
     pub fn get(&self, id: String) -> Result<Option<HistoryEntry>, MobileError> {
         let db = lock(&self.db);
         let Some(row) = history::get(&db, &id).map_err(MobileError::failed)? else {
@@ -218,6 +321,7 @@ impl History {
     }
 
     pub fn clear(&self) -> Result<(), MobileError> {
+        *lock(&self.resume) = None;
         history::clear(&lock(&self.db))
             .map(drop)
             .map_err(MobileError::failed)
@@ -234,6 +338,50 @@ impl History {
             .map(drop)
             .map_err(MobileError::failed)
     }
+}
+
+fn item_of(row: Row) -> Item {
+    Item {
+        id: row.id,
+        created_at_ms: row.created_at,
+        kind: row.kind,
+        status: row.status,
+        error_code: row.error_code,
+        duration_ms: row.duration_ms,
+        model_id: row.model_id,
+        language_requested: row.language_requested,
+        language_detected: row.language_detected,
+        target_app: row.target_app,
+        raw_text: row.raw_text,
+        final_text: row.final_text,
+        segments: Vec::new(),
+    }
+}
+
+fn csv_cell(text: &str) -> String {
+    let guarded = match text.chars().next() {
+        Some('=' | '+' | '-' | '@' | '\t' | '\r') => format!("'{text}"),
+        _ => text.to_owned(),
+    };
+    format!("\"{}\"", guarded.replace('"', "\"\""))
+}
+
+fn csv(rows: &[Row]) -> String {
+    let mut out = String::from("created,text,raw,spoken_ms,words,model,language\r\n");
+    for row in rows.iter().rev() {
+        let text = row.final_text.as_deref().unwrap_or_default();
+        out.push_str(&format!(
+            "{},{},{},{},{},{},{}\r\n",
+            export::iso_utc(row.created_at),
+            csv_cell(text),
+            csv_cell(row.raw_text.as_deref().unwrap_or_default()),
+            row.duration_ms.max(0),
+            words(text),
+            csv_cell(row.model_id.as_deref().unwrap_or_default()),
+            csv_cell(row.language_detected.as_deref().unwrap_or_default()),
+        ));
+    }
+    out
 }
 
 fn took_ms(db: &Database, id: &str) -> Result<i64, MobileError> {
@@ -326,5 +474,76 @@ mod tests {
         );
         let reopened = History::new(dir.path().to_str().unwrap().into()).unwrap();
         assert!(reopened.activity(0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn it_lists_by_offset_searches_totals_and_exports() {
+        let dir = tempfile::tempdir().unwrap();
+        let history = History::new(dir.path().to_str().unwrap().into()).unwrap();
+        for at in 1..=7 {
+            let text = if at == 4 {
+                "=sum(a) said \"four\"".to_owned()
+            } else {
+                format!("note number {at}")
+            };
+            history.save(entry(at * 1_000, &text, 100)).unwrap();
+        }
+        let texts = |query: &str, limit, offset| {
+            history
+                .list(query.into(), limit, offset)
+                .unwrap()
+                .into_iter()
+                .map(|entry| entry.text)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(texts("", 2, 0), ["note number 7", "note number 6"]);
+        assert!(lock(&history.resume).is_some());
+        assert_eq!(texts("", 2, 2), ["note number 5", "=sum(a) said \"four\""]);
+        assert_eq!(texts("", 3, 5), ["note number 2", "note number 1"]);
+        assert!(lock(&history.resume).is_none());
+        assert_eq!(texts("", 2, 5), ["note number 2", "note number 1"]);
+        assert_eq!(texts("number", 10, 0).len(), 6);
+        assert_eq!(texts("number", 10, 4), ["note number 2", "note number 1"]);
+        assert!(texts("absent", 10, 0).is_empty());
+        assert_eq!(history.last_text().unwrap().as_deref(), Some("note number 7"));
+        assert_eq!(
+            history.totals(6_000).unwrap(),
+            HistoryTotals {
+                words: 6,
+                dictations: 2,
+                spoken_ms: 14_000
+            }
+        );
+
+        let file = |format: &str| {
+            let path = dir.path().join(format!("out.{format}"));
+            let count = history
+                .export(format.into(), path.to_str().unwrap().into())
+                .unwrap();
+            assert_eq!(count, 7);
+            std::fs::read_to_string(path).unwrap()
+        };
+        assert!(file("txt").starts_with("note number 1\n\nnote number 2\n\n"));
+        let csv = file("csv");
+        let lines: Vec<_> = csv.split("\r\n").collect();
+        assert_eq!(lines[0], "created,text,raw,spoken_ms,words,model,language");
+        assert_eq!(
+            lines[1],
+            "1970-01-01T00:00:01.000Z,\"note number 1\",\"raw words\",7000,3,\"parakeet\",\"en\""
+        );
+        assert!(lines[4].contains("\"'=sum(a) said \"\"four\"\"\""));
+        let json: serde_json::Value = serde_json::from_str(&file("json")).unwrap();
+        assert!(json.to_string().contains("note number 7"));
+        assert!(history.export("pdf".into(), "/nowhere".into()).is_err());
+
+        let ids: Vec<_> = history
+            .list(String::new(), 3, 0)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect();
+        history.delete_many(ids).unwrap();
+        assert_eq!(texts("", 10, 0).len(), 4);
+        assert_eq!(history.totals(0).unwrap().dictations, 4);
     }
 }

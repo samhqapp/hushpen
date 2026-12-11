@@ -14,7 +14,8 @@ pub use dictation::{Dictation, DictationEffect, DictationEvent, DictationSnapsho
 pub use dictionary::{Dictionary, DictionaryEntry};
 pub use engine::{Engine, LivePartial, Transcript};
 pub use history::{
-    History, HistoryActivity, HistoryCursor, HistoryEntry, HistoryPage, NewHistoryEntry,
+    History, HistoryActivity, HistoryCursor, HistoryEntry, HistoryPage, HistoryTotals,
+    NewHistoryEntry,
 };
 pub use host::{Host, HostUnloadRule, JobActivity};
 pub use local_cleanup::LocalCleanup;
