@@ -153,8 +153,10 @@ impl EngineHost {
 /// The `hushpen-asr` worker beside the app, with no arguments. Activity Monitor and ps name a
 /// process after its executable file, so the engine has a file of its own.
 fn engine_spec() -> ChildSpec {
+    let program = worker_path("hushpen-asr", "HUSHPEN_ASR_BIN");
+    hushpen_engine::gpu_pick::configure(program.clone());
     ChildSpec {
-        program: worker_path("hushpen-asr", "HUSHPEN_ASR_BIN"),
+        program,
         args: Vec::<OsString>::new(),
     }
 }

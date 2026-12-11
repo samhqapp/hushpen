@@ -135,6 +135,7 @@ impl Link {
                 }
                 let mut child = command
                     .args(&spec.args)
+                    .envs(crate::gpu_pick::worker_env())
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped())

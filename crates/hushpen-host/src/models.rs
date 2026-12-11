@@ -178,7 +178,7 @@ fn load(
             workers
                 .cleanup
                 .load_model(LlmSpec {
-                    gpu: cfg!(target_os = "macos"),
+                    gpu: host_gpu(),
                     threads: hushpen_core::threads::auto_threads(host_cores()),
                     idle: idle(*lock(&workers.cleanup_rule)),
                     ..LlmSpec::new(path)
@@ -200,15 +200,18 @@ fn loaded<T>(result: Option<Result<T, Failure>>) -> io::Result<()> {
     }
 }
 
+/// Metal, or a Linux build with Vulkan or CUDA: the workers fall back to the CPU by themselves.
+fn host_gpu() -> bool {
+    hushpen_engine::gpu_available()
+}
+
 /// The last session's GPU and threads, else this host's own.
 fn speech_spec(workers: &Workers, path: PathBuf) -> LoadSpec {
     let keep = workers.keep.load(Ordering::Acquire);
     let previous = lock(&workers.wanted).clone();
     LoadSpec {
         path,
-        gpu: previous
-            .as_ref()
-            .map_or(cfg!(target_os = "macos"), |spec| spec.gpu),
+        gpu: previous.as_ref().map_or(host_gpu(), |spec| spec.gpu),
         threads: previous.as_ref().map_or_else(
             || hushpen_core::threads::auto_threads(host_cores()),
             |spec| spec.threads,
@@ -288,10 +291,12 @@ fn status(workers: &Workers, data: &Path) -> HostStatus {
 }
 
 fn in_memory(workers: &Workers, saved: &Saved, part: Part) -> InMemory {
+    let mut gpu = false;
     let (pid, model, loading, down, held_back) = match part {
         Part::Speech => {
             let status = workers.speech.status();
             let wanted = lock(&workers.wanted).is_some();
+            gpu = status.gpu;
             (
                 status.pid,
                 status.model.is_some(),
@@ -343,6 +348,9 @@ fn in_memory(workers: &Workers, saved: &Saved, part: Part) -> InMemory {
         state,
         need,
         detail,
+        // The speech worker reports its GPU; the cleanup worker uses the same pick.
+        runs_on: (state == MemoryState::Loaded && part == Part::Speech)
+            .then(|| hushpen_engine::gpu_pick::processor(gpu)),
     }
 }
 

@@ -3726,6 +3726,7 @@ dependencies = [
 name = "hushpen-engine"
 version = "2.6.2"
 dependencies = [
+ "cc",
  "hound",
  "hushpen-audio",
  "hushpen-core",
@@ -3757,6 +3758,7 @@ dependencies = [
 name = "hushpen-llm"
 version = "2.6.2"
 dependencies = [
+ "cc",
  "hushpen-core",
  "llama-cpp-2",
  "serde_json",

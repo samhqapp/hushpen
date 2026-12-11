@@ -21,7 +21,7 @@ pub fn gpu_available() -> bool {
     (hushpen_core::os::Os::current()
         .capabilities(false, false)
         .metal
-        || cfg!(feature = "vulkan"))
+        || cfg!(any(feature = "vulkan", feature = "cuda")))
         && !cfg!(all(target_os = "ios", target_abi = "sim"))
         && !gpu_disabled_by_env()
 }
@@ -105,6 +105,9 @@ pub fn engine_main(args: &[String]) -> ExitCode {
     if args.first().map(String::as_str) == Some("--version") {
         println!("{}", version_line());
         return ExitCode::SUCCESS;
+    }
+    if args.first().map(String::as_str) == Some("--probe-devices") {
+        return crate::gpu_pick::probe_main();
     }
     crate::whisper::quiet_native_logs();
     if args.is_empty() {

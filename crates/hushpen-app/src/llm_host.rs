@@ -38,6 +38,8 @@ pub struct LlmHost {
 impl LlmHost {
     /// Starts nothing. [`LlmHost::apply_settings`] starts the worker when the settings ask for it.
     pub fn new(data: &DataDir) -> Self {
+        // The device pick runs the speech worker's probe, also when cleanup starts first.
+        hushpen_engine::gpu_pick::configure(worker_path("hushpen-asr", "HUSHPEN_ASR_BIN"));
         Self::with_program(data, worker_path("hushpen-llm", "HUSHPEN_LLM_BIN"))
     }
 

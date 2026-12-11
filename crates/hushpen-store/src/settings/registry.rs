@@ -340,8 +340,9 @@ pub(super) static REGISTRY: &[Spec] = &[
     )),
     spec!("readAloud.speed", Kind::Float(0.5, 2.0), |_| json!(1.0)),
     spec!("readAloud.format", Kind::Choice(&["wav"]), |_| json!("wav")),
+    // Linux workers carry Vulkan (D-65); a computer without a usable GPU still runs on the CPU.
     spec!("engine.useGpu", Kind::Bool, |os| json!(
-        os.capabilities(false, false).metal
+        os.capabilities(false, false).metal || os == hushpen_core::os::Os::Linux
     )),
     spec!("engine.threads", Kind::AutoOrInt(1, 64), |_| json!("auto")),
     spec!(

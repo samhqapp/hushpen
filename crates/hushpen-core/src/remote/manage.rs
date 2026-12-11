@@ -78,6 +78,9 @@ pub struct InMemory {
     pub need: u64,
     /// Why it is not loaded or failed, in plain words.
     pub detail: Option<String>,
+    /// Where the loaded model runs, such as "GPU (Vulkan, RX 570) and CPU". Older hosts omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs_on: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,6 +138,7 @@ mod tests {
             bytes: 0,
             need: 0,
             detail: None,
+            runs_on: None,
         };
         let reply = ModelsReply::Status {
             status: HostStatus {

@@ -1737,6 +1737,7 @@ fn stage_memory(cx: &mut HeadlessAppContext, devices: &Entity<Devices>, keep: bo
             11 * GB / 10
         },
         detail: detail.map(str::to_owned),
+        runs_on: None,
     };
     let speech = if keep {
         part(

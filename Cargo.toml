@@ -69,6 +69,8 @@ unicode-segmentation = "=1.13.3"
 whisper-rs = "=0.16.0"
 whisper-rs-sys = "=0.15.0"
 llama-cpp-2 = { version = "=0.1.158", default-features = false }
+# Builds the run-time Vulkan loader shim of the model workers (version already locked).
+cc = "=1.6.0"
 # The voice worker opens the sherpa-onnx C library at run time (version already locked).
 libloading = "=0.8.9"
 # Chatterbox runs on the ONNX Runtime library that ships beside sherpa-onnx, opened at run time.

@@ -15,6 +15,11 @@ workspace = true
 # Integration tests with a real model (tests/it.rs). Off by default.
 heavy = []
 vulkan = ["whisper-rs/vulkan"]
+# NVIDIA Jetson (JetPack 6, CUDA 12): needs nvcc at build time.
+cuda = ["whisper-rs/cuda"]
+
+[build-dependencies]
+cc.workspace = true
 
 [dependencies]
 hushpen-audio.workspace = true

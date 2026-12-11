@@ -41,6 +41,12 @@ const MIN_REPLY_TOKENS: usize = 16;
 /// Layers sent to the GPU when it is used: more than any model has, so all of them.
 const ALL_LAYERS: u32 = 999;
 
+/// `HUSHPEN_DISABLE_GPU` (set by the device pick when the CPU is faster) keeps every layer on
+/// the CPU, as in the speech worker.
+fn gpu_disabled() -> bool {
+    std::env::var_os("HUSHPEN_DISABLE_GPU").is_some_and(|value| !value.is_empty() && value != "0")
+}
+
 /// The process-wide llama.cpp backend. Create it once.
 pub struct LlamaRuntime {
     backend: LlamaBackend,
@@ -62,6 +68,10 @@ impl Backend for LlamaRuntime {
             .metal
         {
             "metal"
+        } else if gpu_disabled() {
+            "cpu"
+        } else if cfg!(feature = "cuda") {
+            "cuda"
         } else if cfg!(feature = "vulkan") {
             "vulkan"
         } else {
@@ -79,18 +89,26 @@ impl Backend for LlamaRuntime {
             return Err(load_error("the model file does not exist".into()));
         }
         let started = Instant::now();
-        let layers = if spec.gpu && self.backend.supports_gpu_offload() {
+        let mut layers = if spec.gpu && self.backend.supports_gpu_offload() && !gpu_disabled() {
             ALL_LAYERS
         } else {
             0
         };
-        let (model, weights) = pageout::track(&spec.path, || {
-            LlamaModel::load_from_file(
-                &self.backend,
-                &spec.path,
-                &LlamaModelParams::default().with_n_gpu_layers(layers),
-            )
-        });
+        let load = |layers: u32| {
+            pageout::track(&spec.path, || {
+                LlamaModel::load_from_file(
+                    &self.backend,
+                    &spec.path,
+                    &LlamaModelParams::default().with_n_gpu_layers(layers),
+                )
+            })
+        };
+        let (mut model, mut weights) = load(layers);
+        if model.is_err() && layers > 0 {
+            // A GPU that fails the model (driver, memory) costs speed, not cleanup.
+            layers = 0;
+            (model, weights) = load(0);
+        }
         let model = model.map_err(|failure| load_error(failure.to_string()))?;
         let threads = i32::try_from(spec.threads).unwrap_or(i32::MAX);
         let context = model

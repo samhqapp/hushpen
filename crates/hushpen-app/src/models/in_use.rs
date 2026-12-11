@@ -336,15 +336,15 @@ fn local_rows(
         .as_ref()
         .filter(|_| loaded_here)
         .map_or(spec.gpu, |status| status.gpu);
-    let processor = if gpu {
-        let name = if cfg!(target_os = "macos") {
-            "GPU (Metal)"
-        } else {
-            "GPU"
-        };
-        format!("{name} and CPU, {} threads", spec.threads)
+    let processor = if gpu && cfg!(target_os = "macos") {
+        format!("GPU (Metal) and CPU, {} threads", spec.threads)
     } else {
-        format!("CPU, {} threads", spec.threads)
+        // "GPU (Vulkan, RX 570) and CPU": the device the pick chose (D-65).
+        format!(
+            "{}, {} threads",
+            hushpen_engine::gpu_pick::processor(gpu),
+            spec.threads
+        )
     };
     let idle_left = (spec.idle.secs > 0)
         .then(|| last_used.map(|at| spec.idle.secs.saturating_sub(at.elapsed().as_secs())))
@@ -497,10 +497,14 @@ fn server_rows(palette: Palette, state: &Models, device: &RemoteDevice) -> Vec<A
         .ids()
         .iter()
         .any(|id| id == THIS_COMPUTER);
+    let server = match host.and_then(|status| status.speech.runs_on.as_deref()) {
+        Some(processor) => format!("{name} (server) · {processor}"),
+        None => format!("{name} (server)"),
+    };
     let runs_on = if then_local {
-        format!("{name} (server) · this computer if it does not answer")
+        format!("{server} · this computer if it does not answer")
     } else {
-        format!("{name} (server)")
+        server
     };
     let memory = match host.map(|status| status.speech.state) {
         Some(MemoryState::Loaded) => state.in_use.server.text(),

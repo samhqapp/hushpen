@@ -69,6 +69,7 @@ impl Workers {
         let speech_log = EngineLog::open(&logs.join("engine.log")).map_err(io::Error::other)?;
         let llm_log =
             EngineLog::open_scoped(&logs.join("llm.log"), "llm").map_err(io::Error::other)?;
+        hushpen_engine::gpu_pick::configure(asr.clone());
         let speech = EngineClient::start(
             ChildSpec {
                 program: asr,
