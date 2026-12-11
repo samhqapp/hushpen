@@ -378,6 +378,7 @@ pub(super) static REGISTRY: &[Spec] = &[
     spec!(internal "ui.lastView", Kind::Choice(VIEWS), |_| json!("home")),
     spec!(internal "ui.lastSettingsPage", Kind::Choice(SETTINGS_PAGES), |_| json!("general")),
     spec!(internal "ui.modelsInUseExpanded", Kind::Bool, |_| json!(false)),
+    spec!(internal "ui.keepOnlineDevice", Kind::Bool, |_| json!(false)),
     spec!(internal "ui.windowHeight", Kind::Int(600, 4000), |_| json!(600)),
     spec!(internal "ui.aboutWindowPos", Kind::Position, |_| Value::Null),
 ];

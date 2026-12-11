@@ -43,6 +43,7 @@ struct Choice {
 /// The open menu of a pop-up button: the list box `list` and its options. `close` runs after a
 /// choice, on Esc, and on a press outside the menu.
 pub struct Menu {
+    actions: bool,
     list: SharedString,
     choices: Vec<Choice>,
     close: Close,
@@ -51,10 +52,52 @@ pub struct Menu {
 impl Menu {
     pub fn new(list: SharedString, close: impl Fn(&mut App) + 'static) -> Self {
         Self {
+            actions: false,
             list,
             choices: Vec::new(),
             close: Rc::new(close),
         }
+    }
+
+    /// A compact action menu under a custom button.
+    pub fn under(
+        mut self,
+        palette: Palette,
+        id: SharedString,
+        button: impl IntoElement,
+        focus: &FocusHandle,
+    ) -> AnyElement {
+        self.actions = true;
+        Host {
+            palette,
+            id,
+            button: button.into_any_element(),
+            focus: focus.clone(),
+            menu: Some(self),
+        }
+        .into_any_element()
+    }
+
+    /// Pointer menus share the popup's outside press capture, keys, and surface.
+    pub fn at(
+        mut self,
+        palette: Palette,
+        position: Point<Pixels>,
+        focus: &FocusHandle,
+    ) -> AnyElement {
+        self.actions = true;
+        let scroll = ScrollHandle::new();
+        let host = div()
+            .track_focus(focus)
+            .on_key_down(keys(&self, focus, &scroll, None))
+            .child(panel(palette, self, focus, &scroll, None).occlude());
+        gpui_kit::deferred(
+            gpui_kit::anchored()
+                .position(position)
+                .snap_to_window()
+                .child(host),
+        )
+        .into_any_element()
     }
 
     /// Adds the option `id`. The chosen one has a check before its label, and `detail` is a
@@ -435,6 +478,7 @@ fn panel(
     search: Option<Search>,
 ) -> Div {
     let Menu {
+        actions,
         list,
         choices,
         close,
@@ -451,7 +495,7 @@ fn panel(
     let mut rows: Vec<AnyElement> = Vec::new();
     for choice in choices {
         let rule = choice.rule;
-        rows.push(option_row(palette, choice, &close, button));
+        rows.push(option_row(palette, choice, &close, button, actions));
         if rule {
             // Half the hairline strength, as in a native menu.
             rows.push(
@@ -492,7 +536,14 @@ fn panel(
         .rounded(px(radius::GROUP))
         .border(theme::hairline())
         .border_color(palette.separator)
-        .bg(palette.menu)
+        .bg(if actions {
+            Rgba {
+                a: 1.0,
+                ..palette.menu
+            }
+        } else {
+            palette.menu
+        })
         .shadow(vec![BoxShadow {
             color: palette.shadow.into(),
             offset: point(px(0.0), px(space::XS)),
@@ -537,7 +588,13 @@ fn no_matches(palette: Palette, list: &SharedString) -> AnyElement {
 
 /// One option: the check, the label, and the note. Picking it closes the menu and gives the
 /// focus back to the button.
-fn option_row(palette: Palette, choice: Choice, close: &Close, button: &FocusHandle) -> AnyElement {
+fn option_row(
+    palette: Palette,
+    choice: Choice,
+    close: &Close,
+    button: &FocusHandle,
+    actions: bool,
+) -> AnyElement {
     let Choice {
         id,
         label,
@@ -585,9 +642,15 @@ fn option_row(palette: Palette, choice: Choice, close: &Close, button: &FocusHan
         .text_color(palette.label)
         .cursor_pointer()
         .hover(move |style| style.bg(palette.hover()))
-        .focus_visible(move |style| style.border_color(palette.accent))
+        .focus_visible(move |style| {
+            if actions {
+                style.bg(palette.hover())
+            } else {
+                style.border_color(palette.accent)
+            }
+        })
         .on_click(on_click)
-        .child(check);
+        .children((!actions).then_some(check));
     match (detail, tone) {
         // A toned detail is a reading, such as a ping: a status at the right end like a value.
         (Some(detail), Some(tone)) => element

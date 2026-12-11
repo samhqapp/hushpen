@@ -33,6 +33,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const REPROBE: Duration = Duration::from_secs(30);
 
 const WAIT_SETTING: &str = "cleanup.llm.endpointTimeoutMs";
+const KEEP_ONLINE: &str = "ui.keepOnlineDevice";
 
 fn wait_seconds(ms: u64) -> String {
     if ms == 0 {
@@ -127,6 +128,9 @@ pub struct Devices {
     pub forgetting: bool,
     /// The route row that the last drag picked up. It counts only while a drag runs.
     pub dragging: Option<(ModelKind, String)>,
+    hovered_device: Option<String>,
+    add_route_menu: Option<String>,
+    context_menu: Option<panel::ContextMenu>,
     pub focus: focus::Focus,
     /// The host name or address of Remote's Another machine.
     pub host: Entity<InputState>,
@@ -193,6 +197,9 @@ impl Devices {
             menu: None,
             forgetting: false,
             dragging: None,
+            hovered_device: None,
+            add_route_menu: None,
+            context_menu: None,
             focus: focus::Focus::default(),
             host: cx.new(|cx| InputState::new(window, cx).placeholder("build-box.lan")),
             search: cx.new(|cx| InputState::new(window, cx).placeholder("Search")),
@@ -506,8 +513,25 @@ impl Devices {
         self.save(next, cx)
     }
 
+    // Online has no pairing record. Removing it from a route keeps the device listed
+    // across restarts, while Forget and the setup sheet's Remove hide it.
+    fn keep_online_device(&mut self, keep: bool, cx: &mut Context<Self>) -> Result<(), String> {
+        self.storage
+            .settings
+            .set_internal(KEEP_ONLINE, json!(keep))
+            .map_err(|error| {
+                let message = format!("Could not save devices: {error}");
+                self.notice = Some(message.clone());
+                cx.notify();
+                message
+            })?;
+        cx.notify();
+        Ok(())
+    }
+
     pub fn remove_online(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
-        self.remove_from_route(ModelKind::Cleanup, ONLINE, cx)
+        self.keep_online_device(false, cx)?;
+        self.edit_route(ModelKind::Cleanup, cx, |route| route.remove(ONLINE))
     }
 
     fn save(&mut self, next: RemoteSettings, cx: &mut Context<Self>) -> Result<(), String> {
@@ -524,6 +548,9 @@ impl Devices {
     }
 
     pub fn set_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) -> Result<(), String> {
+        if !enabled {
+            self.clear_row_menus();
+        }
         let mut next = self.settings.clone();
         next.enabled = enabled;
         self.save(next, cx)
@@ -541,6 +568,9 @@ impl Devices {
         id: &str,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        if id == ONLINE && kind == ModelKind::Cleanup && self.has_online() {
+            self.keep_online_device(true, cx)?;
+        }
         self.edit_route(kind, cx, |route| route.remove(id))
     }
 
@@ -656,8 +686,15 @@ impl Devices {
         })
     }
 
+    fn clear_row_menus(&mut self) {
+        self.add_route_menu = None;
+        self.context_menu = None;
+        self.hovered_device = None;
+    }
+
     /// The page left the screen: no more probes until it opens again.
     pub fn hidden(&mut self) {
+        self.clear_row_menus();
         self.visible = false;
         self.reprobe = None;
     }
