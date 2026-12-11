@@ -60,6 +60,14 @@ impl Permission {
             _ => None,
         }
     }
+
+    /// Open Settings asks macOS first instead of opening the pane. The Microphone list takes no
+    /// drag and lists only apps that asked, so before the first request it has no Hushpen row
+    /// to switch on. The drag lists (Accessibility, Input Monitoring) open at once: the guide
+    /// beside Settings lets the user drag Hushpen in.
+    pub fn request_before_pane(self, os: Os, access: Access) -> bool {
+        os == Os::Mac && self == Permission::Microphone && access == Access::NotDetermined
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -686,6 +694,25 @@ mod tests {
         assert_eq!(rows[0].status, Status::NeedsAttention);
         assert_eq!(rows[0].actions, [Some(Action::Retry), None]);
         assert!(checks_ready(&rows));
+    }
+
+    #[test]
+    fn only_a_never_asked_mac_microphone_asks_before_its_pane() {
+        use Access::*;
+        for permission in Permission::ALL {
+            for access in [Granted, Denied, NotDetermined, NotApplicable] {
+                for os in [Os::Mac, Os::Windows, Os::Linux] {
+                    let expected = os == Os::Mac
+                        && permission == Permission::Microphone
+                        && access == NotDetermined;
+                    assert_eq!(
+                        permission.request_before_pane(os, access),
+                        expected,
+                        "{permission:?} {access:?} on {os:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
