@@ -323,7 +323,10 @@ mod tests {
         let transport = Scripted::new(Ok("late".into()), GRACE + 3 * POLL);
         let attempt =
             cleaner(&transport).clean("text", &[], Duration::ZERO, &CancelToken::default());
-        assert_eq!(attempt, Attempt::Done("late".into()));
+        assert!(
+            matches!(attempt, Attempt::Remote { ref text, .. } if text == "late"),
+            "{attempt:?}"
+        );
     }
 
     #[test]
