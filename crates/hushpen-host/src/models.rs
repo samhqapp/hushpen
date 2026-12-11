@@ -167,7 +167,7 @@ fn load(
     let wait = Duration::from_secs(120);
     let loaded = match part {
         Part::Speech => {
-            let spec = speech_spec(workers, path);
+            let spec = speech_spec(workers, data, path);
             let loaded = loaded(workers.speech.load_model(spec.clone()).wait_timeout(wait));
             if loaded.is_ok() {
                 *lock(&workers.wanted) = Some(spec);
@@ -205,17 +205,23 @@ fn host_gpu() -> bool {
     hushpen_engine::gpu_available()
 }
 
-/// The last session's GPU and threads, else this host's own.
-fn speech_spec(workers: &Workers, path: PathBuf) -> LoadSpec {
+/// The last session's GPU and threads, saved so a preload after a restart loads what the app
+/// asks for next (else that first dictation reloads the model), else this host's own.
+fn speech_spec(workers: &Workers, data: &Path, path: PathBuf) -> LoadSpec {
     let keep = workers.keep.load(Ordering::Acquire);
-    let previous = lock(&workers.wanted).clone();
+    let previous = lock(&workers.wanted)
+        .as_ref()
+        .map(|spec| (spec.gpu, spec.threads));
+    let (gpu, threads) = previous.or(saved(data).speech_options).unwrap_or_else(|| {
+        (
+            host_gpu(),
+            hushpen_core::threads::auto_threads(host_cores()),
+        )
+    });
     LoadSpec {
         path,
-        gpu: previous.as_ref().map_or(host_gpu(), |spec| spec.gpu),
-        threads: previous.as_ref().map_or_else(
-            || hushpen_core::threads::auto_threads(host_cores()),
-            |spec| spec.threads,
-        ),
+        gpu,
+        threads,
         idle: idle(workers.session_rule(*lock(&workers.speech_rule))),
         keep,
     }
@@ -272,7 +278,7 @@ pub fn preload(workers: &Arc<Workers>, data: &Path) {
     if let Some(file) = saved.speech
         && let Ok(path) = model_path(data, &file, ModelKind::Speech)
     {
-        let spec = speech_spec(workers, path);
+        let spec = speech_spec(workers, data, path);
         *lock(&workers.wanted) = Some(spec.clone());
         drop(workers.speech.load_model(spec));
     }
@@ -359,6 +365,8 @@ pub(crate) struct Saved {
     pub(crate) speech: Option<String>,
     pub(crate) cleanup: Option<String>,
     pub(crate) keep: bool,
+    /// The GPU and threads of the last speech load a session asked for.
+    pub(crate) speech_options: Option<(bool, usize)>,
 }
 
 impl Saved {
@@ -384,6 +392,11 @@ pub(crate) fn saved(data: &Path) -> Saved {
         speech: file("speech"),
         cleanup: file("cleanup"),
         keep: value["keep"].as_bool().unwrap_or(false),
+        speech_options: value["speech_gpu"].as_bool().zip(
+            value["speech_threads"]
+                .as_u64()
+                .and_then(|threads| usize::try_from(threads).ok()),
+        ),
     }
 }
 
@@ -394,7 +407,11 @@ fn save(data: &Path, change: impl FnOnce(&mut Saved)) -> io::Result<()> {
     let _one = lock(&SAVING);
     let mut saved = saved(data);
     change(&mut saved);
-    let value = json!({"speech": saved.speech, "cleanup": saved.cleanup, "keep": saved.keep});
+    let value = json!({
+        "speech": saved.speech, "cleanup": saved.cleanup, "keep": saved.keep,
+        "speech_gpu": saved.speech_options.map(|(gpu, _)| gpu),
+        "speech_threads": saved.speech_options.map(|(_, threads)| threads),
+    });
     std::fs::create_dir_all(data.join("config"))?;
     hushpen_store::atomic::write(&state_path(data), value.to_string().as_bytes())
         .map_err(io::Error::other)
@@ -403,6 +420,18 @@ fn save(data: &Path, change: impl FnOnce(&mut Saved)) -> io::Result<()> {
 /// A model loaded for a part becomes the one the host runs and preloads.
 pub(crate) fn remember(data: &Path, part: Part, file: &str) {
     if let Err(problem) = save(data, |saved| *saved.file(part) = Some(file.to_owned())) {
+        log::warn!("MODELS_SAVE_FAILED {problem}");
+    }
+}
+
+/// A session's speech load: the file, and the GPU and threads a preload uses after a restart.
+pub(crate) fn remember_speech(data: &Path, spec: &LoadSpec, file: &str) {
+    let options = (spec.gpu, spec.threads);
+    let saved = save(data, |saved| {
+        saved.speech = Some(file.to_owned());
+        saved.speech_options = Some(options);
+    });
+    if let Err(problem) = saved {
         log::warn!("MODELS_SAVE_FAILED {problem}");
     }
 }
@@ -457,6 +486,29 @@ mod tests {
             offline,
         );
         assert!(lock(&workers.wanted).is_none());
+        workers.shutdown();
+    }
+
+    #[test]
+    fn a_preload_after_a_restart_uses_the_last_session_load_options() {
+        let directory = tempfile::tempdir().unwrap();
+        let data = directory.path();
+        let missing = data.join("missing-worker");
+        let session = LoadSpec {
+            path: data.join("model.bin"),
+            gpu: !host_gpu(),
+            threads: hushpen_core::threads::auto_threads(host_cores()) + 1,
+            idle: hushpen_core::idle::Idle::KEEP,
+            keep: true,
+        };
+        remember_speech(data, &session, "model.bin");
+        // A new host process: nothing in memory, only the saved file.
+        let workers = Workers::start(missing.clone(), missing, data).unwrap();
+        let preload = speech_spec(&workers, data, session.path.clone());
+        assert_eq!(
+            (preload.gpu, preload.threads),
+            (session.gpu, session.threads)
+        );
         workers.shutdown();
     }
 }

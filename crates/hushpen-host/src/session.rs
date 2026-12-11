@@ -422,8 +422,10 @@ fn speech(
                         Event::error(None, error::ENGINE_LOAD_FAILED, problem.to_string())
                     }
                     Ok(Some(Ok(loaded))) => {
+                        if let Ok(spec) = &spec {
+                            crate::models::remember_speech(&data, spec, &file);
+                        }
                         *lock(&workers.wanted) = spec.ok();
-                        crate::models::remember(&data, Part::Speech, &file);
                         Event::Loaded {
                             model: loaded.model,
                             ms: loaded.ms,
