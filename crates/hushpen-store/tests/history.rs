@@ -40,6 +40,10 @@ fn a_saved_row_comes_back_with_every_field_and_its_segments() {
     let db = open(tmp.path());
     let mut row = dictation("A1", 10, "the quick brown fox");
     row.prompt = Some("Zyxtrel".to_owned());
+    row.transcribe_ms = Some(352);
+    row.cleanup_ms = Some(82);
+    row.network_ms = Some(13);
+    row.process_ms = Some(461);
     row.language_requested = Some("auto".to_owned());
     row.language_detected = Some("en".to_owned());
     let segments = [

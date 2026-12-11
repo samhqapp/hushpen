@@ -15,7 +15,8 @@ use std::io;
 
 const COLUMNS: &str = "id, created_at, kind, status, error_code, duration_ms, model_id, \
     language_requested, language_detected, prompt, raw_text, rule_text, llm_text, llm_outcome, \
-    final_text, instruction, insert_outcome, target_app, source_name, audio_path, audio_removed_at";
+    final_text, instruction, insert_outcome, target_app, source_name, audio_path, audio_removed_at, \
+    transcribe_ms, cleanup_ms, network_ms, process_ms";
 
 /// One `transcript` row.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -27,6 +28,10 @@ pub struct Row {
     pub status: String,
     pub error_code: Option<String>,
     pub duration_ms: i64,
+    pub transcribe_ms: Option<i64>,
+    pub cleanup_ms: Option<i64>,
+    pub network_ms: Option<i64>,
+    pub process_ms: Option<i64>,
     pub model_id: Option<String>,
     pub language_requested: Option<String>,
     pub language_detected: Option<String>,
@@ -111,6 +116,10 @@ fn row_of(row: &SqlRow<'_>) -> rusqlite::Result<Row> {
         source_name: row.get(18)?,
         audio_path: row.get(19)?,
         audio_removed_at: row.get(20)?,
+        transcribe_ms: row.get(21)?,
+        cleanup_ms: row.get(22)?,
+        network_ms: row.get(23)?,
+        process_ms: row.get(24)?,
     })
 }
 
@@ -324,7 +333,7 @@ fn insert(conn: &rusqlite::Connection, row: &Row) -> rusqlite::Result<()> {
     conn.execute(
         &format!(
             "INSERT INTO transcript ({COLUMNS}) VALUES \
-             (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)"
+             (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)"
         ),
         params![
             row.id,
@@ -348,6 +357,10 @@ fn insert(conn: &rusqlite::Connection, row: &Row) -> rusqlite::Result<()> {
             row.source_name,
             row.audio_path,
             row.audio_removed_at,
+            row.transcribe_ms,
+            row.cleanup_ms,
+            row.network_ms,
+            row.process_ms,
         ],
     )?;
     Ok(())
@@ -475,7 +488,8 @@ pub fn reprocess(db: &Database, id: &str, result: &Reprocessed) -> Result<()> {
         let changed = conn.execute(
             "UPDATE transcript SET status = 'completed', error_code = NULL, model_id = ?2, \
              language_detected = ?3, prompt = ?4, raw_text = ?5, rule_text = ?6, llm_text = NULL, \
-             llm_outcome = NULL, final_text = ?7 WHERE id = ?1",
+             llm_outcome = NULL, final_text = ?7, transcribe_ms = NULL, cleanup_ms = NULL, \
+             network_ms = NULL, process_ms = NULL WHERE id = ?1",
             params![
                 id,
                 result.model_id,
