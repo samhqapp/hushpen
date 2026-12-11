@@ -742,7 +742,7 @@ fn cleanup(
     std::thread::spawn(move || {
         let _activity = activity;
         let event = match handle
-            .wait_timeout(Duration::from_secs(120))
+            .wait_timeout(Duration::from_secs(600))
             .unwrap_or_else(|| {
                 handle.cancel();
                 LlmOutcome::Cancelled

@@ -490,11 +490,10 @@ impl RoutedCleaner {
         work: LlmWork,
         timeout: Duration,
         token: &CancelToken,
-        online: impl FnOnce() -> Attempt,
+        online: impl Fn() -> Attempt,
     ) -> Attempt {
         use hushpen_core::remote::ModelKind;
         use hushpen_engine::{EngineLog, Link, RemoteSpec, Timing};
-        let mut online = Some(online);
         let result = self.routing.run_with_online(
             ModelKind::Cleanup,
             token,
@@ -531,7 +530,7 @@ impl RoutedCleaner {
             },
             Some(|| {
                 let started = Instant::now();
-                let attempt = online.take().map_or(Attempt::Cancelled, |job| job());
+                let attempt = online();
                 match attempt {
                     Attempt::Failed(code) => Err(format!("could not clean up: {code}")),
                     Attempt::TimedOut => Err("timed out during cleanup.".into()),
@@ -716,7 +715,19 @@ impl HostCleaner {
         let id = handle.id();
         let client = self.client.clone();
         token.on_cancel(move || client.cancel(id));
-        match handle.wait_timeout(timeout) {
+        let outcome = if timeout.is_zero() {
+            loop {
+                if token.is_cancelled() {
+                    return Attempt::Cancelled;
+                }
+                if let Some(outcome) = handle.wait_timeout(Duration::from_millis(50)) {
+                    break Some(outcome);
+                }
+            }
+        } else {
+            handle.wait_timeout(timeout)
+        };
+        match outcome {
             Some(LlmOutcome::Done(done)) => Attempt::Done(done.text),
             Some(LlmOutcome::Cancelled) => Attempt::Cancelled,
             Some(LlmOutcome::Failed(failure)) => Attempt::Failed(failure.code),

@@ -313,6 +313,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn endpoint_timeout_accepts_zero_or_half_a_second_to_ten_minutes() {
+        let root = tempfile::tempdir().unwrap();
+        let settings = SettingsStore::open(root.path()).unwrap();
+        let key = "cleanup.llm.endpointTimeoutMs";
+        assert_eq!(settings.millis(key), Duration::from_secs(6));
+        for ms in [0, 500, 600_000] {
+            settings.set(key, json!(ms)).unwrap();
+            assert_eq!(settings.millis(key), Duration::from_millis(ms));
+        }
+        for ms in [1, 200, 499, 600_001] {
+            assert!(settings.set(key, json!(ms)).is_err());
+        }
+    }
+
+    #[test]
     fn mute_and_idle_choices_survive_reopening_the_settings() {
         let root = tempfile::tempdir().unwrap();
         let settings = SettingsStore::open(root.path()).unwrap();

@@ -15,6 +15,7 @@ pub(super) enum Kind {
     Language,
     Choice(&'static [&'static str]),
     Int(i64, i64),
+    ZeroOrInt(i64, i64),
     Float(f64, f64),
     /// The string `auto` or an integer in range.
     AutoOrInt(i64, i64),
@@ -45,7 +46,9 @@ impl Spec {
     /// The smallest and the largest number a numeric key takes.
     pub fn range(&self) -> Option<RangeInclusive<f64>> {
         match self.kind {
-            Kind::Int(min, max) | Kind::AutoOrInt(min, max) => Some(min as f64..=max as f64),
+            Kind::Int(min, max) | Kind::AutoOrInt(min, max) | Kind::ZeroOrInt(min, max) => {
+                Some(min as f64..=max as f64)
+            }
             Kind::Float(min, max) => Some(min..=max),
             _ => None,
         }
@@ -71,7 +74,8 @@ impl Spec {
                 .as_str()
                 .filter(|s| options.contains(s))
                 .map(|_| value.clone()),
-            Kind::Int(min, max) => value
+            Kind::ZeroOrInt(_, _) if value.as_i64() == Some(0) => Some(value.clone()),
+            Kind::Int(min, max) | Kind::ZeroOrInt(min, max) => value
                 .as_i64()
                 .filter(|n| (min..=max).contains(&n))
                 .map(|_| value.clone()),
@@ -230,7 +234,7 @@ pub(super) static REGISTRY: &[Spec] = &[
     }),
     spec!(
         "cleanup.llm.endpointTimeoutMs",
-        Kind::Int(500, 120_000),
+        Kind::ZeroOrInt(500, 600_000),
         |_| { json!(6000) }
     ),
     spec!("cleanup.llm.endpointPreset", Kind::Text(64), |_| json!(

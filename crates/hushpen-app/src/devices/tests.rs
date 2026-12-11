@@ -631,6 +631,32 @@ fn route_rows_name_the_model_each_device_runs(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn disabling_local_models_hides_the_local_cleanup_options(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+    let view = screen(cx, &[]);
+    cx.simulate_window_resize(
+        view.handle,
+        size(px(crate::theme::space::WINDOW_WIDTH), px(1200.0)),
+    );
+    view.devices.update(cx, |state, cx| {
+        state.set_setting("cleanup.fallback", serde_json::json!("local"), cx);
+    });
+    assert!(present(cx, &view, "devices.unload"));
+    click(cx, &view, "devices.noLocal");
+    assert!(!present(cx, &view, "devices.unload"));
+    cx.update_window(view.handle, |_, window, _| {
+        assert_eq!(
+            window.find("devices.fallback").label(),
+            Some("If it fails: Try the next device")
+        );
+    })
+    .unwrap();
+    click(cx, &view, "devices.fallback");
+    assert!(present(cx, &view, "devices.fallback.next"));
+    assert!(!present(cx, &view, "devices.fallback.local"));
+}
+
+#[gpui_kit::test]
 fn the_page_takes_no_input_while_remote_use_is_off(cx: &mut TestAppContext) {
     let view = screen(cx, &[("android", Os::Android)]);
     view.devices

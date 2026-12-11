@@ -27,6 +27,35 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const LOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const JOB_TIMEOUT: Duration = Duration::from_secs(180);
 
+/// Cancellation stops routing without recording a device failure.
+fn retry_cleanup<T, E>(
+    kind: ModelKind,
+    token: &CancelToken,
+    mut job: impl FnMut() -> Result<T, E>,
+) -> Result<Result<T, E>, String> {
+    let mut result = job();
+    if kind == ModelKind::Cleanup {
+        for ms in [250, 750] {
+            if result.is_ok() || token.is_cancelled() {
+                break;
+            }
+            let (wake, wait) = std::sync::mpsc::channel();
+            token.on_cancel(move || {
+                let _ = wake.send(());
+            });
+            let _ = wait.recv_timeout(Duration::from_millis(ms));
+            if token.is_cancelled() {
+                break;
+            }
+            result = job();
+        }
+    }
+    if token.is_cancelled() {
+        return Err("The job was cancelled.".into());
+    }
+    Ok(result)
+}
+
 pub(crate) fn wait_load<T>(
     token: &CancelToken,
     mut receive: impl FnMut(Duration) -> Option<T>,
@@ -309,6 +338,12 @@ impl Routing {
         let configured = self.settings.route(kind);
         let fallback = match kind {
             ModelKind::Speech => Fallback::Next,
+            ModelKind::Cleanup
+                if self.fallback == Fallback::ThisComputer
+                    && !self.settings.local_models_allowed() =>
+            {
+                Fallback::Next
+            }
             ModelKind::Cleanup => self.fallback,
         };
         // After a failed try, the fallback rule may rule out the rest of the route.
@@ -329,7 +364,6 @@ impl Routing {
         };
         let health = &self.router.health;
         let mut attempted = BTreeSet::new();
-        let mut connected = BTreeMap::new();
         let mut failed_name = None;
         loop {
             if token.is_cancelled() {
@@ -345,51 +379,16 @@ impl Routing {
                     .collect(),
                 !self.settings.local_models_allowed(),
             );
-            let next = {
+            let choice = {
                 let mut health = health.lock().unwrap_or_else(|p| p.into_inner());
                 for state in health.values_mut() {
                     state.tick(now);
                 }
-                remote::next_probe(&route, &health, now).map(str::to_owned)
+                remote::next_probe(&route, &health, now).map_or_else(
+                    || remote::pick(&route, &health, now),
+                    |id| Choice::Device(id.to_owned()),
+                )
             };
-            if let Some(id) = next {
-                let Some(device) = self
-                    .settings
-                    .devices
-                    .iter()
-                    .find(|device| device.device.id == id)
-                else {
-                    return Err("A route names an unknown device.".into());
-                };
-                let start = Instant::now();
-                let probe = match self.connect(device) {
-                    Ok(stream) => {
-                        connected.insert(id.clone(), stream);
-                        Probe::Ready {
-                            latency_ms: u32::try_from(start.elapsed().as_millis())
-                                .unwrap_or(u32::MAX),
-                        }
-                    }
-                    Err(_) => {
-                        attempted.insert(id.clone());
-                        failed_name = Some(device.device.name.clone());
-                        self.router.failed(&id, None);
-                        Probe::Unreachable
-                    }
-                };
-                health
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .entry(id)
-                    .or_default()
-                    .record(probe, monotonic_ms());
-                continue;
-            }
-            let choice = remote::pick(
-                &route,
-                &health.lock().unwrap_or_else(|p| p.into_inner()),
-                now,
-            );
             match choice {
                 Choice::Refuse(reason) => {
                     let failures = self
@@ -419,9 +418,10 @@ impl Routing {
                     if !attempted.insert(id.clone()) {
                         return Err("No device finished the job.".into());
                     }
-                    let result = online_job
-                        .as_mut()
-                        .map_or_else(|| Err("is not set up.".to_owned()), |job| job());
+                    let result = match online_job.as_mut() {
+                        Some(job) => retry_cleanup(kind, token, job)?,
+                        None => Err("is not set up.".to_owned()),
+                    };
                     match result {
                         Ok(done) => {
                             self.router.failed(&id, None);
@@ -450,21 +450,32 @@ impl Routing {
                     if !attempted.insert(id.clone()) {
                         return Err("No device finished the job.".into());
                     }
-                    let stream = connected
-                        .remove(&id)
-                        .map(Ok)
-                        .unwrap_or_else(|| self.connect(device));
                     let name = &device.device.name;
-                    match stream.map(|stream| remote_job(device, stream)) {
-                        Ok(Ok(done)) => {
+                    let result = retry_cleanup(kind, token, || {
+                        let start = Instant::now();
+                        let stream = self.connect(device).map_err(|_| None)?;
+                        let probe = Probe::Ready {
+                            latency_ms: u32::try_from(start.elapsed().as_millis())
+                                .unwrap_or(u32::MAX),
+                        };
+                        health
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .entry(id.clone())
+                            .or_default()
+                            .record(probe, monotonic_ms());
+                        remote_job(device, stream).map_err(Some)
+                    })?;
+                    match result {
+                        Ok(done) => {
                             self.router.failed(&id, None);
                             return Ok(done);
                         }
-                        Ok(Err(detail)) => {
+                        Err(Some(detail)) => {
                             log::warn!("REMOTE_JOB_FAILED {name} {detail}");
                             self.router.failed(&id, Some(format!("{name} {detail}")));
                         }
-                        Err(_) => self.router.failed(&id, None),
+                        Err(None) => self.router.failed(&id, None),
                     }
                     failed_name = Some(device.device.name.clone());
                     health
@@ -758,17 +769,22 @@ mod tests {
             let routing = online_routing(fallback);
             let mut local = false;
             let mut notice = None;
+            let mut attempts = 0;
             let result = routing.run_with_online(
                 ModelKind::Cleanup,
                 &CancelToken::default(),
                 |_, _| Ok("box"),
-                Some(|| Err("timed out during cleanup.".to_owned())),
+                Some(|| {
+                    attempts += 1;
+                    Err("timed out during cleanup.".to_owned())
+                }),
                 || {
                     local = true;
                     "local"
                 },
                 |text| notice = Some(text),
             );
+            assert_eq!(attempts, 3);
             // The device "box" has no key here, so a try of it fails to connect and backs off.
             let tried_box = routing.router.health.lock().unwrap()["box"].latency_ms != Some(3);
             (result, local, tried_box, notice)
@@ -796,6 +812,28 @@ mod tests {
             Err("Online cleanup timed out during cleanup.".to_owned())
         );
         assert!(!local && !tried_box);
+    }
+
+    #[test]
+    fn a_cancelled_cleanup_never_retries_or_falls_back() {
+        let routing = online_routing(Fallback::Next);
+        let token = CancelToken::default();
+        let mut attempts = 0;
+        let result = routing.run_with_online(
+            ModelKind::Cleanup,
+            &token,
+            |_, _| panic!("cancelled"),
+            Some(|| {
+                attempts += 1;
+                token.cancel();
+                Err::<(), _>("cancelled".to_owned())
+            }),
+            || panic!("cancelled"),
+            |_| panic!("cancelled"),
+        );
+        assert!(result.is_err());
+        assert_eq!(attempts, 1);
+        assert!(routing.router.failures.lock().unwrap().is_empty());
     }
 
     #[test]
