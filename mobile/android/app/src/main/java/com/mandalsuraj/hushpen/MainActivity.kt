@@ -39,6 +39,9 @@ import com.mandalsuraj.hushpen.screens.ModelsScreen
 import com.mandalsuraj.hushpen.screens.ModelsViewModel
 import com.mandalsuraj.hushpen.screens.OnboardingViewModel
 import com.mandalsuraj.hushpen.screens.Placeholder
+import com.mandalsuraj.hushpen.screens.HistoryScreen
+import com.mandalsuraj.hushpen.screens.HistoryViewModel
+import com.mandalsuraj.hushpen.screens.RepositoryHistory
 import com.mandalsuraj.hushpen.screens.RepositoryStorage
 import com.mandalsuraj.hushpen.screens.RepositorySummary
 import com.mandalsuraj.hushpen.screens.StorageScreen
@@ -144,7 +147,15 @@ class MainActivity : ComponentActivity() {
                 }
                 StorageScreen(storage, onBack = nav.back())
             }
-            listOf(Screen.History, Screen.Keyboard, Screen.Online, Screen.Remote, Screen.Presets, Screen.ReadAloud).forEach { screen ->
+            composable(Screen.History.name) {
+                val history = viewModel { HistoryViewModel(RepositoryHistory(repository)) }
+                LifecycleResumeEffect(history) {
+                    history.refresh()
+                    onPauseOrDispose { }
+                }
+                HistoryScreen(history, onBack = nav.back())
+            }
+            listOf(Screen.Keyboard, Screen.Online, Screen.Remote, Screen.Presets, Screen.ReadAloud).forEach { screen ->
                 composable(screen.name) { Placeholder(screen, onBack = nav.back()) }
             }
         }

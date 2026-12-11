@@ -77,6 +77,7 @@ dependencies {
     implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.lifecycle.service)
     implementation(libs.navigation.compose)
+    implementation(libs.androidx.core)
     implementation(libs.coroutines.android)
     implementation(libs.jna) { artifact { type = "aar"; extension = "aar" } }
     implementation(libs.camera.core)

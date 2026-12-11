@@ -15,6 +15,11 @@ import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -120,6 +125,63 @@ fun ListScreen(
         }
     }
 }
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LazyListScreen(
+    title: String,
+    onBack: () -> Unit,
+    state: LazyListState = rememberLazyListState(),
+    actions: @Composable RowScope.() -> Unit = {},
+    navigationIcon: Int = R.drawable.ms_arrow_back,
+    navigationLabel: String = "Back",
+    floatingActionButton: @Composable () -> Unit = {},
+    header: @Composable ColumnScope.() -> Unit = {},
+    content: LazyListScope.() -> Unit,
+) {
+    val surfaces = LocalSurfaces.current
+    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    Scaffold(
+        modifier = Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection),
+        containerColor = surfaces.page,
+        topBar = {
+            val type = MaterialTheme.typography
+            MaterialTheme(typography = type.copy(headlineMedium = type.headlineMedium.copy(fontSize = 30.sp, lineHeight = 38.sp))) {
+                LargeTopAppBar(
+                    title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(painterResource(navigationIcon), contentDescription = navigationLabel)
+                        }
+                    },
+                    actions = actions,
+                    expandedHeight = 128.dp,
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = surfaces.page, scrolledContainerColor = surfaces.page),
+                    scrollBehavior = scroll,
+                )
+            }
+        },
+        floatingActionButton = floatingActionButton,
+    ) { padding ->
+        val direction = LocalLayoutDirection.current
+        Column(
+            Modifier.fillMaxSize().padding(
+                top = padding.calculateTopPadding(),
+                start = padding.calculateStartPadding(direction),
+                end = padding.calculateEndPadding(direction),
+            ),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Column(Modifier.widthIn(max = ContentMaxWidth).fillMaxWidth(), content = header)
+            LazyColumn(
+                Modifier.widthIn(max = ContentMaxWidth).fillMaxWidth().weight(1f),
+                state = state,
+                contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + 96.dp),
+                content = content,
+            )
+        }
+    }
+}
+
 class GroupScope internal constructor() {
     internal val rows = mutableListOf<@Composable (Shape) -> Unit>()
 
@@ -174,13 +236,14 @@ fun GroupItem(
     supporting: String? = null,
     supportingColor: Color = Color.Unspecified,
     supportingLines: Int = 1,
+    headlineLines: Int = Int.MAX_VALUE,
     icon: Int? = null,
     leading: (@Composable () -> Unit)? = null,
     below: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     ListItem(
-        headlineContent = { Text(headline) },
+        headlineContent = { Text(headline, maxLines = headlineLines, overflow = TextOverflow.Ellipsis) },
         supportingContent = if (supporting == null && below == null) null else {
             {
                 Column {

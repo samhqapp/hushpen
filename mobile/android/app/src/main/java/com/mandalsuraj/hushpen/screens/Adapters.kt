@@ -19,3 +19,10 @@ class RepositoryStorage(private val repository: PhoneRepository) : StorageData {
     override suspend fun storageItems() = repository.storageItems()
     override suspend fun deleteStorage(ids: List<String>) = repository.deleteStorage(ids)
 }
+
+class RepositoryHistory(private val repository: PhoneRepository) : HistoryData {
+    override suspend fun history(query: String, limit: Int, offset: Int) = repository.history(query, limit, offset)
+    override suspend fun deleteHistory(ids: List<String>) = repository.deleteHistory(ids)
+    override suspend fun clearHistory() = repository.clearHistory()
+    override suspend fun exportHistory(format: String) = repository.exportHistory(format)
+}
