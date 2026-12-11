@@ -255,8 +255,8 @@ impl History {
         let mut rows = Vec::new();
         let mut after = None;
         loop {
-            let page = history::page(&db, "", after.as_ref(), EXPORT_PAGE)
-                .map_err(MobileError::failed)?;
+            let page =
+                history::page(&db, "", after.as_ref(), EXPORT_PAGE).map_err(MobileError::failed)?;
             rows.extend(page.rows);
             match page.next {
                 Some(cursor) => after = Some(cursor),
@@ -317,6 +317,13 @@ impl History {
     pub fn delete(&self, id: String) -> Result<(), MobileError> {
         history::delete(&lock(&self.db), &id)
             .map(drop)
+            .map_err(MobileError::failed)
+    }
+
+    pub fn compact(&self) -> Result<(), MobileError> {
+        lock(&self.db)
+            .connection()
+            .execute_batch("VACUUM")
             .map_err(MobileError::failed)
     }
 
@@ -505,7 +512,10 @@ mod tests {
         assert_eq!(texts("number", 10, 0).len(), 6);
         assert_eq!(texts("number", 10, 4), ["note number 2", "note number 1"]);
         assert!(texts("absent", 10, 0).is_empty());
-        assert_eq!(history.last_text().unwrap().as_deref(), Some("note number 7"));
+        assert_eq!(
+            history.last_text().unwrap().as_deref(),
+            Some("note number 7")
+        );
         assert_eq!(
             history.totals(6_000).unwrap(),
             HistoryTotals {
@@ -543,6 +553,7 @@ mod tests {
             .map(|entry| entry.id)
             .collect();
         history.delete_many(ids).unwrap();
+        history.compact().unwrap();
         assert_eq!(texts("", 10, 0).len(), 4);
         assert_eq!(history.totals(0).unwrap().dictations, 4);
     }

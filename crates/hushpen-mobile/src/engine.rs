@@ -3,7 +3,7 @@ use hushpen_core::catalog;
 use hushpen_core::idle::Idle;
 use hushpen_core::language::AUTO;
 use hushpen_engine::{
-    EngineClient, EngineLog, InProcess, JobHandle, JobOutcome, Link, LoadSpec, Timing,
+    EngineClient, EngineLog, ImportSpec, InProcess, JobHandle, JobOutcome, Link, LoadSpec, Timing,
     TranscribeSpec,
 };
 use std::path::{Path, PathBuf};
@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 const JOB_TIMEOUT: Duration = Duration::from_secs(300);
+const IMPORT_TIMEOUT: Duration = Duration::from_secs(2 * 3600);
 const AUTO_THREADS_MAX: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -129,6 +130,28 @@ impl Engine {
         self.run(recording(&wav_path)?, language, prompt)
     }
 
+    pub fn import_file(
+        &self,
+        path: String,
+        language: Option<String>,
+        prompt: Option<String>,
+    ) -> Result<Transcript, MobileError> {
+        let _operation = self.begin()?;
+        let job = self.client.import(
+            ImportSpec {
+                path: recording(&path)?,
+                language: self.language(language.as_deref(), false),
+                prompt,
+                translate: false,
+            },
+            None,
+        );
+        *lock(&self.active) = Some(job.id());
+        let outcome = outcome_within(&job, IMPORT_TIMEOUT);
+        *lock(&self.active) = None;
+        outcome
+    }
+
     pub fn start_live(
         &self,
         wav_path: String,
@@ -244,7 +267,11 @@ fn recording(wav_path: &str) -> Result<PathBuf, MobileError> {
 }
 
 fn outcome(job: &JobHandle) -> Result<Transcript, MobileError> {
-    match job.wait_timeout(JOB_TIMEOUT) {
+    outcome_within(job, JOB_TIMEOUT)
+}
+
+fn outcome_within(job: &JobHandle, timeout: Duration) -> Result<Transcript, MobileError> {
+    match job.wait_timeout(timeout) {
         Some(JobOutcome::Done(done)) => Ok(Transcript {
             text: done.text,
             language: done.language,

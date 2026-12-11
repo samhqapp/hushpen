@@ -55,6 +55,14 @@ pub struct Model {
     pub status: ModelStatus,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct StoredModel {
+    pub id: String,
+    pub name: String,
+    pub bytes: u64,
+    pub modified_ms: i64,
+}
+
 #[uniffi::export(with_foreign)]
 pub trait DownloadProgress: Send + Sync {
     fn bytes(&self, done: u64, total: u64);
@@ -256,6 +264,31 @@ impl ModelRepository {
         let entry = self.model(&id)?;
         let _busy = self.begin()?;
         self.verify_entry(entry)
+    }
+
+    pub fn stored(&self) -> Vec<StoredModel> {
+        catalog::phone_models(self.physical_memory_bytes)
+            .into_iter()
+            .filter_map(|entry| {
+                let file = std::fs::metadata(self.path(entry)).ok()?;
+                Some(StoredModel {
+                    id: entry.id.clone(),
+                    name: entry.name.clone(),
+                    bytes: file.len(),
+                    modified_ms: file
+                        .modified()
+                        .ok()
+                        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map_or(0, |age| i64::try_from(age.as_millis()).unwrap_or(i64::MAX)),
+                })
+            })
+            .collect()
+    }
+
+    pub fn delete(&self, id: String) -> Result<(), MobileError> {
+        let entry = self.model(&id)?;
+        let _busy = self.begin()?;
+        model_files::remove(&self.path(entry)).map_err(MobileError::failed)
     }
 
     pub fn model_path(&self, id: String) -> Result<String, MobileError> {
@@ -579,5 +612,26 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn stored_models_are_listed_and_deleted_with_their_stamp() {
+        let directory = tempfile::tempdir().unwrap();
+        let repository =
+            ModelRepository::with_memory(directory.path().to_string_lossy().into(), 0).unwrap();
+        assert!(repository.stored().is_empty());
+        let entry = repository.model("base-q5_1").unwrap();
+        let path = repository.path(entry);
+        std::fs::write(&path, b"partial").unwrap();
+        std::fs::write(model_files::stamp_path(&path), b"{}").unwrap();
+        let stored = repository.stored();
+        assert_eq!(stored.len(), 1);
+        assert_eq!((stored[0].id.as_str(), stored[0].bytes), ("base-q5_1", 7));
+        assert!(stored[0].modified_ms > 0);
+        assert!(repository.delete("unknown".into()).is_err());
+        repository.delete("base-q5_1".into()).unwrap();
+        assert!(!path.exists() && !model_files::stamp_path(&path).exists());
+        assert!(repository.stored().is_empty());
+        repository.delete("base-q5_1".into()).unwrap();
     }
 }

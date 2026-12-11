@@ -37,7 +37,7 @@ data class DictationPrefs(
                 recentLanguages = preferences.getString("dictation.recentLanguages", "").orEmpty().split(',').filter { it.isNotBlank() }.take(5),
                 rules = preferences.getBoolean("dictation.rules", defaults.rules),
                 spokenPunctuation = preferences.getBoolean("dictation.spokenPunctuation", defaults.spokenPunctuation),
-                profile = preferences.getString("dictation.profile", null)?.takeIf { it in Profiles } ?: defaults.profile,
+                profile = preferences.getString("dictation.profile", null)?.takeIf { it.isNotBlank() } ?: defaults.profile,
                 threads = preferences.getInt("dictation.threads", defaults.threads).takeIf { it in ThreadChoices } ?: defaults.threads,
             )
         }

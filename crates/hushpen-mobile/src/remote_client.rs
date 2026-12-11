@@ -1,0 +1,612 @@
+use crate::system_llm::{check_edit, edit_max_tokens, edited, result, tuned};
+use crate::{CleanupOptions, CleanupResult, MobileError, Transcript, lock};
+use hushpen_core::catalog;
+use hushpen_core::cleanup::{guard, outcome::Outcome};
+use hushpen_core::idle::Idle;
+use hushpen_core::llm_prompt::{PromptFamily, Target, cleanup_prompt};
+use hushpen_engine::{
+    EngineClient, EngineLog, JobOutcome, Link, LlmClient, LlmOutcome, LlmSpec, LlmWork, LoadSpec,
+    RemoteSpec, Timing, TranscribeSpec,
+};
+use hushpen_remote::{Identity, QrPayload, RemoteStream, Resolver, Session, WorkerKind};
+use hushpen_store::secrets::Secrets;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const DEFAULT_PORT: u16 = 47321;
+const PAIR_TIMEOUT: Duration = Duration::from_secs(10);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+const LOAD_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const SPEECH_TIMEOUT: Duration = Duration::from_secs(180);
+const CLEANUP_TIMEOUT: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RemoteDesktop {
+    pub id: String,
+    pub name: String,
+    pub address: String,
+}
+
+#[derive(Clone)]
+struct Saved {
+    name: String,
+    address: String,
+    key: [u8; 32],
+}
+
+impl Saved {
+    fn id(&self) -> String {
+        hex(&self.key)
+    }
+
+    fn desktop(&self) -> RemoteDesktop {
+        RemoteDesktop {
+            id: self.id(),
+            name: self.name.clone(),
+            address: self.address.clone(),
+        }
+    }
+}
+
+#[derive(uniffi::Object)]
+pub struct RemoteClient {
+    file: PathBuf,
+    identity: Identity,
+    resolver: Resolver,
+    saved: Mutex<Vec<Saved>>,
+    speech: Mutex<Option<EngineClient>>,
+}
+
+fn hex(key: &[u8; 32]) -> String {
+    key.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn unhex(text: &str) -> Option<[u8; 32]> {
+    if text.len() != 64 || !text.is_ascii() {
+        return None;
+    }
+    let mut key = [0u8; 32];
+    for (index, byte) in key.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16).ok()?;
+    }
+    Some(key)
+}
+
+fn read(file: &Path) -> Vec<Saved> {
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return Vec::new();
+    };
+    serde_json::from_str::<Value>(&text)
+        .ok()
+        .and_then(|value| {
+            Some(
+                value
+                    .as_array()?
+                    .iter()
+                    .filter_map(|entry| {
+                        Some(Saved {
+                            name: entry.get("name")?.as_str()?.to_owned(),
+                            address: entry.get("address")?.as_str()?.to_owned(),
+                            key: unhex(entry.get("key")?.as_str()?)?,
+                        })
+                    })
+                    .collect(),
+            )
+        })
+        .unwrap_or_default()
+}
+
+fn address_of(typed: &str) -> Result<String, MobileError> {
+    let typed = typed.trim();
+    if typed.is_empty() || typed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(MobileError::invalid(
+            "Enter the address of the computer, such as 192.168.1.20.",
+        ));
+    }
+    let has_port = typed
+        .rsplit_once(':')
+        .is_some_and(|(host, port)| port.parse::<u16>().is_ok() && !host.ends_with(':'));
+    Ok(if has_port {
+        typed.to_owned()
+    } else if typed.contains(':') {
+        format!("[{}]:{DEFAULT_PORT}", typed.trim_matches(['[', ']']))
+    } else {
+        format!("{typed}:{DEFAULT_PORT}")
+    })
+}
+
+fn clean_name(name: &str, fallback: &str) -> String {
+    let name: String = name.chars().filter(|c| !c.is_control()).take(64).collect();
+    let name = name.trim();
+    if name.is_empty() {
+        fallback.to_owned()
+    } else {
+        name.to_owned()
+    }
+}
+
+#[uniffi::export]
+impl RemoteClient {
+    #[uniffi::constructor]
+    pub fn new(data_dir: String) -> Result<Arc<Self>, MobileError> {
+        let data = PathBuf::from(data_dir);
+        if !data.is_absolute() {
+            return Err(MobileError::invalid("data folder must be absolute"));
+        }
+        let config = data.join("config");
+        std::fs::create_dir_all(&config).map_err(MobileError::failed)?;
+        let secrets = Secrets::open(&config).map_err(MobileError::failed)?;
+        let identity = match secrets.noise_private_key() {
+            Some(private) => Identity::from_private(private),
+            None => Identity::generate().and_then(|identity| {
+                secrets
+                    .set_noise_private_key(&identity.private())
+                    .map_err(std::io::Error::other)?;
+                Ok(identity)
+            }),
+        }
+        .map_err(MobileError::failed)?;
+        let file = config.join("desktops.json");
+        Ok(Arc::new(Self {
+            saved: Mutex::new(read(&file)),
+            file,
+            identity,
+            resolver: Resolver::default(),
+            speech: Mutex::new(None),
+        }))
+    }
+
+    pub fn desktops(&self) -> Vec<RemoteDesktop> {
+        lock(&self.saved).iter().map(Saved::desktop).collect()
+    }
+
+    pub fn pair_code(
+        &self,
+        code: String,
+        address: String,
+        name: String,
+    ) -> Result<RemoteDesktop, MobileError> {
+        let code: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+        if code.len() != 8 || !code.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(MobileError::invalid("Enter the 8-digit code."));
+        }
+        let address = address_of(&address)?;
+        let session = RemoteStream::connect_code(
+            address.clone(),
+            &self.identity,
+            &code,
+            PAIR_TIMEOUT,
+            &self.resolver,
+        )
+        .map_err(|_| {
+            MobileError::failed(
+                "The code did not pair. Check the code and the address, and keep pairing open on the computer.",
+            )
+        })?;
+        self.keep(session, address, &name)
+    }
+
+    pub fn pair_qr(&self, payload: String, name: String) -> Result<RemoteDesktop, MobileError> {
+        let offer = QrPayload::parse(&payload).map_err(|_| {
+            MobileError::invalid("This is not a Hushpen pairing code, or it expired.")
+        })?;
+        let address = address_of(&format!("{}:{}", offer.host, offer.port))?;
+        let session = RemoteStream::connect_qr(
+            address.clone(),
+            &self.identity,
+            &offer,
+            PAIR_TIMEOUT,
+            &self.resolver,
+        )
+        .map_err(|_| {
+            MobileError::failed(
+                "The computer did not answer. Stay on the same network and try again.",
+            )
+        })?;
+        self.keep(session, address, &name)
+    }
+
+    pub fn rename(&self, id: String, name: String) -> Result<(), MobileError> {
+        let mut saved = lock(&self.saved);
+        let entry = saved
+            .iter_mut()
+            .find(|entry| entry.id() == id)
+            .ok_or_else(|| MobileError::invalid("the computer was not found"))?;
+        entry.name = clean_name(&name, &entry.name);
+        self.write(&saved)
+    }
+
+    pub fn forget(&self, id: String) -> Result<(), MobileError> {
+        self.release();
+        let mut saved = lock(&self.saved);
+        saved.retain(|entry| entry.id() != id);
+        self.write(&saved)
+    }
+
+    pub fn ping(&self, id: String) -> Result<u32, MobileError> {
+        let start = Instant::now();
+        drop(self.connect(&id)?);
+        Ok(u32::try_from(start.elapsed().as_millis()).unwrap_or(u32::MAX))
+    }
+
+    pub fn transcribe(
+        &self,
+        id: String,
+        wav_path: String,
+        model_id: String,
+        language: Option<String>,
+        prompt: Option<String>,
+    ) -> Result<Transcript, MobileError> {
+        let wav_path = PathBuf::from(wav_path);
+        if !wav_path.is_absolute() || !wav_path.is_file() {
+            return Err(MobileError::invalid(
+                "recording must be an absolute file path",
+            ));
+        }
+        let entry = catalog::embedded()
+            .whisper(&model_id)
+            .ok_or_else(|| MobileError::invalid("unknown speech model"))?;
+        let language = hushpen_engine::dictation_language(
+            &model_id,
+            language
+                .as_deref()
+                .filter(|code| entry.supports_language(code))
+                .unwrap_or(hushpen_core::language::AUTO),
+        );
+        let client = EngineClient::start_link(
+            Link::Remote(RemoteSpec::new(self.connect(&id)?, WorkerKind::Speech)),
+            Timing::default(),
+            EngineLog::discard(),
+        );
+        *lock(&self.speech) = Some(client.clone());
+        let loaded = client
+            .load_model(LoadSpec {
+                path: PathBuf::from(&entry.files[0].file),
+                gpu: true,
+                threads: 4,
+                idle: Idle::KEEP,
+                keep: false,
+            })
+            .wait_timeout(LOAD_TIMEOUT);
+        let outcome = match loaded {
+            Some(Ok(_)) => {
+                let job = client.transcribe(TranscribeSpec {
+                    wav_path,
+                    language,
+                    prompt,
+                });
+                match job.wait_timeout(SPEECH_TIMEOUT) {
+                    Some(JobOutcome::Done(done)) => Ok(Transcript {
+                        text: done.text,
+                        language: done.language,
+                        audio_ms: done.audio_ms,
+                    }),
+                    Some(JobOutcome::Cancelled) => Err(MobileError::failed("dictation cancelled")),
+                    Some(JobOutcome::Failed(failure))
+                        if failure.code == hushpen_core::error::ENGINE_NO_SPEECH =>
+                    {
+                        Ok(Transcript {
+                            text: String::new(),
+                            language: String::new(),
+                            audio_ms: 0,
+                        })
+                    }
+                    Some(JobOutcome::Failed(failure)) => Err(MobileError::failed(failure.detail)),
+                    None => {
+                        job.cancel();
+                        Err(MobileError::failed("The computer took too long."))
+                    }
+                }
+            }
+            Some(Err(failure)) => Err(MobileError::failed(format!(
+                "The computer could not load the speech model: {}",
+                failure.detail
+            ))),
+            None => Err(MobileError::failed(
+                "The computer did not load the speech model in time.",
+            )),
+        };
+        lock(&self.speech).take();
+        client.shutdown();
+        outcome
+    }
+
+    pub fn cancel(&self) {
+        self.release();
+    }
+
+    pub fn cleanup(
+        &self,
+        id: String,
+        raw: String,
+        options: CleanupOptions,
+        prompt: String,
+    ) -> Result<CleanupResult, MobileError> {
+        let tuned = tuned(&options, prompt)?;
+        let rule = options.rule_text(&raw)?;
+        if rule.is_empty() {
+            return Ok(result(rule, Outcome::Off));
+        }
+        let Some((file, family)) = model(false) else {
+            return Ok(result(rule, Outcome::Unavailable));
+        };
+        let work = LlmWork::Cleanup {
+            system: cleanup_prompt(Target::Local(family), &tuned, &[]).job_system(),
+            user: rule.clone(),
+            max_tokens: 512,
+        };
+        Ok(match self.llm(&id, file, family, work) {
+            Ok(LlmOutcome::Done(done)) => match guard::check(&rule, &done.text) {
+                Ok(text) => result(text, Outcome::Used),
+                Err(_) => result(rule, Outcome::GuardRejected),
+            },
+            Ok(LlmOutcome::Failed(failure)) => result(rule, Outcome::of_failure(&failure.code)),
+            Ok(LlmOutcome::Cancelled) | Err(_) => result(rule, Outcome::Unavailable),
+        })
+    }
+
+    pub fn rewrite(
+        &self,
+        id: String,
+        text: String,
+        instruction: String,
+    ) -> Result<CleanupResult, MobileError> {
+        check_edit(&text, &instruction)?;
+        let (file, family) =
+            model(true).ok_or_else(|| MobileError::failed("no model can edit text"))?;
+        let work = LlmWork::Command {
+            instruction,
+            max_tokens: edit_max_tokens(&text),
+            selection: text.clone(),
+        };
+        match self.llm(&id, file, family, work)? {
+            LlmOutcome::Done(done) => Ok(edited(text, &done.text)),
+            LlmOutcome::Failed(failure) => Err(MobileError::failed(failure.detail)),
+            LlmOutcome::Cancelled => Err(MobileError::failed("The edit was cancelled.")),
+        }
+    }
+}
+
+fn model(edits: bool) -> Option<(String, PromptFamily)> {
+    catalog::embedded().llm.iter().find_map(|entry| {
+        let file = entry.files.first()?.file.clone();
+        let family = PromptFamily::from_model_name(&file)?;
+        (family.follows_instructions() == edits).then_some((file, family))
+    })
+}
+
+impl RemoteClient {
+    fn write(&self, saved: &[Saved]) -> Result<(), MobileError> {
+        let value: Vec<Value> = saved
+            .iter()
+            .map(|entry| json!({"name": entry.name, "address": entry.address, "key": entry.id()}))
+            .collect();
+        let temporary = self.file.with_extension("json.tmp");
+        std::fs::write(&temporary, Value::Array(value).to_string()).map_err(MobileError::failed)?;
+        std::fs::rename(&temporary, &self.file).map_err(MobileError::failed)
+    }
+
+    fn keep(
+        &self,
+        session: Session,
+        address: String,
+        name: &str,
+    ) -> Result<RemoteDesktop, MobileError> {
+        let entry = Saved {
+            name: clean_name(
+                name,
+                &clean_name(
+                    session.computer_name.as_deref().unwrap_or_default(),
+                    "Computer",
+                ),
+            ),
+            address,
+            key: session.peer_key,
+        };
+        drop(session);
+        let mut saved = lock(&self.saved);
+        saved.retain(|other| other.key != entry.key);
+        saved.push(entry.clone());
+        self.write(&saved)?;
+        Ok(entry.desktop())
+    }
+
+    fn release(&self) {
+        if let Some(client) = lock(&self.speech).take() {
+            client.shutdown();
+        }
+    }
+
+    fn connect(&self, id: &str) -> Result<RemoteStream, MobileError> {
+        let entry = lock(&self.saved)
+            .iter()
+            .find(|entry| entry.id() == id)
+            .cloned()
+            .ok_or_else(|| MobileError::invalid("the computer was not found"))?;
+        RemoteStream::connect(
+            entry.address,
+            &self.identity,
+            entry.key,
+            None,
+            CONNECT_TIMEOUT,
+            &self.resolver,
+        )
+        .map(|session| session.stream)
+        .map_err(|_| MobileError::failed(format!("{} could not be reached.", entry.name)))
+    }
+
+    fn llm(
+        &self,
+        id: &str,
+        file: String,
+        family: PromptFamily,
+        work: LlmWork,
+    ) -> Result<LlmOutcome, MobileError> {
+        let client = LlmClient::start_link(
+            Link::Remote(RemoteSpec::new(self.connect(id)?, WorkerKind::Cleanup)),
+            Timing::llm(),
+            EngineLog::discard(),
+        );
+        let spec = LlmSpec {
+            family: Some(family.as_str().into()),
+            gpu: true,
+            ..LlmSpec::new(PathBuf::from(file))
+        };
+        let outcome = match client.load_model(spec).wait_timeout(LOAD_TIMEOUT) {
+            Some(Ok(_)) => {
+                let job = client.run(work);
+                job.wait_timeout(CLEANUP_TIMEOUT).ok_or_else(|| {
+                    job.cancel();
+                    MobileError::failed("The computer took too long.")
+                })
+            }
+            Some(Err(failure)) => Err(MobileError::failed(format!(
+                "The computer could not load the AI model: {}",
+                failure.detail
+            ))),
+            None => Err(MobileError::failed(
+                "The computer did not load the AI model in time.",
+            )),
+        };
+        client.shutdown();
+        outcome
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    struct Computer {
+        identity: Identity,
+        listener: TcpListener,
+        port: u16,
+    }
+
+    impl Computer {
+        fn new() -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            Self {
+                identity: Identity::generate().unwrap(),
+                listener,
+                port,
+            }
+        }
+
+        fn offer(&self) -> hushpen_remote::PairOffer {
+            let mut offer = hushpen_remote::PairOffer::new(
+                "127.0.0.1".into(),
+                self.port,
+                self.identity.public(),
+                hushpen_store::time::now_unix_ms() / 1000 + 120,
+            )
+            .unwrap();
+            offer.open_window("Studio Mac").unwrap();
+            offer
+        }
+
+        fn accept(
+            &self,
+            pins: Vec<[u8; 32]>,
+            offer: Option<hushpen_remote::PairOffer>,
+        ) -> std::thread::JoinHandle<Option<[u8; 32]>> {
+            let listener = self.listener.try_clone().unwrap();
+            let identity = Identity::from_private(self.identity.private()).unwrap();
+            std::thread::spawn(move || {
+                let (socket, _) = listener.accept().unwrap();
+                let mut offer = offer;
+                RemoteStream::accept(
+                    socket,
+                    &identity,
+                    &pins,
+                    offer.as_mut(),
+                    Duration::from_secs(3),
+                )
+                .ok()
+                .map(|session| session.peer_key)
+            })
+        }
+    }
+
+    #[test]
+    fn it_pairs_by_code_and_by_qr_then_reaches_only_the_saved_computer() {
+        let folder = tempfile::tempdir().unwrap();
+        let data = folder.path().to_string_lossy().into_owned();
+        let client = RemoteClient::new(data.clone()).unwrap();
+        assert!(client.desktops().is_empty());
+        assert!(
+            client
+                .pair_code("1234".into(), "127.0.0.1".into(), String::new())
+                .is_err()
+        );
+        assert!(
+            client
+                .pair_code("12345678".into(), " ".into(), String::new())
+                .is_err()
+        );
+
+        let computer = Computer::new();
+        let offer = computer.offer();
+        let code = offer.code().to_owned();
+        let peer = computer.accept(Vec::new(), Some(offer));
+        let desktop = client
+            .pair_code(
+                format!("{} {}", &code[..4], &code[4..]),
+                format!("127.0.0.1:{}", computer.port),
+                String::new(),
+            )
+            .unwrap();
+        let phone = peer.join().unwrap().unwrap();
+        assert_eq!(phone, client.identity.public());
+        assert_eq!(desktop.name, "Studio Mac");
+        assert_eq!(desktop.id, hex(&computer.identity.public()));
+
+        let offer = computer.offer();
+        let payload = offer.qr_payload();
+        let peer = computer.accept(Vec::new(), Some(offer));
+        let again = client.pair_qr(payload, "Desk".into()).unwrap();
+        peer.join().unwrap().unwrap();
+        assert_eq!(
+            (again.id.as_str(), again.name.as_str()),
+            (desktop.id.as_str(), "Desk")
+        );
+        assert_eq!(client.desktops().len(), 1);
+
+        let peer = computer.accept(vec![phone], None);
+        client.ping(desktop.id.clone()).unwrap();
+        assert_eq!(peer.join().unwrap(), Some(phone));
+
+        client
+            .rename(desktop.id.clone(), " Studio ".into())
+            .unwrap();
+        let reopened = RemoteClient::new(data).unwrap();
+        assert_eq!(reopened.identity.public(), phone);
+        assert_eq!(
+            reopened.desktops(),
+            [RemoteDesktop {
+                id: desktop.id.clone(),
+                name: "Studio".into(),
+                address: format!("127.0.0.1:{}", computer.port),
+            }]
+        );
+        reopened.forget(desktop.id.clone()).unwrap();
+        assert!(reopened.desktops().is_empty());
+        assert!(reopened.ping(desktop.id).is_err());
+    }
+
+    #[test]
+    fn addresses_get_the_default_port_and_models_match_the_job() {
+        assert_eq!(address_of("192.168.1.20").unwrap(), "192.168.1.20:47321");
+        assert_eq!(address_of(" mac.local:5000 ").unwrap(), "mac.local:5000");
+        assert_eq!(address_of("fe80::1").unwrap(), "[fe80::1]:47321");
+        assert!(address_of("two words").is_err());
+        assert_eq!(model(false).unwrap().1, PromptFamily::S1Mini);
+        assert_eq!(model(true).unwrap().1, PromptFamily::Qwen35);
+        assert_eq!(unhex(&hex(&[7; 32])), Some([7; 32]));
+        assert_eq!(unhex("zz"), None);
+    }
+}

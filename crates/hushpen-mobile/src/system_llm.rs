@@ -1,6 +1,8 @@
 use crate::{LocalCleanup, MobileError, lock};
 use hushpen_core::cleanup::{self, guard, outcome::Outcome};
-use hushpen_core::llm_prompt::{CLEANUP_SYSTEM, Controls, Profile};
+use hushpen_core::llm_prompt::{
+    self, CLEANUP_SYSTEM, COMMAND_SYSTEM, Controls, Profile, Tuned, valid_prompt,
+};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
@@ -50,6 +52,43 @@ impl CleanupOptions {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CleanupProfile {
+    pub key: String,
+    pub label: String,
+    pub prompt: String,
+}
+
+#[uniffi::export]
+pub fn cleanup_profiles() -> Vec<CleanupProfile> {
+    Profile::ALL
+        .into_iter()
+        .map(|profile| CleanupProfile {
+            key: profile.key().into(),
+            label: profile.label().into(),
+            prompt: profile.prompt().into(),
+        })
+        .collect()
+}
+
+#[uniffi::export]
+pub fn valid_cleanup_prompt(prompt: String) -> bool {
+    valid_prompt(&prompt)
+}
+
+pub(crate) fn tuned(options: &CleanupOptions, prompt: String) -> Result<Tuned, MobileError> {
+    let mut tuned = Tuned::built_in(options.profile()?);
+    if valid_prompt(&prompt) {
+        tuned.prompt = prompt;
+    }
+    Ok(tuned)
+}
+
+pub(crate) enum Local {
+    Tuned(Tuned),
+    Instructions,
+}
+
 #[derive(uniffi::Object)]
 pub struct SystemCleanup {
     system: Arc<dyn SystemLlm>,
@@ -85,13 +124,41 @@ impl SystemCleanup {
         raw: String,
         options: CleanupOptions,
     ) -> Result<CleanupResult, MobileError> {
-        let profile = options.profile()?;
+        self.clean_prompted(raw, options, String::new())
+    }
+
+    pub fn clean_prompted(
+        &self,
+        raw: String,
+        options: CleanupOptions,
+        prompt: String,
+    ) -> Result<CleanupResult, MobileError> {
+        let tuned = tuned(&options, prompt)?;
         self.run(
             options.rule_text(&raw)?,
-            profile.prompt().to_owned(),
+            tuned.prompt.clone(),
             CLEANUP_TIMEOUT,
-            Some(profile),
+            Local::Tuned(tuned),
         )
+    }
+
+    pub fn rewrite(&self, text: String, instruction: String) -> Result<CleanupResult, MobileError> {
+        check_edit(&text, &instruction)?;
+        let user = llm_prompt::command_user(&instruction, &text);
+        let answer = self.invoke(CLEANUP_TIMEOUT, move |system| {
+            system
+                .available()
+                .then(|| system.cleanup(user, COMMAND_SYSTEM.to_owned()))
+        });
+        Ok(match answer {
+            Ok(Some(Ok(output))) => edited(text, &output),
+            Ok(None) => match lock(&self.local).clone() {
+                Some(local) => local.rewrite(text, instruction)?,
+                None => result(text, Outcome::Unavailable),
+            },
+            Ok(Some(Err(_))) => result(text, Outcome::Error),
+            Err(outcome) => result(text, outcome),
+        })
     }
 
     pub fn set_local(&self, local: Option<Arc<LocalCleanup>>) {
@@ -118,7 +185,7 @@ impl SystemCleanup {
             rule,
             CLEANUP_SYSTEM.to_owned(),
             timeout,
-            Some(Profile::General),
+            Local::Tuned(Tuned::built_in(Profile::General)),
         )
     }
 
@@ -127,7 +194,7 @@ impl SystemCleanup {
         text: String,
         instructions: String,
     ) -> Result<CleanupResult, MobileError> {
-        self.run(text, instructions, CLEANUP_TIMEOUT, None)
+        self.run(text, instructions, CLEANUP_TIMEOUT, Local::Instructions)
     }
 
     fn run(
@@ -135,7 +202,7 @@ impl SystemCleanup {
         rule: String,
         mut instructions: String,
         timeout: Duration,
-        local_profile: Option<Profile>,
+        local_job: Local,
     ) -> Result<CleanupResult, MobileError> {
         if rule.len() > 1024 * 1024 || instructions.len() > 1024 * 1024 {
             return Err(MobileError::invalid(
@@ -159,9 +226,11 @@ impl SystemCleanup {
                     Err(_) => result(rule, Outcome::GuardRejected),
                 },
                 Ok(None) => match local {
-                    Some(local) => match local_profile {
-                        Some(profile) => local.clean_rule(rule, profile)?,
-                        None => local.clean_with_instructions(rule, local_instructions)?,
+                    Some(local) => match local_job {
+                        Local::Tuned(tuned) => local.clean_tuned(rule, &tuned)?,
+                        Local::Instructions => {
+                            local.clean_with_instructions(rule, local_instructions)?
+                        }
                     },
                     None => result(rule, Outcome::Unavailable),
                 },
@@ -230,6 +299,41 @@ pub fn clean_text_with(
             Ok(result(options.rule_text(&raw)?, Outcome::Off))
         }
     }
+}
+
+#[uniffi::export]
+pub fn clean_text_prompted(
+    raw: String,
+    system: Option<Arc<SystemCleanup>>,
+    options: CleanupOptions,
+    prompt: String,
+) -> Result<CleanupResult, MobileError> {
+    match system {
+        Some(system) => system.clean_prompted(raw, options, prompt),
+        None => clean_text_with(raw, None, options),
+    }
+}
+
+pub(crate) fn check_edit(text: &str, instruction: &str) -> Result<(), MobileError> {
+    if text.trim().is_empty() || instruction.trim().is_empty() {
+        return Err(MobileError::invalid("there is no text or instruction"));
+    }
+    if text.len() > 1024 * 1024 || instruction.len() > 4096 {
+        return Err(MobileError::invalid("the text or instruction is too long"));
+    }
+    Ok(())
+}
+
+pub(crate) fn edited(text: String, output: &str) -> CleanupResult {
+    match guard::check_command(&text, &llm_prompt::clean_output(output)) {
+        Ok(edit) => result(edit, Outcome::Used),
+        Err(_) => result(text, Outcome::GuardRejected),
+    }
+}
+
+pub(crate) fn edit_max_tokens(text: &str) -> u32 {
+    let tokens = (text.chars().count() * 3 / 2 + 40).clamp(64, 1024);
+    u32::try_from(tokens).unwrap_or(1024)
 }
 
 pub(crate) fn rule_text(raw: &str) -> Result<String, MobileError> {
@@ -449,5 +553,94 @@ mod tests {
             (result.text.as_str(), result.outcome.as_str()),
             ("hello full stop", "guard_rejected")
         );
+    }
+
+    #[test]
+    fn a_custom_prompt_reaches_the_system_model_and_a_bad_one_keeps_the_profile() {
+        struct Recording(Arc<std::sync::Mutex<Vec<String>>>);
+        impl SystemLlm for Recording {
+            fn available(&self) -> bool {
+                true
+            }
+            fn cleanup(&self, text: String, instructions: String) -> Result<String, MobileError> {
+                crate::lock(&self.0).push(instructions);
+                Ok(text)
+            }
+        }
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let system = SystemCleanup::new(Arc::new(Recording(Arc::clone(&seen))));
+        let options = || CleanupOptions {
+            rules: true,
+            spoken_punctuation: true,
+            profile: "email".into(),
+        };
+        for prompt in [
+            "Write like a pirate.".to_owned(),
+            "  ".into(),
+            "x".repeat(4001),
+        ] {
+            let cleaned = clean_text_prompted(
+                "um hello".into(),
+                Some(Arc::clone(&system)),
+                options(),
+                prompt,
+            )
+            .unwrap();
+            assert_eq!(cleaned.outcome, "used");
+        }
+        assert_eq!(
+            *crate::lock(&seen),
+            [
+                "Write like a pirate.",
+                Profile::Email.prompt(),
+                Profile::Email.prompt()
+            ]
+        );
+        let off = clean_text_prompted("um hello".into(), None, options(), "Anything.".into());
+        assert_eq!(off.unwrap().outcome, "off");
+        assert_eq!(cleanup_profiles().len(), 4);
+        assert_eq!(cleanup_profiles()[1].key, "message");
+        assert!(valid_cleanup_prompt("Fix it.".into()));
+        assert!(!valid_cleanup_prompt(" ".into()));
+    }
+
+    #[test]
+    fn rewrite_sends_the_command_prompt_and_keeps_the_text_when_it_cannot_edit() {
+        struct Editor(Arc<std::sync::Mutex<Vec<(String, String)>>>);
+        impl SystemLlm for Editor {
+            fn available(&self) -> bool {
+                true
+            }
+            fn cleanup(&self, text: String, instructions: String) -> Result<String, MobileError> {
+                crate::lock(&self.0).push((text, instructions));
+                Ok("<think></think>Dear team, the report is ready.".into())
+            }
+        }
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let system = SystemCleanup::new(Arc::new(Editor(Arc::clone(&seen))));
+        let done = system
+            .rewrite("hey the report is ready".into(), "make it formal".into())
+            .unwrap();
+        assert_eq!(
+            (done.text.as_str(), done.outcome.as_str()),
+            ("Dear team, the report is ready.", "used")
+        );
+        assert_eq!(
+            *crate::lock(&seen),
+            [(
+                "Instruction: make it formal\n\nText:\nhey the report is ready".to_owned(),
+                COMMAND_SYSTEM.to_owned()
+            )]
+        );
+        let none = SystemCleanup::new(Arc::new(System(false, Ok("unused".into()))));
+        let kept = none.rewrite("keep me".into(), "shorter".into()).unwrap();
+        assert_eq!(
+            (kept.text.as_str(), kept.outcome.as_str()),
+            ("keep me", "unavailable")
+        );
+        assert!(none.rewrite(" ".into(), "shorter".into()).is_err());
+        assert!(none.rewrite("text".into(), String::new()).is_err());
+        assert_eq!(edit_max_tokens("hi"), 64);
+        assert_eq!(edit_max_tokens(&"word ".repeat(400)), 1024);
     }
 }

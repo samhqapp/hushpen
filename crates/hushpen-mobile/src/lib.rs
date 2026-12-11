@@ -8,6 +8,8 @@ mod host;
 mod local_cleanup;
 mod memory;
 mod models;
+mod online;
+mod remote_client;
 mod system_llm;
 
 pub use dictation::{Dictation, DictationEffect, DictationEvent, DictationSnapshot};
@@ -21,10 +23,15 @@ pub use host::{Host, HostUnloadRule, JobActivity};
 pub use local_cleanup::LocalCleanup;
 pub use models::{
     DownloadProgress, Model, ModelDetails, ModelFacts, ModelKind, ModelRepository, ModelStatus,
-    SpeechLanguage,
+    SpeechLanguage, StoredModel,
 };
+pub use online::{
+    OnlineEndpoint, online_cleanup, online_models, online_rewrite, online_transcribe,
+};
+pub use remote_client::{RemoteClient, RemoteDesktop};
 pub use system_llm::{
-    CleanupOptions, CleanupResult, SystemCleanup, SystemLlm, clean_text, clean_text_with,
+    CleanupOptions, CleanupProfile, CleanupResult, SystemCleanup, SystemLlm, clean_text,
+    clean_text_prompted, clean_text_with, cleanup_profiles, valid_cleanup_prompt,
 };
 
 uniffi::setup_scaffolding!();
