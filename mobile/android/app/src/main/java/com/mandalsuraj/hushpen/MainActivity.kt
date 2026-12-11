@@ -27,6 +27,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.mandalsuraj.hushpen.core.ModelKind
 import com.mandalsuraj.hushpen.screens.DevicesScreen
 import com.mandalsuraj.hushpen.screens.DevicesViewModel
+import com.mandalsuraj.hushpen.screens.DictionaryScreen
+import com.mandalsuraj.hushpen.screens.DictionaryViewModel
 import com.mandalsuraj.hushpen.screens.HomeScreen
 import com.mandalsuraj.hushpen.screens.ModelsScreen
 import com.mandalsuraj.hushpen.screens.ModelsViewModel
@@ -54,6 +56,7 @@ class MainActivity : ComponentActivity() {
                 val models: ModelsViewModel = viewModel(factory = viewModelFactory { initializer { ModelsViewModel(repository) } })
                 val devices: DevicesViewModel = viewModel(factory = viewModelFactory { initializer { DevicesViewModel(repository) } })
                 val settings: SettingsViewModel = viewModel(factory = viewModelFactory { initializer { SettingsViewModel(repository) } })
+                val dictionary: DictionaryViewModel = viewModel(factory = viewModelFactory { initializer { DictionaryViewModel(repository) } })
                 var screen by rememberSaveable { mutableStateOf(Screen.Home) }
                 var requested by rememberSaveable { mutableStateOf(false) }
                 val server by devices.server.collectAsStateWithLifecycle()
@@ -70,7 +73,8 @@ class MainActivity : ComponentActivity() {
                     devices.setServing(on)
                 }
                 val home = { screen = Screen.Home }
-                BackHandler(enabled = screen != Screen.Home, onBack = home)
+                val back = { screen = if (screen == Screen.Dictionary) Screen.Settings else Screen.Home }
+                BackHandler(enabled = screen != Screen.Home, onBack = back)
                 when (screen) {
                     Screen.Home -> HomeScreen(
                         onboardingModel,
@@ -89,9 +93,11 @@ class MainActivity : ComponentActivity() {
                     Screen.Devices -> DevicesScreen(devices, onServing = serve, onBack = home)
                     Screen.Settings -> SettingsScreen(
                         settings,
+                        onDictionary = { screen = Screen.Dictionary },
                         onLicenses = { startActivity(Intent(this, LicensesActivity::class.java)) },
                         onBack = home,
                     )
+                    Screen.Dictionary -> DictionaryScreen(dictionary, onBack = back)
                     Screen.Server -> {
                         val catalog by models.models.collectAsStateWithLifecycle()
                         val selected by models.selectedModel.collectAsStateWithLifecycle()

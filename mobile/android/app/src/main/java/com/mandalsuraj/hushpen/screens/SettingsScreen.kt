@@ -1,11 +1,28 @@
 package com.mandalsuraj.hushpen.screens
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mandalsuraj.hushpen.DictationPrefs
 import com.mandalsuraj.hushpen.R
+import com.mandalsuraj.hushpen.core.SpeechLanguage
 import com.mandalsuraj.hushpen.ime.KeyboardPrefs
 import com.mandalsuraj.hushpen.ime.MicMode
 import com.mandalsuraj.hushpen.ui.GroupScope
@@ -18,11 +35,14 @@ import com.mandalsuraj.hushpen.ui.SectionHeader
 import com.mandalsuraj.hushpen.ui.ToggleItem
 
 @Composable
-fun SettingsScreen(model: SettingsViewModel, onLicenses: () -> Unit, onBack: () -> Unit) {
+fun SettingsScreen(model: SettingsViewModel, onDictionary: () -> Unit, onLicenses: () -> Unit, onBack: () -> Unit) {
     val cleanup by model.cleanupEnabled.collectAsStateWithLifecycle()
     val available by model.systemAvailable.collectAsStateWithLifecycle()
     val keys by model.keyboardPrefs.collectAsStateWithLifecycle()
+    val dictation by model.dictationPrefs.collectAsStateWithLifecycle()
+    val languages by model.speechLanguages.collectAsStateWithLifecycle()
     val notice by model.notice.collectAsStateWithLifecycle()
+    var choosingLanguage by rememberSaveable { mutableStateOf(false) }
 
     ListScreen(title = "Settings", onBack = onBack) {
         Notices(listOfNotNull(notice))
@@ -43,10 +63,20 @@ fun SettingsScreen(model: SettingsViewModel, onLicenses: () -> Unit, onBack: () 
                     onCheckedChange = { model.setCleanup(it) },
                 )
             }
+            toggle("Tidy with rules", "Removes fillers and repeats, adds capitals and periods", R.drawable.ms_check, dictation.rules) { on -> model.updateDictation { it.copy(rules = on) } }
+            toggle("Spoken punctuation", "Say “comma” or “new line” to write it", R.drawable.ms_keyboard, dictation.spokenPunctuation && dictation.rules, enabled = dictation.rules) { on -> model.updateDictation { it.copy(spokenPunctuation = on) } }
+            choice("Writing style", profileLabel(dictation.profile), R.drawable.ms_auto_awesome) {
+                model.updateDictation { it.copy(profile = DictationPrefs.Profiles.next(it.profile)) }
+            }
         }
-        GroupFooter("Without a ready model, rules clean the text. Cleanup stays on this phone.")
+        GroupFooter("Rules always run on this phone. The writing style guides the cleanup model. Without a ready model, rules clean the text.")
         SectionHeader("Dictation")
         ListGroup {
+            choice("Language", languageLabel(dictation.language, languages), R.drawable.ms_language) { choosingLanguage = true }
+            choice("Dictionary", "Names and terms to spell your way", R.drawable.ms_search, onDictionary)
+            choice("Speech threads", if (dictation.threads == 0) "Auto" else "${dictation.threads} threads", R.drawable.ms_bolt_fill) {
+                model.updateDictation { it.copy(threads = DictationPrefs.ThreadChoices.next(it.threads)) }
+            }
             choice("Mic button", micLabel(keys.micMode), R.drawable.ms_mic) { model.updateKeyboard { it.copy(micMode = it.micMode.next()) } }
             toggle("Start dictation when the keyboard opens", "Starts listening as soon as you tap a text field", R.drawable.ms_graphic_eq, keys.autoStart) { on -> model.updateKeyboard { it.copy(autoStart = on) } }
             toggle("Space after dictation", "Adds a space after inserted text", R.drawable.ms_keyboard, keys.trailingSpace) { on -> model.updateKeyboard { it.copy(trailingSpace = on) } }
@@ -85,10 +115,21 @@ fun SettingsScreen(model: SettingsViewModel, onLicenses: () -> Unit, onBack: () 
             }
         }
     }
+    if (choosingLanguage) {
+        LanguageDialog(
+            prefs = dictation,
+            languages = languages,
+            onChoose = { code ->
+                model.updateDictation { it.withLanguage(code) }
+                choosingLanguage = false
+            },
+            onDismiss = { choosingLanguage = false },
+        )
+    }
 }
 
-private fun GroupScope.toggle(headline: String, supporting: String, icon: Int, checked: Boolean, onChange: (Boolean) -> Unit) = row { shape ->
-    ToggleItem(shape = shape, headline = headline, supporting = supporting, supportingLines = 2, icon = icon, checked = checked, onCheckedChange = onChange)
+private fun GroupScope.toggle(headline: String, supporting: String, icon: Int, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) = row { shape ->
+    ToggleItem(shape = shape, headline = headline, supporting = supporting, supportingLines = 2, icon = icon, checked = checked, enabled = enabled, onCheckedChange = onChange)
 }
 
 private fun GroupScope.choice(headline: String, value: String, icon: Int, onClick: () -> Unit) = row { shape ->
@@ -97,7 +138,40 @@ private fun GroupScope.choice(headline: String, value: String, icon: Int, onClic
 
 private inline fun <reified T : Enum<T>> T.next(): T = enumValues<T>().let { it[(ordinal + 1) % it.size] }
 
-private fun List<Int>.next(current: Int): Int = getOrElse(indexOf(current) + 1) { first() }
+private fun <T> List<T>.next(current: T): T = getOrElse(indexOf(current) + 1) { first() }
+
+private fun profileLabel(profile: String) = profile.replaceFirstChar { it.uppercase() }
+
+private fun languageLabel(code: String, languages: List<SpeechLanguage>) = when {
+    code == DictationPrefs.AUTO -> if (languages.size == 1) languages[0].name else "Auto"
+    else -> languages.firstOrNull { it.code == code }?.name ?: "Auto. This model does not know the chosen language."
+}
+
+internal fun languageChoices(languages: List<SpeechLanguage>, recent: List<String>): List<SpeechLanguage> {
+    val recents = recent.mapNotNull { code -> languages.firstOrNull { it.code == code } }
+    return listOf(SpeechLanguage(DictationPrefs.AUTO, "Auto")) + recents + (languages - recents.toSet())
+}
+
+@Composable
+private fun LanguageDialog(prefs: DictationPrefs, languages: List<SpeechLanguage>, onChoose: (String) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Language") },
+        text = {
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+                items(languageChoices(languages, prefs.recentLanguages), key = { it.code }) { language ->
+                    ListItem(
+                        headlineContent = { Text(language.name) },
+                        leadingContent = { RadioButton(selected = language.code == prefs.language, onClick = null) },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier.clickable { onChoose(language.code) },
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
+}
 
 private fun micLabel(mode: MicMode) = when (mode) {
     MicMode.TapAndHold -> "Tap to start and stop, or hold to talk"

@@ -4,7 +4,7 @@ import com.mandalsuraj.hushpen.core.HostUnloadRule
 import com.mandalsuraj.hushpen.core.Model
 import kotlin.math.roundToLong
 
-enum class Screen { Home, Models, Devices, Settings, Server }
+enum class Screen { Home, Models, Devices, Settings, Dictionary, Server }
 
 internal fun ruleName(rule: HostUnloadRule): String = when (rule) {
     HostUnloadRule.KeepLoaded -> "Keep loaded"

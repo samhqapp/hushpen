@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import com.mandalsuraj.hushpen.core.Engine
 import com.mandalsuraj.hushpen.core.LocalCleanup
+import com.mandalsuraj.hushpen.core.ModelKind
 import com.mandalsuraj.hushpen.core.ModelRepository
 import java.io.File
 import java.util.concurrent.Executors
@@ -29,15 +30,26 @@ class PhoneModelsTest {
 
     @Test(timeout = 240_000) fun s1MiniCleansWithTheDesktopPrompt() = cleanup("s1-mini")
 
-    @Test(timeout = 240_000) fun qwenCleansWithTheDesktopPrompt() = cleanup("qwen3.5-2b")
-
     @Test fun catalogUsesThePhonesPhysicalMemoryWithoutModelFixtures() {
         val capacity = memory.totalMem.toULong()
-        val models = ModelRepository.withMemory(data.absolutePath, capacity).models().map { it.id }
-        assertTrue(models.contains("small-q5_1"))
-        assertEquals(capacity >= 6_000_000_000uL, models.contains("large-v3-turbo-q5_0"))
-        assertEquals(capacity >= 4_000_000_000uL, models.contains("s1-mini"))
-        assertEquals(capacity >= 8_000_000_000uL, models.contains("qwen3.5-2b"))
+        val catalog = ModelRepository.withMemory(data.absolutePath, capacity)
+        val models = catalog.models()
+        val ids = models.map { it.id }
+        val speech = listOf(
+            "base-q5_1", "tdt_ctc-110m-q8_0", "small-q5_1", "parakeet-v3-q4_k",
+            "cohere-transcribe-2-nano-q8_0", "large-v3-turbo-q5_0", "nemotron-labs-unified-asr-0.6b-q8_0",
+        )
+        speech.forEach { id ->
+            val peak = ModelRepository.withMemory(data.absolutePath, ULong.MAX_VALUE).facts(id)!!.ramPeakBytes
+            assertEquals(id, capacity >= peak * 3uL, ids.contains(id))
+        }
+        if (capacity >= 5_000_000_000uL) assertEquals(speech + listOf("system", "s1-mini"), ids)
+        assertEquals(capacity >= 4_000_000_000uL, ids.contains("s1-mini"))
+        assertFalse(ids.contains("qwen3.5-2b"))
+        assertFalse(ids.contains("cohere-transcribe-2-q4_k"))
+        val recommended = models.first { it.kind == ModelKind.SPEECH && it.recommended }.id
+        assertEquals(if (ids.contains("cohere-transcribe-2-nano-q8_0")) "cohere-transcribe-2-nano-q8_0" else "parakeet-v3-q4_k", recommended)
+        assertEquals(listOf("en"), catalog.facts("tdt_ctc-110m-q8_0")!!.languages.map { it.code })
     }
 
     @Test(timeout = 60_000) fun selectionsAndDisabledCleanupSurviveRepositoryRestart() = runBlocking {
@@ -91,7 +103,7 @@ class PhoneModelsTest {
     }
 
     private fun cleanup(id: String) {
-        requireModelFixtures(if (id == "qwen3.5-2b") 8_000_000_000 else 4_000_000_000)
+        requireModelFixtures(4_000_000_000)
         val capacity = InstrumentationRegistry.getArguments().getString("catalogMemoryBytes")
             ?.toULong() ?: memory.totalMem.toULong()
         val catalog = ModelRepository.withMemory(data.absolutePath, capacity)

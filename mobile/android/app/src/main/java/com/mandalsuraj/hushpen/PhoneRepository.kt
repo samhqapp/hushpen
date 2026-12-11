@@ -3,18 +3,24 @@ package com.mandalsuraj.hushpen
 import android.content.Context
 import android.app.ActivityManager
 import android.os.Build
+import com.mandalsuraj.hushpen.core.CleanupOptions
+import com.mandalsuraj.hushpen.core.Dictionary
+import com.mandalsuraj.hushpen.core.DictionaryEntry
 import com.mandalsuraj.hushpen.core.DownloadProgress
 import com.mandalsuraj.hushpen.core.Engine
 import com.mandalsuraj.hushpen.core.Host
 import com.mandalsuraj.hushpen.core.HostUnloadRule
+import com.mandalsuraj.hushpen.core.LivePartial
 import com.mandalsuraj.hushpen.core.PairedDesktop
 import com.mandalsuraj.hushpen.core.Model
+import com.mandalsuraj.hushpen.core.ModelFacts
 import com.mandalsuraj.hushpen.core.ModelKind
 import com.mandalsuraj.hushpen.core.ModelStatus
 import com.mandalsuraj.hushpen.core.ModelRepository
 import com.mandalsuraj.hushpen.core.LocalCleanup
+import com.mandalsuraj.hushpen.core.SpeechLanguage
 import com.mandalsuraj.hushpen.core.SystemCleanup
-import com.mandalsuraj.hushpen.core.cleanText
+import com.mandalsuraj.hushpen.core.cleanTextWith
 import com.mandalsuraj.hushpen.ime.HapticStrength
 import com.mandalsuraj.hushpen.ime.KeyboardPrefs
 import com.mandalsuraj.hushpen.ime.KeyboardTheme
@@ -23,11 +29,13 @@ import com.mandalsuraj.hushpen.server.NativeSystemLlm
 import com.mandalsuraj.hushpen.server.ServerController
 import com.mandalsuraj.hushpen.server.ServerState
 import com.mandalsuraj.hushpen.screens.DevicesData
+import com.mandalsuraj.hushpen.screens.DictionaryData
 import com.mandalsuraj.hushpen.screens.ModelsData
 import com.mandalsuraj.hushpen.screens.SettingsData
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,7 +45,7 @@ import kotlinx.coroutines.withContext
 
 data class DownloadState(val modelId: String? = null, val done: ULong = 0u, val total: ULong = 0u, val verifying: Boolean = false)
 
-class PhoneRepository(private val context: Context) : ModelsData, SettingsData, DevicesData {
+class PhoneRepository(private val context: Context) : ModelsData, SettingsData, DevicesData, DictionaryData {
     private val preferences = context.getSharedPreferences("phone", Context.MODE_PRIVATE)
     private val initialization = Mutex()
     private val speech = Mutex()
@@ -48,6 +56,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     private lateinit var nativeSystem: NativeSystemLlm
     private lateinit var system: SystemCleanup
     private lateinit var local: LocalCleanup
+    private lateinit var dictionary: Dictionary
     lateinit var engine: Engine
         private set
     lateinit var host: Host
@@ -67,6 +76,14 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     override val hapticsEnabled: StateFlow<Boolean> = mutableHaptics
     private val mutableKeyboard = MutableStateFlow(readKeyboardPrefs())
     override val keyboardPrefs: StateFlow<KeyboardPrefs> = mutableKeyboard
+    private val mutableDictation = MutableStateFlow(DictationPrefs.read(preferences))
+    override val dictationPrefs: StateFlow<DictationPrefs> = mutableDictation
+    private val mutableLanguages = MutableStateFlow<List<SpeechLanguage>>(emptyList())
+    override val speechLanguages: StateFlow<List<SpeechLanguage>> = mutableLanguages
+    private val mutableWords = MutableStateFlow<List<DictionaryEntry>>(emptyList())
+    override val words: StateFlow<List<DictionaryEntry>> = mutableWords
+    @Volatile var totalMemory: ULong = 0u
+        private set
     private val mutableDownload = MutableStateFlow(DownloadState())
     override val download: StateFlow<DownloadState> = mutableDownload
     private val mutableSystemAvailable = MutableStateFlow(false)
@@ -85,8 +102,12 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             val memory = ActivityManager.MemoryInfo().also {
                 context.getSystemService(ActivityManager::class.java).getMemoryInfo(it)
             }.totalMem.toULong()
+            totalMemory = memory
             catalog = ModelRepository.withMemory(data, memory)
             engine = Engine(data)
+            engine.setThreads(mutableDictation.value.threads.toUInt())
+            dictionary = Dictionary(data)
+            mutableWords.value = dictionary.list()
             local = LocalCleanup(data, memory)
             local.setMemoryBudget(memory)
             val cleanupModels = catalog.models().filter { it.kind == ModelKind.CLEANUP }
@@ -107,6 +128,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             if (mutableSelected.value.isEmpty()) {
                 mutableSelected.value = mutableModels.value.firstOrNull { it.kind == ModelKind.SPEECH && it.recommended }?.id.orEmpty()
             }
+            mutableLanguages.value = languagesOf(mutableSelected.value)
             mutableRules.value = host.allowedUnloadRules()
             mutableSystemAvailable.value = system.available()
             mutableClients.value = host.pairedClients()
@@ -209,8 +231,15 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
                 error("Could not save the speech model.")
             }
             mutableSelected.value = id
+            mutableLanguages.value = languagesOf(id)
         }
     }
+
+    fun modelFacts(id: String): ModelFacts? = if (ready) catalog.facts(id) else null
+
+    private fun languagesOf(id: String) = catalog.facts(id)?.languages.orEmpty()
+
+    private fun language() = mutableDictation.value.language.takeIf { it != DictationPrefs.AUTO }
 
     suspend fun loadSelectedModel() = withContext(Dispatchers.IO) {
         initialize()
@@ -221,16 +250,59 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         initialize()
         speech.withLock {
             currentCoroutineContext().ensureActive()
-            engine.load(mutableSelected.value)
+            val model = mutableSelected.value
+            engine.load(model)
             currentCoroutineContext().ensureActive()
-            engine.transcribe(wav.absolutePath, null).text
+            engine.transcribeWith(wav.absolutePath, language(), dictionary.prompt(model)).text
         }
     }
 
+    suspend fun startLive(wav: File, onPartial: (String) -> Unit): ULong = withContext(Dispatchers.IO) {
+        initialize()
+        speech.withLock {
+            val model = mutableSelected.value
+            engine.load(model)
+            var waited = 0
+            while (wav.length() < 44 && waited < 1_000) {
+                delay(10)
+                waited += 10
+            }
+            engine.startLive(wav.absolutePath, language(), dictionary.prompt(model), object : LivePartial {
+                override fun text(text: String) = onPartial(text)
+            })
+        }
+    }
+
+    suspend fun finishLive(job: ULong): String = withContext(Dispatchers.IO) { engine.finishLive(job).text }
+
     suspend fun cleanup(raw: String): String = withContext(Dispatchers.IO) {
         initialize()
-        if (mutableCleanup.value) releaseSpeech()
-        cleanText(raw, if (mutableCleanup.value) system else null).text
+        val prefs = mutableDictation.value
+        val enabled = mutableCleanup.value
+        if (enabled && !nativeSystem.available() && local.ready()) releaseSpeech()
+        val cleaned = cleanTextWith(raw, if (enabled) system else null, CleanupOptions(prefs.rules, prefs.spokenPunctuation, prefs.profile)).text
+        dictionary.apply(cleaned)
+    }
+
+    override suspend fun setDictationPrefs(prefs: DictationPrefs) = withContext(Dispatchers.IO) {
+        initialize()
+        val previous = mutableDictation.value
+        if (prefs.threads != previous.threads) speech.withLock { engine.setThreads(prefs.threads.toUInt()) }
+        check(prefs.write(preferences.edit()).commit()) { "Could not save the dictation settings." }
+        mutableDictation.value = prefs
+    }
+
+    override suspend fun addWord(phrase: String, heardAs: String?) = changeWords { dictionary.add(phrase, heardAs) }
+    override suspend fun updateWord(id: Long, phrase: String, heardAs: String?) = changeWords { dictionary.update(id, phrase, heardAs) }
+    override suspend fun deleteWord(id: Long) = changeWords { dictionary.delete(id) }
+
+    private suspend fun changeWords(change: () -> Unit) = withContext(Dispatchers.IO) {
+        initialize()
+        try {
+            change()
+        } finally {
+            mutableWords.value = dictionary.list()
+        }
     }
 
     override suspend fun setCleanup(enabled: Boolean) = withContext(Dispatchers.IO) {

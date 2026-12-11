@@ -5,6 +5,8 @@
 - The Android keyboard looks, sounds, and feels like the iPhone keyboard: iOS colors and keys, a globe key, key previews, accents on long press, a space bar trackpad, a double space period, and delete that speeds up to whole words.
 - Android dictation starts transcribing as soon as you finish: the keyboard loads the speech model when it opens and keeps it ready for a time you choose.
 - A dictation keeps going when the app restarts its text field, and dictated text gets a space before and after it.
+- Android offers more speech models: Whisper Base, Small, and Large v3 Turbo, Parakeet TDT CTC 110M, Parakeet v3, Cohere Transcribe 2 Nano, and Nemotron Unified. Cohere Transcribe 2 Nano is the suggested model.
+- Android Settings has a dictation language with your recent choices, cleanup rules, spoken punctuation, a writing style, a speech thread count, and a dictionary of words to spell your way.
 - Settings has every keyboard option: key sounds, haptic strength, previews, number hints, auto capitalization, caps lock, the period shortcut, the trackpad, appearance, the mic button mode, and dictation on open.
 
 ## 2.6.2

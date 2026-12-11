@@ -1,10 +1,13 @@
 package com.mandalsuraj.hushpen.screens
 
+import com.mandalsuraj.hushpen.DictationPrefs
 import com.mandalsuraj.hushpen.DownloadState
+import com.mandalsuraj.hushpen.core.DictionaryEntry
 import com.mandalsuraj.hushpen.core.Model
 import com.mandalsuraj.hushpen.core.HostUnloadRule
 import com.mandalsuraj.hushpen.core.PairedDesktop
 import com.mandalsuraj.hushpen.core.PairingState
+import com.mandalsuraj.hushpen.core.SpeechLanguage
 import com.mandalsuraj.hushpen.ime.HapticStrength
 import com.mandalsuraj.hushpen.ime.KeyboardPrefs
 import com.mandalsuraj.hushpen.server.ServerState
@@ -96,6 +99,42 @@ class ScreenViewModelsTest {
         model.setHaptics(false)
         advanceUntilIdle()
         assertEquals(KeyboardPrefs(sound = true, haptics = false, hapticStrength = HapticStrength.Strong, warmMinutes = 15), model.keyboardPrefs.value)
+    }
+
+    @Test fun dictationOptionsSaveTogetherAndRememberRecentLanguages() = runTest(dispatcher) {
+        val data = FakeSettings()
+        val model = SettingsViewModel(data)
+        model.updateDictation { it.withLanguage("de").copy(rules = false, profile = "email", threads = 4) }
+        advanceUntilIdle()
+        model.updateDictation { it.withLanguage("hi") }
+        advanceUntilIdle()
+        model.updateDictation { it.withLanguage(DictationPrefs.AUTO) }
+        advanceUntilIdle()
+        assertEquals(DictationPrefs("auto", listOf("hi", "de"), rules = false, profile = "email", threads = 4), model.dictationPrefs.value)
+        assertEquals(listOf("auto", "hi", "de", "en"), languageChoices(model.speechLanguages.value, listOf("hi", "ja", "de")).map { it.code })
+        assertEquals((1..7).map { "l$it" }.takeLast(5).reversed(), (1..7).fold(DictationPrefs()) { prefs, index -> prefs.withLanguage("l$index") }.recentLanguages)
+        data.fail = true
+        model.updateDictation { it.copy(threads = 6) }
+        advanceUntilIdle()
+        assertEquals(4, model.dictationPrefs.value.threads)
+        assertEquals("Storage full", model.notice.value)
+    }
+
+    @Test fun dictionaryWordsAreAddedEditedAndDeleted() = runTest(dispatcher) {
+        val data = FakeDictionary()
+        val model = DictionaryViewModel(data)
+        model.save(null, "Hushpen", " hush pen ")
+        model.save(null, "Gurugram", "  ")
+        advanceUntilIdle()
+        assertEquals(listOf(DictionaryEntry(1, "Hushpen", "hush pen"), DictionaryEntry(2, "Gurugram", null)), model.words.value)
+        model.save(2, "Gurgaon", "gurugram")
+        model.delete(1)
+        advanceUntilIdle()
+        assertEquals(listOf(DictionaryEntry(2, "Gurgaon", "gurugram")), model.words.value)
+        data.fail = true
+        model.save(null, " ", "")
+        advanceUntilIdle()
+        assertEquals("Enter the word or phrase to write.", model.notice.value)
     }
 
     @Test fun settingsSaveFailureKeepsTheOldValue() = runTest(dispatcher) {
@@ -228,6 +267,8 @@ class ScreenViewModelsTest {
         override val hapticsEnabled = MutableStateFlow(true)
         override val systemAvailable = MutableStateFlow(false)
         override val keyboardPrefs = MutableStateFlow(KeyboardPrefs())
+        override val dictationPrefs = MutableStateFlow(DictationPrefs())
+        override val speechLanguages = MutableStateFlow(listOf(SpeechLanguage("en", "English"), SpeechLanguage("de", "German"), SpeechLanguage("hi", "Hindi")))
         var fail = false
         override suspend fun setCleanup(enabled: Boolean) {
             check(!fail) { "Storage full" }
@@ -238,6 +279,24 @@ class ScreenViewModelsTest {
             keyboardPrefs.value = prefs
             hapticsEnabled.value = prefs.haptics
         }
+        override suspend fun setDictationPrefs(prefs: DictationPrefs) {
+            check(!fail) { "Storage full" }
+            dictationPrefs.value = prefs
+        }
+    }
+
+    private class FakeDictionary : DictionaryData {
+        override val words = MutableStateFlow<List<DictionaryEntry>>(emptyList())
+        var fail = false
+        override suspend fun initialize() = Unit
+        override suspend fun addWord(phrase: String, heardAs: String?) {
+            check(!fail) { "Enter the word or phrase to write." }
+            words.value += DictionaryEntry(words.value.size + 1L, phrase, heardAs)
+        }
+        override suspend fun updateWord(id: Long, phrase: String, heardAs: String?) {
+            words.value = words.value.map { if (it.id == id) DictionaryEntry(id, phrase, heardAs) else it }
+        }
+        override suspend fun deleteWord(id: Long) { words.value = words.value.filter { it.id != id } }
     }
 
     private class FakeDevices : DevicesData {
