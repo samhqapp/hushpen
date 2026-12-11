@@ -150,13 +150,15 @@ fn start_effects(session: u64) -> Vec<Effect> {
     vec![Effect::StartCapture { session }, Effect::Cue(Cue::Start)]
 }
 
+/// The end sound, at the final outcome of a run and never at the stop key.
+const STOP_CUE: Effect = Effect::Cue(Cue::Stop);
+
 fn stop_effects() -> Vec<Effect> {
     vec![
         Effect::StopCapture {
             session: 1,
             keep: true,
         },
-        Effect::Cue(Cue::Stop),
         Effect::Transcribe { session: 1 },
     ]
 }
@@ -221,7 +223,7 @@ fn expected() -> Vec<(State, AppEvent, State, Vec<Effect>)> {
             code: LLM_TIMEOUT,
         },
         State::Failed,
-        vec![failed_row(None, LLM_TIMEOUT), notify(LLM_TIMEOUT)],
+        vec![failed_row(None, LLM_TIMEOUT), notify(LLM_TIMEOUT), STOP_CUE],
     ));
     for resting in [State::Idle, State::Done, State::Cancelled, State::Failed] {
         rows.push((resting, E::PasteLast, resting, vec![Effect::PasteLast]));
@@ -287,7 +289,7 @@ fn expected() -> Vec<(State, AppEvent, State, Vec<Effect>)> {
             code: ENGINE_CRASHED,
         },
         State::Failed,
-        vec![failed_row(None, ENGINE_CRASHED), notify(ENGINE_CRASHED)],
+        vec![failed_row(None, ENGINE_CRASHED), notify(ENGINE_CRASHED), STOP_CUE],
     ));
     rows.push((
         State::Cleaning,
@@ -317,6 +319,7 @@ fn expected() -> Vec<(State, AppEvent, State, Vec<Effect>)> {
                 code: None,
             },
             Effect::UpdatePasteLast { text: CLEAN.into() },
+            STOP_CUE,
         ],
     ));
     rows.push((
@@ -329,6 +332,7 @@ fn expected() -> Vec<(State, AppEvent, State, Vec<Effect>)> {
         vec![
             failed_row(Some(CLEAN), INSERT_SECURE_FIELD),
             notify(INSERT_SECURE_FIELD),
+            STOP_CUE,
         ],
     ));
     rows
@@ -479,6 +483,7 @@ fn two_quick_dictations_both_go_in_in_the_order_they_were_spoken() {
             Effect::UpdatePasteLast {
                 text: "First.".into()
             },
+            STOP_CUE,
             paste(2, "Second."),
         ]
     );
@@ -494,6 +499,7 @@ fn two_quick_dictations_both_go_in_in_the_order_they_were_spoken() {
             Effect::UpdatePasteLast {
                 text: "Second.".into()
             },
+            STOP_CUE,
         ]
     );
     assert_eq!((m.state(), m.behind()), (State::Done, 0));
@@ -540,6 +546,7 @@ fn a_run_spoken_while_the_last_one_transcribes_waits_its_turn_and_loses_nothing(
             Effect::UpdatePasteLast {
                 text: "First.".into()
             },
+            STOP_CUE,
             paste(2, "Second."),
         ]
     );
@@ -599,7 +606,8 @@ fn cancelling_the_new_session_leaves_the_older_one_running() {
         handle(&mut m, AppEvent::Inserted { session: 1 }, LATER + 800),
         vec![
             done_row(1, CLEAN),
-            Effect::UpdatePasteLast { text: CLEAN.into() }
+            Effect::UpdatePasteLast { text: CLEAN.into() },
+            STOP_CUE
         ]
     );
     assert_eq!((m.state(), m.behind()), (State::Cancelled, 0));
@@ -675,6 +683,7 @@ fn an_older_session_that_fails_lets_the_next_text_go_in() {
         vec![
             failed_row(None, ENGINE_CRASHED),
             notify(ENGINE_CRASHED),
+            STOP_CUE,
             paste(2, CLEAN),
         ]
     );
@@ -904,7 +913,6 @@ fn in_hands_free_the_next_press_goes_to_transcribing() {
                 session: 2,
                 keep: true
             },
-            Effect::Cue(Cue::Stop),
             Effect::Transcribe { session: 2 }
         ]
     );
@@ -1072,7 +1080,8 @@ fn recover_in_time_transcribes_the_cancelled_recording_and_it_goes_in() {
         ),
         vec![
             done_row(1, CLEAN),
-            Effect::UpdatePasteLast { text: CLEAN.into() }
+            Effect::UpdatePasteLast { text: CLEAN.into() },
+            STOP_CUE
         ]
     );
     assert!(
@@ -1258,8 +1267,47 @@ fn a_transcript_with_no_words_fails_with_no_speech_and_saves_a_failed_row() {
         assert_eq!(m.state(), State::Failed, "{text:?}");
         assert_eq!(
             effects,
-            vec![failed_row(None, ENGINE_NO_SPEECH), notify(ENGINE_NO_SPEECH)]
+            vec![
+                failed_row(None, ENGINE_NO_SPEECH),
+                notify(ENGINE_NO_SPEECH),
+                STOP_CUE
+            ]
         );
+    }
+}
+
+/// The end sound plays once, at the outcome: after the paste, or when the run ends with
+/// nothing to paste. Never at the stop key, and never for a cancel (that has its own sound).
+#[test]
+fn the_end_sound_plays_once_at_the_outcome_with_or_without_a_paste() {
+    let stops = |effects: &[Effect]| effects.iter().filter(|e| **e == STOP_CUE).count();
+    let pasted = [
+        AppEvent::HoldDown,
+        AppEvent::HoldUp,
+        transcribed(1),
+        cleaned(1),
+        AppEvent::Inserted { session: 1 },
+    ];
+    let nothing = [
+        AppEvent::HoldDown,
+        AppEvent::HoldUp,
+        AppEvent::Transcribed {
+            session: 1,
+            text: "[BLANK_AUDIO]".into(),
+        },
+    ];
+    let cancelled = [AppEvent::HoldDown, AppEvent::HoldUp, AppEvent::Esc];
+    for (run, want) in [(&pasted[..], 1), (&nothing[..], 1), (&cancelled[..], 0)] {
+        let mut m = machine();
+        let mut heard = Vec::new();
+        for (step, event) in run.iter().enumerate() {
+            heard.push(stops(&handle(&mut m, event.clone(), step as u64 * LATER)));
+        }
+        assert_eq!(heard.iter().sum::<usize>(), want, "{run:?}");
+        assert_eq!(heard[1], 0, "the stop key plays no end sound: {run:?}");
+        if want == 1 {
+            assert_eq!(heard.last(), Some(&1), "the sound comes with the outcome: {run:?}");
+        }
     }
 }
 

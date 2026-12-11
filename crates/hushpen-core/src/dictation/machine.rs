@@ -387,7 +387,11 @@ impl DictationMachine {
     }
 
     /// Ends a session with its row: the newest one shows `end` on the flow bar, an older one
-    /// just goes. Either way the next text in line may now go in.
+    /// just goes. Either way the next text in line may now go in. The stop sound plays here,
+    /// once the text went in or the run ended without one, not at the key press. None plays
+    /// while a recording runs (a capture error, or an older run ending behind a new one): the
+    /// sound would land in that recording and undo the mute while dictating. A cancel has its
+    /// own sound.
     fn finish(
         &mut self,
         slot: Slot,
@@ -395,6 +399,9 @@ impl DictationMachine {
         mut effects: Vec<Effect>,
         now: u64,
     ) -> Vec<Effect> {
+        if end != State::Cancelled && self.run.state != State::Listening {
+            effects.push(Effect::Cue(Cue::Stop));
+        }
         match slot {
             Slot::Front => self.enter(end, now),
             Slot::Behind(index) => {
@@ -471,7 +478,6 @@ impl DictationMachine {
                 session,
                 keep: true,
             },
-            Effect::Cue(Cue::Stop),
         ];
         effects.extend(self.release_work());
         effects
