@@ -77,6 +77,7 @@ fn run() -> io::Result<()> {
     let _memory = hushpen_host::watch_memory(Arc::clone(&workers));
     hushpen_host::preload(&workers, &options.data);
     hushpen_host::keep_models(&workers);
+    hushpen_host::share::start(Arc::clone(&workers), options.data.clone());
     let _advertisement = advertise(&options, &identity, listener.local_addr()?.port())?;
     eprintln!("hushpen-host listening on {}", listener.local_addr()?);
     let mut offer: Option<PairOffer> = None;

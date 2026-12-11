@@ -13,7 +13,7 @@ pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 /// Like [`write`], with `mode` on Unix or current-user-only access on Windows from creation.
-pub(crate) fn write_private(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
+pub fn write_private(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
     write_with_mode(path, bytes, Some(mode))
 }
 

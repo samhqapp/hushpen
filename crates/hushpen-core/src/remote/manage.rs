@@ -49,6 +49,40 @@ pub enum ModelsRequest {
         speech: Option<String>,
     },
     Status,
+    /// Device sharing (D-60). Each is answered with `Share` or `Failed`.
+    Share,
+    ShareSet {
+        on: bool,
+        networks: Networks,
+    },
+    /// A new key for `name`; the reply carries it once in `new_key`.
+    ShareAdd {
+        name: String,
+    },
+    ShareRevoke {
+        name: String,
+    },
+}
+
+/// The networks a shared server answers on. `all` binds every address, but a public peer is
+/// still refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Networks {
+    pub home: bool,
+    pub tailscale: bool,
+    pub all: bool,
+}
+
+/// What the Share sheet shows: the switch, the networks, the addresses to give out, and the
+/// names of the people with a key. Keys themselves never leave the host after `new_key`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareStatus {
+    pub on: bool,
+    pub networks: Networks,
+    pub urls: Vec<String>,
+    pub people: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_key: Option<String>,
 }
 
 /// A verified catalog file on the host.
@@ -101,6 +135,7 @@ pub enum ModelsReply {
     Status { status: HostStatus },
     Done,
     Failed { detail: String },
+    Share { share: ShareStatus },
 }
 
 #[cfg(test)]

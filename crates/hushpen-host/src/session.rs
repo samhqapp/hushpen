@@ -393,7 +393,7 @@ fn speech(
                     );
                 }
             };
-            if workers.speech_busy.swap(true, Ordering::AcqRel) {
+            if !workers.claim(Part::Speech) {
                 return Err(invalid("speech worker is busy"));
             }
             let activity = workers.job_started();
@@ -461,7 +461,7 @@ fn speech(
             let audio = audio
                 .take()
                 .ok_or_else(|| invalid("speech requires transferred audio"))?;
-            if workers.speech_busy.swap(true, Ordering::AcqRel) {
+            if !workers.claim(Part::Speech) {
                 return Err(invalid("speech worker is busy"));
             }
             let activity = workers.job_started();
@@ -502,7 +502,7 @@ fn speech(
             let audio = audio
                 .take()
                 .ok_or_else(|| invalid("import requires transferred audio"))?;
-            if workers.speech_busy.swap(true, Ordering::AcqRel) {
+            if !workers.claim(Part::Speech) {
                 return Err(invalid("speech worker is busy"));
             }
             let activity = workers.job_started();
@@ -637,7 +637,7 @@ fn cleanup(
                     &LlmEvent::error(None, error::LLM_LOAD_FAILED, problem.to_string()).to_json(),
                 );
             }
-            if workers.cleanup_busy.swap(true, Ordering::AcqRel) {
+            if !workers.claim(Part::Cleanup) {
                 return Err(invalid("cleanup worker is busy"));
             }
             let activity = workers.job_started();
@@ -722,7 +722,7 @@ fn cleanup(
         ),
         LlmRequest::Shutdown => return Ok(()),
     };
-    if workers.cleanup_busy.swap(true, Ordering::AcqRel) {
+    if !workers.claim(Part::Cleanup) {
         return Err(invalid("cleanup worker is busy"));
     }
     let activity = workers.job_started();

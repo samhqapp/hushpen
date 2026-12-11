@@ -65,13 +65,30 @@ pub(super) fn render(
         )
         .into_any_element()
     });
+    let mut right = Vec::new();
+    if device.device.kind == DeviceKind::Server {
+        let (devices, id) = (devices.clone(), id.to_owned());
+        right.push(
+            ui::button(
+                palette,
+                hook::id("devices", "share"),
+                "Share…",
+                Kind::Plain,
+                Some(&state.focus.get("share", cx)),
+                !state.busy,
+                move |window, cx| devices.update(cx, |state, cx| state.open_share(&id, window, cx)),
+            )
+            .into_any_element(),
+        );
+    }
+    right.push(sheet::done(palette, devices, cx));
     Some(Page {
         title: name.clone(),
         subtitle: about(device),
         label: format!("{name} details"),
         body,
         left,
-        right: vec![sheet::done(palette, devices, cx)],
+        right,
     })
 }
 

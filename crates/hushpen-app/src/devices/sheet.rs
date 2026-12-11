@@ -31,6 +31,7 @@ pub fn render(devices: &Entity<Devices>, window: &mut Window, cx: &mut App) -> O
     let page = match &sheet {
         Sheet::Add(method) => add::render(palette, devices, *method, cx),
         Sheet::Detail(id) => detail::render(palette, devices, id, cx)?,
+        Sheet::Share(id) => super::share::render(palette, devices, id, cx)?,
     };
     let arrival = motion::enter(
         hook::id("devices", "sheet.arrival"),

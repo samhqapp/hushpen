@@ -1,0 +1,256 @@
+use super::http::{Head, Limits, MAX_AUDIO, PER_MINUTE, multipart, respond};
+use super::*;
+use std::time::Instant;
+
+fn head(method: &str, path: &str, headers: &[(&str, &str)]) -> Head {
+    Head {
+        method: method.into(),
+        path: path.into(),
+        headers: headers
+            .iter()
+            .map(|(key, value)| ((*key).into(), (*value).into()))
+            .collect(),
+    }
+}
+
+fn workers(folder: &Path) -> Arc<Workers> {
+    let missing = folder.join("missing-worker");
+    Workers::start(missing.clone(), missing, folder).unwrap()
+}
+
+/// A config with sharing on and keys for Brother and Sister, as the sheet would leave it.
+fn shared(data: &Path) -> (String, String) {
+    answer(
+        data,
+        Change::Set {
+            on: true,
+            networks: first_networks(),
+        },
+    )
+    .unwrap();
+    let key = |name: &str| match answer(data, Change::Add(name.into())).unwrap() {
+        ModelsReply::Share { share } => share.new_key.unwrap(),
+        _ => panic!("no share reply"),
+    };
+    (key("Brother"), key("Sister"))
+}
+
+fn status_of(
+    request: &Head,
+    body: &[u8],
+    data: &Path,
+    limits: &Limits,
+    workers: &Arc<Workers>,
+) -> u16 {
+    let config = load(data);
+    let mut body = body;
+    respond(
+        request,
+        &mut body,
+        &config,
+        limits,
+        workers,
+        data,
+        &mut || Ok(()),
+    )
+    .1
+    .status
+}
+
+#[test]
+fn only_a_current_key_gets_in() {
+    let folder = tempfile::tempdir().unwrap();
+    let data = folder.path();
+    let workers = workers(data);
+    let limits = Limits::default();
+    let (brother, sister) = shared(data);
+    let models = |auth: Option<String>| {
+        let headers = auth
+            .map(|value| vec![("Authorization".to_owned(), value)])
+            .unwrap_or_default();
+        let request = Head {
+            method: "GET".into(),
+            path: "/v1/models".into(),
+            headers,
+        };
+        status_of(&request, b"", data, &limits, &workers)
+    };
+    assert_eq!(models(None), 401, "no key");
+    assert_eq!(models(Some("Bearer hp-wrong".into())), 401, "bad key");
+    assert_eq!(models(Some(brother.clone())), 401, "no Bearer scheme");
+    assert_eq!(models(Some(format!("Bearer {brother}"))), 200, "good key");
+    assert_eq!(models(Some(format!("bearer {sister}"))), 200);
+    answer(data, Change::Revoke("Brother".into())).unwrap();
+    assert_eq!(
+        models(Some(format!("Bearer {brother}"))),
+        401,
+        "revoked key"
+    );
+    assert_eq!(
+        models(Some(format!("Bearer {sister}"))),
+        200,
+        "others keep theirs"
+    );
+    // The file keeps only hashes, never a key.
+    let text = std::fs::read_to_string(path(data)).unwrap();
+    assert!(!text.contains(&sister) && text.contains(&digest(&sister)));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(path(data)).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    // Sharing off refuses even a good key.
+    answer(
+        data,
+        Change::Set {
+            on: false,
+            networks: first_networks(),
+        },
+    )
+    .unwrap();
+    assert_eq!(models(Some(format!("Bearer {sister}"))), 503);
+    workers.shutdown();
+}
+
+#[test]
+fn big_bodies_are_refused_before_they_are_read() {
+    let folder = tempfile::tempdir().unwrap();
+    let data = folder.path();
+    let workers = workers(data);
+    let limits = Limits::default();
+    let (brother, _) = shared(data);
+    let auth = format!("Bearer {brother}");
+    let too_big = (MAX_AUDIO + 1).to_string();
+    let request = head(
+        "POST",
+        "/v1/audio/transcriptions",
+        &[("Authorization", &auth), ("Content-Length", &too_big)],
+    );
+    // The body is empty: a 413 that tried to read it would fail with 400 instead.
+    assert_eq!(status_of(&request, b"", data, &limits, &workers), 413);
+    let chat = head(
+        "POST",
+        "/v1/chat/completions",
+        &[("Authorization", &auth), ("Content-Length", "2000000")],
+    );
+    assert_eq!(status_of(&chat, b"", data, &limits, &workers), 413);
+    let streamed = head(
+        "POST",
+        "/v1/audio/transcriptions",
+        &[("Authorization", &auth), ("Transfer-Encoding", "chunked")],
+    );
+    assert_eq!(status_of(&streamed, b"", data, &limits, &workers), 411);
+    workers.shutdown();
+}
+
+#[test]
+fn each_person_has_a_rate_limit() {
+    let limits = Limits::default();
+    let now = Instant::now();
+    for _ in 0..PER_MINUTE {
+        assert!(limits.allow("Brother", now));
+    }
+    assert!(!limits.allow("Brother", now));
+    assert!(
+        limits.allow("Sister", now),
+        "one person never blocks another"
+    );
+    assert!(limits.allow("Brother", now + Duration::from_secs(61)));
+}
+
+#[test]
+fn binds_follow_the_ticked_networks_and_never_a_public_address() {
+    let ip = |text: &str| text.parse::<IpAddr>().unwrap();
+    let interfaces = [
+        ("eno1".to_owned(), ip("192.168.1.20")),
+        ("docker0".to_owned(), ip("172.17.0.1")),
+        ("tailscale0".to_owned(), ip("100.101.2.3")),
+        ("eth1".to_owned(), ip("203.0.113.9")),
+        ("eno1".to_owned(), ip("fe80::1")),
+    ];
+    let pick = |home, tailscale, all| {
+        binds(
+            Networks {
+                home,
+                tailscale,
+                all,
+            },
+            &interfaces,
+        )
+    };
+    assert_eq!(pick(true, false, false), [ip("192.168.1.20")]);
+    assert_eq!(pick(false, true, false), [ip("100.101.2.3")]);
+    assert_eq!(
+        pick(true, true, false),
+        [ip("192.168.1.20"), ip("100.101.2.3")]
+    );
+    assert!(pick(false, false, false).is_empty());
+    assert_eq!(
+        pick(false, false, true),
+        [ip("0.0.0.0")],
+        "only All binds 0.0.0.0"
+    );
+    assert!(allowed_peer(ip("192.168.1.30")));
+    assert!(allowed_peer(ip("100.80.0.1")));
+    assert!(allowed_peer(ip("::ffff:10.0.0.2")));
+    assert!(!allowed_peer(ip("203.0.113.9")));
+    assert!(!allowed_peer(ip("2001:db8::1")));
+}
+
+#[test]
+fn multipart_gives_the_file_and_the_fields() {
+    let body = b"--XyZ\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-1\r\n\
+--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"clip.m4a\"\r\n\
+Content-Type: audio/mp4\r\n\r\nAB\r\nCD\r\n--XyZ--\r\n";
+    let upload = multipart("multipart/form-data; boundary=XyZ", body).unwrap();
+    assert_eq!(upload.file, b"AB\r\nCD");
+    assert_eq!(upload.file_name, "clip.m4a");
+    assert_eq!(upload.fields["model"], "whisper-1");
+    assert!(multipart("application/json", body).is_none());
+    assert!(
+        multipart("multipart/form-data; boundary=XyZ", b"--XyZ--\r\n").is_none(),
+        "no file part"
+    );
+}
+
+#[test]
+fn names_are_checked_before_a_key_is_made() {
+    let folder = tempfile::tempdir().unwrap();
+    let data = folder.path();
+    shared(data);
+    assert!(answer(data, Change::Add("  ".into())).is_err());
+    assert!(
+        answer(data, Change::Add("brother".into())).is_err(),
+        "same name"
+    );
+    assert!(answer(data, Change::Add("x".repeat(41))).is_err());
+}
+
+#[test]
+fn an_owner_job_stops_a_shared_one_and_goes_first() {
+    let folder = tempfile::tempdir().unwrap();
+    let workers = workers(folder.path());
+    assert!(workers.claim_shared(Part::Speech, Duration::ZERO));
+    let holder = Arc::clone(&workers);
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        holder.release_shared(Part::Speech);
+    });
+    assert!(
+        workers.claim(Part::Speech),
+        "the owner waits for the shared job"
+    );
+    release.join().unwrap();
+    assert!(
+        !workers.claim_shared(Part::Speech, Duration::from_millis(100)),
+        "a shared request waits behind the owner"
+    );
+    assert!(
+        !workers.claim(Part::Speech),
+        "owner against owner refuses as before"
+    );
+    workers.speech_busy.store(false, Ordering::Release);
+    assert!(workers.claim_shared(Part::Speech, Duration::ZERO));
+    workers.shutdown();
+}

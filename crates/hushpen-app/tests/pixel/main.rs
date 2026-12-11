@@ -318,7 +318,8 @@ fn selected_view(scene: Scene) -> Option<View> {
         | Scene::VoicesAdd
         | Scene::DevicesAdd(_)
         | Scene::DevicesDetail
-        | Scene::DevicesKeep => None,
+        | Scene::DevicesKeep
+        | Scene::DevicesShare => None,
         // The open menu floats over the list with its own surface.
         Scene::ModelsDevice => None,
         Scene::About | Scene::AboutBottom | Scene::AboutChecked => Some(View::About),
