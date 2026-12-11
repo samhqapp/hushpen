@@ -84,16 +84,34 @@ pub fn when_at(created_at: i64, offset_seconds: i64) -> String {
     stamp[..16].replace('T', " ")
 }
 
+pub fn when_short(created_at: i64) -> String {
+    let now = hushpen_store::history::now_ms();
+    let offset = hushpen_platform::local_time::utc_offset_seconds(created_at.div_euclid(1000));
+    // Compare local dates even if daylight saving changed since the recording.
+    let current = hushpen_platform::local_time::utc_offset_seconds(now.div_euclid(1000));
+    when_short_at(created_at, now + (current - offset) * 1000, offset)
+}
+
+pub(super) fn when_short_at(created_at: i64, now_ms: i64, offset_seconds: i64) -> String {
+    let stamp = when_at(created_at, offset_seconds);
+    let day = |ms: i64| (ms.div_euclid(1000) + offset_seconds).div_euclid(86_400);
+    if day(created_at) == day(now_ms) {
+        format!("Today {}", &stamp[11..])
+    } else {
+        stamp
+    }
+}
+
 pub fn seconds(duration_ms: i64) -> String {
     format!("{:.1} s", duration_ms as f64 / 1000.0)
 }
 
 pub(super) fn clip_duration(duration_ms: i64) -> String {
     if duration_ms < 60_000 {
-        return format!("{} clip", seconds(duration_ms));
+        return seconds(duration_ms);
     }
     let total_s = (duration_ms + 500) / 1000;
-    format!("{}m {:02}s clip", total_s / 60, total_s % 60)
+    format!("{}m {:02}s", total_s / 60, total_s % 60)
 }
 
 pub(super) fn elapsed_seconds(ms: i64) -> String {
@@ -104,46 +122,44 @@ pub(super) fn elapsed_seconds(ms: i64) -> String {
     }
 }
 
-pub(super) fn processing_parts(row: &Row) -> Vec<String> {
-    let mut parts = Vec::new();
-    let total = row.process_ms.filter(|&ms| ms > 0);
-    if let Some(ms) = total {
-        parts.push(format!("{} total", elapsed_seconds(ms)));
+pub(super) fn source(row: &Row) -> Option<String> {
+    if is_import(row) {
+        Some(FILE_SOURCE.into())
+    } else if is_read(row) {
+        Some(READ_SOURCE.into())
+    } else {
+        row.target_app
+            .as_deref()
+            .map(hushpen_platform::app_name::display_name)
     }
-    if let Some(ms) = row.transcribe_ms.filter(|&ms| ms > 0) {
-        parts.push(format!("Speech {}", elapsed_seconds(ms)));
-    }
-    if let Some(ms) = row.cleanup_ms.filter(|&ms| ms > 0) {
-        let elapsed = elapsed_seconds(ms);
-        parts.push(if let Some(total) = total {
-            let pct = ((ms * 100 + total / 2) / total).clamp(1, 100);
-            format!("Cleanup {elapsed} ({pct}%)")
-        } else {
-            format!("Cleanup {elapsed}")
-        });
-    }
-    if let Some(ms) = row.network_ms.filter(|&ms| ms > 0) {
-        parts.push(format!("Net {}", elapsed_seconds(ms)));
-    }
-    parts
 }
 
-pub(super) fn meta_parts(row: &Row) -> Vec<String> {
-    let mut parts = vec![when(row.created_at)];
-    if is_import(row) {
-        parts.push(FILE_SOURCE.to_owned());
-        parts.extend(row.source_name.clone());
-    } else if is_read(row) {
-        parts.push(READ_SOURCE.to_owned());
+pub(super) struct ListMeta {
+    pub parts: Vec<String>,
+    wait: Option<usize>,
+}
+
+pub(super) fn list_meta_parts(row: &Row) -> ListMeta {
+    let mut parts = vec![when_short(row.created_at)];
+    parts.extend(source(row));
+    if is_read(row) {
         parts.extend(row.model_id.as_deref().map(engine_name));
+    }
+    if is_import(row) || is_read(row) {
         parts.extend(row.source_name.clone());
-    } else if let Some(app) = &row.target_app {
-        parts.push(hushpen_platform::app_name::display_name(app));
     }
     if row.duration_ms > 0 {
         parts.push(clip_duration(row.duration_ms));
     }
-    parts.extend(processing_parts(row));
+    let wait = super::timing::wait_label(row).map(|label| {
+        parts.push(label);
+        parts.len() - 1
+    });
+    append_outcome(row, &mut parts);
+    ListMeta { parts, wait }
+}
+
+pub(super) fn append_outcome(row: &Row, parts: &mut Vec<String>) {
     // A read is always spoken to the end; the source word says what it was.
     if !is_read(row) {
         parts.push(outcome(row));
@@ -151,14 +167,13 @@ pub(super) fn meta_parts(row: &Row) -> Vec<String> {
     if row.audio_removed_at.is_some() {
         parts.push(AUDIO_REMOVED.to_owned());
     }
-    parts
 }
 
 pub fn meta(row: &Row) -> String {
-    meta_parts(row).join(" | ")
+    list_meta_parts(row).parts.join(" | ")
 }
 
-pub(super) fn meta_line(palette: Palette, parts: Vec<String>) -> Div {
+pub(super) fn meta_line(palette: Palette, parts: Vec<String>, wait: Option<(usize, &Row)>) -> Div {
     let mut line = ui::secondary(palette)
         .flex()
         .items_center()
@@ -180,7 +195,11 @@ pub(super) fn meta_line(palette: Palette, parts: Vec<String>) -> Div {
                     .child(div().size_full().bg(theme::faded(color, 0.7))),
             );
         }
-        line = line.child(div().flex_none().child(part));
+        if let Some((_, row)) = wait.filter(|(at, _)| *at == index) {
+            line = line.child(super::timing::wait_segment(palette, row, part));
+        } else {
+            line = line.child(div().min_w_0().truncate().child(part));
+        }
     }
     line
 }
@@ -691,7 +710,13 @@ fn entry_row(
         }
     };
     let headline = title(&row);
-    let parts = meta_parts(&row);
+    let ListMeta { parts, wait } = list_meta_parts(&row);
+    let detail_label = parts.join(" | ");
+    let detail = meta_line(palette, parts, wait.map(|at| (at, &row)))
+        .id(hook::indexed("history", "meta", index))
+        .test_support()
+        .aria_label(detail_label)
+        .w_full();
     let label = match selection {
         Some(true) => format!("{headline}, selected"),
         _ => headline.clone(),
@@ -739,12 +764,6 @@ fn entry_row(
         .focus_visible(move |style| style.border_color(palette.accent))
         .on_click(on_click)
         .on_key_down(on_key);
-    let detail_label = parts.join(" | ");
-    let detail = meta_line(palette, parts)
-        .id(hook::indexed("history", "meta", index))
-        .test_support()
-        .aria_label(detail_label)
-        .w_full();
     let text = ui::named_lines(
         palette,
         hook::indexed("history", "name", index),

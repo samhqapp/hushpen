@@ -381,46 +381,122 @@ fn a_cancelled_row_is_labelled_not_transcribed_and_a_failed_row_shows_as_failed(
 
 #[test]
 fn clip_length_switches_to_rounded_minutes_and_seconds_at_one_minute() {
-    assert_eq!(panel::clip_duration(14_200), "14.2 s clip");
-    assert_eq!(panel::clip_duration(60_000), "1m 00s clip");
-    assert_eq!(panel::clip_duration(64_500), "1m 05s clip");
-    assert_eq!(panel::clip_duration(144_000), "2m 24s clip");
+    assert_eq!(panel::clip_duration(14_200), "14.2 s");
+    assert_eq!(panel::clip_duration(60_000), "1m 00s");
+    assert_eq!(panel::clip_duration(64_500), "1m 05s");
+    assert_eq!(panel::clip_duration(144_000), "2m 24s");
     assert_eq!(panel::elapsed_seconds(0), "0.0 s");
 }
 
 #[test]
-fn metadata_separates_clip_and_processing_and_rounds_cleanup_share() {
-    let mut row = row_of("A", 0, "hello");
-    row.process_ms = Some(3_000);
-    row.transcribe_ms = Some(1_000);
-    row.cleanup_ms = Some(2_000);
-    row.network_ms = Some(20);
+fn short_time_changes_at_local_midnight() {
+    let midnight = 86_400_000 - 19_800_000;
     assert_eq!(
-        &panel::meta_parts(&row)[1..],
+        panel::when_short_at(midnight, midnight + 1, 19_800),
+        "Today 00:00"
+    );
+    assert_eq!(
+        panel::when_short_at(midnight - 1, midnight, 19_800),
+        "1970-01-01 23:59"
+    );
+    assert_eq!(
+        panel::when_short_at(86_400_000, 86_399_999, -3600),
+        "Today 23:00"
+    );
+}
+
+#[test]
+fn metadata_keeps_only_the_wait_and_detail_explains_each_stage() {
+    let mut row = row_of("A", 0, "hello");
+    row.process_ms = Some(2_000);
+    row.transcribe_ms = Some(300);
+    row.cleanup_ms = Some(1_600);
+    row.network_ms = Some(100);
+    row.audio_removed_at = Some(5000);
+    assert_eq!(
+        &panel::list_meta_parts(&row).parts[1..],
         [
             "GtkTarget",
-            "2.0 s clip",
-            "3.0 s total",
-            "Speech 1.0 s",
-            "Cleanup 2.0 s (67%)",
-            "Net <0.1 s",
-            "Pasted"
+            "2.0 s",
+            "2.0 s wait",
+            "Pasted",
+            "Audio removed"
         ]
     );
-    for network in [Some(0), None] {
-        row.network_ms = network;
-        assert!(!panel::meta(&row).contains("Net"));
-    }
+    assert_eq!(
+        detail::detail_header_parts(&row),
+        [
+            panel::when(0),
+            "GtkTarget".into(),
+            "Pasted".into(),
+            "Audio removed".into()
+        ]
+    );
+    assert_eq!(
+        timing::stages(&row)
+            .map(|s| s.percent(2000))
+            .collect::<Vec<_>>(),
+        [15, 80, 5]
+    );
+    let facts = detail::timing_rows(&row);
+    assert_eq!(
+        facts
+            .iter()
+            .map(|(_, label, value)| (*label, value.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("You spoke", "2.0 s"),
+            ("Speech-to-text", "0.3 s (15% of wait)"),
+            ("Text cleanup (LLM)", "1.6 s (80% of wait)"),
+            ("Network transfer", "0.1 s (5% of wait)"),
+            ("Total wait", "2.0 s after you stopped speaking"),
+        ]
+    );
     row.process_ms = None;
-    assert!(panel::meta(&row).ends_with("Cleanup 2.0 s | Pasted"));
+    row.network_ms = Some(0);
+    row.cleanup_ms = None;
+    row.duration_ms = 0;
+    assert_eq!(
+        detail::timing_rows(&row),
+        [("speech", "Speech-to-text", "0.3 s".into())]
+    );
+    assert_eq!(timing::wait_label(&row).as_deref(), Some("Timing"));
+    row.transcribe_ms = None;
+    assert!(detail::timing_rows(&row).is_empty());
+    assert!(timing::wait_label(&row).is_none());
+}
+
+#[gpui_kit::test]
+fn hovering_wait_opens_a_floating_card_without_moving_the_row(cx: &mut TestAppContext) {
+    let view = open(cx);
+    let mut row = row_of("A", 1_000, "hello");
+    row.process_ms = Some(2_000);
+    row.transcribe_ms = Some(300);
+    row.cleanup_ms = Some(1_600);
+    row.network_ms = Some(100);
+    history::save(&view.rig.storage.database, &row, &[]).unwrap();
+    reload(cx, &view);
+    let before = bounds(cx, &view, "history.wait.A");
+    cx.update_window(view.handle, |_, window, cx| {
+        window.hover("history.wait.A", cx)
+    })
+    .unwrap();
+    frame(cx, &view);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    frame(cx, &view);
+    assert_eq!(
+        label(cx, &view, "history.timing.tooltip").as_deref(),
+        Some("Ready in 2.0 s")
+    );
+    assert_eq!(bounds(cx, &view, "history.wait.A"), before);
 }
 
 #[test]
 fn older_rows_show_clip_length_without_processing() {
     let row = row_of("A", 0, "hello");
     assert_eq!(
-        &panel::meta_parts(&row)[1..],
-        ["GtkTarget", "2.0 s clip", "Pasted"]
+        &panel::list_meta_parts(&row).parts[1..],
+        ["GtkTarget", "2.0 s", "Pasted"]
     );
 }
 
@@ -488,11 +564,11 @@ fn the_detail_view_shows_the_fields_of_the_row_and_back_returns_to_the_list(
     assert!(present(cx, &view, "history.detail"));
     assert_eq!(
         label(cx, &view, "history.detail.processing").as_deref(),
-        Some("0.5 s total")
+        Some("0.5 s after you stopped speaking")
     );
     assert_eq!(
         label(cx, &view, "history.detail.duration").as_deref(),
-        Some("2.0 s clip")
+        Some("2.0 s")
     );
     assert!(!present(cx, &view, "history.row.0"));
     let detail = state(cx, &view)["detail"].clone();

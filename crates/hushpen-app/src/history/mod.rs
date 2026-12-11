@@ -15,6 +15,7 @@ pub mod panel;
 pub mod playback;
 pub(crate) mod save_dialog;
 mod sweep;
+mod timing;
 
 use crate::controller::{Controller, ReprocessState, failure_for};
 use crate::hook;
