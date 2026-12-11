@@ -220,6 +220,9 @@ class ClipboardHub(
             } catch (error: PackageManager.NameNotFoundException) {
                 null
             } ?: return null
+            providers.firstOrNull { it.name == ClipboardProvider::class.java.name && ClipboardProvider.valid(file.name) }?.let {
+                return Uri.Builder().scheme("content").authority(it.authority).appendPath(file.name).build()
+            }
             val authorities = providers.filter { it.grantUriPermissions }.flatMap { it.authority.orEmpty().split(';') }.filter { it.isNotBlank() }
             fun find(candidate: File) = authorities.firstNotNullOfOrNull { authority ->
                 try {
