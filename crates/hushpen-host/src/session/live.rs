@@ -61,7 +61,7 @@ impl Input {
         let mut writer =
             WavWriter::new(BufWriter::new(audio.reopen()?), format).map_err(io::Error::other)?;
         writer.flush().map_err(io::Error::other)?;
-        if workers.speech_busy.swap(true, Ordering::AcqRel) {
+        if !workers.claim(hushpen_core::remote::manage::Part::Speech) {
             return Err(invalid("speech worker is busy"));
         }
         let activity = workers.job_started();

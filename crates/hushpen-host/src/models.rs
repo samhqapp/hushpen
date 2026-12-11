@@ -80,6 +80,16 @@ pub(crate) fn answer(
             keep(workers, data, on, speech).map(|()| status(workers))
         }
         ModelsRequest::Status => Ok(status(workers)),
+        ModelsRequest::Share => crate::share::answer(data, crate::share::Change::None),
+        ModelsRequest::ShareSet { on, networks } => {
+            crate::share::answer(data, crate::share::Change::Set { on, networks })
+        }
+        ModelsRequest::ShareAdd { name } => {
+            crate::share::answer(data, crate::share::Change::Add(name))
+        }
+        ModelsRequest::ShareRevoke { name } => {
+            crate::share::answer(data, crate::share::Change::Revoke(name))
+        }
     };
     result.unwrap_or_else(|problem| ModelsReply::Failed {
         detail: problem.to_string(),
@@ -147,6 +157,30 @@ fn load(
     file: &str,
     force: bool,
 ) -> io::Result<()> {
+    let path = checked_path(data, part, file, force)?;
+    if !workers.claim(part) {
+        return Err(io::Error::other(
+            "the worker is busy, try again in a moment",
+        ));
+    }
+    let _activity = workers.job_started();
+    let loaded = load_claimed(workers, part, path);
+    match part {
+        Part::Speech => workers.speech_busy.store(false, Ordering::Release),
+        Part::Cleanup => workers.cleanup_busy.store(false, Ordering::Release),
+    }
+    loaded?;
+    remember(data, part, file);
+    Ok(())
+}
+
+/// The verified path of `file`, once the 10% memory rule allows its load (`force` skips it).
+pub(crate) fn checked_path(
+    data: &Path,
+    part: Part,
+    file: &str,
+    force: bool,
+) -> io::Result<PathBuf> {
     let path = model_path(data, file, kind(part))?;
     if let Some((total, available)) = memory::system() {
         let need = memory::need_for(&path);
@@ -154,18 +188,13 @@ fn load(
             return Err(io::Error::other(memory::refusal(total, available, need)));
         }
     }
-    let busy = match part {
-        Part::Speech => &workers.speech_busy,
-        Part::Cleanup => &workers.cleanup_busy,
-    };
-    if busy.swap(true, Ordering::AcqRel) {
-        return Err(io::Error::other(
-            "the worker is busy, try again in a moment",
-        ));
-    }
-    let _activity = workers.job_started();
+    Ok(path)
+}
+
+/// Loads `path` on a worker the caller already holds, and waits for it.
+pub(crate) fn load_claimed(workers: &Workers, part: Part, path: PathBuf) -> io::Result<()> {
     let wait = Duration::from_secs(120);
-    let loaded = match part {
+    match part {
         Part::Speech => {
             let spec = speech_spec(workers, path);
             let loaded = loaded(workers.speech.load_model(spec.clone()).wait_timeout(wait));
@@ -185,11 +214,7 @@ fn load(
                 })
                 .wait_timeout(wait),
         ),
-    };
-    busy.store(false, Ordering::Release);
-    loaded?;
-    remember(data, part, file);
-    Ok(())
+    }
 }
 
 fn loaded<T>(result: Option<Result<T, Failure>>) -> io::Result<()> {

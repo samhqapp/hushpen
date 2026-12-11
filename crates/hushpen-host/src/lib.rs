@@ -6,20 +6,35 @@ mod cancel_tests;
 mod idle_tests;
 mod models;
 mod session;
+pub mod share;
 pub use models::preload;
 pub use session::serve_session;
 
 use hushpen_core::idle::{Idle, IdleAction};
 use hushpen_core::memory;
 use hushpen_core::remote::UnloadRule;
+use hushpen_core::remote::manage::Part;
 use hushpen_engine::{
     ChildSpec, EngineClient, EngineLog, EngineState, LlmClient, LoadSpec, Timing,
 };
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// How long an owner's job waits for a shared job it stopped to let go of the worker.
+const OWNER_WAIT: Duration = Duration::from_secs(10);
+
+/// What a shared (HTTP) request does on a worker, so an owner's job can stop it (D-60).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Shared {
+    #[default]
+    None,
+    Claimed,
+    Loading,
+    Job(u64),
+}
 
 pub struct Workers {
     pub speech: EngineClient,
@@ -40,6 +55,10 @@ pub struct Workers {
     activity: Mutex<Activity>,
     memory_changed: Condvar,
     memory_epoch: Mutex<u64>,
+    /// Per part (speech, cleanup): the shared request that holds the busy flag, and how many
+    /// owner's jobs wait for it.
+    shared: [Mutex<Shared>; 2],
+    owners_waiting: [AtomicUsize; 2],
 }
 
 type ActivityCallback = Arc<dyn Fn(bool) + Send + Sync>;
@@ -134,6 +153,8 @@ impl Workers {
             activity: Mutex::new(Activity::default()),
             memory_changed: Condvar::new(),
             memory_epoch: Mutex::new(0),
+            shared: Default::default(),
+            owners_waiting: Default::default(),
         })
     }
 
@@ -158,6 +179,96 @@ impl Workers {
             callback(true);
         }
         JobActivity(Arc::clone(self))
+    }
+
+    fn busy(&self, part: Part) -> &AtomicBool {
+        match part {
+            Part::Speech => &self.speech_busy,
+            Part::Cleanup => &self.cleanup_busy,
+        }
+    }
+
+    fn lane(part: Part) -> usize {
+        match part {
+            Part::Speech => 0,
+            Part::Cleanup => 1,
+        }
+    }
+
+    /// An owner's job takes the worker. A shared request in the way is stopped, and the owner
+    /// waits for it; another owner's job in the way refuses at once, as before.
+    pub(crate) fn claim(&self, part: Part) -> bool {
+        let busy = self.busy(part);
+        if !busy.swap(true, Ordering::AcqRel) {
+            return true;
+        }
+        let lane = Self::lane(part);
+        let shared = &self.shared[lane];
+        if *lock(shared) == Shared::None {
+            return false;
+        }
+        self.owners_waiting[lane].fetch_add(1, Ordering::AcqRel);
+        let until = Instant::now() + OWNER_WAIT;
+        let mut stopped = Shared::None;
+        let claimed = loop {
+            let now = *lock(shared);
+            if now != stopped {
+                match (part, now) {
+                    (Part::Speech, Shared::Loading) => self.speech.abort_load(),
+                    (Part::Cleanup, Shared::Loading) => self.cleanup.abort_load(),
+                    (Part::Speech, Shared::Job(job)) => self.speech.cancel(job),
+                    (Part::Cleanup, Shared::Job(job)) => self.cleanup.cancel(job),
+                    _ => {}
+                }
+                stopped = now;
+            }
+            if !busy.swap(true, Ordering::AcqRel) {
+                break true;
+            }
+            if Instant::now() > until {
+                break false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        self.owners_waiting[lane].fetch_sub(1, Ordering::AcqRel);
+        claimed
+    }
+
+    /// A shared request waits behind every owner's job, up to `wait`. The busy flag is taken
+    /// under the shared lock, so an owner who finds it taken also finds `Claimed`.
+    pub(crate) fn claim_shared(&self, part: Part, wait: Duration) -> bool {
+        let lane = Self::lane(part);
+        let until = Instant::now() + wait;
+        loop {
+            {
+                let mut shared = lock(&self.shared[lane]);
+                if self.owners_waiting[lane].load(Ordering::Acquire) == 0
+                    && !self.busy(part).swap(true, Ordering::AcqRel)
+                {
+                    *shared = Shared::Claimed;
+                    return true;
+                }
+            }
+            if Instant::now() > until {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// What the shared request that holds `part` does now.
+    pub(crate) fn set_shared(&self, part: Part, now: Shared) {
+        *lock(&self.shared[Self::lane(part)]) = now;
+    }
+
+    /// True once an owner's job asked for the worker a shared request holds.
+    pub(crate) fn owner_waits(&self, part: Part) -> bool {
+        self.owners_waiting[Self::lane(part)].load(Ordering::Acquire) > 0
+    }
+
+    pub(crate) fn release_shared(&self, part: Part) {
+        self.set_shared(part, Shared::None);
+        self.busy(part).store(false, Ordering::Release);
     }
 
     pub fn unload(&self) {

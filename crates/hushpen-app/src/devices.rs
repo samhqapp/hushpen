@@ -7,6 +7,7 @@ pub mod memory;
 mod online;
 pub mod panel;
 mod server;
+mod share;
 pub mod sheet;
 
 use crate::net::endpoint::{Config, Transport as Net};
@@ -71,6 +72,7 @@ pub enum AddMethod {
 pub enum Sheet {
     Add(AddMethod),
     Detail(String),
+    Share(String),
 }
 
 /// A pop-up button of the sheets whose menu is open.
@@ -122,6 +124,9 @@ pub struct Devices {
     reprobe: Option<Task<()>>,
     /// What the server whose Details are open holds in memory.
     pub memory: memory::Memory,
+    /// The Share sheet of a server, and the name field of its next key.
+    pub share: share::Share,
+    share_name: Entity<InputState>,
     /// What fetches the free model list. Set once the app has its network transport.
     transport: Option<Arc<dyn Net>>,
     /// The window the inputs live in, so a sheet can load them from the settings.
@@ -168,6 +173,8 @@ impl Devices {
             visible: false,
             reprobe: None,
             memory: memory::Memory::default(),
+            share: share::Share::default(),
+            share_name: Self::input(window, cx, "Name", false),
             name: cx.new(|cx| InputState::new(window, cx).placeholder("Device name")),
             transport: None,
             window: window.window_handle(),
@@ -934,7 +941,7 @@ impl Devices {
             "devices":self.settings.devices.iter().map(RemoteDevice::to_json).collect::<Vec<_>>(),
             "routes":{"speech":routes.speech,"cleanup":routes.cleanup},
             "models":{"speech":models(ModelKind::Speech,&routes.speech),"cleanup":models(ModelKind::Cleanup,&routes.cleanup)},
-            "sheet":match &self.sheet {None=>"closed",Some(Sheet::Add(_))=>"add",Some(Sheet::Detail(_))=>"detail"},
+            "sheet":match &self.sheet {None=>"closed",Some(Sheet::Add(_))=>"add",Some(Sheet::Detail(_))=>"detail",Some(Sheet::Share(_))=>"share"},
             "busy":self.busy,"notice":self.notice,"progress":self.progress,"health":health,
             "discovered":self.discovered.iter().map(|found| json!({"id":found.device.id,"name":found.device.name})).collect::<Vec<_>>(),
             "hosts":self.hosts.iter().map(|host| host.name.as_str()).collect::<Vec<_>>(),

@@ -211,7 +211,7 @@ impl Devices {
 }
 
 /// Runs one request on a thread of its own and waits for it without blocking.
-async fn ask(
+pub(super) async fn ask(
     server: Result<Server, String>,
     request: ModelsRequest,
 ) -> Result<ModelsReply, String> {

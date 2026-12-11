@@ -117,6 +117,9 @@ rfd = { version = "=0.17.2", default-features = false, features = ["xdg-portal"]
 snow = "=0.10.0"
 mdns-sd = "=0.21.1"
 base64 = "=0.22.1"
+# Device sharing: the network addresses to bind and the random API keys (versions already locked).
+if-addrs = "=0.15.0"
+getrandom = "=0.3.4"
 qrcode = { version = "=0.14.1", default-features = false }
 uniffi = "=0.32.2"
 minisign = "=0.10.0"
