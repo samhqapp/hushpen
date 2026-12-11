@@ -11,11 +11,13 @@ use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, FontFeatures, InteractiveElement,
-    IntoElement, ParentElement, Pixels, Point, Render, Rgba, Role, SharedString,
-    StatefulInteractiveElement, Styled, Window, canvas, div, px, svg,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, Rgba, Role,
+    SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, px, svg,
 };
 use hushpen_core::online::Service;
-use hushpen_core::remote::{DeviceKind, Fallback, ModelKind, ONLINE, Route, Status, THIS_COMPUTER};
+use hushpen_core::remote::{
+    DeviceKind, Fallback, ModelKind, ONLINE, Route, Serves, Status, THIS_COMPUTER,
+};
 use hushpen_store::settings::{RemoteDevice, Transport};
 use serde_json::{Value, json};
 use std::cell::Cell;
@@ -32,6 +34,78 @@ const DRAGGED_OPACITY: f32 = 0.5;
 struct RouteDrag {
     kind: ModelKind,
     id: String,
+}
+
+#[derive(Clone)]
+struct DeviceDrag {
+    id: String,
+}
+
+#[derive(Clone)]
+enum Target {
+    RouteRow { kind: ModelKind, id: String },
+    DeviceRow { id: String },
+}
+
+pub(super) struct ContextMenu {
+    target: Target,
+    position: Point<Pixels>,
+}
+
+impl Devices {
+    fn serves(&self, id: &str) -> Serves {
+        self.device(id).map_or(
+            Serves {
+                speech: false,
+                cleanup: id == ONLINE,
+            },
+            |d| d.device.serves,
+        )
+    }
+
+    fn route_ids(&self, kind: ModelKind) -> &[String] {
+        match kind {
+            ModelKind::Speech => &self.settings.routes.speech,
+            ModelKind::Cleanup => &self.settings.routes.cleanup,
+        }
+    }
+}
+
+fn drop_device(
+    devices: &Entity<Devices>,
+    kind: ModelKind,
+    index: Option<usize>,
+) -> impl Fn(&DeviceDrag, &mut Window, &mut App) + use<> {
+    let devices = devices.clone();
+    move |drag, _, cx| {
+        devices.update(cx, |state, cx| {
+            if state.settings.enabled && state.serves(&drag.id).contains(kind) {
+                // Route::insert_at ignores duplicates without moving them.
+                let _ = state.add_to_route(kind, &drag.id, index, cx);
+            }
+        });
+        cx.stop_propagation();
+    }
+}
+
+fn right_click(
+    devices: &Entity<Devices>,
+    target: Target,
+) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + use<> {
+    let devices = devices.clone();
+    move |event, window, cx| {
+        cx.stop_propagation();
+        devices.update(cx, |state, cx| {
+            state.menu = None;
+            state.add_route_menu = None;
+            state.context_menu = Some(ContextMenu {
+                target: target.clone(),
+                position: event.position,
+            });
+            window.focus(&state.focus.get("context", cx), cx);
+            cx.notify();
+        });
+    }
 }
 
 /// A drag draws nothing at the pointer: the rows reorder under it as it moves.
@@ -92,6 +166,12 @@ pub fn render(devices: &Entity<Devices>, cx: &mut App) -> impl IntoElement {
         .child(cleanup_options(palette, devices, state, cx));
     page.child(general)
         .child(dimmed(hook::id("devices", "dim"), live, below))
+        .children(
+            state
+                .context_menu
+                .as_ref()
+                .and_then(|menu| context_menu(palette, devices, state, menu, cx)),
+        )
 }
 
 /// `element` faded while `live` is off, easing to its new look as the switch turns.
@@ -199,11 +279,19 @@ fn route_section(
             "Hushpen uses the first device in each list that answers.".to_owned(),
         )
     });
+    let mut group = div().w_full().child(ui::group(
+        hook::id("devices", &format!("route.{key}")),
+        palette,
+        rows,
+    ));
+    if state.settings.enabled {
+        group = group.on_drop::<DeviceDrag>(drop_device(devices, kind, None));
+    }
     ui::titled_section(
         palette,
         hook::id("devices", &format!("heading.{key}")),
         title,
-        ui::group(hook::id("devices", &format!("route.{key}")), palette, rows),
+        group,
         footer,
     )
 }
@@ -309,11 +397,15 @@ fn route_row(
         .test_support()
         .child(grip)
         .child(ui::icon(palette, icon))
-        .child(ui::named_lines(
-            palette,
-            hook::id("devices", &format!("{row}.title")),
-            name.clone(),
-            None,
+        .child(ui::tooltip_if_cut(
+            ui::title(palette)
+                .id(hook::id("devices", &format!("{row}.title")))
+                .test_support()
+                .aria_label(name.clone())
+                .min_w_0()
+                .truncate()
+                .child(name.clone()),
+            name,
         ))
         .children(online.then(|| online_badge(palette, &row)))
         .child(model_cell(palette, &row, model))
@@ -343,6 +435,19 @@ fn route_row(
         element = element.opacity(DRAGGED_OPACITY);
     }
     if live {
+        let index = route.ids().iter().position(|item| item == id);
+        element = element
+            .on_mouse_down(
+                MouseButton::Right,
+                right_click(
+                    devices,
+                    Target::RouteRow {
+                        kind,
+                        id: id.to_owned(),
+                    },
+                ),
+            )
+            .on_drop::<DeviceDrag>(drop_device(devices, kind, index));
         let (target, over) = (devices.clone(), id.to_owned());
         // Every row of every route hears each move of a drag, so a row acts only on a drag of its
         // own route that is over it.
@@ -394,7 +499,8 @@ fn model_cell(palette: Palette, row: &str, model: String) -> impl IntoElement {
         .id(hook::id("devices", &format!("{row}.model")))
         .test_support()
         .aria_label(model.clone())
-        .w(px(size::DEVICE_MODEL_WIDTH))
+        .flex_1()
+        .min_w_0()
         .text_right()
         .truncate()
         .child(model.clone());
@@ -443,7 +549,7 @@ fn device_section(
         .iter()
         .map(|device| device_row(palette, devices, state, device, cx))
         .collect();
-    if state.has_online() {
+    if state.has_online() || state.setting(super::KEEP_ONLINE) == Some(json!(true)) {
         rows.push(online_row(palette, devices, state, cx));
     }
     if rows.is_empty() {
@@ -476,6 +582,7 @@ fn device_row(
     let row = format!("device.{id}");
     let control = format!("{row}.info");
     let reading = reading(palette, state, &id);
+    let row_id = id.clone();
     let open = {
         let (devices, control) = (devices.clone(), control.clone());
         move |window: &mut Window, cx: &mut App| {
@@ -485,7 +592,7 @@ fn device_row(
             })
         }
     };
-    ui::row(palette)
+    let element = ui::row(palette)
         .id(hook::id("devices", &row))
         .test_support()
         .child(ui::icon(palette, kind_icon(device.device.kind)))
@@ -501,7 +608,9 @@ fn device_row(
             }),
         ))
         .child(latency_cell(palette, &row, reading.latency))
-        .child(status_cell(palette, &row, &reading).w(px(size::DEVICE_STATUS_WIDTH)))
+        .child(device_status(
+            palette, devices, state, &row_id, &reading, cx,
+        ))
         .child(ui::icon_button_enabled(
             palette,
             hook::id("devices", &control),
@@ -511,8 +620,291 @@ fn device_row(
             &state.focus.get(&control, cx),
             state.settings.enabled,
             open,
-        ))
+        ));
+    device_actions(element, devices, state, row_id)
+}
+
+fn device_actions(
+    element: impl StatefulInteractiveElement + IntoElement,
+    devices: &Entity<Devices>,
+    state: &Devices,
+    id: String,
+) -> AnyElement {
+    if !state.settings.enabled {
+        return element.into_any_element();
+    }
+    let target = devices.clone();
+    element
+        .on_mouse_down(
+            MouseButton::Right,
+            right_click(devices, Target::DeviceRow { id: id.clone() }),
+        )
+        .on_drag(DeviceDrag { id: id.clone() }, |_, _, _, cx| {
+            cx.new(|_| NoPreview)
+        })
+        .on_hover(move |inside, _, cx| {
+            target.update(cx, |state, cx| {
+                if *inside {
+                    state.hovered_device = Some(id.clone());
+                } else if state.hovered_device.as_ref() == Some(&id) {
+                    state.hovered_device = None;
+                }
+                cx.notify();
+            });
+        })
         .into_any_element()
+}
+
+fn device_status(
+    palette: Palette,
+    devices: &Entity<Devices>,
+    state: &Devices,
+    id: &str,
+    reading: &Reading,
+    cx: &App,
+) -> AnyElement {
+    let row = format!("device.{id}");
+    let open = state.add_route_menu.as_deref() == Some(id);
+    let serves = state.serves(id);
+    let missing_speech =
+        serves.speech && !state.settings.routes.speech.iter().any(|item| item == id);
+    let missing_cleanup =
+        serves.cleanup && !state.settings.routes.cleanup.iter().any(|item| item == id);
+    let width = px(size::DEVICE_STATUS_WIDTH);
+    if !state.settings.enabled
+        || (!open && state.hovered_device.as_deref() != Some(id))
+        || !(missing_speech || missing_cleanup)
+    {
+        return status_cell(palette, &row, reading)
+            .w(width)
+            .into_any_element();
+    }
+    let key = format!("{row}.add");
+    let focus = state.focus.get(&key, cx);
+    let button = div()
+        .id(hook::id("devices", &key))
+        .test_support()
+        .track_focus(&focus)
+        .role(Role::Button)
+        .aria_label("+ Add")
+        .flex_none()
+        .w(width)
+        .flex()
+        .justify_end()
+        .items_center()
+        .cursor_pointer()
+        .on_click({
+            let (devices, id, focus) = (devices.clone(), id.to_owned(), focus.clone());
+            move |_, window, cx| {
+                cx.stop_propagation();
+                devices.update(cx, |state, cx| {
+                    if missing_speech && missing_cleanup {
+                        state.menu = None;
+                        state.context_menu = None;
+                        state.add_route_menu = (!open).then(|| id.clone());
+                        window.focus(&focus, cx);
+                        cx.notify();
+                    } else {
+                        let kind = if missing_speech {
+                            ModelKind::Speech
+                        } else {
+                            ModelKind::Cleanup
+                        };
+                        let _ = state.add_to_route(kind, &id, None, cx);
+                    }
+                });
+            }
+        })
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .h(px(size::BUTTON_HEIGHT))
+                .px(px(size::BUTTON_PADDING))
+                .rounded(px(theme::radius::BUTTON))
+                .bg(palette.control)
+                .hover(move |style| style.bg(palette.selection))
+                .child("+ Add"),
+        );
+    if !open {
+        return button.into_any_element();
+    }
+    row_menu(
+        devices,
+        state,
+        id,
+        "addRoute",
+        cx,
+        &[
+            Action::Add(ModelKind::Speech),
+            Action::Add(ModelKind::Cleanup),
+            Action::Both,
+        ],
+    )
+    .under(palette, hook::id("devices", &key), button, &focus)
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Top(ModelKind),
+    Up(ModelKind),
+    Down(ModelKind),
+    Add(ModelKind),
+    Remove(ModelKind),
+    Both,
+    Details,
+    Share,
+    Forget,
+    Separator,
+}
+
+impl Action {
+    fn run(self, state: &mut Devices, id: &str, window: &mut Window, cx: &mut Context<Devices>) {
+        match self {
+            Self::Top(kind) => {
+                let _ = state.move_device_to(kind, id, 0, cx);
+            }
+            Self::Up(kind) | Self::Down(kind) => {
+                let _ = state.move_device(kind, id, matches!(self, Self::Up(_)), cx);
+            }
+            Self::Add(kind) => {
+                let _ = state.add_to_route(kind, id, None, cx);
+            }
+            Self::Remove(kind) => {
+                let _ = state.remove_from_route(kind, id, cx);
+            }
+            Self::Both => {
+                let mut next = state.settings.clone();
+                for ids in [&mut next.routes.speech, &mut next.routes.cleanup] {
+                    let mut route = Route::new(ids.clone(), next.no_local_models);
+                    route.insert_at(id.to_owned(), route.ids().len());
+                    *ids = route.ids().to_vec();
+                }
+                let _ = state.save(next, cx);
+            }
+            Self::Forget if id == ONLINE => {
+                let _ = state.remove_online(cx);
+            }
+            Self::Details | Self::Forget | Self::Share => {
+                state.focus.opened_by(&format!("device.{id}.info"));
+                if id == ONLINE {
+                    state.select_method(AddMethod::Online, cx);
+                } else if matches!(self, Self::Share) {
+                    state.open_share(id, window, cx);
+                } else {
+                    state.open_detail(id, window, cx);
+                    state.forgetting = matches!(self, Self::Forget);
+                }
+            }
+            Self::Separator => {}
+        }
+    }
+}
+
+fn row_menu(
+    devices: &Entity<Devices>,
+    state: &Devices,
+    id: &str,
+    prefix: &str,
+    cx: &App,
+    actions: &[Action],
+) -> ui::Menu {
+    let target = devices.clone();
+    let mut menu = ui::Menu::new(hook::id("devices", prefix), move |cx| {
+        target.update(cx, |state, cx| {
+            state.add_route_menu = None;
+            state.context_menu = None;
+            cx.notify();
+        });
+    });
+    for &action in actions {
+        let (key, label) = match action {
+            Action::Top(_) => ("top", "Move to top"),
+            Action::Up(_) => ("up", "Move up"),
+            Action::Down(_) => ("down", "Move down"),
+            Action::Add(ModelKind::Speech) => ("addSpeech", "Add to Speech to Text"),
+            Action::Add(ModelKind::Cleanup) => ("addCleanup", "Add to Text cleanup"),
+            Action::Remove(ModelKind::Speech) => ("removeSpeech", "Remove from Speech to Text"),
+            Action::Remove(ModelKind::Cleanup) => ("removeCleanup", "Remove from Text cleanup"),
+            Action::Both => ("both", "Add to both"),
+            Action::Details => ("details", "Details…"),
+            Action::Share => ("share", "Share…"),
+            Action::Forget => ("forget", "Forget…"),
+            Action::Separator => {
+                menu = menu.separator();
+                continue;
+            }
+        };
+        let key = format!("{prefix}.{key}");
+        let (devices, id) = (devices.clone(), id.to_owned());
+        menu = menu.option(
+            hook::id("devices", &key),
+            label,
+            None,
+            false,
+            &state.focus.get(&key, cx),
+            move |window, cx| {
+                devices.update(cx, |state, cx| action.run(state, &id, window, cx));
+            },
+        );
+    }
+    menu
+}
+
+fn context_menu(
+    palette: Palette,
+    devices: &Entity<Devices>,
+    state: &Devices,
+    menu: &ContextMenu,
+    cx: &App,
+) -> Option<AnyElement> {
+    let mut actions = Vec::new();
+    let id = match &menu.target {
+        Target::RouteRow { kind, id } => {
+            let route = Route::new(
+                state.route_ids(*kind).to_vec(),
+                state.settings.no_local_models,
+            );
+            let index = route.ids().iter().position(|item| item == id)?;
+            if index > 0 {
+                actions.extend([Action::Top(*kind), Action::Up(*kind)]);
+            }
+            if index + 1 < route.ids().len() {
+                actions.push(Action::Down(*kind));
+            }
+            if id != THIS_COMPUTER {
+                actions.extend([Action::Separator, Action::Remove(*kind), Action::Details]);
+            }
+            id
+        }
+        Target::DeviceRow { id } => {
+            for kind in [ModelKind::Speech, ModelKind::Cleanup] {
+                if state.serves(id).contains(kind) {
+                    actions.push(if state.route_ids(kind).contains(id) {
+                        Action::Remove(kind)
+                    } else {
+                        Action::Add(kind)
+                    });
+                }
+            }
+            actions.extend([Action::Separator, Action::Details]);
+            if state
+                .device(id)
+                .is_some_and(|d| d.device.kind == DeviceKind::Server)
+            {
+                actions.push(Action::Share);
+            }
+            actions.push(Action::Forget);
+            id
+        }
+    };
+    (!actions.is_empty()).then(|| {
+        row_menu(devices, state, id, "context", cx, &actions).at(
+            palette,
+            menu.position,
+            &state.focus.get("context", cx),
+        )
+    })
 }
 
 pub(super) fn kind_icon(kind: DeviceKind) -> IconName {
@@ -637,7 +1029,7 @@ fn online_row(
             })
         }
     };
-    ui::row(palette)
+    let element = ui::row(palette)
         .id(hook::id("devices", row))
         .test_support()
         .child(ui::icon(palette, IconName::Cloud))
@@ -651,7 +1043,7 @@ fn online_row(
             )),
         ))
         .child(latency_cell(palette, row, reading.latency))
-        .child(status_cell(palette, row, &reading).w(px(size::DEVICE_STATUS_WIDTH)))
+        .child(device_status(palette, devices, state, ONLINE, &reading, cx))
         .child(ui::icon_button_enabled(
             palette,
             hook::id("devices", &control),
@@ -661,8 +1053,8 @@ fn online_row(
             &state.focus.get(&control, cx),
             state.settings.enabled,
             open,
-        ))
-        .into_any_element()
+        ));
+    device_actions(element, devices, state, ONLINE.to_owned())
 }
 
 /// The wait times a server or online cleanup can get, in ms.

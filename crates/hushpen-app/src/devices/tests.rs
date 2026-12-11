@@ -514,6 +514,184 @@ fn drag(cx: &mut TestAppContext, view: &Screen, from: &'static str, to: &'static
     frame(cx, view);
 }
 
+fn right_click(cx: &mut TestAppContext, view: &Screen, id: &'static str) {
+    cx.update_window(view.handle, |_, window, cx| window.right_click(id, cx))
+        .unwrap();
+    frame(cx, view);
+}
+
+fn hover_device(cx: &mut TestAppContext, view: &Screen) {
+    cx.update_window(view.handle, |_, window, cx| {
+        window.hover("devices.device.oc2", cx)
+    })
+    .unwrap();
+    frame(cx, view);
+}
+
+#[gpui_kit::test]
+fn short_hosts_leave_more_room_for_the_model(cx: &mut TestAppContext) {
+    let view = screen(cx, &[("oc2", Os::Android)]);
+    cx.update_window(view.handle, |_, window, _| {
+        let short = window.find("devices.speech.oc2.model").bounds();
+        let local = window.find("devices.speech.this-computer.model").bounds();
+        assert!(short.size.width > gpui_kit::px(112.0));
+        assert!(short.size.width > local.size.width);
+        assert_eq!(short.right(), local.right());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn hover_swaps_status_for_add_without_moving_the_row(cx: &mut TestAppContext) {
+    let view = screen(cx, &[("oc2", Os::Android)]);
+    view.devices.update(cx, |state, cx| {
+        state
+            .remove_from_route(ModelKind::Speech, "oc2", cx)
+            .unwrap()
+    });
+    frame(cx, &view);
+    let bounds = |cx: &mut TestAppContext, id: &'static str| {
+        cx.update_window(view.handle, |_, window, _| {
+            (
+                window.find(id).bounds(),
+                window.find("devices.device.oc2.info").bounds(),
+            )
+        })
+        .unwrap()
+    };
+    let (status, info) = bounds(cx, "devices.device.oc2.status");
+    hover_device(cx, &view);
+    let (add, after) = bounds(cx, "devices.device.oc2.add");
+    assert_eq!(
+        add.size.width,
+        gpui_kit::px(crate::theme::size::DEVICE_STATUS_WIDTH)
+    );
+    assert_eq!(add.size.width, status.size.width);
+    assert_eq!(add.origin.x, status.origin.x);
+    assert_eq!(info, after);
+    click(cx, &view, "devices.device.oc2.add");
+    assert_eq!(
+        view.storage.settings.remote().routes.speech,
+        [THIS_COMPUTER, "oc2"]
+    );
+    assert!(present(cx, &view, "devices.device.oc2.status"));
+}
+
+#[gpui_kit::test]
+fn device_drop_inserts_before_a_row_and_appends_to_an_empty_route(cx: &mut TestAppContext) {
+    let view = screen(cx, &[("oc2", Os::Android)]);
+    view.devices.update(cx, |state, cx| {
+        for kind in [ModelKind::Speech, ModelKind::Cleanup] {
+            state.remove_from_route(kind, "oc2", cx).unwrap();
+        }
+    });
+    frame(cx, &view);
+    drag(
+        cx,
+        &view,
+        "devices.device.oc2",
+        "devices.speech.this-computer",
+    );
+    assert_eq!(
+        view.storage.settings.remote().routes.speech,
+        ["oc2", THIS_COMPUTER]
+    );
+    view.devices
+        .update(cx, |state, cx| state.set_no_local(true, cx).unwrap());
+    frame(cx, &view);
+    drag(cx, &view, "devices.device.oc2", "devices.cleanup.empty");
+    assert_eq!(view.storage.settings.remote().routes.cleanup, ["oc2"]);
+}
+
+#[gpui_kit::test]
+fn row_context_menus_remove_and_restore_a_paired_device(cx: &mut TestAppContext) {
+    let view = screen(cx, &[("oc2", Os::Android)]);
+    right_click(cx, &view, "devices.speech.oc2");
+    click(cx, &view, "devices.context.removeSpeech");
+    assert!(!present(cx, &view, "devices.speech.oc2"));
+    assert!(present(cx, &view, "devices.device.oc2"));
+    right_click(cx, &view, "devices.device.oc2");
+    click(cx, &view, "devices.context.addSpeech");
+    assert!(present(cx, &view, "devices.speech.oc2"));
+    right_click(cx, &view, "devices.device.oc2");
+    cx.update_window(view.handle, |_, window, cx| window.press("escape", cx))
+        .unwrap();
+    frame(cx, &view);
+    assert!(!present(cx, &view, "devices.context"));
+    right_click(cx, &view, "devices.speech.oc2");
+    click(cx, &view, "devices.context.top");
+    assert_eq!(
+        view.storage.settings.remote().routes.speech,
+        ["oc2", THIS_COMPUTER]
+    );
+    right_click(cx, &view, "devices.device.oc2");
+    click(cx, &view, "devices.enabled");
+    assert!(!present(cx, &view, "devices.context"));
+    assert!(view.storage.settings.remote().enabled);
+    right_click(cx, &view, "devices.device.oc2");
+    click(cx, &view, "devices.context.forget");
+    assert!(present(cx, &view, "devices.forget.ask"));
+    assert_eq!(view.storage.settings.remote().devices.len(), 1);
+}
+
+#[gpui_kit::test]
+fn online_stays_available_for_cleanup_only_until_forgotten(cx: &mut TestAppContext) {
+    let view = screen(cx, &[]);
+    view.devices.update(cx, |state, cx| {
+        state
+            .add_to_route(ModelKind::Cleanup, ONLINE, Some(0), cx)
+            .unwrap();
+    });
+    frame(cx, &view);
+    right_click(cx, &view, "devices.cleanup.online");
+    click(cx, &view, "devices.context.removeCleanup");
+    assert!(present(cx, &view, "devices.device.online"));
+    let reopened =
+        hushpen_store::settings::SettingsStore::open(&view.storage.data.config_dir()).unwrap();
+    assert_eq!(reopened.get(KEEP_ONLINE), Some(json!(true)));
+    drag(
+        cx,
+        &view,
+        "devices.device.online",
+        "devices.speech.this-computer",
+    );
+    assert_eq!(
+        view.storage.settings.remote().routes.speech,
+        [THIS_COMPUTER]
+    );
+    drag(
+        cx,
+        &view,
+        "devices.device.online",
+        "devices.cleanup.this-computer",
+    );
+    assert_eq!(
+        view.storage.settings.remote().routes.cleanup,
+        [ONLINE, THIS_COMPUTER]
+    );
+    right_click(cx, &view, "devices.device.online");
+    assert!(!present(cx, &view, "devices.context.addSpeech"));
+    click(cx, &view, "devices.context.forget");
+    assert!(!present(cx, &view, "devices.device.online"));
+    assert!(!present(cx, &view, "devices.cleanup.online"));
+}
+
+#[gpui_kit::test]
+fn add_menu_can_restore_both_routes(cx: &mut TestAppContext) {
+    let view = screen(cx, &[("oc2", Os::Android)]);
+    view.devices.update(cx, |state, cx| {
+        for kind in [ModelKind::Speech, ModelKind::Cleanup] {
+            state.remove_from_route(kind, "oc2", cx).unwrap();
+        }
+    });
+    frame(cx, &view);
+    hover_device(cx, &view);
+    click(cx, &view, "devices.device.oc2.add");
+    click(cx, &view, "devices.addRoute.both");
+    assert!(present(cx, &view, "devices.speech.oc2"));
+    assert!(present(cx, &view, "devices.cleanup.oc2"));
+}
+
 #[gpui_kit::test]
 fn a_dragged_row_can_move_this_computer_to_the_top(cx: &mut TestAppContext) {
     let view = screen(cx, &[("android", Os::Android), ("ios", Os::Ios)]);
