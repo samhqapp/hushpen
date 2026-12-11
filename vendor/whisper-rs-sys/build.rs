@@ -241,6 +241,8 @@ fn main() {
 
     if cfg!(feature = "cuda") {
         config.define("GGML_CUDA", "ON");
+        // One GPU per worker, and nothing here links libnccl.
+        config.define("GGML_CUDA_NCCL", "OFF");
         config.define("CMAKE_POSITION_INDEPENDENT_CODE", "ON");
         config.define("CMAKE_CUDA_FLAGS", "-Xcompiler=-fPIC");
     }
