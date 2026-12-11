@@ -15,13 +15,6 @@ use gpui_kit::{
 };
 use hushpen_core::shortcut::Slot;
 
-/// A binding this long may be cut by the field, so its whole text shows as a tooltip.
-const TOOLTIP_FROM_CHARS: usize = 24;
-
-pub(super) fn needs_tooltip(shown: &str) -> bool {
-    shown.chars().count() > TOOLTIP_FROM_CHARS
-}
-
 struct Row {
     slot: Slot,
     title: &'static str,
@@ -228,8 +221,13 @@ fn shortcut_row(palette: Palette, shortcuts: &Entity<Shortcuts>, row: Row) -> An
         });
     let usable = row.enabled && row.on;
     hook::mark_disabled(&format!("settings.shortcut.{key}"), !usable);
-    if !row.recording && needs_tooltip(&row.shown) {
-        field = ui::tooltip(field, row.shown.clone());
+    let mut shown = div()
+        .id(hook::id("settings", &format!("shortcut.{key}.text")))
+        .min_w_0()
+        .truncate()
+        .child(row.shown.clone());
+    if !row.recording {
+        shown = ui::tooltip_if_cut(shown, row.shown.clone());
     }
     if usable {
         let on_click = move |_: &ClickEvent, _: &mut Window, cx: &mut App| toggle(cx);
@@ -295,7 +293,7 @@ fn shortcut_row(palette: Palette, shortcuts: &Entity<Shortcuts>, row: Row) -> An
             .items_center()
             .gap(px(space::SM))
             .child(reset)
-            .child(field.child(div().min_w_0().truncate().child(row.shown)))
+            .child(field.child(shown))
             .child(switch),
     )
 }
