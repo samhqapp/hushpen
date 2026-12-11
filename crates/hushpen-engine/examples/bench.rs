@@ -1,5 +1,6 @@
 //! Speed and memory bench behind the site numbers: loads a speech model through the app's own
-//! loader (GPU when the app would use it; BENCH_GPU=0 forces CPU) and transcribes WAV files with
+//! loader (GPU when the app would use it; BENCH_GPU=0 forces CPU; BENCH_THREADS=n sets the
+//! thread count, default the app's auto) and transcribes WAV files with
 //! the app's default options. Prints one JSON line per load and per run; the load is not timed
 //! into a run. On macOS each run line also carries the process phys_footprint and its peak.
 //! usage: bench <model> <detector> <runs> <wav>...
@@ -88,7 +89,10 @@ fn main() {
     let gpu = std::env::var("BENCH_GPU").map_or(hushpen_engine::gpu_available(), |v| v != "0");
     let options = LoadOptions {
         gpu,
-        threads: auto_threads(cpus),
+        threads: std::env::var("BENCH_THREADS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or_else(|| auto_threads(cpus)),
     };
     let start = Instant::now();
     let mut engine = (config.loader)(Path::new(model), options).expect("load");
