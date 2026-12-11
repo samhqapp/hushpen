@@ -299,8 +299,13 @@ impl Onboarding {
     }
 
     /// A click on Open Settings: open the Privacy pane that lists the switch of the permission
-    /// and nothing else.
+    /// and nothing else. A microphone that was never asked gets the macOS prompt instead, since
+    /// its pane would not list Hushpen yet.
     pub fn open_settings(&mut self, permission: Permission, cx: &mut Context<Self>) {
+        let access = self.controller.read(cx).access().get(permission);
+        if permission.request_before_pane(self.platform, access) {
+            return self.allow(permission, cx);
+        }
         hook::record_event("onboarding", &format!("open {}", permission.key()));
         let pane = self.pane_of(permission, cx);
         self.note_pane(permission, pane);

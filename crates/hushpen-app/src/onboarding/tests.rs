@@ -385,6 +385,9 @@ fn each_mac_button_opens_its_own_privacy_pane(cx: &mut TestAppContext) {
         Platform::Mac,
         FakeSystem::all(Access::NotDetermined),
     );
+    // A microphone that was never asked gets the prompt instead; see the next test.
+    fixture.system.set(Permission::Microphone, Access::Denied);
+    fixture.act(cx, |me, cx| me.refresh(cx));
     let urls = [
         (Permission::Microphone, "Privacy_Microphone"),
         (Permission::Accessibility, "Privacy_Accessibility"),
@@ -402,6 +405,27 @@ fn each_mac_button_opens_its_own_privacy_pane(cx: &mut TestAppContext) {
         fixture.guide.requested.borrow().is_empty(),
         "Open Settings calls no request API"
     );
+}
+
+#[gpui_kit::test]
+fn open_settings_on_a_never_asked_microphone_asks_macos_instead(cx: &mut TestAppContext) {
+    let fixture = mac_with(cx, FakeSystem::all(Access::NotDetermined));
+
+    fixture.act(cx, |me, cx| me.open_settings(Permission::Microphone, cx));
+
+    assert_eq!(*fixture.guide.requested.borrow(), [Permission::Microphone]);
+    assert!(
+        fixture.guide.opened.borrow().is_empty(),
+        "the Microphone list has no Hushpen row before the request"
+    );
+    assert!(fixture.guide.followed.borrow().is_empty(), "no guide");
+
+    fixture.system.set(Permission::Microphone, Access::Denied);
+    fixture.act(cx, |me, cx| me.refresh(cx));
+    fixture.act(cx, |me, cx| me.open_settings(Permission::Microphone, cx));
+
+    assert_eq!(*fixture.guide.opened.borrow(), [mic_url()]);
+    assert_eq!(*fixture.guide.requested.borrow(), [Permission::Microphone]);
 }
 
 #[gpui_kit::test]
