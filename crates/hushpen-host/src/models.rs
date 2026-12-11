@@ -164,7 +164,7 @@ fn load(
         ));
     }
     let _activity = workers.job_started();
-    let loaded = load_claimed(workers, part, path);
+    let loaded = load_claimed(workers, data, part, path);
     match part {
         Part::Speech => workers.speech_busy.store(false, Ordering::Release),
         Part::Cleanup => workers.cleanup_busy.store(false, Ordering::Release),
@@ -192,7 +192,7 @@ pub(crate) fn checked_path(
 }
 
 /// Loads `path` on a worker the caller already holds, and waits for it.
-pub(crate) fn load_claimed(workers: &Workers, part: Part, path: PathBuf) -> io::Result<()> {
+pub(crate) fn load_claimed(workers: &Workers, data: &Path, part: Part, path: PathBuf) -> io::Result<()> {
     let wait = Duration::from_secs(120);
     match part {
         Part::Speech => {
