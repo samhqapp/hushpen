@@ -50,7 +50,7 @@ fn a_read_row_names_read_aloud_its_engine_and_its_voice(cx: &mut TestAppContext)
     assert_eq!(read["title"], SPOKEN);
     let meta = read["meta"].as_str().unwrap();
     assert!(
-        meta.ends_with("Read aloud \u{b7} Chatterbox Turbo \u{b7} Narrator \u{b7} 3.0 s"),
+        meta.ends_with("Read aloud | Chatterbox Turbo | Narrator | 3.0 s clip"),
         "{meta}"
     );
 

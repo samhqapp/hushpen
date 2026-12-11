@@ -375,8 +375,53 @@ fn a_cancelled_row_is_labelled_not_transcribed_and_a_failed_row_shows_as_failed(
     assert_eq!(titles[0], "No speech was heard");
     assert_eq!(titles[1], "Not transcribed");
     let metas = metas(cx, &view);
-    assert!(metas[0].ends_with(" \u{b7} Failed"), "{metas:?}");
-    assert!(metas[1].ends_with(" \u{b7} Canceled"), "{metas:?}");
+    assert!(metas[0].ends_with(" | Failed"), "{metas:?}");
+    assert!(metas[1].ends_with(" | Canceled"), "{metas:?}");
+}
+
+#[test]
+fn clip_length_switches_to_rounded_minutes_and_seconds_at_one_minute() {
+    assert_eq!(panel::clip_duration(14_200), "14.2 s clip");
+    assert_eq!(panel::clip_duration(60_000), "1m 00s clip");
+    assert_eq!(panel::clip_duration(64_500), "1m 05s clip");
+    assert_eq!(panel::clip_duration(144_000), "2m 24s clip");
+    assert_eq!(panel::elapsed_seconds(0), "0.0 s");
+}
+
+#[test]
+fn metadata_separates_clip_and_processing_and_rounds_cleanup_share() {
+    let mut row = row_of("A", 0, "hello");
+    row.process_ms = Some(3_000);
+    row.transcribe_ms = Some(1_000);
+    row.cleanup_ms = Some(2_000);
+    row.network_ms = Some(20);
+    assert_eq!(
+        &panel::meta_parts(&row)[1..],
+        [
+            "GtkTarget",
+            "2.0 s clip",
+            "3.0 s total",
+            "Speech 1.0 s",
+            "Cleanup 2.0 s (67%)",
+            "Net <0.1 s",
+            "Pasted"
+        ]
+    );
+    for network in [Some(0), None] {
+        row.network_ms = network;
+        assert!(!panel::meta(&row).contains("Net"));
+    }
+    row.process_ms = None;
+    assert!(panel::meta(&row).ends_with("Cleanup 2.0 s | Pasted"));
+}
+
+#[test]
+fn older_rows_show_clip_length_without_processing() {
+    let row = row_of("A", 0, "hello");
+    assert_eq!(
+        &panel::meta_parts(&row)[1..],
+        ["GtkTarget", "2.0 s clip", "Pasted"]
+    );
 }
 
 fn metas(cx: &mut TestAppContext, view: &Fixture) -> Vec<String> {
@@ -433,12 +478,22 @@ fn the_detail_view_shows_the_fields_of_the_row_and_back_returns_to_the_list(
     let view = open(cx);
     let mut row = row_of("A", 1_000, "hello there");
     row.model_id = Some("base-q5_1".into());
+    row.process_ms = Some(500);
     history::save(&view.rig.storage.database, &row, &[]).unwrap();
     reload(cx, &view);
+    assert_eq!(label(cx, &view, "history.meta.0"), Some(panel::meta(&row)));
 
     click(cx, &view, "history.row.0");
 
     assert!(present(cx, &view, "history.detail"));
+    assert_eq!(
+        label(cx, &view, "history.detail.processing").as_deref(),
+        Some("0.5 s total")
+    );
+    assert_eq!(
+        label(cx, &view, "history.detail.duration").as_deref(),
+        Some("2.0 s clip")
+    );
     assert!(!present(cx, &view, "history.row.0"));
     let detail = state(cx, &view)["detail"].clone();
     assert_eq!(detail["raw_text"], "raw hello there");

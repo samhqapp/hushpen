@@ -3,8 +3,8 @@
 
 use super::History;
 use super::panel::{
-    audio_note, banner, engine_name, format_buttons, is_import, is_read, meta, notice_row, outcome,
-    seconds, when,
+    audio_note, banner, clip_duration, engine_name, format_buttons, is_import, is_read, meta_line,
+    meta_parts, notice_row, outcome, processing_parts, when,
 };
 use super::playback::{self, KEY_STEP_MS, PlaybackInfo};
 use crate::controller::ReprocessState;
@@ -262,7 +262,7 @@ pub(super) fn detail_view(
                 Some(&back_focus),
                 back,
             ))
-            .child(ui::secondary(palette).flex_1().min_w_0().child(meta(&row)))
+            .child(meta_line(palette, meta_parts(&row)).flex_1().min_w_0())
             .child(buttons(copy_buttons))
             .into_any_element(),
         ui::row(palette)
@@ -316,13 +316,16 @@ pub(super) fn detail_view(
         ("failed", Some(code)) => format!("Failed: {}", History::failure_message(code)),
         _ => outcome(&row),
     };
+    let processing = processing_parts(&row);
+    let processing = (!processing.is_empty()).then(|| processing.join(" | "));
     let fields: Vec<(&'static str, &'static str, Option<String>)> = if read {
         vec![
             ("final", "Text", row.final_text.clone()),
             ("engine", "Engine", row.model_id.as_deref().map(engine_name)),
             ("voice", "Voice", row.source_name.clone()),
             ("language", "Language", language),
-            ("duration", "Duration", Some(seconds(row.duration_ms))),
+            ("duration", "Duration", Some(clip_duration(row.duration_ms))),
+            ("processing", "Processing", processing),
             ("when", "When", Some(when(row.created_at))),
         ]
     } else {
@@ -338,7 +341,8 @@ pub(super) fn detail_view(
                     .as_deref()
                     .map(hushpen_platform::app_name::display_name),
             ),
-            ("duration", "Duration", Some(seconds(row.duration_ms))),
+            ("duration", "Duration", Some(clip_duration(row.duration_ms))),
+            ("processing", "Processing", processing),
             ("model", "Model", row.model_id.as_deref().map(model_name)),
             ("language", "Language", language),
             ("status", "Result", Some(status)),
@@ -346,8 +350,7 @@ pub(super) fn detail_view(
         ]
     };
     for (key, label, value) in fields {
-        // The AI row appears only when there is AI text.
-        if key == "llm" && value.is_none() {
+        if matches!(key, "llm" | "processing") && value.is_none() {
             continue;
         }
         // An import has no target app and no rule pass to show, and the default voice of a
