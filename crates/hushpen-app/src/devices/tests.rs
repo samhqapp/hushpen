@@ -308,6 +308,32 @@ fn details(cx: &mut TestAppContext, view: &Screen, id: &str) {
 }
 
 #[gpui_kit::test]
+fn existing_host_failure_wraps_and_marks_pairing(cx: &mut TestAppContext) {
+    use crate::device_ssh::Step;
+    let view = screen(cx, &[]);
+    view.devices.update(cx, |state, cx| {
+        state.select_method(AddMethod::Remote, cx);
+        state.set_progress(
+            vec![
+                Step::Connecting.label().into(),
+                Step::Pairing.label().into(),
+            ],
+            cx,
+        );
+        state.failed("The model host could not pair. ".repeat(8), cx);
+    });
+    frame(cx, &view);
+    assert!(present(cx, &view, "devices.add.step.5.status"));
+    assert!(!present(cx, &view, "devices.add.step.1"));
+    cx.update_window(view.handle, |_, window, _| {
+        let notice = window.find("devices.sheet.notice").bounds();
+        let step = window.find("devices.add.step.0").bounds();
+        assert!(notice.size.height > step.size.height, "Wrap long failures");
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn enter_on_the_initial_sheet_focus_never_approves_pairing(cx: &mut TestAppContext) {
     let view = screen(cx, &[]);
     view.devices.update(cx, |state, cx| {

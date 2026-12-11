@@ -260,7 +260,7 @@ impl Notice {
 }
 
 /// A row that says something, with no control but an optional button at its end: a notice, an
-/// empty list, a failure. It stays one line and is cut at the end.
+/// empty list, a failure. Failures wrap so recovery instructions stay visible.
 pub fn notice_row(
     palette: Palette,
     id: SharedString,
@@ -273,19 +273,18 @@ pub fn notice_row(
         Notice::Alert => (IconName::CircleAlert, palette.label, Role::Alert),
         Notice::Failure => (IconName::CircleAlert, palette.error, Role::Status),
     };
+    let message = if notice == Notice::Failure {
+        div()
+    } else {
+        title(palette)
+    };
     row(palette)
         .id(id)
         .test_support()
         .role(role)
         .aria_label(text.clone())
         .child(icon(palette, name))
-        .child(
-            title(palette)
-                .flex_1()
-                .min_w_0()
-                .text_color(tone)
-                .child(text),
-        )
+        .child(message.flex_1().min_w_0().text_color(tone).child(text))
         .children(trailing)
         .into_any_element()
 }
