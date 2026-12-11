@@ -68,14 +68,14 @@ class MainActivity : ComponentActivity() {
             HushpenTheme {
                 val nav = rememberNavController()
                 val entry by nav.currentBackStackEntryAsState()
-                val current = entry?.destination?.route
+                val current = entry?.destination?.route?.let { route -> Screen.entries.firstOrNull { it.name == route } }
                 LaunchedEffect(pending) {
                     pending?.let(nav::open)
                     pending = null
                 }
                 AdaptiveFrame(
                     rail = Screen.TopLevel.map { screen ->
-                        RailItem(screen.railLabel, screen.railIcon, current == screen.name) { nav.open(screen) }
+                        RailItem(screen.railLabel, screen.railIcon, current?.parent == screen) { nav.open(screen) }
                     },
                 ) {
                     Routes(nav)

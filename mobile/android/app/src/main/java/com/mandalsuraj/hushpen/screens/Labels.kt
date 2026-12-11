@@ -20,6 +20,8 @@ enum class Screen(val title: String) {
 
     val railLabel get() = if (this == Home) "Home" else title
 
+    val parent get() = if (this in TopLevel) this else Settings
+
     val railIcon get() = when (this) {
         Home -> R.drawable.ms_mic
         Models -> R.drawable.ms_deployed_code
