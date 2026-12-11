@@ -110,7 +110,7 @@ class MainActivity : ComponentActivity() {
                     home,
                     models,
                     onMicrophone = { microphone.launch(Manifest.permission.RECORD_AUDIO) },
-                    onKeyboardSettings = { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) },
+                    onKeyboardSettings = { runCatching { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) } },
                     onKeyboardPicker = { getSystemService(InputMethodManager::class.java).showInputMethodPicker() },
                     beforeDownload = beforeDownload,
                     onOpen = open,
