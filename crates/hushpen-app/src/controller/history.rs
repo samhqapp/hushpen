@@ -38,6 +38,21 @@ pub enum ReprocessState {
     Failed(String),
 }
 
+pub(super) fn network_ms(
+    wall: Option<u64>,
+    decode: Option<u64>,
+    cleanup: Option<u64>,
+) -> Option<i64> {
+    let speech = wall
+        .zip(decode)
+        .map(|(wall, decode)| wall.saturating_sub(decode));
+    speech
+        .into_iter()
+        .chain(cleanup)
+        .reduce(u64::saturating_add)
+        .and_then(|ms| i64::try_from(ms).ok())
+}
+
 impl Controller {
     /// The `audio/<id>.wav` path of a row, when the file is there.
     pub fn audio_file(&self, row: &Row) -> Option<PathBuf> {
@@ -83,12 +98,17 @@ impl Controller {
         }
         let created_at = history::now_ms();
         let id = history::new_id(u64::try_from(created_at).unwrap_or(0));
-        let (detected, ai, segments) = {
+        let speech = run.cancel.as_ref().and_then(|token| token.speech.get());
+        let (detected, ai, segments, decode_ms, process_ms) = {
             let mut found = super::runs::lock(&run.found);
             (
                 found.language.clone(),
                 found.ai.clone(),
                 std::mem::take(&mut found.segments),
+                found.decode_ms,
+                speech.zip(found.ready_at).map(|(speech, ready)| {
+                    ready.saturating_duration_since(speech.started).as_millis() as i64
+                }),
             )
         };
         let pending = &run.pending;
@@ -105,6 +125,10 @@ impl Controller {
             _ => non_empty(&pending.raw),
         };
         let command = run.command;
+        let speech_wall = speech
+            .and_then(|speech| speech.remote_wall.get())
+            .map(|wall| wall.as_millis() as u64);
+        let cleanup = ai.as_ref().map(|record| record.timing).unwrap_or_default();
         let row = Row {
             id: id.clone(),
             created_at,
@@ -112,6 +136,10 @@ impl Controller {
             status: status_key.to_owned(),
             error_code: code.map(str::to_owned),
             duration_ms: pending.duration_ms,
+            process_ms,
+            transcribe_ms: decode_ms.and_then(|ms| i64::try_from(ms).ok()),
+            cleanup_ms: cleanup.compute_ms.and_then(|ms| i64::try_from(ms).ok()),
+            network_ms: network_ms(speech_wall, decode_ms, cleanup.network_ms),
             model_id: pending.model_id.clone(),
             language_requested: pending.language_requested.clone(),
             language_detected: detected,
@@ -134,7 +162,7 @@ impl Controller {
             target_app,
             audio_path: keep_audio.then(|| format!("audio/{id}.wav")),
             audio_removed_at: dropped_audio.then_some(created_at),
-            ..Row::default()
+            source_name: None,
         };
         if let Err(error) = history::save(&self.storage.database, &row, &segments) {
             log::error!("{HISTORY_WRITE_FAILED} the history row was not saved: {error}");

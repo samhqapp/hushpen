@@ -158,7 +158,7 @@ impl Capture {
         &self,
         client: &EngineClient,
         spec: &TranscribeSpec,
-        token: &CancelToken,
+        token: &Arc<CancelToken>,
         supports_live: bool,
     ) -> Option<JobOutcome> {
         let job = if supports_live {
@@ -207,9 +207,9 @@ impl Capture {
 pub(super) fn batch(
     client: &EngineClient,
     spec: &TranscribeSpec,
-    token: &CancelToken,
+    token: &Arc<CancelToken>,
 ) -> Option<JobOutcome> {
-    let job = client.transcribe(spec.clone());
+    let job = client.transcribe_with_progress(spec.clone(), token.speech_progress());
     cancel_with(token, client, &job);
     job.wait_timeout(JOB_TIMEOUT)
 }

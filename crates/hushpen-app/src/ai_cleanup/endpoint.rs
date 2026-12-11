@@ -125,7 +125,15 @@ impl EndpointCleaner {
         }
         loop {
             match receiver.recv_timeout(POLL) {
-                Ok(Ok(reply)) => return Attempt::Done(reply),
+                Ok(Ok(text)) => {
+                    // Online endpoints give no separate server clock.
+                    let wall_ms = super::elapsed_ms(began);
+                    return Attempt::Remote {
+                        text,
+                        compute_ms: wall_ms,
+                        wall_ms,
+                    };
+                }
                 Ok(Err(failure)) if failure.kind == Kind::Timeout => return Attempt::TimedOut,
                 Ok(Err(failure)) => return Attempt::Failed(failure.code().to_owned()),
                 Err(RecvTimeoutError::Disconnected) => {
@@ -216,7 +224,9 @@ mod tests {
             Duration::from_millis(6_000),
             &CancelToken::default(),
         );
-        assert_eq!(attempt, Attempt::Done("Hello.".into()));
+        assert!(
+            matches!(attempt, Attempt::Remote {text, compute_ms, wall_ms} if text == "Hello." && compute_ms == wall_ms)
+        );
         let seen = transport.seen.lock().unwrap();
         let (config, system, user, tokens) = &seen[0];
         assert_eq!(config.model, "stub-model");
@@ -270,7 +280,7 @@ mod tests {
             Duration::from_secs(6),
             &CancelToken::default(),
         );
-        assert_eq!(attempt, Attempt::Done("EDITED TEXT".into()));
+        assert!(matches!(attempt, Attempt::Remote {text, ..} if text == "EDITED TEXT"));
         let seen = transport.seen.lock().unwrap();
         let (config, system, user, tokens) = &seen[0];
         assert_eq!(config.timeout, Duration::from_secs(6));

@@ -525,12 +525,16 @@ impl Routing {
                 let loaded = wait_load(&token, |wait| loading.wait_timeout(wait));
                 let outcome = match loaded {
                     Some(Ok(_)) if !token.is_cancelled() => {
+                        let sent = Instant::now();
                         let result = match live {
                             Some(capture) => {
                                 capture.decode(&client, &spec, &token, client.status().remote_live)
                             }
                             None => live::batch(&client, &spec, &token),
                         };
+                        if matches!(result, Some(JobOutcome::Done(_))) {
+                            token.remote_speech_done(sent);
+                        }
                         match result {
                             Some(JobOutcome::Failed(failure))
                                 if failure.code == hushpen_core::error::ENGINE_NO_SPEECH =>

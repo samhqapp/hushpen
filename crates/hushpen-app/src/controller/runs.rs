@@ -7,10 +7,53 @@ use crate::ai_cleanup;
 use crate::mic::Detached;
 use hushpen_store::history::Segment;
 use std::path::PathBuf;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+pub(super) struct Speech {
+    pub started: Instant,
+    pub remote_wall: OnceLock<Duration>,
+    real: AtomicU32,
+    shown: AtomicU32,
+    share: f32,
+}
+
+impl Speech {
+    pub fn new(started: Instant, cleanup: bool) -> Self {
+        Self {
+            started,
+            remote_wall: OnceLock::new(),
+            real: AtomicU32::default(),
+            shown: AtomicU32::default(),
+            share: if cleanup { 0.75 } else { 1.0 },
+        }
+    }
+
+    pub fn report(&self, fraction: f32) {
+        if fraction > 0.0 {
+            self.real
+                .fetch_max(fraction.min(1.0).to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    pub(super) fn fraction(&self, clip_ms: i64) -> f32 {
+        let real = f32::from_bits(self.real.load(Ordering::Relaxed));
+        let fraction = if real > 0.0 {
+            real
+        } else {
+            let elapsed = self.started.elapsed().as_secs_f32();
+            let estimate = (clip_ms as f32 / 10_000.0).max(0.5);
+            0.9 * elapsed / (elapsed + estimate)
+        };
+        self.share * fraction
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Run {
+    pub cleanup_progress: Option<Arc<ai_cleanup::Progress>>,
     /// The session audio: the live file while listening, the finished file after.
     pub wav: Option<PathBuf>,
     /// The microphone session that still has to finish the WAV. The transcription does that
@@ -79,6 +122,8 @@ impl Run {
 /// Written by the worker threads of one session.
 #[derive(Default)]
 pub(super) struct Found {
+    pub ready_at: Option<Instant>,
+    pub decode_ms: Option<u64>,
     pub remote_notice: Option<String>,
     pub duration_ms: Option<i64>,
     /// The language the engine detected.
@@ -90,6 +135,13 @@ pub(super) struct Found {
     pub detail: Option<String>,
 }
 
+impl Found {
+    pub fn cleaned(&mut self, record: &ai_cleanup::Record) {
+        self.ready_at = Some(Instant::now());
+        self.ai = Some(record.clone());
+    }
+}
+
 pub(super) fn lock(found: &Mutex<Found>) -> std::sync::MutexGuard<'_, Found> {
     found
         .lock()
@@ -97,6 +149,35 @@ pub(super) fn lock(found: &Mutex<Found>) -> std::sync::MutexGuard<'_, Found> {
 }
 
 impl Controller {
+    pub fn work_progress(&self) -> Option<f32> {
+        use hushpen_core::dictation::State;
+        let run = self.runs.get(&self.machine.session())?;
+        let speech = run.cancel.as_ref()?.speech.get()?;
+        let fraction = match self.machine.state() {
+            State::Transcribing => {
+                speech.fraction(lock(&run.found).duration_ms.unwrap_or_default())
+            }
+            State::Cleaning => {
+                let piece = run.cleanup_progress.as_ref().map_or(0.0, |p| p.fraction());
+                speech.share + (1.0 - speech.share) * piece
+            }
+            _ => return None,
+        };
+        // Positive floats sort by their bits. A late first window can trail the estimate.
+        let previous = speech
+            .shown
+            .fetch_max(fraction.to_bits(), Ordering::Relaxed);
+        Some(fraction.max(f32::from_bits(previous)))
+    }
+
+    pub(super) fn start_cleanup_progress(&mut self, session: u64) -> Arc<ai_cleanup::Progress> {
+        let progress = Arc::new(ai_cleanup::Progress::default());
+        progress.piece(0, 1);
+        self.run_of(session).cleanup_progress = Some(Arc::clone(&progress));
+        self.ai_progress = Arc::clone(&progress);
+        progress
+    }
+
     pub(super) fn run_of(&mut self, session: u64) -> &mut Run {
         self.runs.entry(session).or_default()
     }

@@ -123,7 +123,7 @@ impl Controller {
             (Arc::clone(&run.found), eager)
         };
         let store = |last: &LastAi, record: ai_cleanup::Record| {
-            lock(&found).ai = Some(record.clone());
+            lock(&found).cleaned(&record);
             *last.lock().unwrap_or_else(|p| p.into_inner()) = Some((session, record));
         };
         if !self.ai_wanted() || rule.trim().is_empty() {
@@ -145,7 +145,7 @@ impl Controller {
         };
         let token = Arc::new(CancelToken::default());
         self.run_of(session).ai_cancel = Some(Arc::clone(&token));
-        let progress = Arc::clone(&self.ai_progress);
+        let progress = self.start_cleanup_progress(session);
         let last = Arc::clone(&self.last_ai);
         let mine = Arc::clone(&found);
         let events = self.events.clone();
@@ -167,6 +167,7 @@ impl Controller {
                 return;
             };
             let text = record.text.clone().unwrap_or_else(|| rule.clone());
+            lock(&mine).cleaned(&record);
             if let Some(notice) = cleaner.as_ref().and_then(|cleaner| cleaner.notice()) {
                 lock(&mine).remote_notice = Some(notice);
             }
@@ -185,7 +186,6 @@ impl Controller {
                     record.ms
                 ),
             );
-            lock(&mine).ai = Some(record.clone());
             {
                 // A step that finished after its session ended must not hide a newer one.
                 let mut slot = last.lock().unwrap_or_else(|p| p.into_inner());
@@ -205,6 +205,7 @@ impl Controller {
                     code: LLM_UNAVAILABLE.to_owned(),
                     text: None,
                     ms: 0,
+                    timing: Default::default(),
                 },
             );
             queue.push_back(AppEvent::Cleaned {
@@ -644,6 +645,8 @@ impl Controller {
     }
 
     pub(super) fn transcribe(&mut self, session: u64, model: &str, queue: &mut VecDeque<AppEvent>) {
+        let started = std::time::Instant::now();
+        let cleanup = self.ai_wanted() || self.run_of(session).command;
         let (live, model, language) = match self.run_of(session).live.take() {
             Some(live) => (Some(live.job), live.model, live.language),
             None => (None, model.to_owned(), self.language()),
@@ -658,6 +661,7 @@ impl Controller {
         run.pending.language_requested = Some(language.clone());
         run.prompt = prompt.clone();
         let token = Arc::clone(run.cancel.get_or_insert_with(Default::default));
+        let _ = token.speech.set(super::runs::Speech::new(started, cleanup));
         let stopping = run.stopping.take();
         let found = Arc::clone(&run.found);
         hook::record_event(
@@ -729,6 +733,7 @@ impl Controller {
                     {
                         let mut found = lock(&found);
                         found.segments = history::segments_of(&done);
+                        found.decode_ms = Some(done.decode_ms);
                         if done.language != "und" {
                             found.language = Some(done.language);
                         }
