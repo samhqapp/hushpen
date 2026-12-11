@@ -57,7 +57,7 @@ impl Devices {
         if let Some(device) = self.device(id) {
             return device.device.serves;
         }
-        if let Some(endpoint) = self.endpoint(id) {
+        if let Some(endpoint) = self.settings.endpoints.iter().find(|e| e.id == id) {
             return endpoint.serves;
         }
         Serves {
@@ -820,7 +820,9 @@ impl Action {
                 state.focus.opened_by(&format!("device.{id}.info"));
                 if id == ONLINE {
                     state.select_method(AddMethod::Online, cx);
-                } else if let Some(ep) = state.endpoint(id).cloned() {
+                } else if let Some(ep) =
+                    state.settings.endpoints.iter().find(|e| e.id == id).cloned()
+                {
                     state.open_endpoint(Some(&ep), window, cx);
                 } else if matches!(self, Self::Share) {
                     state.open_share(id, window, cx);

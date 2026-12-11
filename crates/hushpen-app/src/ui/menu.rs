@@ -79,6 +79,7 @@ impl Menu {
             button: button.into_any_element(),
             focus: focus.clone(),
             menu: Some(self),
+            fixed_width: None,
         }
         .into_any_element()
     }
@@ -95,7 +96,7 @@ impl Menu {
         let host = div()
             .track_focus(focus)
             .on_key_down(keys(&self, focus, &scroll, None))
-            .child(panel(palette, self, focus, &scroll, None).occlude());
+            .child(panel(palette, self, focus, &scroll, None, None).occlude());
         gpui_kit::deferred(
             gpui_kit::anchored()
                 .position(position)
