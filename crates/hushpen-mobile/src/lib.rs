@@ -1,6 +1,7 @@
 //! The phone API shared by the native Android and iOS apps.
 
 mod dictation;
+mod dictionary;
 mod engine;
 mod history;
 mod host;
@@ -10,14 +11,20 @@ mod models;
 mod system_llm;
 
 pub use dictation::{Dictation, DictationEffect, DictationEvent, DictationSnapshot};
-pub use engine::{Engine, Transcript};
+pub use dictionary::{Dictionary, DictionaryEntry};
+pub use engine::{Engine, LivePartial, Transcript};
 pub use history::{
     History, HistoryActivity, HistoryCursor, HistoryEntry, HistoryPage, NewHistoryEntry,
 };
 pub use host::{Host, HostUnloadRule, JobActivity};
 pub use local_cleanup::LocalCleanup;
-pub use models::{DownloadProgress, Model, ModelDetails, ModelKind, ModelRepository, ModelStatus};
-pub use system_llm::{CleanupResult, SystemCleanup, SystemLlm, clean_text};
+pub use models::{
+    DownloadProgress, Model, ModelDetails, ModelFacts, ModelKind, ModelRepository, ModelStatus,
+    SpeechLanguage,
+};
+pub use system_llm::{
+    CleanupOptions, CleanupResult, SystemCleanup, SystemLlm, clean_text, clean_text_with,
+};
 
 uniffi::setup_scaffolding!();
 

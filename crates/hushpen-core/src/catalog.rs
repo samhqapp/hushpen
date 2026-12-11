@@ -222,26 +222,67 @@ pub const LLM_CLEANUP: &str = "s1-mini";
 /// The cleanup model that also does Command Mode and other languages.
 pub const LLM_GENERAL: &str = "qwen3.5-2b";
 
+pub const PHONE_SPEECH_DEFAULT: &str = SPEECH_NANO;
+pub const PHONE_SPEECH_FALLBACK: &str = SPEECH_DEFAULT;
+pub const PHONE_SPEECH: [&str; 7] = [
+    "base-q5_1",
+    "tdt_ctc-110m-q8_0",
+    "small-q5_1",
+    SPEECH_DEFAULT,
+    SPEECH_NANO,
+    SPEECH_TURBO,
+    SPEECH_UNIFIED,
+];
+pub const PHONE_MEMORY_FACTOR: u64 = 3;
+const PHONE_UNKNOWN_MEMORY: u64 = 2_100_000_000;
+const PHONE_CLEANUP_MEMORY: u64 = 4_000_000_000;
+
+fn phone_memory(physical_memory_bytes: u64) -> u64 {
+    if physical_memory_bytes == 0 {
+        PHONE_UNKNOWN_MEMORY
+    } else {
+        physical_memory_bytes
+    }
+}
+
 /// Phone models allowed by the physical memory reported by the platform, in bytes.
 pub fn phone_models(physical_memory_bytes: u64) -> Vec<&'static ModelEntry> {
     let catalog = embedded();
-    [
-        catalog.whisper(SPEECH_DEFAULT),
-        catalog.whisper("base-q5_1"),
-        catalog.whisper("small-q5_1"),
-        (physical_memory_bytes >= 6_000_000_000)
-            .then(|| catalog.whisper(SPEECH_TURBO))
-            .flatten(),
-        (physical_memory_bytes >= 4_000_000_000)
-            .then(|| catalog.llm(LLM_CLEANUP))
-            .flatten(),
-        (physical_memory_bytes >= 8_000_000_000)
-            .then(|| catalog.llm(LLM_GENERAL))
-            .flatten(),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
+    let memory = phone_memory(physical_memory_bytes);
+    PHONE_SPEECH
+        .into_iter()
+        .filter_map(|id| catalog.whisper(id))
+        .filter(|entry| {
+            entry.info.as_ref().is_none_or(|info| {
+                memory >= info.ram_peak_bytes.saturating_mul(PHONE_MEMORY_FACTOR)
+            })
+        })
+        .chain(
+            (memory >= PHONE_CLEANUP_MEMORY)
+                .then(|| catalog.llm(LLM_CLEANUP))
+                .flatten(),
+        )
+        .collect()
+}
+
+pub fn phone_speech_default(physical_memory_bytes: u64) -> &'static str {
+    let offered = phone_models(physical_memory_bytes);
+    [PHONE_SPEECH_DEFAULT, PHONE_SPEECH_FALLBACK]
+        .into_iter()
+        .find(|id| offered.iter().any(|entry| entry.id == *id))
+        .unwrap_or(PHONE_SPEECH[0])
+}
+
+pub fn language_codes(languages: Languages) -> Vec<&'static str> {
+    match languages {
+        Languages::Multilingual => crate::language::LANGUAGES
+            .iter()
+            .map(|(code, _)| *code)
+            .collect(),
+        Languages::English => vec!["en"],
+        Languages::European => PARAKEET_LANGUAGES.to_vec(),
+        Languages::Cohere => COHERE_LANGUAGES.to_vec(),
+    }
 }
 
 /// Free process memory needed before loading a phone cleanup model.

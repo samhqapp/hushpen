@@ -1,5 +1,5 @@
 use crate::system_llm::{result, rule_text};
-use crate::{CleanupResult, MobileError, lock};
+use crate::{CleanupOptions, CleanupResult, MobileError, lock};
 use hushpen_core::catalog::{self, ModelKind};
 use hushpen_core::cleanup::{guard, outcome::Outcome};
 use hushpen_core::idle::Idle;
@@ -77,9 +77,16 @@ impl LocalCleanup {
     }
 
     pub fn available(&self) -> bool {
-        lock(&self.model).as_deref().is_some_and(|id| {
-            self.entry(id).is_ok_and(|entry| self.verified(entry)) && self.has_memory(id)
-        })
+        self.ready()
+            && lock(&self.model)
+                .as_deref()
+                .is_some_and(|id| self.has_memory(id))
+    }
+
+    pub fn ready(&self) -> bool {
+        lock(&self.model)
+            .as_deref()
+            .is_some_and(|id| self.entry(id).is_ok_and(|entry| self.verified(entry)))
     }
 
     pub fn clean(&self, raw: String, profile: String) -> Result<CleanupResult, MobileError> {
@@ -87,6 +94,15 @@ impl LocalCleanup {
         let profile = Profile::parse(&profile)
             .ok_or_else(|| MobileError::invalid("unknown cleanup profile"))?;
         self.run(rule, None, profile)
+    }
+
+    pub fn clean_with(
+        &self,
+        raw: String,
+        options: CleanupOptions,
+    ) -> Result<CleanupResult, MobileError> {
+        let profile = options.profile()?;
+        self.run(options.rule_text(&raw)?, None, profile)
     }
 
     pub fn unload(&self) {
@@ -285,6 +301,7 @@ mod tests {
         assert!(local.wait_for_memory("s1-mini"));
         release.join().unwrap();
         assert!(local.has_memory("s1-mini"));
+        assert!(!local.ready());
         assert!(!local.available());
         let output = local
             .clean("um hello there".into(), "general".into())
@@ -294,6 +311,20 @@ mod tests {
             ("Hello there.", "unavailable")
         );
         assert!(local.clean("hello".into(), "unknown".into()).is_err());
+        let output = local
+            .clean_with(
+                "um hello comma there".into(),
+                CleanupOptions {
+                    rules: true,
+                    spoken_punctuation: false,
+                    profile: "email".into(),
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            (output.text.as_str(), output.outcome.as_str()),
+            ("Hello comma there.", "unavailable")
+        );
         local.shutdown();
         assert!(LocalCleanup::new("relative".into(), 6_000_000_000).is_err());
     }

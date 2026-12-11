@@ -21,6 +21,35 @@ pub struct CleanupResult {
     pub outcome: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CleanupOptions {
+    pub rules: bool,
+    pub spoken_punctuation: bool,
+    pub profile: String,
+}
+
+impl CleanupOptions {
+    pub(crate) fn profile(&self) -> Result<Profile, MobileError> {
+        Profile::parse(&self.profile).ok_or_else(|| MobileError::invalid("unknown cleanup profile"))
+    }
+
+    pub(crate) fn rule_text(&self, raw: &str) -> Result<String, MobileError> {
+        if raw.len() > 1024 * 1024 {
+            return Err(MobileError::invalid("cleanup text exceeds 1 MiB"));
+        }
+        Ok(if self.rules {
+            cleanup::clean(
+                raw,
+                &cleanup::Options {
+                    spoken_punctuation: self.spoken_punctuation,
+                },
+            )
+        } else {
+            raw.trim().to_owned()
+        })
+    }
+}
+
 #[derive(uniffi::Object)]
 pub struct SystemCleanup {
     system: Arc<dyn SystemLlm>,
@@ -49,6 +78,20 @@ impl SystemCleanup {
 
     pub fn clean(&self, raw: String) -> Result<CleanupResult, MobileError> {
         self.clean_for(raw, CLEANUP_TIMEOUT)
+    }
+
+    pub fn clean_with(
+        &self,
+        raw: String,
+        options: CleanupOptions,
+    ) -> Result<CleanupResult, MobileError> {
+        let profile = options.profile()?;
+        self.run(
+            options.rule_text(&raw)?,
+            profile.prompt().to_owned(),
+            CLEANUP_TIMEOUT,
+            Some(profile),
+        )
     }
 
     pub fn set_local(&self, local: Option<Arc<LocalCleanup>>) {
@@ -174,6 +217,21 @@ pub fn clean_text(
     }
 }
 
+#[uniffi::export]
+pub fn clean_text_with(
+    raw: String,
+    system: Option<Arc<SystemCleanup>>,
+    options: CleanupOptions,
+) -> Result<CleanupResult, MobileError> {
+    match system {
+        Some(system) => system.clean_with(raw, options),
+        None => {
+            options.profile()?;
+            Ok(result(options.rule_text(&raw)?, Outcome::Off))
+        }
+    }
+}
+
 pub(crate) fn rule_text(raw: &str) -> Result<String, MobileError> {
     if raw.len() > 1024 * 1024 {
         return Err(MobileError::invalid("cleanup text exceeds 1 MiB"));
@@ -241,6 +299,57 @@ mod tests {
                 (text, outcome)
             );
         }
+    }
+
+    #[test]
+    fn options_choose_the_rules_and_the_profile_prompt() {
+        struct Echo(Arc<std::sync::Mutex<Vec<String>>>);
+        impl SystemLlm for Echo {
+            fn available(&self) -> bool {
+                true
+            }
+            fn cleanup(&self, text: String, instructions: String) -> Result<String, MobileError> {
+                crate::lock(&self.0).push(instructions);
+                Ok(text)
+            }
+        }
+        let options = |rules, spoken_punctuation, profile: &str| CleanupOptions {
+            rules,
+            spoken_punctuation,
+            profile: profile.into(),
+        };
+        let raw = " um hello comma there ";
+        let text = |options| clean_text_with(raw.into(), None, options).unwrap().text;
+        assert_eq!(text(options(true, true, "general")), "Hello, there.");
+        assert_eq!(text(options(true, false, "general")), "Hello comma there.");
+        assert_eq!(
+            text(options(false, true, "general")),
+            "um hello comma there"
+        );
+        assert!(clean_text_with(raw.into(), None, options(true, true, "poem")).is_err());
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let system = SystemCleanup::new(Arc::new(Echo(Arc::clone(&seen))));
+        for profile in Profile::ALL {
+            let cleaned = clean_text_with(
+                raw.into(),
+                Some(Arc::clone(&system)),
+                options(false, true, profile.key()),
+            )
+            .unwrap();
+            assert_eq!(
+                (cleaned.text.as_str(), cleaned.outcome.as_str()),
+                ("um hello comma there", "used")
+            );
+        }
+        assert_eq!(
+            *crate::lock(&seen),
+            Profile::ALL.map(|profile| profile.prompt().to_owned())
+        );
+        assert!(
+            system
+                .clean_with(raw.into(), options(true, true, "poem"))
+                .is_err()
+        );
     }
 
     #[test]

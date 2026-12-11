@@ -3773,6 +3773,7 @@ dependencies = [
 name = "hushpen-mobile"
 version = "2.6.2"
 dependencies = [
+ "hushpen-audio",
  "hushpen-core",
  "hushpen-engine",
  "hushpen-host",
