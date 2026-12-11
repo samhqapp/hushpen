@@ -9,7 +9,9 @@ import com.mandalsuraj.hushpen.core.DictionaryEntry
 import com.mandalsuraj.hushpen.core.DownloadProgress
 import com.mandalsuraj.hushpen.core.Engine
 import com.mandalsuraj.hushpen.core.Host
+import com.mandalsuraj.hushpen.core.History
 import com.mandalsuraj.hushpen.core.HostUnloadRule
+import com.mandalsuraj.hushpen.core.NewHistoryEntry
 import com.mandalsuraj.hushpen.core.LivePartial
 import com.mandalsuraj.hushpen.core.PairedDesktop
 import com.mandalsuraj.hushpen.core.Model
@@ -21,6 +23,12 @@ import com.mandalsuraj.hushpen.core.LocalCleanup
 import com.mandalsuraj.hushpen.core.SpeechLanguage
 import com.mandalsuraj.hushpen.core.SystemCleanup
 import com.mandalsuraj.hushpen.core.cleanTextWith
+import com.mandalsuraj.hushpen.data.CleanupPreset
+import com.mandalsuraj.hushpen.data.HistoryItem
+import com.mandalsuraj.hushpen.data.HistoryStats
+import com.mandalsuraj.hushpen.data.OnlinePrefs
+import com.mandalsuraj.hushpen.data.StorageItem
+import com.mandalsuraj.hushpen.data.StorageUsage
 import com.mandalsuraj.hushpen.ime.HapticStrength
 import com.mandalsuraj.hushpen.ime.KeyboardPrefs
 import com.mandalsuraj.hushpen.ime.KeyboardTheme
@@ -406,6 +414,73 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     override fun startServing() = serverController.start(mutableRule.value)
     override fun stopServing() = serverController.stop()
+
+    private val dataDir get() = File(context.filesDir, "hushpen")
+    private val historyStore by lazy { History(dataDir.absolutePath) }
+    private val mutablePresets = MutableStateFlow(builtInPresets())
+    val presets: StateFlow<List<CleanupPreset>> = mutablePresets
+    private val mutableOnline = MutableStateFlow(OnlinePrefs())
+    val online: StateFlow<OnlinePrefs> = mutableOnline
+
+    private fun builtInPresets() = DictationPrefs.Profiles.map { CleanupPreset(it, it.replaceFirstChar(Char::uppercase), "", true) }
+
+    suspend fun saveHistory(raw: String, text: String, spokenMs: Long, tookMs: Long) = withContext(Dispatchers.IO) {
+        if (text.isBlank()) return@withContext
+        historyStore.save(NewHistoryEntry(System.currentTimeMillis(), spokenMs.coerceAtLeast(0).toULong(), tookMs.coerceAtLeast(0).toULong(), raw, text, mutableSelected.value, language().orEmpty(), if (mutableCleanup.value) "used" else "off"))
+        Unit
+    }
+
+    suspend fun history(query: String, limit: Int, offset: Int): List<HistoryItem> = withContext(Dispatchers.IO) {
+        historyStore.page(query, null, (limit + offset).coerceAtLeast(1).toUInt()).entries.drop(offset).map {
+            HistoryItem(it.id, it.text, it.rawText, it.createdMs, it.spokenMs.toLong(), it.modelId.ifEmpty { null })
+        }
+    }
+
+    suspend fun deleteHistory(ids: List<String>) = withContext(Dispatchers.IO) { ids.forEach(historyStore::delete) }
+
+    suspend fun clearHistory() = withContext(Dispatchers.IO) { historyStore.clear() }
+
+    suspend fun exportHistory(format: String): File = withContext(Dispatchers.IO) {
+        val folder = File(context.cacheDir, "export").apply { mkdirs() }
+        File(folder, "hushpen-history.$format").apply {
+            writeText(history("", 100_000, 0).joinToString("\n\n") { it.text })
+        }
+    }
+
+    suspend fun historyStats(sinceMs: Long): HistoryStats = withContext(Dispatchers.IO) {
+        val rows = historyStore.activity(sinceMs)
+        HistoryStats(rows.sumOf { it.words.toLong() }, rows.size.toLong(), rows.sumOf { it.spokenMs.toLong() })
+    }
+
+    suspend fun lastText(): String? = history("", 1, 0).firstOrNull()?.text
+
+    suspend fun rewrite(text: String, instruction: String): String = text
+
+    suspend fun savePreset(preset: CleanupPreset) {
+        mutablePresets.value = mutablePresets.value.filterNot { it.id == preset.id } + preset
+    }
+
+    suspend fun deletePreset(id: String) {
+        mutablePresets.value = mutablePresets.value.filterNot { it.id == id && !it.builtIn }
+    }
+
+    suspend fun selectPreset(id: String) = setDictationPrefs(mutableDictation.value.copy(profile = id))
+
+    suspend fun setOnline(prefs: OnlinePrefs) {
+        mutableOnline.value = prefs
+    }
+
+    suspend fun transcribeFile(uri: android.net.Uri, modelId: String?): String = error("File transcription is not available yet.")
+
+    suspend fun storage(): StorageUsage = StorageUsage(0, 0, 0, 0, 0)
+
+    suspend fun storageItems(): List<StorageItem> = emptyList()
+
+    suspend fun deleteStorage(ids: List<String>) {}
+
+    suspend fun speak(text: String): Unit = error("Read aloud is not available yet.")
+
+    fun stopSpeaking() {}
 
     private fun readRule(): HostUnloadRule = when (preferences.getString("unloadRule", "keep")) {
         "idle" -> HostUnloadRule.AfterIdle(preferences.getInt("idleMinutes", 30).toUInt())
