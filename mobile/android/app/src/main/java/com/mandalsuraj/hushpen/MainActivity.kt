@@ -52,6 +52,7 @@ import com.mandalsuraj.hushpen.screens.SettingsViewModel
 import com.mandalsuraj.hushpen.ui.AdaptiveFrame
 import com.mandalsuraj.hushpen.ui.HushpenTheme
 import com.mandalsuraj.hushpen.ui.RailItem
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -174,10 +175,9 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         repository.setActivityVisible(true)
         refreshSetup()
-        lifecycleScope.launch {
+        lifecycleScope.launch(Dispatchers.Default) {
             try {
                 repository.initialize()
-                repository.refresh()
             } catch (problem: Exception) {
                 android.util.Log.e("Hushpen", "Could not initialize phone models", problem)
             }
