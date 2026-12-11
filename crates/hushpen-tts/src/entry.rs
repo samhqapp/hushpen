@@ -36,17 +36,23 @@ fn check_runtime() -> ExitCode {
 }
 
 /// Every engine of the worker. A load goes to the engine the request names.
-struct Engines {
+pub struct Engines {
     kokoro: SherpaBackend,
     chatterbox: ChatterboxBackend,
 }
 
 impl Engines {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             kokoro: SherpaBackend::new(runtime::library_path()),
             chatterbox: ChatterboxBackend::new(runtime::onnxruntime_path()),
         }
+    }
+}
+
+impl Default for Engines {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

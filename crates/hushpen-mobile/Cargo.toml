@@ -23,6 +23,7 @@ hushpen-engine.workspace = true
 hushpen-host.workspace = true
 hushpen-llm = { path = "../hushpen-llm" }
 hushpen-remote.workspace = true
+hushpen-tts = { path = "../hushpen-tts" }
 hushpen-store = { workspace = true, features = ["downloads"] }
 log.workspace = true
 rusqlite.workspace = true

@@ -1,0 +1,83 @@
+package com.mandalsuraj.hushpen.data
+
+import android.content.SharedPreferences
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import com.mandalsuraj.hushpen.core.SpeechSink
+
+data class ReadAloudPrefs(val model: String = DefaultModel, val voice: String = "", val speed: Float = 1f) {
+    internal fun write(editor: SharedPreferences.Editor): SharedPreferences.Editor = editor
+        .putString("readAloud.model", model)
+        .putString("readAloud.voice", voice)
+        .putFloat("readAloud.speed", speed)
+
+    companion object {
+        const val DefaultModel = "kokoro-82m-int8"
+        val Speeds = listOf(0.75f, 1f, 1.25f, 1.5f)
+
+        internal fun read(preferences: SharedPreferences) = ReadAloudPrefs(
+            preferences.getString("readAloud.model", null)?.takeIf { it.isNotBlank() } ?: DefaultModel,
+            preferences.getString("readAloud.voice", "").orEmpty(),
+            preferences.getFloat("readAloud.speed", 1f).takeIf { it in Speeds } ?: 1f,
+        )
+    }
+}
+
+class PcmPlayer(private val active: () -> Boolean) : SpeechSink {
+    @Volatile private var track: AudioTrack? = null
+    @Volatile private var stopped = false
+    private var frames = 0L
+
+    override fun audio(sampleRate: UInt, pcm: ByteArray): Boolean {
+        if (stopped || !active()) return false
+        val out = track ?: open(sampleRate.toInt()).also { track = it }
+        var offset = 0
+        while (offset < pcm.size) {
+            if (stopped || !active()) return false
+            val wrote = out.write(pcm, offset, minOf(pcm.size - offset, ChunkBytes))
+            if (wrote <= 0) return false
+            offset += wrote
+        }
+        frames += pcm.size / 2
+        return true
+    }
+
+    fun finish() {
+        val out = track ?: return
+        while (!stopped && active() && out.playbackHeadPosition.toLong() and 0xFFFFFFFFL < frames) Thread.sleep(20)
+    }
+
+    fun stop() {
+        stopped = true
+        runCatching {
+            track?.pause()
+            track?.flush()
+        }
+    }
+
+    fun release() {
+        runCatching { track?.release() }
+        track = null
+    }
+
+    private fun open(rate: Int): AudioTrack {
+        val format = AudioFormat.Builder()
+            .setSampleRate(rate)
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+            .build()
+        val least = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        return AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setAudioFormat(format)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .setBufferSizeInBytes(maxOf(least, rate))
+            .build()
+            .also(AudioTrack::play)
+    }
+
+    private companion object {
+        const val ChunkBytes = 8192
+    }
+}

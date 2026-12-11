@@ -3,7 +3,7 @@ package com.mandalsuraj.hushpen.data
 import java.io.File
 
 class StorageScanner(private val filesDir: File, private val cacheDir: File, private val dataDir: File, private val now: () -> Long = System::currentTimeMillis) {
-    private val voices get() = File(dataDir, "models/voice")
+    private val voices get() = File(dataDir, "models/tts")
     private val history get() = File(dataDir, "history")
     private val clipboard get() = File(filesDir, "clipboard")
     private val recordings get() = listOf(File(cacheDir, "dictation"), File(cacheDir, "import"))
@@ -72,6 +72,7 @@ class StorageScanner(private val filesDir: File, private val cacheDir: File, pri
         const val ClipboardId = "clipboard"
         const val OtherCacheId = "cache:other"
         const val ModelPrefix = "model:"
+        const val VoicePrefix = "voice:"
         const val BusyMs = 2 * 60_000L
     }
 }

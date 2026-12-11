@@ -3780,6 +3780,7 @@ dependencies = [
  "hushpen-llm",
  "hushpen-remote",
  "hushpen-store",
+ "hushpen-tts",
  "log",
  "rusqlite",
  "rustix",

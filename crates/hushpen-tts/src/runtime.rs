@@ -34,6 +34,9 @@ pub fn onnxruntime_path() -> PathBuf {
 /// The first candidate for `name` that exists, else the last one (the load error then names
 /// the place the package should have filled).
 fn path_of(name: &str) -> PathBuf {
+    if cfg!(target_os = "android") {
+        return PathBuf::from(name);
+    }
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("hushpen-tts"));
     let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
     let dir = exe.parent().unwrap_or(Path::new("."));
