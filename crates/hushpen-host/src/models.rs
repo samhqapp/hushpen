@@ -196,7 +196,12 @@ pub(crate) fn checked_path(
 }
 
 /// Loads `path` on a worker the caller already holds, and waits for it.
-pub(crate) fn load_claimed(workers: &Workers, data: &Path, part: Part, path: PathBuf) -> io::Result<()> {
+pub(crate) fn load_claimed(
+    workers: &Workers,
+    data: &Path,
+    part: Part,
+    path: PathBuf,
+) -> io::Result<()> {
     let wait = Duration::from_secs(120);
     match part {
         Part::Speech => {
