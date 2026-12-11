@@ -21,6 +21,120 @@ fn phone() -> RemoteDevice {
     }
 }
 
+fn endpoint() -> RemoteEndpoint {
+    RemoteEndpoint {
+        id: "endpoint-1".into(),
+        name: "Lab".into(),
+        provider: EndpointProvider::Custom,
+        base_url: "https://example.com/v1".into(),
+        serves: Serves {
+            speech: true,
+            cleanup: false,
+        },
+        speech_model: Some("vendor/whisper-1:free".into()),
+        cleanup_model: None,
+    }
+}
+
+#[test]
+fn endpoints_and_keys_survive_restart_without_changing_legacy_online() {
+    let root = tempfile::tempdir().unwrap();
+    let settings = SettingsStore::open(root.path()).unwrap();
+    let endpoint = endpoint();
+    let remote = RemoteSettings {
+        enabled: true,
+        endpoints: vec![endpoint.clone()],
+        routes: Routes {
+            speech: vec![endpoint.id.clone(), ONLINE.into()],
+            cleanup: vec![endpoint.id.clone(), ONLINE.into()],
+        },
+        ..RemoteSettings::default()
+    };
+    settings.set_remote(&remote).unwrap();
+    let secrets = Secrets::open(root.path()).unwrap();
+    secrets
+        .set_endpoint_key_for(&endpoint.id, "sk-first", &endpoint.base_url)
+        .unwrap();
+    secrets.set_endpoint_key("another", "sk-second").unwrap();
+    assert!(secrets.set_endpoint_key("another", "bad\nkey").is_err());
+    assert!(
+        !std::fs::read_to_string(settings.path())
+            .unwrap()
+            .contains("sk-first")
+    );
+    let reopened = SettingsStore::open(root.path()).unwrap().remote();
+    assert_eq!(reopened.endpoints, [endpoint.clone()]);
+    assert_eq!(reopened.routes.speech, ["endpoint-1", THIS_COMPUTER]);
+    assert_eq!(reopened.routes.cleanup, [ONLINE, THIS_COMPUTER]);
+    let route = reopened.route(ModelKind::Speech);
+    assert_eq!(
+        hushpen_core::remote::next_probe(&route, &Default::default(), 0),
+        None
+    );
+    assert_eq!(
+        hushpen_core::remote::pick(&route, &Default::default(), 0),
+        hushpen_core::remote::Choice::Device(endpoint.id.clone())
+    );
+    let secrets = Secrets::open(root.path()).unwrap();
+    assert_eq!(
+        secrets
+            .endpoint_key_for(&endpoint.id, "https://example.com/v1/")
+            .as_deref(),
+        Some("sk-first")
+    );
+    assert_eq!(
+        secrets.endpoint_key_for(&endpoint.id, "https://other.example/v1"),
+        None
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(secrets.path())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
+    secrets.remove_endpoint_key(&endpoint.id).unwrap();
+    let secrets = Secrets::open(root.path()).unwrap();
+    assert_eq!(secrets.endpoint_key(&endpoint.id), None);
+    assert_eq!(
+        secrets.endpoint_key("another").as_deref(),
+        Some("sk-second")
+    );
+}
+
+#[test]
+fn endpoint_sanitization_drops_private_fields_and_rejects_invalid_destinations() {
+    let mut entry = endpoint().to_json();
+    entry["apiKey"] = json!("not for settings");
+    assert_eq!(
+        sanitize_endpoints(&json!([entry])),
+        Some(json!([endpoint().to_json()]))
+    );
+    assert_eq!(sanitize_endpoints(&json!([entry, entry])), None);
+    for (field, invalid) in [
+        ("id", ONLINE),
+        ("id", THIS_COMPUTER),
+        ("provider", "unknown"),
+        ("name", "  "),
+        ("baseUrl", "http://remote.example/v1"),
+        ("speechModel", "model\nname"),
+    ] {
+        let mut bad = entry.clone();
+        bad[field] = json!(invalid);
+        assert_eq!(sanitize_endpoints(&json!([bad])), None);
+    }
+    entry["provider"] = json!("claude");
+    entry["baseUrl"] = json!(EndpointProvider::Claude.base_url());
+    assert_eq!(sanitize_endpoints(&json!([entry])), None);
+    entry["serves"] = json!({"speech": false, "cleanup": true});
+    assert!(sanitize_endpoints(&json!([entry])).is_some());
+}
+
 #[test]
 fn migration_adds_disabled_routes_without_changing_existing_settings_or_unknown_keys() {
     let root = tempfile::tempdir().unwrap();

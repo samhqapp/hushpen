@@ -14,8 +14,8 @@ use crate::ui;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
-    ParentElement, Role, StatefulInteractiveElement, Styled, div, px, svg,
+    AnyElement, App, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    Role, StatefulInteractiveElement, Styled, div, px, svg,
 };
 use hushpen_core::idle::{IdleAction, Policy};
 use hushpen_core::remote::ModelKind;
@@ -163,6 +163,7 @@ impl InUse {
 /// Where the shortcut runs if you press it now.
 enum Target {
     Local,
+    Endpoint(hushpen_store::settings::RemoteEndpoint),
     Server(RemoteDevice),
     Nothing,
 }
@@ -174,6 +175,11 @@ impl Models {
         let health = self.storage.remote.snapshot();
         match remote::pick(&route, &health, monotonic_ms()) {
             Choice::Device(id) if id == THIS_COMPUTER => Target::Local,
+            Choice::Device(id)
+                if let Some(endpoint) = settings.endpoints.iter().find(|e| e.id == id) =>
+            {
+                Target::Endpoint(endpoint.clone())
+            }
             Choice::Device(id) => settings
                 .devices
                 .into_iter()
@@ -198,7 +204,7 @@ impl Models {
     /// A probe of the speech route finished.
     pub(super) fn in_use_probed(&mut self) {
         match self.target() {
-            Target::Local => self.in_use.grace.found(None),
+            Target::Local | Target::Endpoint(_) => self.in_use.grace.found(None),
             Target::Server(device) => self.in_use.grace.found(Some(device)),
             Target::Nothing => self.in_use.grace.missed(),
         }
@@ -208,7 +214,11 @@ impl Models {
     pub fn toggle_in_use(&mut self, cx: &mut Context<Self>) {
         let expanded = !self.in_use.expanded;
         self.in_use.expanded = expanded;
-        if let Err(error) = self.storage.settings.set_internal(EXPANDED, json!(expanded)) {
+        if let Err(error) = self
+            .storage
+            .settings
+            .set_internal(EXPANDED, json!(expanded))
+        {
             log::warn!("MODELS_IN_USE could not save {EXPANDED}: {error}");
         }
         hook::record_event("models", &format!("inUse expanded {expanded}"));
@@ -374,6 +384,12 @@ pub(super) fn group(palette: Palette, models: &Entity<Models>, cx: &App) -> AnyE
     // and go; a row with nothing to say reads "Not available".
     let rows = match state.shown_target() {
         (Target::Local, _) => local_rows(palette, models, state, &values),
+        (Target::Endpoint(endpoint), _) => vec![
+            fact(palette, "model", "Model", endpoint.speech_model),
+            fact(palette, "runsOn", "Runs on", Some(endpoint.name)),
+            fact(palette, "memory", "Memory", None),
+            fact(palette, "rule", "Stays in memory", None),
+        ],
         (Target::Server(device), answered) => server_rows(palette, state, &device, answered),
         (Target::Nothing, _) => vec![
             fact(palette, "model", "Model", None),
@@ -411,11 +427,19 @@ fn heading(palette: Palette, models: &Entity<Models>, expanded: bool) -> impl In
         .id(hook::id("models", "toggle.inUse"))
         .test_support()
         .role(Role::Button)
-        .aria_label(if expanded { "Fold In use" } else { "Open In use" })
+        .aria_label(if expanded {
+            "Fold In use"
+        } else {
+            "Open In use"
+        })
         .flex()
         .items_center()
         .cursor_pointer()
-        .child(ui::heading(palette, hook::id("models", "heading.inUse"), "In use"))
+        .child(ui::heading(
+            palette,
+            hook::id("models", "heading.inUse"),
+            "In use",
+        ))
         .child(
             svg()
                 .path(chevron.path())
@@ -684,10 +708,18 @@ mod tests {
         grace.missed();
         assert_eq!(grace.held(), Some(("lin1", false)), "one miss: still named");
         grace.found(Some("lin1"));
-        assert_eq!(grace.held(), Some(("lin1", true)), "an answer clears the miss");
+        assert_eq!(
+            grace.held(),
+            Some(("lin1", true)),
+            "an answer clears the miss"
+        );
         grace.missed();
         grace.missed();
-        assert_eq!(grace.held(), None, "two misses in a row: no device is ready");
+        assert_eq!(
+            grace.held(),
+            None,
+            "two misses in a row: no device is ready"
+        );
         grace.found(None);
         grace.missed();
         assert_eq!(grace.held(), None, "this computer leaves no server to keep");

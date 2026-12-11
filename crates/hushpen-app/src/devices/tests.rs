@@ -1163,6 +1163,130 @@ fn saved(view: &Screen) -> (serde_json::Map<String, serde_json::Value>, String) 
 }
 
 #[gpui_kit::test]
+fn endpoint_sheet_saves_edits_and_removes_both_routes(cx: &mut TestAppContext) {
+    let view = screen(cx, &[]);
+    let models = attach_online(&view, cx);
+    click(cx, &view, "devices.add-endpoint");
+    click(cx, &view, "devices.endpoint.fetch");
+    assert!(present(cx, &view, "devices.sheet.notice"));
+    type_online(
+        cx,
+        &view,
+        |s| s.endpoint.as_ref().unwrap().key.clone(),
+        "test-key",
+    );
+    click(cx, &view, "devices.endpoint.fetch");
+    let provider = hushpen_core::online::EndpointProvider::ChatGpt;
+    assert_eq!(
+        models.asked(),
+        [(provider.base_url().into(), Some("test-key".into()))]
+    );
+    click(cx, &view, "devices.endpoint.save");
+    let remote = view.storage.settings.remote();
+    let endpoint = &remote.endpoints[0];
+    let id = &endpoint.id;
+    assert_eq!(remote.routes.speech, [id.as_str(), THIS_COMPUTER]);
+    assert_eq!(remote.routes.cleanup, [id.as_str(), THIS_COMPUTER]);
+    assert_eq!(
+        view.storage.secrets.endpoint_key(id).as_deref(),
+        Some("test-key")
+    );
+    let edit = |cx: &mut TestAppContext| {
+        cx.update_window(view.handle, |_, window, cx| {
+            window.click(crate::hook::id("devices", &format!("device.{id}.info")), cx);
+        })
+        .unwrap();
+        frame(cx, &view);
+    };
+    edit(cx);
+    click(cx, &view, "devices.endpoint.provider");
+    click(cx, &view, "devices.endpoint.provider.claude");
+    click(cx, &view, "devices.endpoint.speech.enabled");
+    assert!(present(cx, &view, "devices.endpoint.roles.help"));
+    click(cx, &view, "devices.endpoint.save");
+    assert!(
+        present(cx, &view, "devices.sheet.notice"),
+        "the previous key cannot follow a provider change"
+    );
+    type_online(
+        cx,
+        &view,
+        |s| s.endpoint.as_ref().unwrap().key.clone(),
+        "claude-key",
+    );
+    click(cx, &view, "devices.endpoint.save");
+    let edited = view.storage.settings.remote();
+    assert_eq!(edited.endpoints[0].name, "Claude");
+    assert!(!edited.endpoints[0].serves.speech);
+    assert_eq!(edited.routes.speech, [THIS_COMPUTER]);
+    assert_eq!(edited.routes.cleanup, remote.routes.cleanup);
+    edit(cx);
+    click(cx, &view, "devices.endpoint.remove");
+    let removed = view.storage.settings.remote();
+    assert!(removed.endpoints.is_empty());
+    assert_eq!(removed.routes.cleanup, [THIS_COMPUTER]);
+    assert!(view.storage.secrets.endpoint_key(id).is_none());
+}
+
+#[gpui_kit::test]
+fn endpoint_model_buttons_align_and_search_accepts_unlisted_ids(cx: &mut TestAppContext) {
+    let view = screen(cx, &[]);
+    click(cx, &view, "devices.add-endpoint");
+    let speech = "devices.endpoint.speech";
+    let cleanup = "devices.endpoint.cleanup";
+    cx.update_window(view.handle, |_, window, _| {
+        let speech = window.find(speech).bounds();
+        let cleanup = window.find(cleanup).bounds();
+        assert_eq!(
+            speech.size.width,
+            gpui_kit::px(crate::theme::size::FIELD_WIDTH)
+        );
+        assert_eq!(speech.size.width, cleanup.size.width);
+        assert_eq!(speech.left(), cleanup.left());
+    })
+    .unwrap();
+    for (button, search, custom) in [
+        (
+            speech,
+            "devices.endpoint.speech.list.search",
+            "devices.endpoint.speech.list.custom",
+        ),
+        (
+            cleanup,
+            "devices.endpoint.cleanup.list.search",
+            "devices.endpoint.cleanup.list.custom",
+        ),
+    ] {
+        click(cx, &view, button);
+        cx.update_window(view.handle, |_, window, cx| {
+            assert_eq!(window.find(search).focused(), Some(true));
+            window.input("vendor/My-Model:1", cx);
+        })
+        .unwrap();
+        frame(cx, &view);
+        assert!(present(cx, &view, custom));
+        if button == speech {
+            click(cx, &view, custom);
+        } else {
+            cx.update_window(view.handle, |_, window, cx| window.press("enter", cx))
+                .unwrap();
+            frame(cx, &view);
+        }
+        assert!(!present(cx, &view, search));
+        cx.update_window(view.handle, |_, window, _| {
+            assert!(
+                window
+                    .find(button)
+                    .label()
+                    .unwrap()
+                    .ends_with("vendor/My-Model:1")
+            );
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
 fn online_cleanup_lists_free_models_and_joins_the_cleanup_route(cx: &mut TestAppContext) {
     let view = screen(cx, &[("android", Os::Android)]);
     let models = attach_online(&view, cx);

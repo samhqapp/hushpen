@@ -3,9 +3,9 @@
 //! a press outside closes it, and the button keeps the focus; Tab closes it on the way to the
 //! next control. Up and Down move through the options.
 //!
-//! A menu with more options than it shows at once starts with a search field that has the
-//! focus. Typing keeps the options whose label has the text, Up and Down walk the ones left,
-//! and Enter picks the first. Esc clears the text first and closes the menu the next time.
+//! Long menus and menus that request search start with a focused search field. Typing filters
+//! the options, Up and Down walk the ones left, and Enter picks the first. Esc clears the text
+//! first and closes the menu the next time.
 
 use super::controls::{menu_button, search_field};
 use super::{secondary, title};
@@ -25,6 +25,7 @@ use std::rc::Rc;
 
 type Close = Rc<dyn Fn(&mut App)>;
 type Choose = Rc<dyn Fn(&mut Window, &mut App)>;
+type CustomQuery = Box<dyn Fn(String, &mut Window, &mut App)>;
 
 /// One option of a menu.
 struct Choice {
@@ -47,6 +48,8 @@ pub struct Menu {
     list: SharedString,
     choices: Vec<Choice>,
     close: Close,
+    always_searchable: bool,
+    custom: Option<(FocusHandle, CustomQuery)>,
 }
 
 impl Menu {
@@ -56,6 +59,8 @@ impl Menu {
             list,
             choices: Vec::new(),
             close: Rc::new(close),
+            always_searchable: false,
+            custom: None,
         }
     }
 
@@ -74,6 +79,7 @@ impl Menu {
             button: button.into_any_element(),
             focus: focus.clone(),
             menu: Some(self),
+            fixed_width: None,
         }
         .into_any_element()
     }
@@ -90,7 +96,7 @@ impl Menu {
         let host = div()
             .track_focus(focus)
             .on_key_down(keys(&self, focus, &scroll, None))
-            .child(panel(palette, self, focus, &scroll, None).occlude());
+            .child(panel(palette, self, focus, &scroll, None, None).occlude());
         gpui_kit::deferred(
             gpui_kit::anchored()
                 .position(position)
@@ -98,6 +104,22 @@ impl Menu {
                 .child(host),
         )
         .into_any_element()
+    }
+
+    /// Keep search available even when the service lists few or no models.
+    pub fn always_searchable(mut self) -> Self {
+        self.always_searchable = true;
+        self
+    }
+
+    /// Offer the typed value when the list has no match.
+    pub fn custom_query(
+        mut self,
+        focus: &FocusHandle,
+        choose: impl Fn(String, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.custom = Some((focus.clone(), Box::new(choose)));
+        self
     }
 
     /// Adds the option `id`. The chosen one has a check before its label, and `detail` is a
@@ -148,9 +170,43 @@ impl Menu {
             .unwrap_or(0)
     }
 
-    /// Whether the menu has more options than it shows at once, and so has a search field.
     fn searchable(&self) -> bool {
-        self.choices.len() > size::MENU_OPTIONS_SHOWN
+        self.always_searchable
+            || self.custom.is_some()
+            || self.choices.len() > size::MENU_OPTIONS_SHOWN
+    }
+
+    fn filtered(mut self, query: &str) -> Self {
+        let query = query.trim();
+        if query.is_empty() {
+            return self;
+        }
+        let needle = query.to_lowercase();
+        self.choices.retain(|each| {
+            each.label.to_lowercase().contains(&needle)
+                || (self.custom.is_some()
+                    && each
+                        .detail
+                        .as_ref()
+                        .is_some_and(|detail| detail.to_lowercase().contains(&needle)))
+        });
+        if self.choices.is_empty()
+            && let Some((focus, choose)) = self.custom.take()
+        {
+            let id = SharedString::from(format!("{}.custom", self.list));
+            let value = query.to_owned();
+            return self.option(
+                id,
+                format!("Use \"{value}\""),
+                None,
+                false,
+                &focus,
+                move |window, cx| {
+                    choose(value.clone(), window, cx);
+                },
+            );
+        }
+        self
     }
 }
 
@@ -167,13 +223,38 @@ pub struct PopUp<'a> {
     pub menu: Option<Menu>,
 }
 
+pub struct SizedPopUp<'a> {
+    button: PopUp<'a>,
+    width: Option<f32>,
+}
+
+impl<'a> From<PopUp<'a>> for SizedPopUp<'a> {
+    fn from(button: PopUp<'a>) -> Self {
+        Self {
+            button,
+            width: None,
+        }
+    }
+}
+
+impl<'a> PopUp<'a> {
+    /// Keep related controls aligned even as the selected labels change.
+    pub fn width(self, width: f32) -> SizedPopUp<'a> {
+        SizedPopUp {
+            button: self,
+            width: Some(width),
+        }
+    }
+}
+
 /// The pop-up button, with its menu under it while it is open. `toggle` runs on a press of the
 /// button.
-pub fn pop_up(
+pub fn pop_up<'a>(
     palette: Palette,
-    pop_up: PopUp,
+    pop_up: impl Into<SizedPopUp<'a>>,
     toggle: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    let SizedPopUp { button, width } = pop_up.into();
     let PopUp {
         id,
         label,
@@ -181,11 +262,15 @@ pub fn pop_up(
         enabled,
         focus,
         menu,
-    } = pop_up;
+    } = button;
+    let mut button = menu_button(palette, id.clone(), label, current, enabled, focus, toggle);
+    if let Some(width) = width {
+        button = button.w(px(width)).max_w(px(width)).justify_between();
+    }
     Host {
         palette,
-        button: menu_button(palette, id.clone(), label, current, enabled, focus, toggle)
-            .into_any_element(),
+        button: button.into_any_element(),
+        fixed_width: width,
         id,
         focus: focus.clone(),
         menu,
@@ -199,6 +284,7 @@ struct Host {
     palette: Palette,
     id: SharedString,
     button: AnyElement,
+    fixed_width: Option<f32>,
     focus: FocusHandle,
     menu: Option<Menu>,
 }
@@ -243,17 +329,13 @@ impl ListScroll {
     }
 }
 
-/// Whether `label` has the text of `query`, in any case.
-fn matches(label: &str, query: &str) -> bool {
-    label.to_lowercase().contains(&query.trim().to_lowercase())
-}
-
 impl RenderOnce for Host {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
             palette,
             id,
             button,
+            fixed_width,
             focus,
             menu,
         } = self;
@@ -326,7 +408,7 @@ impl RenderOnce for Host {
             state.update(cx, |state, _| state.leave = Some(leave));
         }
         if search.is_some() {
-            menu.choices.retain(|each| matches(&each.label, &query));
+            menu = menu.filtered(&query);
         }
         // The menu drops a few pixels into place as it fades in. Its place stays in the frame only
         // while it is open, so each opening plays once.
@@ -365,7 +447,7 @@ impl RenderOnce for Host {
         });
         host.on_key_down(keys(&menu, &focus, &scroll, search.clone()))
             .content(motion::arrive(
-                panel(palette, menu, &focus, &scroll, search),
+                panel(palette, menu, &focus, &scroll, search, fixed_width),
                 arrival,
                 -motion::TRAVEL,
             ))
@@ -476,12 +558,14 @@ fn panel(
     button: &FocusHandle,
     scroll: &ScrollHandle,
     search: Option<Search>,
+    fixed_width: Option<f32>,
 ) -> Div {
     let Menu {
         actions,
         list,
         choices,
         close,
+        ..
     } = menu;
     let outside = {
         let (close, button) = (Rc::clone(&close), button.clone());
@@ -530,8 +614,8 @@ fn panel(
         ))
     });
     div()
-        .min_w(px(min_width))
-        .max_w(px(size::MENU_MAX_WIDTH))
+        .min_w(px(fixed_width.unwrap_or(min_width)))
+        .max_w(px(fixed_width.unwrap_or(size::MENU_MAX_WIDTH)))
         .p(px(size::MENU_PADDING))
         .rounded(px(radius::GROUP))
         .border(theme::hairline())

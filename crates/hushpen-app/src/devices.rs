@@ -2,6 +2,7 @@
 
 mod add;
 mod detail;
+mod endpoint;
 mod focus;
 pub mod memory;
 mod online;
@@ -81,6 +82,7 @@ pub enum AddMethod {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Sheet {
+    Endpoint(Option<String>),
     Add(AddMethod),
     Detail(String),
     Share(String),
@@ -89,6 +91,8 @@ pub enum Sheet {
 /// A pop-up button of the sheets whose menu is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Picker {
+    Provider,
+    EndpointModel(ModelKind),
     Rule,
     IdleTime,
     /// The service of online cleanup: OpenRouter or Custom.
@@ -106,6 +110,7 @@ pub enum Picker {
 }
 
 pub struct Devices {
+    endpoint: Option<endpoint::Draft>,
     storage: Rc<Storage>,
     pub settings: RemoteSettings,
     pub health: BTreeMap<String, Health>,
@@ -176,6 +181,7 @@ impl Devices {
         cx.subscribe_in(&wait_input, window, Self::edit_wait)
             .detach();
         Self {
+            endpoint: None,
             wait_custom_open: false,
             wait_input,
             online: online_models::read(&online_models::path(&storage.data)),
@@ -738,6 +744,7 @@ impl Devices {
     pub fn close(&mut self, cx: &mut Context<Self>) {
         cx.emit(Request::CancelOffer);
         self.sheet = None;
+        self.endpoint = None;
         self.load_online(cx);
         self.pairing.apply(PairEvent::Cancel, now());
         self.qr.clear();
@@ -1050,7 +1057,16 @@ impl Devices {
             .collect::<serde_json::Map<_, _>>();
         let models = |kind, ids: &[String]| {
             ids.iter()
-                .map(|id| (id.clone(), json!(self.model(kind, self.device(id)))))
+                .map(|id| {
+                    let model = match self.settings.endpoints.iter().find(|e| e.id == *id) {
+                        Some(e) => match kind {
+                            ModelKind::Speech => e.speech_model.clone(),
+                            ModelKind::Cleanup => e.cleanup_model.clone(),
+                        },
+                        None => self.model(kind, self.device(id)),
+                    };
+                    (id.clone(), json!(model))
+                })
                 .collect::<serde_json::Map<_, _>>()
         };
         let routes = &self.settings.routes;
@@ -1058,7 +1074,7 @@ impl Devices {
             "devices":self.settings.devices.iter().map(RemoteDevice::to_json).collect::<Vec<_>>(),
             "routes":{"speech":routes.speech,"cleanup":routes.cleanup},
             "models":{"speech":models(ModelKind::Speech,&routes.speech),"cleanup":models(ModelKind::Cleanup,&routes.cleanup)},
-            "sheet":match &self.sheet {None=>"closed",Some(Sheet::Add(_))=>"add",Some(Sheet::Detail(_))=>"detail",Some(Sheet::Share(_))=>"share"},
+            "sheet":match &self.sheet {None=>"closed",Some(Sheet::Endpoint(_))=>"endpoint",Some(Sheet::Add(_))=>"add",Some(Sheet::Detail(_))=>"detail",Some(Sheet::Share(_))=>"share"},
             "busy":self.busy,"notice":self.notice,"progress":self.progress,"health":health,
             "discovered":self.discovered.iter().map(|found| json!({"id":found.device.id,"name":found.device.name})).collect::<Vec<_>>(),
             "hosts":self.hosts.iter().map(|host| host.name.as_str()).collect::<Vec<_>>(),

@@ -28,6 +28,7 @@ pub(super) enum Kind {
     /// `null` or an object with numeric `x` and `y`.
     Position,
     RemoteDevices,
+    RemoteEndpoints,
     RemoteRoutes,
 }
 
@@ -107,6 +108,7 @@ impl Spec {
                 _ => None,
             },
             Kind::RemoteDevices => super::remote::sanitize_devices(value),
+            Kind::RemoteEndpoints => super::remote::sanitize_endpoints(value),
             Kind::RemoteRoutes => super::remote::sanitize_routes(value),
         }
     }
@@ -170,6 +172,7 @@ pub(super) static REGISTRY: &[Spec] = &[
     spec!("remote.enabled", Kind::Bool, |_| json!(false)),
     spec!("remote.noLocalModels", Kind::Bool, |_| json!(false)),
     spec!("remote.devices", Kind::RemoteDevices, |_| json!([])),
+    spec!("remote.endpoints", Kind::RemoteEndpoints, |_| json!([])),
     spec!("remote.routes", Kind::RemoteRoutes, |_| json!({
         "speech": [hushpen_core::remote::THIS_COMPUTER],
         "cleanup": [hushpen_core::remote::THIS_COMPUTER],

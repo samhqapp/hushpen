@@ -7,7 +7,7 @@
 mod registry;
 mod remote;
 
-pub use remote::{RemoteDevice, RemoteSettings, Routes, Transport};
+pub use remote::{RemoteDevice, RemoteEndpoint, RemoteSettings, Routes, Transport};
 
 use crate::data_dir::Os;
 use crate::{Error, Result, atomic, time};

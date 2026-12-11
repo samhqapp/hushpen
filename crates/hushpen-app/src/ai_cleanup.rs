@@ -445,7 +445,13 @@ pub fn cleaner_for(
         .is_some_and(|provider| provider.as_str() == Some("endpoint"));
     let remote = storage.settings.remote();
     // Online cleanup in the route makes the route decide, whatever Settings > Cleanup names.
-    let online = remote.routes.cleanup.iter().any(|id| id == ONLINE);
+    let online = remote.routes.cleanup.iter().any(|id| {
+        id == ONLINE
+            || remote
+                .endpoints
+                .iter()
+                .any(|e| e.id == *id && e.serves.cleanup)
+    });
     if remote.enabled && (online || !endpoint) {
         return RoutedCleaner::of(storage, host, transport)
             .map(|cleaner| Box::new(cleaner) as Box<dyn Cleaner>);
@@ -468,6 +474,7 @@ pub struct HostCleaner {
 }
 
 struct RoutedCleaner {
+    transport: Arc<dyn Transport>,
     routing: crate::remote_jobs::Routing,
     /// This computer, started only when a cleanup falls back to it.
     host: LlmHost,
@@ -515,6 +522,7 @@ impl RoutedCleaner {
         .with_profile(profile.clone());
         Some(Self {
             routing: crate::remote_jobs::Routing::from_storage(storage),
+            transport: Arc::clone(transport),
             host: host.clone(),
             online,
             online_model,
@@ -559,11 +567,11 @@ impl RoutedCleaner {
         work: LlmWork,
         timeout: Duration,
         token: &CancelToken,
-        online: impl Fn() -> Attempt,
+        online: impl Fn(&EndpointCleaner) -> Attempt,
     ) -> Attempt {
         use hushpen_core::remote::ModelKind;
         use hushpen_engine::{EngineLog, Link, RemoteSpec, Timing};
-        let result = self.routing.run_with_online(
+        let result = self.routing.run_with_endpoints(
             ModelKind::Cleanup,
             token,
             |device, stream| {
@@ -597,14 +605,22 @@ impl RoutedCleaner {
                 client.shutdown();
                 attempt
             },
-            Some(|| {
+            |id| {
                 let started = Instant::now();
-                let attempt = online();
+                let attempt = if id == ONLINE {
+                    online(&self.online)
+                } else {
+                    let config = self.routing.endpoint_config(id, ModelKind::Cleanup)?;
+                    online(
+                        &EndpointCleaner::new(Arc::clone(&self.transport), config)
+                            .with_profile(self.profile.clone()),
+                    )
+                };
                 match attempt {
                     Attempt::Failed(code) => Err(format!("could not clean up: {code}")),
                     Attempt::TimedOut => Err("timed out during cleanup.".into()),
                     done => {
-                        if matches!(done, Attempt::Remote { .. }) {
+                        if id == ONLINE && matches!(done, Attempt::Remote { .. }) {
                             let ms =
                                 u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
                             crate::online_models::note_speed(&self.speeds, &self.online_model, ms);
@@ -612,7 +628,7 @@ impl RoutedCleaner {
                         Ok(done)
                     }
                 }
-            }),
+            },
             || {
                 let Some(local) = self.local(token) else {
                     return Attempt::Failed(LLM_UNAVAILABLE.into());
@@ -666,7 +682,7 @@ impl Cleaner for RoutedCleaner {
             },
             timeout,
             token,
-            || self.online.clean(text, keep, timeout, token),
+            |cleaner| cleaner.clean(text, keep, timeout, token),
         )
     }
     fn edit(
@@ -684,7 +700,7 @@ impl Cleaner for RoutedCleaner {
             },
             timeout,
             token,
-            || self.online.edit(instruction, selection, timeout, token),
+            |cleaner| cleaner.edit(instruction, selection, timeout, token),
         )
     }
 }

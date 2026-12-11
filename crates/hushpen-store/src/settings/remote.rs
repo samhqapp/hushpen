@@ -2,6 +2,8 @@
 
 use super::SettingsStore;
 use crate::{Error, Result};
+use hushpen_core::endpoint::check_url;
+use hushpen_core::online::EndpointProvider;
 use hushpen_core::os::Os;
 use hushpen_core::remote::{
     Device, DeviceKind, ModelKind, ONLINE, Route, Serves, THIS_COMPUTER, UnloadRule,
@@ -33,6 +35,73 @@ pub struct RemoteDevice {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteEndpoint {
+    pub id: String,
+    pub name: String,
+    pub provider: EndpointProvider,
+    pub base_url: String,
+    pub serves: Serves,
+    pub speech_model: Option<String>,
+    pub cleanup_model: Option<String>,
+}
+
+impl RemoteEndpoint {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "name": self.name,
+            "provider": self.provider.key(),
+            "baseUrl": self.base_url,
+            "serves": {"speech": self.serves.speech, "cleanup": self.serves.cleanup},
+            "speechModel": self.speech_model,
+            "cleanupModel": self.cleanup_model,
+        })
+    }
+
+    fn from_json(value: &Value) -> Option<Self> {
+        let text = |key: &str| value.get(key)?.as_str();
+        let id = text("id")?;
+        let name = text("name")?.trim();
+        let provider = EndpointProvider::parse(text("provider")?)?;
+        let base_url = check_url(text("baseUrl")?).ok()?.base;
+        let serves = Serves {
+            speech: value["serves"]["speech"].as_bool()?,
+            cleanup: value["serves"]["cleanup"].as_bool()?,
+        };
+        if !valid_id(id)
+            || matches!(id, THIS_COMPUTER | ONLINE)
+            || name.is_empty()
+            || name.chars().count() > 128
+            || name.chars().any(char::is_control)
+            || base_url.len() > 2048
+            || (provider != EndpointProvider::Custom && base_url != provider.base_url())
+            || (!serves.speech && !serves.cleanup)
+            || (serves.speech && !provider.supports_speech())
+        {
+            return None;
+        }
+        // A provider's IDs can contain slashes and price suffixes, e.g. vendor/model:free.
+        let model = |key: &str| match value.get(key) {
+            None | Some(Value::Null) => Some(None),
+            Some(value) => {
+                let id = value.as_str()?.trim();
+                (!id.is_empty() && id.len() <= 512 && !id.chars().any(char::is_control))
+                    .then(|| Some(id.to_owned()))
+            }
+        };
+        Some(Self {
+            id: id.into(),
+            name: name.into(),
+            provider,
+            base_url,
+            serves,
+            speech_model: model("speechModel")?,
+            cleanup_model: model("cleanupModel")?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Routes {
     pub speech: Vec<String>,
     pub cleanup: Vec<String>,
@@ -52,6 +121,7 @@ pub struct RemoteSettings {
     pub enabled: bool,
     pub no_local_models: bool,
     pub devices: Vec<RemoteDevice>,
+    pub endpoints: Vec<RemoteEndpoint>,
     pub routes: Routes,
 }
 
@@ -66,6 +136,11 @@ impl RemoteSettings {
             .get("remote.devices")
             .and_then(parse_devices)
             .unwrap_or_default();
+        let mut endpoints = values
+            .get("remote.endpoints")
+            .and_then(parse_endpoints)
+            .unwrap_or_default();
+        endpoints.retain(|endpoint| !devices.iter().any(|device| device.device.id == endpoint.id));
         let routes = values
             .get("remote.routes")
             .and_then(parse_routes)
@@ -76,6 +151,9 @@ impl RemoteSettings {
                     .filter(|id| {
                         id == THIS_COMPUTER
                             || (id == ONLINE && kind == ModelKind::Cleanup)
+                            || endpoints.iter().any(|endpoint| {
+                                endpoint.id == *id && endpoint.serves.contains(kind)
+                            })
                             || devices.iter().any(|device: &RemoteDevice| {
                                 device.device.id == *id && device.device.serves.contains(kind)
                             })
@@ -97,6 +175,7 @@ impl RemoteSettings {
                 cleanup: normalize(routes.cleanup, ModelKind::Cleanup),
             },
             devices,
+            endpoints,
         }
     }
 
@@ -108,7 +187,12 @@ impl RemoteSettings {
             ModelKind::Speech => &self.routes.speech,
             ModelKind::Cleanup => &self.routes.cleanup,
         };
-        Route::new(ids.clone(), self.no_local_models)
+        Route::new(ids.clone(), self.no_local_models).with_endpoints(
+            self.endpoints
+                .iter()
+                .filter(|endpoint| endpoint.serves.contains(kind))
+                .map(|endpoint| endpoint.id.clone()),
+        )
     }
 
     pub fn local_models_allowed(&self) -> bool {
@@ -126,6 +210,23 @@ impl SettingsStore {
         let devices = Value::Array(remote.devices.iter().map(RemoteDevice::to_json).collect());
         let devices = sanitize_devices(&devices)
             .ok_or_else(|| Error::InvalidSetting("remote.devices".into()))?;
+        let endpoints = Value::Array(
+            remote
+                .endpoints
+                .iter()
+                .map(RemoteEndpoint::to_json)
+                .collect(),
+        );
+        let endpoints = sanitize_endpoints(&endpoints)
+            .filter(|_| {
+                !remote.endpoints.iter().any(|endpoint| {
+                    remote
+                        .devices
+                        .iter()
+                        .any(|device| device.device.id == endpoint.id)
+                })
+            })
+            .ok_or_else(|| Error::InvalidSetting("remote.endpoints".into()))?;
         let routes = routes_json(&remote.routes);
         sanitize_routes(&routes).ok_or_else(|| Error::InvalidSetting("remote.routes".into()))?;
         let mut state = self.lock();
@@ -135,6 +236,7 @@ impl SettingsStore {
         next.values
             .insert("remote.noLocalModels".into(), json!(remote.no_local_models));
         next.values.insert("remote.devices".into(), devices);
+        next.values.insert("remote.endpoints".into(), endpoints);
         next.values.insert("remote.routes".into(), routes);
         normalize_routes(&mut next.values);
         self.persist(&next)?;
@@ -316,10 +418,35 @@ pub(super) fn sanitize_devices(value: &Value) -> Option<Value> {
     ))
 }
 
+fn parse_endpoints(value: &Value) -> Option<Vec<RemoteEndpoint>> {
+    let items = value.as_array()?;
+    if items.len() > 128 {
+        return None;
+    }
+    let mut seen = BTreeSet::new();
+    items
+        .iter()
+        .map(|item| {
+            let endpoint = RemoteEndpoint::from_json(item)?;
+            seen.insert(endpoint.id.clone()).then_some(endpoint)
+        })
+        .collect()
+}
+
+pub(super) fn sanitize_endpoints(value: &Value) -> Option<Value> {
+    Some(Value::Array(
+        parse_endpoints(value)?
+            .iter()
+            .map(RemoteEndpoint::to_json)
+            .collect(),
+    ))
+}
+
 fn parse_routes(value: &Value) -> Option<Routes> {
     let parse = |key| {
         let items = value.get(key)?.as_array()?;
-        if items.len() > 129 {
+        // Up to 128 devices, 128 endpoints, this computer and legacy online cleanup.
+        if items.len() > 258 {
             return None;
         }
         items

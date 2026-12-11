@@ -62,11 +62,6 @@ impl Fallback {
     }
 }
 
-/// Devices that need no probe: this computer, and online cleanup, which a call tests.
-fn always_ready(id: &str) -> bool {
-    id == THIS_COMPUTER || id == ONLINE
-}
-
 /// Try overlay addresses before the SSH hostname and the host's offered address.
 pub fn ssh_pair_hosts(hostname: Option<&str>, tailscale: &str, offered_host: &str) -> Vec<String> {
     let mut hosts = Vec::new();
@@ -128,6 +123,7 @@ impl Serves {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Route {
     ids: Vec<String>,
+    endpoints: BTreeSet<String>,
 }
 
 impl Route {
@@ -141,7 +137,25 @@ impl Route {
         if !no_local_models && !seen.contains(THIS_COMPUTER) {
             ids.push(THIS_COMPUTER.to_owned());
         }
-        Self { ids }
+        Self {
+            ids,
+            endpoints: BTreeSet::new(),
+        }
+    }
+
+    pub fn with_endpoints(mut self, ids: impl Iterator<Item = String>) -> Self {
+        self.endpoints.extend(ids);
+        self
+    }
+
+    pub fn remaining(&self, attempted: &BTreeSet<String>) -> Self {
+        let mut route = self.clone();
+        route.ids.retain(|id| !attempted.contains(id));
+        route
+    }
+
+    fn always_ready(&self, id: &str) -> bool {
+        id == THIS_COMPUTER || id == ONLINE || self.endpoints.contains(id)
     }
 
     pub fn ids(&self) -> &[String] {
@@ -217,7 +231,9 @@ pub fn pick(route: &Route, health: &BTreeMap<String, Health>, now: u64) -> Choic
     route
         .ids
         .iter()
-        .find(|id| always_ready(id) || health.get(*id).is_some_and(|health| health.ready(now)))
+        .find(|id| {
+            route.always_ready(id) || health.get(*id).is_some_and(|health| health.ready(now))
+        })
         .map(|id| Choice::Device(id.clone()))
         .unwrap_or(Choice::Refuse(Refusal::NoReadyDevice))
 }
@@ -229,7 +245,7 @@ pub fn next_probe<'a>(
     now: u64,
 ) -> Option<&'a str> {
     for id in route.ids() {
-        if always_ready(id) || health.get(id).is_some_and(|health| health.ready(now)) {
+        if route.always_ready(id) || health.get(id).is_some_and(|health| health.ready(now)) {
             return None;
         }
         if health.get(id).is_none_or(|health| health.probe_due(now)) {
