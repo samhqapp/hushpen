@@ -472,11 +472,25 @@ fn speech(
                 return Err(invalid("speech worker is busy"));
             }
             let activity = workers.job_started();
-            let handle = workers.speech.transcribe(TranscribeSpec {
-                wav_path: audio.path().into(),
-                language,
-                prompt,
-            });
+            let stream = Arc::clone(output);
+            let handle = workers.speech.transcribe_with_progress(
+                TranscribeSpec {
+                    wav_path: audio.path().into(),
+                    language,
+                    prompt,
+                },
+                Some(Arc::new(move |progress| {
+                    let _ = send(
+                        &stream,
+                        &Event::Progress {
+                            job,
+                            fraction: progress.fraction.into(),
+                            audio_ms: progress.audio_ms,
+                        }
+                        .to_json(),
+                    );
+                })),
+            );
             lock(jobs).insert(job, handle.id());
             let workers = Arc::clone(workers);
             let output = Arc::clone(output);
