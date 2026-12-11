@@ -621,11 +621,17 @@ pub(super) fn host_matches(host: &RemoteHost, query: &str) -> bool {
 
 /// The steps of a server setup, with the failed one marked.
 fn steps(palette: Palette, state: &Devices) -> AnyElement {
-    let current = state.progress.len().saturating_sub(1);
+    let current = STEPS
+        .iter()
+        .position(|step| state.progress.last().is_some_and(|s| s == step.label()))
+        .unwrap_or(0);
     let failed = !state.busy && state.notice.is_some();
     let rows = STEPS
         .iter()
         .enumerate()
+        .filter(|(index, step)| {
+            *index >= current || state.progress.iter().any(|s| s == step.label())
+        })
         .map(|(index, step)| {
             let waiting = index > current || (index == current && !state.busy && !failed);
             let (icon, tone) = match index.cmp(&current) {

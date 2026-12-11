@@ -464,6 +464,9 @@ fn exit_message(code: i32) -> &'static str {
         16 => {
             "Port 47321 on the server is used by another program. Stop that program, then try again."
         }
+        17 => {
+            "Could not download the model host for this version. Check that the server can reach GitHub, or install hushpen-host on the server first."
+        }
         255 => NO_SSH,
         _ => {
             "Server setup failed. Check that the server has free space and runs systemd user services, then try again."
@@ -521,7 +524,7 @@ fn receive(
 }
 
 fn script(source: &Source) -> io::Result<String> {
-    let copy = match source {
+    let (version, copy) = match source {
         Source::Release { version }
             if !version.is_empty()
                 && version.len() <= 64
@@ -529,15 +532,14 @@ fn script(source: &Source) -> io::Result<String> {
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || b".-".contains(&byte)) =>
         {
-            format!(
-                r#"version={}
-name="Hushpen-$version-host-linux-$arch.tar.gz"
+            (
+                quote(version),
+                r#"name="Hushpen-$version-host-linux-$arch.tar.gz"
 base="https://github.com/samhqapp/hushpen/releases/download/v$version"
-curl --fail --location --proto '=https' --tlsv1.2 --connect-timeout 10 --max-time 150 "$base/$name" -o "$stage/host.tar.gz"
-curl --fail --location --proto '=https' --tlsv1.2 --connect-timeout 10 --max-time 30 "$base/SHA256SUMS" -o "$stage/SHA256SUMS"
-sum=$(awk -v name="$name" '$2 == name {{print $1}}' "$stage/SHA256SUMS")
-"#,
-                quote(version)
+curl --fail --location --proto '=https' --tlsv1.2 --connect-timeout 10 --max-time 150 "$base/$name" -o "$stage/host.tar.gz" || exit 17
+curl --fail --location --proto '=https' --tlsv1.2 --connect-timeout 10 --max-time 30 "$base/SHA256SUMS" -o "$stage/SHA256SUMS" || exit 17
+sum=$(awk -v name="$name" '$2 == name {print $1}' "$stage/SHA256SUMS")
+"#.to_owned(),
             )
         }
         Source::Local {
@@ -548,10 +550,13 @@ sum=$(awk -v name="$name" '$2 == name {{print $1}}' "$stage/SHA256SUMS")
             && sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
             && ["x64", "arm64"].contains(&architecture.as_str()) =>
         {
-            format!(
-                "[ \"$arch\" = {} ] || exit 11\ncat > \"$stage/host.tar.gz\"\nsum={}\n",
-                quote(architecture),
-                quote(sha256)
+            (
+                quote(""),
+                format!(
+                    "[ \"$arch\" = {} ] || exit 11\ncat > \"$stage/host.tar.gz\"\nsum={}\n",
+                    quote(architecture),
+                    quote(sha256)
+                ),
             )
         }
         _ => return Err(invalid("The model host source is invalid.")),
@@ -562,11 +567,13 @@ umask 077
 [ "$(uname -s)" = Linux ] || exit 10
 case "$(uname -m)" in x86_64|amd64) arch=x64 ;; aarch64|arm64) arch=arm64 ;; *) exit 11 ;; esac
 command -v systemctl >/dev/null
-command -v sha256sum >/dev/null
+version={version}
+install="$HOME/.local/share/hushpen-host"
+environment="$HOME/.config/hushpen-host/environment"
 root_device=$(df -Pk / | awk 'NR == 2 {{print $1}}')
 data=${{HUSHPEN_DATA_DIR:-}}
-if [ -z "$data" ] && [ -f "$HOME/.config/hushpen-host/environment" ]; then
-    data=$(awk -F= '$1 == "HUSHPEN_DATA_DIR" {{print substr($0, index($0,"=")+1)}}' "$HOME/.config/hushpen-host/environment")
+if [ -z "$data" ] && [ -f "$environment" ]; then
+    data=$(awk -F= '$1 == "HUSHPEN_DATA_DIR" {{print substr($0, index($0,"=")+1)}}' "$environment")
 fi
 if [ -z "$data" ]; then
     drive=$(df -Pk | awk -v root="$root_device" '$1 ~ /^\/dev\// && $1 != root && $6 !~ /^\/boot/ {{print $2, $6}}' | sort -nr | head -n 1 | cut -d' ' -f2-)
@@ -576,6 +583,22 @@ fi
 case "$data" in /*) ;; *) exit 12 ;; esac
 mkdir -p "$data"
 [ "$(df -Pk "$data" | awk 'NR == 2 {{print $1}}')" != "$root_device" ] || exit 12
+matching_release() {{
+    [ -n "$version" ] || return 1
+    for file in hushpen-host hushpen-asr hushpen-llm; do
+        [ -f "$install/$file" ] && [ ! -L "$install/$file" ] && [ -x "$install/$file" ] || return 1
+    done
+    installed=$("$install/hushpen-host" --version 2>/dev/null) || return 1
+    [ "$installed" = "hushpen-host $version" ]
+}}
+# Ready means the service's own process holds the port, not another program.
+listening() {{
+    command -v ss >/dev/null || return 0
+    main=$(systemctl --user show -p MainPID --value hushpen-host.service)
+    ss -Hltnp 'sport = :47321' 2>/dev/null | grep -q "pid=$main,"
+}}
+install_bundle() {{
+command -v sha256sum >/dev/null
 stage=$(mktemp -d "$data/setup.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 trap 'exit 130' HUP INT TERM
@@ -599,9 +622,7 @@ for file in hushpen-host hushpen-asr hushpen-llm; do
     "$stage/$file" --version >/dev/null
 done
 echo 'HUSHPEN_STEP install'
-install="$HOME/.local/share/hushpen-host"
 mkdir -p "$install" "$HOME/.config/hushpen-host" "$HOME/.config/systemd/user"
-environment="$HOME/.config/hushpen-host/environment"
 unit="$HOME/.config/systemd/user/hushpen-host.service"
 was_active=0
 systemctl --user is-active --quiet hushpen-host.service && was_active=1
@@ -660,6 +681,8 @@ printf 'HUSHPEN_DATA_DIR=%s\n' "$data" > "$environment.new"
 mv -f "$environment.new" "$environment"
 cp "$stage/hushpen-host.service" "$unit.new"
 mv -f "$unit.new" "$unit"
+}}
+start_host() {{
 echo 'HUSHPEN_STEP start'
 systemctl --user daemon-reload
 systemctl --user enable hushpen-host.service >/dev/null
@@ -673,12 +696,6 @@ if command -v ss >/dev/null; then
     done
 fi
 systemctl --user restart hushpen-host.service
-# Ready means the service's own process holds the port, not another program.
-listening() {{
-    command -v ss >/dev/null || return 0
-    main=$(systemctl --user show -p MainPID --value hushpen-host.service)
-    ss -Hltnp 'sport = :47321' 2>/dev/null | grep -q "pid=$main,"
-}}
 tries=0
 until systemctl --user is-active --quiet hushpen-host.service && listening; do
     tries=$((tries + 1))
@@ -688,6 +705,20 @@ until systemctl --user is-active --quiet hushpen-host.service && listening; do
     fi
     sleep 0.5
 done
+}}
+if matching_release; then
+    mkdir -p "$HOME/.config/hushpen-host"
+    if [ ! -f "$environment" ] || ! grep -q '^HUSHPEN_DATA_DIR=' "$environment"; then
+        if [ -s "$environment" ] && [ -n "$(tail -c 1 "$environment")" ]; then printf '\n' >> "$environment"; fi
+        printf 'HUSHPEN_DATA_DIR=%s\n' "$data" >> "$environment"
+    fi
+    if ! systemctl --user is-active --quiet hushpen-host.service || ! listening; then
+        start_host
+    fi
+else
+    install_bundle
+    start_host
+fi
 echo 'HUSHPEN_STEP pair'
 address=$(printf '%s\n' "$SSH_CONNECTION" | awk '{{print $3}}')
 [ -n "$address" ]
@@ -781,6 +812,10 @@ mod tests {
         .unwrap_err();
         assert!(old.to_string().contains("older than this app"));
         assert!(exit_message(16).contains("Port 47321"));
+        assert_eq!(
+            exit_message(17),
+            "Could not download the model host for this version. Check that the server can reach GitHub, or install hushpen-host on the server first."
+        );
         assert!(exit_message(255).contains("ssh <host>"));
     }
 
@@ -965,6 +1000,86 @@ mod tests {
         assert!(rendered.contains("cp \"$stage/hushpen-host.service\" \"$unit.new\""));
         assert_eq!(rendered.matches("for file in $files; do").count(), 3);
         assert!(rendered.contains("restore \"$unit\" unit"));
+    }
+
+    #[cfg(unix)]
+    fn run_release(home: &Path, version: &str, active: bool) -> std::process::Output {
+        let mocks = r#"
+uname() { case "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac; }
+df() { echo Filesystem; echo "$2"; }
+sha256sum() { exit 99; }
+curl() { return 22; }
+systemctl() {
+    case "$2" in
+        is-active) [ "$active" = true ] ;;
+        show) echo 123 ;;
+        restart) active=true ;;
+    esac
+}
+ss() { echo 'pid=123,'; }
+"#;
+        let setup = script(&Source::Release {
+            version: version.into(),
+        })
+        .unwrap();
+        Command::new("sh")
+            .args(["-c", &format!("{mocks}{setup}")])
+            .env("HOME", home)
+            .env("active", active.to_string())
+            .env("HUSHPEN_DATA_DIR", home.join("data"))
+            .env("SSH_CONNECTION", "127.0.0.1 1234 127.0.0.1 22")
+            .output()
+            .unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn matching_release_pairs_without_download_and_only_starts_when_needed() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        let install = home.path().join(".local/share/hushpen-host");
+        std::fs::create_dir_all(&install).unwrap();
+        for file in ["hushpen-host", "hushpen-asr", "hushpen-llm"] {
+            let path = install.join(file);
+            std::fs::write(
+                &path,
+                "#!/bin/sh\nif [ \"$1\" = --version ]; then echo hushpen-host 2.5.0; fi\n",
+            )
+            .unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let config = home.path().join(".config/hushpen-host");
+        std::fs::create_dir_all(&config).unwrap();
+        let environment = config.join("environment");
+        std::fs::write(&environment, "GPU=1").unwrap();
+        for (active, steps) in [
+            (true, "HUSHPEN_STEP pair\n"),
+            (false, "HUSHPEN_STEP start\nHUSHPEN_STEP pair\n"),
+        ] {
+            let output = run_release(home.path(), "2.5.0", active);
+            assert!(output.status.success(), "{output:?}");
+            assert_eq!(output.stdout, steps.as_bytes());
+        }
+        assert_eq!(
+            std::fs::read_to_string(environment).unwrap(),
+            format!("GPU=1\nHUSHPEN_DATA_DIR={}/data\n", home.path().display())
+        );
+        assert_eq!(
+            run_release(home.path(), "2.5.1", true).status.code(),
+            Some(17)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn curl_failure_exits_17_and_removes_staging() {
+        let home = tempfile::tempdir().unwrap();
+        let output = run_release(home.path(), "2.5.0", false);
+        assert_eq!(output.status.code(), Some(17));
+        assert_eq!(
+            std::fs::read_dir(home.path().join("data")).unwrap().count(),
+            0
+        );
     }
 
     #[cfg(unix)]
