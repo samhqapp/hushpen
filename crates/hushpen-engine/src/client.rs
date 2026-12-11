@@ -170,6 +170,21 @@ pub struct Status {
     pub held_back: Option<String>,
     /// When the last load or job ended; the child's idle time counts from here.
     pub last_used: Option<Instant>,
+    /// The idle rule of the loaded model.
+    pub idle: Idle,
+}
+
+impl Status {
+    /// True while the child holds its model in memory. The child keeps the model name after an
+    /// idle unload and says nothing, so the idle rule and the last use tell the two apart.
+    pub fn holds_model(&self) -> bool {
+        let unloaded = self.idle.secs > 0
+            && self.idle.action == hushpen_core::idle::IdleAction::Unload
+            && self
+                .last_used
+                .is_some_and(|used| used.elapsed() >= Duration::from_secs(self.idle.secs));
+        self.model.is_some() && !unloaded
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -261,6 +276,7 @@ impl Shared {
                 restarts: 0,
                 held_back: None,
                 last_used: None,
+                idle: Idle::KEEP,
             }),
             changed: Condvar::new(),
         }
@@ -550,5 +566,23 @@ mod tests {
     fn a_cancel_that_needs_a_kill_settles_well_under_a_second() {
         let grace = Timing::default().cancel_grace;
         assert_eq!(grace, Duration::from_millis(500));
+    }
+
+    #[test]
+    fn a_model_past_its_idle_unload_time_is_not_held() {
+        let mut status = Shared::new().lock().clone();
+        assert!(!status.holds_model(), "no model");
+        status.model = Some("cohere-transcribe-2-q4_k".into());
+        status.last_used = Some(Instant::now() - Duration::from_secs(120));
+        assert!(status.holds_model(), "kept: an idle time of 0");
+        status.idle = Idle {
+            secs: 60,
+            action: hushpen_core::idle::IdleAction::PageOut,
+        };
+        assert!(status.holds_model(), "a page-out keeps the model");
+        status.idle.action = hushpen_core::idle::IdleAction::Unload;
+        assert!(!status.holds_model(), "unloaded after 60 s");
+        status.last_used = Some(Instant::now());
+        assert!(status.holds_model(), "used just now");
     }
 }

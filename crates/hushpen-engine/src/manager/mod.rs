@@ -222,6 +222,10 @@ impl Manager {
             status.gpu = self.gpu;
             status.restarts = self.restarts;
             status.held_back = self.held_back.clone();
+            status.idle = self
+                .current
+                .as_ref()
+                .map_or(hushpen_core::idle::Idle::KEEP, |spec| spec.idle);
         });
     }
 }
