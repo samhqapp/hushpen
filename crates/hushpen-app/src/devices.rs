@@ -13,7 +13,7 @@ pub mod sheet;
 use crate::net::endpoint::{Config, Transport as Net};
 use crate::online_models;
 use crate::storage::Storage;
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, Task, Window};
 use hushpen_core::online::{Cache, Service};
 use hushpen_core::os::Os;
@@ -31,6 +31,16 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// How often the open page probes the paired devices again: the time a Ready answer holds.
 const REPROBE: Duration = Duration::from_secs(30);
+
+const WAIT_SETTING: &str = "cleanup.llm.endpointTimeoutMs";
+
+fn wait_seconds(ms: u64) -> String {
+    if ms == 0 {
+        "15".to_owned()
+    } else {
+        (ms as f64 / 1000.0).to_string()
+    }
+}
 
 #[derive(Clone)]
 pub enum Request {
@@ -122,6 +132,8 @@ pub struct Devices {
     pub host: Entity<InputState>,
     /// Filters the machines of Remote. Never saved.
     pub search: Entity<InputState>,
+    wait_custom_open: bool,
+    wait_input: Entity<InputState>,
     pub name: Entity<InputState>,
     /// The Devices page shows, so it keeps probing.
     visible: bool,
@@ -151,7 +163,17 @@ impl EventEmitter<Request> for Devices {}
 
 impl Devices {
     pub fn new(storage: Rc<Storage>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let wait = storage.settings.millis(WAIT_SETTING).as_millis() as u64;
+        let wait_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("sec")
+                .default_value(wait_seconds(wait))
+        });
+        cx.subscribe_in(&wait_input, window, Self::edit_wait)
+            .detach();
         Self {
+            wait_custom_open: false,
+            wait_input,
             online: online_models::read(&online_models::path(&storage.data)),
             settings: storage.settings.remote(),
             storage,
@@ -188,6 +210,41 @@ impl Devices {
             online_key: Self::input(window, cx, "API key", true),
             online_model_input: Self::input(window, cx, "Model name", false),
             fetching: false,
+        }
+    }
+
+    fn edit_wait(
+        &mut self,
+        input: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(
+            event,
+            InputEvent::Change | InputEvent::PressEnter { .. } | InputEvent::Blur
+        ) {
+            return;
+        }
+        let saved = self.storage.settings.millis(WAIT_SETTING).as_millis() as u64;
+        let ms = input
+            .read(cx)
+            .value()
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .map(|secs| (secs * 1000.0).round() as u64)
+            .filter(|ms| (500..=600_000).contains(ms));
+        if let Some(ms) = ms {
+            // A typed preset must not hide the field halfway through an edit.
+            self.wait_custom_open = true;
+            if saved != ms {
+                self.set_setting(WAIT_SETTING, json!(ms), cx);
+            }
+        } else if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+            input.update(cx, |input, cx| {
+                input.set_value(wait_seconds(saved), window, cx)
+            });
         }
     }
 
