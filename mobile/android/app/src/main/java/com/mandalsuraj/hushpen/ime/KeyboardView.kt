@@ -831,7 +831,7 @@ private fun Toolbar(state: KeyboardState, prefs: KeyboardPrefs, model: KeyboardV
     ) {
         VoiceSlot(Modifier.weight(1f), state, prefs.micMode, model, board)
         if (!flow) {
-            Row(Modifier.widthIn(max = 220.dp).horizontalScroll(rememberScrollState())) {
+            Row(Modifier.widthIn(max = 176.dp).horizontalScroll(rememberScrollState())) {
                 prefs.pins.forEach { item -> PinButton(item, state, model, board, panel, show) }
             }
         }
@@ -1034,7 +1034,7 @@ private fun VoiceBar(state: KeyboardState, micMode: MicMode, style: KeyboardStyl
         notice != null -> Triple(R.drawable.ms_error, style.error, notice)
         state.phase == "failed" -> Triple(R.drawable.ms_error, style.error, "Dictation failed")
         !state.canDictate -> Triple(R.drawable.ms_mic_fill, style.label.copy(alpha = .5f), "Dictation is off in password fields")
-        state.hasSelection -> Triple(R.drawable.ms_mic_fill, style.action, "Say how to change the selection")
+        state.hasSelection -> Triple(R.drawable.ms_mic_fill, style.action, "Speak to edit selection")
         else -> Triple(
             R.drawable.ms_mic_fill,
             style.action,

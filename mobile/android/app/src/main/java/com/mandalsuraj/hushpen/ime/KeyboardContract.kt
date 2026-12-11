@@ -110,7 +110,7 @@ data class KeyboardPrefs(
         val ClipCountChoices = listOf(50, 100, 200, 500)
         val ClipAgeChoices = listOf(1, 7, 30, 90, 0)
         val GainChoices = listOf(50, 75, 100, 150, 200, 300)
-        val DefaultPins = listOf(ToolbarItem.Clipboard, ToolbarItem.Presets, ToolbarItem.Undo, ToolbarItem.QuickSettings)
+        val DefaultPins = listOf(ToolbarItem.Clipboard, ToolbarItem.Undo, ToolbarItem.QuickSettings)
 
         fun encodePins(pins: List<ToolbarItem>) = pins.joinToString(",") { it.name }
 
