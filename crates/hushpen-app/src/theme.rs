@@ -179,6 +179,15 @@ pub mod chrome {
     }
 }
 
+pub mod history_timing {
+    pub const SPEECH: u32 = 0x38BDF8FF;
+    pub const CLEANUP: u32 = 0xA78BFAFF;
+    pub const NETWORK: u32 = 0xFBBF24FF;
+    pub const BAR_HEIGHT: f32 = 6.0;
+    pub const DOT: f32 = 7.0;
+    pub const CARD_WIDTH: f32 = 340.0;
+}
+
 /// Corner radii in logical pixels.
 pub mod radius {
     tokens!(TABLE: f32 {

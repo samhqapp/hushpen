@@ -3,8 +3,8 @@
 
 use super::History;
 use super::panel::{
-    audio_note, banner, clip_duration, engine_name, format_buttons, is_import, is_read, meta_line,
-    meta_parts, notice_row, outcome, processing_parts, when,
+    append_outcome, audio_note, banner, clip_duration, elapsed_seconds, engine_name,
+    format_buttons, is_import, is_read, meta_line, notice_row, outcome, source, when,
 };
 use super::playback::{self, KEY_STEP_MS, PlaybackInfo};
 use crate::controller::ReprocessState;
@@ -22,6 +22,41 @@ use hushpen_core::{catalog, language};
 use hushpen_store::history::Row;
 use std::cell::Cell;
 use std::rc::Rc;
+
+pub(super) fn detail_header_parts(row: &Row) -> Vec<String> {
+    let mut parts = vec![when(row.created_at)];
+    parts.extend(source(row));
+    append_outcome(row, &mut parts);
+    parts
+}
+
+pub(super) fn timing_rows(row: &Row) -> Vec<(&'static str, &'static str, String)> {
+    let mut rows = Vec::new();
+    if row.duration_ms > 0 {
+        let label = if is_read(row) || is_import(row) {
+            "Clip duration"
+        } else {
+            "You spoke"
+        };
+        rows.push(("duration", label, clip_duration(row.duration_ms)));
+    }
+    let total = row.process_ms.filter(|&ms| ms > 0);
+    for stage in super::timing::stages(row) {
+        let mut value = elapsed_seconds(stage.ms);
+        if let Some(ms) = total {
+            value.push_str(&format!(" ({}% of wait)", stage.percent(ms)));
+        }
+        rows.push((stage.key, stage.label, value));
+    }
+    if let Some(ms) = total {
+        rows.push((
+            "processing",
+            "Total wait",
+            format!("{} after you stopped speaking", elapsed_seconds(ms)),
+        ));
+    }
+    rows
+}
 
 /// The name the Models view gives a speech model, or the id when the catalog lacks it.
 fn model_name(id: &str) -> String {
@@ -262,7 +297,11 @@ pub(super) fn detail_view(
                 Some(&back_focus),
                 back,
             ))
-            .child(meta_line(palette, meta_parts(&row)).flex_1().min_w_0())
+            .child(
+                meta_line(palette, detail_header_parts(&row), None)
+                    .flex_1()
+                    .min_w_0(),
+            )
             .child(buttons(copy_buttons))
             .into_any_element(),
         ui::row(palette)
@@ -316,16 +355,12 @@ pub(super) fn detail_view(
         ("failed", Some(code)) => format!("Failed: {}", History::failure_message(code)),
         _ => outcome(&row),
     };
-    let processing = processing_parts(&row);
-    let processing = (!processing.is_empty()).then(|| processing.join(" | "));
     let fields: Vec<(&'static str, &'static str, Option<String>)> = if read {
         vec![
             ("final", "Text", row.final_text.clone()),
             ("engine", "Engine", row.model_id.as_deref().map(engine_name)),
             ("voice", "Voice", row.source_name.clone()),
             ("language", "Language", language),
-            ("duration", "Duration", Some(clip_duration(row.duration_ms))),
-            ("processing", "Processing", processing),
             ("when", "When", Some(when(row.created_at))),
         ]
     } else {
@@ -341,8 +376,6 @@ pub(super) fn detail_view(
                     .as_deref()
                     .map(hushpen_platform::app_name::display_name),
             ),
-            ("duration", "Duration", Some(clip_duration(row.duration_ms))),
-            ("processing", "Processing", processing),
             ("model", "Model", row.model_id.as_deref().map(model_name)),
             ("language", "Language", language),
             ("status", "Result", Some(status)),
@@ -350,7 +383,7 @@ pub(super) fn detail_view(
         ]
     };
     for (key, label, value) in fields {
-        if matches!(key, "llm" | "processing") && value.is_none() {
+        if key == "llm" && value.is_none() {
             continue;
         }
         // An import has no target app and no rule pass to show, and the default voice of a
@@ -388,7 +421,29 @@ pub(super) fn detail_view(
             ));
         }
     }
-    ui::group(hook::id("history", "detail"), palette, rows).into_any_element()
+    let facts = ui::group(hook::id("history", "detail"), palette, rows);
+    let timing = timing_rows(&row);
+    if timing.is_empty() {
+        return facts.into_any_element();
+    }
+    let fields = timing
+        .into_iter()
+        .map(|(key, label, value)| field(palette, key, label, Some(value), None))
+        .collect();
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .gap(px(space::LG))
+        .child(facts)
+        .child(ui::titled_section(
+            palette,
+            hook::id("history", "timing.heading"),
+            "Timing",
+            ui::group(hook::id("history", "timing"), palette, fields),
+            None,
+        ))
+        .into_any_element()
 }
 
 /// What the export controls of the detail view need from the view.

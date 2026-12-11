@@ -37,6 +37,20 @@ pub fn tooltip<E: StatefulInteractiveElement>(element: E, text: impl Into<Shared
     element.tooltip(move |window, cx| show(text.clone(), window, cx))
 }
 
+/// A custom card with the same sheet suppression and entrance as a text tooltip.
+pub fn tooltip_card<E: StatefulInteractiveElement, V: Render>(
+    element: E,
+    build: impl Fn() -> V + 'static,
+) -> E {
+    if COVERED.get() {
+        return element;
+    }
+    element.tooltip(move |_, cx| {
+        let card = cx.new(|_| build()).into();
+        cx.new(|_| Arrival(card)).into()
+    })
+}
+
 /// Like [`tooltip`], for an element that cuts `text` to one line: the tooltip shows only while
 /// the text is cut, since a text that shows whole needs none. The text is measured in the font
 /// the element draws it in, each frame, so a wider window or a shorter text drops the tooltip.
