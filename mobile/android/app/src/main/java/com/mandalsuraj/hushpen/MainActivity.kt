@@ -39,7 +39,10 @@ import com.mandalsuraj.hushpen.screens.RepositoryHome
 import com.mandalsuraj.hushpen.screens.ModelsScreen
 import com.mandalsuraj.hushpen.screens.ModelsViewModel
 import com.mandalsuraj.hushpen.screens.OnboardingViewModel
-import com.mandalsuraj.hushpen.screens.Placeholder
+import com.mandalsuraj.hushpen.screens.OnlineScreen
+import com.mandalsuraj.hushpen.screens.ReadAloudScreen
+import com.mandalsuraj.hushpen.screens.PresetsScreen
+import com.mandalsuraj.hushpen.screens.RemoteScreen
 import com.mandalsuraj.hushpen.screens.HistoryScreen
 import com.mandalsuraj.hushpen.screens.HistoryViewModel
 import com.mandalsuraj.hushpen.screens.RepositoryHistory
@@ -158,9 +161,10 @@ class MainActivity : ComponentActivity() {
                 HistoryScreen(history, onBack = nav.back())
             }
             composable(Screen.Keyboard.name) { KeyboardSettingsScreen(repository, onBack = nav.back()) }
-            listOf(Screen.Online, Screen.Remote, Screen.Presets, Screen.ReadAloud).forEach { screen ->
-                composable(screen.name) { Placeholder(screen, onBack = nav.back()) }
-            }
+            composable(Screen.Presets.name) { PresetsScreen(repository, onBack = nav.back()) }
+            composable(Screen.Online.name) { OnlineScreen(repository, onBack = nav.back()) }
+            composable(Screen.Remote.name) { RemoteScreen(repository, onBack = nav.back()) }
+            composable(Screen.ReadAloud.name) { ReadAloudScreen(repository, onBack = nav.back()) }
         }
     }
 
