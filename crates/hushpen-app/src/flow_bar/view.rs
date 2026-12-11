@@ -74,6 +74,7 @@ pub struct Props {
     /// whole processing moves it.
     pub stage_ms: u64,
     pub work_ms: u64,
+    pub progress: Option<f32>,
     /// Reduce Motion: the wave is one still frame.
     pub still: bool,
     /// The text of the result, undo, cancelled, error, and blocked states.
@@ -115,6 +116,7 @@ impl Props {
             from: None,
             stage_ms: 0,
             work_ms: 0,
+            progress: None,
             still: false,
             message: String::new(),
             open_history: false,

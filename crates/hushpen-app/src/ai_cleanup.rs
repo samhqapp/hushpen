@@ -51,20 +51,37 @@ impl Phase {
 
 /// The phase of the running step, shared with the thread that runs it.
 #[derive(Default)]
-pub struct Progress(AtomicU8);
+pub struct Progress {
+    phase: AtomicU8,
+    piece: std::sync::Mutex<Option<(usize, usize, Instant)>>,
+}
 
 impl Progress {
+    pub(crate) fn piece(&self, index: usize, count: usize) {
+        *self.piece.lock().unwrap_or_else(|p| p.into_inner()) =
+            Some((index, count, Instant::now()));
+    }
+
+    pub(crate) fn fraction(&self) -> f32 {
+        let Some((index, count, start)) = *self.piece.lock().unwrap_or_else(|p| p.into_inner())
+        else {
+            return 0.0;
+        };
+        let seconds = start.elapsed().as_secs_f32();
+        (index as f32 + 0.94 * seconds / (seconds + 1.0)) / count as f32
+    }
+
     pub fn set(&self, phase: Option<Phase>) {
         let value = match phase {
             None => 0,
             Some(Phase::Preparing) => 1,
             Some(Phase::Cleaning) => 2,
         };
-        self.0.store(value, Ordering::SeqCst);
+        self.phase.store(value, Ordering::SeqCst);
     }
 
     pub fn get(&self) -> Option<Phase> {
-        match self.0.load(Ordering::SeqCst) {
+        match self.phase.load(Ordering::SeqCst) {
             1 => Some(Phase::Preparing),
             2 => Some(Phase::Cleaning),
             _ => None,
@@ -75,6 +92,11 @@ impl Progress {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Attempt {
     Done(String),
+    Remote {
+        text: String,
+        compute_ms: u64,
+        wall_ms: u64,
+    },
     TimedOut,
     Cancelled,
     /// The error code of the failure.
@@ -113,6 +135,24 @@ pub struct Record {
     /// The model's text, only when it was used.
     pub text: Option<String>,
     pub ms: u64,
+    pub timing: Timing,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Timing {
+    pub compute_ms: Option<u64>,
+    pub network_ms: Option<u64>,
+}
+
+impl Timing {
+    pub(crate) fn add(&mut self, other: Self) {
+        if let Some(ms) = other.compute_ms {
+            self.compute_ms = Some(self.compute_ms.unwrap_or_default().saturating_add(ms));
+        }
+        if let Some(ms) = other.network_ms {
+            self.network_ms = Some(self.network_ms.unwrap_or_default().saturating_add(ms));
+        }
+    }
 }
 
 impl Record {
@@ -122,6 +162,7 @@ impl Record {
             code: Outcome::Off.code(None),
             text: None,
             ms: 0,
+            timing: Timing::default(),
         }
     }
 
@@ -131,6 +172,7 @@ impl Record {
             code: outcome.code(failure),
             text: None,
             ms: elapsed_ms(began),
+            timing: Timing::default(),
         }
     }
 }
@@ -159,15 +201,19 @@ pub fn run(
     let mut used = 0;
     let mut first_failure: Option<Record> = None;
     let mut stopped = false;
-    for (piece, gap) in parts {
+    let mut timing = Timing::default();
+    let count = parts.len();
+    for (index, (piece, gap)) in parts.into_iter().enumerate() {
         let mut piece_text = piece.to_owned();
         if !stopped {
+            progress.piece(index, count);
             let piece_keep: Vec<String> = keep
                 .iter()
                 .filter(|phrase| hushpen_core::dictionary::contains_phrase(piece, phrase))
                 .cloned()
                 .collect();
             let record = run_piece(cleaner, piece, &piece_keep, timeout, token, progress)?;
+            timing.add(record.timing);
             match record.text {
                 Some(cleaned) => {
                     used += 1;
@@ -184,6 +230,7 @@ pub fn run(
     }
     Some(match first_failure {
         Some(record) if used == 0 => Record {
+            timing,
             ms: elapsed_ms(began),
             ..record
         },
@@ -191,6 +238,7 @@ pub fn run(
             outcome: Outcome::Used,
             code: Outcome::Used.code(None),
             text: Some(text.trim_end().to_owned()),
+            timing,
             ms: elapsed_ms(began),
         },
     })
@@ -278,15 +326,36 @@ fn step(
             Some(&code),
             began,
         )),
-        Attempt::Done(text) => Some(match check(&text) {
-            Ok(text) => Record {
-                outcome: Outcome::Used,
-                code: Outcome::Used.code(None),
-                text: Some(text),
-                ms: elapsed_ms(began),
-            },
-            Err(_) => Record::failed(Outcome::GuardRejected, Some(LLM_GUARD_REJECTED), began),
-        }),
+        Attempt::Done(text) => Some(checked(text, elapsed_ms(began), None, check)),
+        Attempt::Remote {
+            text,
+            compute_ms,
+            wall_ms,
+        } => Some(checked(text, compute_ms, Some(wall_ms), check)),
+    }
+}
+
+fn checked(
+    text: String,
+    compute_ms: u64,
+    remote_wall: Option<u64>,
+    check: impl FnOnce(&str) -> Result<String, guard::Rejection>,
+) -> Record {
+    let text = check(&text).ok();
+    let outcome = if text.is_some() {
+        Outcome::Used
+    } else {
+        Outcome::GuardRejected
+    };
+    Record {
+        outcome,
+        code: outcome.code(text.is_none().then_some(LLM_GUARD_REJECTED)),
+        text,
+        ms: remote_wall.unwrap_or(compute_ms),
+        timing: Timing {
+            compute_ms: Some(compute_ms),
+            network_ms: remote_wall.map(|wall| wall.saturating_sub(compute_ms)),
+        },
     }
 }
 
@@ -516,7 +585,7 @@ impl RoutedCleaner {
                     crate::remote_jobs::wait_load(token, |wait| loading.wait_timeout(wait));
                 let attempt = match loaded {
                     Some(Ok(_)) if !token.is_cancelled() => {
-                        match cleaner.work(work.clone(), timeout, token) {
+                        match cleaner.work(work.clone(), timeout, token, true) {
                             Attempt::Failed(code) => Err(format!("could not clean up: {code}")),
                             Attempt::TimedOut => Err("timed out during cleanup.".into()),
                             done => Ok(done),
@@ -535,7 +604,7 @@ impl RoutedCleaner {
                     Attempt::Failed(code) => Err(format!("could not clean up: {code}")),
                     Attempt::TimedOut => Err("timed out during cleanup.".into()),
                     done => {
-                        if matches!(done, Attempt::Done(_)) {
+                        if matches!(done, Attempt::Remote { .. }) {
                             let ms =
                                 u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
                             crate::online_models::note_speed(&self.speeds, &self.online_model, ms);
@@ -549,7 +618,7 @@ impl RoutedCleaner {
                     return Attempt::Failed(LLM_UNAVAILABLE.into());
                 };
                 match local.prepare(token, &Progress::default()) {
-                    Ok(()) => local.work(work.clone(), timeout, token),
+                    Ok(()) => local.work(work.clone(), timeout, token, false),
                     Err(code) => Attempt::Failed(code),
                 }
             },
@@ -687,7 +756,7 @@ impl Cleaner for HostCleaner {
         timeout: Duration,
         token: &CancelToken,
     ) -> Attempt {
-        self.work(self.cleanup_work(text, keep), timeout, token)
+        self.work(self.cleanup_work(text, keep), timeout, token, false)
     }
 
     fn edit(
@@ -705,12 +774,14 @@ impl Cleaner for HostCleaner {
             },
             timeout,
             token,
+            false,
         )
     }
 }
 
 impl HostCleaner {
-    fn work(&self, work: LlmWork, timeout: Duration, token: &CancelToken) -> Attempt {
+    fn work(&self, work: LlmWork, timeout: Duration, token: &CancelToken, remote: bool) -> Attempt {
+        let started = Instant::now();
         let handle = self.client.run(work);
         let id = handle.id();
         let client = self.client.clone();
@@ -728,6 +799,11 @@ impl HostCleaner {
             handle.wait_timeout(timeout)
         };
         match outcome {
+            Some(LlmOutcome::Done(done)) if remote => Attempt::Remote {
+                text: done.text,
+                compute_ms: done.stats.ms,
+                wall_ms: elapsed_ms(started),
+            },
             Some(LlmOutcome::Done(done)) => Attempt::Done(done.text),
             Some(LlmOutcome::Cancelled) => Attempt::Cancelled,
             Some(LlmOutcome::Failed(failure)) => Attempt::Failed(failure.code),
@@ -1293,6 +1369,20 @@ mod tests {
             &Progress::default(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn remote_pieces_count_compute_even_when_the_guard_rejects_the_answer() {
+        let fake = Fake::answering(Attempt::Remote {
+            text: String::new(),
+            compute_ms: 20,
+            wall_ms: 27,
+        });
+        let record = go_with(&fake, &ten_minutes());
+        let count = fake.seen.lock().unwrap().len() as u64;
+        assert!(count > 1);
+        assert_eq!(record.timing.compute_ms, Some(count * 20));
+        assert_eq!(record.timing.network_ms, Some(count * 7));
     }
 
     #[test]

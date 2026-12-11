@@ -104,7 +104,7 @@ pub struct ImportSpec {
     pub translate: bool,
 }
 
-/// How far an import is.
+/// How far an import or dictation is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ImportProgress {
     /// From 0 to 1.
@@ -113,7 +113,7 @@ pub struct ImportProgress {
     pub audio_ms: Option<u64>,
 }
 
-/// Receives the progress of an import. It runs on the supervisor thread, so it must return at
+/// Receives speech progress. It runs on the supervisor thread, so it must return at
 /// once.
 pub type ProgressSink = Arc<dyn Fn(ImportProgress) + Send + Sync>;
 pub type PartialSink = Arc<dyn Fn(String) + Send + Sync>;
@@ -403,7 +403,15 @@ impl EngineClient {
 
     /// Starts a job. The audio file is only read, never changed or deleted.
     pub fn transcribe(&self, spec: TranscribeSpec) -> JobHandle {
-        self.submit(Work::Wav(spec), None)
+        self.transcribe_with_progress(spec, None)
+    }
+
+    pub fn transcribe_with_progress(
+        &self,
+        spec: TranscribeSpec,
+        progress: Option<ProgressSink>,
+    ) -> JobHandle {
+        self.submit(Work::Wav(spec), progress)
     }
 
     /// Follows a recording as it grows. The partial callback runs on the supervisor thread.

@@ -199,6 +199,35 @@ fn a_checkpoint_folds_the_wal_into_the_database_file() {
 }
 
 #[test]
+fn version_5_preserves_v4_rows_without_inventing_timings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("history/history.db");
+    let old = Database::open_with_migrations(&path, &MIGRATIONS[..4]).unwrap();
+    old.connection()
+        .execute_batch(
+            "INSERT INTO transcript (id,created_at,kind,status,duration_ms,final_text) VALUES
+         ('a',1,'dictation','completed',10,'first'),('b',2,'import','completed',20,'second');",
+        )
+        .unwrap();
+    drop(old);
+    let db = Database::open(&path).unwrap();
+    assert_eq!(db.user_version().unwrap(), 5);
+    for (id, text) in [("a", "first"), ("b", "second")] {
+        let row = history::get(&db, id).unwrap().unwrap();
+        assert_eq!(row.final_text.as_deref(), Some(text));
+        assert_eq!(
+            [
+                row.transcribe_ms,
+                row.cleanup_ms,
+                row.network_ms,
+                row.process_ms
+            ],
+            [None; 4]
+        );
+    }
+}
+
+#[test]
 fn version_2_keeps_every_older_row_and_takes_read_aloud_rows() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("history").join("history.db");
@@ -241,10 +270,21 @@ fn version_2_keeps_every_older_row_and_takes_read_aloud_rows() {
         ..Row::default()
     };
     let old = Database::open_with_migrations(&path, &MIGRATIONS[..1]).unwrap();
-    history::save(&old, &dictation, &segments).unwrap();
-    history::save(&old, &import, &[]).unwrap();
+    old.connection().execute_batch(
+        "INSERT INTO transcript (id, created_at, kind, status, duration_ms, model_id, raw_text,
+         final_text, insert_outcome, target_app, audio_path, source_name) VALUES
+         ('01',1,'dictation','completed',1200,'tiny.en','un cafe noir','Un café noir','pasted','Notes','audio/01.wav',NULL),
+         ('02',2,'import','completed',1200,'tiny.en','un cafe noir','Minutes of the meeting','pasted','Notes','audio/01.wav','meeting.m4a');
+         INSERT INTO segment VALUES ('01',0,0,1200,'Un café noir');"
+    ).unwrap();
     assert!(
-        history::save(&old, &read, &[]).is_err(),
+        old.connection()
+            .execute(
+                "INSERT INTO transcript (id, created_at, kind, status, duration_ms)
+            VALUES ('03',3,'read','completed',0)",
+                []
+            )
+            .is_err(),
         "version 1 has no read rows"
     );
     drop(old);

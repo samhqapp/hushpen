@@ -343,6 +343,7 @@ impl FlowBar {
             let work = self.work.filter(|_| state == BarState::Transcribing);
             let mut target = Props {
                 state,
+                progress: self.controller.read(cx).work_progress(),
                 message: shown.message,
                 open_history: shown.open_history,
                 stage: work.map_or(Stage::Transcribing, |work| work.stage),

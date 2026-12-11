@@ -207,7 +207,9 @@ impl Waiting {
         let mut text = Vec::with_capacity(done.len());
         let mut first_failure = None;
         let mut used = false;
+        let mut timing = super::Timing::default();
         for (rule, record) in done {
+            timing.add(record.timing);
             match record.text {
                 Some(cleaned) => {
                     used = true;
@@ -221,11 +223,16 @@ impl Waiting {
         }
         let ms = u64::try_from(self.began.elapsed().as_millis()).unwrap_or(u64::MAX);
         Some(match first_failure {
-            Some(record) if !used => Record { ms, ..record },
+            Some(record) if !used => Record {
+                ms,
+                timing,
+                ..record
+            },
             _ => Record {
                 outcome: Outcome::Used,
                 code: Outcome::Used.code(None),
                 text: Some(text.join(" ")),
+                timing,
                 ms,
             },
         })

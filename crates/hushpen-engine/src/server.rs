@@ -615,11 +615,31 @@ impl Worker {
                 Err(detail) => return Event::error(Some(job), error::ENGINE_BAD_AUDIO, detail),
             };
             let started = Instant::now();
-            (
-                engine.transcribe(&pcm, options, cancel),
-                pcm.len() as u64,
-                elapsed_ms(started),
-            )
+            let mut last = 0.0;
+            let mut report = |fraction: f32| {
+                let fraction = fraction.clamp(0.0, 1.0);
+                if fraction > last {
+                    last = fraction;
+                    send(
+                        &self.output,
+                        &Event::Progress {
+                            job,
+                            fraction: fraction.into(),
+                            audio_ms: None,
+                        },
+                    );
+                }
+            };
+            let result = engine.transcribe_stream(
+                &mut crate::asr::SliceSource::new(&pcm),
+                options,
+                cancel,
+                &mut report,
+            );
+            if result.is_ok() {
+                report(1.0);
+            }
+            (result, pcm.len() as u64, elapsed_ms(started))
         };
         let audio_ms = samples * 1000 / u64::from(wav::SAMPLE_RATE);
         match outcome {
@@ -810,6 +830,8 @@ mod tests {
                 }
                 thread::sleep(Duration::from_millis(2));
             }
+            progress(0.5);
+            progress(0.5);
             progress(1.0);
             let translated = if options.translate { "translated " } else { "" };
             Ok(Transcript {
@@ -1035,6 +1057,16 @@ mod tests {
         let loaded = session.load("ggml-tiny.en.bin");
         assert!(matches!(&loaded, Event::Loaded { model, .. } if model == "tiny.en"));
         session.transcribe(1, Some("en"));
+        for fraction in [0.5, 1.0] {
+            assert_eq!(
+                session.next(),
+                Event::Progress {
+                    job: 1,
+                    fraction,
+                    audio_ms: None
+                }
+            );
+        }
         for expected in [(0, 400, "one"), (400, 900, "two")] {
             match session.next() {
                 Event::Segment { job: 1, segment } => assert_eq!(
@@ -1086,7 +1118,7 @@ mod tests {
         session.transcribe(2, Some("en"));
         loop {
             match session.next() {
-                Event::Segment { .. } => {}
+                Event::Progress { .. } | Event::Segment { .. } => {}
                 Event::Result { job: 2, .. } => break,
                 other => panic!("unexpected {other:?}"),
             }
@@ -1121,7 +1153,7 @@ mod tests {
         session.transcribe(1, None);
         loop {
             match session.next() {
-                Event::Segment { .. } => {}
+                Event::Progress { .. } | Event::Segment { .. } => {}
                 Event::Result { job: 1, .. } => break,
                 other => panic!("unexpected {other:?}"),
             }
@@ -1486,9 +1518,10 @@ mod tests {
         session.transcribe(1, Some("en"));
         let events = session.until_result(1);
         assert!(
-            events
-                .iter()
-                .all(|e| matches!(e, Event::Segment { .. } | Event::Result { .. })),
+            events.iter().all(|e| matches!(
+                e,
+                Event::Progress { .. } | Event::Segment { .. } | Event::Result { .. }
+            )),
             "{events:?}"
         );
         assert_eq!(session.loads(), 2);

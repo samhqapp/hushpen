@@ -128,11 +128,29 @@ type Queued = (AppEvent, Option<u64>);
 /// first calls it at once.
 #[derive(Default)]
 pub struct CancelToken {
+    speech: OnceLock<runs::Speech>,
     cancelled: AtomicBool,
     on_cancel: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl CancelToken {
+    pub(crate) fn speech_progress(self: &Arc<Self>) -> Option<hushpen_engine::ProgressSink> {
+        self.speech.get()?;
+        let token = Arc::clone(self);
+        Some(Arc::new(move |event| {
+            if let Some(speech) = token.speech.get() {
+                speech.report(event.fraction);
+            }
+        }))
+    }
+
+    pub(crate) fn remote_speech_done(&self, sent: Instant) {
+        if let Some(speech) = self.speech.get() {
+            // A live request starts before Stop. Exclude time spent recording.
+            let _ = speech.remote_wall.set(sent.max(speech.started).elapsed());
+        }
+    }
+
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
         let hook = self
@@ -188,7 +206,7 @@ impl Engine {
         Self {
             live_client: Some(client.clone()),
             run: Arc::new(move |spec, token| {
-                let job = client.transcribe(spec);
+                let job = client.transcribe_with_progress(spec, token.speech_progress());
                 let id = job.id();
                 let cancel = client.clone();
                 token.on_cancel(move || cancel.cancel(id));

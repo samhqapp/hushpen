@@ -28,6 +28,82 @@ fn audio_of(rig: &Rig, row: &Row) -> std::path::PathBuf {
 }
 
 #[gpui_kit::test]
+fn remote_timings_and_progress_follow_one_run(cx: &mut TestAppContext) {
+    use crate::ai_cleanup::Attempt;
+    use std::time::Duration;
+    let rig = rig(cx, &["base"], "base");
+    super::ai_tests::ai_answers(
+        cx,
+        &rig,
+        Attempt::Remote {
+            text: "The quick brown fox.".into(),
+            compute_ms: 70,
+            wall_ms: 94,
+        },
+        Ok(()),
+    );
+    say(&rig, outcome_text("the quick brown fox", "en"));
+    let progress = |cx: &mut TestAppContext| rig.controller.read_with(cx, |c, _| c.work_progress());
+    assert_eq!(progress(cx), None);
+    send_at(cx, &rig, 1_000, AppEvent::HoldDown).unwrap();
+    send_at(cx, &rig, 3_000, AppEvent::HoldUp).unwrap();
+    let token = rig.controller.read_with(cx, |c, _| {
+        c.runs[&c.machine.session()].cancel.clone().unwrap()
+    });
+    let speech = token.speech.get().unwrap();
+    speech.remote_wall.set(Duration::from_millis(28)).unwrap();
+    let estimate = progress(cx).unwrap();
+    assert!((0.0..=0.675).contains(&estimate));
+    let report = token.speech_progress().unwrap();
+    for fraction in [0.95, 0.2, 1.0] {
+        report(hushpen_engine::ImportProgress {
+            fraction,
+            audio_ms: None,
+        });
+        assert_eq!(progress(cx), Some(0.75 * fraction.max(0.95)));
+    }
+    let decode = rig.work.borrow_mut().pop_front().unwrap();
+    decode();
+    cx.run_until_parked();
+    assert_eq!(machine_state(cx, &rig), State::Cleaning);
+    assert!((0.75..0.9875).contains(&progress(cx).unwrap()));
+    rig.controller.read_with(cx, |c, _| {
+        c.runs[&c.machine.session()]
+            .cleanup_progress
+            .as_ref()
+            .unwrap()
+            .piece(1, 2);
+    });
+    assert!((0.875..1.0).contains(&progress(cx).unwrap()));
+    settle(cx, &rig);
+    assert_eq!(progress(cx), None);
+    let row = only_row(&rig);
+    assert_eq!(row.transcribe_ms, Some(10));
+    assert_eq!(row.cleanup_ms, Some(70));
+    assert_eq!(row.network_ms, Some(42));
+    assert!(row.process_ms.is_some());
+}
+
+#[test]
+fn speech_estimate_scales_with_duration_and_stays_below_completion() {
+    use super::runs::Speech;
+    use std::time::{Duration, Instant};
+    let speech = Speech::new(Instant::now() - Duration::from_secs(10), false);
+    assert!(speech.fraction(120_000) < speech.fraction(1_000));
+    assert!((0.0..0.9).contains(&speech.fraction(1_000)));
+    speech.report(1.0);
+    assert_eq!(speech.fraction(120_000), 1.0);
+}
+
+#[test]
+fn remote_overhead_saturates_before_adding_the_next_stage() {
+    use super::history::network_ms;
+    assert_eq!(network_ms(Some(5), Some(10), Some(8)), Some(8));
+    assert_eq!(network_ms(None, Some(10), Some(0)), Some(0));
+    assert_eq!(network_ms(Some(15), Some(10), None), Some(5));
+}
+
+#[gpui_kit::test]
 fn a_pasted_dictation_makes_one_complete_row_with_its_audio(cx: &mut TestAppContext) {
     let rig = rig(cx, &["base"], "base");
     let inserter = FakeInserter::pasted_into("Target-gtk.py", Chord::CtrlV);
@@ -44,6 +120,10 @@ fn a_pasted_dictation_makes_one_complete_row_with_its_audio(cx: &mut TestAppCont
     assert_eq!(row.insert_outcome.as_deref(), Some("pasted"));
     assert_eq!(row.target_app.as_deref(), Some("Target-gtk.py"));
     assert_eq!(row.duration_ms, 1_000);
+    assert_eq!(row.transcribe_ms, Some(10));
+    assert_eq!(row.cleanup_ms, None);
+    assert_eq!(row.network_ms, None);
+    assert!(row.process_ms.is_some());
     assert_eq!(row.model_id.as_deref(), Some("base"));
     assert_eq!(row.language_requested.as_deref(), Some("auto"));
     assert_eq!(row.language_detected.as_deref(), Some("en"));

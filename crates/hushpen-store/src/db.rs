@@ -161,7 +161,14 @@ CREATE TABLE daily_model (
 );
 ";
 
-pub const MIGRATIONS: &[&str] = &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4];
+const SCHEMA_V5: &str = "
+ALTER TABLE transcript ADD COLUMN transcribe_ms INTEGER;
+ALTER TABLE transcript ADD COLUMN cleanup_ms INTEGER;
+ALTER TABLE transcript ADD COLUMN network_ms INTEGER;
+ALTER TABLE transcript ADD COLUMN process_ms INTEGER;
+";
+
+pub const MIGRATIONS: &[&str] = &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5];
 
 /// The `user_version` this build writes.
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
