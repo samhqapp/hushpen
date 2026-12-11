@@ -2,6 +2,7 @@ package com.mandalsuraj.hushpen.ime
 
 import com.mandalsuraj.hushpen.ime.clipboard.ClipMeta
 import com.mandalsuraj.hushpen.ime.clipboard.ClipPolicy
+import com.mandalsuraj.hushpen.ime.clipboard.ClipboardProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -52,5 +53,15 @@ class ClipPolicyTest {
         assertTrue(ClipPolicy.accepts(arrayOf("*/*"), "image/gif"))
         assertFalse(ClipPolicy.accepts(arrayOf("image/gif"), "image/png"))
         assertFalse(ClipPolicy.accepts(null, "image/png"))
+    }
+
+    @Test fun theProviderServesOnlyClipImageNames() {
+        val name = "img-${ClipPolicy.hash("x").take(32)}.png"
+        assertTrue(ClipboardProvider.valid(name))
+        assertEquals("image/png", ClipboardProvider.type(name))
+        assertEquals("image/jpeg", ClipboardProvider.type(name.replace(".png", ".jpg")))
+        assertFalse(ClipboardProvider.valid("clipboard.db"))
+        assertFalse(ClipboardProvider.valid("../$name"))
+        assertFalse(ClipboardProvider.valid("$name.thumb.jpg"))
     }
 }

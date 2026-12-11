@@ -39,7 +39,10 @@ import com.mandalsuraj.hushpen.screens.ModelsScreen
 import com.mandalsuraj.hushpen.screens.ModelsViewModel
 import com.mandalsuraj.hushpen.screens.OnboardingViewModel
 import com.mandalsuraj.hushpen.screens.Placeholder
+import com.mandalsuraj.hushpen.screens.RepositoryStorage
 import com.mandalsuraj.hushpen.screens.RepositorySummary
+import com.mandalsuraj.hushpen.screens.StorageScreen
+import com.mandalsuraj.hushpen.screens.StorageViewModel
 import com.mandalsuraj.hushpen.screens.Screen
 import com.mandalsuraj.hushpen.screens.SettingsScreen
 import com.mandalsuraj.hushpen.screens.SettingsViewModel
@@ -133,7 +136,15 @@ class MainActivity : ComponentActivity() {
             composable(Screen.Dictionary.name) {
                 DictionaryScreen(viewModel { DictionaryViewModel(repository) }, onBack = nav.back())
             }
-            listOf(Screen.History, Screen.Storage, Screen.Keyboard, Screen.Online, Screen.Remote, Screen.Presets, Screen.ReadAloud).forEach { screen ->
+            composable(Screen.Storage.name) {
+                val storage = viewModel { StorageViewModel(RepositoryStorage(repository)) }
+                LifecycleResumeEffect(storage) {
+                    storage.refresh()
+                    onPauseOrDispose { }
+                }
+                StorageScreen(storage, onBack = nav.back())
+            }
+            listOf(Screen.History, Screen.Keyboard, Screen.Online, Screen.Remote, Screen.Presets, Screen.ReadAloud).forEach { screen ->
                 composable(screen.name) { Placeholder(screen, onBack = nav.back()) }
             }
         }
