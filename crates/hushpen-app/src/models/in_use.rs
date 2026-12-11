@@ -348,12 +348,10 @@ fn fact_with(
     )
 }
 
-/// The In use group, or nothing while a server's list is picked.
-pub(super) fn group(palette: Palette, models: &Entity<Models>, cx: &App) -> Option<AnyElement> {
+/// The In use group. It shows for every pick of the device menu: what the shortcut runs does
+/// not depend on whose list you browse.
+pub(super) fn group(palette: Palette, models: &Entity<Models>, cx: &App) -> AnyElement {
     let state = models.read(cx);
-    if state.remote().is_some() {
-        return None;
-    }
     let expanded = state.in_use.expanded;
     let section = div()
         .flex()
@@ -362,7 +360,7 @@ pub(super) fn group(palette: Palette, models: &Entity<Models>, cx: &App) -> Opti
         .w_full()
         .child(heading(palette, models, expanded));
     if !expanded {
-        return Some(section.into_any_element());
+        return section.into_any_element();
     }
     state.in_use.drawn.set(Some(Instant::now()));
     let values = state.storage.settings.values();
@@ -383,18 +381,16 @@ pub(super) fn group(palette: Palette, models: &Entity<Models>, cx: &App) -> Opti
             fact(palette, "rule", "Stays in memory", None),
         ],
     };
-    Some(
-        section
-            .child(ui::section(
-                palette,
-                ui::group(hook::id("models", "list.inUse"), palette, rows),
-                Some((
-                    hook::id("models", "help.inUse"),
-                    "The model your shortcut runs if you press it now.".to_owned(),
-                )),
-            ))
-            .into_any_element(),
-    )
+    section
+        .child(ui::section(
+            palette,
+            ui::group(hook::id("models", "list.inUse"), palette, rows),
+            Some((
+                hook::id("models", "help.inUse"),
+                "The model your shortcut runs if you press it now.".to_owned(),
+            )),
+        ))
+        .into_any_element()
 }
 
 /// The "In use" heading with a chevron; a click opens or folds the group.
