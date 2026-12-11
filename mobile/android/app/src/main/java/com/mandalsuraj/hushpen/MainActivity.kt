@@ -34,6 +34,7 @@ import com.mandalsuraj.hushpen.screens.DictionaryScreen
 import com.mandalsuraj.hushpen.screens.DictionaryViewModel
 import com.mandalsuraj.hushpen.screens.HomeScreen
 import com.mandalsuraj.hushpen.screens.HomeViewModel
+import com.mandalsuraj.hushpen.screens.KeyboardSettingsScreen
 import com.mandalsuraj.hushpen.screens.RepositoryHome
 import com.mandalsuraj.hushpen.screens.ModelsScreen
 import com.mandalsuraj.hushpen.screens.ModelsViewModel
@@ -156,7 +157,8 @@ class MainActivity : ComponentActivity() {
                 }
                 HistoryScreen(history, onBack = nav.back())
             }
-            listOf(Screen.Keyboard, Screen.Online, Screen.Remote, Screen.Presets, Screen.ReadAloud).forEach { screen ->
+            composable(Screen.Keyboard.name) { KeyboardSettingsScreen(repository, onBack = nav.back()) }
+            listOf(Screen.Online, Screen.Remote, Screen.Presets, Screen.ReadAloud).forEach { screen ->
                 composable(screen.name) { Placeholder(screen, onBack = nav.back()) }
             }
         }
