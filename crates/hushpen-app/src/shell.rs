@@ -1164,11 +1164,16 @@ impl Render for Shell {
                     });
                 // The content of a newly picked view fades in and rises into place; the sidebar
                 // and the title bar stay still.
-                // A new Settings page arrives the same way.
+                // Settings pages and History details arrive the same way.
                 let page = (self.active == View::Settings).then(|| self.settings_page(cx));
+                let history_detail = self.active == View::History
+                    && self
+                        .history
+                        .as_ref()
+                        .is_some_and(|history| history.read(cx).detail().is_some());
                 let arrival = motion::change(
                     hook::id("content", "view"),
-                    (self.active, page),
+                    (self.active, page, history_detail),
                     motion::BASE,
                     window,
                     cx,

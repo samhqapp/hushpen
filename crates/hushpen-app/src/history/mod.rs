@@ -83,6 +83,7 @@ pub struct History {
     notice: Option<String>,
     /// Rows are chosen with a click instead of opened.
     selecting: bool,
+    hovered_row: Option<String>,
     selection: Vec<String>,
     /// The format row of the detail view.
     export_menu: bool,
@@ -171,6 +172,7 @@ impl History {
             message: None,
             notice: None,
             selecting: false,
+            hovered_row: None,
             selection: Vec::new(),
             export_menu: false,
             export_busy: false,
@@ -277,6 +279,7 @@ impl History {
         }
         self.detail_segments = self.segments_of(Some(&row));
         self.detail = Some(row);
+        self.hovered_row = None;
         self.message = None;
         self.notice = None;
         self.export_menu = false;

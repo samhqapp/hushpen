@@ -3,7 +3,7 @@
 
 use super::{History, ROW_HEIGHT};
 
-use crate::hook;
+use crate::{hook, motion};
 
 use crate::read_aloud::EngineKind;
 
@@ -18,9 +18,9 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::input::InputState;
 
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Entity, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Role, StatefulInteractiveElement, Styled, Window, div, px,
-    transparent_black,
+    AnyElement, App, ClickEvent, Div, Entity, FocusHandle, FontFeatures, InteractiveElement,
+    IntoElement, KeyDownEvent, ParentElement, Role, StatefulInteractiveElement, Styled, Window,
+    div, px, svg, transparent_black,
 };
 
 use hushpen_core::export::Format;
@@ -88,7 +88,47 @@ pub fn seconds(duration_ms: i64) -> String {
     format!("{:.1} s", duration_ms as f64 / 1000.0)
 }
 
-pub fn meta(row: &Row) -> String {
+pub(super) fn clip_duration(duration_ms: i64) -> String {
+    if duration_ms < 60_000 {
+        return format!("{} clip", seconds(duration_ms));
+    }
+    let total_s = (duration_ms + 500) / 1000;
+    format!("{}m {:02}s clip", total_s / 60, total_s % 60)
+}
+
+pub(super) fn elapsed_seconds(ms: i64) -> String {
+    if (1..50).contains(&ms) {
+        "<0.1 s".to_owned()
+    } else {
+        seconds(ms)
+    }
+}
+
+pub(super) fn processing_parts(row: &Row) -> Vec<String> {
+    let mut parts = Vec::new();
+    let total = row.process_ms.filter(|&ms| ms > 0);
+    if let Some(ms) = total {
+        parts.push(format!("{} total", elapsed_seconds(ms)));
+    }
+    if let Some(ms) = row.transcribe_ms.filter(|&ms| ms > 0) {
+        parts.push(format!("Speech {}", elapsed_seconds(ms)));
+    }
+    if let Some(ms) = row.cleanup_ms.filter(|&ms| ms > 0) {
+        let elapsed = elapsed_seconds(ms);
+        parts.push(if let Some(total) = total {
+            let pct = ((ms * 100 + total / 2) / total).clamp(1, 100);
+            format!("Cleanup {elapsed} ({pct}%)")
+        } else {
+            format!("Cleanup {elapsed}")
+        });
+    }
+    if let Some(ms) = row.network_ms.filter(|&ms| ms > 0) {
+        parts.push(format!("Net {}", elapsed_seconds(ms)));
+    }
+    parts
+}
+
+pub(super) fn meta_parts(row: &Row) -> Vec<String> {
     let mut parts = vec![when(row.created_at)];
     if is_import(row) {
         parts.push(FILE_SOURCE.to_owned());
@@ -101,8 +141,9 @@ pub fn meta(row: &Row) -> String {
         parts.push(hushpen_platform::app_name::display_name(app));
     }
     if row.duration_ms > 0 {
-        parts.push(seconds(row.duration_ms));
+        parts.push(clip_duration(row.duration_ms));
     }
+    parts.extend(processing_parts(row));
     // A read is always spoken to the end; the source word says what it was.
     if !is_read(row) {
         parts.push(outcome(row));
@@ -110,7 +151,38 @@ pub fn meta(row: &Row) -> String {
     if row.audio_removed_at.is_some() {
         parts.push(AUDIO_REMOVED.to_owned());
     }
-    parts.join(" \u{b7} ")
+    parts
+}
+
+pub fn meta(row: &Row) -> String {
+    meta_parts(row).join(" | ")
+}
+
+pub(super) fn meta_line(palette: Palette, parts: Vec<String>) -> Div {
+    let mut line = ui::secondary(palette)
+        .flex()
+        .items_center()
+        .gap(px(space::XS + 2.0))
+        .font_features(FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])))
+        .overflow_hidden()
+        .whitespace_nowrap();
+    for (index, part) in parts.into_iter().enumerate() {
+        if index > 0 {
+            let color = palette.label_tertiary;
+            line = line.child(
+                div()
+                    .flex_none()
+                    .w(px(1.0))
+                    .h(px(10.0))
+                    .rounded(px(0.5))
+                    .bg(theme::faded(color, 0.3))
+                    .py(px(2.0))
+                    .child(div().size_full().bg(theme::faded(color, 0.7))),
+            );
+        }
+        line = line.child(div().flex_none().child(part));
+    }
+    line
 }
 
 pub const AUDIO_REMOVED: &str = "Audio removed";
@@ -305,7 +377,7 @@ fn list_view(history: &Entity<History>, cx: &mut App) -> impl IntoElement + use<
     {
         let mode = snap.selecting.then_some(selected);
         rows.push((
-            entry_row(palette, history, snap.first + offset, row, focus, mode),
+            entry_row(palette, history, snap.first + offset, row, focus, mode, cx),
             false,
         ));
     }
@@ -576,6 +648,7 @@ fn entry_row(
     row: Row,
     focus: FocusHandle,
     selection: Option<bool>,
+    cx: &App,
 ) -> AnyElement {
     let id = row.id.clone();
     let selecting = selection.is_some();
@@ -618,7 +691,7 @@ fn entry_row(
         }
     };
     let headline = title(&row);
-    let detail = meta(&row);
+    let parts = meta_parts(&row);
     let label = match selection {
         Some(true) => format!("{headline}, selected"),
         _ => headline.clone(),
@@ -631,7 +704,10 @@ fn entry_row(
         (None, _) if is_read(&row) => IconName::Volume2,
         (None, _) => IconName::Clock,
     };
-    let mut element = div()
+    let hovered = history.read(cx).hovered_row.as_ref() == Some(&row.id);
+    let place = hook::id("history.hover", &row.id);
+    let history = history.clone();
+    let element = div()
         .id(hook::indexed("history", "row", index))
         .test_support()
         .track_focus(&focus)
@@ -647,19 +723,53 @@ fn entry_row(
         .border_2()
         .border_color(transparent_black())
         .cursor_pointer()
-        .hover(move |style| style.bg(palette.hover()))
+        .on_hover(move |inside, _, cx| {
+            history.update(cx, |history, cx| {
+                if *inside {
+                    history.hovered_row = Some(row.id.clone());
+                } else if history.hovered_row.as_ref() == Some(&row.id) {
+                    history.hovered_row = None;
+                } else {
+                    return;
+                }
+                cx.notify();
+            });
+        })
+        .active(move |style| style.bg(palette.selection))
         .focus_visible(move |style| style.border_color(palette.accent))
         .on_click(on_click)
         .on_key_down(on_key);
-    if selection == Some(true) {
-        element = element.bg(palette.selection);
-    }
+    let detail_label = parts.join(" | ");
+    let detail = meta_line(palette, parts)
+        .id(hook::indexed("history", "meta", index))
+        .test_support()
+        .aria_label(detail_label)
+        .w_full();
     let text = ui::named_lines(
         palette,
         hook::indexed("history", "name", index),
         headline,
-        Some((hook::indexed("history", "meta", index), detail)),
-    );
+        None,
+    )
+    .child(detail);
+    let element = element.child(ui::icon(palette, glyph)).child(text);
+    let content = motion::moving(place, f32::from(hovered), motion::FAST, move |at| {
+        let fill = if selection == Some(true) {
+            palette.selection
+        } else {
+            theme::faded(palette.hover(), at)
+        };
+        element.bg(fill).children((!selecting).then(|| {
+            div().flex_none().size(px(14.0)).child(
+                svg()
+                    .path(IconName::ChevronRight.path())
+                    .size(px(14.0))
+                    .left(px(3.0 * (at - 1.0)))
+                    .text_color(palette.label_secondary)
+                    .opacity(0.65 * at),
+            )
+        }))
+    });
     // The line sits outside the focus ring, so it spans the group like every other line.
     div()
         .h(px(ROW_HEIGHT))
@@ -668,6 +778,6 @@ fn entry_row(
         .flex()
         .flex_col()
         .child(ui::line(palette))
-        .child(element.child(ui::icon(palette, glyph)).child(text))
+        .child(content)
         .into_any_element()
 }
