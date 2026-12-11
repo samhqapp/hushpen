@@ -96,10 +96,11 @@ double run(ggml_backend_t backend) {
 
 }  // namespace
 
-extern "C" double hushpen_device_probe(bool use_gpu, int n_threads, char * name, size_t name_cap) {
+extern "C" double hushpen_device_probe(bool use_gpu, int n_threads, char * name, size_t name_cap, bool * integrated) {
     if (name_cap > 0) {
         name[0] = '\0';
     }
+    *integrated = false;
     ggml_backend_dev_t dev = nullptr;
     for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
         ggml_backend_dev_t cur = ggml_backend_dev_get(i);
@@ -116,6 +117,7 @@ extern "C" double hushpen_device_probe(bool use_gpu, int n_threads, char * name,
     if (name_cap > 0) {
         snprintf(name, name_cap, "%s", ggml_backend_dev_description(dev));
     }
+    *integrated = ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_IGPU;
     ggml_backend_t backend = ggml_backend_dev_init(dev, nullptr);
     if (!backend) {
         return -1;

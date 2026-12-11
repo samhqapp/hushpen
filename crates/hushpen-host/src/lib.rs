@@ -7,7 +7,7 @@ mod idle_tests;
 mod models;
 mod session;
 pub mod share;
-pub use models::preload;
+pub use models::{preload, restore_run_on};
 pub use session::serve_session;
 
 use hushpen_core::idle::{Idle, IdleAction};

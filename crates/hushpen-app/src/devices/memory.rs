@@ -8,7 +8,7 @@ use crate::remote_models::Server;
 use futures::channel::oneshot;
 use gpui_kit::{Context, Task};
 use hushpen_core::remote::UnloadRule;
-use hushpen_core::remote::manage::{HostStatus, ModelsReply, ModelsRequest, Part};
+use hushpen_core::remote::manage::{HostStatus, ModelsReply, ModelsRequest, Part, RunOn};
 use std::time::Duration;
 
 /// How often the open sheet reads the memory of the server again.
@@ -27,6 +27,8 @@ pub struct Memory {
     pub pending: Option<(Part, bool)>,
     /// Why the last Load, Unload, or switch change failed, until the next one.
     pub failed: Option<String>,
+    /// A Run on or Threads change runs until the server has its models back.
+    pub options_pending: bool,
     /// Cancel stopped the load of this part, so its failed answer is no error.
     cancelled: Option<Part>,
     poll: Option<Task<()>>,
@@ -163,6 +165,30 @@ impl Devices {
         self.send(id, ModelsRequest::Keep { on, speech }, cx);
     }
 
+    /// Run on and Threads of server `id`. The server keeps them, starts its models again on
+    /// that device, and answers once they are back; the poll shows Loading meanwhile.
+    pub fn set_options(
+        &mut self,
+        id: &str,
+        run_on: RunOn,
+        threads: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.memory.pending.is_some() || self.memory.options_pending {
+            return;
+        }
+        if let Some(status) = self.memory.status.as_mut() {
+            status.run_on = run_on;
+            status.threads = threads;
+        }
+        self.memory.options_pending = true;
+        hook::record_event(
+            "devices",
+            &format!("options {run_on:?} threads={threads:?}"),
+        );
+        self.send(id, ModelsRequest::Options { run_on, threads }, cx);
+    }
+
     /// Try Again after a failed load: Load before you speak loads with no memory check.
     pub fn retry_keep(&mut self, id: &str, cx: &mut Context<Self>) {
         self.memory_action(id, Part::Speech, true, cx);
@@ -188,6 +214,7 @@ impl Devices {
             let reply = ask(Ok(server), request).await;
             let _ = this.update(cx, |devices, cx| {
                 devices.memory.pending = None;
+                devices.memory.options_pending = false;
                 let cancelled = load.is_some() && devices.memory.cancelled.take() == load;
                 match reply {
                     Ok(ModelsReply::Status { .. }) => devices.read_memory(&id, reply, cx),

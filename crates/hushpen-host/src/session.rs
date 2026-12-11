@@ -403,11 +403,13 @@ fn speech(
             // A missing model downloads on this thread, so the session keeps answering pings.
             std::thread::spawn(move || {
                 let _activity = activity;
+                // The owner's Run on and Threads win; the app's own choice is what gets saved.
+                let (run_gpu, run_threads) = crate::models::options(&data, gpu, threads);
                 let spec =
                     fetch_model(&data, &path, ModelKind::Speech, &download).map(|path| LoadSpec {
                         path,
-                        gpu,
-                        threads,
+                        gpu: run_gpu,
+                        threads: run_threads,
                         idle: idle(rule),
                         keep: workers.keep.load(Ordering::Acquire),
                     });
@@ -423,7 +425,12 @@ fn speech(
                     }
                     Ok(Some(Ok(loaded))) => {
                         if let Ok(spec) = &spec {
-                            crate::models::remember_speech(&data, spec, &file);
+                            let asked = LoadSpec {
+                                gpu,
+                                threads,
+                                ..spec.clone()
+                            };
+                            crate::models::remember_speech(&data, &asked, &file);
                         }
                         *lock(&workers.wanted) = spec.ok();
                         Event::Loaded {
@@ -653,6 +660,7 @@ fn cleanup(
                 } else {
                     fetch_model(&data, &path, ModelKind::Cleanup, &download)
                 };
+                let (gpu, threads) = crate::models::options(&data, gpu, threads);
                 let handle = path.map(|path| {
                     workers.cleanup.load_model(LlmSpec {
                         path,

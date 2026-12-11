@@ -358,7 +358,7 @@ fn ensure_loaded(workers: &Workers, data: &Path, part: Part) -> Result<(), Refus
     let path = models::checked_path(data, part, &file, false)
         .map_err(|problem| (503, problem.to_string()))?;
     workers.set_shared(part, Shared::Loading);
-    models::load_claimed(workers, part, path).map_err(|problem| (503, problem.to_string()))
+    models::load_claimed(workers, data, part, path).map_err(|problem| (503, problem.to_string()))
 }
 
 /// One audio file through the server's speech model, as Transcribe a file does it.

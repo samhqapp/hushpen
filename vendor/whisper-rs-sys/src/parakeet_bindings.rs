@@ -174,6 +174,7 @@ unsafe extern "C" {
         n_threads: ::std::os::raw::c_int,
         name: *mut ::std::os::raw::c_char,
         name_cap: usize,
+        integrated: *mut bool,
     ) -> f64;
     pub fn hushpen_cohere_gpu(model: *const hushpen_cohere_model) -> bool;
     pub fn hushpen_cohere_supports(
