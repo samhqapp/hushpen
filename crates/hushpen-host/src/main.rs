@@ -68,6 +68,7 @@ fn run() -> io::Result<()> {
     )
     .map_err(io::Error::other)?;
     let listener = TcpListener::bind(options.listen)?;
+    hushpen_host::restore_run_on(options.asr.clone(), &options.data);
     let workers = Workers::start(
         options.asr.clone(),
         options.llm.clone(),

@@ -1,8 +1,8 @@
 //! The parts of the Details sheet only a server has (D-59): what it holds in memory, with Load
 //! and Unload, and the Load before you speak switch over its unload rule.
 
-use super::Devices;
 use super::sheet;
+use super::{Devices, Picker};
 use crate::hook;
 use crate::theme::{Palette, space};
 use crate::ui::{self, Kind};
@@ -12,7 +12,7 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement, Styled, div, px,
 };
 use hushpen_core::remote::UnloadRule;
-use hushpen_core::remote::manage::{InMemory, MemoryState, Part};
+use hushpen_core::remote::manage::{InMemory, MemoryState, Part, RunOn};
 use hushpen_store::settings::RemoteDevice;
 
 /// "1.1 GB", as the sheet shows memory.
@@ -338,6 +338,154 @@ pub(super) fn keep_row(
             .child(switch)
             .into_any_element(),
     )
+}
+
+/// Run on and Threads of a server: where its models run and how many CPU threads they use.
+/// Empty until the server reports them (an older server reports neither).
+pub(super) fn run_on_section(
+    palette: Palette,
+    devices: &Entity<Devices>,
+    device: &RemoteDevice,
+    cx: &App,
+) -> Option<AnyElement> {
+    let state = devices.read(cx);
+    let status = state.memory.status.as_ref()?;
+    if status.gpus.is_empty() && status.cores == 0 {
+        return None;
+    }
+    let id = device.device.id.clone();
+    let enabled = !state.busy && state.memory.pending.is_none() && !state.memory.options_pending;
+    let (run_on, threads) = (status.run_on, status.threads);
+    let mut rows = Vec::new();
+    if !status.gpus.is_empty() {
+        let mut choices = vec![(
+            "runOn.auto".to_owned(),
+            "Auto (fastest)".to_owned(),
+            "Tries each processor once and uses the quickest",
+            RunOn::Auto,
+        )];
+        choices.extend(status.gpus.iter().map(|gpu| {
+            let detail = if gpu.integrated {
+                "Graphics built into the processor"
+            } else {
+                "Graphics card"
+            };
+            (
+                format!("runOn.gpu{}", gpu.index),
+                gpu.name.clone(),
+                detail,
+                RunOn::Gpu { index: gpu.index },
+            )
+        }));
+        choices.push((
+            "runOn.cpu".to_owned(),
+            "CPU only".to_owned(),
+            "The processor alone, no graphics",
+            RunOn::Cpu,
+        ));
+        let current = choices
+            .iter()
+            .find(|choice| choice.3 == run_on)
+            .map_or_else(|| "Auto (fastest)".to_owned(), |choice| choice.1.clone());
+        let menu = (state.menu == Some(Picker::RunOn)).then(|| {
+            choices.iter().fold(
+                ui::Menu::new(
+                    hook::id("devices", "runOn.list"),
+                    sheet::close_menu(devices),
+                ),
+                |menu, (key, label, detail, choice)| {
+                    let (devices, id, choice) = (devices.clone(), id.clone(), *choice);
+                    menu.option(
+                        hook::id("devices", key),
+                        label.clone(),
+                        Some((*detail).to_owned()),
+                        choice == run_on,
+                        &state.focus.get(key, cx),
+                        move |_, cx| {
+                            devices.update(cx, |state, cx| {
+                                state.set_options(&id, choice, threads, cx);
+                            })
+                        },
+                    )
+                },
+            )
+        });
+        rows.push(ui::menu_row(
+            palette,
+            "Where the models run",
+            ui::PopUp {
+                id: hook::id("devices", "runOn"),
+                label: "Run on",
+                current,
+                enabled,
+                focus: &state.focus.get("runOn", cx),
+                menu,
+            },
+            sheet::toggle(devices, Picker::RunOn),
+        ));
+    }
+    if status.cores > 0 {
+        let mut counts: Vec<Option<usize>> = vec![None];
+        counts.extend(
+            [1, 2, 4, 8, 16, 32]
+                .into_iter()
+                .filter(|&count| count < status.cores)
+                .chain([status.cores])
+                .map(Some),
+        );
+        let label = |count: Option<usize>| match count {
+            None => "Auto".to_owned(),
+            Some(1) => "1 thread".to_owned(),
+            Some(count) => format!("{count} threads"),
+        };
+        let detail = |count: Option<usize>| match count {
+            None => "The server picks a count for its processor".to_owned(),
+            Some(count) if count == status.cores => "Every core of the processor".to_owned(),
+            Some(_) => "Leaves the other cores free for other work".to_owned(),
+        };
+        let menu = (state.menu == Some(Picker::Threads)).then(|| {
+            counts.iter().fold(
+                ui::Menu::new(
+                    hook::id("devices", "threads.list"),
+                    sheet::close_menu(devices),
+                ),
+                |menu, &count| {
+                    let key = format!("threads.{}", count.unwrap_or(0));
+                    let (devices, id) = (devices.clone(), id.clone());
+                    menu.option(
+                        hook::id("devices", &key),
+                        label(count),
+                        Some(detail(count)),
+                        count == threads,
+                        &state.focus.get(&key, cx),
+                        move |_, cx| {
+                            devices.update(cx, |state, cx| {
+                                state.set_options(&id, run_on, count, cx);
+                            })
+                        },
+                    )
+                },
+            )
+        });
+        rows.push(ui::menu_row(
+            palette,
+            "CPU threads a model uses on this server",
+            ui::PopUp {
+                id: hook::id("devices", "threads"),
+                label: "Threads",
+                current: label(threads),
+                enabled,
+                focus: &state.focus.get("threads", cx),
+                menu,
+            },
+            sheet::toggle(devices, Picker::Threads),
+        ));
+    }
+    let footer = state
+        .memory
+        .options_pending
+        .then(|| "Loading the models again on the new choice\u{2026}".to_owned());
+    Some(sheet::section(palette, "detail.runOn", rows, footer))
 }
 
 /// While Load before you speak is on, When idle reads "Keep in memory" and both rows are dim.

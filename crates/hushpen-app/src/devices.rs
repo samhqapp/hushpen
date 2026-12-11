@@ -88,6 +88,10 @@ pub enum Picker {
     Fallback,
     /// When this computer's cleanup model leaves memory.
     Unload,
+    /// Where a server's models run: Auto, one of its GPUs, or the CPU.
+    RunOn,
+    /// How many CPU threads a server's models use.
+    Threads,
 }
 
 pub struct Devices {

@@ -8,8 +8,9 @@ use hushpen_core::memory;
 use hushpen_core::protocol::{FrameKind, read_frame, write_json};
 use hushpen_core::remote::UnloadRule;
 use hushpen_core::remote::manage::{
-    HostFile, HostStatus, InMemory, MemoryState, ModelsReply, ModelsRequest, Part,
+    HostFile, HostGpu, HostStatus, InMemory, MemoryState, ModelsReply, ModelsRequest, Part, RunOn,
 };
+use hushpen_engine::gpu_pick::{self, Pick};
 use hushpen_engine::{EngineState, Failure, LlmSpec, LlmState, LoadSpec};
 use hushpen_remote::RemoteStream;
 use serde_json::{Value, json};
@@ -80,6 +81,9 @@ pub(crate) fn answer(
             keep(workers, data, on, speech).map(|()| status(workers))
         }
         ModelsRequest::Status => Ok(status(workers)),
+        ModelsRequest::Options { run_on, threads } => {
+            set_options(workers, data, run_on, threads).map(|()| status(workers))
+        }
         ModelsRequest::Share => crate::share::answer(data, crate::share::Change::None),
         ModelsRequest::ShareSet { on, networks } => {
             crate::share::answer(data, crate::share::Change::Set { on, networks })
@@ -203,17 +207,115 @@ pub(crate) fn load_claimed(workers: &Workers, data: &Path, part: Part, path: Pat
             }
             loaded
         }
-        Part::Cleanup => loaded(
-            workers
-                .cleanup
-                .load_model(LlmSpec {
-                    gpu: host_gpu(),
-                    threads: hushpen_core::threads::auto_threads(host_cores()),
-                    idle: idle(*lock(&workers.cleanup_rule)),
-                    ..LlmSpec::new(path)
+        Part::Cleanup => {
+            let (gpu, threads) = options(
+                data,
+                host_gpu(),
+                hushpen_core::threads::auto_threads(host_cores()),
+            );
+            loaded(
+                workers
+                    .cleanup
+                    .load_model(LlmSpec {
+                        gpu,
+                        threads,
+                        idle: idle(*lock(&workers.cleanup_rule)),
+                        ..LlmSpec::new(path)
+                    })
+                    .wait_timeout(wait),
+            )
+        }
+    }
+}
+
+/// Every load's GPU and threads with the owner's Run on and Threads applied: CPU only turns
+/// the GPU off, a picked GPU turns it on, and a thread count replaces the asked one.
+pub(crate) fn options(data: &Path, gpu: bool, threads: usize) -> (bool, usize) {
+    let saved = saved(data);
+    let gpu = match saved.run_on {
+        RunOn::Auto => gpu,
+        RunOn::Gpu { .. } => true,
+        RunOn::Cpu => false,
+    };
+    let threads = saved
+        .threads
+        .map_or(threads, |chosen| chosen.min(host_cores()));
+    (gpu, threads)
+}
+
+/// The worker device for `run_on`: `None` is the measured pick. A GPU the host no longer has
+/// is refused.
+fn pick_for(run_on: RunOn) -> io::Result<Option<Pick>> {
+    match run_on {
+        RunOn::Auto => Ok(None),
+        RunOn::Cpu => Ok(Some(Pick::Cpu)),
+        RunOn::Gpu { index } => gpu_pick::gpus()
+            .into_iter()
+            .find(|gpu| gpu.index == index)
+            .map(|gpu| {
+                Some(Pick::Gpu {
+                    index,
+                    name: gpu.name,
                 })
-                .wait_timeout(wait),
-        ),
+            })
+            .ok_or_else(|| io::Error::other(format!("this server has no GPU {index}"))),
+    }
+}
+
+/// Run on and Threads from the app: saved, then both workers start again on that device and
+/// the models they held load again. Waits for those loads.
+fn set_options(
+    workers: &Arc<Workers>,
+    data: &Path,
+    run_on: RunOn,
+    threads: Option<usize>,
+) -> io::Result<()> {
+    let pick = pick_for(run_on)?;
+    if threads.is_some_and(|threads| !(1..=host_cores()).contains(&threads)) {
+        return Err(io::Error::other(format!(
+            "this server has {} CPU cores",
+            host_cores()
+        )));
+    }
+    if workers.speech_busy.load(Ordering::Acquire) || workers.cleanup_busy.load(Ordering::Acquire) {
+        return Err(io::Error::other(
+            "the server is busy, try again in a moment",
+        ));
+    }
+    save(data, |saved| {
+        saved.run_on = run_on;
+        saved.threads = threads;
+    })?;
+    gpu_pick::set_choice(pick);
+    let saved = saved(data);
+    let held: Vec<(Part, String)> = [Part::Speech, Part::Cleanup]
+        .into_iter()
+        .filter_map(|part| {
+            let memory = in_memory(workers, &saved, part);
+            matches!(memory.state, MemoryState::Loaded | MemoryState::Loading)
+                .then_some((part, memory.file?))
+        })
+        .collect();
+    // The keeper must not bring the old load back while the worker starts again.
+    *lock(&workers.wanted) = None;
+    workers.speech.restart();
+    workers.cleanup.restart();
+    log::info!("RUN_ON {run_on:?} threads={threads:?} reload={held:?}");
+    let failed: Vec<String> = held
+        .into_iter()
+        .filter_map(|(part, file)| {
+            load(workers, data, part, &file, true)
+                .err()
+                .map(|problem| format!("{file}: {problem}"))
+        })
+        .collect();
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "could not load again: {}",
+            failed.join("; ")
+        )))
     }
 }
 
@@ -243,6 +345,7 @@ fn speech_spec(workers: &Workers, data: &Path, path: PathBuf) -> LoadSpec {
             hushpen_core::threads::auto_threads(host_cores()),
         )
     });
+    let (gpu, threads) = options(data, gpu, threads);
     LoadSpec {
         path,
         gpu,
@@ -318,6 +421,17 @@ fn status(workers: &Workers, data: &Path) -> HostStatus {
         keep: workers.keep.load(Ordering::Acquire),
         total,
         available,
+        gpus: gpu_pick::gpus()
+            .into_iter()
+            .map(|gpu| HostGpu {
+                index: gpu.index,
+                name: gpu_pick::display_name(&gpu.name),
+                integrated: gpu.integrated,
+            })
+            .collect(),
+        run_on: saved.run_on,
+        threads: saved.threads,
+        cores: host_cores(),
     }
 }
 
@@ -392,6 +506,9 @@ pub(crate) struct Saved {
     pub(crate) keep: bool,
     /// The GPU and threads of the last speech load a session asked for.
     pub(crate) speech_options: Option<(bool, usize)>,
+    /// The owner's Run on and Threads from the server's Details sheet; they win over a load's own.
+    pub(crate) run_on: RunOn,
+    pub(crate) threads: Option<usize>,
 }
 
 impl Saved {
@@ -422,6 +539,19 @@ pub(crate) fn saved(data: &Path) -> Saved {
                 .as_u64()
                 .and_then(|threads| usize::try_from(threads).ok()),
         ),
+        run_on: serde_json::from_value(value["run_on"].clone()).unwrap_or_default(),
+        threads: value["threads"]
+            .as_u64()
+            .and_then(|threads| usize::try_from(threads).ok()),
+    }
+}
+
+/// At host start, before the workers spawn: the saved Run on picks their device.
+pub fn restore_run_on(asr: PathBuf, data: &Path) {
+    gpu_pick::configure(asr);
+    match pick_for(saved(data).run_on) {
+        Ok(pick) => gpu_pick::set_choice(pick),
+        Err(problem) => log::warn!("RUN_ON_IGNORED {problem}"),
     }
 }
 
@@ -436,6 +566,7 @@ fn save(data: &Path, change: impl FnOnce(&mut Saved)) -> io::Result<()> {
         "speech": saved.speech, "cleanup": saved.cleanup, "keep": saved.keep,
         "speech_gpu": saved.speech_options.map(|(gpu, _)| gpu),
         "speech_threads": saved.speech_options.map(|(_, threads)| threads),
+        "run_on": saved.run_on, "threads": saved.threads,
     });
     std::fs::create_dir_all(data.join("config"))?;
     hushpen_store::atomic::write(&state_path(data), value.to_string().as_bytes())
@@ -534,6 +665,103 @@ mod tests {
             (preload.gpu, preload.threads),
             (session.gpu, session.threads)
         );
+        workers.shutdown();
+    }
+
+    #[test]
+    fn run_on_and_threads_win_over_every_load_and_survive_a_restart() {
+        let directory = tempfile::tempdir().unwrap();
+        let data = directory.path();
+        let set = |run_on: RunOn, threads: Option<usize>| {
+            save(data, |saved| {
+                saved.run_on = run_on;
+                saved.threads = threads;
+            })
+            .unwrap();
+        };
+        // Auto keeps what the load asked for.
+        assert_eq!(options(data, true, 3), (true, 3));
+        assert_eq!(options(data, false, 3), (false, 3));
+        set(RunOn::Cpu, Some(1));
+        assert_eq!(options(data, true, 3), (false, 1));
+        set(RunOn::Gpu { index: 1 }, None);
+        assert_eq!(options(data, false, 3), (true, 3));
+        // More threads than cores are cut to the cores.
+        set(RunOn::Auto, Some(host_cores() + 8));
+        assert_eq!(options(data, true, 3), (true, host_cores()));
+        // A session load saves the app's own choice; the preload builder applies the owner's.
+        set(RunOn::Cpu, Some(2));
+        let session = LoadSpec {
+            path: data.join("model.bin"),
+            gpu: true,
+            threads: 4,
+            idle: hushpen_core::idle::Idle::KEEP,
+            keep: false,
+        };
+        remember_speech(data, &session, "model.bin");
+        assert_eq!(saved(data).speech_options, Some((true, 4)));
+        assert_eq!(saved(data).run_on, RunOn::Cpu);
+        let missing = data.join("missing-worker");
+        let workers = Workers::start(missing.clone(), missing, data).unwrap();
+        let preload = speech_spec(&workers, data, session.path.clone());
+        assert_eq!((preload.gpu, preload.threads), (false, 2.min(host_cores())));
+        // A GPU this computer does not have is refused, not saved.
+        let reply = answer(
+            ModelsRequest::Options {
+                run_on: RunOn::Gpu { index: 99 },
+                threads: None,
+            },
+            &workers,
+            data,
+            &|_| Err("offline".to_owned()),
+        );
+        assert!(matches!(reply, ModelsReply::Failed { .. }));
+        assert_eq!(saved(data).run_on, RunOn::Cpu);
+        workers.shutdown();
+    }
+
+    /// On a GPU server: `HUSHPEN_HW_BIN` holds the worker binaries, `HUSHPEN_HW_DATA` a data
+    /// folder with a verified `models/whisper/<HUSHPEN_HW_MODEL>`. `logs/engine.log` there then
+    /// has one LOADED line per device.
+    #[test]
+    #[ignore = "needs a GPU server, its worker binaries, and a verified speech model"]
+    fn run_on_moves_a_loaded_model_to_each_device() {
+        let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("set {name}"));
+        let bin = PathBuf::from(var("HUSHPEN_HW_BIN"));
+        let data = PathBuf::from(var("HUSHPEN_HW_DATA"));
+        let file = var("HUSHPEN_HW_MODEL");
+        restore_run_on(bin.join("hushpen-asr"), &data);
+        let workers = Workers::start(
+            bin.join("hushpen-asr"),
+            bin.join("hushpen-llm"),
+            &data.join("logs"),
+        )
+        .unwrap();
+        let offline: Download = &|_| Err("offline".to_owned());
+        let ask = |request| answer(request, &workers, &data, offline);
+        let loaded = |reply: ModelsReply| match reply {
+            ModelsReply::Status { status } => status.speech.state == MemoryState::Loaded,
+            other => panic!("{other:?}"),
+        };
+        assert!(loaded(ask(ModelsRequest::Load {
+            part: Part::Speech,
+            file,
+            force: true,
+        })));
+        let mut choices: Vec<RunOn> = gpu_pick::gpus()
+            .iter()
+            .map(|gpu| RunOn::Gpu { index: gpu.index })
+            .collect();
+        assert!(!choices.is_empty(), "no GPU answered the probe");
+        choices.push(RunOn::Cpu);
+        for run_on in choices {
+            let threads = Some(4.min(host_cores()));
+            assert!(loaded(ask(ModelsRequest::Options { run_on, threads })));
+        }
+        assert!(loaded(ask(ModelsRequest::Options {
+            run_on: RunOn::Auto,
+            threads: None,
+        })));
         workers.shutdown();
     }
 }

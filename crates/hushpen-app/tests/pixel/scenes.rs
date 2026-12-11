@@ -36,7 +36,9 @@ use hushpen_app::voices::{Parts as VoiceParts, VoiceLibrary};
 use hushpen_core::error::ENGINE_BAD_AUDIO;
 use hushpen_core::onboarding::{Session, Step};
 use hushpen_core::os::Os;
-use hushpen_core::remote::manage::{HostStatus, InMemory, MemoryState, Networks, ShareStatus};
+use hushpen_core::remote::manage::{
+    HostGpu, HostStatus, InMemory, MemoryState, Networks, RunOn, ShareStatus,
+};
 use hushpen_core::remote::{
     Device, DeviceKind, Health, ONLINE, Probe, Serves, UnloadRule, remote_hosts,
 };
@@ -1771,6 +1773,21 @@ fn stage_memory(cx: &mut HeadlessAppContext, devices: &Entity<Devices>, keep: bo
         keep,
         total: 8 * GB,
         available: if keep { 6 * GB / 10 } else { 4 * GB },
+        gpus: vec![
+            HostGpu {
+                index: 0,
+                name: "AMD Radeon RX 570 Series".into(),
+                integrated: false,
+            },
+            HostGpu {
+                index: 1,
+                name: "AMD Radeon Vega 8 Graphics".into(),
+                integrated: true,
+            },
+        ],
+        run_on: RunOn::Gpu { index: 0 },
+        threads: Some(4),
+        cores: 8,
     };
     devices.update(cx, |devices, cx| {
         if keep {

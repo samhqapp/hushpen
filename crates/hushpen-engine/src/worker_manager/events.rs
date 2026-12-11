@@ -84,11 +84,16 @@ impl<P: Protocol> Manager<P> {
             Level::Info,
             "LOADED",
             &format!(
-                "model={} gpu={} backend={} ms={}",
+                "model={} gpu={} backend={} ms={}{}",
                 loaded.model,
                 on_off(loaded.gpu),
                 loaded.backend,
-                loaded.ms
+                loaded.ms,
+                if self.spec.is_remote() {
+                    String::new()
+                } else {
+                    format!(" device=\"{}\"", crate::gpu_pick::device(loaded.gpu))
+                }
             ),
         );
         self.model = Some(loaded.model.clone());
@@ -121,7 +126,17 @@ impl<P: Protocol> Manager<P> {
         self.log.write(
             Level::Info,
             "READY",
-            &format!("pid={pid} version={version} backend={backend}"),
+            &format!(
+                "pid={pid} version={version} backend={backend}{}",
+                if self.spec.is_remote() {
+                    String::new()
+                } else {
+                    format!(
+                        " device=\"{}\"",
+                        crate::gpu_pick::device(crate::gpu_available())
+                    )
+                }
+            ),
         );
         // A restart brings the model back without anyone asking, unless it had been dropped.
         if self.unsent_loads.is_empty()

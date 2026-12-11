@@ -168,6 +168,8 @@ pub(crate) enum Cmd<P: Protocol> {
     /// Stops a model load that runs: the child is killed and comes back with the model it
     /// had before.
     AbortLoad,
+    /// Starts a fresh child with no model, so it picks up a new device (`gpu_pick`).
+    Restart,
     Shutdown,
 }
 
@@ -337,6 +339,12 @@ impl<P: Protocol> WorkerClient<P> {
     /// Cancel of a load: the load stops now and fails, and the model loaded before comes back.
     pub fn abort_load(&self) {
         self.send(Cmd::AbortLoad);
+    }
+
+    /// A fresh child with no model, on the device `gpu_pick` gives now. Loads sent after this
+    /// wait for it.
+    pub fn restart(&self) {
+        self.send(Cmd::Restart);
     }
 
     /// Stops the child (a `Shutdown` frame, then a kill after 1 s) and the supervisor thread.

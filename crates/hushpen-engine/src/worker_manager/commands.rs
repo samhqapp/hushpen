@@ -54,7 +54,12 @@ impl<P: Protocol> Manager<P> {
                     self.publish();
                 }
             }
-            Cmd::Shutdown => {}
+            Cmd::Restart if !self.spec.is_remote() => {
+                self.model = None;
+                self.current = None;
+                self.down("device changed", super::Restart::Now);
+            }
+            Cmd::Restart | Cmd::Shutdown => {}
         }
     }
 
