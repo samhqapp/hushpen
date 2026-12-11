@@ -732,6 +732,31 @@ fn a_command_edit_changes_the_selection_as_told() {
     }
 }
 
+/// One S1-mini cleanup of a whole transcript, timed from the request to the result, with the
+/// app's token budget. The speech plus cleanup bench runs it on each machine's own transcript.
+/// By hand only: `HUSHPEN_BENCH_TEXT=<file> ... --test it one_cleanup_of_a_transcript -- --ignored`
+#[test]
+#[ignore = "a bench, run by hand"]
+fn one_cleanup_of_a_transcript() {
+    let path = std::env::var("HUSHPEN_BENCH_TEXT").expect("set HUSHPEN_BENCH_TEXT");
+    let text = std::fs::read_to_string(path).unwrap();
+    let text = text.trim();
+    // The app's budget (hushpen-app ai_cleanup.rs max_tokens): 32 to 1024 tokens.
+    let max_tokens = ((text.chars().count() * 3 / 2 + 40) / 2).clamp(32, 1024) as u32;
+    let mut worker = Worker::start();
+    let (load_ms, on_gpu) = worker.load(&model_file(S1_MINI), 300);
+    let start = Instant::now();
+    worker.cleanup(1, text, max_tokens);
+    let (cleaned, stats) = worker.result(1);
+    println!(
+        "{{\"cleanup_ms\":{},\"load_ms\":{load_ms},\"gpu\":{on_gpu},\"new_tokens\":{},\"words_in\":{},\"words_out\":{}}}",
+        start.elapsed().as_millis(),
+        stats.new_tokens,
+        words(text).len(),
+        words(&cleaned).len()
+    );
+}
+
 /// Scores the cleanup and Command Mode prompts on the fixed set in
 /// `hushpen-core/tests/fixtures/prompt-eval.json`, the way the app runs them: the rules first,
 /// then the model, then the output guards. Three runs, median totals. By hand only:
