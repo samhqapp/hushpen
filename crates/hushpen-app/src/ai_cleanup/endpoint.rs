@@ -136,7 +136,7 @@ impl EndpointCleaner {
             if token.is_cancelled() {
                 return Attempt::Cancelled;
             }
-            if began.elapsed() >= timeout + GRACE {
+            if !timeout.is_zero() && began.elapsed() >= timeout + GRACE {
                 return Attempt::TimedOut;
             }
         }
@@ -309,6 +309,14 @@ mod tests {
     }
 
     #[test]
+    fn an_indefinite_wait_accepts_an_answer_after_the_grace_period() {
+        let transport = Scripted::new(Ok("late".into()), GRACE + 3 * POLL);
+        let attempt =
+            cleaner(&transport).clean("text", &[], Duration::ZERO, &CancelToken::default());
+        assert_eq!(attempt, Attempt::Done("late".into()));
+    }
+
+    #[test]
     fn a_transport_that_ignores_its_timeout_is_given_up_on() {
         let transport = Scripted::new(Ok("late".into()), Duration::from_secs(3));
         let began = Instant::now();
@@ -328,7 +336,7 @@ mod tests {
         let token = CancelToken::default();
         token.cancel();
         let began = Instant::now();
-        let attempt = cleaner(&transport).clean("text", &[], Duration::from_secs(6), &token);
+        let attempt = cleaner(&transport).clean("text", &[], Duration::ZERO, &token);
         assert_eq!(attempt, Attempt::Cancelled);
         assert!(began.elapsed() < Duration::from_secs(1));
     }

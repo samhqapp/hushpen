@@ -49,6 +49,9 @@ const AI_TIME_PER_WORD: Duration = Duration::from_millis(40);
 
 /// The model step's limit: the setting covers a short dictation, and longer text gets more.
 pub(super) fn model_timeout(base: Duration, text: &str) -> Duration {
+    if base.is_zero() {
+        return Duration::ZERO;
+    }
     let words = u32::try_from(text.split_whitespace().count()).unwrap_or(u32::MAX);
     base.saturating_add(AI_TIME_PER_WORD.saturating_mul(words))
 }
@@ -950,6 +953,7 @@ mod tests {
 
     #[test]
     fn the_model_limit_grows_with_the_dictated_words() {
+        assert_eq!(model_timeout(Duration::ZERO, "one two"), Duration::ZERO);
         let base = Duration::from_secs(3);
         assert_eq!(model_timeout(base, ""), base);
         assert_eq!(

@@ -661,7 +661,7 @@ fn online_row(
 }
 
 /// The wait times a server or online cleanup can get, in ms.
-const WAITS: [u64; 4] = [3_000, 6_000, 10_000, 20_000];
+const WAITS: [u64; 7] = [3_000, 6_000, 10_000, 20_000, 30_000, 60_000, 0];
 /// When this computer's cleanup model leaves memory: Auto follows Settings > Engine.
 const UNLOADS: [(&str, &str); 6] = [
     ("auto", "Like other models"),
@@ -692,15 +692,17 @@ fn cleanup_options(
         .setting("cleanup.llm.endpointTimeoutMs")
         .and_then(|value| value.as_u64())
         .unwrap_or(6_000);
+    let local = state.settings.local_models_allowed();
     let rule = Fallback::parse(
         state
             .setting("cleanup.fallback")
             .as_ref()
             .and_then(Value::as_str),
     );
-    let unload = match state.setting("cleanup.llm.unloadMinutes") {
-        Some(Value::Number(count)) => count.to_string(),
-        _ => "auto".to_owned(),
+    let rule = if !local && rule == Fallback::ThisComputer {
+        Fallback::Next
+    } else {
+        rule
     };
     let choose = |key: &'static str, value: Value| {
         let devices = devices.clone();
@@ -728,11 +730,14 @@ fn cleanup_options(
             )
         })
     };
-    let seconds = |ms: u64| format!("{} s", ms / 1000);
+    let seconds = |ms: u64| match ms {
+        0 => "Indefinite".to_owned(),
+        _ => format!("{} s", ms as f64 / 1000.0),
+    };
     let mut waits = WAITS.to_vec();
     if !waits.contains(&wait) {
         waits.push(wait);
-        waits.sort_unstable();
+        waits.sort_unstable_by_key(|&ms| (ms == 0, ms));
     }
     let wait_menu = menu(
         Picker::Wait,
@@ -748,6 +753,7 @@ fn cleanup_options(
         "fallback.list",
         Fallback::ALL
             .iter()
+            .filter(|&&each| local || each != Fallback::ThisComputer)
             .map(|&each| {
                 let label = fallback_label(each).to_owned();
                 (
@@ -760,33 +766,52 @@ fn cleanup_options(
             .collect(),
         "cleanup.fallback",
     );
-    let unload_label = UNLOADS.iter().find(|(key, _)| *key == unload).map_or_else(
-        || format!("After {unload} min idle"),
-        |(_, label)| (*label).to_owned(),
-    );
-    let unload_menu = menu(
-        Picker::Unload,
-        "unload.list",
-        UNLOADS
-            .iter()
-            .map(|&(key, label)| {
-                let value = key
-                    .parse::<u64>()
-                    .map_or(json!("auto"), |count| json!(count));
-                (
-                    format!("unload.{key}"),
-                    label.to_owned(),
-                    key == unload,
-                    value,
-                )
-            })
-            .collect(),
-        "cleanup.llm.unloadMinutes",
-    );
-    let memory = state.local_cleanup_mb().map_or_else(
-        || "When this computer's cleanup model leaves memory".to_owned(),
-        |mb| format!("This computer uses about {mb} MB for cleanup while it is loaded"),
-    );
+    let unload_row = || {
+        let unload = match state.setting("cleanup.llm.unloadMinutes") {
+            Some(Value::Number(count)) => count.to_string(),
+            _ => "auto".to_owned(),
+        };
+        let unload_label = UNLOADS.iter().find(|(key, _)| *key == unload).map_or_else(
+            || format!("After {unload} min idle"),
+            |(_, label)| (*label).to_owned(),
+        );
+        let unload_menu = menu(
+            Picker::Unload,
+            "unload.list",
+            UNLOADS
+                .iter()
+                .map(|&(key, label)| {
+                    let value = key
+                        .parse::<u64>()
+                        .map_or(json!("auto"), |count| json!(count));
+                    (
+                        format!("unload.{key}"),
+                        label.to_owned(),
+                        key == unload,
+                        value,
+                    )
+                })
+                .collect(),
+            "cleanup.llm.unloadMinutes",
+        );
+        let memory = state.local_cleanup_mb().map_or_else(
+            || "When this computer's cleanup model leaves memory".to_owned(),
+            |mb| format!("This computer uses about {mb} MB for cleanup while it is loaded"),
+        );
+        ui::menu_row(
+            palette,
+            &memory,
+            ui::PopUp {
+                id: hook::id("devices", "unload"),
+                label: "Unload this computer's model",
+                current: unload_label,
+                enabled: state.settings.enabled,
+                focus: &state.focus.get("unload", cx),
+                menu: unload_menu,
+            },
+            sheet::toggle(devices, Picker::Unload),
+        )
+    };
     let mut rows = vec![
         ui::menu_row(
             palette,
@@ -814,20 +839,10 @@ fn cleanup_options(
             },
             sheet::toggle(devices, Picker::Fallback),
         ),
-        ui::menu_row(
-            palette,
-            &memory,
-            ui::PopUp {
-                id: hook::id("devices", "unload"),
-                label: "Unload this computer's model",
-                current: unload_label,
-                enabled: state.settings.enabled,
-                focus: &state.focus.get("unload", cx),
-                menu: unload_menu,
-            },
-            sheet::toggle(devices, Picker::Unload),
-        ),
     ];
+    if local {
+        rows.push(unload_row());
+    }
     if state.has_online() {
         rows.push(ui::notice_row(
             palette,

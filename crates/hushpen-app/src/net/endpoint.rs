@@ -227,7 +227,7 @@ fn agent(target: &Target, timeout: Duration) -> ureq::Agent {
         .http_status_as_error(false)
         .https_only(target.secure)
         .proxy(None)
-        .timeout_global(Some(timeout))
+        .timeout_global((!timeout.is_zero()).then_some(timeout))
         .user_agent(format!("Hushpen/{}", hushpen_core::BUILD_VERSION))
         .build();
     ureq::Agent::new_with_config(config)
@@ -293,9 +293,11 @@ mod tests {
     #[test]
     fn a_cleanup_posts_the_model_the_wrapped_text_and_the_key() {
         let server = TestServer::start(answer);
+        let mut config = config(server.url("/v1"));
+        config.timeout = Duration::ZERO;
         let text = UreqTransport
             .complete(
-                &config(server.url("/v1")),
+                &config,
                 "system words",
                 "<transcript>um hello</transcript>",
                 64,
