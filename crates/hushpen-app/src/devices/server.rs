@@ -4,7 +4,7 @@
 use super::sheet;
 use super::{Devices, Picker};
 use crate::hook;
-use crate::theme::{Palette, space};
+use crate::theme::{Palette, SECONDARY, StyledType, space};
 use crate::ui::{self, Kind};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::{
@@ -78,7 +78,8 @@ fn line(
             ui::text_column()
                 .child(ui::title(palette).child(title))
                 .child(
-                    ui::secondary(palette)
+                    div()
+                        .text_token(SECONDARY)
                         .id(SharedString::from(format!("{id}.detail")))
                         .test_support()
                         // It says what the model does now, and turns into the failure.
@@ -186,8 +187,12 @@ fn part_row(
     let (detail, tone) = match shown {
         MemoryState::Loaded => (
             format!(
-                "{model} \u{b7} {} in memory",
-                gigabytes(memory.bytes.max(need))
+                "{model} \u{b7} {} in memory{}",
+                gigabytes(memory.bytes.max(need)),
+                memory
+                    .runs_on
+                    .as_ref()
+                    .map_or_else(String::new, |processor| format!(" · {processor}"))
             ),
             palette.label_secondary,
         ),
@@ -484,7 +489,8 @@ pub(super) fn run_on_section(
     let footer = state
         .memory
         .options_pending
-        .then(|| "Loading the models again on the new choice\u{2026}".to_owned());
+        .then(|| "Loading the models again on the new choice\u{2026}".to_owned())
+        .or_else(|| state.memory.options_failed.clone());
     Some(sheet::section(palette, "detail.runOn", rows, footer))
 }
 
