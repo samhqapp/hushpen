@@ -255,6 +255,7 @@ impl Models {
     ) {
         let step = match step {
             RemoteStep::Probed => {
+                self.in_use_probed();
                 cx.notify();
                 return;
             }

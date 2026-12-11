@@ -9,11 +9,13 @@ use super::panel::format_size;
 use super::remote::RemoteStep;
 use crate::controller::monotonic_ms;
 use crate::hook;
-use crate::theme::Palette;
+use crate::theme::{Palette, size, space};
 use crate::ui;
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FocusHandle, IntoElement, ParentElement, Styled, div, px,
+    AnyElement, App, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
+    ParentElement, Role, StatefulInteractiveElement, Styled, div, px, svg,
 };
 use hushpen_core::idle::{IdleAction, Policy};
 use hushpen_core::remote::ModelKind;
@@ -29,6 +31,46 @@ pub(super) const SAMPLE: Duration = Duration::from_secs(5);
 const ASK_SERVER: Duration = Duration::from_secs(20);
 /// The idle times the − and + buttons step through, in minutes; the setting takes 5 to 60.
 const MINUTES: [u64; 7] = [5, 10, 15, 20, 30, 45, 60];
+/// Probes in a row that may miss the server before the group stops naming it.
+const MISSES: u8 = 2;
+
+/// The server the shortcut ran on at the last probe that found one, kept through one missed
+/// probe, so a single lost answer does not swap the rows for "No device is ready".
+#[derive(Debug)]
+struct Grace<T> {
+    last: Option<T>,
+    misses: u8,
+}
+
+impl<T> Default for Grace<T> {
+    fn default() -> Self {
+        Self {
+            last: None,
+            misses: 0,
+        }
+    }
+}
+
+impl<T: Clone> Grace<T> {
+    /// A probe found a ready device: the server `Some`, or this computer.
+    fn found(&mut self, server: Option<T>) {
+        self.last = server;
+        self.misses = 0;
+    }
+
+    /// A probe found no ready device.
+    fn missed(&mut self) {
+        self.misses = self.misses.saturating_add(1);
+    }
+
+    /// The server to keep showing while none is ready, and whether it answered the last probe.
+    fn held(&self) -> Option<(T, bool)> {
+        self.last
+            .clone()
+            .filter(|_| self.misses < MISSES)
+            .map(|server| (server, self.misses == 0))
+    }
+}
 
 /// The memory of one load, from the readings since it loaded. A new load starts over.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -96,6 +138,9 @@ pub(super) struct InUse {
     pub(super) drawn: std::cell::Cell<Option<Instant>>,
     /// Keep loaded or Unload, then − and +.
     pub(super) focus: [FocusHandle; 3],
+    /// The group starts folded to its heading; the samples run only while it is open.
+    pub(super) expanded: bool,
+    grace: Grace<RemoteDevice>,
 }
 
 impl InUse {
@@ -106,6 +151,8 @@ impl InUse {
             host: None,
             asked: None,
             drawn: std::cell::Cell::new(None),
+            expanded: false,
+            grace: Grace::default(),
             focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
         }
     }
@@ -132,6 +179,38 @@ impl Models {
                 .map_or(Target::Nothing, Target::Server),
             Choice::Refuse(_) => Target::Nothing,
         }
+    }
+
+    /// What the group names: the [`target`](Self::target), or while none is ready the server
+    /// that was, until [`MISSES`] probes in a row miss it. The flag says it answered last time.
+    fn shown_target(&self) -> (Target, bool) {
+        match self.target() {
+            Target::Nothing => match self.in_use.grace.held() {
+                Some((device, answered)) => (Target::Server(device), answered),
+                None => (Target::Nothing, true),
+            },
+            target => (target, true),
+        }
+    }
+
+    /// A probe of the speech route finished.
+    pub(super) fn in_use_probed(&mut self) {
+        match self.target() {
+            Target::Local => self.in_use.grace.found(None),
+            Target::Server(device) => self.in_use.grace.found(Some(device)),
+            Target::Nothing => self.in_use.grace.missed(),
+        }
+    }
+
+    /// Opens or folds the group. Opening samples at once, so the rows fill without a wait.
+    pub fn toggle_in_use(&mut self, cx: &mut Context<Self>) {
+        self.in_use.expanded = !self.in_use.expanded;
+        hook::record_event("models", &format!("inUse expanded {}", self.in_use.expanded));
+        if self.in_use.expanded {
+            self.in_use.drawn.set(Some(Instant::now()));
+            self.sample_in_use(cx);
+        }
+        cx.notify();
     }
 
     /// One sample: the memory of the local model, and every [`ASK_SERVER`] a probe of the speech
@@ -275,31 +354,73 @@ pub(super) fn group(palette: Palette, models: &Entity<Models>, cx: &App) -> Opti
     if state.remote().is_some() {
         return None;
     }
+    let expanded = state.in_use.expanded;
+    let section = div()
+        .flex()
+        .flex_col()
+        .gap(px(space::XS + space::XXS))
+        .w_full()
+        .child(heading(palette, models, expanded));
+    if !expanded {
+        return Some(section.into_any_element());
+    }
     state.in_use.drawn.set(Some(Instant::now()));
     let values = state.storage.settings.values();
-    let rows = match state.target() {
-        Target::Local => local_rows(palette, models, state, &values),
-        Target::Server(device) => server_rows(palette, state, &device),
-        Target::Nothing => vec![fact(
-            palette,
-            "runsOn",
-            "Runs on",
-            Some(remote::Refusal::NoReadyDevice.message().to_owned()),
-        )],
+    // Always the same four rows, so the page under the group does not jump as servers come
+    // and go; a row with nothing to say reads "Not available".
+    let rows = match state.shown_target() {
+        (Target::Local, _) => local_rows(palette, models, state, &values),
+        (Target::Server(device), answered) => server_rows(palette, state, &device, answered),
+        (Target::Nothing, _) => vec![
+            fact(palette, "model", "Model", None),
+            fact(
+                palette,
+                "runsOn",
+                "Runs on",
+                Some(remote::Refusal::NoReadyDevice.message().to_owned()),
+            ),
+            fact(palette, "memory", "Memory", None),
+            fact(palette, "rule", "Stays in memory", None),
+        ],
     };
     Some(
-        ui::titled_section(
-            palette,
-            hook::id("models", "heading.inUse"),
-            "In use",
-            ui::group(hook::id("models", "list.inUse"), palette, rows),
-            Some((
-                hook::id("models", "help.inUse"),
-                "The model your shortcut runs if you press it now.".to_owned(),
-            )),
-        )
-        .into_any_element(),
+        section
+            .child(ui::section(
+                palette,
+                ui::group(hook::id("models", "list.inUse"), palette, rows),
+                Some((
+                    hook::id("models", "help.inUse"),
+                    "The model your shortcut runs if you press it now.".to_owned(),
+                )),
+            ))
+            .into_any_element(),
     )
+}
+
+/// The "In use" heading with a chevron; a click opens or folds the group.
+fn heading(palette: Palette, models: &Entity<Models>, expanded: bool) -> impl IntoElement {
+    let models = models.clone();
+    let chevron = if expanded {
+        IconName::ChevronDown
+    } else {
+        IconName::ChevronRight
+    };
+    div()
+        .id(hook::id("models", "toggle.inUse"))
+        .test_support()
+        .role(Role::Button)
+        .aria_label(if expanded { "Fold In use" } else { "Open In use" })
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .child(ui::heading(palette, hook::id("models", "heading.inUse"), "In use"))
+        .child(
+            svg()
+                .path(chevron.path())
+                .size(px(size::NAV_ICON * 0.7))
+                .text_color(palette.label_tertiary),
+        )
+        .on_click(move |_, _, cx| models.update(cx, |models, cx| models.toggle_in_use(cx)))
 }
 
 fn local_rows(
@@ -477,7 +598,12 @@ fn rule_controls(
         .into_any_element()
 }
 
-fn server_rows(palette: Palette, state: &Models, device: &RemoteDevice) -> Vec<AnyElement> {
+fn server_rows(
+    palette: Palette,
+    state: &Models,
+    device: &RemoteDevice,
+    answered: bool,
+) -> Vec<AnyElement> {
     let name = device.device.name.clone();
     let values = state.storage.settings.values();
     let host = state
@@ -501,7 +627,9 @@ fn server_rows(palette: Palette, state: &Models, device: &RemoteDevice) -> Vec<A
         Some(processor) => format!("{name} (server) · {processor}"),
         None => format!("{name} (server)"),
     };
-    let runs_on = if then_local {
+    let runs_on = if !answered {
+        format!("{server} · did not answer, asking again")
+    } else if then_local {
         format!("{server} · this computer if it does not answer")
     } else {
         server
@@ -543,7 +671,25 @@ fn server_rows(palette: Palette, state: &Models, device: &RemoteDevice) -> Vec<A
 
 #[cfg(test)]
 mod tests {
-    use super::Memory;
+    use super::{Grace, Memory};
+
+    #[test]
+    fn one_missed_probe_keeps_the_server_and_two_drop_it() {
+        let mut grace = Grace::default();
+        assert_eq!(grace.held(), None);
+        grace.found(Some("lin1"));
+        assert_eq!(grace.held(), Some(("lin1", true)));
+        grace.missed();
+        assert_eq!(grace.held(), Some(("lin1", false)), "one miss: still named");
+        grace.found(Some("lin1"));
+        assert_eq!(grace.held(), Some(("lin1", true)), "an answer clears the miss");
+        grace.missed();
+        grace.missed();
+        assert_eq!(grace.held(), None, "two misses in a row: no device is ready");
+        grace.found(None);
+        grace.missed();
+        assert_eq!(grace.held(), None, "this computer leaves no server to keep");
+    }
 
     #[test]
     fn memory_keeps_the_lowest_highest_and_average_of_one_load() {

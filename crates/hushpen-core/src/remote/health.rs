@@ -46,7 +46,10 @@ impl Health {
                 self.latency_ms = Some(latency_ms);
                 self.failures = 0;
                 self.ready_until = now.saturating_add(READY_MS);
-                self.next_probe_at = self.ready_until;
+                // Due halfway, so a regular prober refreshes Ready before it runs out. Due at
+                // the end, a prober every 20 s skipped the probe at 20 s and the device read
+                // "not ready" from 30 s until the probe at 40 s.
+                self.next_probe_at = now.saturating_add(READY_MS / 2);
             }
             probe => {
                 self.status = match probe {
