@@ -3,7 +3,7 @@
 //! and takes no input while models on other devices are off.
 
 use super::{AddMethod, Picker, online, sheet};
-use super::{Devices, focus};
+use super::{Devices, WAIT_SETTING, focus, wait_seconds};
 use crate::theme::{self, Palette, size, space};
 use crate::ui::{self, Kind, Notice};
 use crate::{hook, motion};
@@ -661,7 +661,7 @@ fn online_row(
 }
 
 /// The wait times a server or online cleanup can get, in ms.
-const WAITS: [u64; 7] = [3_000, 6_000, 10_000, 20_000, 30_000, 60_000, 0];
+const WAITS: [u64; 6] = [6_000, 10_000, 20_000, 30_000, 60_000, 0];
 /// When this computer's cleanup model leaves memory: Auto follows Settings > Engine.
 const UNLOADS: [(&str, &str); 6] = [
     ("auto", "Like other models"),
@@ -688,10 +688,8 @@ fn cleanup_options(
     state: &Devices,
     cx: &App,
 ) -> AnyElement {
-    let wait = state
-        .setting("cleanup.llm.endpointTimeoutMs")
-        .and_then(|value| value.as_u64())
-        .unwrap_or(6_000);
+    let wait = state.storage.settings.millis(WAIT_SETTING).as_millis() as u64;
+    let custom = state.wait_custom_open || !WAITS.contains(&wait);
     let local = state.settings.local_models_allowed();
     let rule = Fallback::parse(
         state
@@ -707,7 +705,12 @@ fn cleanup_options(
     let choose = |key: &'static str, value: Value| {
         let devices = devices.clone();
         move |_: &mut Window, cx: &mut App| {
-            devices.update(cx, |state, cx| state.set_setting(key, value.clone(), cx))
+            devices.update(cx, |state, cx| {
+                if key == WAIT_SETTING {
+                    state.wait_custom_open = false;
+                }
+                state.set_setting(key, value.clone(), cx);
+            })
         }
     };
     let menu = |picker: Picker,
@@ -731,23 +734,93 @@ fn cleanup_options(
         })
     };
     let seconds = |ms: u64| match ms {
-        0 => "Indefinite".to_owned(),
-        _ => format!("{} s", ms as f64 / 1000.0),
+        0 => "No limit".to_owned(),
+        _ => format!("{} s", ms / 1000),
     };
-    let mut waits = WAITS.to_vec();
-    if !waits.contains(&wait) {
-        waits.push(wait);
-        waits.sort_unstable_by_key(|&ms| (ms == 0, ms));
-    }
     let wait_menu = menu(
         Picker::Wait,
         "wait.list",
-        waits
-            .iter()
-            .map(|&ms| (format!("wait.{ms}"), seconds(ms), ms == wait, json!(ms)))
+        WAITS
+            .into_iter()
+            .map(|ms| {
+                (
+                    format!("wait.{ms}"),
+                    seconds(ms),
+                    !custom && ms == wait,
+                    json!(ms),
+                )
+            })
             .collect(),
-        "cleanup.llm.endpointTimeoutMs",
-    );
+        WAIT_SETTING,
+    )
+    .map(|menu| {
+        let devices = devices.clone();
+        menu.option(
+            hook::id("devices", "wait.custom"),
+            "Custom",
+            None,
+            custom,
+            &state.focus.get("wait.custom", cx),
+            move |window, cx| {
+                let field = devices.update(cx, |state, cx| {
+                    state.wait_custom_open = true;
+                    cx.notify();
+                    state.wait_input.clone()
+                });
+                // The menu returns focus to its button after the choice callback.
+                window.defer(cx, move |window, cx| {
+                    field.update(cx, |input, cx| {
+                        input.set_value(wait_seconds(wait), window, cx);
+                        input.focus(window, cx);
+                        input.select_all(window, cx);
+                    });
+                })
+            },
+        )
+    });
+    let toggle_wait = sheet::toggle(devices, Picker::Wait);
+    let wait_focus = state.focus.get("wait", cx);
+    let controls = div()
+        .flex()
+        .items_center()
+        .gap(px(space::XS))
+        .children(custom.then(|| {
+            div()
+                .w(px(72.0))
+                .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
+                .child(
+                    ui::field(
+                        palette,
+                        hook::id("devices", "wait.customInput"),
+                        "Cleanup timeout in seconds",
+                        &state.wait_input,
+                    )
+                    .cleanable(false)
+                    .disabled(!state.settings.enabled),
+                )
+        }))
+        .child(ui::pop_up(
+            palette,
+            ui::PopUp {
+                id: hook::id("devices", "wait"),
+                label: "Cleanup timeout",
+                current: if custom {
+                    "Custom".to_owned()
+                } else {
+                    seconds(wait)
+                },
+                enabled: state.settings.enabled,
+                focus: &wait_focus,
+                menu: wait_menu,
+            },
+            {
+                let focus = wait_focus.clone();
+                move |window, cx| {
+                    window.focus(&focus, cx);
+                    toggle_wait(cx);
+                }
+            },
+        ));
     let fallback_menu = menu(
         Picker::Fallback,
         "fallback.list",
@@ -813,25 +886,19 @@ fn cleanup_options(
         )
     };
     let mut rows = vec![
-        ui::menu_row(
+        ui::labeled_row(
             palette,
-            "How long a server or online cleanup has to answer",
-            ui::PopUp {
-                id: hook::id("devices", "wait"),
-                label: "Wait for an answer",
-                current: seconds(wait),
-                enabled: state.settings.enabled,
-                focus: &state.focus.get("wait", cx),
-                menu: wait_menu,
-            },
-            sheet::toggle(devices, Picker::Wait),
+            hook::id("devices", "wait.row"),
+            "Cleanup timeout",
+            Some("How long to wait for server or online cleanup before giving up".to_owned()),
+            controls,
         ),
         ui::menu_row(
             palette,
-            "When a server or online cleanup does not answer",
+            "Retries up to 3 times first, then falls back",
             ui::PopUp {
                 id: hook::id("devices", "fallback"),
-                label: "If it fails",
+                label: "If cleanup fails",
                 current: fallback_label(rule).to_owned(),
                 enabled: state.settings.enabled,
                 focus: &state.focus.get("fallback", cx),

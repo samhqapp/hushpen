@@ -630,14 +630,83 @@ fn route_rows_name_the_model_each_device_runs(cx: &mut TestAppContext) {
     assert_eq!(model("devices.cleanup.this-computer.model"), local_cleanup);
 }
 
-#[gpui_kit::test]
-fn disabling_local_models_hides_the_local_cleanup_options(cx: &mut TestAppContext) {
+fn cleanup_screen(cx: &mut TestAppContext) -> Screen {
     use gpui_kit::{px, size};
     let view = screen(cx, &[]);
     cx.simulate_window_resize(
         view.handle,
         size(px(crate::theme::space::WINDOW_WIDTH), px(1200.0)),
     );
+    frame(cx, &view);
+    view
+}
+
+#[gpui_kit::test]
+fn cleanup_timeout_no_limit_saves_zero(cx: &mut TestAppContext) {
+    let view = cleanup_screen(cx);
+    click(cx, &view, "devices.wait");
+    click(cx, &view, "devices.wait.0");
+    assert_eq!(view.storage.settings.get(WAIT_SETTING), Some(json!(0)));
+    cx.update_window(view.handle, |_, window, _| {
+        assert_eq!(
+            window.find("devices.wait").label(),
+            Some("Cleanup timeout: No limit")
+        );
+    })
+    .unwrap();
+    click(cx, &view, "devices.wait");
+    click(cx, &view, "devices.wait.custom");
+    assert_eq!(
+        view.devices
+            .read_with(cx, |state, cx| state.wait_input.read(cx).value()),
+        "15"
+    );
+}
+
+#[gpui_kit::test]
+fn custom_cleanup_timeout_returns_to_a_preset(cx: &mut TestAppContext) {
+    let view = cleanup_screen(cx);
+    click(cx, &view, "devices.wait");
+    click(cx, &view, "devices.wait.custom");
+    assert!(present(cx, &view, "devices.wait.customInput"));
+    cx.simulate_keystrokes(view.handle, "4 5");
+    frame(cx, &view);
+    assert_eq!(view.storage.settings.get(WAIT_SETTING), Some(json!(45_000)));
+    click(cx, &view, "devices.wait");
+    click(cx, &view, "devices.wait.10000");
+    assert!(!present(cx, &view, "devices.wait.customInput"));
+    assert_eq!(view.storage.settings.get(WAIT_SETTING), Some(json!(10_000)));
+}
+
+#[gpui_kit::test]
+fn invalid_cleanup_timeout_restores_saved_seconds(cx: &mut TestAppContext) {
+    let view = cleanup_screen(cx);
+    // GPUI only dispatches blur events in the active test window.
+    cx.update_window(view.handle, |_, window, _| window.activate_window())
+        .unwrap();
+    frame(cx, &view);
+    click(cx, &view, "devices.wait");
+    click(cx, &view, "devices.wait.custom");
+    for text in [" 1.5 ", "0", "9999", ""] {
+        cx.update_window(view.handle, |_, window, cx| {
+            let input = view.devices.read(cx).wait_input.clone();
+            input.update(cx, |input, cx| input.replace_all(text, window, cx));
+        })
+        .unwrap();
+        frame(cx, &view);
+        assert_eq!(view.storage.settings.get(WAIT_SETTING), Some(json!(1500)));
+    }
+    click(cx, &view, "devices.wait");
+    assert_eq!(
+        view.devices
+            .read_with(cx, |state, cx| state.wait_input.read(cx).value()),
+        "1.5"
+    );
+}
+
+#[gpui_kit::test]
+fn disabling_local_models_hides_the_local_cleanup_options(cx: &mut TestAppContext) {
+    let view = cleanup_screen(cx);
     view.devices.update(cx, |state, cx| {
         state.set_setting("cleanup.fallback", serde_json::json!("local"), cx);
     });
@@ -647,7 +716,7 @@ fn disabling_local_models_hides_the_local_cleanup_options(cx: &mut TestAppContex
     cx.update_window(view.handle, |_, window, _| {
         assert_eq!(
             window.find("devices.fallback").label(),
-            Some("If it fails: Try the next device")
+            Some("If cleanup fails: Try the next device")
         );
     })
     .unwrap();
