@@ -36,7 +36,7 @@ use hushpen_app::voices::{Parts as VoiceParts, VoiceLibrary};
 use hushpen_core::error::ENGINE_BAD_AUDIO;
 use hushpen_core::onboarding::{Session, Step};
 use hushpen_core::os::Os;
-use hushpen_core::remote::manage::{HostStatus, InMemory, MemoryState};
+use hushpen_core::remote::manage::{HostStatus, InMemory, MemoryState, Networks, ShareStatus};
 use hushpen_core::remote::{
     Device, DeviceKind, Health, ONLINE, Probe, Serves, UnloadRule, remote_hosts,
 };
@@ -185,6 +185,9 @@ pub enum Scene {
     DevicesDetail,
     /// The same server with Load before you speak on and a load that failed for memory.
     DevicesKeep,
+    /// The Share sheet of that server: sharing on for Home and Tailscale, two people, and the
+    /// key just made for one of them.
+    DevicesShare,
     /// Models with the device pop-up open: This Mac, the paired servers, and Add Device.
     ModelsDevice,
 }
@@ -407,6 +410,7 @@ impl Scene {
             Scene::DevicesAdd(shot) => shot.key().into(),
             Scene::DevicesDetail => "devices-detail".into(),
             Scene::DevicesKeep => "devices-detail-keep".into(),
+            Scene::DevicesShare => "devices-share".into(),
             Scene::ModelsDevice => "models-device".into(),
         }
     }
@@ -465,6 +469,7 @@ impl Scene {
                 | Scene::DevicesAdd(_)
                 | Scene::DevicesDetail
                 | Scene::DevicesKeep
+                | Scene::DevicesShare
         )
     }
 
@@ -474,6 +479,7 @@ impl Scene {
         scenes.extend([
             Scene::DevicesDetail,
             Scene::DevicesKeep,
+            Scene::DevicesShare,
             Scene::ModelsDevice,
         ]);
         scenes
@@ -516,6 +522,7 @@ impl Scene {
                 | Scene::DevicesAdd(_)
                 | Scene::DevicesDetail
                 | Scene::DevicesKeep
+                | Scene::DevicesShare
         )
     }
 }
@@ -1366,7 +1373,8 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
         | Scene::DevicesBottom
         | Scene::DevicesAdd(_)
         | Scene::DevicesDetail
-        | Scene::DevicesKeep => seed_devices(&storage),
+        | Scene::DevicesKeep
+        | Scene::DevicesShare => seed_devices(&storage),
         // Automatic names the CPU count, which differs between machines.
         Scene::Menu(_) => storage
             .settings
@@ -1716,6 +1724,9 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
     {
         stage_memory(&mut cx, devices, matches!(scene, Scene::DevicesKeep));
     }
+    if let (Scene::DevicesShare, Some(devices)) = (scene, devices_entity.borrow().as_ref()) {
+        stage_share(&mut cx, devices);
+    }
     let image = cx.capture_screenshot(handle).expect("capture the window");
     let nodes = cx
         .update_window(handle, |_, window, _| nodes_of(window))
@@ -1767,6 +1778,34 @@ fn stage_memory(cx: &mut HeadlessAppContext, devices: &Entity<Devices>, keep: bo
         }
         devices.memory.status = Some(status);
         devices.memory.error = None;
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+/// What the Office server answers for its Share sheet, with a key just made for Priya.
+fn stage_share(cx: &mut HeadlessAppContext, devices: &Entity<Devices>) {
+    devices.update(cx, |devices, cx| {
+        devices.share.status = Some(ShareStatus {
+            on: true,
+            networks: Networks {
+                home: true,
+                tailscale: true,
+                all: false,
+            },
+            urls: vec![
+                "http://192.168.1.24:47322/v1".into(),
+                "http://100.101.2.3:47322/v1".into(),
+            ],
+            people: vec!["Brother".into(), "Priya".into()],
+            new_key: None,
+        });
+        devices.share.new_key = Some((
+            "Priya".into(),
+            "hp-3f9c27a1d0b84e6f5a2c9d1e7b30f84c6a5d2e91b7c0f3a8".into(),
+        ));
+        devices.share.pending = false;
+        devices.share.error = None;
         cx.notify();
     });
     cx.run_until_parked();
@@ -1992,6 +2031,11 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
         Scene::DevicesDetail | Scene::DevicesKeep => {
             click(cx, handle, "sidebar.devices");
             click_scrolled(cx, handle, "devices.device.office.info");
+        }
+        Scene::DevicesShare => {
+            click(cx, handle, "sidebar.devices");
+            click_scrolled(cx, handle, "devices.device.office.info");
+            click(cx, handle, "devices.share");
         }
         Scene::ModelsDevice => {
             click(cx, handle, "sidebar.models");

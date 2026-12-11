@@ -168,7 +168,7 @@ pub(super) fn render(
         palette,
         hook::id("devices", "share.on"),
         "Share this server",
-        "People with a key use its models. They get no access to the machine.",
+        "People with a key use its models, not the machine.",
         on,
         &state.focus.get("share.on", cx),
         toggle("share.on", Box::new(move |networks| (!on, networks))),
@@ -281,10 +281,7 @@ pub(super) fn render(
             palette,
             "share.give",
             rows,
-            Some(
-                "Works in any app that takes an OpenAI-compatible address and API key. A new key shows only once."
-                    .into(),
-            ),
+            Some("Paste both into any OpenAI-compatible app. A key shows only once.".into()),
         ));
 
         let people = status
