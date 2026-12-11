@@ -48,6 +48,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.selection.toggleable
@@ -61,6 +62,7 @@ fun ListScreen(
     onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
     floatingActionButton: @Composable () -> Unit = {},
+    maxWidth: Dp = ContentMaxWidth,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val surfaces = LocalSurfaces.current
@@ -104,7 +106,7 @@ fun ListScreen(
                 .padding(bottom = padding.calculateBottomPadding() + 96.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Column(Modifier.widthIn(max = ContentMaxWidth).fillMaxWidth()) {
+            Column(Modifier.widthIn(max = maxWidth).fillMaxWidth()) {
                 if (onBack == null) {
                     Text(
                         title,
@@ -173,6 +175,7 @@ fun GroupItem(
     supportingColor: Color = Color.Unspecified,
     supportingLines: Int = 1,
     icon: Int? = null,
+    leading: (@Composable () -> Unit)? = null,
     below: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
@@ -191,7 +194,7 @@ fun GroupItem(
                 }
             }
         },
-        leadingContent = icon?.let { { Icon(painterResource(it), contentDescription = null) } },
+        leadingContent = leading ?: icon?.let { { Icon(painterResource(it), contentDescription = null) } },
         trailingContent = trailing,
         colors = ListItemDefaults.colors(containerColor = LocalSurfaces.current.item),
         modifier = Modifier.clip(shape).then(modifier),

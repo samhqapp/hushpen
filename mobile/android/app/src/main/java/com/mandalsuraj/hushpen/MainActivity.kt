@@ -33,6 +33,8 @@ import com.mandalsuraj.hushpen.download.DownloadService
 import com.mandalsuraj.hushpen.screens.DictionaryScreen
 import com.mandalsuraj.hushpen.screens.DictionaryViewModel
 import com.mandalsuraj.hushpen.screens.HomeScreen
+import com.mandalsuraj.hushpen.screens.HomeViewModel
+import com.mandalsuraj.hushpen.screens.RepositoryHome
 import com.mandalsuraj.hushpen.screens.ModelsScreen
 import com.mandalsuraj.hushpen.screens.ModelsViewModel
 import com.mandalsuraj.hushpen.screens.OnboardingViewModel
@@ -89,12 +91,15 @@ class MainActivity : ComponentActivity() {
         NavHost(nav, startDestination = Screen.Home.name) {
             composable(Screen.Home.name) {
                 val models = viewModel { ModelsViewModel(repository, app.downloads) }
+                val home = viewModel { HomeViewModel(RepositoryHome(repository)) }
                 LifecycleResumeEffect(models) {
                     models.refresh()
+                    home.refresh()
                     onPauseOrDispose { }
                 }
                 HomeScreen(
                     onboarding,
+                    home,
                     models,
                     onMicrophone = { microphone.launch(Manifest.permission.RECORD_AUDIO) },
                     onKeyboardSettings = { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) },

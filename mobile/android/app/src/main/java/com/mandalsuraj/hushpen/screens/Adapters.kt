@@ -8,3 +8,8 @@ class RepositorySummary(private val repository: PhoneRepository) : SettingsSumma
     override val presets get() = repository.presets
     override suspend fun storageBytes() = repository.storage().total
 }
+
+class RepositoryHome(private val repository: PhoneRepository) : HomeData {
+    override suspend fun historyStats(sinceMs: Long) = repository.historyStats(sinceMs)
+    override suspend fun storage() = repository.storage()
+}
