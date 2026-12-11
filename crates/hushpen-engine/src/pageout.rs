@@ -54,6 +54,30 @@ pub fn page_out(_ranges: &[Range<usize>]) -> std::io::Result<u64> {
     Ok(0)
 }
 
+/// Drops the file cache of a model whose weights now sit in GPU memory. On Jetson's shared
+/// memory a CUDA allocation does not take file cache back, so the next load failed with RAM
+/// still "available". Pages the model still maps stay.
+#[cfg(target_os = "linux")]
+pub fn drop_file_cache(path: &Path) {
+    use std::os::fd::AsRawFd;
+    const POSIX_FADV_DONTNEED: std::ffi::c_int = 4;
+    unsafe extern "C" {
+        fn posix_fadvise(
+            fd: std::ffi::c_int,
+            offset: i64,
+            len: i64,
+            advice: std::ffi::c_int,
+        ) -> std::ffi::c_int;
+    }
+    if let Ok(file) = std::fs::File::open(path) {
+        // SAFETY: advice on a descriptor this function holds open; a failure only keeps the cache.
+        unsafe { posix_fadvise(file.as_raw_fd(), 0, 0, POSIX_FADV_DONTNEED) };
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn drop_file_cache(_path: &Path) {}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
