@@ -1,14 +1,32 @@
 package com.mandalsuraj.hushpen.ime
 
-/** The key pages, as rows of key texts, and the alternates a long press offers. */
+internal class LetterPage(val rows: List<List<String>>) {
+    val upper: List<List<String>> = rows.map { keys -> keys.map(KeyboardLayout::upper) }
+}
+
 internal object KeyboardLayout {
-    val Lower = listOf(row("qwertyuiop"), row("asdfghjkl"), row("zxcvbnm"))
-    val Upper = Lower.map { keys -> keys.map(::upper) }
+    private val Qwerty = LetterPage(listOf(row("qwertyuiop"), row("asdfghjkl"), row("zxcvbnm")))
+    private val Qwertz = LetterPage(listOf(row("qwertzuiop"), row("asdfghjkl"), row("yxcvbnm")))
+    private val Azerty = LetterPage(listOf(row("azertyuiop"), row("qsdfghjklm"), row("wxcvbn'")))
+    val Lower = Qwerty.rows
+    val Upper = Qwerty.upper
     val Numbers = listOf(row("1234567890"), row("-/:;()\$&@\""), row(".,?!'"))
     val More = listOf(row("[]{}#%^*+="), row("_\\|~<>€£¥•"), row(".,?!'"))
-
-    /** The digit hinted on each key of the top letter row. */
     val Digits = Numbers[0]
+    private val MiddleSymbols = row("@#\$_&-+()/")
+    private val BottomSymbols = row("*\"':;!?")
+
+    fun letters(layout: KeyLayout) = when (layout) {
+        KeyLayout.Qwerty -> Qwerty
+        KeyLayout.Qwertz -> Qwertz
+        KeyLayout.Azerty -> Azerty
+    }
+
+    fun hint(row: Int, index: Int, digits: Boolean, symbols: Boolean): String? = when (row) {
+        0 -> if (digits) Digits.getOrNull(index) else null
+        1 -> if (symbols) MiddleSymbols.getOrNull(index) else null
+        else -> if (symbols) BottomSymbols.getOrNull(index) else null
+    }
 
     private val LowerAccents = mapOf(
         "a" to row("àáâäæãåā"),
@@ -40,7 +58,6 @@ internal object KeyboardLayout {
             "0" to row("°"),
         )
 
-    /** What a long press on [key] offers, first choice first. A number hint leads. */
     fun alternates(key: String, hint: String?): List<String> {
         val accents = Accents[key] ?: emptyList()
         return if (hint == null) accents else listOf(hint) + accents
@@ -48,6 +65,5 @@ internal object KeyboardLayout {
 
     private fun row(keys: String) = keys.map { it.toString() }
 
-    // Kotlin upper cases ß to "SS", which is two letters on one key.
-    private fun upper(key: String) = if (key == "ß") "ẞ" else key.uppercase()
+    fun upper(key: String) = if (key == "ß") "ẞ" else key.uppercase()
 }

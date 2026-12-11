@@ -1,5 +1,8 @@
 package com.mandalsuraj.hushpen.ime
 
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.os.SystemClock
@@ -8,6 +11,8 @@ import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputContentInfo
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
@@ -26,9 +31,12 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.mandalsuraj.hushpen.MainActivity
 import com.mandalsuraj.hushpen.PhoneApplication
+import com.mandalsuraj.hushpen.ime.clipboard.ClipPolicy
+import com.mandalsuraj.hushpen.ime.clipboard.ClipboardHub
 import com.mandalsuraj.hushpen.ui.HushpenTheme
+import java.io.File
 
-class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
+class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner, KeyboardEditor {
     private val life = LifecycleRegistry(this)
     private val saved = SavedStateRegistryController.create(this)
     override val lifecycle: Lifecycle get() = life
@@ -51,6 +59,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T = KeyboardViewModel(applicationContext, repository) as T
         })[KeyboardViewModel::class.java]
+        model.editor = this
     }
 
     override fun onCreateInputView(): View {
@@ -99,6 +108,8 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         life.handleLifecycleEvent(Lifecycle.Event.ON_START)
         life.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         updateShift()
+        model.setSelection(selectionStart != selectionEnd)
+        model.clipboard.start()
         model.warm()
         if (!restarting && model.prefs.value.autoStart && model.state.value.canDictate && model.state.value.phase == "idle") model.toggle()
     }
@@ -112,6 +123,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
     override fun onFinishInputView(finishingInput: Boolean) {
         if (life.currentState.isAtLeast(Lifecycle.State.RESUMED)) life.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
         if (life.currentState.isAtLeast(Lifecycle.State.STARTED)) life.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+        model.clipboard.stop()
         model.closeInput()
         receipt = null
         super.onFinishInputView(finishingInput)
@@ -129,6 +141,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         selectionEnd = newSelEnd
         if (receipt?.let { newSelStart != it.end || newSelEnd != it.end } == true) receipt = null
         model.setUndo(receipt != null)
+        model.setSelection(newSelStart != newSelEnd)
         if (newSelStart == newSelEnd) updateShift()
     }
 
@@ -236,11 +249,33 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         model.setUndo(false)
     }
 
-    private fun insertDictation(spoken: String): Boolean {
+    override fun selectedText(): String = currentInputConnection?.getSelectedText(0)?.toString().orEmpty()
+
+    override fun replaceSelection(original: String, text: String): Boolean =
+        selectedText() == original && insert(text, joined = false)
+
+    override fun paste(text: String): Boolean = insert(text, joined = false)
+
+    override fun pasteImage(file: File, mime: String): Boolean {
+        val uri = ClipboardHub.uri(this, file) ?: return false
+        val connection = currentInputConnection
+        if (connection != null && ClipPolicy.accepts(currentInputEditorInfo?.contentMimeTypes, mime)) {
+            val content = InputContentInfo(uri, ClipDescription(file.name, arrayOf(mime)), null)
+            if (connection.commitContent(content, InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null)) return true
+        }
+        val manager = getSystemService(ClipboardManager::class.java) ?: return false
+        manager.setPrimaryClip(ClipData.newUri(contentResolver, file.name, uri))
+        model.notice("Image copied. Paste it in the app.")
+        return true
+    }
+
+    private fun insertDictation(spoken: String): Boolean = insert(spoken, joined = true)
+
+    private fun insert(spoken: String, joined: Boolean): Boolean {
         val connection = currentInputConnection ?: return false
         val before = connection.getTextBeforeCursor(32, 0)?.toString() ?: ""
         val replaced = connection.getSelectedText(0)?.toString()
-        val text = spaced(spoken, before, replaced)
+        val text = if (joined) spaced(spoken, before, replaced) else spoken
         val start = minOf(selectionStart, selectionEnd)
         receipt = null
         if (!connection.commitText(text, 1)) return false
@@ -293,6 +328,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
     }
 
     override fun onDestroy() {
+        model.editor = null
         viewModelStore.clear()
         life.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         super.onDestroy()

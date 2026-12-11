@@ -3,6 +3,9 @@ package com.mandalsuraj.hushpen.ime
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -12,8 +15,14 @@ import com.mandalsuraj.hushpen.PhoneRepository
 import com.mandalsuraj.hushpen.core.Dictation
 import com.mandalsuraj.hushpen.core.DictationEffect
 import com.mandalsuraj.hushpen.core.DictationEvent
+import com.mandalsuraj.hushpen.ime.clipboard.Clip
+import com.mandalsuraj.hushpen.ime.clipboard.ClipboardHub
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -33,6 +42,10 @@ data class KeyboardState(
     val canUndo: Boolean = false,
     val canDictate: Boolean = true,
     val capsLock: Boolean = false,
+    val hasSelection: Boolean = false,
+    val editing: Boolean = false,
+    val speaking: Boolean = false,
+    val canSpeak: Boolean = true,
 )
 
 class KeyboardViewModel(
@@ -42,7 +55,15 @@ class KeyboardViewModel(
     private val mutableState = MutableStateFlow(KeyboardState())
     val state = mutableState.asStateFlow()
     val prefs = repository.keyboardPrefs
-    private var machine = Dictation(MAX_MINUTES)
+    val cleanup = repository.cleanupEnabled
+    val presets = repository.presets
+    val dictation = repository.dictationPrefs
+    val languages = repository.speechLanguages
+    private val mutablePartial = MutableStateFlow("")
+    val partial = mutablePartial.asStateFlow()
+    val clipboard = ClipboardHub(context, viewModelScope) { prefs.value }
+    var editor: KeyboardEditor? = null
+    private var machine = newMachine()
     private val events = Channel<Pair<Dictation, DictationEvent>>(Channel.UNLIMITED)
     private val microphone = Microphone(context)
     private val audio = mutableMapOf<ULong, File>()
@@ -57,6 +78,22 @@ class KeyboardViewModel(
     private var warming: Job? = null
     private var release: Job? = null
     private val folder = File(context.cacheDir, "dictation")
+    private val takes = mutableMapOf<ULong, Take>()
+    private val lives = mutableMapOf<ULong, Deferred<ULong?>>()
+    private val saving = Mutex()
+    private val cues = DictationCues()
+    private val audioManager: AudioManager? = context.getSystemService(AudioManager::class.java)
+    private var focus: AudioFocusRequest? = null
+    private var last: String? = null
+    private var speech: Job? = null
+
+    private class Take(val edit: String?) {
+        val started = SystemClock.elapsedRealtime()
+        var stopped = 0L
+        var raw = ""
+    }
+
+    private fun newMachine() = Dictation(prefs.value.maxMinutes.toULong())
 
     init {
         viewModelScope.launch {
@@ -88,7 +125,7 @@ class KeyboardViewModel(
         closeInput()
         insert = deliver
         autoShifted = false
-        mutableState.value = KeyboardState(canDictate = canDictate)
+        mutableState.value = KeyboardState(canDictate = canDictate, canSpeak = state.value.canSpeak, speaking = state.value.speaking)
     }
 
     fun closeInput() {
@@ -99,8 +136,13 @@ class KeyboardViewModel(
         jobs.clear()
         repository.cancelSpeech()
         val previous = machine
-        machine = Dictation(MAX_MINUTES)
+        machine = newMachine()
         previous.close()
+        lives.values.forEach(::endLive)
+        lives.clear()
+        takes.clear()
+        mutablePartial.value = ""
+        releaseFocus()
         val files = audio.values.toList()
         audio.clear()
         activeCapture = null
@@ -159,6 +201,70 @@ class KeyboardViewModel(
     /** Called when the same editor restarts input, so a running dictation keeps going. */
     fun refreshInput(canDictate: Boolean) {
         if (state.value.canDictate != canDictate) mutableState.value = state.value.copy(canDictate = canDictate)
+    }
+
+    fun update(change: (KeyboardPrefs) -> KeyboardPrefs) = settle { repository.setKeyboardPrefs(change(prefs.value)) }
+    fun setCleanup(enabled: Boolean) = settle { repository.setCleanup(enabled) }
+    fun selectPreset(id: String) = settle { repository.selectPreset(id) }
+    fun setLanguage(code: String) = settle { repository.setDictationPrefs(dictation.value.withLanguage(code)) }
+
+    private fun settle(change: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                saving.withLock { change() }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                notice(error.message ?: "The setting was not saved.")
+            }
+        }
+    }
+
+    fun setSelection(selected: Boolean) {
+        if (state.value.hasSelection != selected) mutableState.value = state.value.copy(hasSelection = selected)
+    }
+
+    fun pasteLast() = send(DictationEvent.PasteLast)
+
+    fun editSelection() {
+        if (editor?.selectedText().isNullOrEmpty()) notice("Select text to edit by voice.") else toggle()
+    }
+
+    fun readAloud() {
+        if (state.value.speaking) {
+            repository.stopSpeaking()
+            speech?.cancel()
+            return
+        }
+        val text = editor?.selectedText().orEmpty()
+        if (text.isBlank()) return notice("Select text to read aloud.")
+        speech = viewModelScope.launch {
+            mutableState.value = state.value.copy(speaking = true, notice = "")
+            try {
+                repository.speak(text)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                val message = error.message ?: "Read aloud failed."
+                if (unavailable(message)) mutableState.value = state.value.copy(canSpeak = false)
+                notice(message)
+            } finally {
+                mutableState.value = state.value.copy(speaking = false)
+            }
+        }
+    }
+
+    fun paste(clip: Clip) {
+        viewModelScope.launch {
+            val target = editor ?: return@launch
+            if (clip.image) {
+                val file = clipboard.file(clip)
+                if (file == null || !target.pasteImage(file, clip.mime ?: "image/jpeg")) notice("The image could not be pasted here.")
+            } else {
+                val text = clipboard.text(clip)
+                if (text == null || !target.paste(text)) notice("The text could not be pasted.")
+            }
+        }
     }
 
     fun toggle() = dictate(DictationEvent.Toggle)
@@ -248,7 +354,10 @@ class KeyboardViewModel(
                 check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                     "Allow the microphone in Hushpen first."
                 }
-                mutableState.value = mutableState.value.copy(notice = "", canUndo = false)
+                val selection = editor?.selectedText().orEmpty()
+                takes[effect.session] = Take(selection.ifEmpty { null })
+                mutablePartial.value = ""
+                mutableState.value = mutableState.value.copy(notice = "", canUndo = false, editing = selection.isNotEmpty())
                 folder.mkdirs()
                 val file = File.createTempFile("session-", ".wav", folder)
                 audio[effect.session] = file
@@ -256,13 +365,16 @@ class KeyboardViewModel(
                 if (BuildConfig.DEBUG && test.isFile) {
                     withContext(Dispatchers.IO) { test.copyTo(file, overwrite = true) }
                 } else {
-                    microphone.start(file, MAX_MINUTES.toLong() * 60 * Microphone.SAMPLE_RATE * 2) { error ->
+                    val settings = prefs.value
+                    if (settings.muteOthers) requestFocus()
+                    microphone.start(file, settings.maxMinutes.toLong() * 60 * Microphone.SAMPLE_RATE * 2, MicSettings.of(settings)) { error ->
                         viewModelScope.launch {
                             if (owner === machine) notice(error.message ?: "Microphone capture failed.")
                         }
                         events.trySend(owner to DictationEvent.CaptureFailed)
                     }
                     activeCapture = effect.session
+                    if (settings.livePreview) lives[effect.session] = startLive(owner, effect.session, file)
                 }
             }
             is DictationEffect.StopCapture -> {
@@ -280,7 +392,9 @@ class KeyboardViewModel(
                 val file = audio[effect.session] ?: error("The recording is missing.")
                 jobs[effect.session] = viewModelScope.launch {
                     try {
-                        val text = repository.transcribe(file)
+                        val live = lives.remove(effect.session)?.await()
+                        val text = (if (live != null) runCatching { repository.finishLive(live) }.getOrNull() else null)
+                            ?: repository.transcribe(file)
                         events.send(owner to DictationEvent.Transcribed(effect.session, text))
                     } catch (error: CancellationException) {
                         throw error
@@ -291,47 +405,116 @@ class KeyboardViewModel(
                 }
             }
             is DictationEffect.CancelTranscribe -> {
+                lives.remove(effect.session)?.let(::endLive)
                 repository.cancelSpeech()
                 jobs.remove(effect.session)?.cancel()
             }
             is DictationEffect.Clean -> {
                 jobs[effect.session] = viewModelScope.launch {
                     try {
-                        val text = repository.cleanup(effect.raw)
+                        val take = takes[effect.session]
+                        take?.raw = effect.raw
+                        val edit = take?.edit
+                        val text = if (edit != null) repository.rewrite(edit, effect.raw) else repository.cleanup(effect.raw)
                         events.send(owner to DictationEvent.Cleaned(effect.session, text))
                     } catch (error: CancellationException) {
                         throw error
                     } catch (error: Exception) {
-                        if (owner === machine) notice(error.message ?: "Text cleanup failed.")
-                        events.send(owner to DictationEvent.Cleaned(effect.session, effect.raw))
+                        val edit = takes[effect.session]?.edit
+                        if (owner === machine) notice(error.message ?: if (edit != null) "The rewrite failed." else "Text cleanup failed.")
+                        events.send(owner to DictationEvent.Cleaned(effect.session, edit ?: effect.raw))
                     }
                 }
             }
             is DictationEffect.StopLlm -> jobs.remove(effect.session)?.cancel()
             is DictationEffect.Insert -> {
-                val inserted = !effect.copy && (insert?.invoke(effect.text) == true)
+                val edit = takes[effect.session]?.edit
+                val inserted = !effect.copy && when {
+                    edit == null -> insert?.invoke(effect.text) == true
+                    edit == effect.text -> true
+                    else -> editor?.replaceSelection(edit, effect.text) == true
+                }
+                if (!inserted && edit != null && owner === machine) notice("The selection changed, so nothing was replaced.")
                 events.send(owner to if (inserted) DictationEvent.Inserted(effect.session) else DictationEvent.InsertFailed(effect.session))
             }
             is DictationEffect.SaveRow -> {
                 jobs.remove(effect.session)
                 dropAudio(effect.session)
+                val take = takes.remove(effect.session)
+                val text = effect.text
+                if (take != null && take.edit == null && effect.status == "done" && !text.isNullOrBlank()) {
+                    val stopped = take.stopped.takeIf { it > 0 } ?: take.started
+                    val spoken = stopped - take.started
+                    val took = SystemClock.elapsedRealtime() - stopped
+                    viewModelScope.launch {
+                        runCatching { repository.saveHistory(take.raw.ifEmpty { text }, text, spoken, took) }
+                            .onFailure { Log.w("Hushpen", "History save failed.", it) }
+                    }
+                }
+                if (owner === machine) mutableState.value = state.value.copy(editing = false)
             }
             is DictationEffect.Notify -> notice(effect.code)
             is DictationEffect.MaxDurationWarning -> notice("${effect.secondsLeft} seconds left.")
-            is DictationEffect.Cue, is DictationEffect.UpdatePasteLast, DictationEffect.PasteLast -> Unit
+            is DictationEffect.Cue -> if (prefs.value.cue) cues.play(effect.name, prefs.value.soundVolume)
+            is DictationEffect.UpdatePasteLast -> last = effect.text
+            DictationEffect.PasteLast -> {
+                val text = last ?: runCatching { repository.lastText() }.getOrNull().also { last = it }
+                when {
+                    text.isNullOrBlank() -> notice("Nothing to paste yet.")
+                    insert?.invoke(text) != true -> notice("The text could not be inserted.")
+                }
+            }
             is DictationEffect.Edit -> error("Keyboard editing is unavailable.")
+        }
+    }
+
+    private fun startLive(owner: Dictation, session: ULong, file: File): Deferred<ULong?> = viewModelScope.async {
+        try {
+            repository.startLive(file) { text -> if (owner === machine && activeCapture == session) mutablePartial.value = text }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.i("Hushpen", "Live preview skipped.", error)
+            null
+        }
+    }
+
+    private fun endLive(live: Deferred<ULong?>) {
+        viewModelScope.launch {
+            runCatching { live.await() }
+            repository.cancelSpeech()
         }
     }
 
     private suspend fun stopCapture(session: ULong) {
         if (activeCapture == session) {
             activeCapture = null
-            microphone.stop()
+            takes[session]?.stopped = SystemClock.elapsedRealtime()
+            try {
+                microphone.stop()
+            } finally {
+                releaseFocus()
+            }
         }
+    }
+
+    private fun requestFocus() {
+        val manager = audioManager ?: return
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setOnAudioFocusChangeListener { }
+            .build()
+        if (manager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) focus = request
+    }
+
+    private fun releaseFocus() {
+        focus?.let { audioManager?.abandonAudioFocusRequest(it) }
+        focus = null
     }
 
     private suspend fun dropAudio(session: ULong) {
         stopCapture(session)
+        lives.remove(session)?.let(::endLive)
         audio.remove(session)?.let { file -> withContext(Dispatchers.IO) { file.delete() } }
     }
 
@@ -340,12 +523,18 @@ class KeyboardViewModel(
     override fun onCleared() {
         closeInput()
         microphone.close { }
+        clipboard.stop()
+        cues.release()
+        repository.stopSpeaking()
+        editor = null
         machine.close()
         events.close()
     }
 
     companion object {
-        private const val MAX_MINUTES: ULong = 6u
+        internal fun unavailable(message: String) = message.contains("not available", ignoreCase = true) ||
+            message.contains("unavailable", ignoreCase = true)
+
         private const val DOUBLE_TAP_MS = 350L
         private val BusyPhases = setOf("listening", "transcribing", "cleaning", "inserting")
     }

@@ -66,22 +66,33 @@ internal class KeyboardStyle(
     }
 }
 
-/** iOS key sizes. A row is one 43dp key plus the 11dp gap; a cell is a key plus the 6dp gap. */
-internal object KeyMetrics {
-    val Radius = 5.dp
-    val Gap = 6.dp
-    val RowGap = 11.dp
-    val RowHeight = 54.dp
-    val BottomInset = 2.dp
-    val AreaHeight = RowHeight * 4 + BottomInset
-    val BarHeight = 48.dp
-    val TrackpadStep = 9.dp
+@Immutable
+internal class KeyMetrics private constructor(step: Int) {
+    val rowHeight = RowHeights[step].dp
+    val barHeight = (46 + step * 2).dp
+    val scale = RowHeights[step] / 54f
+    val lowerSize = (24 * scale).sp
+    val upperSize = (22 * scale).sp
+    val symbolSize = (22 * scale).sp
+    val wordSize = (16 * (1 + (scale - 1) / 2)).sp
+    val hintSize = (10 * (1 + (scale - 1) / 2)).sp
 
-    val LowerSize = 24.sp
-    val UpperSize = 22.sp
-    val SymbolSize = 22.sp
-    val WordSize = 16.sp
-    val HintSize = 10.sp
-    val PopupSize = 36.sp
-    val AlternateSize = 24.sp
+    fun areaHeight(rows: Int) = rowHeight * rows + BottomInset
+
+    companion object {
+        private val RowHeights = intArrayOf(48, 54, 60, 66, 72)
+        private val All = Array(RowHeights.size, ::KeyMetrics)
+        fun of(step: Int) = All[step.coerceIn(0, All.lastIndex)]
+
+        val Radius = 5.dp
+        val Gap = 6.dp
+        val RowGap = 11.dp
+        val BottomInset = 2.dp
+        val HandleHeight = 14.dp
+        val TrackpadStep = 9.dp
+        val ResizeStep = 22.dp
+        val PopupSize = 36.sp
+        val AlternateSize = 24.sp
+        const val OneHandedWidth = .82f
+    }
 }

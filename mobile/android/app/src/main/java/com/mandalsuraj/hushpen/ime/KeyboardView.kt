@@ -12,6 +12,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +32,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -60,6 +63,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
@@ -97,7 +102,8 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 
-/** An iOS-style keyboard with the Hushpen voice bar in the row above the keys. */
+internal enum class Panel { None, Quick, Clipboard, Presets, Language }
+
 @Composable
 fun HushpenKeyboard(model: KeyboardViewModel, enterKey: EnterKey, actions: KeyboardActions) {
     val state by model.state.collectAsState()
@@ -109,13 +115,17 @@ fun HushpenKeyboard(model: KeyboardViewModel, enterKey: EnterKey, actions: Keybo
         KeyboardTheme.Dark -> true
     }
     val style = if (dark) KeyboardStyle.Dark else KeyboardStyle.Light
+    val metrics = KeyMetrics.of(prefs.heightStep)
     val view = LocalView.current
     val feedback = remember(view) { KeyFeedback(view) }
     val scope = rememberCoroutineScope()
-    val board = remember(style, feedback, actions, scope) { Board(style, feedback, actions, scope) }
+    val board = remember(style, metrics, feedback, actions, scope) { Board(style, metrics, feedback, actions, scope) }
+    var panel by remember { mutableStateOf(Panel.None) }
+    val show = remember { { next: Panel -> panel = if (panel == next) Panel.None else next } }
     SideEffect {
         feedback.prefs = prefs
         board.prefs = prefs
+        board.borders = prefs.keyBorders
     }
     LaunchedEffect(state.phase) {
         when (state.phase) {
@@ -131,15 +141,97 @@ fun HushpenKeyboard(model: KeyboardViewModel, enterKey: EnterKey, actions: Keybo
             .navigationBarsPadding()
             .onSizeChanged { board.width = it.width },
     ) {
-        Column(Modifier.fillMaxWidth()) {
-            Toolbar(state, prefs.micMode, model, board)
-            KeyArea(board, model, state.shift, state.capsLock, state.symbols, prefs.numberHints, enterKey)
+        Row(Modifier.fillMaxWidth()) {
+            if (prefs.oneHanded == OneHanded.Right) SideStrip(board, model, OneHanded.Left)
+            Column(Modifier.weight(KeyMetrics.OneHandedWidth)) {
+                if (prefs.resizeHandle) ResizeHandle(board, model)
+                Toolbar(state, prefs, model, board, panel, show)
+                if (panel == Panel.None) {
+                    KeyArea(board, model, state.shift, state.capsLock, state.symbols, prefs, enterKey) { panel = Panel.Quick }
+                } else {
+                    PanelArea(panel, board, model, prefs, Modifier.height(metrics.areaHeight(if (prefs.numberRow) 5 else 4)), show)
+                }
+            }
+            if (prefs.oneHanded == OneHanded.Left) SideStrip(board, model, OneHanded.Right)
         }
         PopupLayer(board)
     }
 }
 
-private const val LONG_PRESS_MS = 400L
+@Composable
+private fun RowScope.SideStrip(board: Board, model: KeyboardViewModel, other: OneHanded) {
+    Column(
+        Modifier.weight(1f - KeyMetrics.OneHandedWidth).align(Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        ToolbarButton(board, painterResource(if (other == OneHanded.Left) R.drawable.ms_arrow_back else R.drawable.ms_arrow_forward), "Move keyboard to the other side", onClick = {
+            model.update { it.copy(oneHanded = other) }
+        })
+        ToolbarButton(board, painterResource(R.drawable.ms_keyboard), "Full width keyboard", onClick = {
+            model.update { it.copy(oneHanded = OneHanded.Off) }
+        })
+    }
+}
+
+@Composable
+private fun ResizeHandle(board: Board, model: KeyboardViewModel) {
+    val style = board.style
+    var target by remember { mutableStateOf(-1) }
+    val current by rememberUpdatedState(board.prefs.heightStep)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(KeyMetrics.HandleHeight)
+            .clearAndSetSemantics {
+                contentDescription = "Keyboard height"
+                stateDescription = "${current + 1} of ${KeyboardPrefs.HeightSteps}"
+                onClick(label = "Make taller") {
+                    model.update { it.copy(heightStep = (it.heightStep + 1) % KeyboardPrefs.HeightSteps) }
+                    true
+                }
+            }
+            .pointerInput(board, model) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    down.consume()
+                    val start = current
+                    val step = KeyMetrics.ResizeStep.toPx()
+                    try {
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                            change.consume()
+                            if (!change.pressed) break
+                            val next = (start + ((down.position.y - change.position.y) / step).roundToInt()).coerceIn(0, KeyboardPrefs.HeightSteps - 1)
+                            if (next != target && (target >= 0 || next != start)) {
+                                target = next
+                                board.feedback.step()
+                            }
+                        }
+                        val chosen = target
+                        if (chosen >= 0 && chosen != start) model.update { it.copy(heightStep = chosen) }
+                    } finally {
+                        target = -1
+                    }
+                }
+            }
+            .drawBehind {
+                val shown = target
+                if (shown < 0) {
+                    val width = 36.dp.toPx()
+                    val height = 4.dp.toPx()
+                    drawRoundRect(style.hint, Offset((size.width - width) / 2, (size.height - height) / 2), Size(width, height), CornerRadius(height / 2))
+                } else {
+                    val gap = 14.dp.toPx()
+                    val left = (size.width - gap * (KeyboardPrefs.HeightSteps - 1)) / 2
+                    for (index in 0 until KeyboardPrefs.HeightSteps) {
+                        drawCircle(if (index == shown) style.action else style.hint, (if (index == shown) 4.5f else 3f).dp.toPx(), Offset(left + gap * index, size.height / 2))
+                    }
+                }
+            },
+    )
+}
+
 private const val HOLD_ONLY_MS = 150L
 private const val DELETE_REPEAT_MS = 100L
 private const val DELETE_WORD_MS = 180L
@@ -154,7 +246,7 @@ private val PopupShape = RoundedCornerShape(8.dp)
 private val ChoiceShape = RoundedCornerShape(KeyMetrics.Radius)
 
 /** One key's place on screen and the text it will type when its finger lifts. */
-private class KeyTouch {
+internal class KeyTouch {
     var cell = Rect.Zero
     var key = Rect.Zero
     var pending: String? = null
@@ -162,7 +254,7 @@ private class KeyTouch {
 
 /** The callout over a pressed key, or the row of alternates when [items] is set. */
 @Immutable
-private class KeyPopup(
+internal class KeyPopup(
     val owner: KeyTouch,
     val anchor: Rect,
     val label: String,
@@ -172,15 +264,16 @@ private class KeyPopup(
     val cell: Float = 0f,
 )
 
-/** What every key shares. Only the popup layer and the key labels read its state. */
 @Stable
-private class Board(
+internal class Board(
     val style: KeyboardStyle,
+    val metrics: KeyMetrics,
     val feedback: KeyFeedback,
     val actions: KeyboardActions,
     private val scope: CoroutineScope,
 ) {
     var prefs = KeyboardPrefs()
+    var borders by mutableStateOf(true)
     var width = 0
     var popup by mutableStateOf<KeyPopup?>(null)
     val labelAlpha = Animatable(1f)
@@ -224,31 +317,35 @@ private fun KeyArea(
     shift: Boolean,
     capsLock: Boolean,
     symbols: Boolean,
-    numberHints: Boolean,
+    prefs: KeyboardPrefs,
     enterKey: EnterKey,
+    openQuick: () -> Unit,
 ) {
     val style = board.style
+    val metrics = board.metrics
     var more by remember { mutableStateOf(false) }
     LaunchedEffect(symbols) { if (!symbols) more = false }
     Column(
         Modifier
             .fillMaxWidth()
-            .height(KeyMetrics.AreaHeight)
+            .height(metrics.areaHeight(if (prefs.numberRow) 5 else 4))
             .padding(bottom = KeyMetrics.BottomInset),
     ) {
+        if (prefs.numberRow) KeyRow { KeyboardLayout.Digits.forEach { CharKey(board, it, metrics.symbolSize) } }
         if (!symbols) {
             val upper = shift || capsLock
-            val page = if (upper) KeyboardLayout.Upper else KeyboardLayout.Lower
-            val size = if (upper) KeyMetrics.UpperSize else KeyMetrics.LowerSize
+            val letters = KeyboardLayout.letters(prefs.layout)
+            val page = if (upper) letters.upper else letters.rows
+            val size = if (upper) metrics.upperSize else metrics.lowerSize
+            val digits = prefs.numberHints && !prefs.numberRow
             KeyRow {
-                page[0].forEachIndexed { index, key ->
-                    CharKey(board, key, size, hint = if (numberHints) KeyboardLayout.Digits[index] else null)
-                }
+                page[0].forEachIndexed { index, key -> CharKey(board, key, size, hint = KeyboardLayout.hint(0, index, digits, prefs.symbolHints)) }
             }
             KeyRow {
-                Spacer(Modifier.weight(.5f))
-                page[1].forEach { CharKey(board, it, size) }
-                Spacer(Modifier.weight(.5f))
+                val pad = (10 - page[1].size) / 2f
+                if (pad > 0f) Spacer(Modifier.weight(pad))
+                page[1].forEachIndexed { index, key -> CharKey(board, key, size, hint = KeyboardLayout.hint(1, index, digits, prefs.symbolHints)) }
+                if (pad > 0f) Spacer(Modifier.weight(pad))
             }
             KeyRow {
                 TapKey(
@@ -266,25 +363,25 @@ private fun KeyArea(
                     }
                     KeyIcon(icon, if (upper) style.onShiftOn else style.label)
                 }
-                page[2].forEach { CharKey(board, it, size) }
+                page[2].forEachIndexed { index, key -> CharKey(board, key, size, hint = KeyboardLayout.hint(2, index, digits, prefs.symbolHints)) }
                 BackspaceKey(board)
             }
         } else {
-            val page = if (more) KeyboardLayout.More else KeyboardLayout.Numbers
-            KeyRow { page[0].forEach { CharKey(board, it, KeyMetrics.SymbolSize) } }
-            KeyRow { page[1].forEach { CharKey(board, it, KeyMetrics.SymbolSize) } }
+            val first = if (prefs.numberRow) (if (more) KeyboardLayout.More[1] else KeyboardLayout.More[0]) else (if (more) KeyboardLayout.More[0] else KeyboardLayout.Numbers[0])
+            val second = if (more && !prefs.numberRow) KeyboardLayout.More[1] else KeyboardLayout.Numbers[1]
+            val third = KeyboardLayout.Numbers[2]
+            KeyRow { first.forEach { CharKey(board, it, metrics.symbolSize) } }
+            KeyRow { second.forEach { CharKey(board, it, metrics.symbolSize) } }
             KeyRow {
                 TapKey(board, if (more) "Symbols" else "More symbols", weight = 1.5f, onTap = { more = !more }) {
-                    KeyLabel(if (more) "123" else "#+=", style.label, KeyMetrics.WordSize)
+                    KeyLabel(if (more) "123" else "#+=", style.label, metrics.wordSize)
                 }
-                page[2].forEach { CharKey(board, it, KeyMetrics.SymbolSize, weight = 1.4f) }
+                third.forEach { CharKey(board, it, metrics.symbolSize, weight = 1.4f) }
                 BackspaceKey(board)
             }
         }
         KeyRow {
-            TapKey(board, if (symbols) "Letters" else "Symbols", weight = 1.25f, onTap = { model.symbols() }) {
-                KeyLabel(if (symbols) "ABC" else "123", style.label, KeyMetrics.WordSize)
-            }
+            SymbolsKey(board, symbols, onTap = { model.symbols() }, onHold = openQuick)
             GlobeKey(board)
             SpaceKey(board)
             ReturnKey(board, enterKey)
@@ -293,12 +390,37 @@ private fun KeyArea(
 }
 
 @Composable
+private fun RowScope.SymbolsKey(board: Board, symbols: Boolean, onTap: () -> Unit, onHold: () -> Unit) {
+    val style = board.style
+    KeyCell(
+        board,
+        if (symbols) "Letters" else "Symbols",
+        style.function,
+        style.functionPressed,
+        weight = 1.25f,
+        onHold = onHold,
+        onTap = onTap,
+        track = { _, id ->
+            board.flush()
+            board.feedback.key()
+            onTap()
+            if (withTimeoutOrNull(board.prefs.longPressMs.toLong()) { awaitRelease(id) } == null) {
+                board.feedback.longPress()
+                onTap()
+                onHold()
+                awaitRelease(id)
+            }
+        },
+    ) { KeyLabel(if (symbols) "ABC" else "123", style.label, board.metrics.wordSize) }
+}
+
+@Composable
 private fun ColumnScope.KeyRow(content: @Composable RowScope.() -> Unit) {
     Row(Modifier.weight(1f).fillMaxWidth(), content = content)
 }
 
 @Composable
-private fun KeyLabel(text: String, color: Color, size: TextUnit, modifier: Modifier = Modifier) {
+internal fun KeyLabel(text: String, color: Color, size: TextUnit, modifier: Modifier = Modifier) {
     Text(
         text,
         modifier,
@@ -340,6 +462,7 @@ private fun RowScope.KeyCell(
     val hold by rememberUpdatedState(onHold)
     val tracker by rememberUpdatedState(track)
     val shadow = board.style.shadow
+    val flatPressed = board.style.function
     val canHold = onHold != null
     Box(
         Modifier
@@ -385,8 +508,12 @@ private fun RowScope.KeyCell(
                 .onGloballyPositioned { touch.key = it.boundsInRoot() }
                 .drawBehind {
                     val radius = CornerRadius(KeyMetrics.Radius.toPx())
-                    drawRoundRect(shadow, topLeft = Offset(0f, 1.dp.toPx()), size = size, cornerRadius = radius)
-                    drawRoundRect(if (pressed) pressedFill else fill, size = size, cornerRadius = radius)
+                    if (board.borders) {
+                        drawRoundRect(shadow, topLeft = Offset(0f, 1.dp.toPx()), size = size, cornerRadius = radius)
+                        drawRoundRect(if (pressed) pressedFill else fill, size = size, cornerRadius = radius)
+                    } else if (pressed) {
+                        drawRoundRect(flatPressed, size = size, cornerRadius = radius)
+                    }
                 }
                 // The space bar trackpad hides every label; a layer does that without recomposing.
                 .graphicsLayer { alpha = board.labelAlpha.value },
@@ -414,7 +541,7 @@ private fun RowScope.CharKey(board: Board, text: String, size: TextUnit, hint: S
     ) {
         KeyLabel(text, style.label, size)
         if (hint != null) {
-            KeyLabel(hint, style.hint, KeyMetrics.HintSize, Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 3.dp))
+            KeyLabel(hint, style.hint, board.metrics.hintSize, Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 3.dp))
         }
     }
 }
@@ -479,7 +606,7 @@ private fun RowScope.GlobeKey(board: Board) {
         track = { _, id ->
             board.flush()
             board.feedback.key()
-            if (withTimeoutOrNull(LONG_PRESS_MS) { awaitRelease(id) } != null) {
+            if (withTimeoutOrNull(board.prefs.longPressMs.toLong()) { awaitRelease(id) } != null) {
                 board.actions.switchKeyboard()
             } else {
                 board.feedback.longPress()
@@ -504,7 +631,7 @@ private fun RowScope.SpaceKey(board: Board) {
             board.actions.space()
         },
         track = { touch, id -> trackSpace(board, touch, id) },
-    ) { KeyLabel("space", style.label, KeyMetrics.WordSize) }
+    ) { KeyLabel("space", style.label, board.metrics.wordSize) }
 }
 
 @Composable
@@ -529,7 +656,7 @@ private fun RowScope.ReturnKey(board: Board, enterKey: EnterKey) {
         },
     ) {
         val label = enterKey.label
-        if (label != null) KeyLabel(label, tint, KeyMetrics.WordSize) else KeyIcon(enterKey.icon, tint)
+        if (label != null) KeyLabel(label, tint, board.metrics.wordSize) else KeyIcon(enterKey.icon, tint)
     }
 }
 
@@ -546,7 +673,7 @@ private suspend fun AwaitPointerEventScope.trackChar(board: Board, touch: KeyTou
     board.begin(touch, text)
     board.feedback.key()
     if (board.prefs.popups) board.popup = KeyPopup(touch, touch.key, text)
-    if (withTimeoutOrNull(LONG_PRESS_MS) { awaitRelease(id) } == null) {
+    if (withTimeoutOrNull(board.prefs.longPressMs.toLong()) { awaitRelease(id) } == null) {
         // A null pending text means another key went down and this one already typed.
         if (touch.pending != null && alternates.isNotEmpty()) chooseAlternate(board, touch, id, alternates) else awaitRelease(id)
     }
@@ -584,7 +711,7 @@ private suspend fun AwaitPointerEventScope.chooseAlternate(board: Board, touch: 
 private suspend fun AwaitPointerEventScope.trackSpace(board: Board, touch: KeyTouch, id: PointerId) {
     board.begin(touch, SPACE)
     board.feedback.space()
-    if (withTimeoutOrNull(LONG_PRESS_MS) { awaitRelease(id) } == null) {
+    if (withTimeoutOrNull(board.prefs.longPressMs.toLong()) { awaitRelease(id) } == null) {
         if (touch.pending != null && board.prefs.trackpad) {
             touch.pending = null
             trackCursor(board, id)
@@ -629,12 +756,12 @@ private suspend fun AwaitPointerEventScope.trackBackspace(board: Board, id: Poin
     board.flush()
     board.feedback.delete()
     board.actions.backspace()
-    if (withTimeoutOrNull(LONG_PRESS_MS) { awaitRelease(id) } != null) return
+    if (withTimeoutOrNull(board.prefs.longPressMs.toLong()) { awaitRelease(id) } != null) return
     var repeats = 0
     while (true) {
         val words = repeats >= DELETE_WORD_AFTER
         if (words) board.actions.deleteWord() else board.actions.backspace()
-        board.feedback.delete()
+        board.feedback.repeat()
         repeats++
         if (withTimeoutOrNull(if (words) DELETE_WORD_MS else DELETE_REPEAT_MS) { awaitRelease(id) } != null) return
     }
@@ -693,32 +820,44 @@ private fun PopupLayer(board: Board) {
 }
 
 @Composable
-private fun Toolbar(state: KeyboardState, micMode: MicMode, model: KeyboardViewModel, board: Board) {
+private fun Toolbar(state: KeyboardState, prefs: KeyboardPrefs, model: KeyboardViewModel, board: Board, panel: Panel, show: (Panel) -> Unit) {
     val flow = state.phase in FlowPhases
     Row(
         Modifier
             .fillMaxWidth()
-            .height(KeyMetrics.BarHeight)
+            .height(board.metrics.barHeight)
             .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        if (flow) {
-            Spacer(Modifier.size(44.dp, 40.dp))
-        } else {
-            ToolbarButton(board, R.drawable.ms_settings, "Hushpen settings", onClick = board.actions.openApp)
-        }
-        VoiceSlot(Modifier.weight(1f), state, micMode, model, board)
-        if (flow) {
-            Spacer(Modifier.size(44.dp, 40.dp))
-        } else {
-            ToolbarButton(board, R.drawable.ms_undo, "Undo", enabled = state.canUndo, tonal = state.canUndo, onClick = board.actions.undo)
+        VoiceSlot(Modifier.weight(1f), state, prefs.micMode, model, board)
+        if (!flow) {
+            Row(Modifier.widthIn(max = 220.dp).horizontalScroll(rememberScrollState())) {
+                prefs.pins.forEach { item -> PinButton(item, state, model, board, panel, show) }
+            }
         }
     }
 }
 
 @Composable
-private fun ToolbarButton(board: Board, icon: Int, description: String, onClick: () -> Unit, enabled: Boolean = true, tonal: Boolean = false) {
+private fun PinButton(item: ToolbarItem, state: KeyboardState, model: KeyboardViewModel, board: Board, panel: Panel, show: (Panel) -> Unit) {
+    when (item) {
+        ToolbarItem.Clipboard -> ToolbarButton(board, item.painter(), item.label, tonal = panel == Panel.Clipboard, onClick = { show(Panel.Clipboard) })
+        ToolbarItem.Presets -> ToolbarButton(board, item.painter(), item.label, tonal = panel == Panel.Presets, onClick = { show(Panel.Presets) })
+        ToolbarItem.Language -> ToolbarButton(board, item.painter(), item.label, tonal = panel == Panel.Language, onClick = { show(Panel.Language) })
+        ToolbarItem.QuickSettings -> ToolbarButton(board, item.painter(), item.label, tonal = panel == Panel.Quick, onClick = { show(Panel.Quick) })
+        ToolbarItem.PasteLast -> ToolbarButton(board, item.painter(), item.label, onClick = model::pasteLast)
+        ToolbarItem.Undo -> ToolbarButton(board, item.painter(), item.label, enabled = state.canUndo, tonal = state.canUndo, onClick = board.actions.undo)
+        ToolbarItem.Edit -> ToolbarButton(board, item.painter(), item.label, enabled = state.hasSelection && state.canDictate, onClick = model::editSelection)
+        ToolbarItem.KeyboardPicker -> ToolbarButton(board, item.painter(), item.label, onClick = board.actions.showKeyboardPicker)
+        ToolbarItem.ReadAloud -> if (state.canSpeak) {
+            val painter = if (state.speaking) rememberVectorPainter(KeyIcons.Stop) else item.painter()
+            ToolbarButton(board, painter, if (state.speaking) "Stop reading" else item.label, enabled = state.hasSelection || state.speaking, tonal = state.speaking, onClick = model::readAloud)
+        }
+    }
+}
+
+@Composable
+internal fun ToolbarButton(board: Board, painter: Painter, description: String, onClick: () -> Unit, enabled: Boolean = true, tonal: Boolean = false) {
     val style = board.style
     Box(
         Modifier
@@ -733,7 +872,7 @@ private fun ToolbarButton(board: Board, icon: Int, description: String, onClick:
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            painterResource(icon),
+            painter,
             contentDescription = null,
             tint = if (tonal) style.label else style.icon,
             modifier = Modifier.size(22.dp).alpha(if (enabled) 1f else .36f),
@@ -804,14 +943,20 @@ private fun VoiceSlot(modifier: Modifier, state: KeyboardState, micMode: MicMode
                     model.cancel()
                 }
                 Spacer(Modifier.width(7.dp))
-                Wave(ripple = false)
+                Listening(model)
                 Spacer(Modifier.width(7.dp))
                 PillButton("Finish", R.drawable.ms_check, Color.White, FlowFill) {
                     board.feedback.key()
                     model.toggle()
                 }
             }
-            "transcribing", "cleaning", "inserting" -> FlowPill(Modifier.padding(horizontal = 26.dp)) { Wave(ripple = true) }
+            "transcribing", "cleaning", "inserting" -> FlowPill(Modifier.padding(horizontal = 26.dp)) {
+                Wave(ripple = true)
+                if (state.editing) {
+                    Spacer(Modifier.width(10.dp))
+                    Text("Rewriting", color = FlowLabel, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                }
+            }
             "cancelled" -> FlowPill {
                 Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
                     Box(Modifier.size(30.dp).background(FlowButton, CircleShape), contentAlignment = Alignment.Center) {
@@ -828,6 +973,24 @@ private fun VoiceSlot(modifier: Modifier, state: KeyboardState, micMode: MicMode
             }
             else -> VoiceBar(state, micMode, board.style, pressed)
         }
+    }
+}
+
+@Composable
+private fun RowScope.Listening(model: KeyboardViewModel) {
+    val partial by model.partial.collectAsState()
+    if (partial.isBlank()) {
+        Wave(ripple = false)
+    } else {
+        Text(
+            partial,
+            color = FlowLabel,
+            fontSize = 14.sp,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.StartEllipsis,
+            modifier = Modifier.weight(1f, fill = false).widthIn(min = 122.dp).clearAndSetSemantics {},
+        )
     }
 }
 
@@ -871,6 +1034,7 @@ private fun VoiceBar(state: KeyboardState, micMode: MicMode, style: KeyboardStyl
         notice != null -> Triple(R.drawable.ms_error, style.error, notice)
         state.phase == "failed" -> Triple(R.drawable.ms_error, style.error, "Dictation failed")
         !state.canDictate -> Triple(R.drawable.ms_mic_fill, style.label.copy(alpha = .5f), "Dictation is off in password fields")
+        state.hasSelection -> Triple(R.drawable.ms_mic_fill, style.action, "Say how to change the selection")
         else -> Triple(
             R.drawable.ms_mic_fill,
             style.action,
@@ -926,7 +1090,7 @@ private fun FlowPill(modifier: Modifier = Modifier, content: @Composable RowScop
  * Sets the button's accessibility click itself. In the IME window an accessibility click on a
  * plain clickable never reached its lambda, while explicit semantics work, as on the keys.
  */
-private fun Modifier.actionSemantics(description: String, enabled: Boolean, onClick: () -> Unit) = clearAndSetSemantics {
+internal fun Modifier.actionSemantics(description: String, enabled: Boolean, onClick: () -> Unit) = clearAndSetSemantics {
     contentDescription = description
     role = Role.Button
     if (enabled) {
