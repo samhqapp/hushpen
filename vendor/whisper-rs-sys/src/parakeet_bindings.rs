@@ -169,6 +169,12 @@ unsafe extern "C" {
         n_threads: ::std::os::raw::c_int,
     ) -> *mut hushpen_cohere_model;
     pub fn hushpen_cohere_free(model: *mut hushpen_cohere_model);
+    pub fn hushpen_device_probe(
+        use_gpu: bool,
+        n_threads: ::std::os::raw::c_int,
+        name: *mut ::std::os::raw::c_char,
+        name_cap: usize,
+    ) -> f64;
     pub fn hushpen_cohere_gpu(model: *const hushpen_cohere_model) -> bool;
     pub fn hushpen_cohere_supports(
         model: *mut hushpen_cohere_model,

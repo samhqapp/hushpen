@@ -2,7 +2,7 @@
 //!
 //! Models: `HUSHPEN_TEST_LLM` (a GGUF file, for the default model), or the file names below in
 //! `$HUSHPEN_TEST_FIXTURES/llm/`, `$HUSHPEN_TEST_ASSETS/models/llm/`, or `HUSHPEN_TEST_LLM_DIR`.
-//! `HUSHPEN_TEST_GPU=1` turns on the GPU (Metal, macOS only).
+//! `HUSHPEN_TEST_GPU=1` turns on the GPU (Metal, or Vulkan and CUDA when built with them).
 //! `HUSHPEN_TEST_THREADS` sets the thread count (default 2).
 #![cfg(feature = "heavy")]
 
@@ -115,6 +115,12 @@ impl Worker {
                     backend,
                     if cfg!(target_os = "macos") {
                         "metal"
+                    } else if std::env::var_os("HUSHPEN_DISABLE_GPU").is_some() {
+                        "cpu"
+                    } else if cfg!(feature = "cuda") {
+                        "cuda"
+                    } else if cfg!(feature = "vulkan") {
+                        "vulkan"
                     } else {
                         "cpu"
                     }

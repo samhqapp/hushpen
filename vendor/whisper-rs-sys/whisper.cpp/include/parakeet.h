@@ -71,6 +71,11 @@ extern "C" {
     PARAKEET_API const char * hushpen_cohere_error(void);
     PARAKEET_API const char * hushpen_cohere_transcribe(struct hushpen_cohere_model * model, const float * pcm, int n, const char * lang);
 
+    // Times a small fixed graph on the first GPU device (use_gpu) or on the CPU. Returns the
+    // median milliseconds, or -1 when there is no such device or the run fails. The device
+    // description goes into name.
+    PARAKEET_API double hushpen_device_probe(bool use_gpu, int n_threads, char * name, size_t name_cap);
+
     typedef int32_t parakeet_pos;
     typedef int32_t parakeet_token;
     typedef int32_t parakeet_seq_id;

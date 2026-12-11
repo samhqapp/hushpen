@@ -108,13 +108,14 @@ pub fn whisper_cpp_version() -> &'static str {
 }
 
 pub(crate) fn gpu_backend_present() -> bool {
+    // An APU such as Vega 8 registers as an integrated GPU, and whisper.cpp uses it too.
+    [
+        whisper_rs_sys::ggml_backend_dev_type_GGML_BACKEND_DEVICE_TYPE_GPU,
+        whisper_rs_sys::ggml_backend_dev_type_GGML_BACKEND_DEVICE_TYPE_IGPU,
+    ]
+    .into_iter()
     // SAFETY: a pure lookup in the ggml backend registry.
-    unsafe {
-        !whisper_rs_sys::ggml_backend_dev_by_type(
-            whisper_rs_sys::ggml_backend_dev_type_GGML_BACKEND_DEVICE_TYPE_GPU,
-        )
-        .is_null()
-    }
+    .any(|kind| unsafe { !whisper_rs_sys::ggml_backend_dev_by_type(kind).is_null() })
 }
 
 /// One model held in memory. Keep it alive between jobs so dictation stays warm.

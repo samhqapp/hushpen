@@ -22,13 +22,16 @@ pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
     let options = super::parse_args(args)?;
     if options.formats.is_some() || options.test_feed {
         return Err(
-            "package-host accepts --target, --out, --skip-build, and --native only".into(),
+            "package-host accepts --target, --out, --skip-build, --native, and --cuda only".into(),
         );
     }
     let host = Target::host()?;
     let target = options.target.unwrap_or(host);
     if !target.is_linux() || host != target {
         return Err("build each Linux host archive on its own native Linux runner".into());
+    }
+    if options.cuda && target != Target::LinuxArm64 {
+        return Err("--cuda builds the NVIDIA Jetson archive: run it on the Jetson (arm64)".into());
     }
     if !options.skip_build {
         let mut cargo = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
@@ -39,21 +42,22 @@ pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
             // 0.52 s median; only its slowest jobs got faster.
             cargo.env("RUSTFLAGS", "-C target-cpu=native");
         }
+        cargo.current_dir(root).args([
+            "build",
+            "--release",
+            "--locked",
+            "-p",
+            "hushpen-host",
+            "-p",
+            "hushpen-engine",
+            "-p",
+            "hushpen-llm",
+        ]);
+        if let Some(features) = super::gpu_features(target, options.cuda) {
+            cargo.args(["--features", features]);
+        }
         run_tool(
-            cargo
-                .current_dir(root)
-                .args([
-                    "build",
-                    "--release",
-                    "--locked",
-                    "-p",
-                    "hushpen-host",
-                    "-p",
-                    "hushpen-engine",
-                    "-p",
-                    "hushpen-llm",
-                ])
-                .env("GGML_NATIVE", "OFF"),
+            cargo.env("GGML_NATIVE", "OFF"),
             "cargo build --release for the host",
         )?;
     }
@@ -68,7 +72,11 @@ pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
     {
         return Err(format!("the host binary version does not match {version}"));
     }
-    let suffix = if options.native { "-native" } else { "" };
+    let suffix = match (options.native, options.cuda) {
+        (_, true) => "-cuda",
+        (true, false) => "-native",
+        (false, false) => "",
+    };
     let dist = options.out.unwrap_or_else(|| {
         output
             .join("dist")

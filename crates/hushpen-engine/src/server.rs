@@ -444,7 +444,21 @@ impl Worker {
             gpu: model.gpu && self.gpu_available,
             threads: model.threads.max(1),
         };
-        let engine = (self.loader)(&model.path, options)?;
+        let engine = match (self.loader)(&model.path, options) {
+            // A GPU that loads but fails a model (driver, memory, a missing shader) costs speed,
+            // not the model: load again on the CPU.
+            Err(problem) if options.gpu => {
+                eprintln!("engine: gpu load failed, using the cpu: {problem}");
+                (self.loader)(
+                    &model.path,
+                    LoadOptions {
+                        gpu: false,
+                        ..options
+                    },
+                )?
+            }
+            other => other?,
+        };
         *lock(&self.held_model) = File::open(&model.path).ok();
         Ok(engine)
     }

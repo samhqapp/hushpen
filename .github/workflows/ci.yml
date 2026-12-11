@@ -278,7 +278,7 @@ jobs:
             libfontconfig-dev libfreetype-dev libwayland-dev libxkbcommon-dev \
             libxkbcommon-x11-dev libx11-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev \
             libxi-dev libxrandr-dev libasound2-dev libvulkan-dev libdbus-1-dev \
-            rpm cpio squashfs-tools file desktop-file-utils binutils
+            rpm cpio squashfs-tools file desktop-file-utils binutils glslc spirv-headers
       - name: Cache the packager binaries
         id: tools
         uses: actions/cache@v4
@@ -453,7 +453,7 @@ jobs:
             libfontconfig-dev libfreetype-dev libwayland-dev libxkbcommon-dev \
             libxkbcommon-x11-dev libx11-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev \
             libxi-dev libxrandr-dev libasound2-dev libvulkan-dev libdbus-1-dev \
-            rpm cpio squashfs-tools file desktop-file-utils binutils
+            rpm cpio squashfs-tools file desktop-file-utils binutils glslc spirv-headers
       - name: Cache the packager binaries
         id: tools
         uses: actions/cache@v4

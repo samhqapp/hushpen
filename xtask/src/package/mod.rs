@@ -52,6 +52,8 @@ struct Options {
     /// `package-host` only: builds for this machine's own CPU (`-C target-cpu=native`), for a
     /// fixed server. Such an archive never ships, because it can crash on another CPU.
     native: bool,
+    /// `package-host` on Linux arm64 only: the NVIDIA Jetson archive, with the models on CUDA.
+    cuda: bool,
 }
 
 fn parse_args(args: &[String]) -> Result<Options, String> {
@@ -62,6 +64,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         skip_build: false,
         test_feed: false,
         native: false,
+        cuda: false,
     };
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
@@ -79,6 +82,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
             "--skip-build" => options.skip_build = true,
             "--test-feed" => options.test_feed = true,
             "--native" => options.native = true,
+            "--cuda" => options.cuda = true,
             other => return Err(format!("unknown package argument {other:?}\n{USAGE}")),
         }
     }
@@ -256,6 +260,17 @@ pub fn first_file_with_extension(dir: &Path, extension: &str) -> Result<PathBuf,
         .ok_or_else(|| format!("no *{extension} file in {}", dir.display()))
 }
 
+/// The GPU backend the model workers are built with (D-65): Vulkan on Linux x64, which opens
+/// libvulkan at run time and falls back to the CPU; CUDA for an NVIDIA Jetson host archive
+/// (`package-host --cuda`). Linux arm64 servers (oci2) have no GPU and stay CPU only.
+fn gpu_features(target: Target, cuda: bool) -> Option<&'static str> {
+    match (target, cuda) {
+        (Target::LinuxArm64, true) => Some("hushpen-engine/cuda,hushpen-llm/cuda"),
+        (Target::LinuxX64, false) => Some("hushpen-engine/vulkan,hushpen-llm/vulkan"),
+        _ => None,
+    }
+}
+
 fn build_binaries(root: &Path, test_feed: bool) -> Result<(), String> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let mut command = Command::new(cargo);
@@ -274,6 +289,9 @@ fn build_binaries(root: &Path, test_feed: bool) -> Result<(), String> {
     ]);
     if test_feed {
         command.args(["--features", "hushpen-app/update-test-feed"]);
+    }
+    if let Some(features) = gpu_features(Target::host()?, false) {
+        command.args(["--features", features]);
     }
     if cfg!(target_os = "macos") {
         // Line tables go into `target/release/<bin>.dSYM` (dsymutil runs before the strip), so
@@ -344,8 +362,10 @@ fn write_sums(dist: &Path, artifacts: &[PathBuf]) -> Result<(), String> {
 
 pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
     let options = parse_args(args)?;
-    if options.native {
-        return Err("--native is for package-host only: installers must run on any CPU".into());
+    if options.native || options.cuda {
+        return Err(
+            "--native and --cuda are for package-host only: installers must run on any CPU".into(),
+        );
     }
     let target = match options.target {
         Some(target) => target,
@@ -468,6 +488,22 @@ mod tests {
         assert!(options.test_feed);
         assert!(!parse_args(&args(&[])).unwrap().test_feed);
         assert!(parse_args(&args(&["--native"])).unwrap().native);
+        assert!(parse_args(&args(&["--cuda"])).unwrap().cuda);
+    }
+
+    #[test]
+    fn workers_get_vulkan_on_linux_x64_and_cuda_only_for_the_jetson() {
+        assert_eq!(
+            gpu_features(Target::LinuxX64, false),
+            Some("hushpen-engine/vulkan,hushpen-llm/vulkan")
+        );
+        assert_eq!(gpu_features(Target::LinuxArm64, false), None);
+        assert_eq!(
+            gpu_features(Target::LinuxArm64, true),
+            Some("hushpen-engine/cuda,hushpen-llm/cuda")
+        );
+        assert_eq!(gpu_features(Target::MacosArm64, false), None);
+        assert_eq!(gpu_features(Target::WindowsX64, false), None);
         assert!(run(Path::new("."), &args(&["--native"])).is_err());
     }
 

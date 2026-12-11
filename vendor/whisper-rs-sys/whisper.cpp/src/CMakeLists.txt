@@ -195,6 +195,7 @@ add_library(parakeet
             ../include/parakeet.h
             parakeet-arch.h
             parakeet.cpp
+            hushpen_probe.cpp
             )
 
 add_subdirectory(unified)

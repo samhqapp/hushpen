@@ -11,6 +11,9 @@ mod cpu;
 mod eager;
 mod engine_log;
 mod entry;
+// Calls the device probe of the vendored whisper.cpp tree.
+#[allow(unsafe_code)]
+pub mod gpu_pick;
 mod in_process;
 mod link;
 mod llm_client;
