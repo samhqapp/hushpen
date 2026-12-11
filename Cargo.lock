@@ -7221,8 +7221,8 @@ dependencies = [
 
 [[package]]
 name = "sam-permissions"
-version = "0.1.0"
-source = "git+https://github.com/samhqapp/sam-permissions-rs?tag=v0.1.0#44dcf589cb26fcb31c3cef7586d39a082317baac"
+version = "0.1.1"
+source = "git+https://github.com/samhqapp/sam-permissions-rs?tag=v0.1.1#3294a9502fb55bed60377e8781f9a1dfc35d8747"
 dependencies = [
  "block2 0.6.2",
  "objc2 0.6.4",
