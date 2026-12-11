@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -100,18 +101,20 @@ fun ListScreen(
                     end = padding.calculateEndPadding(direction),
                 )
                 .verticalScroll(rememberScrollState())
-                // Room for the floating action button over the last row.
                 .padding(bottom = padding.calculateBottomPadding() + 96.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (onBack == null) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.displaySmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(start = 24.dp, top = 26.dp, end = 24.dp, bottom = 18.dp).semantics { heading() },
-                )
+            Column(Modifier.widthIn(max = ContentMaxWidth).fillMaxWidth()) {
+                if (onBack == null) {
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.displaySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(start = 24.dp, top = 26.dp, end = 24.dp, bottom = 18.dp).semantics { heading() },
+                    )
+                }
+                content()
             }
-            content()
         }
     }
 }

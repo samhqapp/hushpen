@@ -35,7 +35,7 @@ import com.mandalsuraj.hushpen.ui.SectionHeader
 import com.mandalsuraj.hushpen.ui.ToggleItem
 
 @Composable
-fun SettingsScreen(model: SettingsViewModel, onDictionary: () -> Unit, onLicenses: () -> Unit, onBack: () -> Unit) {
+fun SettingsScreen(model: SettingsViewModel, onOpen: (Screen) -> Unit, onLicenses: () -> Unit, onBack: () -> Unit) {
     val cleanup by model.cleanupEnabled.collectAsStateWithLifecycle()
     val available by model.systemAvailable.collectAsStateWithLifecycle()
     val keys by model.keyboardPrefs.collectAsStateWithLifecycle()
@@ -73,7 +73,7 @@ fun SettingsScreen(model: SettingsViewModel, onDictionary: () -> Unit, onLicense
         SectionHeader("Dictation")
         ListGroup {
             choice("Language", languageLabel(dictation.language, languages), R.drawable.ms_language) { choosingLanguage = true }
-            choice("Dictionary", "Names and terms to spell your way", R.drawable.ms_search, onDictionary)
+            choice("Dictionary", "Names and terms to spell your way", R.drawable.ms_search) { onOpen(Screen.Dictionary) }
             choice("Speech threads", if (dictation.threads == 0) "Auto" else "${dictation.threads} threads", R.drawable.ms_bolt_fill) {
                 model.updateDictation { it.copy(threads = DictationPrefs.ThreadChoices.next(it.threads)) }
             }

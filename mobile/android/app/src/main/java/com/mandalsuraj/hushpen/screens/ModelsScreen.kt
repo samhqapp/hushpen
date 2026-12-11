@@ -23,6 +23,7 @@ import com.mandalsuraj.hushpen.R
 import com.mandalsuraj.hushpen.core.Model
 import com.mandalsuraj.hushpen.core.ModelKind
 import com.mandalsuraj.hushpen.core.ModelStatus
+import com.mandalsuraj.hushpen.download.DownloadStatus
 import com.mandalsuraj.hushpen.ui.GroupFooter
 import com.mandalsuraj.hushpen.ui.GroupItem
 import com.mandalsuraj.hushpen.ui.ListGroup
@@ -30,13 +31,15 @@ import com.mandalsuraj.hushpen.ui.ListScreen
 import com.mandalsuraj.hushpen.ui.Notices
 import com.mandalsuraj.hushpen.ui.ReadyMark
 import com.mandalsuraj.hushpen.ui.SectionHeader
+import com.mandalsuraj.hushpen.ui.readable
 
 @Composable
-fun ModelsScreen(model: ModelsViewModel, settings: SettingsViewModel, onBack: () -> Unit) {
+fun ModelsScreen(model: ModelsViewModel, settings: SettingsViewModel, beforeDownload: () -> Unit, onBack: () -> Unit) {
     val catalog by model.models.collectAsStateWithLifecycle()
     val selected by model.selectedModel.collectAsStateWithLifecycle()
     val selectedCleanup by model.selectedCleanupModel.collectAsStateWithLifecycle()
     val download by model.download.collectAsStateWithLifecycle()
+    val status by model.status.collectAsStateWithLifecycle()
     val notice by model.notice.collectAsStateWithLifecycle()
     val cleanup by settings.cleanupEnabled.collectAsStateWithLifecycle()
     val available by settings.systemAvailable.collectAsStateWithLifecycle()
@@ -57,7 +60,7 @@ fun ModelsScreen(model: ModelsViewModel, settings: SettingsViewModel, onBack: ()
         SectionHeader("Speech to Text")
         ListGroup {
             speech.forEach { entry ->
-                row { shape -> SpeechModelRow(shape, entry, selected, download, model) }
+                row { shape -> SpeechModelRow(shape, entry, selected, download, status, model, beforeDownload) }
             }
         }
         GroupFooter("Tap a downloaded model to use it for the keyboard and paired desktops.")
@@ -80,7 +83,7 @@ fun ModelsScreen(model: ModelsViewModel, settings: SettingsViewModel, onBack: ()
                     }
                 }
                 local.forEach { entry ->
-                    row { shape -> SpeechModelRow(shape, entry, selectedCleanup, download, model) }
+                    row { shape -> SpeechModelRow(shape, entry, selectedCleanup, download, status, model, beforeDownload) }
                 }
             }
             GroupFooter("The system model is used first. Otherwise, cleanup uses your downloaded model.")
@@ -89,14 +92,33 @@ fun ModelsScreen(model: ModelsViewModel, settings: SettingsViewModel, onBack: ()
 }
 
 @Composable
-private fun SpeechModelRow(shape: Shape, entry: Model, selected: String, download: DownloadState, model: ModelsViewModel) {
-    val active = download.modelId == entry.id
+private fun SpeechModelRow(
+    shape: Shape,
+    entry: Model,
+    selected: String,
+    download: DownloadState,
+    status: DownloadStatus,
+    model: ModelsViewModel,
+    beforeDownload: () -> Unit,
+) {
+    val active = download.modelId == entry.id || status.modelId == entry.id
+    val queued = entry.id in status.queued
     val ready = entry.status == ModelStatus.READY
+    val failure = status.failureFor(entry.id)?.takeIf { !ready && !active }
     val inUse = ready && entry.id == selected
     val fraction = if (download.total > 0u) (download.done.toDouble() / download.total.toDouble()).toFloat() else 0f
-    val status = when {
+    val start = {
+        beforeDownload()
+        model.download(entry.id)
+    }
+    val line = when {
+        active && status.waitingForNetwork -> "Waiting for a network connection"
+        active && status.retryInMs > 0 -> "Connection lost. Trying again"
         active && download.verifying -> "Checking the file"
-        active -> "Downloading ${sizeLabel(download.done)} of ${sizeLabel(download.total)}"
+        active && download.total > 0u -> "Downloading ${sizeLabel(download.done)} of ${sizeLabel(download.total)}"
+        active -> "Starting the download"
+        queued -> "Queued"
+        failure != null -> "Download failed. ${readable(failure.message)}"
         else -> listOfNotNull(
             sizeLabel(entry.bytes),
             "Recommended".takeIf { entry.recommended },
@@ -108,29 +130,31 @@ private fun SpeechModelRow(shape: Shape, entry: Model, selected: String, downloa
             },
         ).joinToString(" · ")
     }
+    val problem = failure != null || (entry.status == ModelStatus.DAMAGED && !active)
     GroupItem(
         shape = shape,
         headline = entry.name,
-        supporting = "${if (entry.kind == ModelKind.CLEANUP) "Text cleanup on this phone" else speechPurpose(entry)}\n$status",
+        supporting = "${if (entry.kind == ModelKind.CLEANUP) "Text cleanup on this phone" else speechPurpose(entry)}\n$line",
         supportingLines = 2,
-        supportingColor = if (entry.status == ModelStatus.DAMAGED && !active) MaterialTheme.colorScheme.error else Color.Unspecified,
+        supportingColor = if (problem) MaterialTheme.colorScheme.error else Color.Unspecified,
         icon = if (entry.kind == ModelKind.CLEANUP) R.drawable.ms_auto_awesome else R.drawable.ms_graphic_eq,
         modifier = Modifier.testTag("models.${entry.id}").then(if (ready && !inUse) Modifier.clickable { model.select(entry.id) } else Modifier),
         below = if (active) {
             {
                 val bar = Modifier.fillMaxWidth().padding(top = 8.dp)
-                if (download.verifying || download.total == 0uL) LinearProgressIndicator(bar) else LinearProgressIndicator(progress = { fraction }, modifier = bar)
+                if (download.verifying || download.total == 0uL || download.modelId != entry.id) LinearProgressIndicator(bar) else LinearProgressIndicator(progress = { fraction }, modifier = bar)
             }
         } else null,
         trailing = {
             when {
-                active -> IconButton(onClick = { model.cancelDownload() }) {
+                active || queued -> IconButton(onClick = { model.cancelDownload() }) {
                     Icon(painterResource(R.drawable.ms_close), contentDescription = "Cancel download")
                 }
                 inUse -> ReadyMark("In use")
                 ready -> TextButton(onClick = { model.select(entry.id) }) { Text("Use") }
                 entry.status == ModelStatus.NEEDS_VERIFICATION -> TextButton(onClick = { model.verify(entry.id) }) { Text("Verify") }
-                else -> IconButton(onClick = { model.download(entry.id) }, enabled = download.modelId == null) {
+                failure != null -> TextButton(onClick = start) { Text("Retry") }
+                else -> IconButton(onClick = start) {
                     Icon(painterResource(R.drawable.ms_download), contentDescription = "Download ${entry.name}")
                 }
             }

@@ -76,6 +76,7 @@ dependencies {
     implementation(libs.lifecycle.runtime.compose)
     implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.lifecycle.service)
+    implementation(libs.navigation.compose)
     implementation(libs.coroutines.android)
     implementation(libs.jna) { artifact { type = "aar"; extension = "aar" } }
     implementation(libs.camera.core)
@@ -93,4 +94,5 @@ dependencies {
     androidTestImplementation(libs.androidx.test.junit)
     androidTestImplementation(libs.espresso.core)
     debugImplementation(libs.compose.ui.test.manifest)
+    debugImplementation(libs.leakcanary)
 }

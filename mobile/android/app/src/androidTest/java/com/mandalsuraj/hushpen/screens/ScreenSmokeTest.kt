@@ -53,14 +53,23 @@ class ScreenSmokeTest {
         }
         pressBack()
         compose.onNodeWithContentDescription("Back").performClick()
-        compose.onNodeWithText("Devices").performScrollTo().performClick()
-        compose.onNodeWithText("No paired desktops.").performScrollTo().assertIsDisplayed()
-        pressBack()
         compose.onNodeWithText("Models").performScrollTo().performClick()
         compose.onNodeWithText("Speech to Text").assertIsDisplayed()
         compose.onNodeWithContentDescription("Refresh").assertIsDisplayed()
         compose.waitUntil(15_000) {
             compose.onAllNodesWithText("Parakeet", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    @Test fun backPopsToTheScreenBelowWithoutStackingCopies() {
+        compose.onNodeWithText("Settings").performScrollTo().performClick()
+        compose.onNodeWithText("Dictionary").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Open-source licenses").fetchSemanticsNodes().isNotEmpty() }
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithText("Hushpen").assertIsDisplayed()
+        compose.onNodeWithText("Settings").performScrollTo().performClick()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithText("Hushpen").assertIsDisplayed()
     }
 }

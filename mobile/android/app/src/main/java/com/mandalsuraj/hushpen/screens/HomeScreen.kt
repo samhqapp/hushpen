@@ -18,8 +18,8 @@ import com.mandalsuraj.hushpen.R
 import com.mandalsuraj.hushpen.core.Model
 import com.mandalsuraj.hushpen.core.ModelKind
 import com.mandalsuraj.hushpen.core.ModelStatus
+import com.mandalsuraj.hushpen.download.DownloadStatus
 import com.mandalsuraj.hushpen.ui.GroupItem
-import com.mandalsuraj.hushpen.ui.HushpenSwitch
 import com.mandalsuraj.hushpen.ui.ListGroup
 import com.mandalsuraj.hushpen.ui.ListScreen
 import com.mandalsuraj.hushpen.ui.Notices
@@ -29,26 +29,23 @@ import com.mandalsuraj.hushpen.ui.ReadyMark
 fun HomeScreen(
     onboarding: OnboardingViewModel,
     models: ModelsViewModel,
-    devices: DevicesViewModel,
     onMicrophone: () -> Unit,
     onKeyboardSettings: () -> Unit,
     onKeyboardPicker: () -> Unit,
-    onServing: (Boolean) -> Unit,
+    beforeDownload: () -> Unit,
     onOpen: (Screen) -> Unit,
 ) {
     val setup by onboarding.state.collectAsStateWithLifecycle()
     val catalog by models.models.collectAsStateWithLifecycle()
     val selected by models.selectedModel.collectAsStateWithLifecycle()
     val download by models.download.collectAsStateWithLifecycle()
+    val status by models.status.collectAsStateWithLifecycle()
     val modelNotice by models.notice.collectAsStateWithLifecycle()
-    val server by devices.server.collectAsStateWithLifecycle()
-    val clients by devices.pairedClients.collectAsStateWithLifecycle()
-    val deviceNotice by devices.notice.collectAsStateWithLifecycle()
     val speech = catalog.filter { it.kind == ModelKind.SPEECH }
     val current = speech.firstOrNull { it.id == selected } ?: speech.firstOrNull { it.recommended }
 
     ListScreen(title = "Hushpen") {
-        Notices(listOfNotNull(modelNotice, deviceNotice, server.notice))
+        Notices(listOfNotNull(modelNotice))
         ListGroup {
             row { shape ->
                 val ready = setup.keyboardEnabled && setup.keyboardSelected
@@ -82,20 +79,7 @@ fun HomeScreen(
                     },
                 )
             }
-            row { shape -> SpeechModelSetup(shape, current, download, models, onOpen) }
-        }
-        Spacer(Modifier.height(16.dp))
-        ListGroup {
-            row { shape ->
-                GroupItem(
-                    shape = shape,
-                    headline = "Server mode",
-                    supporting = if (server.running) "Serving on port ${server.port}" else "Share models with your computer",
-                    icon = R.drawable.ms_sensors,
-                    modifier = Modifier.clickable { if (server.running) onOpen(Screen.Server) else onServing(true) },
-                    trailing = { HushpenSwitch(server.running, onCheckedChange = onServing) },
-                )
-            }
+            row { shape -> SpeechModelSetup(shape, current, download, status, models, beforeDownload, onOpen) }
         }
         Spacer(Modifier.height(16.dp))
         ListGroup {
@@ -116,10 +100,10 @@ fun HomeScreen(
             row { shape ->
                 GroupItem(
                     shape = shape,
-                    headline = "Devices",
-                    supporting = if (clients.isEmpty()) "No paired desktops" else clients.joinToString { it.name },
-                    icon = R.drawable.ms_computer,
-                    modifier = Modifier.clickable { onOpen(Screen.Devices) },
+                    headline = "History",
+                    supporting = "Search, copy, and export dictations",
+                    icon = R.drawable.ms_replay,
+                    modifier = Modifier.clickable { onOpen(Screen.History) },
                 )
             }
             row { shape ->
@@ -136,17 +120,20 @@ fun HomeScreen(
 }
 
 @Composable
-private fun SpeechModelSetup(shape: Shape, current: Model?, download: DownloadState, models: ModelsViewModel, onOpen: (Screen) -> Unit) {
-    val active = current != null && download.modelId == current.id
+private fun SpeechModelSetup(shape: Shape, current: Model?, download: DownloadState, status: DownloadStatus, models: ModelsViewModel, beforeDownload: () -> Unit, onOpen: (Screen) -> Unit) {
+    val active = current != null && (download.modelId == current.id || status.modelId == current.id)
+    val failed = current != null && current.status != ModelStatus.READY && !active && status.failureFor(current.id) != null
     val fraction = if (download.total > 0u) (download.done.toDouble() / download.total.toDouble()).toFloat() else 0f
     GroupItem(
         shape = shape,
         headline = "Speech model",
         supporting = when {
             current == null -> "Loading models"
+            active && status.retryInMs > 0 -> "${current.name} · Trying again"
             active && download.verifying -> "${current.name} · Checking"
             active -> "${current.name} · Downloading ${(fraction * 100).toInt()}%"
             current.status == ModelStatus.READY -> "${current.name} · Ready"
+            failed -> "${current.name} · Download failed"
             current.status == ModelStatus.NEEDS_VERIFICATION -> "${current.name} · Not checked"
             current.status == ModelStatus.DAMAGED -> "${current.name} · Damaged"
             else -> "${current.name} · Not downloaded"
@@ -159,7 +146,10 @@ private fun SpeechModelSetup(shape: Shape, current: Model?, download: DownloadSt
                 active -> CircularProgressIndicator(progress = { fraction }, modifier = Modifier.size(28.dp))
                 current.status == ModelStatus.READY -> ReadyMark()
                 current.status == ModelStatus.NEEDS_VERIFICATION -> FilledTonalButton(onClick = { models.verify(current.id) }) { Text("Verify") }
-                else -> FilledTonalButton(onClick = { models.download(current.id) }, enabled = download.modelId == null) { Text("Download") }
+                else -> FilledTonalButton(onClick = {
+                    beforeDownload()
+                    models.download(current.id)
+                }) { Text(if (failed) "Retry" else "Download") }
             }
         },
     )

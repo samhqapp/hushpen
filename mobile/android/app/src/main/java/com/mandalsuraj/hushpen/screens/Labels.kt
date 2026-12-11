@@ -1,10 +1,36 @@
 package com.mandalsuraj.hushpen.screens
 
+import com.mandalsuraj.hushpen.R
 import com.mandalsuraj.hushpen.core.HostUnloadRule
 import com.mandalsuraj.hushpen.core.Model
 import kotlin.math.roundToLong
 
-enum class Screen { Home, Models, Devices, Settings, Dictionary, Server }
+enum class Screen(val title: String) {
+    Home("Hushpen"),
+    Models("Models"),
+    History("History"),
+    Settings("Settings"),
+    Dictionary("Dictionary"),
+    Storage("Storage"),
+    Keyboard("Keyboard"),
+    Online("Online models"),
+    Remote("Remote devices"),
+    Presets("Cleanup presets"),
+    ReadAloud("Read aloud");
+
+    val railLabel get() = if (this == Home) "Home" else title
+
+    val railIcon get() = when (this) {
+        Home -> R.drawable.ms_mic
+        Models -> R.drawable.ms_deployed_code
+        History -> R.drawable.ms_replay
+        else -> R.drawable.ms_settings
+    }
+
+    companion object {
+        val TopLevel = listOf(Home, Models, History, Settings)
+    }
+}
 
 internal fun ruleName(rule: HostUnloadRule): String = when (rule) {
     HostUnloadRule.KeepLoaded -> "Keep loaded"

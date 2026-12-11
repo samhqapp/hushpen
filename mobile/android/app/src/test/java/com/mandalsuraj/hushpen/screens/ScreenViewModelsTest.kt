@@ -8,6 +8,9 @@ import com.mandalsuraj.hushpen.core.HostUnloadRule
 import com.mandalsuraj.hushpen.core.PairedDesktop
 import com.mandalsuraj.hushpen.core.PairingState
 import com.mandalsuraj.hushpen.core.SpeechLanguage
+import com.mandalsuraj.hushpen.download.DownloadControl
+import com.mandalsuraj.hushpen.download.DownloadFailure
+import com.mandalsuraj.hushpen.download.DownloadStatus
 import com.mandalsuraj.hushpen.ime.HapticStrength
 import com.mandalsuraj.hushpen.ime.KeyboardPrefs
 import com.mandalsuraj.hushpen.server.ServerState
@@ -44,22 +47,48 @@ class ScreenViewModelsTest {
         assertEquals(OnboardingState(), model.state.value)
     }
 
-    @Test fun modelIntentsReachTheRepositoryAndCancellationIsImmediate() = runTest(dispatcher) {
+    @Test fun modelIntentsReachTheRepositoryAndDownloadsGoToTheService() = runTest(dispatcher) {
         val data = FakeModels()
-        val model = ModelsViewModel(data)
+        val downloads = FakeDownloads()
+        val model = ModelsViewModel(data, downloads)
+        model.refresh()
         advanceUntilIdle()
         model.download("base-q5_1")
-        advanceUntilIdle()
         model.select("base-q5_1")
         advanceUntilIdle()
         model.cancelDownload()
-        assertEquals(listOf("refresh", "download:base-q5_1", "select:base-q5_1", "cancel"), data.actions)
+        assertEquals(listOf("refresh", "select:base-q5_1"), data.actions)
+        assertEquals(listOf("start:base-q5_1", "cancel"), downloads.actions)
         assertEquals("base-q5_1", model.selectedModel.value)
+    }
+
+    @Test fun aDownloadFailureBelongsToItsModelAndClearsOnRetryOrDismiss() = runTest(dispatcher) {
+        val downloads = FakeDownloads()
+        val model = ModelsViewModel(FakeModels(), downloads)
+        downloads.status.value = DownloadStatus(failure = DownloadFailure("base-q5_1", "DOWNLOAD_FAILED: offline"))
+        assertEquals("DOWNLOAD_FAILED: offline", model.status.value.failureFor("base-q5_1")?.message)
+        assertEquals(null, model.status.value.failureFor("small-q5_1"))
+        model.download("base-q5_1")
+        assertEquals(null, model.status.value.failure)
+        downloads.status.value = DownloadStatus(failure = DownloadFailure("base-q5_1", "DOWNLOAD_FAILED: offline"))
+        model.dismissFailure()
+        assertEquals(null, model.status.value.failure)
+    }
+
+    @Test fun aNoticeIsNotReplayedAfterReturningToTheScreen() = runTest(dispatcher) {
+        val data = FakeModels()
+        val model = ModelsViewModel(data, FakeDownloads())
+        model.verify("base-q5_1")
+        advanceUntilIdle()
+        assertEquals("The model did not pass verification.", model.notice.value)
+        model.refresh()
+        advanceUntilIdle()
+        assertEquals(null, model.notice.value)
     }
 
     @Test fun failedVerificationLeavesAnActionableNotice() = runTest(dispatcher) {
         val data = FakeModels()
-        val model = ModelsViewModel(data)
+        val model = ModelsViewModel(data, FakeDownloads())
         advanceUntilIdle()
         model.verify("base-q5_1")
         advanceUntilIdle()
@@ -68,7 +97,7 @@ class ScreenViewModelsTest {
 
     @Test fun modelFailureKeepsTheSelectionAndCanRecover() = runTest(dispatcher) {
         val data = FakeModels()
-        val model = ModelsViewModel(data)
+        val model = ModelsViewModel(data, FakeDownloads())
         advanceUntilIdle()
         data.fail = true
         model.select("missing")
@@ -260,6 +289,17 @@ class ScreenViewModelsTest {
             selectedModel.value = id
         }
         override fun cancelDownload() { actions += "cancel" }
+    }
+
+    private class FakeDownloads : DownloadControl {
+        override val status = MutableStateFlow(DownloadStatus())
+        val actions = mutableListOf<String>()
+        override fun start(id: String) {
+            actions += "start:$id"
+            status.value = status.value.copy(failure = status.value.failure?.takeIf { it.modelId != id })
+        }
+        override fun cancel() { actions += "cancel" }
+        override fun dismiss() { status.value = status.value.copy(failure = null) }
     }
 
     private class FakeSettings : SettingsData {
