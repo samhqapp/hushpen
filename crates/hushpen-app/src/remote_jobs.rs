@@ -1,4 +1,4 @@
-//! Route jobs through paired workers, with the local worker as the final fallback.
+//! Route jobs through paired, online and local workers in priority order.
 
 use crate::controller::{CancelToken, Runner, monotonic_ms};
 use crate::storage::Storage;
@@ -401,13 +401,17 @@ impl Routing {
                 }
                 Choice::Device(id) if id == THIS_COMPUTER => {
                     let name = failed_name.or_else(|| {
-                        configured.ids().iter().find_map(|id| {
-                            self.settings
-                                .devices
-                                .iter()
-                                .find(|device| device.device.id == *id)
-                                .map(|device| device.device.name.clone())
-                        })
+                        configured
+                            .ids()
+                            .iter()
+                            .take_while(|id| *id != THIS_COMPUTER)
+                            .find_map(|id| {
+                                self.settings
+                                    .devices
+                                    .iter()
+                                    .find(|device| device.device.id == *id)
+                                    .map(|device| device.device.name.clone())
+                            })
                     });
                     if let Some(name) = name {
                         notice(remote::fallback_notice(&name));
@@ -750,6 +754,35 @@ mod tests {
             settings,
             private_key: None,
             fallback,
+        }
+    }
+
+    #[test]
+    fn local_only_reports_backoff_for_a_device_before_it() {
+        let mut routing = online_routing(Fallback::Next);
+        routing
+            .router
+            .health
+            .lock()
+            .unwrap()
+            .get_mut("box")
+            .unwrap()
+            .record(Probe::Unreachable, monotonic_ms());
+        for (ids, expected) in [
+            ([THIS_COMPUTER, "box"], None),
+            (["box", THIS_COMPUTER], Some(remote::fallback_notice("box"))),
+        ] {
+            routing.settings.routes.speech = ids.map(String::from).to_vec();
+            let mut notice = None;
+            let result = routing.run(
+                ModelKind::Speech,
+                &CancelToken::default(),
+                |_, _| panic!("device in backoff"),
+                || "local",
+                |message| notice = Some(message),
+            );
+            assert_eq!(result, Ok("local"));
+            assert_eq!(notice, expected);
         }
     }
 

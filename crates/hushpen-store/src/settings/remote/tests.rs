@@ -63,7 +63,7 @@ fn devices_routes_and_private_identity_survive_a_restart() {
     let remote = settings.remote();
     assert!(remote.enabled);
     assert_eq!(remote.devices, [phone()]);
-    assert_eq!(remote.routes.speech, ["pixel", THIS_COMPUTER]);
+    assert_eq!(remote.routes.speech, [THIS_COMPUTER, "pixel"]);
     assert_eq!(remote.routes.cleanup, ["pixel", THIS_COMPUTER]);
     let secrets = Secrets::open(root.path()).unwrap();
     assert_eq!(secrets.noise_private_key(), Some([23; 32]));

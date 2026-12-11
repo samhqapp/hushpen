@@ -210,7 +210,7 @@ fn route_section(
 
 /// A device in a route: a grip, its kind, name, model, latency, and status, then Move up and
 /// Move down. A drag of the row moves the device as the pointer passes the middle of another
-/// row. This computer stays last, so it has no grip and its arrows are off.
+/// row.
 #[expect(clippy::too_many_arguments, reason = "the parts of one row")]
 fn route_row(
     palette: Palette,
@@ -239,11 +239,23 @@ fn route_row(
         state.model(kind, device).unwrap_or_default()
     };
     let row = format!("{key}.{id}");
-    let mut reading = reading(palette, state, id);
-    if online {
-        reading = online_reading(palette, state);
-    }
-    let (live, movable) = (state.settings.enabled, device.is_some() || online);
+    let reading = if online {
+        online_reading(palette, state)
+    } else if id == THIS_COMPUTER {
+        let first = route.ids().first().is_some_and(|first| first == id);
+        Reading {
+            word: if first { "Ready" } else { "Fallback" },
+            tone: if first {
+                palette.success
+            } else {
+                palette.label_secondary
+            },
+            latency: None,
+        }
+    } else {
+        reading(palette, state, id)
+    };
+    let (live, movable) = (state.settings.enabled, route.ids().len() > 1);
     let arrows = [(true, "up", "Move up"), (false, "down", "Move down")].map(|(up, way, tip)| {
         let can_move = state.settings.enabled && route.clone().move_device(id, up);
         let control = format!("{row}.{way}");
@@ -520,13 +532,6 @@ pub(super) struct Reading {
 }
 
 pub(super) fn reading(palette: Palette, state: &Devices, id: &str) -> Reading {
-    if id == THIS_COMPUTER {
-        return Reading {
-            word: "Fallback",
-            tone: palette.label_secondary,
-            latency: None,
-        };
-    }
     // The last answer stays until the next probe replaces it (Devices probes again every
     // REPROBE while the page shows), so a row never falls back to "Checking".
     let health = state.health.get(id).cloned().unwrap_or_default();

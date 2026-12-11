@@ -36,11 +36,13 @@ fn ssh_pairing_rejects_invalid_and_non_overlay_addresses() {
 }
 
 #[test]
-fn moving_route_devices_keeps_local_last_and_stops_at_edges() {
+fn moving_route_devices_stops_only_at_edges() {
     let mut route = Route::new(vec!["phone".into(), "server".into()], false);
     assert!(!route.move_device("phone", true));
-    assert!(!route.move_device("server", false));
-    assert!(!route.move_device(THIS_COMPUTER, true));
+    assert!(!route.move_device(THIS_COMPUTER, false));
+    assert!(route.move_device(THIS_COMPUTER, true));
+    assert_eq!(route.ids(), ["phone", THIS_COMPUTER, "server"]);
+    assert!(route.move_device(THIS_COMPUTER, false));
     assert!(!route.move_device("missing", false));
     assert!(route.move_device("server", true));
     assert_eq!(route.ids(), ["server", "phone", THIS_COMPUTER]);
@@ -49,7 +51,7 @@ fn moving_route_devices_keeps_local_last_and_stops_at_edges() {
 }
 
 #[test]
-fn moving_a_device_to_a_place_keeps_local_last() {
+fn moving_a_device_can_cross_this_computer_in_either_direction() {
     let mut route = route(&["a", "b", "c"], false);
     assert!(route.move_to("c", 0));
     assert_eq!(route.ids(), ["c", "a", "b", THIS_COMPUTER]);
@@ -59,9 +61,10 @@ fn moving_a_device_to_a_place_keeps_local_last() {
         route.move_to("a", 9),
         "a place past the devices is the last of them"
     );
-    assert_eq!(route.ids(), ["c", "b", "a", THIS_COMPUTER]);
-    assert!(!route.move_to("a", 2), "the device is already there");
-    assert!(!route.move_to(THIS_COMPUTER, 0));
+    assert_eq!(route.ids(), ["c", "b", THIS_COMPUTER, "a"]);
+    assert!(!route.move_to("a", 3), "the device is already there");
+    assert!(route.move_to(THIS_COMPUTER, 0));
+    assert_eq!(route.ids(), [THIS_COMPUTER, "c", "b", "a"]);
     assert!(!route.move_to("missing", 0));
     let mut remote_only = Route::new(vec!["a".into(), "b".into()], true);
     assert!(remote_only.move_to("a", 1));
@@ -79,11 +82,36 @@ fn ready(now: u64) -> Health {
 }
 
 #[test]
-fn the_local_device_is_unique_last_and_removed_only_by_the_switch() {
+fn normalization_keeps_the_first_occurrence_of_each_device() {
     let ids = [THIS_COMPUTER, "phone", "phone", "", "server", THIS_COMPUTER];
-    assert_eq!(route(&ids, false).ids(), ["phone", "server", THIS_COMPUTER]);
+    assert_eq!(route(&ids, false).ids(), [THIS_COMPUTER, "phone", "server"]);
     assert_eq!(route(&ids, true).ids(), ["phone", "server"]);
     assert_eq!(route(&[], false).ids(), [THIS_COMPUTER]);
+}
+
+#[test]
+fn route_membership_preserves_local_and_rejects_duplicates() {
+    let mut route = route(&["phone", ONLINE], false);
+    assert!(!route.remove(THIS_COMPUTER));
+    assert!(route.remove("phone"));
+    assert!(!route.remove("phone"));
+    assert!(route.remove(ONLINE));
+    assert!(!route.insert_at(String::new(), 0));
+    assert!(!route.insert_at(THIS_COMPUTER.into(), 0));
+    assert!(route.insert_at("phone".into(), 9));
+    assert!(!route.insert_at("phone".into(), 0));
+    assert!(route.insert_at(ONLINE.into(), 1));
+    assert_eq!(route.ids(), [THIS_COMPUTER, ONLINE, "phone"]);
+}
+
+#[test]
+fn always_ready_entries_stop_probes_before_unchecked_devices() {
+    let health = BTreeMap::new();
+    for first in [THIS_COMPUTER, ONLINE] {
+        let route = route(&[first, "phone"], false);
+        assert_eq!(next_probe(&route, &health, 0), None);
+        assert_eq!(pick(&route, &health, 0), Choice::Device(first.into()));
+    }
 }
 
 #[test]
@@ -553,12 +581,12 @@ fn online_cleanup_is_picked_in_route_order_without_a_probe() {
 }
 
 #[test]
-fn online_cleanup_moves_like_a_device_and_this_computer_stays_last() {
+fn online_cleanup_moves_like_a_device() {
     let mut route = Route::new(vec!["lin1".into(), ONLINE.into()], false);
     assert!(route.move_device(ONLINE, true));
     assert_eq!(route.ids(), [ONLINE, "lin1", THIS_COMPUTER]);
     assert!(route.move_to(ONLINE, 9));
-    assert_eq!(route.ids(), ["lin1", ONLINE, THIS_COMPUTER]);
+    assert_eq!(route.ids(), ["lin1", THIS_COMPUTER, ONLINE]);
 }
 
 #[test]

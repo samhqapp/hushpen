@@ -73,8 +73,8 @@ fn switches_routes_and_forgetting_persist_without_changing_off_defaults(cx: &mut
             .move_device(ModelKind::Speech, THIS_COMPUTER, true, cx)
             .unwrap();
         assert_eq!(
-            state.settings.routes.speech.last().map(String::as_str),
-            Some(THIS_COMPUTER)
+            state.settings.routes.speech,
+            ["android", THIS_COMPUTER, "ios"]
         );
         state.set_enabled(true, cx).unwrap();
         state.set_no_local(true, cx).unwrap();
@@ -92,6 +92,37 @@ fn switches_routes_and_forgetting_persist_without_changing_off_defaults(cx: &mut
     let saved = storage.settings.remote();
     assert_eq!(saved.routes.speech, ["ios", THIS_COMPUTER]);
     assert_eq!(saved.routes.cleanup, ["ios", THIS_COMPUTER]);
+}
+
+#[gpui_kit::test]
+fn route_edits_keep_pairings_and_the_other_route(cx: &mut TestAppContext) {
+    let (_dir, storage, devices) = rig(cx);
+    devices.update(cx, |state, cx| {
+        state.add_paired(phone("ios", Os::Ios), cx).unwrap();
+        state
+            .remove_from_route(ModelKind::Speech, "ios", cx)
+            .unwrap();
+        let saved = storage.settings.remote();
+        assert_eq!(saved.devices, [phone("ios", Os::Ios)]);
+        assert_eq!(saved.routes.speech, [THIS_COMPUTER]);
+        assert_eq!(saved.routes.cleanup, ["ios", THIS_COMPUTER]);
+        state
+            .add_to_route(ModelKind::Speech, "ios", None, cx)
+            .unwrap();
+        state
+            .add_to_route(ModelKind::Cleanup, ONLINE, Some(0), cx)
+            .unwrap();
+        state
+            .remove_from_route(ModelKind::Cleanup, ONLINE, cx)
+            .unwrap();
+        assert!(!state.has_online());
+        state
+            .add_to_route(ModelKind::Cleanup, ONLINE, Some(1), cx)
+            .unwrap();
+    });
+    let saved = storage.settings.remote();
+    assert_eq!(saved.routes.speech, [THIS_COMPUTER, "ios"]);
+    assert_eq!(saved.routes.cleanup, ["ios", ONLINE, THIS_COMPUTER]);
 }
 
 #[gpui_kit::test]
@@ -426,12 +457,8 @@ fn the_arrows_move_a_device_in_one_route_and_stop_at_the_ends(cx: &mut TestAppCo
     let start = routes();
     assert_eq!(start.0, "ios,android,this-computer");
     click(cx, &view, "devices.speech.ios.up");
-    click(cx, &view, "devices.speech.this-computer.up");
-    assert_eq!(
-        routes(),
-        start,
-        "the first device and This computer stay put"
-    );
+    click(cx, &view, "devices.speech.this-computer.down");
+    assert_eq!(routes(), start);
     click(cx, &view, "devices.speech.android.up");
     assert_eq!(
         routes(),
@@ -439,7 +466,20 @@ fn the_arrows_move_a_device_in_one_route_and_stop_at_the_ends(cx: &mut TestAppCo
         "only the speech route changes"
     );
     click(cx, &view, "devices.speech.ios.down");
-    assert_eq!(routes().0, "android,ios,this-computer");
+    assert_eq!(routes().0, "android,this-computer,ios");
+    click(cx, &view, "devices.speech.this-computer.up");
+    assert_eq!(routes().0, "this-computer,android,ios");
+    cx.update_window(view.handle, |_, window, _| {
+        assert_eq!(
+            window.find("devices.speech.this-computer.status").label(),
+            Some("Ready")
+        );
+        assert_eq!(
+            window.find("devices.cleanup.this-computer.status").label(),
+            Some("Fallback")
+        );
+    })
+    .unwrap();
 }
 
 fn drag(cx: &mut TestAppContext, view: &Screen, from: &'static str, to: &'static str) {
@@ -449,9 +489,7 @@ fn drag(cx: &mut TestAppContext, view: &Screen, from: &'static str, to: &'static
 }
 
 #[gpui_kit::test]
-fn a_dragged_row_moves_as_it_passes_the_middle_of_another_and_local_stays_last(
-    cx: &mut TestAppContext,
-) {
+fn a_dragged_row_can_move_this_computer_to_the_top(cx: &mut TestAppContext) {
     let view = screen(cx, &[("android", Os::Android), ("ios", Os::Ios)]);
     let routes = || {
         let saved = view.storage.settings.remote().routes;
@@ -468,26 +506,22 @@ fn a_dragged_row_moves_as_it_passes_the_middle_of_another_and_local_stays_last(
     assert_eq!(
         routes(),
         ("android,ios,this-computer".into(), start.1.clone()),
-        "only the speech route changes, and nothing goes under This computer"
+        "only the speech route changes"
     );
     drag(
         cx,
         &view,
-        "devices.speech.this-computer",
+        "devices.speech.this-computer.grip",
         "devices.speech.android",
     );
-    assert_eq!(
-        routes().0,
-        "android,ios,this-computer",
-        "This computer has no grip and does not move"
-    );
+    assert_eq!(routes().0, "this-computer,android,ios");
     drag(
         cx,
         &view,
         "devices.speech.ios.grip",
         "devices.heading.speech",
     );
-    assert_eq!(routes().0, "ios,android,this-computer");
+    assert_eq!(routes().0, "ios,this-computer,android");
     assert!(!cx.update(|cx| cx.has_active_drag()), "the drag ends");
 }
 
