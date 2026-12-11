@@ -228,6 +228,21 @@ fn rig(
     })
 }
 
+#[gpui_kit::test]
+fn in_use_remembers_each_toggle(cx: &mut TestAppContext) {
+    let rig = rig(cx, &[], None, instant());
+    let settings = &rig.storage.settings;
+    for expanded in [true, false] {
+        rig.models.update(cx, Models::toggle_in_use);
+        assert_eq!(settings.get("ui.modelsInUseExpanded"), Some(json!(expanded)));
+        let restored = cx.update(|cx| in_use::InUse::new(settings, cx));
+        assert_eq!(restored.expanded, expanded);
+        let reopened =
+            hushpen_store::settings::SettingsStore::open(&rig.storage.data.config_dir()).unwrap();
+        assert_eq!(reopened.get("ui.modelsInUseExpanded"), Some(json!(expanded)));
+    }
+}
+
 fn state_of(cx: &mut TestAppContext, rig: &Rig, id: &str) -> ModelState {
     rig.models.read_with(cx, |models, _| {
         models.rows()[models.index_of(id).unwrap()].state

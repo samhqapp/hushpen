@@ -377,6 +377,7 @@ pub(super) static REGISTRY: &[Spec] = &[
     spec!(internal "overlay.customPos", Kind::Position, |_| Value::Null),
     spec!(internal "ui.lastView", Kind::Choice(VIEWS), |_| json!("home")),
     spec!(internal "ui.lastSettingsPage", Kind::Choice(SETTINGS_PAGES), |_| json!("general")),
+    spec!(internal "ui.modelsInUseExpanded", Kind::Bool, |_| json!(false)),
     spec!(internal "ui.windowHeight", Kind::Int(600, 4000), |_| json!(600)),
     spec!(internal "ui.aboutWindowPos", Kind::Position, |_| Value::Null),
 ];
@@ -564,6 +565,15 @@ mod tests {
         assert!(spec.internal);
         assert_eq!(spec.sanitize(&json!("audio")), Some(json!("audio")));
         assert_eq!(spec.sanitize(&json!("engine")), None);
+    }
+
+    #[test]
+    fn models_in_use_is_internal_and_starts_collapsed() {
+        let spec = find("ui.modelsInUseExpanded").unwrap();
+        assert!(spec.internal);
+        for os in [Os::Mac, Os::Linux, Os::Windows] {
+            assert_eq!(spec.default_value(os), json!(false));
+        }
     }
 
     #[test]

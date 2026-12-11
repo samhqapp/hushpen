@@ -195,6 +195,7 @@ impl Models {
             })
             .collect();
         let mut models = Self {
+            in_use: in_use::InUse::new(&storage.settings, cx),
             storage,
             opener: machine.opener,
             transfer,
@@ -212,7 +213,6 @@ impl Models {
             picker_focus: (0..remote::PICKER_SLOTS)
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
-            in_use: in_use::InUse::new(cx),
         };
         for id in models.scan() {
             models.update_files(&id, cx);
