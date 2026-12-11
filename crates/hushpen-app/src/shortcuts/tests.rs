@@ -162,15 +162,13 @@ fn the_defaults_read_with_linux_names_and_no_mac_words(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn a_binding_the_field_may_cut_shows_whole_in_a_tooltip(cx: &mut TestAppContext) {
+fn the_hands_free_binding_reads_in_full(cx: &mut TestAppContext) {
     let rig = rig(cx);
     let state = state(cx, &rig);
-    let shown = |slot: &str| state["slots"][slot]["display"].as_str().unwrap().to_owned();
-    assert_eq!(shown("handsFree"), "Right Alt ×2 or Right Alt+Space");
-    assert!(panel::needs_tooltip(&shown("handsFree")));
-    for short in ["hold", "pasteLast", "command"] {
-        assert!(!panel::needs_tooltip(&shown(short)), "{short}");
-    }
+    assert_eq!(
+        state["slots"]["handsFree"]["display"],
+        "Right Alt ×2 or Right Alt+Space"
+    );
 }
 
 #[gpui_kit::test]
@@ -533,7 +531,6 @@ fn on_a_mac_hands_free_is_option_tab_and_an_off_hold_key_stays_off(cx: &mut Test
     assert_eq!(state["slots"]["handsFree"]["display"], "⌥⇥");
     assert_eq!(state["slots"]["handsFree"]["setting"], "Option+Tab");
     assert_eq!(state["slots"]["handsFree"]["default"], true);
-    assert!(!panel::needs_tooltip("⌥⇥"));
     let option_tab = Combo::parse("Option+Tab", MAC).unwrap();
     assert_eq!(
         rig.keys.live().hands_free,

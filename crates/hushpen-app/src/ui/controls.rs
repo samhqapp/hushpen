@@ -683,7 +683,8 @@ pub(super) fn menu_button<F: Fn(&mut Window, &mut App) + 'static>(
 
 /// A text field on the control fill, as high as a push button so one row of both aligns. Its
 /// stroke shows only under keyboard focus, as the ring. The small kit padding (2 px) leaves the
-/// 13 px text 18 px inside the 22 px.
+/// 13 px text 18 px inside the 22 px. A field with text ends with a clear button (×), which
+/// empties it and keeps the focus.
 pub fn field(
     palette: Palette,
     id: SharedString,
@@ -699,6 +700,7 @@ pub fn field(
         .aria_label(label)
         .with_size(Size::Small)
         .refine_style(&height)
+        .cleanable(true)
         .bg(palette.control)
         .rounded(px(radius::BUTTON))
         .border_color(gpui_kit::transparent_black())

@@ -137,6 +137,32 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[gpui_kit::test]
+    fn cmd_w_in_the_main_window_hides_it_when_appkit_calls_another_window_main(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        cx.update(crate::theme::install);
+        cx.update(install);
+        let main = cx.update(|cx| {
+            gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| crate::shell::Shell::new(window, cx))
+            })
+            .unwrap()
+            .0
+        });
+        let calls = cx.update(|cx| main_window::testkit::install_fake(cx, main, true));
+        // The app's "main window" is another window while the keys go to the main one.
+        let other = open(cx);
+        cx.update_window(other, |_, window, _| window.activate_window())
+            .unwrap();
+        cx.run_until_parked();
+        cx.simulate_keystrokes(main, "cmd-w");
+        cx.run_until_parked();
+        assert_eq!(calls.hidden.get(), 1);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui_kit::test]
     fn cmd_w_in_another_window_leaves_the_main_window_alone(cx: &mut gpui_kit::TestAppContext) {
         cx.update(gpui_kit::init);
         cx.update(install);

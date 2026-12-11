@@ -1046,6 +1046,11 @@ impl Render for Shell {
             .aria_label("Hushpen")
             .track_focus(&self.shell_focus)
             .on_key_down(cx.listener(Self::find_key))
+            // Cmd+W that lands in this window closes it. AppKit's main window (what the global
+            // handler checks) can be another window or none while this one has the keys.
+            .on_action(|_: &crate::actions::CloseWindow, _, cx| {
+                crate::main_window::step_aside(cx)
+            })
             .flex()
             .size_full()
             .overflow_hidden()

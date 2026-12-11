@@ -386,7 +386,7 @@ fn model_cell(palette: Palette, row: &str, model: String) -> impl IntoElement {
         .text_right()
         .truncate()
         .child(model.clone());
-    ui::tooltip(cell, model)
+    ui::tooltip_if_cut(cell, model)
 }
 
 /// Every paired device, with Add Device at the end of the heading and Details on each row.

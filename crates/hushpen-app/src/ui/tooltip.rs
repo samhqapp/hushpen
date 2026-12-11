@@ -8,10 +8,11 @@ use crate::{hook, motion};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
-    AnyView, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Window, div,
+    AnyView, App, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Render,
+    SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, px,
 };
 use std::cell::Cell;
+use std::rc::Rc;
 
 thread_local! {
     static COVERED: Cell<bool> = const { Cell::new(false) };
@@ -33,18 +34,65 @@ pub fn tooltip<E: StatefulInteractiveElement>(element: E, text: impl Into<Shared
         return element;
     }
     let text = text.into();
-    element.tooltip(move |window, cx| {
-        let text = text.clone();
-        let tip = Tooltip::element(move |_, _| {
-            div()
-                .id(hook::id("tooltip", "text"))
-                .test_support()
-                .aria_label(text.clone())
-                .child(text.clone())
-        })
-        .build(window, cx);
-        cx.new(|_| Arrival(tip)).into()
+    element.tooltip(move |window, cx| show(text.clone(), window, cx))
+}
+
+/// Like [`tooltip`], for an element that cuts `text` to one line: the tooltip shows only while
+/// the text is cut, since a text that shows whole needs none. The text is measured in the font
+/// the element draws it in, each frame, so a wider window or a shorter text drops the tooltip.
+pub fn tooltip_if_cut<E>(element: E, text: impl Into<SharedString>) -> E
+where
+    E: StatefulInteractiveElement + ParentElement,
+{
+    if COVERED.get() {
+        return element;
+    }
+    let text = text.into();
+    let cut = Rc::new(Cell::new(false));
+    let measure = {
+        let (text, cut) = (text.clone(), Rc::clone(&cut));
+        canvas(
+            move |bounds, window, _| {
+                let style = window.text_style();
+                let size = style.font_size.to_pixels(window.rem_size());
+                let run = style.to_run(text.len());
+                let line = window.text_system().shape_line(text, size, &[run], None);
+                // Half a point covers rounding between the shaped and the laid out width.
+                cut.set(line.width > bounds.size.width + px(0.5));
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full()
+    };
+    element.child(measure).tooltip(move |window, cx| {
+        if cut.get() {
+            show(text.clone(), window, cx)
+        } else {
+            cx.new(|_| Nothing).into()
+        }
     })
+}
+
+fn show(text: SharedString, window: &mut Window, cx: &mut App) -> AnyView {
+    let tip = Tooltip::element(move |_, _| {
+        div()
+            .id(hook::id("tooltip", "text"))
+            .test_support()
+            .aria_label(text.clone())
+            .child(text.clone())
+    })
+    .build(window, cx);
+    cx.new(|_| Arrival(tip)).into()
+}
+
+/// The tooltip of a text that shows whole: GPUI asks for a view, and this one draws nothing.
+struct Nothing;
+
+impl Render for Nothing {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        gpui_kit::Empty
+    }
 }
 
 /// A tooltip that fades in and rises a few pixels into place when it shows. GPUI builds it once
@@ -94,6 +142,45 @@ mod tests {
                 .map(|found| found.bounds().top())
         })
         .unwrap()
+    }
+
+    struct Cut(&'static str);
+
+    impl Render for Cut {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(tooltip_if_cut(
+                div()
+                    .id("probe")
+                    .test_support()
+                    .w(px(80.0))
+                    .truncate()
+                    .child(self.0),
+                self.0,
+            ))
+        }
+    }
+
+    fn shows_after_hover(cx: &mut TestAppContext, text: &'static str) -> bool {
+        cx.update(gpui_kit::init);
+        let handle: AnyWindowHandle = cx
+            .open_window(size(px(300.0), px(200.0)), move |_, _| Cut(text))
+            .into();
+        cx.update_window(handle, |_, window, cx| window.hover("probe", cx))
+            .unwrap();
+        frame(cx, handle, 500).is_some()
+    }
+
+    #[gpui_kit::test]
+    fn a_cut_text_shows_whole_in_its_tooltip(cx: &mut TestAppContext) {
+        assert!(shows_after_hover(
+            cx,
+            "Right Alt twice, or Right Alt and Space together"
+        ));
+    }
+
+    #[gpui_kit::test]
+    fn a_text_that_fits_has_no_tooltip(cx: &mut TestAppContext) {
+        assert!(!shows_after_hover(cx, "Fn"));
     }
 
     #[gpui_kit::test]

@@ -144,6 +144,8 @@ fn every_probe_result_can_follow_unknown_and_a_success_resets_backoff() {
         assert_eq!(health.status, status);
         health.record(Probe::Ready { latency_ms: 5 }, 20);
         assert_eq!(health.latency_ms, Some(5));
+        assert!(!health.probe_due(15_019));
+        assert!(health.probe_due(15_020), "due before Ready runs out");
         assert!(health.ready(30_019));
         health.tick(30_020);
         assert_eq!(health.status, Status::Unknown);

@@ -25,7 +25,7 @@ pub use rows::{
     notice_row, press_row, row, slider_row, toggle_row,
 };
 pub use sheet::{Sheet, sheet};
-pub use tooltip::{covered, tooltip};
+pub use tooltip::{covered, tooltip, tooltip_if_cut};
 
 use crate::theme::{BODY, Palette, SECONDARY, StyledType, size, space};
 use gpui_kit::assets::IconName;

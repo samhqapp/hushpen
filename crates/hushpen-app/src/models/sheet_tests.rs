@@ -603,6 +603,8 @@ fn in_use_names_the_local_model_and_edits_the_idle_rule(cx: &mut TestAppContext)
         .unwrap();
     let handle = window(cx, &rig);
     assert!(present(cx, handle, "models.heading.inUse"));
+    assert!(!present(cx, handle, "models.inUse.runsOn.value"), "folded at first");
+    click(cx, handle, "models.toggle.inUse");
     let runs_on = label(cx, handle, "models.inUse.runsOn.value");
     assert!(runs_on.starts_with("This computer · "), "{runs_on}");
     // No engine child in a test, so nothing is in memory.

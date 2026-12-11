@@ -224,7 +224,7 @@ pub fn fact_row(
         })
         .child(value.unwrap_or_else(|| "Not available".to_owned()));
     if !full.is_empty() {
-        text = super::tooltip(text, full);
+        text = super::tooltip_if_cut(text, full);
     }
     row(palette)
         .id(id)
