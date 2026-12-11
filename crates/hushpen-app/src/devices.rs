@@ -507,9 +507,7 @@ impl Devices {
     }
 
     pub fn remove_online(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
-        let mut next = self.settings.clone();
-        next.routes.cleanup.retain(|id| id != ONLINE);
-        self.save(next, cx)
+        self.remove_from_route(ModelKind::Cleanup, ONLINE, cx)
     }
 
     fn save(&mut self, next: RemoteSettings, cx: &mut Context<Self>) -> Result<(), String> {
@@ -537,6 +535,27 @@ impl Devices {
         self.save(next, cx)
     }
 
+    pub fn remove_from_route(
+        &mut self,
+        kind: ModelKind,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.edit_route(kind, cx, |route| route.remove(id))
+    }
+
+    pub fn add_to_route(
+        &mut self,
+        kind: ModelKind,
+        id: &str,
+        at: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.edit_route(kind, cx, |route| {
+            route.insert_at(id.to_owned(), at.unwrap_or(route.ids().len()))
+        })
+    }
+
     pub fn move_device(
         &mut self,
         kind: ModelKind,
@@ -544,7 +563,7 @@ impl Devices {
         up: bool,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        self.reorder(kind, cx, |route| route.move_device(id, up))
+        self.edit_route(kind, cx, |route| route.move_device(id, up))
     }
 
     /// Puts `id` at `index` of the route of `kind`, as a drag does.
@@ -555,7 +574,7 @@ impl Devices {
         index: usize,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        self.reorder(kind, cx, |route| route.move_to(id, index))
+        self.edit_route(kind, cx, |route| route.move_to(id, index))
     }
 
     /// Moves the dragged device `id` next to `over` in the route of `kind`: before it while the
@@ -586,7 +605,7 @@ impl Devices {
         self.move_device_to(kind, id, index, cx)
     }
 
-    fn reorder(
+    fn edit_route(
         &mut self,
         kind: ModelKind,
         cx: &mut Context<Self>,

@@ -135,9 +135,10 @@ impl Route {
         let mut seen = BTreeSet::new();
         let mut ids: Vec<_> = ids
             .into_iter()
-            .filter(|id| !id.is_empty() && id != THIS_COMPUTER && seen.insert(id.clone()))
+            .filter(|id| !id.is_empty() && (!no_local_models || id != THIS_COMPUTER))
+            .filter(|id| seen.insert(id.clone()))
             .collect();
-        if !no_local_models {
+        if !no_local_models && !seen.contains(THIS_COMPUTER) {
             ids.push(THIS_COMPUTER.to_owned());
         }
         Self { ids }
@@ -147,19 +148,31 @@ impl Route {
         &self.ids
     }
 
-    pub fn move_device(&mut self, id: &str, up: bool) -> bool {
+    pub fn remove(&mut self, id: &str) -> bool {
         if id == THIS_COMPUTER {
             return false;
         }
+        let len = self.ids.len();
+        self.ids.retain(|item| item != id);
+        self.ids.len() != len
+    }
+
+    pub fn insert_at(&mut self, id: String, index: usize) -> bool {
+        if id.is_empty() || self.ids.contains(&id) {
+            return false;
+        }
+        self.ids.insert(index.min(self.ids.len()), id);
+        true
+    }
+
+    pub fn move_device(&mut self, id: &str, up: bool) -> bool {
         let Some(index) = self.ids.iter().position(|item| item == id) else {
             return false;
         };
         let target = if up {
             index.checked_sub(1)
         } else {
-            index
-                .checked_add(1)
-                .filter(|index| self.ids.get(*index).is_some_and(|id| id != THIS_COMPUTER))
+            (index + 1 < self.ids.len()).then_some(index + 1)
         };
         if let Some(target) = target {
             self.ids.swap(index, target);
@@ -168,21 +181,12 @@ impl Route {
         false
     }
 
-    /// Puts `id` at `index`, as a drag does. An index past the other devices puts it last
-    /// among them, so this computer stays last.
+    /// Puts `id` at `index`, clamping drops past the end to the last row.
     pub fn move_to(&mut self, id: &str, index: usize) -> bool {
-        if id == THIS_COMPUTER {
-            return false;
-        }
         let Some(from) = self.ids.iter().position(|item| item == id) else {
             return false;
         };
-        let movable = self
-            .ids
-            .iter()
-            .filter(|item| *item != THIS_COMPUTER)
-            .count();
-        let to = index.min(movable - 1);
+        let to = index.min(self.ids.len() - 1);
         if to == from {
             return false;
         }
