@@ -1,15 +1,20 @@
-//! The opt-in OpenAI-compatible endpoint: a connection test (`GET {url}/models`) and one chat
-//! completion for AI cleanup. The URL is checked before a socket opens, redirects are never
+//! Model discovery, speech transcription, and cleanup for configured endpoints.
+//! The URL is checked before a socket opens, redirects are never
 //! followed, and every request ends in one [`record`](super::record) line with the host only.
 //!
 //! The API key goes into one header and nowhere else: not into a log line, an error text, or
 //! the `Debug` output of [`Config`].
 
 use super::{Purpose, record};
-use hushpen_core::endpoint::{Target, UrlError, chat_body, check_url, host_of_url, reply_text};
+use hushpen_core::endpoint::{
+    Target, UrlError, chat_body, check_url, host_of_url, messages_body, messages_reply_text,
+    reply_text,
+};
 use hushpen_core::error::ENDPOINT_FAILED;
 use std::fmt;
+use std::hash::{BuildHasher, RandomState};
 use std::time::Duration;
+use ureq::http::Response;
 
 /// A reply bigger than this is not a chat completion for a dictation.
 const MAX_REPLY_BYTES: u64 = 256 * 1024;
@@ -44,7 +49,7 @@ pub enum Kind {
     /// Nothing answered: refused, reset, or no route.
     Down,
     Status(u16),
-    /// The endpoint answered, but not with a chat completion.
+    /// The endpoint answered in an unexpected format.
     BadReply,
 }
 
@@ -66,9 +71,11 @@ impl Failure {
             Kind::Blocked(error) => error.reason().to_owned(),
             Kind::Timeout => "The endpoint did not answer in time.".to_owned(),
             Kind::Down => "The endpoint could not be reached.".to_owned(),
-            Kind::Status(401 | 403) => "The endpoint refused the API key.".to_owned(),
+            Kind::Status(401 | 403) => {
+                "The API key is invalid, revoked, or lacks permission.".to_owned()
+            }
             Kind::Status(status) => format!("The endpoint answered with HTTP {status}."),
-            Kind::BadReply => "The endpoint did not send a chat completion.".to_owned(),
+            Kind::BadReply => "The endpoint sent an invalid response.".to_owned(),
         }
     }
 
@@ -91,9 +98,23 @@ pub trait Transport: Send + Sync {
     /// `GET {url}/models`: whether the endpoint answers.
     fn test_connection(&self, config: &Config) -> Result<(), Failure>;
 
-    /// `GET {url}/models`: the body, for the free model list of online cleanup.
+    /// The model catalog as returned by the provider.
     fn models(&self, config: &Config) -> Result<String, Failure> {
         self.test_connection(config).map(|()| String::new())
+    }
+
+    /// Speech transcription. Cleanup-only transports can decline audio.
+    fn transcribe(
+        &self,
+        config: &Config,
+        _wav_bytes: &[u8],
+        _language: Option<&str>,
+        _prompt: Option<&str>,
+    ) -> Result<String, Failure> {
+        Err(Failure {
+            kind: Kind::BadReply,
+            host: host_of_url(&config.url).unwrap_or_else(|| "-".to_owned()),
+        })
     }
 
     /// One chat completion with the cleanup prompt. `user` is already wrapped.
@@ -111,29 +132,14 @@ pub struct UreqTransport;
 impl Transport for UreqTransport {
     fn test_connection(&self, config: &Config) -> Result<(), Failure> {
         exchange(config, |target, agent| {
-            let mut request = agent.get(target.models_url());
-            if let Some(key) = &config.key {
-                request = request.header("Authorization", format!("Bearer {key}"));
-            }
-            let response = request.call().map_err(|error| kind_of(&error))?;
+            let response = get_models(config, target, agent)?;
             ok_status(response.status().as_u16())
         })
     }
 
     fn models(&self, config: &Config) -> Result<String, Failure> {
         exchange(config, |target, agent| {
-            let mut request = agent.get(target.models_url());
-            if let Some(key) = &config.key {
-                request = request.header("Authorization", format!("Bearer {key}"));
-            }
-            let mut response = request.call().map_err(|error| kind_of(&error))?;
-            ok_status(response.status().as_u16())?;
-            response
-                .body_mut()
-                .with_config()
-                .limit(MAX_MODELS_BYTES)
-                .read_to_string()
-                .map_err(|error| kind_of(&error))
+            read_reply(get_models(config, target, agent)?, MAX_MODELS_BYTES)
         })
     }
 
@@ -144,25 +150,137 @@ impl Transport for UreqTransport {
         user: &str,
         max_tokens: u32,
     ) -> Result<String, Failure> {
-        let body = chat_body(&config.model, system, user, max_tokens);
         exchange(config, |target, agent| {
-            let mut request = agent
-                .post(target.chat_url())
-                .header("Content-Type", "application/json");
-            if let Some(key) = &config.key {
-                request = request.header("Authorization", format!("Bearer {key}"));
-            }
-            let mut response = request.send(body).map_err(|error| kind_of(&error))?;
-            ok_status(response.status().as_u16())?;
-            let text = response
-                .body_mut()
-                .with_config()
-                .limit(MAX_REPLY_BYTES)
-                .read_to_string()
-                .map_err(|error| kind_of(&error))?;
-            reply_text(&text).ok_or(Kind::BadReply)
+            post_completion(config, target, agent, system, user, max_tokens)
         })
     }
+
+    fn transcribe(
+        &self,
+        config: &Config,
+        wav_bytes: &[u8],
+        language: Option<&str>,
+        prompt: Option<&str>,
+    ) -> Result<String, Failure> {
+        exchange(config, |target, agent| {
+            let boundary = format!("hushpen-{:016x}", RandomState::new().hash_one(()));
+            let body = multipart(&boundary, &config.model, wav_bytes, language, prompt);
+            let request = agent
+                .post(format!("{}/audio/transcriptions", target.base))
+                .header(
+                    "Content-Type",
+                    format!("multipart/form-data; boundary={boundary}"),
+                );
+            let response = authenticate(request, target, config)
+                .send(body.as_slice())
+                .map_err(|error| kind_of(&error))?;
+            let text = read_reply(response, MAX_REPLY_BYTES)?;
+            let json: serde_json::Value =
+                serde_json::from_str(&text).map_err(|_| Kind::BadReply)?;
+            json["text"]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or(Kind::BadReply)
+        })
+    }
+}
+
+fn authenticate<B>(
+    request: ureq::RequestBuilder<B>,
+    target: &Target,
+    config: &Config,
+) -> ureq::RequestBuilder<B> {
+    if target.is_anthropic() {
+        let request = request.header("anthropic-version", "2023-06-01");
+        match &config.key {
+            Some(key) => request.header("x-api-key", key.as_str()),
+            None => request,
+        }
+    } else if let Some(key) = &config.key {
+        request.header("Authorization", format!("Bearer {key}"))
+    } else {
+        request
+    }
+}
+
+fn get_models(
+    config: &Config,
+    target: &Target,
+    agent: &ureq::Agent,
+) -> Result<Response<ureq::Body>, Kind> {
+    authenticate(agent.get(target.models_url()), target, config)
+        .call()
+        .map_err(|error| kind_of(&error))
+}
+
+fn post_completion(
+    config: &Config,
+    target: &Target,
+    agent: &ureq::Agent,
+    system: &str,
+    user: &str,
+    max_tokens: u32,
+) -> Result<String, Kind> {
+    let body = if target.is_anthropic() {
+        messages_body(&config.model, system, user, max_tokens)
+    } else {
+        chat_body(&config.model, system, user, max_tokens)
+    };
+    let request = agent
+        .post(target.chat_url())
+        .header("Content-Type", "application/json");
+    let response = authenticate(request, target, config)
+        .send(body)
+        .map_err(|error| kind_of(&error))?;
+    let text = read_reply(response, MAX_REPLY_BYTES)?;
+    if target.is_anthropic() {
+        messages_reply_text(&text)
+    } else {
+        reply_text(&text)
+    }
+    .ok_or(Kind::BadReply)
+}
+
+fn multipart(
+    boundary: &str,
+    model: &str,
+    wav: &[u8],
+    language: Option<&str>,
+    prompt: Option<&str>,
+) -> Vec<u8> {
+    let mut body = Vec::with_capacity(wav.len() + 1024);
+    let mut field = |name: &str, value: &str| {
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+            )
+            .as_bytes(),
+        );
+    };
+    field("model", model);
+    if let Some(lang) = language
+        .map(str::trim)
+        .filter(|lang| !lang.is_empty() && *lang != "auto")
+    {
+        field("language", lang);
+    }
+    if let Some(prompt) = prompt.filter(|prompt| !prompt.is_empty()) {
+        field("prompt", prompt);
+    }
+    body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\nContent-Type: audio/wav\r\n\r\n").as_bytes());
+    body.extend_from_slice(wav);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    body
+}
+
+fn read_reply(mut response: Response<ureq::Body>, limit: u64) -> Result<String, Kind> {
+    ok_status(response.status().as_u16())?;
+    response
+        .body_mut()
+        .with_config()
+        .limit(limit)
+        .read_to_string()
+        .map_err(|error| kind_of(&error))
 }
 
 fn ok_status(status: u16) -> Result<(), Kind> {
@@ -315,6 +433,112 @@ mod tests {
             body["messages"][1]["content"],
             "<transcript>um hello</transcript>"
         );
+    }
+
+    #[test]
+    fn anthropic_models_and_messages_use_native_auth_and_protocol() {
+        let server = TestServer::start(|request, stream| {
+            if request.path == "/v1/models" {
+                respond(stream, "200 OK", &[], br#"{"data":[]}"#);
+            } else {
+                respond(
+                    stream,
+                    "200 OK",
+                    &[],
+                    br#"{"content":[{"type":"text","text":"<transcript>Done.</transcript>"}]}"#,
+                );
+            }
+        });
+        let config = config(server.url("/v1"));
+        // Select the real provider's protocol but keep both requests on loopback.
+        let mut target = check_url(&config.url).unwrap();
+        target.host = check_url(hushpen_core::online::EndpointProvider::Claude.base_url())
+            .unwrap()
+            .host;
+        assert!(target.is_anthropic());
+        let agent = agent(&target, config.timeout);
+        let models = get_models(&config, &target, &agent).unwrap();
+        assert_eq!(
+            read_reply(models, MAX_MODELS_BYTES).unwrap(),
+            r#"{"data":[]}"#
+        );
+        assert_eq!(
+            post_completion(&config, &target, &agent, "rules", "dictation", 64).unwrap(),
+            "Done."
+        );
+        let seen = server.seen();
+        assert_eq!(seen[0].method, "GET");
+        assert_eq!(seen[0].path, "/v1/models");
+        assert_eq!(seen[1].method, "POST");
+        assert_eq!(seen[1].path, "/v1/messages");
+        for req in &seen {
+            assert_eq!(req.header("x-api-key"), Some("sk-test-123"));
+            assert_eq!(req.header("anthropic-version"), Some("2023-06-01"));
+            assert_eq!(req.header("authorization"), None);
+        }
+        let body: serde_json::Value = serde_json::from_str(&seen[1].body).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({
+                "model": "stub-model",
+                "system": "rules",
+                "messages": [{"role": "user", "content": "dictation"}],
+                "max_tokens": 64,
+            })
+        );
+        assert_eq!(
+            messages_reply_text(r#"{"stop_reason":"max_tokens","content":[{"text":"part"}]}"#),
+            None
+        );
+    }
+
+    #[test]
+    fn transcribe_posts_a_wav_and_optional_multipart_fields() {
+        let server =
+            TestServer::start(|_, stream| respond(stream, "200 OK", &[], br#"{"text":"Hello."}"#));
+        let config = config(server.url("/v1/"));
+        let wav = b"RIFF\0\0\0\0WAVE";
+        assert_eq!(
+            UreqTransport
+                .transcribe(&config, wav, Some("en"), Some("Hushpen"))
+                .unwrap(),
+            "Hello."
+        );
+        UreqTransport
+            .transcribe(&config, wav, Some("auto"), None)
+            .unwrap();
+        let seen = server.seen();
+        for req in &seen {
+            assert_eq!(req.method, "POST");
+            assert_eq!(req.path, "/v1/audio/transcriptions");
+            assert_eq!(req.header("authorization"), Some("Bearer sk-test-123"));
+            let boundary = req
+                .header("content-type")
+                .unwrap()
+                .strip_prefix("multipart/form-data; boundary=")
+                .unwrap();
+            assert!(req.body.starts_with(&format!("--{boundary}\r\n")));
+            assert!(req.body.contains("name=\"model\"\r\n\r\nstub-model\r\n"));
+            assert!(req.body.ends_with(&format!("name=\"file\"; filename=\"audio.wav\"\r\nContent-Type: audio/wav\r\n\r\nRIFF\0\0\0\0WAVE\r\n--{boundary}--\r\n")));
+        }
+        assert!(seen[0].body.contains("name=\"language\"\r\n\r\nen\r\n"));
+        assert!(seen[0].body.contains("name=\"prompt\"\r\n\r\nHushpen\r\n"));
+        assert!(!seen[1].body.contains("name=\"language\""));
+        assert!(!seen[1].body.contains("name=\"prompt\""));
+    }
+
+    #[test]
+    fn revoked_transcription_keys_report_the_problem_without_echoing_the_reply() {
+        for status in ["401 Unauthorized", "403 Forbidden"] {
+            let server =
+                TestServer::start(move |_, stream| respond(stream, status, &[], b"sk-test-123"));
+            let failure = UreqTransport
+                .transcribe(&config(server.url("/v1")), b"wav", None, None)
+                .unwrap_err();
+            assert!(matches!(failure.kind, Kind::Status(401 | 403)));
+            assert!(failure.reason().contains("revoked"));
+            assert!(!failure.reason().contains("sk-test-123"));
+        }
     }
 
     #[test]

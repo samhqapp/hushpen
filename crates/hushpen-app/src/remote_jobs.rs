@@ -1,6 +1,7 @@
 //! Route jobs through paired, online and local workers in priority order.
 
 use crate::controller::{CancelToken, Runner, monotonic_ms};
+use crate::net::endpoint::{Config, Transport as EndpointTransport, UreqTransport};
 use crate::storage::Storage;
 use hushpen_core::remote::{
     self, Choice, Fallback, Health, ModelKind, ONLINE, Probe, THIS_COMPUTER,
@@ -240,6 +241,8 @@ impl Router {
 
 /// A job keeps the settings it started with, even if another session changes them.
 pub struct Routing {
+    endpoint_keys: BTreeMap<String, String>,
+    speech_transport: Arc<dyn EndpointTransport>,
     router: Arc<Router>,
     pub settings: RemoteSettings,
     private_key: Option<[u8; 32]>,
@@ -265,7 +268,7 @@ pub fn identity(secrets: &Secrets) -> io::Result<Identity> {
 impl Routing {
     pub fn from_storage(storage: &Storage) -> Self {
         let settings = storage.settings.remote();
-        let private_key = if settings.enabled {
+        let private_key = if settings.enabled && !settings.devices.is_empty() {
             match identity(&storage.secrets) {
                 Ok(identity) => Some(identity.private()),
                 Err(error) => {
@@ -278,6 +281,17 @@ impl Routing {
         };
         Self {
             router: Arc::clone(&storage.remote),
+            endpoint_keys: settings
+                .endpoints
+                .iter()
+                .filter_map(|endpoint| {
+                    storage
+                        .secrets
+                        .endpoint_key_for(&endpoint.id, &endpoint.base_url)
+                        .map(|key| (endpoint.id.clone(), key))
+                })
+                .collect(),
+            speech_transport: Arc::new(UreqTransport),
             settings,
             private_key,
             fallback: Fallback::parse(
@@ -303,6 +317,29 @@ impl Routing {
         self.router.connect(&identity, device)
     }
 
+    pub(crate) fn endpoint_config(&self, id: &str, kind: ModelKind) -> Result<Config, String> {
+        let endpoint = self
+            .settings
+            .endpoints
+            .iter()
+            .find(|e| e.id == id && e.serves.contains(kind))
+            .ok_or("is not configured for this role.")?;
+        let model = match kind {
+            ModelKind::Speech => &endpoint.speech_model,
+            ModelKind::Cleanup => &endpoint.cleanup_model,
+        };
+        let key = self.endpoint_keys.get(id).cloned();
+        if key.is_none() && endpoint.provider != hushpen_core::online::EndpointProvider::Custom {
+            return Err("needs an API key.".into());
+        }
+        Ok(Config {
+            url: endpoint.base_url.clone(),
+            model: model.clone().ok_or("needs a model.")?,
+            key,
+            timeout: JOB_TIMEOUT,
+        })
+    }
+
     /// A failed attempt backs off that device and asks core for the next route. A remote job
     /// answers `Err` with what went wrong on a device that did connect, such as "could not load
     /// the speech model: ...", and the refusal names that device and reason.
@@ -324,14 +361,39 @@ impl Routing {
         )
     }
 
-    /// [`Routing::run`] with the job of online cleanup ([`ONLINE`] in the route). `None` makes
-    /// online cleanup a failed try.
+    /// Compatibility for callers with only the original online cleanup job.
     pub fn run_with_online<T>(
         &self,
         kind: ModelKind,
         token: &CancelToken,
-        mut remote_job: impl FnMut(&RemoteDevice, RemoteStream) -> Result<T, String>,
+        remote_job: impl FnMut(&RemoteDevice, RemoteStream) -> Result<T, String>,
         mut online_job: Option<impl FnMut() -> Result<T, String>>,
+        local_job: impl FnOnce() -> T,
+        notice: impl FnMut(String),
+    ) -> Result<T, String> {
+        self.run_with_endpoints(
+            kind,
+            token,
+            remote_job,
+            |id| {
+                let job = online_job
+                    .as_mut()
+                    .filter(|_| id == ONLINE)
+                    .ok_or("is not set up.")?;
+                job()
+            },
+            local_job,
+            notice,
+        )
+    }
+
+    /// HTTP endpoints and legacy online cleanup are tried directly, without a Noise probe.
+    pub(crate) fn run_with_endpoints<T>(
+        &self,
+        kind: ModelKind,
+        token: &CancelToken,
+        mut remote_job: impl FnMut(&RemoteDevice, RemoteStream) -> Result<T, String>,
+        mut online_job: impl FnMut(&str) -> Result<T, String>,
         local_job: impl FnOnce() -> T,
         mut notice: impl FnMut(String),
     ) -> Result<T, String> {
@@ -370,15 +432,7 @@ impl Routing {
                 return Err("The job was cancelled.".into());
             }
             let now = monotonic_ms();
-            let route = remote::Route::new(
-                configured
-                    .ids()
-                    .iter()
-                    .filter(|id| !attempted.contains(*id))
-                    .cloned()
-                    .collect(),
-                !self.settings.local_models_allowed(),
-            );
+            let route = configured.remaining(&attempted);
             let choice = {
                 let mut health = health.lock().unwrap_or_else(|p| p.into_inner());
                 for state in health.values_mut() {
@@ -418,14 +472,19 @@ impl Routing {
                     }
                     return Ok(local_job());
                 }
-                Choice::Device(id) if id == ONLINE => {
+                Choice::Device(id)
+                    if id == ONLINE || self.settings.endpoints.iter().any(|e| e.id == id) =>
+                {
                     if !attempted.insert(id.clone()) {
                         return Err("No device finished the job.".into());
                     }
-                    let result = match online_job.as_mut() {
-                        Some(job) => retry_cleanup(kind, token, job)?,
-                        None => Err("is not set up.".to_owned()),
-                    };
+                    let name = self
+                        .settings
+                        .endpoints
+                        .iter()
+                        .find(|e| e.id == id)
+                        .map_or("Online cleanup", |e| e.name.as_str());
+                    let result = retry_cleanup(kind, token, || online_job(&id))?;
                     match result {
                         Ok(done) => {
                             self.router.failed(&id, None);
@@ -433,9 +492,9 @@ impl Routing {
                         }
                         Err(detail) => {
                             log::warn!("REMOTE_JOB_FAILED online {detail}");
-                            let reason = format!("Online cleanup {detail}");
+                            let reason = format!("{name} {detail}");
                             self.router.failed(&id, Some(reason.clone()));
-                            failed_name = Some("Online cleanup".to_owned());
+                            failed_name = Some(name.to_owned());
                             if give_up(&mut attempted) {
                                 return Err(reason);
                             }
@@ -513,7 +572,7 @@ impl Routing {
         live: Option<&Capture>,
         notice: impl FnMut(String),
     ) -> JobOutcome {
-        let outcome = self.run(
+        let outcome = self.run_with_endpoints(
             ModelKind::Speech,
             &token,
             |device, stream| {
@@ -557,6 +616,40 @@ impl Routing {
                 };
                 client.shutdown();
                 outcome
+            },
+            |id| {
+                let config = self.endpoint_config(id, ModelKind::Speech)?;
+                if let Some(capture) = live {
+                    capture.wait_for_wav(&token)?;
+                }
+                // SessionWriter has already encoded the PCM and finalized the WAV header.
+                let wav =
+                    std::fs::read(&spec.wav_path).map_err(|_| "could not read the recording.")?;
+                if token.is_cancelled() {
+                    return Err("was cancelled.".into());
+                }
+                let sent = Instant::now();
+                let text = self
+                    .speech_transport
+                    .transcribe(
+                        &config,
+                        &wav,
+                        spec.language.as_deref(),
+                        spec.prompt.as_deref(),
+                    )
+                    .map_err(|failure| format!("could not transcribe: {}", failure.reason()))?;
+                token.remote_speech_done(sent);
+                Ok(JobOutcome::Done(hushpen_engine::Transcription {
+                    text,
+                    language: spec
+                        .language
+                        .clone()
+                        .filter(|lang| lang != "auto")
+                        .unwrap_or_else(|| "und".into()),
+                    segments: Vec::new(),
+                    audio_ms: wav.len().saturating_sub(44) as u64 / 32,
+                    decode_ms: sent.elapsed().as_millis() as u64,
+                }))
             },
             || local(spec.clone(), Arc::clone(&token)),
             notice,
@@ -654,6 +747,8 @@ mod tests {
     #[test]
     fn no_local_models_refuses_without_calling_the_local_runner() {
         let routing = Routing {
+            endpoint_keys: BTreeMap::new(),
+            speech_transport: Arc::new(UreqTransport),
             router: Arc::default(),
             settings: RemoteSettings {
                 enabled: true,
@@ -682,6 +777,8 @@ mod tests {
         };
         settings.routes.speech = vec!["oc2-id".into()];
         let routing = Routing {
+            endpoint_keys: BTreeMap::new(),
+            speech_transport: Arc::new(UreqTransport),
             router: Arc::default(),
             settings,
             private_key: None,
@@ -750,6 +847,8 @@ mod tests {
             .or_default()
             .record(Probe::Ready { latency_ms: 3 }, monotonic_ms());
         Routing {
+            endpoint_keys: BTreeMap::new(),
+            speech_transport: Arc::new(UreqTransport),
             router,
             settings,
             private_key: None,
@@ -784,6 +883,109 @@ mod tests {
             assert_eq!(result, Ok("local"));
             assert_eq!(notice, expected);
         }
+    }
+
+    #[test]
+    fn endpoint_routes_dispatch_both_models_and_fall_back_after_revocation() {
+        use crate::ai_cleanup::{Attempt, cleaner_for};
+        use hushpen_store::net::test_server::{TestServer, respond};
+        let server = TestServer::start(|req, stream| {
+            if req.header("authorization") != Some("Bearer test-key") {
+                respond(stream, "401 Unauthorized", &[], b"{}");
+            } else if req.path == "/v1/audio/transcriptions" {
+                respond(stream, "200 OK", &[], br#"{"text":"Hello."}"#);
+            } else {
+                respond(
+                    stream,
+                    "200 OK",
+                    &[],
+                    br#"{"choices":[{"message":{"content":"Clean."}}]}"#,
+                );
+            }
+        });
+        let tmp = tempfile::tempdir().unwrap();
+        let storage = crate::storage::open(
+            hushpen_store::data_dir::DataDir::open(tmp.path().join("data")).unwrap(),
+        )
+        .unwrap();
+        let mut remote = storage.settings.remote();
+        remote.enabled = true;
+        remote.no_local_models = true;
+        remote
+            .endpoints
+            .push(hushpen_store::settings::RemoteEndpoint {
+                id: "cloud".into(),
+                name: "Test service".into(),
+                provider: hushpen_core::online::EndpointProvider::Custom,
+                base_url: server.url("/v1"),
+                serves: remote::Serves {
+                    speech: true,
+                    cleanup: true,
+                },
+                speech_model: Some("test-speech".into()),
+                cleanup_model: Some("test-cleanup".into()),
+            });
+        remote.routes.speech = vec!["cloud".into()];
+        remote.routes.cleanup = remote.routes.speech.clone();
+        storage.settings.set_remote(&remote).unwrap();
+        storage
+            .secrets
+            .set_endpoint_key_for("cloud", "test-key", &server.url("/v1"))
+            .unwrap();
+        let wav_path = tmp.path().join("audio.wav");
+        let mut writer = hushpen_audio::session::SessionWriter::create(&wav_path).unwrap();
+        writer.write(&[0.25; 1600]).unwrap();
+        writer.finalize().unwrap();
+        let speech = || {
+            let routing = Routing::from_storage(&storage);
+            assert_eq!(
+                remote::next_probe(
+                    &routing.settings.route(ModelKind::Speech),
+                    &BTreeMap::new(),
+                    0
+                ),
+                None
+            );
+            routing.speech(
+                crate::engine_host::wanted_load(
+                    &storage.settings.values(),
+                    tmp.path(),
+                    "unused",
+                    1,
+                )
+                .unwrap(),
+                TranscribeSpec {
+                    wav_path: wav_path.clone(),
+                    language: Some("en".into()),
+                    prompt: Some("Word".into()),
+                },
+                Arc::default(),
+                Arc::new(|_, _| JobOutcome::Cancelled),
+                None,
+                |_| {},
+            )
+        };
+        assert!(
+            matches!(speech(),JobOutcome::Done(done) if done.text=="Hello." && done.audio_ms==100)
+        );
+        let host = crate::llm_host::LlmHost::with_program(&storage.data, tmp.path().join("unused"));
+        let transport: Arc<dyn EndpointTransport> = Arc::new(UreqTransport);
+        let cleaner = cleaner_for(&storage, &host, &transport).unwrap();
+        assert!(
+            matches!(cleaner.clean("hello",&[],Duration::from_secs(2),&CancelToken::default()),Attempt::Remote{text,..} if text=="Clean.")
+        );
+        let seen = server.seen();
+        assert!(seen[0].body.contains("test-speech") && seen[0].body.contains("RIFF"));
+        assert_eq!(seen[1].path, "/v1/chat/completions");
+        assert!(seen[1].body.contains("test-cleanup"));
+        storage
+            .secrets
+            .set_endpoint_key("cloud", "expired")
+            .unwrap();
+        assert!(matches!(speech(),JobOutcome::Failed(f) if f.detail.contains("revoked")));
+        remote.no_local_models = false;
+        storage.settings.set_remote(&remote).unwrap();
+        assert_eq!(speech(), JobOutcome::Cancelled);
     }
 
     #[test]

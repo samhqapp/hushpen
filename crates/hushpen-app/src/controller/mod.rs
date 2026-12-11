@@ -761,9 +761,11 @@ impl Controller {
     pub fn blocker(&self, cx: &gpui_kit::App) -> Option<Blocker> {
         let remote = self.storage.settings.remote();
         if remote.enabled
-            && remote.devices.iter().any(|device| {
+            && (remote.endpoints.iter().any(|endpoint| {
+                endpoint.serves.speech && remote.routes.speech.contains(&endpoint.id)
+            }) || remote.devices.iter().any(|device| {
                 device.device.serves.speech && remote.routes.speech.contains(&device.device.id)
-            })
+            }))
         {
             return None;
         }

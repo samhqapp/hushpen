@@ -640,7 +640,7 @@ pub(super) fn menu_button<F: Fn(&mut Window, &mut App) + 'static>(
     enabled: bool,
     focus: &FocusHandle,
     toggle: F,
-) -> impl IntoElement + use<F> {
+) -> impl IntoElement + Styled + use<F> {
     hook::mark_disabled(&id, !enabled);
     let mut element = div()
         .id(id)

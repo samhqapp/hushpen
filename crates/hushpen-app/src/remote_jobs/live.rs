@@ -154,6 +154,16 @@ impl Capture {
         Ok(LiveJob::Routed { closed, answer })
     }
 
+    pub(super) fn wait_for_wav(&self, token: &CancelToken) -> Result<(), String> {
+        while !self.closed.load(Ordering::Acquire) {
+            if token.is_cancelled() || Instant::now() >= self.until {
+                return Err("did not finish recording.".into());
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        Ok(())
+    }
+
     pub(super) fn decode(
         &self,
         client: &EngineClient,

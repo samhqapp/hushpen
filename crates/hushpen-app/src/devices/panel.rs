@@ -54,13 +54,16 @@ pub(super) struct ContextMenu {
 
 impl Devices {
     fn serves(&self, id: &str) -> Serves {
-        self.device(id).map_or(
-            Serves {
-                speech: false,
-                cleanup: id == ONLINE,
-            },
-            |d| d.device.serves,
-        )
+        if let Some(device) = self.device(id) {
+            return device.device.serves;
+        }
+        if let Some(endpoint) = self.endpoint(id) {
+            return endpoint.serves;
+        }
+        Serves {
+            speech: false,
+            cleanup: id == ONLINE,
+        }
     }
 
     fn route_ids(&self, kind: ModelKind) -> &[String] {
@@ -311,23 +314,37 @@ fn route_row(
     cx: &App,
 ) -> Option<AnyElement> {
     let online = id == ONLINE;
-    let device = if id == THIS_COMPUTER || online {
+    let endpoint = state.settings.endpoints.iter().find(|e| e.id == id);
+    let device = if id == THIS_COMPUTER || online || endpoint.is_some() {
         None
     } else {
         Some(state.device(id)?)
     };
-    let (name, icon) = match device {
-        None if online => (online_name(state), IconName::Cloud),
-        None => ("This computer".to_owned(), IconName::Laptop),
-        Some(device) => (device.device.name.clone(), kind_icon(device.device.kind)),
+    let (name, icon) = if let Some(e) = endpoint {
+        (e.name.clone(), IconName::Cloud)
+    } else {
+        match device {
+            None if online => (online_name(state), IconName::Cloud),
+            None => ("This computer".to_owned(), IconName::Laptop),
+            Some(device) => (device.device.name.clone(), kind_icon(device.device.kind)),
+        }
     };
-    let model = if online {
+    let model = if let Some(e) = endpoint {
+        match kind {
+            ModelKind::Speech => &e.speech_model,
+            ModelKind::Cleanup => &e.cleanup_model,
+        }
+        .clone()
+        .unwrap_or_default()
+    } else if online {
         state.online_model_name()
     } else {
         state.model(kind, device).unwrap_or_default()
     };
     let row = format!("{key}.{id}");
-    let reading = if online {
+    let reading = if let Some(e) = endpoint {
+        super::endpoint::reading(palette, state, e)
+    } else if online {
         online_reading(palette, state)
     } else if id == THIS_COMPUTER {
         let first = route.ids().first().is_some_and(|first| first == id);
@@ -534,21 +551,35 @@ fn device_section(
             hook::id("devices", "heading.devices"),
             "Your devices",
         ))
-        .child(ui::button(
-            palette,
-            hook::id("devices", "add"),
-            "Add Device…",
-            Kind::Plain,
-            Some(&state.focus.get(focus::ADD, cx)),
-            live,
-            add,
-        ));
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(space::SM))
+                .child(super::endpoint::add_button(palette, devices, cx))
+                .child(ui::button(
+                    palette,
+                    hook::id("devices", "add"),
+                    "Add Device…",
+                    Kind::Plain,
+                    Some(&state.focus.get(focus::ADD, cx)),
+                    live,
+                    add,
+                )),
+        );
     let mut rows: Vec<AnyElement> = state
         .settings
         .devices
         .iter()
         .map(|device| device_row(palette, devices, state, device, cx))
         .collect();
+    rows.extend(
+        state
+            .settings
+            .endpoints
+            .iter()
+            .map(|e| super::endpoint::row(palette, devices, e, cx)),
+    );
     if state.has_online() || state.setting(super::KEEP_ONLINE) == Some(json!(true)) {
         rows.push(online_row(palette, devices, state, cx));
     }
@@ -624,7 +655,7 @@ fn device_row(
     device_actions(element, devices, state, row_id)
 }
 
-fn device_actions(
+pub(super) fn device_actions(
     element: impl StatefulInteractiveElement + IntoElement,
     devices: &Entity<Devices>,
     state: &Devices,
@@ -655,7 +686,7 @@ fn device_actions(
         .into_any_element()
 }
 
-fn device_status(
+pub(super) fn device_status(
     palette: Palette,
     devices: &Entity<Devices>,
     state: &Devices,
@@ -789,6 +820,8 @@ impl Action {
                 state.focus.opened_by(&format!("device.{id}.info"));
                 if id == ONLINE {
                     state.select_method(AddMethod::Online, cx);
+                } else if let Some(ep) = state.endpoint(id).cloned() {
+                    state.open_endpoint(Some(&ep), window, cx);
                 } else if matches!(self, Self::Share) {
                     state.open_share(id, window, cx);
                 } else {

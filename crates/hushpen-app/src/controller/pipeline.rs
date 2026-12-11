@@ -85,6 +85,17 @@ impl Controller {
     }
 
     pub(super) fn ai_uses_endpoint(&self) -> bool {
+        let remote = self.storage.settings.remote();
+        if remote.enabled
+            && remote.routes.cleanup.first().is_some_and(|id| {
+                remote
+                    .endpoints
+                    .iter()
+                    .any(|e| e.id == *id && e.serves.cleanup)
+            })
+        {
+            return true;
+        }
         self.storage
             .settings
             .get(AI_PROVIDER_SETTING)
@@ -452,7 +463,17 @@ impl Controller {
             .as_ref()
             .filter(|_| models.usable().is_some())
             .cloned();
-        let route = self.storage.settings.remote().route(ModelKind::Speech);
+        let settings = self.storage.settings.remote();
+        let route = settings.route(ModelKind::Speech);
+        // HTTP takes a finished WAV. Starting a live job here would upload the same
+        // recording again on a failed request when the batch fallback runs below.
+        if route
+            .ids()
+            .first()
+            .is_some_and(|id| settings.endpoints.iter().any(|e| e.id == *id))
+        {
+            return;
+        }
         let events = self.events.clone();
         let language = self.language();
         let spec = TranscribeSpec {

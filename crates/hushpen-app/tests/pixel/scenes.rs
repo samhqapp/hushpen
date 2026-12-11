@@ -571,6 +571,7 @@ fn seed_devices(storage: &Storage) {
         cleanup: false,
     };
     let remote = RemoteSettings {
+        endpoints: vec![],
         enabled: true,
         no_local_models: false,
         devices: vec![
