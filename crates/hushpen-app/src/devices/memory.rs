@@ -25,6 +25,8 @@ pub struct Memory {
     pub error: Option<String>,
     /// The part a Load or Unload runs for, until the server answers.
     pub pending: Option<(Part, bool)>,
+    /// Why the last Load, Unload, or switch change failed, until the next one.
+    pub failed: Option<String>,
     /// Cancel stopped the load of this part, so its failed answer is no error.
     cancelled: Option<Part>,
     poll: Option<Task<()>>,
@@ -87,7 +89,7 @@ impl Devices {
         }
         let request = if load {
             let Some(file) = self.memory_file(id, part) else {
-                self.memory.error = Some("No model is picked for this part yet.".into());
+                self.memory.failed = Some("No model is picked for this part yet.".into());
                 cx.notify();
                 return;
             };
@@ -170,7 +172,7 @@ impl Devices {
         let server = match Server::of(&self.storage, id) {
             Ok(server) => server,
             Err(error) => {
-                self.memory.error = Some(error);
+                self.memory.failed = Some(error);
                 self.memory.pending = None;
                 cx.notify();
                 return;
@@ -181,16 +183,24 @@ impl Devices {
             ModelsRequest::Load { part, .. } => Some(*part),
             _ => None,
         };
+        self.memory.failed = None;
         cx.spawn(async move |this, cx| {
             let reply = ask(Ok(server), request).await;
             let _ = this.update(cx, |devices, cx| {
                 devices.memory.pending = None;
-                if load.is_some() && devices.memory.cancelled.take() == load && reply.is_err() {
-                    cx.notify();
-                    return;
-                }
+                let cancelled = load.is_some() && devices.memory.cancelled.take() == load;
                 match reply {
-                    Ok(ModelsReply::Status { .. }) | Err(_) => devices.read_memory(&id, reply, cx),
+                    Ok(ModelsReply::Status { .. }) => devices.read_memory(&id, reply, cx),
+                    // A cancelled load answers with a failure that is no error.
+                    _ if cancelled => cx.notify(),
+                    Ok(ModelsReply::Failed { detail }) => {
+                        devices.memory.failed = Some(detail);
+                        cx.notify();
+                    }
+                    Err(error) => {
+                        devices.memory.failed = Some(error);
+                        cx.notify();
+                    }
                     Ok(_) => cx.notify(),
                 }
             });

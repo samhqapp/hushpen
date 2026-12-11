@@ -299,7 +299,7 @@ fn in_memory(workers: &Workers, saved: &Saved, part: Part) -> InMemory {
             gpu = status.gpu;
             (
                 status.pid,
-                status.model.is_some(),
+                status.holds_model(),
                 status.state == EngineState::Loading,
                 matches!(status.state, EngineState::Backoff | EngineState::Stopped),
                 status.held_back.filter(|_| wanted),
@@ -324,8 +324,8 @@ fn in_memory(workers: &Workers, saved: &Saved, part: Part) -> InMemory {
         .as_deref()
         .map_or(0, |file| memory::need_for(Path::new(file)));
     let bytes = pid.and_then(memory::resident).unwrap_or(0);
-    // The child keeps its model name after an idle unload, so a quarter of the need in RAM
-    // tells a loaded model from an empty worker.
+    // Resident memory cannot tell a loaded model: a GPU model sits in VRAM and a CPU one is
+    // mapped from its file, so the reading can stay far below the need.
     let (state, detail) = if loading {
         (MemoryState::Loading, None)
     } else if down {
@@ -333,7 +333,7 @@ fn in_memory(workers: &Workers, saved: &Saved, part: Part) -> InMemory {
             MemoryState::Failed,
             Some("the worker stopped and restarts by itself".to_owned()),
         )
-    } else if model && bytes >= need / 4 {
+    } else if model {
         (MemoryState::Loaded, None)
     } else {
         (MemoryState::NotLoaded, held_back)

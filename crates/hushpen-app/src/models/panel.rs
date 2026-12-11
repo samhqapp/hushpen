@@ -173,6 +173,10 @@ pub fn render(models: &Entity<Models>, cx: &mut App) -> impl IntoElement + use<>
 
     let mut page = div().flex().flex_col().gap(px(space::XXL)).w_full();
     let dimmed = matches!(&server, Some((_, Phase::Loading)));
+    // In use comes first, so it stays in one place for every pick of the device menu.
+    if query.is_empty() {
+        page = page.child(super::in_use::group(palette, models, cx));
+    }
     if let Some((name, phase)) = &server {
         page = page.children(server_notice(palette, models, name, phase));
     }
@@ -188,9 +192,6 @@ pub fn render(models: &Entity<Models>, cx: &mut App) -> impl IntoElement + use<>
                 None,
             )],
         ));
-    }
-    if query.is_empty() {
-        page = page.children(super::in_use::group(palette, models, cx));
     }
     if sections.is_empty() && any_rows && !query.is_empty() {
         page = page.child(no_match(palette, models, &query, clear_focus.as_ref()));

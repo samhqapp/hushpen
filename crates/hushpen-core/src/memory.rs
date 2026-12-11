@@ -76,10 +76,40 @@ mod platform {
         ))
     }
 
+    /// RAM plus the GPU memory the process holds, like the macOS footprint. A model on the
+    /// GPU keeps its weights out of VmRSS: 191 MB RSS where the GPU held 1.26 GB.
     pub fn resident(pid: u32) -> Option<u64> {
         let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-        super::kib_field(&status, "VmRSS:")
+        let fdinfo = std::fs::read_dir(format!("/proc/{pid}/fdinfo"))
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| std::fs::read_to_string(entry.ok()?.path()).ok());
+        Some(super::kib_field(&status, "VmRSS:")? + super::gpu_bytes(fdinfo))
     }
+}
+
+/// The VRAM and GTT bytes in DRM fdinfo texts, each GPU client counted once. Drivers without
+/// DRM fdinfo (NVIDIA's own driver) add nothing.
+#[cfg(any(target_os = "linux", test))]
+fn gpu_bytes(fdinfo: impl Iterator<Item = String>) -> u64 {
+    let mut seen = std::collections::HashSet::new();
+    fdinfo
+        .filter(|text| {
+            text.lines()
+                .find_map(|line| line.strip_prefix("drm-client-id:"))
+                .is_some_and(|id| seen.insert(id.trim().to_owned()))
+        })
+        .map(|text| {
+            ["drm-memory-vram:", "drm-memory-gtt:"]
+                .iter()
+                .filter_map(|field| {
+                    let line = text.lines().find_map(|line| line.strip_prefix(field))?;
+                    let kib = line.trim().strip_suffix("KiB")?.trim().parse::<u64>().ok()?;
+                    kib.checked_mul(1024)
+                })
+                .sum::<u64>()
+        })
+        .sum()
 }
 
 #[cfg(target_os = "macos")]
@@ -198,6 +228,22 @@ mod tests {
             Some(4096)
         );
         assert_eq!(kib_field("VmRSS: 4 MB", "VmRSS:"), None);
+    }
+
+    #[test]
+    fn gpu_memory_counts_vram_and_gtt_once_per_client() {
+        let fd = |id: u32| {
+            format!(
+                "pos:\t0\ndrm-driver:\tamdgpu\ndrm-client-id:\t{id}\ndrm-memory-cpu: \t0 KiB\n\
+                 drm-memory-gtt: \t19356 KiB\ndrm-memory-vram:\t1263024 KiB\n"
+            )
+        };
+        let one = (1263024 + 19356) * 1024;
+        assert_eq!(gpu_bytes([fd(359)].into_iter()), one);
+        // Two fds of one client are one allocation; another client adds its own.
+        assert_eq!(gpu_bytes([fd(359), fd(359), fd(360)].into_iter()), 2 * one);
+        // A plain file or pipe has no DRM fields.
+        assert_eq!(gpu_bytes(["pos:\t0\nflags:\t02\n".to_owned()].into_iter()), 0);
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
