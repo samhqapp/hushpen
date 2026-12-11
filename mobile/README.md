@@ -59,6 +59,13 @@ state and actions are in `SCREENS.md`.
 One desktop speech session or local dictation owns the speech engine at a
 time. Stop Server mode to release a desktop session before dictating locally.
 
+The keyboard follows the iOS layout and feel. Its options live in Settings and
+in the `phone` preferences as `KeyboardPrefs` (`ime/KeyboardContract.kt`).
+When the keyboard opens it loads the selected speech model on a worker thread,
+unless Server mode is running, the field is a password, or the microphone is
+not allowed. The model stays loaded for the chosen minutes after the keyboard
+closes and is released at once on low memory.
+
 For instrumentation, install the debug APK before staging fixtures with
 `adb shell run-as com.mandalsuraj.hushpen`. Put the spoken WAV at
 `files/ime-test.wav`, the pinned Whisper Base Q5 file at

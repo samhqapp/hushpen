@@ -32,6 +32,7 @@ data class KeyboardState(
     val symbols: Boolean = false,
     val canUndo: Boolean = false,
     val canDictate: Boolean = true,
+    val capsLock: Boolean = false,
 )
 
 class KeyboardViewModel(
@@ -40,7 +41,7 @@ class KeyboardViewModel(
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(KeyboardState())
     val state = mutableState.asStateFlow()
-    val hapticsEnabled = repository.hapticsEnabled
+    val prefs = repository.keyboardPrefs
     private var machine = Dictation(MAX_MINUTES)
     private val events = Channel<Pair<Dictation, DictationEvent>>(Channel.UNLIMITED)
     private val microphone = Microphone(context)
@@ -52,6 +53,10 @@ class KeyboardViewModel(
     private var stopping: Job? = null
     private var deadline: Job? = null
     private var autoShifted = false
+    private var lastShiftTap = 0L
+    private var warming: Job? = null
+    private var release: Job? = null
+    private val folder = File(context.cacheDir, "dictation")
 
     init {
         viewModelScope.launch {
@@ -105,11 +110,55 @@ class KeyboardViewModel(
                 previousStop?.join()
                 runCatching { microphone.stop() }
                     .onFailure { Log.w("Hushpen", "Microphone shutdown failed.", it) }
-                runCatching { repository.releaseSpeech() }
-                    .onFailure { Log.w("Hushpen", "Speech release failed.", it) }
                 withContext(Dispatchers.IO) { files.forEach(File::delete) }
             }
         }
+        scheduleRelease()
+    }
+
+    /** Loads the selected speech model ahead of use, so Finish goes straight to transcription. */
+    fun warm() {
+        release?.cancel()
+        release = null
+        if (!state.value.canDictate || warming?.isActive == true) return
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+        if (repository.serverState.value.running) return
+        warming = viewModelScope.launch {
+            try {
+                stopping?.join()
+                repository.loadSelectedModel()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.i("Hushpen", "Speech model preload skipped.", error)
+            }
+        }
+    }
+
+    /** Keeps the model loaded for the chosen idle time after the keyboard closes. */
+    private fun scheduleRelease() {
+        release?.cancel()
+        val minutes = prefs.value.warmMinutes
+        release = viewModelScope.launch {
+            if (minutes > 0) delay(minutes * 60_000L)
+            releaseNow()
+        }
+    }
+
+    /** Frees the model now unless a dictation is running. Used for low memory too. */
+    fun releaseNow() {
+        if (inputOpen && state.value.phase in BusyPhases) return
+        warming?.cancel()
+        viewModelScope.launch {
+            stopping?.join()
+            runCatching { repository.releaseSpeech() }
+                .onFailure { Log.w("Hushpen", "Speech release failed.", it) }
+        }
+    }
+
+    /** Called when the same editor restarts input, so a running dictation keeps going. */
+    fun refreshInput(canDictate: Boolean) {
+        if (state.value.canDictate != canDictate) mutableState.value = state.value.copy(canDictate = canDictate)
     }
 
     fun toggle() = dictate(DictationEvent.Toggle)
@@ -118,14 +167,28 @@ class KeyboardViewModel(
     fun cancel() = send(DictationEvent.Cancel)
     fun recover() = send(DictationEvent.Recover)
 
-    fun shift() {
+    /** One tap shifts the next letter. A quick second tap locks capitals, as on iOS. */
+    fun shiftTap() {
+        val now = SystemClock.uptimeMillis()
+        val current = state.value
         autoShifted = false
-        mutableState.value = mutableState.value.copy(shift = !state.value.shift)
+        mutableState.value = when {
+            current.capsLock -> current.copy(capsLock = false, shift = false)
+            current.shift && prefs.value.capsLock && now - lastShiftTap < DOUBLE_TAP_MS -> current.copy(capsLock = true, shift = false)
+            else -> current.copy(shift = !current.shift)
+        }
+        lastShiftTap = now
     }
 
     /** Follows the editor's capitalization at the cursor, but never undoes a shift the user set. */
     fun autoShift(on: Boolean) {
         val current = state.value
+        if (current.capsLock) return
+        if (!prefs.value.autoCap) {
+            if (autoShifted && current.shift) mutableState.value = current.copy(shift = false)
+            autoShifted = false
+            return
+        }
         if (on && !current.shift) {
             autoShifted = true
             mutableState.value = current.copy(shift = true)
@@ -142,6 +205,7 @@ class KeyboardViewModel(
     fun typed() {
         autoShifted = false
         mutableState.value = mutableState.value.copy(shift = false, canUndo = false)
+        lastShiftTap = 0L
     }
 
     fun setUndo(available: Boolean) {
@@ -185,7 +249,7 @@ class KeyboardViewModel(
                     "Allow the microphone in Hushpen first."
                 }
                 mutableState.value = mutableState.value.copy(notice = "", canUndo = false)
-                val folder = File(context.cacheDir, "dictation").apply { mkdirs() }
+                folder.mkdirs()
                 val file = File.createTempFile("session-", ".wav", folder)
                 audio[effect.session] = file
                 val test = File(context.filesDir, "ime-test.wav")
@@ -282,5 +346,7 @@ class KeyboardViewModel(
 
     companion object {
         private const val MAX_MINUTES: ULong = 6u
+        private const val DOUBLE_TAP_MS = 350L
+        private val BusyPhases = setOf("listening", "transcribing", "cleaning", "inserting")
     }
 }

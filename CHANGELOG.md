@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- The Android keyboard looks, sounds, and feels like the iPhone keyboard: iOS colors and keys, a globe key, key previews, accents on long press, a space bar trackpad, a double space period, and delete that speeds up to whole words.
+- Android dictation starts transcribing as soon as you finish: the keyboard loads the speech model when it opens and keeps it ready for a time you choose.
+- A dictation keeps going when the app restarts its text field, and dictated text gets a space before and after it.
+- Settings has every keyboard option: key sounds, haptic strength, previews, number hints, auto capitalization, caps lock, the period shortcut, the trackpad, appearance, the mic button mode, and dictation on open.
+
 ## 2.6.2
 
 - Fixes a crash on macOS 27: pressing Caps Lock no longer quits Hushpen.

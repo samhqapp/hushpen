@@ -6,6 +6,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mandalsuraj.hushpen.R
+import com.mandalsuraj.hushpen.ime.KeyboardPrefs
+import com.mandalsuraj.hushpen.ime.MicMode
+import com.mandalsuraj.hushpen.ui.GroupScope
 import com.mandalsuraj.hushpen.ui.GroupFooter
 import com.mandalsuraj.hushpen.ui.GroupItem
 import com.mandalsuraj.hushpen.ui.ListGroup
@@ -18,7 +21,7 @@ import com.mandalsuraj.hushpen.ui.ToggleItem
 fun SettingsScreen(model: SettingsViewModel, onLicenses: () -> Unit, onBack: () -> Unit) {
     val cleanup by model.cleanupEnabled.collectAsStateWithLifecycle()
     val available by model.systemAvailable.collectAsStateWithLifecycle()
-    val haptics by model.hapticsEnabled.collectAsStateWithLifecycle()
+    val keys by model.keyboardPrefs.collectAsStateWithLifecycle()
     val notice by model.notice.collectAsStateWithLifecycle()
 
     ListScreen(title = "Settings", onBack = onBack) {
@@ -42,18 +45,31 @@ fun SettingsScreen(model: SettingsViewModel, onLicenses: () -> Unit, onBack: () 
             }
         }
         GroupFooter("Without a ready model, rules clean the text. Cleanup stays on this phone.")
+        SectionHeader("Dictation")
+        ListGroup {
+            choice("Mic button", micLabel(keys.micMode), R.drawable.ms_mic) { model.updateKeyboard { it.copy(micMode = it.micMode.next()) } }
+            toggle("Start dictation when the keyboard opens", "Starts listening as soon as you tap a text field", R.drawable.ms_graphic_eq, keys.autoStart) { on -> model.updateKeyboard { it.copy(autoStart = on) } }
+            toggle("Space after dictation", "Adds a space after inserted text", R.drawable.ms_keyboard, keys.trailingSpace) { on -> model.updateKeyboard { it.copy(trailingSpace = on) } }
+            choice("Keep speech model ready", warmLabel(keys.warmMinutes), R.drawable.ms_timer) {
+                model.updateKeyboard { it.copy(warmMinutes = KeyboardPrefs.WarmChoices.next(it.warmMinutes)) }
+            }
+        }
+        GroupFooter("A ready model starts transcribing the moment you finish. It uses memory while the keyboard is idle.")
         SectionHeader("Keyboard")
         ListGroup {
-            row { shape ->
-                ToggleItem(
-                    shape = shape,
-                    headline = "Haptics",
-                    supporting = "Vibrate when you tap a key",
-                    icon = R.drawable.ms_vibration,
-                    checked = haptics,
-                    onCheckedChange = { model.setHaptics(it) },
-                )
-            }
+            choice("Appearance", keys.theme.name, R.drawable.ms_settings) { model.updateKeyboard { it.copy(theme = it.theme.next()) } }
+            toggle("Key sounds", "Click when you tap a key, silent in vibrate mode", R.drawable.ms_graphic_eq, keys.sound) { on -> model.updateKeyboard { it.copy(sound = on) } }
+            toggle("Haptics", "Vibrate when you tap a key", R.drawable.ms_vibration, keys.haptics) { on -> model.setHaptics(on) }
+            choice("Haptic strength", keys.hapticStrength.name, R.drawable.ms_vibration) { model.updateKeyboard { it.copy(hapticStrength = it.hapticStrength.next()) } }
+            toggle("Character preview", "Shows a key above your finger", R.drawable.ms_keyboard, keys.popups) { on -> model.updateKeyboard { it.copy(popups = on) } }
+            toggle("Number row hints", "Hold a top row letter for its digit", R.drawable.ms_keyboard, keys.numberHints) { on -> model.updateKeyboard { it.copy(numberHints = on) } }
+        }
+        SectionHeader("Typing")
+        ListGroup {
+            toggle("Auto capitalization", "Capitalizes the start of each sentence", R.drawable.ms_shift, keys.autoCap) { on -> model.updateKeyboard { it.copy(autoCap = on) } }
+            toggle("Caps lock", "Double tap shift to lock capitals", R.drawable.ms_shift_lock, keys.capsLock) { on -> model.updateKeyboard { it.copy(capsLock = on) } }
+            toggle("Period shortcut", "Double tap space for a period and a space", R.drawable.ms_keyboard, keys.doubleSpace) { on -> model.updateKeyboard { it.copy(doubleSpace = on) } }
+            toggle("Space bar trackpad", "Hold space and slide to move the cursor", R.drawable.ms_keyboard_tab, keys.trackpad) { on -> model.updateKeyboard { it.copy(trackpad = on) } }
         }
         SectionHeader("About")
         ListGroup {
@@ -69,4 +85,28 @@ fun SettingsScreen(model: SettingsViewModel, onLicenses: () -> Unit, onBack: () 
             }
         }
     }
+}
+
+private fun GroupScope.toggle(headline: String, supporting: String, icon: Int, checked: Boolean, onChange: (Boolean) -> Unit) = row { shape ->
+    ToggleItem(shape = shape, headline = headline, supporting = supporting, supportingLines = 2, icon = icon, checked = checked, onCheckedChange = onChange)
+}
+
+private fun GroupScope.choice(headline: String, value: String, icon: Int, onClick: () -> Unit) = row { shape ->
+    GroupItem(shape = shape, headline = headline, supporting = value, icon = icon, modifier = Modifier.clickable(onClick = onClick))
+}
+
+private inline fun <reified T : Enum<T>> T.next(): T = enumValues<T>().let { it[(ordinal + 1) % it.size] }
+
+private fun List<Int>.next(current: Int): Int = getOrElse(indexOf(current) + 1) { first() }
+
+private fun micLabel(mode: MicMode) = when (mode) {
+    MicMode.TapAndHold -> "Tap to start and stop, or hold to talk"
+    MicMode.TapOnly -> "Tap to start and stop"
+    MicMode.HoldOnly -> "Hold to talk, release to finish"
+}
+
+private fun warmLabel(minutes: Int) = when (minutes) {
+    0 -> "Unload when the keyboard closes"
+    1 -> "1 minute after the keyboard closes"
+    else -> "$minutes minutes after the keyboard closes"
 }

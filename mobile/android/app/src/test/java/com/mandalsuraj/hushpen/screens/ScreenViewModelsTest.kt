@@ -5,6 +5,8 @@ import com.mandalsuraj.hushpen.core.Model
 import com.mandalsuraj.hushpen.core.HostUnloadRule
 import com.mandalsuraj.hushpen.core.PairedDesktop
 import com.mandalsuraj.hushpen.core.PairingState
+import com.mandalsuraj.hushpen.ime.HapticStrength
+import com.mandalsuraj.hushpen.ime.KeyboardPrefs
 import com.mandalsuraj.hushpen.server.ServerState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -84,6 +86,16 @@ class ScreenViewModelsTest {
         advanceUntilIdle()
         assertTrue(model.cleanupEnabled.value)
         assertFalse(model.hapticsEnabled.value)
+    }
+
+    @Test fun keyboardOptionsSaveTogether() = runTest(dispatcher) {
+        val data = FakeSettings()
+        val model = SettingsViewModel(data)
+        model.updateKeyboard { it.copy(sound = true, hapticStrength = HapticStrength.Strong, warmMinutes = 15) }
+        advanceUntilIdle()
+        model.setHaptics(false)
+        advanceUntilIdle()
+        assertEquals(KeyboardPrefs(sound = true, haptics = false, hapticStrength = HapticStrength.Strong, warmMinutes = 15), model.keyboardPrefs.value)
     }
 
     @Test fun settingsSaveFailureKeepsTheOldValue() = runTest(dispatcher) {
@@ -215,12 +227,17 @@ class ScreenViewModelsTest {
         override val cleanupEnabled = MutableStateFlow(false)
         override val hapticsEnabled = MutableStateFlow(true)
         override val systemAvailable = MutableStateFlow(false)
+        override val keyboardPrefs = MutableStateFlow(KeyboardPrefs())
         var fail = false
         override suspend fun setCleanup(enabled: Boolean) {
             check(!fail) { "Storage full" }
             cleanupEnabled.value = enabled
         }
-        override suspend fun setHaptics(enabled: Boolean) { hapticsEnabled.value = enabled }
+        override suspend fun setHaptics(enabled: Boolean) { setKeyboardPrefs(keyboardPrefs.value.copy(haptics = enabled)) }
+        override suspend fun setKeyboardPrefs(prefs: KeyboardPrefs) {
+            keyboardPrefs.value = prefs
+            hapticsEnabled.value = prefs.haptics
+        }
     }
 
     private class FakeDevices : DevicesData {

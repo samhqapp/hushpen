@@ -1,10 +1,14 @@
 package com.mandalsuraj.hushpen.ime
 
+import android.content.ComponentCallbacks2
 import android.content.Intent
+import android.os.SystemClock
 import android.inputmethodservice.InputMethodService
 import android.text.InputType
+import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.Lifecycle
@@ -35,6 +39,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
     private var selectionStart = -1
     private var selectionEnd = -1
     private val enterKey = mutableStateOf(EnterKey.Return)
+    private var lastSpace = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -55,7 +60,11 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
             setViewTreeSavedStateRegistryOwner(this@HushpenInputMethod)
         }
         return ComposeView(this).apply {
-            val actions = KeyboardActions(::type, ::backspace, ::enter, ::undo, ::openApp)
+            val actions = KeyboardActions(
+                type = ::type, space = ::space, backspace = ::backspace, deleteWord = ::deleteWord, enter = ::enter,
+                moveCursor = ::moveCursor, switchKeyboard = ::switchKeyboard, showKeyboardPicker = ::showKeyboardPicker,
+                undo = ::undo, openApp = ::openApp,
+            )
             setContent { HushpenTheme { HushpenKeyboard(model, enterKey.value, actions) } }
         }
     }
@@ -65,7 +74,10 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         receipt = null
         selectionStart = attribute.initialSelStart
         selectionEnd = attribute.initialSelEnd
-        model.openInput(allowsDictation(attribute), ::insertDictation)
+        lastSpace = 0L
+        // A restart is the same editor reconnecting. Keep a running dictation alive through it.
+        if (restarting && model.inputOpen) model.refreshInput(allowsDictation(attribute))
+        else model.openInput(allowsDictation(attribute), ::insertDictation)
     }
 
     private fun allowsDictation(attribute: EditorInfo): Boolean {
@@ -87,6 +99,14 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         life.handleLifecycleEvent(Lifecycle.Event.ON_START)
         life.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         updateShift()
+        model.warm()
+        if (!restarting && model.prefs.value.autoStart && model.state.value.canDictate && model.state.value.phase == "idle") model.toggle()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        @Suppress("DEPRECATION")
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) model.releaseNow()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -120,20 +140,91 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
 
     private fun type(text: String) {
         receipt = null
+        lastSpace = 0L
         currentInputConnection?.commitText(text, 1)
+        model.typed()
+    }
+
+    /** Space, or a period and space when space is tapped twice quickly after a word, as on iOS. */
+    private fun space() {
+        receipt = null
+        val connection = currentInputConnection ?: return
+        val now = SystemClock.uptimeMillis()
+        val before = connection.getTextBeforeCursor(2, 0)
+        val period = model.prefs.value.doubleSpace && now - lastSpace < DOUBLE_SPACE_MS &&
+            before != null && before.length == 2 && before[1] == ' ' && before[0].isLetterOrDigit()
+        if (period) {
+            connection.beginBatchEdit()
+            connection.deleteSurroundingText(1, 0)
+            connection.commitText(". ", 1)
+            connection.endBatchEdit()
+            lastSpace = 0L
+        } else {
+            connection.commitText(" ", 1)
+            lastSpace = now
+        }
         model.typed()
     }
 
     private fun backspace() {
         receipt = null
+        lastSpace = 0L
         val connection = currentInputConnection ?: return
-        if (!connection.getSelectedText(0).isNullOrEmpty()) connection.commitText("", 1)
-        else connection.deleteSurroundingTextInCodePoints(1, 0)
+        when {
+            currentInputEditorInfo?.inputType == InputType.TYPE_NULL -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+            !connection.getSelectedText(0).isNullOrEmpty() -> connection.commitText("", 1)
+            else -> connection.deleteSurroundingTextInCodePoints(1, 0)
+        }
         model.setUndo(false)
+    }
+
+    /** Deletes back to the start of the previous word, with the spaces after it. */
+    private fun deleteWord() {
+        receipt = null
+        lastSpace = 0L
+        val connection = currentInputConnection ?: return
+        val before = connection.getTextBeforeCursor(WORD_LOOKBACK, 0)?.toString()
+        if (before.isNullOrEmpty() || !connection.getSelectedText(0).isNullOrEmpty()) return backspace()
+        var start = before.length
+        while (start > 0 && before[start - 1].isWhitespace()) start--
+        while (start > 0 && !before[start - 1].isWhitespace()) start--
+        connection.deleteSurroundingText((before.length - start).coerceAtLeast(1), 0)
+        model.setUndo(false)
+    }
+
+    /** Moves the cursor by characters for the space bar trackpad. Falls back to arrow keys. */
+    private fun moveCursor(offset: Int) {
+        if (offset == 0) return
+        receipt = null
+        lastSpace = 0L
+        val connection = currentInputConnection ?: return
+        if (selectionEnd < 0 || currentInputEditorInfo?.inputType == InputType.TYPE_NULL) {
+            repeat(kotlin.math.abs(offset)) { sendDownUpKeyEvents(if (offset < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT) }
+            return
+        }
+        val from = if (offset < 0) minOf(selectionStart, selectionEnd) else maxOf(selectionStart, selectionEnd)
+        val target = if (offset < 0) {
+            (from + offset).coerceAtLeast(0)
+        } else {
+            from + (connection.getTextAfterCursor(offset, 0)?.length ?: 0)
+        }
+        if (connection.setSelection(target, target)) {
+            selectionStart = target
+            selectionEnd = target
+        }
+    }
+
+    private fun switchKeyboard() {
+        if (!switchToNextInputMethod(false)) showKeyboardPicker()
+    }
+
+    private fun showKeyboardPicker() {
+        getSystemService(InputMethodManager::class.java)?.showInputMethodPicker()
     }
 
     private fun enter() {
         receipt = null
+        lastSpace = 0L
         val info = currentInputEditorInfo ?: return
         val action = info.imeOptions and EditorInfo.IME_MASK_ACTION
         val allowAction = info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION == 0
@@ -145,10 +236,11 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         model.setUndo(false)
     }
 
-    private fun insertDictation(text: String): Boolean {
+    private fun insertDictation(spoken: String): Boolean {
         val connection = currentInputConnection ?: return false
         val before = connection.getTextBeforeCursor(32, 0)?.toString() ?: ""
         val replaced = connection.getSelectedText(0)?.toString()
+        val text = spaced(spoken, before, replaced)
         val start = minOf(selectionStart, selectionEnd)
         receipt = null
         if (!connection.commitText(text, 1)) return false
@@ -159,6 +251,15 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         }
         model.setUndo(receipt != null)
         return true
+    }
+
+    /** Joins dictated text to the words around it: a space before when needed, and one after if chosen. */
+    private fun spaced(text: String, before: String, replaced: String?): String {
+        if (text.isEmpty()) return text
+        val lead = replaced.isNullOrEmpty() && before.isNotEmpty() && !before.last().isWhitespace() &&
+            !text.first().isWhitespace() && text.first() !in ",.;:!?)"
+        val trail = model.prefs.value.trailingSpace && !text.last().isWhitespace()
+        return (if (lead) " " else "") + text + (if (trail) " " else "")
     }
 
     private fun undo() {
@@ -184,6 +285,11 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
     private fun openApp() {
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         requestHideSelf(0)
+    }
+
+    private companion object {
+        const val DOUBLE_SPACE_MS = 600L
+        const val WORD_LOOKBACK = 64
     }
 
     override fun onDestroy() {
