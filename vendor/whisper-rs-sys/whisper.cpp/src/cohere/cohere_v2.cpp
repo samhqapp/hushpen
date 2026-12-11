@@ -136,6 +136,8 @@ struct cohere_v2_context {
     // CRISPASR_COHERE_V2_DIRECT_CONV (default on Metal): subsampling front end with the direct conv kernels
     // instead of im2col + mul_mat (the 3x3 conv has a K=9 inner dim, the depthwise one is 256 tiny matmuls).
     bool direct_conv = false;
+    // Depthwise convs only: also direct on CUDA, where im2col's F16 output times the F32 kernel has no backend.
+    bool dw_direct = false;
     // CRISPASR_COHERE_V2_GQA_BROADCAST (default on Metal): decoder self-attention without the per-step repeat + cont of
     // the K/V history (mul_mat broadcasts the KV heads).
     bool gqa_broadcast = false;
@@ -701,7 +703,7 @@ ggml_cgraph* build_encoder(cohere_v2_context* c, ggml_context* g, int T_mel, boo
         return direct ? ggml_conv_2d_direct(g, w, in, s, s, p, p, 1, 1) : ggml_conv_2d(g, w, in, s, s, p, p, 1, 1);
     };
     auto conv_dw = [&](ggml_tensor* w, ggml_tensor* in, int s, int p) {
-        return direct ? ggml_conv_2d_dw_direct(g, w, in, s, s, p, p, 1, 1)
+        return c->dw_direct ? ggml_conv_2d_dw_direct(g, w, in, s, s, p, p, 1, 1)
                       : ggml_conv_2d_dw(g, w, in, s, s, p, p, 1, 1);
     };
     ggml_tensor* x = conv(m.pre_w[0], mel, 2, 1);
@@ -2335,6 +2337,8 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
     // (+6..13% on 25 s) and KSTEP (+6..12%) are slower there, so only the batch options are the CUDA default.
     const bool cuda = !cpu && bn && std::strncmp(bn, "CUDA", 4) == 0;
     c->direct_conv = env_or("CRISPASR_COHERE_V2_DIRECT_CONV", metal || cpu);
+    // Orin (Jetson, CUDA 12.6): the im2col depthwise path hit GGML_ASSERT(*cur_backend_id != -1) in the scheduler.
+    c->dw_direct = c->direct_conv || cuda;
     c->gqa_broadcast = env_or("CRISPASR_COHERE_V2_GQA_BROADCAST", metal);
     // CPU (M1, 4 threads, Nano 153 s): decode 3.0-3.2x faster with 8 chunks in lockstep, transcripts identical.
     c->batch = (metal || cuda || cpu) ? 8 : 1;
