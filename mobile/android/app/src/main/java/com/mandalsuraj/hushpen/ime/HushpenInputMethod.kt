@@ -14,7 +14,14 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputContentInfo
 import android.view.inputmethod.InputMethodManager
+import android.graphics.Color
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -47,6 +54,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
     private var selectionStart = -1
     private var selectionEnd = -1
     private val enterKey = mutableStateOf(EnterKey.Return)
+    private val systemBars = mutableStateOf(PaddingValues(0.dp))
     private var lastSpace = 0L
 
     override fun onCreate() {
@@ -63,19 +71,39 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
     }
 
     override fun onCreateInputView(): View {
-        checkNotNull(window.window).decorView.apply {
+        val win = checkNotNull(window.window)
+        WindowCompat.setDecorFitsSystemWindows(win, false)
+        @Suppress("DEPRECATION")
+        win.navigationBarColor = Color.TRANSPARENT
+        win.isNavigationBarContrastEnforced = false
+        win.decorView.apply {
             setViewTreeLifecycleOwner(this@HushpenInputMethod)
             setViewTreeViewModelStoreOwner(this@HushpenInputMethod)
             setViewTreeSavedStateRegistryOwner(this@HushpenInputMethod)
         }
         return ComposeView(this).apply {
+            ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets -> readInsets(insets); insets }
             val actions = KeyboardActions(
                 type = ::type, space = ::space, backspace = ::backspace, deleteWord = ::deleteWord, enter = ::enter,
                 moveCursor = ::moveCursor, switchKeyboard = ::switchKeyboard, showKeyboardPicker = ::showKeyboardPicker,
                 undo = ::undo, openApp = ::openApp,
             )
-            setContent { HushpenTheme { HushpenKeyboard(model, enterKey.value, actions) } }
+            setContent { HushpenTheme { HushpenKeyboard(model, enterKey.value, actions, systemBars.value, ::tintBars) } }
         }
+    }
+
+    private fun readInsets(insets: WindowInsetsCompat) {
+        val bars = insets.getInsets(WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.tappableElement())
+        val gap = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+        val d = resources.displayMetrics.density
+        systemBars.value = PaddingValues(
+            start = (maxOf(bars.left, gap.left) / d).dp, end = (maxOf(bars.right, gap.right) / d).dp, bottom = (bars.bottom / d).dp,
+        )
+    }
+
+    private fun tintBars(dark: Boolean) {
+        val win = window.window ?: return
+        WindowInsetsControllerCompat(win, win.decorView).isAppearanceLightNavigationBars = !dark
     }
 
     override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
@@ -102,6 +130,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         enterKey.value = EnterKey.of(info)
+        window.window?.decorView?.rootWindowInsets?.let { readInsets(WindowInsetsCompat.toWindowInsetsCompat(it)) }
         if (!model.inputOpen) {
             model.openInput(allowsDictation(info), ::insertDictation)
         }

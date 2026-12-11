@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -105,7 +106,13 @@ import kotlin.math.roundToInt
 internal enum class Panel { None, Quick, Clipboard, Presets, Language }
 
 @Composable
-fun HushpenKeyboard(model: KeyboardViewModel, enterKey: EnterKey, actions: KeyboardActions) {
+fun HushpenKeyboard(
+    model: KeyboardViewModel,
+    enterKey: EnterKey,
+    actions: KeyboardActions,
+    systemBars: PaddingValues? = null,
+    onAppearance: (dark: Boolean) -> Unit = {},
+) {
     val state by model.state.collectAsState()
     val prefs by model.prefs.collectAsState()
     val systemDark = isSystemInDarkTheme()
@@ -115,6 +122,7 @@ fun HushpenKeyboard(model: KeyboardViewModel, enterKey: EnterKey, actions: Keybo
         KeyboardTheme.Dark -> true
     }
     val style = if (dark) KeyboardStyle.Dark else KeyboardStyle.Light
+    LaunchedEffect(dark) { onAppearance(dark) }
     val metrics = KeyMetrics.of(prefs.heightStep)
     val view = LocalView.current
     val feedback = remember(view) { KeyFeedback(view) }
@@ -138,7 +146,7 @@ fun HushpenKeyboard(model: KeyboardViewModel, enterKey: EnterKey, actions: Keybo
         Modifier
             .fillMaxWidth()
             .background(style.board)
-            .navigationBarsPadding()
+            .then(if (systemBars != null) Modifier.padding(systemBars) else Modifier.navigationBarsPadding())
             .onSizeChanged { board.width = it.width },
     ) {
         Row(Modifier.fillMaxWidth()) {
