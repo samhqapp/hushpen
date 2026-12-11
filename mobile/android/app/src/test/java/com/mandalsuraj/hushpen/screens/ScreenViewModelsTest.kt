@@ -3,6 +3,7 @@ package com.mandalsuraj.hushpen.screens
 import com.mandalsuraj.hushpen.DictationPrefs
 import com.mandalsuraj.hushpen.DownloadState
 import com.mandalsuraj.hushpen.core.DictionaryEntry
+import com.mandalsuraj.hushpen.data.CleanupPreset
 import com.mandalsuraj.hushpen.core.Model
 import com.mandalsuraj.hushpen.core.HostUnloadRule
 import com.mandalsuraj.hushpen.core.PairedDesktop
@@ -118,6 +119,21 @@ class ScreenViewModelsTest {
         advanceUntilIdle()
         assertTrue(model.cleanupEnabled.value)
         assertFalse(model.hapticsEnabled.value)
+    }
+
+    @Test fun settingsSummaryShowsStorageAndPresets() = runTest(dispatcher) {
+        val summary = object : SettingsSummary {
+            override val models = MutableStateFlow<List<Model>>(emptyList())
+            override val selectedModel = MutableStateFlow("base-q5_1")
+            override val presets = MutableStateFlow(listOf(CleanupPreset("email", "Email", "", true)))
+            override suspend fun storageBytes() = 2_000_000_000L
+        }
+        val model = SettingsViewModel(FakeSettings(), summary)
+        assertEquals(0L, model.storageBytes.value)
+        model.refresh()
+        advanceUntilIdle()
+        assertEquals(2_000_000_000L, model.storageBytes.value)
+        assertEquals("Email", model.presets.value.single().name)
     }
 
     @Test fun keyboardOptionsSaveTogether() = runTest(dispatcher) {

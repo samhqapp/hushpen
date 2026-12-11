@@ -37,6 +37,7 @@ import com.mandalsuraj.hushpen.screens.ModelsScreen
 import com.mandalsuraj.hushpen.screens.ModelsViewModel
 import com.mandalsuraj.hushpen.screens.OnboardingViewModel
 import com.mandalsuraj.hushpen.screens.Placeholder
+import com.mandalsuraj.hushpen.screens.RepositorySummary
 import com.mandalsuraj.hushpen.screens.Screen
 import com.mandalsuraj.hushpen.screens.SettingsScreen
 import com.mandalsuraj.hushpen.screens.SettingsViewModel
@@ -112,8 +113,13 @@ class MainActivity : ComponentActivity() {
                 ModelsScreen(models, settings, beforeDownload, onBack = nav.back())
             }
             composable(Screen.Settings.name) {
+                val settings = viewModel { SettingsViewModel(repository, RepositorySummary(repository)) }
+                LifecycleResumeEffect(settings) {
+                    settings.refresh()
+                    onPauseOrDispose { }
+                }
                 SettingsScreen(
-                    viewModel { SettingsViewModel(repository) },
+                    settings,
                     onOpen = open,
                     onLicenses = { startActivity(Intent(this@MainActivity, LicensesActivity::class.java)) },
                     onBack = nav.back(),

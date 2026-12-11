@@ -34,7 +34,7 @@ class ScreenSmokeTest {
         }
         compose.onNodeWithText("Settings").performScrollTo().performClick()
         compose.onNodeWithText("Uses a downloaded cleanup model. Choose one in Models.").assertIsDisplayed()
-        val haptics = compose.onNodeWithText("Haptics").performScrollTo()
+        val haptics = compose.onNodeWithText("Live text").performScrollTo()
         val before = haptics.fetchSemanticsNode().config[SemanticsProperties.ToggleableState]
         haptics.performClick()
         compose.waitUntil(5_000) { haptics.fetchSemanticsNode().config[SemanticsProperties.ToggleableState] != before }

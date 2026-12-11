@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.RadioButton
@@ -18,16 +19,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mandalsuraj.hushpen.BuildConfig
 import com.mandalsuraj.hushpen.DictationPrefs
 import com.mandalsuraj.hushpen.R
+import com.mandalsuraj.hushpen.core.ModelKind
 import com.mandalsuraj.hushpen.core.SpeechLanguage
 import com.mandalsuraj.hushpen.ime.KeyboardPrefs
 import com.mandalsuraj.hushpen.ime.MicMode
-import com.mandalsuraj.hushpen.ui.GroupScope
 import com.mandalsuraj.hushpen.ui.GroupFooter
 import com.mandalsuraj.hushpen.ui.GroupItem
+import com.mandalsuraj.hushpen.ui.GroupScope
 import com.mandalsuraj.hushpen.ui.ListGroup
 import com.mandalsuraj.hushpen.ui.ListScreen
 import com.mandalsuraj.hushpen.ui.Notices
@@ -42,16 +46,38 @@ fun SettingsScreen(model: SettingsViewModel, onOpen: (Screen) -> Unit, onLicense
     val dictation by model.dictationPrefs.collectAsStateWithLifecycle()
     val languages by model.speechLanguages.collectAsStateWithLifecycle()
     val notice by model.notice.collectAsStateWithLifecycle()
+    val catalog by model.models.collectAsStateWithLifecycle()
+    val selected by model.selectedModel.collectAsStateWithLifecycle()
+    val presets by model.presets.collectAsStateWithLifecycle()
+    val storage by model.storageBytes.collectAsStateWithLifecycle()
     var choosingLanguage by rememberSaveable { mutableStateOf(false) }
+    val speech = catalog.filter { it.kind == ModelKind.SPEECH }
+    val current = speech.firstOrNull { it.id == selected } ?: speech.firstOrNull { it.recommended }
 
     ListScreen(title = "Settings", onBack = onBack) {
         Notices(listOfNotNull(notice))
+        SectionHeader("Dictation")
+        ListGroup {
+            link("Speech model", current?.name ?: "Choose a model", R.drawable.ms_graphic_eq) { onOpen(Screen.Models) }
+            choice("Language", languageLabel(dictation.language, languages), R.drawable.ms_language) { choosingLanguage = true }
+            choice("Mic button", micLabel(keys.micMode), R.drawable.ms_mic) { model.updateKeyboard { it.copy(micMode = it.micMode.next()) } }
+            toggle("Live text", "Shows words as you speak", R.drawable.ms_graphic_eq, keys.livePreview) { on -> model.updateKeyboard { it.copy(livePreview = on) } }
+            toggle("Start dictation when the keyboard opens", "Starts listening as soon as you tap a text field", R.drawable.ms_mic_fill, keys.autoStart) { on -> model.updateKeyboard { it.copy(autoStart = on) } }
+            toggle("Space after dictation", "Adds a space after inserted text", R.drawable.ms_keyboard, keys.trailingSpace) { on -> model.updateKeyboard { it.copy(trailingSpace = on) } }
+            choice("Keep speech model ready", warmLabel(keys.warmMinutes), R.drawable.ms_timer) {
+                model.updateKeyboard { it.copy(warmMinutes = KeyboardPrefs.WarmChoices.next(it.warmMinutes)) }
+            }
+            choice("Speech threads", if (dictation.threads == 0) "Auto" else "${dictation.threads} threads", R.drawable.ms_bolt_fill) {
+                model.updateDictation { it.copy(threads = DictationPrefs.ThreadChoices.next(it.threads)) }
+            }
+        }
+        GroupFooter("A ready model starts transcribing the moment you finish. It uses memory while the keyboard is idle.")
         SectionHeader("Cleanup")
         ListGroup {
             row { shape ->
                 ToggleItem(
                     shape = shape,
-                    headline = "Use text cleanup",
+                    headline = "AI cleanup",
                     supporting = when {
                         !available -> "Uses a downloaded cleanup model. Choose one in Models."
                         cleanup -> "On. Uses the system model first."
@@ -63,46 +89,33 @@ fun SettingsScreen(model: SettingsViewModel, onOpen: (Screen) -> Unit, onLicense
                     onCheckedChange = { model.setCleanup(it) },
                 )
             }
+            link("Cleanup style", presets.firstOrNull { it.id == dictation.profile }?.name ?: profileLabel(dictation.profile), R.drawable.ms_auto_awesome) { onOpen(Screen.Presets) }
             toggle("Tidy with rules", "Removes fillers and repeats, adds capitals and periods", R.drawable.ms_check, dictation.rules) { on -> model.updateDictation { it.copy(rules = on) } }
             toggle("Spoken punctuation", "Say “comma” or “new line” to write it", R.drawable.ms_keyboard, dictation.spokenPunctuation && dictation.rules, enabled = dictation.rules) { on -> model.updateDictation { it.copy(spokenPunctuation = on) } }
-            choice("Writing style", profileLabel(dictation.profile), R.drawable.ms_auto_awesome) {
-                model.updateDictation { it.copy(profile = DictationPrefs.Profiles.next(it.profile)) }
-            }
+            link("Dictionary", "Names and terms to spell your way", R.drawable.ms_search) { onOpen(Screen.Dictionary) }
         }
-        GroupFooter("Rules always run on this phone. The writing style guides the cleanup model. Without a ready model, rules clean the text.")
-        SectionHeader("Dictation")
-        ListGroup {
-            choice("Language", languageLabel(dictation.language, languages), R.drawable.ms_language) { choosingLanguage = true }
-            choice("Dictionary", "Names and terms to spell your way", R.drawable.ms_search) { onOpen(Screen.Dictionary) }
-            choice("Speech threads", if (dictation.threads == 0) "Auto" else "${dictation.threads} threads", R.drawable.ms_bolt_fill) {
-                model.updateDictation { it.copy(threads = DictationPrefs.ThreadChoices.next(it.threads)) }
-            }
-            choice("Mic button", micLabel(keys.micMode), R.drawable.ms_mic) { model.updateKeyboard { it.copy(micMode = it.micMode.next()) } }
-            toggle("Start dictation when the keyboard opens", "Starts listening as soon as you tap a text field", R.drawable.ms_graphic_eq, keys.autoStart) { on -> model.updateKeyboard { it.copy(autoStart = on) } }
-            toggle("Space after dictation", "Adds a space after inserted text", R.drawable.ms_keyboard, keys.trailingSpace) { on -> model.updateKeyboard { it.copy(trailingSpace = on) } }
-            choice("Keep speech model ready", warmLabel(keys.warmMinutes), R.drawable.ms_timer) {
-                model.updateKeyboard { it.copy(warmMinutes = KeyboardPrefs.WarmChoices.next(it.warmMinutes)) }
-            }
-        }
-        GroupFooter("A ready model starts transcribing the moment you finish. It uses memory while the keyboard is idle.")
+        GroupFooter("Rules always run on this phone. The cleanup style guides the cleanup model.")
         SectionHeader("Keyboard")
         ListGroup {
-            choice("Appearance", keys.theme.name, R.drawable.ms_settings) { model.updateKeyboard { it.copy(theme = it.theme.next()) } }
-            toggle("Key sounds", "Click when you tap a key, silent in vibrate mode", R.drawable.ms_graphic_eq, keys.sound) { on -> model.updateKeyboard { it.copy(sound = on) } }
-            toggle("Haptics", "Vibrate when you tap a key", R.drawable.ms_vibration, keys.haptics) { on -> model.setHaptics(on) }
-            choice("Haptic strength", keys.hapticStrength.name, R.drawable.ms_vibration) { model.updateKeyboard { it.copy(hapticStrength = it.hapticStrength.next()) } }
-            toggle("Character preview", "Shows a key above your finger", R.drawable.ms_keyboard, keys.popups) { on -> model.updateKeyboard { it.copy(popups = on) } }
-            toggle("Number row hints", "Hold a top row letter for its digit", R.drawable.ms_keyboard, keys.numberHints) { on -> model.updateKeyboard { it.copy(numberHints = on) } }
+            link("Keyboard", "Layout, size, sounds, haptics, clipboard, and microphone", R.drawable.ms_keyboard) { onOpen(Screen.Keyboard) }
         }
-        SectionHeader("Typing")
+        SectionHeader("Connections")
         ListGroup {
-            toggle("Auto capitalization", "Capitalizes the start of each sentence", R.drawable.ms_shift, keys.autoCap) { on -> model.updateKeyboard { it.copy(autoCap = on) } }
-            toggle("Caps lock", "Double tap shift to lock capitals", R.drawable.ms_shift_lock, keys.capsLock) { on -> model.updateKeyboard { it.copy(capsLock = on) } }
-            toggle("Period shortcut", "Double tap space for a period and a space", R.drawable.ms_keyboard, keys.doubleSpace) { on -> model.updateKeyboard { it.copy(doubleSpace = on) } }
-            toggle("Space bar trackpad", "Hold space and slide to move the cursor", R.drawable.ms_keyboard_tab, keys.trackpad) { on -> model.updateKeyboard { it.copy(trackpad = on) } }
+            link("Online models", "OpenAI style endpoints for speech and cleanup", R.drawable.ms_language) { onOpen(Screen.Online) }
+            link("Remote devices", "Use models on your computer or server", R.drawable.ms_computer) { onOpen(Screen.Remote) }
+        }
+        SectionHeader("Read aloud")
+        ListGroup {
+            link("Read aloud", "Voices and speed for spoken text", R.drawable.ms_graphic_eq) { onOpen(Screen.ReadAloud) }
+        }
+        SectionHeader("Data")
+        ListGroup {
+            link("Storage", if (storage > 0) sizeLabel(storage.toULong()) + " used" else "Models, history, audio, and cache", R.drawable.ms_deployed_code) { onOpen(Screen.Storage) }
+            link("History", "Search, copy, and export dictations", R.drawable.ms_replay) { onOpen(Screen.History) }
         }
         SectionHeader("About")
         ListGroup {
+            row { shape -> GroupItem(shape = shape, headline = "Version", supporting = BuildConfig.VERSION_NAME, icon = R.drawable.ms_check_circle) }
             row { shape ->
                 GroupItem(
                     shape = shape,
@@ -134,6 +147,17 @@ private fun GroupScope.toggle(headline: String, supporting: String, icon: Int, c
 
 private fun GroupScope.choice(headline: String, value: String, icon: Int, onClick: () -> Unit) = row { shape ->
     GroupItem(shape = shape, headline = headline, supporting = value, icon = icon, modifier = Modifier.clickable(onClick = onClick))
+}
+
+private fun GroupScope.link(headline: String, value: String, icon: Int, onClick: () -> Unit) = row { shape ->
+    GroupItem(
+        shape = shape,
+        headline = headline,
+        supporting = value,
+        icon = icon,
+        modifier = Modifier.clickable(onClick = onClick),
+        trailing = { Icon(painterResource(R.drawable.ms_arrow_forward), contentDescription = null) },
+    )
 }
 
 private inline fun <reified T : Enum<T>> T.next(): T = enumValues<T>().let { it[(ordinal + 1) % it.size] }
