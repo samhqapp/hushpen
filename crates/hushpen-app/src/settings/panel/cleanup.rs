@@ -245,7 +245,13 @@ fn cue(tuned: &Tuned, target: Target) -> String {
                 .collect::<Vec<_>>()
                 .join(" ")
         } else {
-            tuned.controls.line()
+            let controls = tuned.controls;
+            format!(
+                "{} · {} · {}",
+                controls.styling.label(),
+                controls.structure.label(),
+                controls.context.label()
+            )
         };
     }
     match tuned.profile {
@@ -613,7 +619,14 @@ fn preview_text(target: Target, tuned: &Tuned) -> String {
     }
     let sent = cleanup_prompt(target, tuned, &[]);
     let prompt = match sent.control {
-        Some(controls) => format!("{}\n{}", controls.line(), sent.prompt),
+        Some(controls) => {
+            return format!(
+                "Tone: {}     Format: {}     Context: {}",
+                controls.styling.label(),
+                controls.structure.label(),
+                controls.context.label()
+            );
+        }
         None => sent.system(),
     };
     let mut preview: String = prompt.chars().take(300).collect();
