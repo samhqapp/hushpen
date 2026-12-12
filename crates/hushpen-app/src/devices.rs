@@ -170,6 +170,9 @@ pub struct Devices {
 
 impl EventEmitter<Request> for Devices {}
 
+pub(crate) struct SettingsChanged;
+impl EventEmitter<SettingsChanged> for Devices {}
+
 impl Devices {
     pub fn new(storage: Rc<Storage>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let wait = storage.settings.millis(WAIT_SETTING).as_millis() as u64;
@@ -293,6 +296,9 @@ impl Devices {
             .set(key, value)
             .err()
             .map(|error| format!("The setting could not be saved: {error}"));
+        if self.notice.is_none() {
+            cx.emit(SettingsChanged);
+        }
         cx.notify();
     }
 
@@ -549,6 +555,7 @@ impl Devices {
         })?;
         self.settings = self.storage.settings.remote();
         self.notice = None;
+        cx.emit(SettingsChanged);
         cx.notify();
         Ok(())
     }
@@ -564,6 +571,13 @@ impl Devices {
 
     pub fn set_no_local(&mut self, disabled: bool, cx: &mut Context<Self>) -> Result<(), String> {
         let mut next = self.settings.clone();
+        if next.no_local_models && !disabled {
+            for ids in [&mut next.routes.speech, &mut next.routes.cleanup] {
+                if ids.is_empty() {
+                    ids.push(THIS_COMPUTER.into());
+                }
+            }
+        }
         next.no_local_models = disabled;
         self.save(next, cx)
     }
@@ -587,6 +601,9 @@ impl Devices {
         at: Option<usize>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        if !self.serves(id).contains(kind) {
+            return Err("This device cannot run that model.".into());
+        }
         self.edit_route(kind, cx, |route| {
             route.insert_at(id.to_owned(), at.unwrap_or(route.ids().len()))
         })

@@ -64,8 +64,8 @@ fn endpoints_and_keys_survive_restart_without_changing_legacy_online() {
     );
     let reopened = SettingsStore::open(root.path()).unwrap().remote();
     assert_eq!(reopened.endpoints, [endpoint.clone()]);
-    assert_eq!(reopened.routes.speech, ["endpoint-1", THIS_COMPUTER]);
-    assert_eq!(reopened.routes.cleanup, [ONLINE, THIS_COMPUTER]);
+    assert_eq!(reopened.routes.speech, ["endpoint-1"]);
+    assert_eq!(reopened.routes.cleanup, [ONLINE]);
     let route = reopened.route(ModelKind::Speech);
     assert_eq!(
         hushpen_core::remote::next_probe(&route, &Default::default(), 0),
@@ -178,7 +178,7 @@ fn devices_routes_and_private_identity_survive_a_restart() {
     assert!(remote.enabled);
     assert_eq!(remote.devices, [phone()]);
     assert_eq!(remote.routes.speech, [THIS_COMPUTER, "pixel"]);
-    assert_eq!(remote.routes.cleanup, ["pixel", THIS_COMPUTER]);
+    assert_eq!(remote.routes.cleanup, ["pixel"]);
     let secrets = Secrets::open(root.path()).unwrap();
     assert_eq!(secrets.noise_private_key(), Some([23; 32]));
     assert_eq!(secrets.endpoint_api_key().as_deref(), Some("endpoint-test"));
@@ -303,7 +303,27 @@ fn local_routes_follow_the_switch_and_disabling_remote_restores_the_desktop_path
     assert!(!settings.remote().local_models_allowed());
     assert!(settings.remote().route(ModelKind::Speech).ids().is_empty());
     settings.set("remote.noLocalModels", json!(false)).unwrap();
-    assert_eq!(settings.remote().routes.speech, [THIS_COMPUTER]);
+    assert!(settings.remote().routes.speech.is_empty());
+}
+
+#[test]
+fn an_explicit_empty_route_survives_restart_and_remote_mode_changes() {
+    let root = tempfile::tempdir().unwrap();
+    let settings = SettingsStore::open(root.path()).unwrap();
+    settings.set("remote.enabled", json!(true)).unwrap();
+    settings
+        .set(
+            "remote.routes",
+            json!({"speech":[], "cleanup":[THIS_COMPUTER]}),
+        )
+        .unwrap();
+    let reopened = SettingsStore::open(root.path()).unwrap();
+    assert!(!reopened.remote().local_allowed_for(ModelKind::Speech));
+    assert!(reopened.remote().local_allowed_for(ModelKind::Cleanup));
+    reopened.set("remote.enabled", json!(false)).unwrap();
+    assert!(reopened.remote().local_allowed_for(ModelKind::Speech));
+    reopened.set("remote.enabled", json!(true)).unwrap();
+    assert!(reopened.remote().routes.speech.is_empty());
 }
 
 #[test]
@@ -318,9 +338,9 @@ fn public_device_json_drops_private_fields_and_routes_drop_unknown_or_unsupporte
     values.insert("remote.devices".into(), cleaned);
     values.insert(
         "remote.routes".into(),
-        json!({"speech":["pixel","missing"],"cleanup":["pixel"]}),
+        json!({"speech":["pixel","missing", "", null, "bad id"],"cleanup":["pixel"]}),
     );
     let remote = RemoteSettings::from_values(&values);
-    assert_eq!(remote.routes.speech, ["pixel", THIS_COMPUTER]);
-    assert_eq!(remote.routes.cleanup, [THIS_COMPUTER]);
+    assert_eq!(remote.routes.speech, ["pixel"]);
+    assert!(remote.routes.cleanup.is_empty());
 }

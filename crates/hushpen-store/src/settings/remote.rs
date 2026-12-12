@@ -181,7 +181,7 @@ impl RemoteSettings {
 
     pub fn route(&self, kind: ModelKind) -> Route {
         if !self.enabled {
-            return Route::new(Vec::new(), false);
+            return Route::new(vec![THIS_COMPUTER.into()], false);
         }
         let ids = match kind {
             ModelKind::Speech => &self.routes.speech,
@@ -193,6 +193,12 @@ impl RemoteSettings {
                 .filter(|endpoint| endpoint.serves.contains(kind))
                 .map(|endpoint| endpoint.id.clone()),
         )
+    }
+
+    pub fn local_allowed_for(&self, kind: ModelKind) -> bool {
+        !self.enabled
+            || (!self.no_local_models
+                && self.route(kind).ids().iter().any(|id| id == THIS_COMPUTER))
     }
 
     pub fn local_models_allowed(&self) -> bool {
@@ -449,10 +455,15 @@ fn parse_routes(value: &Value) -> Option<Routes> {
         if items.len() > 258 {
             return None;
         }
-        items
-            .iter()
-            .map(|item| item.as_str().filter(|id| valid_id(id)).map(str::to_owned))
-            .collect::<Option<Vec<_>>>()
+        // A bad entry must not reset either route to the local default.
+        Some(
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|id| valid_id(id))
+                .map(str::to_owned)
+                .collect(),
+        )
     };
     Some(Routes {
         speech: parse("speech")?,

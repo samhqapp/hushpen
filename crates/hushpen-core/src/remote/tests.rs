@@ -37,7 +37,7 @@ fn ssh_pairing_rejects_invalid_and_non_overlay_addresses() {
 
 #[test]
 fn moving_route_devices_stops_only_at_edges() {
-    let mut route = Route::new(vec!["phone".into(), "server".into()], false);
+    let mut route = route(&["phone", "server", THIS_COMPUTER], false);
     assert!(!route.move_device("phone", true));
     assert!(!route.move_device(THIS_COMPUTER, false));
     assert!(route.move_device(THIS_COMPUTER, true));
@@ -52,7 +52,7 @@ fn moving_route_devices_stops_only_at_edges() {
 
 #[test]
 fn moving_a_device_can_cross_this_computer_in_either_direction() {
-    let mut route = route(&["a", "b", "c"], false);
+    let mut route = route(&["a", "b", "c", THIS_COMPUTER], false);
     assert!(route.move_to("c", 0));
     assert_eq!(route.ids(), ["c", "a", "b", THIS_COMPUTER]);
     assert!(route.move_to("c", 1));
@@ -86,17 +86,20 @@ fn normalization_keeps_the_first_occurrence_of_each_device() {
     let ids = [THIS_COMPUTER, "phone", "phone", "", "server", THIS_COMPUTER];
     assert_eq!(route(&ids, false).ids(), [THIS_COMPUTER, "phone", "server"]);
     assert_eq!(route(&ids, true).ids(), ["phone", "server"]);
-    assert_eq!(route(&[], false).ids(), [THIS_COMPUTER]);
+    assert!(route(&[], false).ids().is_empty());
 }
 
 #[test]
-fn route_membership_preserves_local_and_rejects_duplicates() {
+fn route_membership_allows_removing_local_and_rejects_duplicates() {
     let mut route = route(&["phone", ONLINE], false);
+    assert!(route.insert_at(THIS_COMPUTER.into(), 0));
+    assert!(route.remove(THIS_COMPUTER));
     assert!(!route.remove(THIS_COMPUTER));
     assert!(route.remove("phone"));
     assert!(!route.remove("phone"));
     assert!(route.remove(ONLINE));
     assert!(!route.insert_at(String::new(), 0));
+    assert!(route.insert_at(THIS_COMPUTER.into(), 0));
     assert!(!route.insert_at(THIS_COMPUTER.into(), 0));
     assert!(route.insert_at("phone".into(), 9));
     assert!(!route.insert_at("phone".into(), 0));
@@ -117,7 +120,7 @@ fn always_ready_entries_stop_probes_before_unchecked_devices() {
 #[test]
 fn routes_choose_the_first_ready_device_then_local_or_refuse() {
     let mut health = BTreeMap::new();
-    let route = route(&["phone", "server"], false);
+    let route = route(&["phone", "server", THIS_COMPUTER], false);
     assert_eq!(
         pick(&route, &health, 0),
         Choice::Device(THIS_COMPUTER.into())
@@ -140,7 +143,10 @@ fn routes_choose_the_first_ready_device_then_local_or_refuse() {
         pick(&route, &health, 30_000),
         Choice::Refuse(Refusal::NoReadyDevice)
     );
-    assert!(!Refusal::NoReadyDevice.message().is_empty());
+    assert_eq!(
+        Refusal::NoReadyDevice.message(),
+        "No device in the route is ready. Check Devices or add This computer to the list."
+    );
 }
 
 #[test]
@@ -562,7 +568,7 @@ fn the_fallback_notice_only_replaces_the_working_and_result_message() {
 
 #[test]
 fn online_cleanup_is_picked_in_route_order_without_a_probe() {
-    let route = Route::new(vec!["lin1".into(), ONLINE.into()], false);
+    let route = route(&["lin1", ONLINE, THIS_COMPUTER], false);
     assert_eq!(route.ids(), ["lin1", ONLINE, THIS_COMPUTER]);
     let mut health = BTreeMap::new();
     // lin1 has no answer yet, so it is probed first; online never needs one.
@@ -582,7 +588,7 @@ fn online_cleanup_is_picked_in_route_order_without_a_probe() {
 
 #[test]
 fn online_cleanup_moves_like_a_device() {
-    let mut route = Route::new(vec!["lin1".into(), ONLINE.into()], false);
+    let mut route = route(&["lin1", ONLINE, THIS_COMPUTER], false);
     assert!(route.move_device(ONLINE, true));
     assert_eq!(route.ids(), [ONLINE, "lin1", THIS_COMPUTER]);
     assert!(route.move_to(ONLINE, 9));

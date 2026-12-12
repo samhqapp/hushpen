@@ -11,7 +11,11 @@ use gpui_kit::{
 
 /// A section with a stroke and a soft fill. `rows` go in as they are; a line is drawn between
 /// each two of them.
-pub fn group(id: SharedString, palette: Palette, rows: Vec<AnyElement>) -> impl IntoElement {
+pub fn group(
+    id: SharedString,
+    palette: Palette,
+    rows: Vec<AnyElement>,
+) -> impl IntoElement + InteractiveElement {
     let mut group = group_frame(id, palette);
     for (index, row) in rows.into_iter().enumerate() {
         if index > 0 {
@@ -26,7 +30,7 @@ pub fn group(id: SharedString, palette: Palette, rows: Vec<AnyElement>) -> impl 
 pub fn group_frame(
     id: SharedString,
     palette: Palette,
-) -> impl IntoElement + ParentElement + Styled {
+) -> impl IntoElement + ParentElement + Styled + InteractiveElement {
     let mut group = div()
         .id(id)
         .test_support()
