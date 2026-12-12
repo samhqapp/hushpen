@@ -189,7 +189,7 @@ fn receive_audio_until(
     let mut left = value
         .get("bytes")
         .and_then(Value::as_u64)
-        .filter(|bytes| *bytes > 0 && *bytes <= 256 * 1024 * 1024)
+        .filter(|bytes| *bytes > 0 && *bytes <= hushpen_core::dictation::PAIRED_WAV_BYTES)
         .ok_or_else(|| invalid("invalid remote audio length"))?;
     let mut file = tempfile::Builder::new().suffix(".wav").tempfile_in(cache)?;
     while left > 0 {
@@ -523,6 +523,9 @@ fn speech(
             let audio = audio
                 .take()
                 .ok_or_else(|| invalid("import requires transferred audio"))?;
+            if audio.as_file().metadata()?.len() > 256 * 1024 * 1024 {
+                return Err(invalid("invalid remote import length"));
+            }
             if !workers.claim(Part::Speech) {
                 return Err(invalid("speech worker is busy"));
             }

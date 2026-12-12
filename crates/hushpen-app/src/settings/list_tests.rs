@@ -603,6 +603,36 @@ fn the_length_picker_offers_the_range_of_the_store(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_length_picker_reopens_on_never_and_can_switch_to_four_hours(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.settings.update(cx, |me, cx| me.set_max_minutes(0, cx));
+    let shown = show_rig(cx, rig);
+    search(cx, &shown, "maximum");
+    assert_eq!(
+        label(cx, &shown, "settings.audio.maxMinutes").as_deref(),
+        Some("Maximum length: Never")
+    );
+    cx.update_window(shown.handle, |_, window, cx| {
+        window.click("settings.audio.maxMinutes", cx)
+    })
+    .unwrap();
+    frame(cx, &shown);
+    assert!(has(cx, &shown, "settings.audio.maxMinutes.option.120"));
+    assert!(has(cx, &shown, "settings.audio.maxMinutes.option.180"));
+    assert!(has(cx, &shown, "settings.audio.maxMinutes.option.0"));
+    cx.update_window(shown.handle, |_, window, cx| {
+        window.click("settings.audio.maxMinutes.option.240", cx)
+    })
+    .unwrap();
+    frame(cx, &shown);
+    assert_eq!(value(&shown.rig, "dictation.maxMinutes"), json!(240));
+    assert_eq!(
+        label(cx, &shown, "settings.audio.maxMinutes").as_deref(),
+        Some("Maximum length: 4 hours")
+    );
+}
+
+#[gpui_kit::test]
 fn esc_closes_a_picker_and_its_button_keeps_the_focus(cx: &mut TestAppContext) {
     let shown = shown(cx);
     search(cx, &shown, "maximum");

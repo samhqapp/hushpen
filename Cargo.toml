@@ -120,6 +120,9 @@ base64 = "=0.22.1"
 # Device sharing: the network addresses to bind and the random API keys (versions already locked).
 if-addrs = "=0.15.0"
 getrandom = "=0.3.4"
+mio = { version = "=1.2.4", features = ["net", "os-poll"] }
+rcgen = { version = "=0.13.2", default-features = false, features = ["ring"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["std", "ring", "tls12"] }
 qrcode = { version = "=0.14.1", default-features = false }
 uniffi = "=0.32.2"
 minisign = "=0.10.0"

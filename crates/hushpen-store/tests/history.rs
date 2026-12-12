@@ -35,6 +35,23 @@ fn found(db: &Database, query: &str) -> Vec<String> {
 }
 
 #[test]
+fn compression_cannot_restore_deleted_or_expired_audio() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = open(tmp.path());
+    let mut row = dictation("A1", 1, "recording");
+    history::save(&db, &row, &[]).unwrap();
+    assert!(history::compact_audio(&db, "A1").unwrap());
+    assert_eq!(history::audio_paths(&db).unwrap(), ["audio/A1.m4a"]);
+    assert!(!history::compact_audio(&db, "A1").unwrap());
+    history::delete(&db, "A1").unwrap();
+    assert!(!history::compact_audio(&db, "A1").unwrap());
+    row.audio_path = None;
+    history::save(&db, &row, &[]).unwrap();
+    assert!(!history::compact_audio(&db, "A1").unwrap());
+    assert!(history::audio_paths(&db).unwrap().is_empty());
+}
+
+#[test]
 fn a_saved_row_comes_back_with_every_field_and_its_segments() {
     let tmp = tempfile::tempdir().unwrap();
     let db = open(tmp.path());
@@ -209,12 +226,17 @@ fn a_reprocessed_row_keeps_its_id_and_search_follows_the_new_text() {
             raw_text: "the lighthouse".to_owned(),
             rule_text: "The lighthouse.".to_owned(),
             final_text: "The lighthouse.".to_owned(),
+            process_ms: Some(270),
+            transcribe_ms: Some(180),
+            cleanup_ms: Some(65),
+            network_ms: Some(25),
             segments: vec![Segment {
                 idx: 0,
                 start_ms: 0,
                 end_ms: 700,
                 text: "The lighthouse.".to_owned(),
             }],
+            ..Default::default()
         },
     )
     .unwrap();
@@ -229,11 +251,26 @@ fn a_reprocessed_row_keeps_its_id_and_search_follows_the_new_text() {
             rule_text: "A new sentence about pears.".to_owned(),
             final_text: "A new sentence about pears.".to_owned(),
             segments: Vec::new(),
+            ..Default::default()
         },
     )
     .unwrap();
 
     let recovered = history::get(&db, "F1").unwrap().unwrap();
+    assert_eq!(
+        (
+            recovered.process_ms,
+            recovered.transcribe_ms,
+            recovered.cleanup_ms,
+            recovered.network_ms
+        ),
+        (Some(270), Some(180), Some(65), Some(25))
+    );
+    let totals = history::daily_totals(&db).unwrap();
+    assert_eq!(
+        (totals[0].dictations, totals[0].words, totals[0].speech_ms),
+        (2, 7, 4000)
+    );
     assert_eq!(recovered.status, "completed");
     assert_eq!(recovered.error_code, None);
     assert_eq!(recovered.model_id.as_deref(), Some("base.en"));

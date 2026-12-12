@@ -62,6 +62,10 @@ impl EndpointCleaner {
 }
 
 impl Cleaner for EndpointCleaner {
+    fn set_profile(&mut self, profile: Tuned) {
+        self.profile = profile;
+    }
+
     fn prepare(&self, _: &CancelToken, _: &Progress) -> Result<(), String> {
         Ok(())
     }

@@ -111,29 +111,43 @@ pub trait PcmSource {
     fn fraction_read(&self) -> f32;
 }
 
-/// A whole buffer, such as a dictation, given to the engine in one read.
+/// A buffered part, optionally followed by the rest of a growing recording.
 pub struct SliceSource<'a> {
-    pcm: &'a [f32],
-    read: bool,
+    pcm: Option<&'a [f32]>,
+    rest: Option<&'a mut dyn PcmSource>,
 }
 
 impl<'a> SliceSource<'a> {
     pub fn new(pcm: &'a [f32]) -> Self {
-        Self { pcm, read: false }
+        Self {
+            pcm: Some(pcm),
+            rest: None,
+        }
+    }
+
+    pub fn then(mut self, rest: &'a mut dyn PcmSource) -> Self {
+        self.rest = Some(rest);
+        self
     }
 }
 
 impl PcmSource for SliceSource<'_> {
     fn read(&mut self, out: &mut Vec<f32>) -> Result<bool, EngineError> {
-        if !self.read {
-            self.read = true;
-            out.extend_from_slice(self.pcm);
+        if let Some(pcm) = self.pcm.take() {
+            out.extend_from_slice(pcm);
+            return Ok(self.rest.is_some());
         }
-        Ok(false)
+        match self.rest.as_mut() {
+            Some(rest) => rest.read(out),
+            None => Ok(false),
+        }
     }
 
     fn fraction_read(&self) -> f32 {
-        if self.read { 1.0 } else { 0.0 }
+        if self.pcm.is_some() {
+            return 0.0;
+        }
+        self.rest.as_ref().map_or(1.0, |rest| rest.fraction_read())
     }
 }
 
@@ -218,19 +232,16 @@ pub trait AsrEngine {
         partial: &mut dyn FnMut(&str),
     ) -> Result<Transcript, EngineError> {
         let (min_part, started) = (self.eager_min_part(), std::time::Instant::now());
-        let mut silero = crate::eager::silero(self.detector());
-        let mut no_cuts = |_: &[f32]| None;
-        let detect: &mut crate::eager::Detector = match &mut silero {
-            Some(silero) => silero.as_mut(),
-            None => &mut no_cuts,
+        let Some(mut detector) = crate::eager::silero(self.detector()) else {
+            return self.transcribe_stream(source, options, cancel, &mut |_| {});
         };
         crate::eager::transcribe(
             source,
             options,
             cancel,
             partial,
-            detect,
-            &mut |pcm, options| self.transcribe(pcm, options, cancel),
+            detector.as_mut(),
+            &mut |part, options| self.transcribe_stream(part, options, cancel, &mut |_| {}),
             min_part,
             &|| started.elapsed(),
         )

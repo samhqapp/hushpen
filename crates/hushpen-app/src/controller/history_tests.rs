@@ -335,6 +335,12 @@ fn reprocess_recovers_a_failed_row_in_place_with_the_current_model(cx: &mut Test
     assert_eq!(row.raw_text.as_deref(), Some("the lighthouse keeper"));
     assert_eq!(row.final_text.as_deref(), Some("the lighthouse keeper"));
     assert_eq!(row.created_at, failed.created_at);
+    assert!(row.process_ms.is_some());
+    assert!(row.transcribe_ms.is_some());
+    assert_eq!(
+        history::daily_totals(&rig.storage.database).unwrap()[0].dictations,
+        1
+    );
     assert_eq!(row.audio_path, failed.audio_path);
     let specs = rig.specs.lock().unwrap();
     assert_eq!(specs.len(), before + 1);
@@ -346,6 +352,31 @@ fn reprocess_recovers_a_failed_row_in_place_with_the_current_model(cx: &mut Test
             .len(),
         1
     );
+}
+
+#[gpui_kit::test]
+fn reprocess_uses_current_cleanup_without_counting_the_clip_twice(cx: &mut TestAppContext) {
+    let rig = rig(cx, &["base"], "base");
+    let failed = failed_row_with_audio(cx, &rig);
+    let corrected = "I think we should meet on Wednesday at 3 PM.";
+    super::ai_tests::ai_answers(
+        cx,
+        &rig,
+        crate::ai_cleanup::Attempt::Done(corrected.into()),
+        Ok(()),
+    );
+    for _ in 0..2 {
+        say(&rig, outcome_text(super::ai_tests::SPOKEN, "en"));
+        reprocess(cx, &rig, &failed.id).unwrap();
+        let row = only_row(&rig);
+        assert_eq!(row.llm_outcome.as_deref(), Some("used"));
+        assert_eq!(row.final_text.as_deref(), Some(corrected));
+        let day = history::daily_totals(&rig.storage.database).unwrap()[0];
+        assert_eq!(
+            (day.dictations, day.words),
+            (1, history::word_count(Some(corrected)))
+        );
+    }
 }
 
 #[gpui_kit::test]

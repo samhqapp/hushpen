@@ -3,6 +3,15 @@ use crate::asr::Segment;
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
+fn samples(source: &mut dyn PcmSource) -> Result<Vec<f32>, EngineError> {
+    let mut pcm = Vec::new();
+    while source.read(&mut pcm)? {}
+    Ok(pcm)
+}
+
+type DecodeSamples<'a> =
+    dyn FnMut(&[f32], &TranscribeOptions) -> Result<Transcript, EngineError> + 'a;
+
 /// Eager dictation with the usual 5 s parts and a real clock.
 fn transcribe(
     source: &mut dyn PcmSource,
@@ -10,7 +19,7 @@ fn transcribe(
     cancel: &CancelFlag,
     partial: &mut dyn FnMut(&str),
     detect: &mut Detector,
-    decode: &mut Decode,
+    decode: &mut DecodeSamples,
 ) -> Result<Transcript, EngineError> {
     let started = Instant::now();
     super::transcribe(
@@ -19,7 +28,7 @@ fn transcribe(
         cancel,
         partial,
         detect,
-        decode,
+        &mut |part, options| decode(&samples(part)?, options),
         MIN_PART,
         &|| started.elapsed(),
     )
@@ -372,6 +381,7 @@ fn whisper_parts_about_fill_its_30_s_block() {
         &mut |_| {},
         &mut loudness,
         &mut |part, _| {
+            let part = samples(part)?;
             lengths.push(part.len());
             Ok(said("words", part.len()))
         },
@@ -403,6 +413,7 @@ fn a_model_slower_than_real_time_reads_the_rest_in_one_piece() {
         &mut |_| {},
         &mut loudness,
         &mut |part, _| {
+            let part = samples(part)?;
             // Two seconds of reading for each second of talk.
             now.set(now.get() + Duration::from_secs_f64(2.0 * part.len() as f64 / RATE as f64));
             lengths.push(part.len());
@@ -414,6 +425,85 @@ fn a_model_slower_than_real_time_reads_the_rest_in_one_piece() {
     .unwrap();
     assert_eq!(lengths.len(), 2, "{lengths:?}");
     assert_eq!(lengths.iter().sum::<usize>(), pcm.len(), "{lengths:?}");
+}
+
+#[test]
+fn a_long_unbroken_part_streams_the_prefix_and_tail_once() {
+    let pcm = audio(&[(true, 125.0)]);
+    let mut reads = 0;
+    let mut at = 0;
+    let result = super::transcribe(
+        &mut Growing { pcm: &pcm, at: 0 },
+        &TranscribeOptions::default(),
+        &CancelFlag::new(),
+        &mut |_| {},
+        &mut |_| None,
+        &mut |source, _| {
+            let mut chunk = Vec::new();
+            loop {
+                chunk.clear();
+                let more = source.read(&mut chunk)?;
+                assert!(chunk.len() <= crate::windows::WINDOW);
+                assert_eq!(chunk, &pcm[at..at + chunk.len()]);
+                at += chunk.len();
+                reads += 1;
+                if !more {
+                    break;
+                }
+            }
+            Ok(said("all", at))
+        },
+        MIN_PART,
+        &|| Duration::ZERO,
+    )
+    .unwrap();
+    assert!(reads > 1);
+    assert_eq!(at, pcm.len());
+    assert_eq!(result.segments[0].end_ms, 125_000);
+}
+
+#[test]
+fn after_discarding_old_audio_a_retry_keeps_absolute_times_and_the_previous_part() {
+    struct Bounded<'a>(Growing<'a>);
+    impl PcmSource for Bounded<'_> {
+        fn read(&mut self, out: &mut Vec<f32>) -> Result<bool, EngineError> {
+            assert!(out.len() <= RETRY_MAX, "kept {} samples", out.len());
+            self.0.read(out)
+        }
+
+        fn fraction_read(&self) -> f32 {
+            self.0.fraction_read()
+        }
+    }
+
+    let plan: Vec<_> = (0..10).flat_map(|_| [(true, 6.0), (false, 1.0)]).collect();
+    let pcm = audio(&plan);
+    let mut calls = 0;
+    let result = transcribe(
+        &mut Bounded(Growing { pcm: &pcm, at: 0 }),
+        &TranscribeOptions::default(),
+        &CancelFlag::new(),
+        &mut |_| {},
+        &mut loudness,
+        &mut |part, _| {
+            calls += 1;
+            let text = match calls {
+                8 => "",
+                9 => {
+                    assert!((13 * RATE..15 * RATE).contains(&part.len()));
+                    "seven eight"
+                }
+                _ => "word",
+            };
+            Ok(said(text, part.len()))
+        },
+    )
+    .unwrap();
+    let merged = &result.segments[6];
+    assert_eq!(merged.text, "seven eight");
+    assert!((41_000..42_000).contains(&merged.start_ms));
+    assert!((55_000..56_000).contains(&merged.end_ms));
+    assert!(result.segments.last().unwrap().end_ms.abs_diff(70_000) <= 1);
 }
 
 #[test]

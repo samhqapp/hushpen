@@ -134,7 +134,7 @@ impl DictationMachine {
     /// The next time a Tick can change state. Idle and worker waits need no timer.
     pub fn next_deadline_ms(&self) -> Option<u64> {
         let front = match self.run.state {
-            State::Listening => {
+            State::Listening if self.config.max_minutes != 0 => {
                 let max = self.config.max_ms();
                 let elapsed = if self.warned {
                     max
@@ -577,7 +577,7 @@ impl DictationMachine {
     fn tick_front(&mut self, now: u64) -> Vec<Effect> {
         let since = now.saturating_sub(self.state_since);
         match self.run.state {
-            State::Listening => {
+            State::Listening if self.config.max_minutes != 0 => {
                 let elapsed = now.saturating_sub(self.started_at);
                 let max = self.config.max_ms();
                 if elapsed >= max {

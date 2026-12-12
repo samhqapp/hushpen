@@ -18,6 +18,46 @@ pub struct Entry {
     pub heard_as: Option<String>,
 }
 
+/// Suggest a short replacement only when the surrounding words anchor both copies.
+/// The caller must show both phrases for review before saving.
+pub fn correction(original: &str, edited: &str) -> Option<(String, String)> {
+    fn words(text: &str) -> Vec<&str> {
+        text.split_whitespace()
+            .map(|w| {
+                w.trim_matches(['"', '“', '”', '(', ')', ',', '!', '?', ':', ';'])
+                    .trim_end_matches('.')
+            })
+            .filter(|w| !w.is_empty())
+            .collect()
+    }
+    if original.len().max(edited.len()) > 65536 {
+        return None;
+    }
+    let (a, b) = (words(original), words(edited));
+    let start = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let end = a[start..]
+        .iter()
+        .rev()
+        .zip(b[start..].iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count();
+    let heard = &a[start..a.len() - end];
+    let write = &b[start..b.len() - end];
+    if start + end < 2
+        || ![heard, write].iter().all(|span| {
+            (1..=4).contains(&span.len())
+                && span.iter().all(|word| {
+                    word.len() <= 80
+                        && word.chars().any(char::is_alphabetic)
+                        && !word.contains(['@', '/', '=', ':'])
+                })
+        })
+    {
+        return None;
+    }
+    Some((write.join(" "), heard.join(" ")))
+}
+
 /// Rough token count: one token for each 4 characters, rounded up.
 pub fn estimated_tokens(chars: usize) -> usize {
     chars.div_ceil(4)

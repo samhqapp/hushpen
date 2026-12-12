@@ -6,6 +6,7 @@ use crate::controller::CancelToken;
 use gpui_kit::TestAppContext;
 use hushpen_core::dictation::{AppEvent, RECOVER_MS, State};
 use hushpen_core::insert::Chord;
+use hushpen_core::llm_prompt::{Profile, Tuned};
 use hushpen_store::history::{self, Row};
 use serde_json::json;
 use std::rc::Rc;
@@ -19,6 +20,7 @@ pub(crate) const RULE: &str =
 
 #[derive(Default)]
 pub(crate) struct Calls {
+    profile: Option<Tuned>,
     pub(crate) asked: usize,
     pub(crate) seen: Vec<(String, Duration)>,
     /// The dictionary words each cleanup was told to keep.
@@ -34,6 +36,10 @@ struct Scripted {
 }
 
 impl Cleaner for Scripted {
+    fn set_profile(&mut self, profile: Tuned) {
+        self.calls.lock().unwrap().profile = Some(profile);
+    }
+
     fn prepare(&self, _: &CancelToken, _: &Progress) -> Result<(), String> {
         self.prepare.clone()
     }
@@ -147,6 +153,34 @@ fn ai_cleanup_is_off_by_default_and_the_rule_text_goes_in(cx: &mut TestAppContex
     assert_eq!(row.llm_text, None);
     assert_eq!(row.final_text.as_deref(), Some(RULE));
     assert_eq!(calls.lock().unwrap().asked, 0, "no worker is touched");
+}
+
+#[gpui_kit::test]
+fn auto_applies_the_destination_profiles_edits_without_changing_the_pick(cx: &mut TestAppContext) {
+    let (rig, inserter) = setup(cx);
+    inserter.target.lock().unwrap().label = "com.apple.mail".into();
+    let calls = ai_answers(cx, &rig, Attempt::Done(RULE.into()), Ok(()));
+    rig.storage
+        .settings
+        .set("cleanup.profile", json!("auto"))
+        .unwrap();
+    rig.storage
+        .settings
+        .set(
+            "cleanup.profileEdits",
+            json!({"email.prompt": "Keep the greeting."}),
+        )
+        .unwrap();
+
+    hold_run(cx, &rig, 1_000);
+
+    let profile = calls.lock().unwrap().profile.clone().unwrap();
+    assert_eq!(profile.profile, Profile::Email);
+    assert_eq!(profile.prompt, "Keep the greeting.");
+    assert_eq!(
+        rig.storage.settings.get("cleanup.profile"),
+        Some(json!("auto"))
+    );
 }
 
 #[gpui_kit::test]

@@ -130,33 +130,72 @@ const NOTES_PROMPT: &str = prompt!(
      line, each starting with \"- \". "
 );
 
+const AI_PROMPT: &str = prompt!(
+    " for an AI prompt",
+    "Keep the request, constraints, examples, code and file names verbatim. Separate distinct \
+     instructions with line breaks. Do not carry out the request. "
+);
+
+const RESEARCH_PROMPT: &str = prompt!(
+    " for research notes",
+    "Preserve technical terms, quotations, sources, numbers, units and expressions of uncertainty. \
+     Keep questions as questions. Do not add facts or citations. "
+);
+
+const WRITING_PROMPT: &str = prompt!(
+    " for a draft",
+    "Use complete sentences and start a new paragraph when the subject changes. Preserve the \
+     speaker's voice, point of view and tense. Do not add headings or new ideas. "
+);
+
 /// A built-in way for the cleaned text to read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Profile {
+    Auto,
     General,
     Message,
     Email,
     Notes,
+    Prompt,
+    Research,
+    Writing,
 }
 
 impl Profile {
-    pub const ALL: [Self; 4] = [Self::General, Self::Message, Self::Email, Self::Notes];
+    pub const ALL: [Self; 8] = [
+        Self::Auto,
+        Self::General,
+        Self::Message,
+        Self::Email,
+        Self::Notes,
+        Self::Prompt,
+        Self::Research,
+        Self::Writing,
+    ];
 
     pub fn key(self) -> &'static str {
         match self {
+            Self::Auto => "auto",
             Self::General => "general",
             Self::Message => "message",
             Self::Email => "email",
             Self::Notes => "notes",
+            Self::Prompt => "prompt",
+            Self::Research => "research",
+            Self::Writing => "writing",
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Auto => "Auto",
             Self::General => "General",
             Self::Message => "Message",
             Self::Email => "Email",
             Self::Notes => "Notes",
+            Self::Prompt => "Prompt",
+            Self::Research => "Research",
+            Self::Writing => "Writing",
         }
     }
 
@@ -164,30 +203,65 @@ impl Profile {
         Self::ALL.into_iter().find(|profile| profile.key() == text)
     }
 
+    /// Resolve Auto locally from the destination's bundle ID, window class or executable.
+    /// A browser alone tells us nothing about the focused page.
+    pub fn resolve(self, app: &str) -> Self {
+        if self != Self::Auto {
+            return self;
+        }
+        let app = app.trim().to_ascii_lowercase();
+        let name = app.strip_suffix(".exe").unwrap_or(&app);
+        let id = match name {
+            "com.openai.chat" => "chatgpt",
+            "org.telegram.desktop" => "telegram",
+            _ => name.rsplit('.').next().unwrap_or(name),
+        };
+        match id {
+            "mail" | "outlook" | "thunderbird" | "olk" | "sparkdesktop" => Self::Email,
+            "slack" | "slackmacgap" | "messages" | "ichat" | "discord" | "whatsapp"
+            | "telegram" | "teams" | "teams2" | "ms-teams" | "signal" | "signal-desktop"
+            | "mobilesms" => Self::Message,
+            "notes" | "obsidian" | "notion" | "evernote" | "onenote" => Self::Notes,
+            "chatgpt" | "claude" | "claudefordesktop" | "codex" | "cursor" | "copilot" => {
+                Self::Prompt
+            }
+            "zotero" | "mendeley" | "perplexity" => Self::Research,
+            "word" | "winword" | "pages" | "writer" | "libreoffice-writer" | "scrivener"
+            | "ulysses" => Self::Writing,
+            _ => Self::General,
+        }
+    }
+
     /// The built-in S1-mini controls.
     pub fn controls(self) -> Controls {
         use {Context::*, Structure::*, Styling::*};
         match self {
-            Self::General => Controls::new(SemiFormal, Prose, General),
+            Self::Auto | Self::General => Controls::new(SemiFormal, Prose, General),
             Self::Message => Controls::new(SemiCasual, Prose, General),
             Self::Email => Controls::new(SemiFormal, Prose, Email),
             Self::Notes => Controls::new(SemiFormal, Lists, General),
+            Self::Prompt => Controls::new(SemiCasual, Lists, General),
+            Self::Research => Controls::new(Formal, Lists, General),
+            Self::Writing => Controls::new(Formal, Prose, General),
         }
     }
 
     /// The built-in prompt for Qwen and endpoints.
     pub fn prompt(self) -> &'static str {
         match self {
-            Self::General => CLEANUP_SYSTEM,
+            Self::Auto | Self::General => CLEANUP_SYSTEM,
             Self::Message => MESSAGE_PROMPT,
             Self::Email => EMAIL_PROMPT,
             Self::Notes => NOTES_PROMPT,
+            Self::Prompt => AI_PROMPT,
+            Self::Research => RESEARCH_PROMPT,
+            Self::Writing => WRITING_PROMPT,
         }
     }
 }
 
-/// The longest prompt a profile keeps, so a pasted text cannot fill the model's context.
-pub const PROMPT_MAX_CHARS: usize = 4000;
+/// Editor and storage bound. The worker checks actual tokens including the transcript and reply.
+pub const PROMPT_MAX_CHARS: usize = 32_768;
 
 /// One profile as the user has it: the built-in values with the user's changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -235,6 +309,14 @@ impl Tuned {
         *self != Self::built_in(self.profile)
     }
 
+    pub fn edited_for(&self, target: Target) -> bool {
+        if target.editable_prompt() {
+            self.prompt != self.profile.prompt()
+        } else {
+            self.controls != self.profile.controls()
+        }
+    }
+
     /// Every stored field of this profile with its new value: `None` for a value that is the
     /// built-in one, so the store drops it.
     pub fn edits(&self) -> Vec<(String, Option<String>)> {
@@ -267,6 +349,15 @@ pub fn valid_prompt(prompt: &str) -> bool {
 pub enum Target {
     Local(PromptFamily),
     Endpoint,
+}
+
+impl Target {
+    pub fn editable_prompt(self) -> bool {
+        match self {
+            Self::Local(family) => family.follows_instructions(),
+            Self::Endpoint => true,
+        }
+    }
 }
 
 /// How an endpoint gets the text.

@@ -17,7 +17,7 @@ use gpui_kit::{
 };
 use hushpen_core::llm_prompt::{
     Context as Layout, PROMPT_MAX_CHARS, Profile, PromptFamily, Structure, Styling, Target, Tuned,
-    cleanup_prompt, keep_sentence, valid_prompt,
+    cleanup_prompt, keep_sentence,
 };
 use serde_json::{Value, json};
 
@@ -45,6 +45,9 @@ pub struct SheetFocus {
 
 /// The open sheet, or `None` in `target` while it is closed.
 pub struct PromptSheet {
+    /// Reviewing a different profile must not switch the next dictation to it.
+    editing: Profile,
+    pub card_focus: [(FocusHandle, FocusHandle, FocusHandle); Profile::ALL.len()],
     /// Where the cleanup runs, read when the sheet opens.
     target: Option<Target>,
     /// The prompt as the user types it. Built the first time the sheet opens.
@@ -57,6 +60,8 @@ impl PromptSheet {
     pub fn new(cx: &mut App) -> Self {
         let stop = |cx: &mut App| cx.focus_handle().tab_stop(true);
         Self {
+            editing: Profile::General,
+            card_focus: std::array::from_fn(|_| (stop(cx), stop(cx), stop(cx))),
             target: None,
             text: None,
             return_focus: None,
@@ -72,11 +77,6 @@ impl PromptSheet {
     }
 }
 
-/// Whether S1-mini runs the cleanup there: it has a fixed prompt, so only its values change.
-fn fixed(target: Target) -> bool {
-    target == Target::Local(PromptFamily::S1Mini)
-}
-
 fn target_key(target: Target) -> &'static str {
     match target {
         Target::Local(family) => family.as_str(),
@@ -87,7 +87,7 @@ fn target_key(target: Target) -> &'static str {
 impl Settings {
     /// The profile cleanup uses now.
     pub(crate) fn cleanup_profile(&self) -> Profile {
-        ai_cleanup::profile(&self.storage).profile
+        ai_cleanup::selected_profile(&self.storage)
     }
 
     pub fn set_cleanup_profile(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -101,20 +101,24 @@ impl Settings {
     /// Where cleanup runs with the settings as they are: the endpoint, or the chosen local
     /// model, whose prompt family sets the form of the prompt.
     pub(crate) fn cleanup_target(&self) -> Target {
-        if self.ai_provider() == "endpoint" {
+        if ai_cleanup::uses_endpoint(&self.storage) {
             return Target::Endpoint;
         }
-        let family = self.ai_model().map_or(PromptFamily::Qwen35, |model| {
+        let family = self.ai_model().map_or(PromptFamily::S1Mini, |model| {
             ai_cleanup::family_of(&model.id)
         });
         Target::Local(family)
     }
 
-    /// Opens the prompt sheet for the chosen profile and the model in use, with the focus on
-    /// Done. The Prompt button gets the focus back when it closes.
-    pub fn open_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_prompt(
+        &mut self,
+        profile: Profile,
+        back: FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let target = self.cleanup_target();
-        let tuned = ai_cleanup::profile(&self.storage);
+        let tuned = ai_cleanup::profile_of(&self.storage, profile);
         let text = match self.prompt.text.clone() {
             Some(text) => text,
             None => {
@@ -134,9 +138,8 @@ impl Settings {
         self.prompt.target = None;
         text.update(cx, |text, cx| text.set_value(shown, window, cx));
         self.prompt.target = Some(target);
-        if self.prompt.return_focus.is_none() {
-            self.prompt.return_focus = Some(self.control_focus[super::slots::PROMPT].clone());
-        }
+        self.prompt.editing = profile;
+        self.prompt.return_focus = Some(back);
         self.picker = None;
         window.focus(&self.prompt.focus.done, cx);
         hook::record_event("settings", &format!("prompt sheet {}", target_key(target)));
@@ -168,28 +171,34 @@ impl Settings {
         }
     }
 
-    /// The text area changed: its text becomes the prompt of the profile. A blank or too long
-    /// text keeps nothing, so the built-in prompt is sent, as the sheet says.
+    /// Blank resets the prompt. An oversized paste must not erase the previous edit.
     fn prompt_typed(&mut self, cx: &mut Context<Self>) {
         let (Some(target), Some(text)) = (self.prompt.target, self.prompt.text.as_ref()) else {
             return;
         };
-        if fixed(target) {
+        if !target.editable_prompt() {
             return;
         }
-        let typed = text.read(cx).value().to_string();
-        let mut tuned = ai_cleanup::profile(&self.storage);
-        tuned.prompt = if valid_prompt(&typed) {
-            typed
-        } else {
+        let typed = text.read(cx).value();
+        if typed.chars().nth(PROMPT_MAX_CHARS).is_some() {
+            cx.notify();
+            return;
+        }
+        let mut tuned = ai_cleanup::profile_of(&self.storage, self.prompt.editing);
+        tuned.prompt = if typed.trim().is_empty() {
             tuned.profile.prompt().to_owned()
+        } else {
+            typed.to_string()
         };
         self.save_profile(&tuned, cx);
+        cx.notify();
     }
 
     /// Types `text` into the prompt like a user does.
     pub fn type_prompt(&mut self, typed: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = self.prompt.text.clone() {
+        if self.prompt.target.is_some_and(Target::editable_prompt)
+            && let Some(text) = self.prompt.text.clone()
+        {
             text.update(cx, |text, cx| text.set_value(typed.to_owned(), window, cx));
         }
         self.prompt_typed(cx);
@@ -197,7 +206,10 @@ impl Settings {
 
     /// Sets one S1-mini value of the profile: `picker` names which, `key` is the trained word.
     pub fn set_prompt_control(&mut self, picker: &str, key: &str, cx: &mut Context<Self>) {
-        let mut tuned = ai_cleanup::profile(&self.storage);
+        if self.prompt.target != Some(Target::Local(PromptFamily::S1Mini)) {
+            return;
+        }
+        let mut tuned = ai_cleanup::profile_of(&self.storage, self.prompt.editing);
         let controls = &mut tuned.controls;
         match picker {
             STYLING => controls.styling = Styling::parse(key).unwrap_or(controls.styling),
@@ -216,9 +228,9 @@ impl Settings {
         let Some(target) = self.prompt.target else {
             return;
         };
-        let mut tuned = ai_cleanup::profile(&self.storage);
+        let mut tuned = ai_cleanup::profile_of(&self.storage, self.prompt.editing);
         let built_in = Tuned::built_in(tuned.profile);
-        if fixed(target) {
+        if !target.editable_prompt() {
             tuned.controls = built_in.controls;
         } else {
             tuned.prompt = built_in.prompt.clone();
@@ -245,19 +257,22 @@ impl Settings {
     pub(crate) fn profile_state_json(&self, cx: &App) -> Value {
         let tuned = ai_cleanup::profile(&self.storage);
         let sheet = self.prompt.target.map(|target| {
+            let tuned = ai_cleanup::profile_of(&self.storage, self.prompt.editing);
             let shown = cleanup_prompt(target, &tuned, &[]);
             json!({
+                "profile": tuned.profile.key(),
                 "target": target_key(target),
                 "prompt": shown.prompt,
-                "editable": !fixed(target),
+                "editable": target.editable_prompt(),
                 "text": self.prompt.text.as_ref().map(|text| text.read(cx).value().to_string()),
                 "control": shown.control.map(|controls| controls.line()),
             })
         });
+        let target = self.cleanup_target();
         json!({
             "key": tuned.profile.key(),
-            "edited": tuned.edited(),
-            "target": target_key(self.cleanup_target()),
+            "edited": tuned.edited_for(target),
+            "target": target_key(target),
             "sheet": sheet,
         })
     }
@@ -290,10 +305,12 @@ pub fn render(
         }
     };
     let me = settings.read(cx);
-    let tuned = ai_cleanup::profile(&me.storage);
-    let built_in = Tuned::built_in(tuned.profile);
+    let tuned = ai_cleanup::profile_of(&me.storage, me.prompt.editing);
     let sent = cleanup_prompt(target, &tuned, &[WORDS.to_owned()]);
-    let title = format!("{} prompt", tuned.profile.label());
+    let title = match tuned.profile {
+        Profile::Prompt => "AI prompt".to_owned(),
+        profile => format!("{} prompt", profile.label()),
+    };
     let line = match target {
         Target::Local(PromptFamily::S1Mini) => {
             "S1-mini works only with this exact prompt. Pick how the text reads.".to_owned()
@@ -361,11 +378,13 @@ pub fn render(
         );
     }
     body.push(also_sent(palette, &sent));
-    let changed = if fixed(target) {
-        tuned.controls != built_in.controls
-    } else {
-        tuned.prompt != built_in.prompt
-    };
+    let changed = tuned.edited_for(target)
+        || (target.editable_prompt()
+            && me
+                .prompt
+                .text
+                .as_ref()
+                .is_some_and(|text| text.read(cx).value().as_str() != tuned.profile.prompt()));
     let reset = {
         let settings = settings.clone();
         move |window: &mut Window, cx: &mut App| {
@@ -456,7 +475,7 @@ fn text_group(palette: Palette, me: &Settings, target: Target, cx: &App) -> AnyE
                 .child(
                     Textarea::new(text)
                         .aria_label("Prompt")
-                        .readonly(fixed(target))
+                        .readonly(!target.editable_prompt())
                         .h(px(size::TEXT_AREA_HEIGHT))
                         .bg(palette.control)
                         .rounded(px(radius::BUTTON))
@@ -464,22 +483,22 @@ fn text_group(palette: Palette, me: &Settings, target: Target, cx: &App) -> AnyE
                 )
                 .into_any_element(),
         );
-        if !fixed(target) {
-            let typed = text.read(cx).value().to_string();
+        if target.editable_prompt() {
+            let typed = text.read(cx).value();
             let chars = typed.chars().count();
-            rows.push(if typed.trim().is_empty() {
+            rows.push(if chars > PROMPT_MAX_CHARS {
+                ui::notice_row(
+                    palette,
+                    id("notice"),
+                    format!("Over {PROMPT_MAX_CHARS} characters. Keeping the saved prompt."),
+                    Notice::Failure,
+                    None,
+                )
+            } else if typed.trim().is_empty() {
                 ui::notice_row(
                     palette,
                     id("notice"),
                     "The prompt is empty, so the default one is sent.".into(),
-                    Notice::Failure,
-                    None,
-                )
-            } else if chars > PROMPT_MAX_CHARS {
-                ui::notice_row(
-                    palette,
-                    id("notice"),
-                    format!("Over {PROMPT_MAX_CHARS} characters, so the default one is sent."),
                     Notice::Failure,
                     None,
                 )
@@ -488,7 +507,7 @@ fn text_group(palette: Palette, me: &Settings, target: Target, cx: &App) -> AnyE
                     palette,
                     id("count"),
                     format!("{chars} of {PROMPT_MAX_CHARS} characters"),
-                    None,
+                    Some("If the model runs out of room, Hushpen uses the rule text.".into()),
                     div(),
                 )
             });

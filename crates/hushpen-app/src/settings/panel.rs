@@ -196,6 +196,7 @@ fn rows_of(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
 pub(crate) fn model_controls(
     settings: &Entity<Settings>,
     view: crate::views::View,
+    memory_already_visible: bool,
     cx: &mut App,
 ) -> Option<AnyElement> {
     let me = settings.read(cx);
@@ -211,6 +212,9 @@ pub(crate) fn model_controls(
     let mut rows: Vec<_> = ROWS
         .iter()
         .filter(|meta| meta.id.destination() == Some(view))
+        .filter(|meta| {
+            !memory_already_visible || !matches!(meta.id, RowId::IdlePolicy | RowId::IdleMinutes)
+        })
         .flat_map(|meta| rows_of(meta.id, &page, cx))
         .collect();
     if !rows.is_empty()

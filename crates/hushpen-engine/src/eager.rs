@@ -13,12 +13,13 @@
 //!
 //! Whisper reads audio in 30 s blocks and pads a shorter part to a full block, so its parts are
 //! at least [`WHISPER_PART`]. A model that reads slower than real time in this dictation stops
-//! cutting, and the rest is read in one piece at the end: eager never adds to the wait.
+//! cutting. When a part fills a decoder window without a cut, the windowed decoder streams
+//! the rest directly, including its normal overlap across words.
 
 use std::ops::Range;
 use std::time::Duration;
 
-use crate::asr::{CancelFlag, EngineError, PcmSource, TranscribeOptions, Transcript};
+use crate::asr::{CancelFlag, EngineError, PcmSource, SliceSource, TranscribeOptions, Transcript};
 
 const RATE: usize = 16_000;
 /// One Silero frame, 32 ms.
@@ -49,7 +50,7 @@ const RETRY_MAX: usize = 2 * LONG_PART;
 pub(crate) type Detector<'a> = dyn FnMut(&[f32]) -> Option<Vec<f32>> + 'a;
 /// Transcribes one part.
 pub(crate) type Decode<'a> =
-    dyn FnMut(&[f32], &TranscribeOptions) -> Result<Transcript, EngineError> + 'a;
+    dyn FnMut(&mut dyn PcmSource, &TranscribeOptions) -> Result<Transcript, EngineError> + 'a;
 
 /// The first pause long enough to cut in, as a sample range of the recording. `probs` start at
 /// sample `from`; frames before `warm_up` are not judged. `speech_end` is where the latest
@@ -156,7 +157,7 @@ fn join(parts: Vec<(usize, Transcript)>) -> Transcript {
     let mut segments = Vec::new();
     let mut language = None;
     for (at, part) in parts {
-        let offset = (at * 1000 / RATE) as u64;
+        let offset = at as u64 * 1000 / RATE as u64;
         if part.language != "und" {
             language.get_or_insert(part.language);
         }
@@ -197,27 +198,31 @@ fn unread(pcm: &[f32], part: Option<&Transcript>, detect: &mut Detector) -> usiz
     }) * FRAME
 }
 
-/// Decodes `pcm[start..end]` and adds it to `parts`. A part with [`LOST`] of speech that no word
-/// covers is decoded again together with the part before it, and the longer text wins: Parakeet
+/// Decodes from recording sample `start` to the end of `pcm`, which begins at `base`.
+/// A part with [`LOST`] of speech that no word covers is decoded again together
+/// with the part before it, and the longer text wins: Parakeet
 /// reads some parts as empty, or drops their last sentence, and reads the same audio fine with
 /// the part before it as lead-in. Returns false when such a part has no part before it; its
 /// audio then goes again with the next part.
 fn add_part(
     pcm: &[f32],
-    (start, end): (usize, usize),
+    base: usize,
+    start: usize,
     parts: &mut Vec<(usize, Transcript)>,
     options: &TranscribeOptions,
     detect: &mut Detector,
     decode: &mut Decode,
 ) -> Result<bool, EngineError> {
-    let mut read = |from: usize| match decode(&pcm[from..end], options) {
+    let mut read = |from: usize| match decode(&mut SliceSource::new(&pcm[from - base..]), options) {
         Ok(part) => Ok(Some(part)),
         Err(EngineError::NoAudio) => Ok(None),
         Err(error) => Err(error),
     };
     let part = read(start)?;
     let before = parts.last().map_or(start, |(at, _)| *at);
-    if end - before > RETRY_MAX || unread(&pcm[start..end], part.as_ref(), detect) < LOST {
+    if base + pcm.len() - before > RETRY_MAX
+        || unread(&pcm[start - base..], part.as_ref(), detect) < LOST
+    {
         parts.extend(part.map(|part| (start, part)));
         return Ok(true);
     }
@@ -255,6 +260,8 @@ pub(crate) fn transcribe(
     clock: &dyn Fn() -> Duration,
 ) -> Result<Transcript, EngineError> {
     let mut pcm = Vec::new();
+    // Cut detection indexes the buffer. Segment times and the speed check use recording time.
+    let mut base = 0;
     let mut parts: Vec<(usize, Transcript)> = Vec::new();
     let (mut start, mut floor, mut checked, mut speech_end) = (0, 0, 0, None);
     let (mut busy, mut slow) = (Duration::ZERO, false);
@@ -278,17 +285,37 @@ pub(crate) fn transcribe(
         {
             floor = cut;
             let began = clock();
-            let added = add_part(&pcm, (start, cut), &mut parts, &options, detect, decode)?;
+            let added = add_part(
+                &pcm[..cut],
+                base,
+                base + start,
+                &mut parts,
+                &options,
+                detect,
+                decode,
+            )?;
             busy += clock().saturating_sub(began);
-            // A model that reads the talk so far slower than it was spoken only falls further
-            // behind with each part: the rest goes in one piece at the end.
-            slow = busy > Duration::from_secs_f64(cut as f64 / RATE as f64);
+            // Stop cutting when the model falls behind the speaker.
+            slow = busy > Duration::from_secs_f64((base + cut) as f64 / RATE as f64);
             // A first part with no words keeps its audio for the next part, which must end in
             // a later pause, so no words are lost.
             if !added {
                 continue;
             }
             start = cut;
+            // Only the last decoded part can be retried with the next one.
+            if let Some(&(previous, _)) = parts.last() {
+                let discard = if base + cut - previous > RETRY_MAX {
+                    cut
+                } else {
+                    previous - base
+                };
+                pcm.drain(..discard);
+                base += discard;
+                start -= discard;
+                checked -= discard;
+                floor -= discard;
+            }
             // Later parts keep the language the first one heard, so Auto does not flip.
             let auto = options
                 .language
@@ -305,14 +332,26 @@ pub(crate) fn transcribe(
         if !more {
             break;
         }
+        // Do not force a cut through speech when pauses are absent or the detector failed.
+        let tail = if parts.is_empty() { 0 } else { start };
+        if pcm.len() - tail >= crate::windows::WINDOW {
+            let mut rest = SliceSource::new(&pcm[tail..]).then(source);
+            match decode(&mut rest, &options) {
+                Ok(part) => parts.push((base + tail, part)),
+                Err(EngineError::NoAudio) if !parts.is_empty() => {}
+                Err(error) => return Err(error),
+            }
+            return Ok(join(parts));
+        }
     }
     if parts.is_empty() {
-        return decode(&pcm, &options);
+        return decode(&mut SliceSource::new(&pcm), &options);
     }
     if start < pcm.len() {
         add_part(
             &pcm,
-            (start, pcm.len()),
+            base,
+            base + start,
             &mut parts,
             &options,
             detect,
@@ -323,7 +362,7 @@ pub(crate) fn transcribe(
 }
 
 /// The Silero model as a [`Detector`]: the file the engine was loaded with, else the bundled
-/// one. `None` when it cannot load: then the dictation is transcribed whole at the end.
+/// one. `None` when it cannot load: then the decoder streams the dictation without cuts.
 pub(crate) fn silero(supplied: Option<&str>) -> Option<Box<Detector<'static>>> {
     let path = match supplied {
         Some(path) => path.to_owned(),

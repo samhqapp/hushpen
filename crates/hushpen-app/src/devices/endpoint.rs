@@ -1,7 +1,7 @@
 //! A sheet owns its draft and pending model fetch until Save or Cancel.
 use super::{Devices, Picker, Sheet, focus, panel, sheet};
 use crate::hook;
-use crate::net::endpoint::Config;
+use crate::net::endpoint::{Config, shared_address};
 use crate::theme::{Palette, size, space};
 use crate::ui::{self, Kind};
 use gpui_kit::assets::IconName;
@@ -180,7 +180,7 @@ impl Devices {
         } else {
             return Err("Enter a valid API key.".into());
         };
-        if key.is_none() && draft.provider != Provider::Custom {
+        if key.is_none() && (draft.provider != Provider::Custom || shared_address(&url)) {
             return Err("Enter an API key.".into());
         }
         Ok(Config {
@@ -354,7 +354,7 @@ pub(super) fn add_button(palette: Palette, devices: &Entity<Devices>, cx: &App) 
 pub(super) fn reading(palette: Palette, state: &Devices, e: &RemoteEndpoint) -> panel::Reading {
     let ready = (!e.serves.speech || e.speech_model.is_some())
         && (!e.serves.cleanup || e.cleanup_model.is_some())
-        && (e.provider == Provider::Custom
+        && ((e.provider == Provider::Custom && !shared_address(&e.base_url))
             || state
                 .storage
                 .secrets
@@ -650,6 +650,8 @@ pub(super) fn render(
         "API key",
         if saved {
             "Saved in a private file"
+        } else if shared_address(&draft.address(cx)) {
+            "Key from the server owner"
         } else if draft.provider == Provider::Custom {
             "Optional"
         } else {

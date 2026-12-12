@@ -201,6 +201,8 @@ pub static ROWS: &[RowMeta] = &[
             "limit",
             "length",
             "minutes",
+            "hours",
+            "never",
             "duration",
             "recording",
         ],
@@ -431,7 +433,7 @@ pub static ROWS: &[RowMeta] = &[
         "Profile",
         &[
             "profile", "prompt", "style", "tone", "formal", "casual", "message", "email", "notes",
-            "list",
+            "list", "auto", "research", "writing",
         ],
     ),
     RowMeta::new(
@@ -443,6 +445,9 @@ pub static ROWS: &[RowMeta] = &[
             "prompt",
             "profile",
             "system prompt",
+            "auto",
+            "research",
+            "writing",
             "instructions",
             "control line",
             "s1-mini",

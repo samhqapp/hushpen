@@ -29,9 +29,13 @@ fn each_profile_has_its_trained_controls_and_its_own_prompt() {
         lines,
         [
             "[Styling: semi-formal] [Structure: prose] [Context: general]",
+            "[Styling: semi-formal] [Structure: prose] [Context: general]",
             "[Styling: semi-casual] [Structure: prose] [Context: general]",
             "[Styling: semi-formal] [Structure: prose] [Context: email]",
             "[Styling: semi-formal] [Structure: lists] [Context: general]",
+            "[Styling: semi-casual] [Structure: lists] [Context: general]",
+            "[Styling: formal] [Structure: lists] [Context: general]",
+            "[Styling: formal] [Structure: prose] [Context: general]",
         ]
     );
     for profile in Profile::ALL {
@@ -54,7 +58,40 @@ fn each_profile_has_its_trained_controls_and_its_own_prompt() {
     assert!(Profile::Message.prompt().contains("casual tone"));
     assert!(Profile::Email.prompt().contains("sign-off"));
     assert!(Profile::Notes.prompt().contains("\"- \""));
+    assert!(Profile::Prompt.prompt().contains("constraints"));
+    assert!(Profile::Research.prompt().contains("sources"));
+    assert!(Profile::Writing.prompt().contains("paragraph"));
     assert_eq!(Profile::parse("code"), None);
+}
+
+#[test]
+fn auto_uses_the_destination_and_explicit_choices_always_win() {
+    for (app, expected) in [
+        ("com.apple.mail", Profile::Email),
+        ("com.tinyspeck.slackmacgap", Profile::Message),
+        ("OBSIdian", Profile::Notes),
+        ("com.openai.chat", Profile::Prompt),
+        ("Zotero", Profile::Research),
+        ("WINWORD.EXE", Profile::Writing),
+        ("com.apple.Safari", Profile::General),
+        ("voicemail.exe", Profile::General),
+        ("", Profile::General),
+    ] {
+        assert_eq!(Profile::Auto.resolve(app), expected, "{app}");
+        assert_eq!(Profile::Writing.resolve(app), Profile::Writing);
+    }
+}
+
+#[test]
+fn long_prompts_count_unicode_characters_and_only_mark_instruction_models_as_edited() {
+    let mut tuned = Tuned::built_in(Profile::Research);
+    tuned.prompt = "語".repeat(PROMPT_MAX_CHARS);
+    assert!(valid_prompt(&tuned.prompt));
+    assert!(tuned.edited_for(Target::Endpoint));
+    assert!(tuned.edited_for(Target::Local(PromptFamily::Qwen35)));
+    assert!(!tuned.edited_for(Target::Local(PromptFamily::S1Mini)));
+    tuned.prompt.push('語');
+    assert!(!valid_prompt(&tuned.prompt));
 }
 
 #[test]

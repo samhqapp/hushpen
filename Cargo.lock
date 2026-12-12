@@ -3669,6 +3669,7 @@ checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 name = "hushpen-app"
 version = "2.6.2"
 dependencies = [
+ "base64 0.22.1",
  "embed-resource",
  "futures",
  "gpui-kit",
@@ -3689,7 +3690,9 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "qrcode",
  "raw-window-handle",
+ "rcgen",
  "rfd",
+ "rustls",
  "sam-permissions",
  "serde_json",
  "sha2 0.11.0",
@@ -3743,6 +3746,7 @@ dependencies = [
 name = "hushpen-host"
 version = "2.6.2"
 dependencies = [
+ "base64 0.22.1",
  "getrandom 0.3.4",
  "hound",
  "hushpen-core",
@@ -3751,7 +3755,10 @@ dependencies = [
  "hushpen-store",
  "if-addrs",
  "log",
+ "mio",
  "qrcode",
+ "rcgen",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.0",
@@ -6665,6 +6672,18 @@ checksum = "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
 dependencies = [
  "crossbeam-deque",
  "crossbeam-utils",
+]
+
+[[package]]
+name = "rcgen"
+version = "0.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75e669e5202259b5314d1ea5397316ad400819437857b90861765f24c4cf80a2"
+dependencies = [
+ "ring",
+ "rustls-pki-types",
+ "time",
+ "yasna",
 ]
 
 [[package]]
@@ -10512,6 +10531,15 @@ name = "y4m"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7a5a4b21e1a62b67a2970e6831bc091d7b87e119e7f9791aef9702e3bef04448"
+
+[[package]]
+name = "yasna"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e17bb3549cc1321ae1296b9cdc2698e2b6cb1992adfa19a8c72e5b7a738f44cd"
+dependencies = [
+ "time",
+]
 
 [[package]]
 name = "yazi"

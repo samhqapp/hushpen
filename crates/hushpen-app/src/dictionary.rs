@@ -28,6 +28,7 @@ pub struct Dictionary {
     message: Option<String>,
     pub(crate) submit_focus: FocusHandle,
     pub(crate) cancel_focus: FocusHandle,
+    learn_focus: FocusHandle,
     /// Edit and Delete of each row.
     pub(crate) row_focus: Vec<[FocusHandle; 2]>,
     /// The switch and Preview of each pack.
@@ -72,6 +73,7 @@ impl Dictionary {
             message: None,
             submit_focus: cx.focus_handle().tab_stop(true),
             cancel_focus: cx.focus_handle().tab_stop(true),
+            learn_focus: cx.focus_handle().tab_stop(true),
             row_focus: Vec::new(),
             pack_focus: packs::all()
                 .iter()
@@ -229,6 +231,31 @@ impl Dictionary {
         });
         cx.notify();
         Ok(())
+    }
+
+    fn learn_from_copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let result = (|| {
+            if self.editing.is_some()
+                || !self.phrase.read(cx).value().is_empty()
+                || !self.heard.read(cx).value().is_empty()
+            {
+                return Err("Finish or clear the current entry first.");
+            }
+            let original = hushpen_store::history::latest_dictation_text(&self.storage.database)
+                .map_err(|_| "Could not read History.")?
+                .ok_or("Dictate something first and keep it in History.")?;
+            let edited = cx
+                .read_from_clipboard()
+                .and_then(|item| item.text())
+                .ok_or("Copy the corrected dictation first.")?;
+            let (phrase, heard) = hushpen_core::dictionary::correction(&original, &edited)
+                .ok_or("Copy the full last dictation with one short correction. Keep at least two other words unchanged.")?;
+            self.fill(&phrase, &heard, window, cx);
+            self.phrase.update(cx, |input, cx| input.focus(window, cx));
+            Ok(())
+        })();
+        self.message = result.err().map(str::to_owned);
+        cx.notify();
     }
 
     pub fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {

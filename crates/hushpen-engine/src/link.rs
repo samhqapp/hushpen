@@ -1,6 +1,7 @@
 //! The byte stream between a supervisor and its worker.
 
 use crate::ChildSpec;
+use hushpen_core::dictation::{PAIRED_CAPTURE_TIMEOUT, PAIRED_WAV_BYTES};
 use hushpen_core::protocol::{FrameKind, MAX_FRAME, Request, write_frame, write_json};
 use hushpen_core::remote::UnloadRule;
 use hushpen_remote::{
@@ -9,7 +10,7 @@ use hushpen_remote::{
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStderr, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 // One authenticated speech connection serves one recording.
 pub(crate) struct LiveUpload {
@@ -27,7 +28,7 @@ impl LiveUpload {
             closed,
             reader: hushpen_audio::session::SessionReader::open(path)?,
             sent: 0,
-            deadline: Instant::now() + Duration::from_secs(61 * 60),
+            deadline: Instant::now() + PAIRED_CAPTURE_TIMEOUT,
         })
     }
 
@@ -46,10 +47,10 @@ impl LiveUpload {
                 return Ok(self.closed);
             }
             self.sent += count as u64;
-            if self.sent > 256 * 1024 * 1024 {
+            if self.sent > PAIRED_WAV_BYTES {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    "remote audio exceeds 256 MiB",
+                    "live audio exceeded its transfer limit",
                 ));
             }
             write_frame(output, FrameKind::Binary, &bytes[..count]).map_err(io::Error::other)?;
@@ -212,10 +213,14 @@ pub(crate) fn write_speech(writer: &mut impl Write, request: &Request) -> io::Re
         }
         let mut file = std::fs::File::open(path)?;
         let len = file.metadata()?.len();
-        if len == 0 || len > 256 * 1024 * 1024 {
+        let limit = match request {
+            Request::Transcribe { .. } => PAIRED_WAV_BYTES,
+            _ => 256 * 1024 * 1024,
+        };
+        if len == 0 || len > limit {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "remote audio exceeds 256 MiB",
+                "invalid remote audio length",
             ));
         }
         write_json(
@@ -296,6 +301,24 @@ mod tests {
                 "type": "remote_live_start", "job": 7, "language": "en", "prompt": "private words",
             })
         );
+    }
+
+    #[test]
+    fn paired_capture_fits_four_hours_and_rejects_the_first_oversized_frame() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("live.wav");
+        let mut writer = hushpen_audio::session::SessionWriter::create(&path).unwrap();
+        writer.write(&[0.5]).unwrap();
+        writer.finalize().unwrap();
+        let mut upload = LiveUpload::open(1, &path, true).unwrap();
+        assert!(upload.deadline > Instant::now() + std::time::Duration::from_secs(4 * 3600));
+        upload.sent = 4 * 3600 * 16_000 * 2;
+        assert!(upload.pump(&mut Vec::new()).unwrap());
+        let mut upload = LiveUpload::open(2, &path, true).unwrap();
+        upload.sent = PAIRED_WAV_BYTES;
+        let mut output = Vec::new();
+        assert!(upload.pump(&mut output).is_err());
+        assert!(output.is_empty());
     }
 
     #[test]
