@@ -28,12 +28,12 @@ pub struct EngineHost {
     models_dir: PathBuf,
     /// The catalog default, which a load uses while `dictation.modelId` is empty.
     default_model: String,
-    loaded: Mutex<Option<LoadSpec>>,
+    loaded: Arc<Mutex<Option<Arc<LoadSpec>>>>,
     problem: Arc<Mutex<Option<LoadProblem>>>,
 }
 
 impl EngineHost {
-    /// Starts the child with no model. The model library loads the chosen model through
+    /// Starts only the supervisor. The model library starts the child through
     /// `apply_settings` once the file has passed its hash check.
     /// A child that cannot start is retried by the supervisor; this never fails.
     pub fn start(data: &DataDir, default_model: &str) -> Self {
@@ -42,10 +42,10 @@ impl EngineHost {
             EngineLog::discard()
         });
         Self {
-            client: EngineClient::start(engine_spec(), Timing::default(), log),
+            client: EngineClient::start_parked(engine_spec(), Timing::default(), log),
             models_dir: data.whisper_models_dir(),
             default_model: default_model.to_owned(),
-            loaded: Mutex::new(None),
+            loaded: Arc::default(),
             problem: Arc::default(),
         }
     }
@@ -56,7 +56,7 @@ impl EngineHost {
             client,
             models_dir,
             default_model: String::new(),
-            loaded: Mutex::new(None),
+            loaded: Arc::default(),
             problem: Arc::default(),
         }
     }
@@ -93,7 +93,7 @@ impl EngineHost {
         if !crate::remote_jobs::local_allowed_for(settings, ModelKind::Speech) {
             let previous = self.loaded.lock().unwrap_or_else(|p| p.into_inner()).take();
             if previous.is_some() {
-                self.client.unload();
+                self.client.park();
             }
             *self.problem.lock().unwrap_or_else(|p| p.into_inner()) = None;
             return;
@@ -103,6 +103,7 @@ impl EngineHost {
         else {
             return;
         };
+        let wanted = Arc::new(wanted);
         {
             let mut loaded = self
                 .loaded
@@ -117,7 +118,8 @@ impl EngineHost {
             .problem
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
-        let handle = self.client.load_model(wanted.clone());
+        let handle = self.client.load_model((*wanted).clone());
+        let loaded = Arc::clone(&self.loaded);
         let problem = Arc::clone(&self.problem);
         // The wait must not block the UI thread; the outcome needs a log line and the problem.
         std::thread::spawn(move || match handle.wait() {
@@ -128,6 +130,13 @@ impl EngineHost {
                 done.ms
             ),
             Err(failure) => {
+                let current = loaded.lock().unwrap_or_else(|p| p.into_inner());
+                if !current
+                    .as_ref()
+                    .is_some_and(|load| Arc::ptr_eq(load, &wanted))
+                {
+                    return;
+                }
                 log::warn!(
                     "ENGINE_MODEL_FAILED {} {} ({})",
                     failure.code,
