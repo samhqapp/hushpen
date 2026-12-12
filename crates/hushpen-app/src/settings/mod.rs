@@ -28,7 +28,9 @@ pub(crate) use ai::AiStatus;
 pub use data_folder::MoveState;
 use login::LoginCache;
 pub use login::LoginToggle;
-pub(crate) use panel::{render, search_field};
+pub(crate) use panel::{model_controls, render, search_field};
+
+impl gpui_kit::EventEmitter<crate::views::View> for Settings {}
 pub(crate) use prompt::render as prompt_sheet;
 
 /// Focus slots in [`Settings::control_focus`], shared with the panel.
@@ -471,6 +473,18 @@ impl Settings {
             return;
         };
         self.search_for("", window, cx);
+        if let Some(view) = row.destination() {
+            if view == crate::views::View::Models
+                && let Some(ai) = &self.ai
+            {
+                ai.models.update(cx, |models, cx| {
+                    models.pick_device(hushpen_core::remote::THIS_COMPUTER, cx);
+                    models.clear_search(window, cx);
+                });
+            }
+            cx.emit(view);
+            return;
+        }
         self.open_page(meta.section.page(), cx);
         self.reveal = Some(row);
         cx.notify();

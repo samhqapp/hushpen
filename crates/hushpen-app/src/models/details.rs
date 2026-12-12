@@ -12,6 +12,7 @@ pub struct SheetFocus {
     pub source: FocusHandle,
     pub show: FocusHandle,
     pub copy: FocusHandle,
+    pub delete: FocusHandle,
     pub done: FocusHandle,
 }
 
@@ -23,6 +24,7 @@ impl SheetFocus {
             source: stop(cx),
             show: stop(cx),
             copy: stop(cx),
+            delete: stop(cx),
             done: stop(cx),
         }
     }

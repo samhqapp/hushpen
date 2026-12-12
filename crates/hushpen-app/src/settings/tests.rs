@@ -752,14 +752,14 @@ type Queue = Rc<std::cell::RefCell<std::collections::VecDeque<Box<dyn FnOnce() +
 
 /// Settings with the real catalog. Downloads
 /// are queued, then run by `run_work`.
-struct AiRig {
-    rig: Rig,
+pub(super) struct AiRig {
+    pub(super) rig: Rig,
     started: std::sync::Arc<Mutex<Vec<String>>>,
     work: Queue,
     loading: Rc<std::cell::Cell<bool>>,
 }
 
-fn ai_rig(cx: &mut TestAppContext) -> AiRig {
+pub(super) fn ai_rig(cx: &mut TestAppContext) -> AiRig {
     let rig = rig(cx);
     let work: Queue = Rc::default();
     let queue = Rc::clone(&work);
@@ -844,6 +844,19 @@ fn a_retired_stored_model_moves_to_s1_mini(cx: &mut TestAppContext) {
         .unwrap();
     assert_eq!(read(cx, &ai.rig, |me| me.ai_model().unwrap().id), "s1-mini");
 }
+#[gpui_kit::test]
+fn remote_only_cleanup_does_not_download_a_local_model(cx: &mut TestAppContext) {
+    let ai = ai_rig(cx);
+    let mut remote = ai.rig.storage.settings.remote();
+    remote.enabled = true;
+    remote.routes.cleanup.clear();
+    ai.rig.storage.settings.set_remote(&remote).unwrap();
+    ai.rig.settings.update(cx, Settings::toggle_ai_cleanup);
+    run_work(cx, &ai);
+    assert_eq!(value(&ai.rig, "cleanup.llm.enabled"), json!(true));
+    assert!(ai.started.lock().unwrap().is_empty());
+}
+
 #[gpui_kit::test]
 fn ai_cleanup_is_off_by_default_and_turning_it_on_picks_and_downloads_the_model(
     cx: &mut TestAppContext,

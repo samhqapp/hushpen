@@ -1400,7 +1400,6 @@ fn cleanup_options(
                         "Cleanup timeout in seconds",
                         &state.wait_input,
                     )
-                    .cleanable(false)
                     .disabled(!state.settings.enabled),
                 )
         }))

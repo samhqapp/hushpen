@@ -433,6 +433,20 @@ fn the_view_groups_models_and_offers_set_as_default_only_for_other_speech_rows(
 }
 
 #[gpui_kit::test]
+fn details_delete_removes_the_download_and_closes(cx: &mut TestAppContext) {
+    let (rig, _) = rig(cx);
+    rig.models
+        .update(cx, |models, cx| models.download("voice", cx))
+        .unwrap();
+    settle(cx, &rig);
+    let handle = window(cx, &rig);
+    click(cx, handle, "models.info.2");
+    click(cx, handle, "models.sheet.delete");
+    assert!(!present(cx, handle, "models.sheet"));
+    assert_eq!(voice_state(cx, &rig), ModelState::NotDownloaded);
+}
+
+#[gpui_kit::test]
 fn the_details_sheet_shows_the_facts_and_its_actions_work(cx: &mut TestAppContext) {
     let (rig, _) = rig(cx);
     let handle = window(cx, &rig);
@@ -456,6 +470,7 @@ fn the_details_sheet_shows_the_facts_and_its_actions_work(cx: &mut TestAppContex
     assert_eq!(label(cx, handle, "models.sheet.languages"), "English only");
     assert_eq!(label(cx, handle, "models.sheet.license"), "Apache-2.0");
     assert_eq!(label(cx, handle, "models.sheet.status"), "Not downloaded");
+    assert!(!present(cx, handle, "models.sheet.delete"));
     assert!(
         PathBuf::from(label(cx, handle, "models.sheet.location"))
             .ends_with(PathBuf::from("models").join("tts").join("voice"))
@@ -603,7 +618,10 @@ fn in_use_names_the_local_model_and_edits_the_idle_rule(cx: &mut TestAppContext)
         .unwrap();
     let handle = window(cx, &rig);
     assert!(present(cx, handle, "models.heading.inUse"));
-    assert!(!present(cx, handle, "models.inUse.runsOn.value"), "folded at first");
+    assert!(
+        !present(cx, handle, "models.inUse.runsOn.value"),
+        "folded at first"
+    );
     click(cx, handle, "models.toggle.inUse");
     let runs_on = label(cx, handle, "models.inUse.runsOn.value");
     assert!(runs_on.starts_with("This computer · "), "{runs_on}");

@@ -23,6 +23,10 @@ struct Shown {
 
 fn shown(cx: &mut TestAppContext) -> Shown {
     let rig = rig(cx);
+    show_rig(cx, rig)
+}
+
+fn show_rig(cx: &mut TestAppContext, rig: Rig) -> Shown {
     cx.update(gpui_kit::init);
     cx.update(theme::install);
     let (handle, shell) = cx.update(|cx| {
@@ -314,7 +318,15 @@ fn typing_filters_to_the_matching_rows_under_their_headings(cx: &mut TestAppCont
 
 #[gpui_kit::test]
 fn the_output_mute_switch_and_idle_pickers_write_the_selected_values(cx: &mut TestAppContext) {
-    let shown = shown(cx);
+    let ai = super::tests::ai_rig(cx);
+    let shown = show_rig(cx, ai.rig);
+    let models = shown
+        .rig
+        .settings
+        .read_with(cx, |me, _| me.ai.as_ref().unwrap().models.clone());
+    shown
+        .shell
+        .update(cx, |shell, cx| shell.attach_models(models, cx));
     search(cx, &shown, "music");
     assert!(has(cx, &shown, "settings.audio.muteWhileDictating"));
     assert!(!has(cx, &shown, "settings.engine.idlePolicy"));
@@ -326,6 +338,9 @@ fn the_output_mute_switch_and_idle_pickers_write_the_selected_values(cx: &mut Te
     assert_eq!(value(&shown.rig, "audio.muteWhileDictating"), json!(false));
 
     search(cx, &shown, "memory");
+    assert!(!has(cx, &shown, "settings.engine.idlePolicy"));
+    click(cx, &shown, "settings.models.open");
+    assert!(has(cx, &shown, "settings.cleanup.aiModel"));
     let page_out = hushpen_core::os::Os::current()
         .capabilities(false, false)
         .page_out;

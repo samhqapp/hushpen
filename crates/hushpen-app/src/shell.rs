@@ -155,6 +155,10 @@ impl Shell {
 
     /// Shows the Settings view and repaints when it changes.
     pub fn attach_settings(&mut self, settings: Entity<Settings>, cx: &mut Context<Self>) {
+        cx.subscribe(&settings, |shell, _, view: &View, cx| {
+            shell.select(*view, cx)
+        })
+        .detach();
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
         let scroll = self.content_scroll.clone();
         settings.update(cx, |settings, _| settings.use_scroll(scroll));
@@ -927,60 +931,69 @@ impl Shell {
         cx: &mut App,
     ) -> impl IntoElement {
         let view = self.active;
-        let body = match (
-            &self.mic,
-            &self.models,
-            &self.dictionary,
-            &self.history,
-            view,
-        ) {
-            (_, _, _, _, View::Home) => match &self.home {
-                Some(home) => home.clone().into_any_element(),
-                None => placeholder(view, palette).into_any_element(),
-            },
-            (_, Some(models), _, _, View::Models) => {
-                models::panel::render(models, cx).into_any_element()
-            }
-            (_, _, _, Some(history), View::History) => {
-                history::panel::render(history, cx).into_any_element()
-            }
-            (_, _, Some(dictionary), _, View::Dictionary) => {
-                dictionary::panel::render(dictionary, cx).into_any_element()
-            }
-            (_, _, _, _, View::Manual) => match &self.files {
-                Some(files) => files::panel::render(files, cx).into_any_element(),
-                None => placeholder(view, palette).into_any_element(),
-            },
-            (_, _, _, _, View::Devices) => match &self.devices {
-                Some(devices) => crate::devices::panel::render(devices, cx).into_any_element(),
-                None => placeholder(view, palette).into_any_element(),
-            },
-            (_, _, _, _, View::Settings) => {
-                // Record and the language lead the Dictation page; a search hides them, since
-                // they are not rows of the list.
-                let on_dictation = self.settings.as_ref().is_some_and(|settings| {
-                    let settings = settings.read(cx);
-                    settings.query.trim().is_empty()
-                        && settings.page == settings::SettingsPage::Dictation
-                });
-                let mut page = div().flex().flex_col().gap(px(space::XXL)).w_full();
-                if on_dictation && let Some(dictation) = &self.dictation {
-                    page = page.child(dictation::panel::render(dictation, shell, cx));
-                }
-                page.child(match &self.settings {
-                    Some(settings) => {
-                        settings::render(settings, self.shortcuts.as_ref(), cx).into_any_element()
-                    }
+        let body =
+            match (
+                &self.mic,
+                &self.models,
+                &self.dictionary,
+                &self.history,
+                view,
+            ) {
+                (_, _, _, _, View::Home) => match &self.home {
+                    Some(home) => home.clone().into_any_element(),
                     None => placeholder(view, palette).into_any_element(),
-                })
-                .into_any_element()
-            }
-            (_, _, _, _, View::About) => match &self.about {
-                Some(about) => about::render(about, cx).into_any_element(),
-                None => placeholder(view, palette).into_any_element(),
-            },
-            _ => placeholder(view, palette).into_any_element(),
-        };
+                },
+                (_, Some(models), _, _, View::Models) => {
+                    models::panel::render(models, self.settings.as_ref(), cx).into_any_element()
+                }
+                (_, _, _, Some(history), View::History) => {
+                    history::panel::render(history, cx).into_any_element()
+                }
+                (_, _, Some(dictionary), _, View::Dictionary) => {
+                    dictionary::panel::render(dictionary, cx).into_any_element()
+                }
+                (_, _, _, _, View::Manual) => match &self.files {
+                    Some(files) => files::panel::render(files, cx).into_any_element(),
+                    None => placeholder(view, palette).into_any_element(),
+                },
+                (_, _, _, _, View::Devices) => match &self.devices {
+                    Some(devices) => div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(space::XXL))
+                        .w_full()
+                        .child(crate::devices::panel::render(devices, cx))
+                        .children(self.settings.as_ref().and_then(|settings| {
+                            settings::model_controls(settings, View::Devices, cx)
+                        }))
+                        .into_any_element(),
+                    None => placeholder(view, palette).into_any_element(),
+                },
+                (_, _, _, _, View::Settings) => {
+                    // Record and the language lead the Dictation page; a search hides them, since
+                    // they are not rows of the list.
+                    let on_dictation = self.settings.as_ref().is_some_and(|settings| {
+                        let settings = settings.read(cx);
+                        settings.query.trim().is_empty()
+                            && settings.page == settings::SettingsPage::Dictation
+                    });
+                    let mut page = div().flex().flex_col().gap(px(space::XXL)).w_full();
+                    if on_dictation && let Some(dictation) = &self.dictation {
+                        page = page.child(dictation::panel::render(dictation, shell, cx));
+                    }
+                    page.child(match &self.settings {
+                        Some(settings) => settings::render(settings, self.shortcuts.as_ref(), cx)
+                            .into_any_element(),
+                        None => placeholder(view, palette).into_any_element(),
+                    })
+                    .into_any_element()
+                }
+                (_, _, _, _, View::About) => match &self.about {
+                    Some(about) => about::render(about, cx).into_any_element(),
+                    None => placeholder(view, palette).into_any_element(),
+                },
+                _ => placeholder(view, palette).into_any_element(),
+            };
         div()
             .id(hook::id("content", "pane"))
             .flex()
@@ -1045,12 +1058,24 @@ impl Render for Shell {
             .role(Role::Group)
             .aria_label("Hushpen")
             .track_focus(&self.shell_focus)
+            .capture_key_down(|event: &KeyDownEvent, _, cx| {
+                let key = &event.keystroke;
+                if cfg!(target_os = "macos")
+                    && key.key == "w"
+                    && key.modifiers.platform
+                    && !key.modifiers.shift
+                    && !key.modifiers.alt
+                    && !key.modifiers.control
+                    && !key.modifiers.function
+                {
+                    cx.stop_propagation();
+                    crate::main_window::step_aside(cx);
+                }
+            })
             .on_key_down(cx.listener(Self::find_key))
             // Cmd+W that lands in this window closes it. AppKit's main window (what the global
             // handler checks) can be another window or none while this one has the keys.
-            .on_action(|_: &crate::actions::CloseWindow, _, cx| {
-                crate::main_window::step_aside(cx)
-            })
+            .on_action(|_: &crate::actions::CloseWindow, _, cx| crate::main_window::step_aside(cx))
             .flex()
             .size_full()
             .overflow_hidden()
