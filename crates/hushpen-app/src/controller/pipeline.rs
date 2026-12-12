@@ -264,7 +264,7 @@ impl Controller {
     }
 
     /// [`Self::rule_cleanup`] with the settings and dictionary of now, for another thread.
-    fn rules(&self) -> impl Fn(&str) -> String + Send + Sync + 'static {
+    pub(super) fn rules(&self) -> impl Fn(&str) -> String + Send + Sync + 'static {
         let flag = |key: &str| {
             self.storage
                 .settings

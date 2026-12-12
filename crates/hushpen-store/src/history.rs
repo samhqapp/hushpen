@@ -80,10 +80,16 @@ pub struct Page {
     pub next: Option<Cursor>,
 }
 
-/// The new result of a reprocess. The row becomes `completed` with no error, and the AI fields
-/// are cleared because the old AI text belonged to the old words.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Replacement text and measurements from the same retry.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Reprocessed {
+    pub process_ms: Option<i64>,
+    pub transcribe_ms: Option<i64>,
+    pub cleanup_ms: Option<i64>,
+    pub network_ms: Option<i64>,
+    pub llm_text: Option<String>,
+    pub llm_outcome: Option<String>,
+    pub language_requested: Option<String>,
     pub model_id: Option<String>,
     pub language_detected: Option<String>,
     pub prompt: Option<String>,
@@ -187,19 +193,42 @@ pub fn word_count(text: Option<&str>) -> i64 {
     text.map_or(0, |text| text.split_whitespace().count() as i64)
 }
 
-// shortcut: a reprocess does not move the total of its day, upgrade if stats must follow edits.
 fn add_to_day(db: &Database, row: &Row) -> Result<()> {
     let words = word_count(row.final_text.as_deref());
     if row.kind != "dictation" || row.status != "completed" || words == 0 {
         return Ok(());
     }
-    db.connection().execute(
-        "INSERT INTO daily_total (day, words, dictations, speech_ms) \
-         VALUES (CAST(julianday(?1 / 1000, 'unixepoch', 'localtime') - 2440587.5 AS INTEGER), ?2, 1, ?3) \
-         ON CONFLICT(day) DO UPDATE SET words = words + excluded.words, \
-         dictations = dictations + 1, speech_ms = speech_ms + excluded.speech_ms",
-        params![row.created_at, words, row.duration_ms],
-    )?;
+    update_day(db.connection(), row.created_at, row.duration_ms, 0, words)?;
+    Ok(())
+}
+
+fn update_day(
+    conn: &rusqlite::Connection,
+    created: i64,
+    duration: i64,
+    old: i64,
+    new: i64,
+) -> rusqlite::Result<()> {
+    let count = i64::from(new > 0) - i64::from(old > 0);
+    if new != old {
+        conn.execute(
+            &format!(
+                "INSERT INTO daily_total (day, words, dictations, speech_ms)
+                      VALUES ({LOCAL_DAY}, ?2, ?3, ?4)
+                      ON CONFLICT(day) DO UPDATE SET words = MAX(0, words + ?5),
+                      dictations = MAX(0, dictations + ?6), speech_ms = MAX(0, speech_ms + ?7)"
+            ),
+            params![
+                created,
+                new,
+                i64::from(new > 0),
+                duration * i64::from(new > 0),
+                new - old,
+                count,
+                duration * count
+            ],
+        )?;
+    }
     Ok(())
 }
 
@@ -485,11 +514,19 @@ fn escape_like(text: &str) -> String {
 pub fn reprocess(db: &Database, id: &str, result: &Reprocessed) -> Result<()> {
     ensure_writable(db)?;
     in_savepoint(db, |conn| {
+        let before = conn
+            .query_row(
+                "SELECT created_at, duration_ms, CASE WHEN status = 'completed' THEN final_text END
+             FROM transcript WHERE id = ?1 AND kind = 'dictation'",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, Option<String>>(2)?)),
+            )
+            .optional()?;
         let changed = conn.execute(
             "UPDATE transcript SET status = 'completed', error_code = NULL, model_id = ?2, \
-             language_detected = ?3, prompt = ?4, raw_text = ?5, rule_text = ?6, llm_text = NULL, \
-             llm_outcome = NULL, final_text = ?7, transcribe_ms = NULL, cleanup_ms = NULL, \
-             network_ms = NULL, process_ms = NULL WHERE id = ?1",
+             language_detected = ?3, prompt = ?4, raw_text = ?5, rule_text = ?6, llm_text = ?8, \
+             llm_outcome = ?9, final_text = ?7, transcribe_ms = ?10, cleanup_ms = ?11, \
+             network_ms = ?12, process_ms = ?13, language_requested = ?14 WHERE id = ?1",
             params![
                 id,
                 result.model_id,
@@ -498,10 +535,26 @@ pub fn reprocess(db: &Database, id: &str, result: &Reprocessed) -> Result<()> {
                 result.raw_text,
                 result.rule_text,
                 result.final_text,
+                result.llm_text,
+                result.llm_outcome,
+                result.transcribe_ms,
+                result.cleanup_ms,
+                result.network_ms,
+                result.process_ms,
+                result.language_requested,
             ],
         )?;
         if changed == 0 {
             return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        if let Some((created, duration, old)) = before {
+            update_day(
+                conn,
+                created,
+                duration,
+                word_count(old.as_deref()),
+                word_count(Some(&result.final_text)),
+            )?;
         }
         conn.execute("DELETE FROM segment WHERE transcript_id = ?1", [id])?;
         insert_segments(conn, id, &result.segments)
