@@ -42,17 +42,20 @@ fn dictionary_of_200() -> Vec<Entry> {
             id,
             phrase: (*write).to_owned(),
             heard_as: Some((*heard).to_owned()),
+            needs_context: false,
         })
         .collect();
     entries.extend((9..=20).map(|id| Entry {
         id,
         phrase: format!("Word{id}"),
         heard_as: None,
+        needs_context: false,
     }));
     entries.extend((21..=200).map(|id| Entry {
         id,
         phrase: format!("Written{id}"),
         heard_as: Some(format!("heard as number {id}")),
+        needs_context: false,
     }));
     assert_eq!(entries.len(), 200);
     entries

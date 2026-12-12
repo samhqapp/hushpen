@@ -32,6 +32,7 @@ fn word(id: i64, phrase: &str) -> Entry {
         id,
         phrase: phrase.to_owned(),
         heard_as: None,
+        needs_context: false,
     }
 }
 
@@ -40,7 +41,45 @@ fn replace(id: i64, heard: &str, write: &str) -> Entry {
         id,
         phrase: write.to_owned(),
         heard_as: Some(heard.to_owned()),
+        needs_context: false,
     }
+}
+
+fn real_word(id: i64, heard: &str, write: &str) -> Entry {
+    Entry {
+        needs_context: true,
+        ..replace(id, heard, write)
+    }
+}
+
+#[test]
+fn a_real_word_entry_changes_nothing_by_itself_and_hints_ai_cleanup() {
+    let entries = [real_word(1, "cloud", "Claude"), replace(2, "zorvonto", "Zorvanta")];
+    assert_eq!(
+        run("ask cloud and zorvonto", &entries),
+        "ask cloud and Zorvanta"
+    );
+    let keep = phrases_in("ask cloud about Zorvanta", &entries);
+    assert_eq!(keep, ["Zorvanta".to_owned(), hint("cloud", "Claude")]);
+    assert_eq!(split_hint(&keep[1]), Some(("cloud", "Claude")));
+    assert_eq!(split_hint("Zorvanta"), None);
+    // A piece of the text keeps only the items it has.
+    assert_eq!(keep_in("ask cloud", &keep), [hint("cloud", "Claude")]);
+    assert_eq!(keep_in("about Zorvanta", &keep), ["Zorvanta".to_owned()]);
+    // The cleanup guard does not ask the answer to have a hint.
+    assert_eq!(
+        crate::cleanup::guard::check_keeping(
+            "ask cloud about Zorvanta",
+            "Ask Claude about Zorvanta.",
+            &keep
+        ),
+        Ok("Ask Claude about Zorvanta.".to_owned())
+    );
+    let sentence = crate::llm_prompt::keep_sentence(&keep).unwrap();
+    assert!(sentence.ends_with(
+        "Change these only where the sentence means it: \"cloud\" may mean \"Claude\"."
+    ));
+    assert!(sentence.contains(": Zorvanta."));
 }
 
 fn run(text: &str, entries: &[Entry]) -> String {

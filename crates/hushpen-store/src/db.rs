@@ -168,7 +168,28 @@ ALTER TABLE transcript ADD COLUMN network_ms INTEGER;
 ALTER TABLE transcript ADD COLUMN process_ms INTEGER;
 ";
 
-pub const MIGRATIONS: &[&str] = &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5];
+// Learned corrections. A 'never' suggestion outlives its row, so the pair is never offered again.
+const SCHEMA_V6: &str = "
+ALTER TABLE dictionary_entry ADD COLUMN needs_context INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE suggestion (
+  id INTEGER PRIMARY KEY,
+  transcript_id TEXT NOT NULL,
+  heard TEXT NOT NULL,
+  write TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('word','real','hint')),
+  state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','hidden','added','never')),
+  entry_id INTEGER,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX suggestion_transcript ON suggestion(transcript_id);
+CREATE TRIGGER suggestion_row_deleted AFTER DELETE ON transcript BEGIN
+  DELETE FROM suggestion WHERE transcript_id = old.id AND state <> 'never';
+END;
+";
+
+pub const MIGRATIONS: &[&str] = &[
+    SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6,
+];
 
 /// The `user_version` this build writes.
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;

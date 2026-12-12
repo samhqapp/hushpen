@@ -211,7 +211,7 @@ fn version_5_preserves_v4_rows_without_inventing_timings() {
         .unwrap();
     drop(old);
     let db = Database::open(&path).unwrap();
-    assert_eq!(db.user_version().unwrap(), 5);
+    assert_eq!(db.user_version().unwrap(), SCHEMA_VERSION);
     for (id, text) in [("a", "first"), ("b", "second")] {
         let row = history::get(&db, id).unwrap().unwrap();
         assert_eq!(row.final_text.as_deref(), Some(text));

@@ -214,11 +214,7 @@ pub fn run(
         let mut piece_text = piece.to_owned();
         if !stopped {
             progress.piece(index, count);
-            let piece_keep: Vec<String> = keep
-                .iter()
-                .filter(|phrase| hushpen_core::dictionary::contains_phrase(piece, phrase))
-                .cloned()
-                .collect();
+            let piece_keep = hushpen_core::dictionary::keep_in(piece, keep);
             let record = run_piece(cleaner, piece, &piece_keep, timeout, token, progress)?;
             timing.add(record.timing);
             match record.text {

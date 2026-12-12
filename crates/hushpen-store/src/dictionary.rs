@@ -45,13 +45,14 @@ type Result<T> = std::result::Result<T, DictionaryError>;
 pub fn list(db: &Database) -> Result<Vec<Entry>> {
     let mut statement = db
         .connection()
-        .prepare("SELECT id, phrase, heard_as FROM dictionary_entry ORDER BY id")?;
+        .prepare("SELECT id, phrase, heard_as, needs_context FROM dictionary_entry ORDER BY id")?;
     let entries = statement
         .query_map([], |row| {
             Ok(Entry {
                 id: row.get(0)?,
                 phrase: row.get(1)?,
                 heard_as: row.get(2)?,
+                needs_context: row.get(3)?,
             })
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -60,33 +61,48 @@ pub fn list(db: &Database) -> Result<Vec<Entry>> {
 
 /// Saves a new entry. The texts are trimmed; a blank `heard_as` makes a prompt word.
 pub fn add(db: &Database, phrase: &str, heard_as: Option<&str>) -> Result<Entry> {
+    add_learned(db, phrase, heard_as, false)
+}
+
+/// Saves a new entry that may be a real-word mishearing, which only AI cleanup applies.
+pub fn add_learned(
+    db: &Database,
+    phrase: &str,
+    heard_as: Option<&str>,
+    needs_context: bool,
+) -> Result<Entry> {
     let (phrase, heard_as) = validate(phrase, heard_as, &list(db)?, None)?;
+    let needs_context = needs_context && heard_as.is_some();
     db.connection().execute(
-        "INSERT INTO dictionary_entry (phrase, heard_as, created_at) VALUES (?1, ?2, ?3)",
-        params![phrase, heard_as, time::now_unix_ms() as i64],
+        "INSERT INTO dictionary_entry (phrase, heard_as, needs_context, created_at) \
+         VALUES (?1, ?2, ?3, ?4)",
+        params![phrase, heard_as, needs_context, time::now_unix_ms() as i64],
     )?;
     Ok(Entry {
         id: db.connection().last_insert_rowid(),
         phrase,
         heard_as,
+        needs_context,
     })
 }
 
 /// Changes both texts of an entry and keeps its place in the list.
 pub fn update(db: &Database, id: i64, phrase: &str, heard_as: Option<&str>) -> Result<Entry> {
     let existing = list(db)?;
-    if !existing.iter().any(|entry| entry.id == id) {
+    let Some(before) = existing.iter().find(|entry| entry.id == id) else {
         return Err(DictionaryError::Missing);
-    }
+    };
     let (phrase, heard_as) = validate(phrase, heard_as, &existing, Some(id))?;
+    let needs_context = before.needs_context && heard_as.is_some();
     db.connection().execute(
-        "UPDATE dictionary_entry SET phrase = ?1, heard_as = ?2 WHERE id = ?3",
-        params![phrase, heard_as, id],
+        "UPDATE dictionary_entry SET phrase = ?1, heard_as = ?2, needs_context = ?3 WHERE id = ?4",
+        params![phrase, heard_as, needs_context, id],
     )?;
     Ok(Entry {
         id,
         phrase,
         heard_as,
+        needs_context,
     })
 }
 
