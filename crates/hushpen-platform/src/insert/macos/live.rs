@@ -4,6 +4,7 @@ use super::guard::{self, MacProbe, attribute};
 use crate::insert::{FieldWatch, LiveError, LiveSpan, Target};
 use core_foundation::array::CFArray;
 use core_foundation::base::{CFRange, CFType, CFTypeID, CFTypeRef, TCFType};
+use core_foundation::boolean::CFBoolean;
 use core_foundation::string::{CFString, CFStringRef};
 use hushpen_core::insert::guard::check;
 use std::ffi::c_void;
@@ -19,6 +20,7 @@ const NO_VALUE: i32 = -25212;
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     fn AXUIElementGetPid(element: CFTypeRef, pid: *mut i32) -> i32;
+    fn AXUIElementCreateApplication(pid: i32) -> CFTypeRef;
     fn AXValueGetTypeID() -> CFTypeID;
     fn AXValueCreate(kind: u32, value: *const c_void) -> CFTypeRef;
     fn AXValueGetValue(value: CFTypeRef, kind: u32, output: *mut c_void) -> u8;
@@ -131,12 +133,37 @@ unsafe impl Send for Watched {}
 /// Starts reading the focused field after a paste. A field whose AXValue cannot be read, as in
 /// some Electron apps, gives `None`, so the watch ends quietly before it starts.
 pub(super) fn watch(target: &Target) -> Option<Box<dyn FieldWatch>> {
-    let field = editable_focus(target)?;
-    text(&field, "AXValue")?;
+    let readable = || {
+        let field = editable_focus(target)?;
+        text(&field, "AXValue").map(|_| field)
+    };
+    // A freshly started Electron or Chromium app keeps its web text out of the AX tree until a
+    // client asks for it; ask once, then read again.
+    let field = readable().or_else(|| {
+        expose_web_text(i32::try_from(target.window?).ok()?);
+        readable()
+    })?;
     Some(Box::new(Watched {
         target: target.clone(),
         field,
     }))
+}
+
+/// Sets AXManualAccessibility on the app, the switch Electron reads to build its AX tree (Chromium
+/// builds it on the first full AX client either way). Other apps ignore the unknown attribute.
+fn expose_web_text(pid: i32) {
+    // SAFETY: "Create" returns a +1 reference that the wrapper owns.
+    let raw = unsafe { AXUIElementCreateApplication(pid) };
+    if raw.is_null() {
+        return;
+    }
+    let app = unsafe { CFType::wrap_under_create_rule(raw) };
+    guard::with_timeout(&app, guard::AX_TIMEOUT_SECONDS);
+    set(
+        &app,
+        "AXManualAccessibility",
+        CFBoolean::true_value().as_CFTypeRef(),
+    );
 }
 
 impl FieldWatch for Watched {
