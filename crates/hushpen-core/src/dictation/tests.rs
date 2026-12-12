@@ -964,6 +964,33 @@ fn the_default_maximum_is_six_minutes() {
 }
 
 #[test]
+fn never_has_no_listening_deadline_and_can_still_be_stopped_manually() {
+    let mut m = DictationMachine::new(Config::with_max_minutes(0));
+    hold(&mut m);
+    assert_eq!(m.next_deadline_ms(), None);
+    let later = 24 * 60 * 60_000;
+    assert!(handle(&mut m, AppEvent::Tick, later).is_empty());
+    assert_eq!(m.state(), State::Listening);
+    assert_eq!(handle(&mut m, AppEvent::HoldUp, later), stop_effects());
+}
+
+#[test]
+fn hourly_limits_warn_once_then_keep_the_audio_for_transcription() {
+    for minutes in [60, 120, 180, 240] {
+        let mut m = DictationMachine::new(Config::with_max_minutes(minutes));
+        handle(&mut m, AppEvent::HandsFreeToggle, 1_000);
+        let stop = 1_000 + minutes * 60_000;
+        assert_eq!(m.next_deadline_ms(), Some(stop - 60_000));
+        assert_eq!(
+            handle(&mut m, AppEvent::Tick, stop - 60_000),
+            vec![Effect::MaxDurationWarning { seconds_left: 60 }]
+        );
+        assert_eq!(m.next_deadline_ms(), Some(stop));
+        assert_eq!(handle(&mut m, AppEvent::Tick, stop), stop_effects());
+    }
+}
+
+#[test]
 fn hands_free_warns_at_five_minutes_then_stops_at_six_keeping_the_audio() {
     let mut m = machine();
     handle(&mut m, AppEvent::HandsFreeToggle, 10_000);

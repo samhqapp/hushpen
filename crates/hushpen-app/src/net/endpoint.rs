@@ -6,6 +6,7 @@
 //! the `Debug` output of [`Config`].
 
 use super::{Purpose, record};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hushpen_core::endpoint::{
     Target, UrlError, chat_body, check_url, host_of_url, messages_body, messages_reply_text,
     reply_text,
@@ -13,6 +14,8 @@ use hushpen_core::endpoint::{
 use hushpen_core::error::ENDPOINT_FAILED;
 use std::fmt;
 use std::hash::{BuildHasher, RandomState};
+use std::io::Read;
+use std::sync::Mutex;
 use std::time::Duration;
 use ureq::http::Response;
 
@@ -107,7 +110,8 @@ pub trait Transport: Send + Sync {
     fn transcribe(
         &self,
         config: &Config,
-        _wav_bytes: &[u8],
+        _wav: &mut dyn Read,
+        _bytes: u64,
         _language: Option<&str>,
         _prompt: Option<&str>,
     ) -> Result<String, Failure> {
@@ -129,11 +133,23 @@ pub trait Transport: Send + Sync {
 
 pub struct UreqTransport;
 
+pub(crate) fn shared_address(url: &str) -> bool {
+    url.starts_with("https://") && url.contains("/hushpen-tls/")
+}
+
 impl Transport for UreqTransport {
     fn test_connection(&self, config: &Config) -> Result<(), Failure> {
         exchange(config, |target, agent| {
-            let response = get_models(config, target, agent)?;
-            ok_status(response.status().as_u16())
+            let mut response = get_models(config, target, agent)?;
+            ok_status(response.status().as_u16())?;
+            // A fully consumed response returns the connection to the pool.
+            let mut body = response
+                .body_mut()
+                .with_config()
+                .limit(MAX_MODELS_BYTES)
+                .reader();
+            std::io::copy(&mut body, &mut std::io::sink()).map_err(|_| Kind::BadReply)?;
+            Ok(())
         })
     }
 
@@ -158,21 +174,29 @@ impl Transport for UreqTransport {
     fn transcribe(
         &self,
         config: &Config,
-        wav_bytes: &[u8],
+        wav: &mut dyn Read,
+        bytes: u64,
         language: Option<&str>,
         prompt: Option<&str>,
     ) -> Result<String, Failure> {
         exchange(config, |target, agent| {
             let boundary = format!("hushpen-{:016x}", RandomState::new().hash_one(()));
-            let body = multipart(&boundary, &config.model, wav_bytes, language, prompt);
+            let head = multipart_header(&boundary, &config.model, language, prompt);
+            let end = format!("\r\n--{boundary}--\r\n");
+            let length = head.len() as u64 + bytes + end.len() as u64;
+            let mut body = head
+                .as_slice()
+                .chain(Read::take(wav, bytes))
+                .chain(end.as_bytes());
             let request = agent
                 .post(format!("{}/audio/transcriptions", target.base))
+                .header("Content-Length", length.to_string())
                 .header(
                     "Content-Type",
                     format!("multipart/form-data; boundary={boundary}"),
                 );
             let response = authenticate(request, target, config)
-                .send(body.as_slice())
+                .send(ureq::SendBody::from_reader(&mut body))
                 .map_err(|error| kind_of(&error))?;
             let text = read_reply(response, MAX_REPLY_BYTES)?;
             let json: serde_json::Value =
@@ -190,6 +214,10 @@ fn authenticate<B>(
     target: &Target,
     config: &Config,
 ) -> ureq::RequestBuilder<B> {
+    let request = request
+        .config()
+        .timeout_global((!config.timeout.is_zero()).then_some(config.timeout))
+        .build();
     if target.is_anthropic() {
         let request = request.header("anthropic-version", "2023-06-01");
         match &config.key {
@@ -241,14 +269,13 @@ fn post_completion(
     .ok_or(Kind::BadReply)
 }
 
-fn multipart(
+fn multipart_header(
     boundary: &str,
     model: &str,
-    wav: &[u8],
     language: Option<&str>,
     prompt: Option<&str>,
 ) -> Vec<u8> {
-    let mut body = Vec::with_capacity(wav.len() + 1024);
+    let mut body = Vec::new();
     let mut field = |name: &str, value: &str| {
         body.extend_from_slice(
             format!(
@@ -268,8 +295,6 @@ fn multipart(
         field("prompt", prompt);
     }
     body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\nContent-Type: audio/wav\r\n\r\n").as_bytes());
-    body.extend_from_slice(wav);
-    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
     body
 }
 
@@ -298,12 +323,12 @@ fn kind_of(error: &ureq::Error) -> Kind {
     }
 }
 
-/// Checks the URL, runs `call` on a fresh agent, and records the result.
+/// Verify the saved URL including the pin before selecting a connection pool.
 fn exchange<T>(
     config: &Config,
     call: impl FnOnce(&Target, &ureq::Agent) -> Result<T, Kind>,
 ) -> Result<T, Failure> {
-    let target = match check_url(&config.url) {
+    let mut target = match check_url(&config.url) {
         Ok(target) => target,
         Err(error) => {
             let failure = Failure {
@@ -314,8 +339,7 @@ fn exchange<T>(
             return Err(failure);
         }
     };
-    let agent = agent(&target, config.timeout);
-    match call(&target, &agent) {
+    match agent(&mut target).and_then(|agent| call(&target, &agent)) {
         Ok(value) => {
             record(Purpose::Endpoint, &target.host, "ok");
             Ok(value)
@@ -337,18 +361,58 @@ fn settle(failure: &Failure) {
     log::warn!("{ENDPOINT_FAILED} host={} {result}", failure.host);
 }
 
-fn agent(target: &Target, timeout: Duration) -> ureq::Agent {
+fn agent(target: &mut Target) -> Result<ureq::Agent, Kind> {
+    // Bound the number of pools. Only the origin and public pin survive a request.
+    static POOLS: Mutex<Vec<(String, ureq::Agent)>> = Mutex::new(Vec::new());
+    let invalid = Kind::Blocked(UrlError::Invalid);
+    let origin_end = target.base.find("://").ok_or(invalid)? + 3;
+    let path = target.base[origin_end..]
+        .find('/')
+        .map_or(target.base.len(), |i| i + origin_end);
+    let origin = &target.base[..path];
+    let pin = target.base[path..].strip_prefix("/hushpen-tls/");
+    let (pool, pin) = if let Some(rest) = pin {
+        let pin = rest.strip_suffix("/v1").ok_or(invalid)?;
+        if !target.secure
+            || target.host.parse::<std::net::Ipv4Addr>().is_err()
+            || pin.is_empty()
+            || pin.len() > 1536
+        {
+            return Err(invalid);
+        }
+        let cert = URL_SAFE_NO_PAD.decode(pin).map_err(|_| invalid)?;
+        let pool = target.base.clone();
+        target.base = format!("{origin}/v1");
+        (pool, Some(cert))
+    } else {
+        (origin.to_owned(), None)
+    };
+    let mut pools = POOLS.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((_, agent)) = pools.iter().find(|(key, _)| key == &pool) {
+        return Ok(agent.clone());
+    }
     // Purpose::Endpoint. Host: the one the user typed (user-configured), plain http only for
     // loopback. A proxy from the environment would make the connect go to another host.
-    let config = ureq::Agent::config_builder()
+    let mut config = ureq::Agent::config_builder()
         .max_redirects(0)
         .http_status_as_error(false)
         .https_only(target.secure)
         .proxy(None)
-        .timeout_global((!timeout.is_zero()).then_some(timeout))
-        .user_agent(format!("Hushpen/{}", hushpen_core::BUILD_VERSION))
-        .build();
-    ureq::Agent::new_with_config(config)
+        .max_idle_connections(2)
+        .user_agent(format!("Hushpen/{}", hushpen_core::BUILD_VERSION));
+    if let Some(cert) = pin {
+        use ureq::tls::{Certificate, RootCerts, TlsConfig};
+        let roots = RootCerts::new_with_certs(&[Certificate::from_der(&cert).to_owned()]);
+        config = config
+            .max_idle_age(Duration::from_secs(8))
+            .tls_config(TlsConfig::builder().root_certs(roots).build());
+    }
+    let agent = ureq::Agent::new_with_config(config.build());
+    if pools.len() >= 8 {
+        pools.remove(0);
+    }
+    pools.push((pool, agent.clone()));
+    Ok(agent)
 }
 
 #[cfg(test)]
@@ -386,6 +450,82 @@ mod tests {
                 "200 OK",
                 &[("Content-Type", "application/json".to_owned())],
                 chat_reply("Meet on Wednesday.").as_bytes(),
+            );
+        }
+    }
+
+    #[test]
+    fn shared_https_checks_the_pin_and_reuses_tls_with_fresh_request_headers() {
+        use rustls::{ServerConfig, ServerConnection, StreamOwned, pki_types::PrivatePkcs8KeyDer};
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+        use std::sync::Arc;
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let issue = || rcgen::generate_simple_self_signed(vec![addr.ip().to_string()]).unwrap();
+        let url = |cert: &rcgen::Certificate| {
+            let pin = URL_SAFE_NO_PAD.encode(cert.der());
+            format!("https://{addr}/hushpen-tls/{pin}/v1")
+        };
+        let server = issue();
+        let mut settings = config(url(&server.cert));
+        let wrong = config(url(&issue().cert));
+        let key = PrivatePkcs8KeyDer::from(server.key_pair.serialize_der());
+        let tls = Arc::new(
+            ServerConfig::builder()
+                .with_no_client_auth()
+                .with_single_cert(vec![server.cert.der().clone()], key.into())
+                .unwrap(),
+        );
+        let worker = std::thread::spawn(move || {
+            let accept = || {
+                let (socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let conn = ServerConnection::new(tls.clone()).unwrap();
+                StreamOwned::new(conn, socket)
+            };
+            // A different pin for this exact socket must fail before sending any HTTP bytes.
+            assert!(accept().read(&mut [0; 1]).is_err());
+            let mut reader = BufReader::new(accept());
+            for authenticated in [true, false] {
+                let mut lines = reader.by_ref().lines().map(Result::unwrap);
+                assert_eq!(lines.next().unwrap(), "GET /v1/models HTTP/1.1");
+                let headers: Vec<_> = lines.take_while(|line| !line.is_empty()).collect();
+                assert_eq!(
+                    headers
+                        .iter()
+                        .any(|h| h.to_ascii_lowercase().starts_with("authorization:")),
+                    authenticated
+                );
+                let socket = reader.get_mut();
+                socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                    .unwrap();
+                socket.flush().unwrap();
+            }
+        });
+        assert_eq!(UreqTransport.models(&wrong).unwrap_err().kind, Kind::Down);
+        UreqTransport.test_connection(&settings).unwrap();
+        settings.key = None;
+        settings.timeout = Duration::from_secs(3);
+        assert_eq!(UreqTransport.models(&settings).unwrap(), "{}");
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn malformed_share_pins_never_fall_back_to_plain_or_public_trust() {
+        for url in [
+            "http://127.0.0.1/hushpen-tls/abc/v1",
+            "https://127.0.0.1/hushpen-tls/!/v1",
+            "https://127.0.0.1/hushpen-tls//v1",
+            "https://localhost/hushpen-tls/abc/v1",
+        ] {
+            assert_eq!(
+                UreqTransport.models(&config(url.into())).unwrap_err().kind,
+                Kind::Blocked(UrlError::Invalid)
             );
         }
     }
@@ -456,7 +596,7 @@ mod tests {
             .unwrap()
             .host;
         assert!(target.is_anthropic());
-        let agent = agent(&target, config.timeout);
+        let agent = agent(&mut target).unwrap();
         let models = get_models(&config, &target, &agent).unwrap();
         assert_eq!(
             read_reply(models, MAX_MODELS_BYTES).unwrap(),
@@ -500,17 +640,27 @@ mod tests {
         let wav = b"RIFF\0\0\0\0WAVE";
         assert_eq!(
             UreqTransport
-                .transcribe(&config, wav, Some("en"), Some("Hushpen"))
+                .transcribe(
+                    &config,
+                    &mut &wav[..],
+                    wav.len() as u64,
+                    Some("en"),
+                    Some("Hushpen")
+                )
                 .unwrap(),
             "Hello."
         );
         UreqTransport
-            .transcribe(&config, wav, Some("auto"), None)
+            .transcribe(&config, &mut &wav[..], wav.len() as u64, Some("auto"), None)
             .unwrap();
         let seen = server.seen();
         for req in &seen {
             assert_eq!(req.method, "POST");
             assert_eq!(req.path, "/v1/audio/transcriptions");
+            assert_eq!(
+                req.header("content-length"),
+                Some(req.body.len().to_string().as_str())
+            );
             assert_eq!(req.header("authorization"), Some("Bearer sk-test-123"));
             let boundary = req
                 .header("content-type")
@@ -533,7 +683,7 @@ mod tests {
             let server =
                 TestServer::start(move |_, stream| respond(stream, status, &[], b"sk-test-123"));
             let failure = UreqTransport
-                .transcribe(&config(server.url("/v1")), b"wav", None, None)
+                .transcribe(&config(server.url("/v1")), &mut &b"wav"[..], 3, None, None)
                 .unwrap_err();
             assert!(matches!(failure.kind, Kind::Status(401 | 403)));
             assert!(failure.reason().contains("revoked"));

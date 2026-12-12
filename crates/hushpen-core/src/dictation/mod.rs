@@ -28,6 +28,13 @@ pub const DOUBLE_TAP_MS: u64 = 500;
 /// How long an armed hold waits for the rest of the Command Mode chord before it starts as a
 /// plain dictation. The start cue and the flow bar follow within this time of the key press.
 pub const ARM_WINDOW_MS: u64 = 120;
+/// Longest timed dictation. Zero in the setting means no automatic stop.
+pub const MAX_TIMED_MINUTES: u64 = 240;
+/// Paired devices allow another minute for the microphone tail and upload.
+pub const PAIRED_CAPTURE_TIMEOUT: std::time::Duration =
+    std::time::Duration::from_secs((MAX_TIMED_MINUTES + 1) * 60);
+/// A 16 kHz mono 16-bit recording, including its WAV header when sent for retry.
+pub const PAIRED_WAV_BYTES: u64 = PAIRED_CAPTURE_TIMEOUT.as_secs() * 16_000 * 2 + 44;
 /// How long the pipeline warns before the maximum duration.
 pub const WARN_BEFORE_MAX_MS: u64 = 60_000;
 /// How long a cancelled dictation keeps its audio, so Recover can still bring it back. A new
@@ -269,7 +276,7 @@ pub enum Effect {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Config {
-    /// `dictation.maxMinutes`.
+    /// `dictation.maxMinutes`. Zero disables the warning and automatic stop.
     pub max_minutes: u64,
     pub done_ms: u64,
     pub cancelled_ms: u64,

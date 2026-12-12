@@ -14,7 +14,8 @@ use gpui_kit::{
     WindowOptions, px, size,
 };
 use hushpen_core::llm_prompt::{
-    Profile, PromptFamily, S1_MINI_SYSTEM, Styling, TRANSCRIPT_TAGS, Target, Tuned, cleanup_prompt,
+    PROMPT_MAX_CHARS, Profile, PromptFamily, S1_MINI_SYSTEM, Styling, TRANSCRIPT_TAGS, Target,
+    Tuned, cleanup_prompt,
 };
 use hushpen_store::data_dir::DataDir;
 use serde_json::{Value, json};
@@ -189,6 +190,98 @@ fn the_profile_starts_on_general_and_a_pick_is_saved(cx: &mut TestAppContext) {
         ai_cleanup::profile(&rig.storage),
         Tuned::built_in(Profile::Email)
     );
+}
+
+#[gpui_kit::test]
+fn profile_cards_select_directly_and_preview_without_switching(cx: &mut TestAppContext) {
+    let rig = open(cx);
+    set(&rig, "cleanup.llm.modelId", json!("qwen3.5-2b"));
+    for profile in Profile::ALL {
+        set(&rig, PROFILE_SETTING, json!(profile.key()));
+        assert_eq!(ai_cleanup::selected_profile(&rig.storage), profile);
+    }
+    frame(cx, &rig);
+    click(cx, &rig, "settings.cleanup.card.auto.use");
+    assert_eq!(
+        rig.storage.settings.get(PROFILE_SETTING),
+        Some(json!("auto"))
+    );
+    assert!(!present(cx, &rig, "settings.cleanup.card.auto.preview"));
+    assert!(!present(cx, &rig, "settings.cleanup.card.auto.use"));
+    assert!(!present(cx, &rig, "settings.cleanup.card.general.preview"));
+    click(cx, &rig, "settings.cleanup.card.general.toggle");
+    assert!(
+        label(cx, &rig, "settings.cleanup.card.general.preview")
+            .unwrap()
+            .starts_with("You clean up dictated text")
+    );
+    click(cx, &rig, "settings.cleanup.card.general.edit");
+    assert_eq!(profile_state(cx, &rig)["sheet"]["profile"], "general");
+    type_prompt(cx, &rig, "Keep my words.");
+    click(cx, &rig, "settings.cleanup.prompt.done");
+    assert_eq!(profile_state(cx, &rig)["key"], "auto");
+    assert_eq!(
+        label(cx, &rig, "settings.cleanup.card.general.preview").as_deref(),
+        Some("Keep my words.")
+    );
+    click(cx, &rig, "settings.cleanup.card.general.toggle");
+    assert!(!present(cx, &rig, "settings.cleanup.card.general.preview"));
+    click(cx, &rig, "settings.cleanup.card.general.use");
+    assert_eq!(ai_cleanup::profile(&rig.storage).prompt, "Keep my words.");
+    assert_eq!(
+        label(cx, &rig, "settings.cleanup.profile").as_deref(),
+        Some("Profile: General")
+    );
+}
+
+#[gpui_kit::test]
+fn an_oversized_paste_keeps_the_last_saved_prompt(cx: &mut TestAppContext) {
+    let rig = open(cx);
+    set(&rig, "cleanup.llm.provider", json!("endpoint"));
+    frame(cx, &rig);
+    click(cx, &rig, "settings.cleanup.prompt");
+    let saved = "Keep terms. ".repeat(400);
+    type_prompt(cx, &rig, &saved);
+    assert_eq!(ai_cleanup::profile(&rig.storage).prompt, saved);
+    type_prompt(cx, &rig, &"x".repeat(PROMPT_MAX_CHARS + 1));
+    assert!(present(cx, &rig, "settings.cleanup.prompt.notice"));
+    assert_eq!(ai_cleanup::profile(&rig.storage).prompt, saved);
+}
+
+#[gpui_kit::test]
+fn online_cleanup_previews_endpoint_instructions_even_with_s1_selected(cx: &mut TestAppContext) {
+    let rig = open(cx);
+    set(&rig, "cleanup.llm.modelId", json!("s1-mini"));
+    set(
+        &rig,
+        PROFILE_EDITS_SETTING,
+        json!({"general.prompt": "Keep terms."}),
+    );
+    let mut remote = rig.storage.settings.remote();
+    remote.enabled = true;
+    remote.routes.cleanup = vec![hushpen_core::remote::ONLINE.into()];
+    rig.storage.settings.set_remote(&remote).unwrap();
+    rig.settings.read_with(cx, |me, _| {
+        assert!(!me.uses_cleanup_model());
+        assert!(!me.local_cleanup_allowed());
+    });
+    remote
+        .routes
+        .cleanup
+        .push(hushpen_core::remote::THIS_COMPUTER.into());
+    rig.storage.settings.set_remote(&remote).unwrap();
+    rig.settings.read_with(cx, |me, _| {
+        assert!(me.uses_cleanup_model());
+        assert!(me.local_cleanup_allowed());
+        assert_eq!(me.cleanup_target(), Target::Endpoint);
+    });
+    frame(cx, &rig);
+    click(cx, &rig, "settings.cleanup.prompt");
+    let state = profile_state(cx, &rig);
+    assert_eq!(state["target"], "endpoint");
+    assert_eq!(state["sheet"]["text"], "Keep terms.");
+    assert_eq!(state["sheet"]["editable"], true);
+    assert!(!present(cx, &rig, "settings.cleanup.prompt.styling"));
 }
 
 #[gpui_kit::test]

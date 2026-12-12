@@ -422,8 +422,14 @@ impl Worker {
         let written_ms = self.written * 1000 / u64::from(TARGET_RATE);
         let gap_ms = elapsed_ms.saturating_sub(written_ms + chunk_ms);
         if gap_ms > min_gap_ms {
-            let silence = vec![0.0; (gap_ms * u64::from(TARGET_RATE) / 1000) as usize];
-            self.write(&silence);
+            // A sleep or device stall can leave hours to pad.
+            const SILENCE: [f32; 4096] = [0.0; 4096];
+            let mut remaining = gap_ms * u64::from(TARGET_RATE) / 1000;
+            while remaining > 0 && !self.failed {
+                let count = remaining.min(SILENCE.len() as u64);
+                self.write(&SILENCE[..count as usize]);
+                remaining -= count;
+            }
         }
     }
 

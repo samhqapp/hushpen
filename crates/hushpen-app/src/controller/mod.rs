@@ -955,7 +955,7 @@ impl Controller {
                 status,
                 text,
                 code,
-            } => self.save_row(session, status, text, code),
+            } => self.save_row(session, status, text, code, cx),
             Effect::UpdatePasteLast { text } => {
                 if self.gate != KeyGate::Practice {
                     self.last_text = Some(text);
@@ -1023,8 +1023,7 @@ fn config_from(storage: &Storage) -> Config {
     let minutes = storage
         .settings
         .get(MAX_MINUTES_SETTING)
-        .and_then(|value| value.as_u64())
-        .filter(|minutes| *minutes > 0);
+        .and_then(|value| value.as_u64());
     let enabled = storage.settings.get(ENABLED_SETTING);
     let built_in = storage
         .settings

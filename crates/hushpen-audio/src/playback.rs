@@ -215,6 +215,12 @@ impl Drop for Player {
 fn decode(path: &Path) -> Result<(Vec<f32>, u32), PlaybackError> {
     let fail =
         |error: &dyn fmt::Display| PlaybackError(format!("could not read the audio: {error}"));
+    if path.extension().is_some_and(|ext| ext == "m4a") {
+        let mut reader = crate::decode::FileDecoder::open(path).map_err(|e| fail(&e))?;
+        let mut mono = Vec::new();
+        while reader.read(&mut mono).map_err(|e| fail(&e))? {}
+        return Ok((mono, crate::session::spec().sample_rate));
+    }
     let mut reader = hound::WavReader::open(path).map_err(|error| fail(&error))?;
     let spec = reader.spec();
     let channels = usize::from(spec.channels.max(1));
@@ -236,6 +242,9 @@ fn decode(path: &Path) -> Result<(Vec<f32>, u32), PlaybackError> {
         }
         _ => return Err(PlaybackError("the audio format is not supported".into())),
     };
+    if channels == 1 {
+        return Ok((interleaved, spec.sample_rate));
+    }
     let mono = interleaved
         .chunks(channels)
         .map(|frame| frame.iter().sum::<f32>() / channels as f32)

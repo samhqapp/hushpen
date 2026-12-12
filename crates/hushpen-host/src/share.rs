@@ -1,4 +1,4 @@
-//! Device sharing (D-66): an opt-in OpenAI-compatible HTTP API beside the Noise port, for
+//! Device sharing (D-66): an opt-in OpenAI-compatible HTTPS API beside the Noise port, for
 //! people the owner gives a key. `config/share.json` (0600) holds the switch, the networks,
 //! and each person's name with the SHA-256 of their key. The key itself is shown once.
 //! Shared requests run on the same workers and always give way to the owner's jobs.
@@ -6,6 +6,7 @@
 mod http;
 #[cfg(test)]
 mod tests;
+mod tls;
 
 use crate::{Shared, Workers, lock, models};
 use hushpen_core::remote::manage::{ModelsReply, Networks, Part, ShareStatus};
@@ -14,13 +15,12 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-/// The HTTP port, next to the Noise port 47321.
+/// The HTTPS port, next to the Noise port 47321.
 pub const PORT: u16 = 47322;
 const MAX_PEOPLE: usize = 32;
 const MAX_NAME: usize = 40;
@@ -30,6 +30,7 @@ const SHARED_WAIT: Duration = Duration::from_secs(120);
 const TICK: Duration = Duration::from_secs(2);
 
 static SAVING: Mutex<()> = Mutex::new(());
+static LISTENER: OnceLock<std::thread::Thread> = OnceLock::new();
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Config {
@@ -96,6 +97,7 @@ pub(crate) fn answer(data: &Path, change: Change) -> io::Result<ModelsReply> {
     let mut config = load(data);
     let mut new_key = None;
     let changed = !matches!(change, Change::None);
+    let revoking = matches!(change, Change::Revoke(_));
     match change {
         Change::None => {}
         Change::Set { on, networks } => {
@@ -113,8 +115,26 @@ pub(crate) fn answer(data: &Path, change: Change) -> io::Result<ModelsReply> {
         }
         Change::Revoke(name) => config.keys.retain(|key| key.name != name),
     }
+    // Do not commit a one-time key if we cannot return its address. Revoking
+    // access must still work when the TLS identity is unreadable.
+    let urls = if config.on {
+        match shown(config.networks, &interfaces())
+            .into_iter()
+            .map(|ip| tls::address(data, ip))
+            .collect::<io::Result<Vec<_>>>()
+        {
+            Ok(urls) => urls,
+            Err(_) if revoking => Vec::new(),
+            Err(err) => return Err(err),
+        }
+    } else {
+        Vec::new()
+    };
     if changed {
         save(data, &config)?;
+        if let Some(thread) = LISTENER.get() {
+            thread.unpark();
+        }
         log::info!(
             "SHARE_CHANGED on={} people={}",
             config.on,
@@ -125,10 +145,7 @@ pub(crate) fn answer(data: &Path, change: Change) -> io::Result<ModelsReply> {
         share: ShareStatus {
             on: config.on,
             networks: config.networks,
-            urls: shown(config.networks, &interfaces())
-                .into_iter()
-                .map(|ip| format!("http://{ip}:{PORT}/v1"))
-                .collect(),
+            urls,
             people: config.keys.into_iter().map(|key| key.name).collect(),
             new_key,
         },
@@ -264,8 +281,9 @@ pub fn start(workers: Arc<Workers>, data: PathBuf) {
     let spawned = std::thread::Builder::new()
         .name("hushpen-share".into())
         .spawn(move || {
+            let _ = LISTENER.set(std::thread::current());
             let limits = Arc::new(http::Limits::default());
-            let mut open: HashMap<SocketAddr, Arc<AtomicBool>> = HashMap::new();
+            let mut open: HashMap<SocketAddr, http::Listener> = HashMap::new();
             let mut failed = HashSet::new();
             loop {
                 let config = load(&data);
@@ -277,10 +295,9 @@ pub fn start(workers: Arc<Workers>, data: PathBuf) {
                 } else {
                     HashSet::new()
                 };
-                open.retain(|address, stop| {
-                    let keep = want.contains(address);
+                open.retain(|address, listener| {
+                    let keep = want.contains(address) && !listener.finished();
                     if !keep {
-                        stop.store(true, Ordering::Release);
                         log::info!("SHARE_STOPPED {address}");
                     }
                     keep
@@ -290,18 +307,16 @@ pub fn start(workers: Arc<Workers>, data: PathBuf) {
                     if open.contains_key(&address) {
                         continue;
                     }
-                    match TcpListener::bind(address) {
+                    match http::accept(
+                        address,
+                        Arc::clone(&workers),
+                        data.clone(),
+                        Arc::clone(&limits),
+                    ) {
                         Ok(listener) => {
                             log::info!("SHARE_LISTENING {address}");
-                            let stop = Arc::new(AtomicBool::new(false));
-                            open.insert(address, Arc::clone(&stop));
-                            http::accept(
-                                listener,
-                                stop,
-                                Arc::clone(&workers),
-                                data.clone(),
-                                Arc::clone(&limits),
-                            );
+                            open.insert(address, listener);
+                            failed.remove(&address);
                         }
                         Err(problem) => {
                             if failed.insert(address) {
@@ -310,7 +325,7 @@ pub fn start(workers: Arc<Workers>, data: PathBuf) {
                         }
                     }
                 }
-                std::thread::sleep(TICK);
+                std::thread::park_timeout(TICK);
             }
         });
     if let Err(problem) = spawned {

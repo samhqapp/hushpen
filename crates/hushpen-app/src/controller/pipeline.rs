@@ -14,7 +14,7 @@ use gpui_kit::Context;
 use hushpen_core::catalog::SPEECH_UNIFIED;
 use hushpen_core::dictation::{AppEvent, Cue, Mode, RowStatus, State};
 use hushpen_core::error::{CAPTURE_FAILED, ENGINE_CRASHED, ENGINE_NO_SPEECH, LLM_UNAVAILABLE};
-use hushpen_core::llm_prompt::PromptFamily;
+use hushpen_core::llm_prompt::{Profile, PromptFamily};
 use hushpen_core::onboarding::KeyGate;
 use hushpen_core::remote::{ModelKind, THIS_COMPUTER};
 use hushpen_core::{cleanup, dictionary};
@@ -33,8 +33,6 @@ const AI_ENABLED_SETTING: &str = "cleanup.llm.enabled";
 
 /// Clean each eager part while the user talks (D-64).
 const AI_EAGER_SETTING: &str = "cleanup.llm.eager";
-
-const AI_PROVIDER_SETTING: &str = "cleanup.llm.provider";
 
 const AI_MODEL_SETTING: &str = "cleanup.llm.modelId";
 
@@ -85,18 +83,26 @@ impl Controller {
     }
 
     pub(super) fn ai_uses_endpoint(&self) -> bool {
-        let remote = self.storage.settings.remote();
-        if remote.routes_online_cleanup() {
-            return remote
-                .routes
-                .cleanup
-                .first()
-                .is_some_and(|id| remote.cleanup_endpoint(id));
+        ai_cleanup::uses_endpoint(&self.storage)
+    }
+
+    pub(super) fn cleanup_cleaner(
+        &self,
+        app: Option<&str>,
+    ) -> Option<Box<dyn ai_cleanup::Cleaner>> {
+        let source = self.ai.as_ref()?;
+        let mut cleaner = source()?;
+        if ai_cleanup::selected_profile(&self.storage) == Profile::Auto {
+            let profile = match (app, &self.insert) {
+                (Some(label), _) => Profile::Auto.resolve(label),
+                (None, super::InsertSupport::Ready(inserter)) => {
+                    Profile::Auto.resolve(&inserter.target().label)
+                }
+                _ => Profile::General,
+            };
+            cleaner.set_profile(ai_cleanup::profile_of(&self.storage, profile));
         }
-        self.storage
-            .settings
-            .get(AI_PROVIDER_SETTING)
-            .is_some_and(|provider| provider.as_str() == Some("endpoint"))
+        Some(cleaner)
     }
 
     /// How long the model step may take: the endpoint has its own limit, because a network
@@ -145,7 +151,8 @@ impl Controller {
             });
             return;
         }
-        let cleaner = self.ai.as_ref().and_then(|source| source());
+        let app = self.runs.get(&session).and_then(|run| run.draft.as_ref());
+        let cleaner = self.cleanup_cleaner(app.map(|draft| draft.target.label.as_str()));
         let timeout = if self.ai_uses_endpoint() {
             self.ai_timeout()
         } else {
@@ -296,7 +303,7 @@ impl Controller {
         if !on || !self.ai_wanted() {
             return None;
         }
-        let cleaner = self.ai.as_ref().and_then(|source| source())?;
+        let cleaner = self.cleanup_cleaner(None)?;
         let rules = self.rules();
         let entries = self.dictionary();
         let (base, endpoint) = (self.ai_timeout(), self.ai_uses_endpoint());
@@ -804,6 +811,7 @@ impl Controller {
         status: RowStatus,
         text: Option<String>,
         code: Option<&'static str>,
+        cx: &mut Context<Self>,
     ) {
         let run = self.run_of(session);
         run.ended = true;
@@ -826,7 +834,7 @@ impl Controller {
             }
         } else {
             let saved = self.history_revision;
-            self.record_history(session, status, &text, code);
+            self.record_history(session, status, &text, code, cx);
             if status == RowStatus::Done
                 && !command
                 && self.history_revision != saved

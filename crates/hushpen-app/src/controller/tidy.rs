@@ -136,7 +136,7 @@ impl Controller {
                 .unbounded_send((seq, TidyStep::Cleaned(Ok(rule))));
             return;
         }
-        let cleaner = self.ai.as_ref().and_then(|source| source());
+        let cleaner = self.cleanup_cleaner(self.tidying.as_ref().map(|t| t.target.label.as_str()));
         let timeout = if self.ai_uses_endpoint() {
             self.ai_timeout()
         } else {

@@ -19,6 +19,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+mod archive;
+
 /// What the steps before the save learned, kept until the row is written.
 #[derive(Default)]
 pub(super) struct Pending {
@@ -88,6 +90,7 @@ impl Controller {
         status: RowStatus,
         text: &Option<String>,
         code: Option<&'static str>,
+        _cx: &mut Context<Self>,
     ) {
         let (insert_outcome, target_app) = self.insert_summary(session, text.is_some());
         let retention = self.retention();
@@ -187,6 +190,10 @@ impl Controller {
             self.run_of(session).wav = kept;
         }
         self.history_revision += 1;
+        #[cfg(target_os = "macos")]
+        if keep_audio && !command && status == RowStatus::Done && row.duration_ms >= 60_000 {
+            self.compact_recording(session, id.clone(), _cx);
+        }
         self.last_row = Some(id);
         hook::record_event("history", &format!("saved {}", row.status));
     }
@@ -270,7 +277,7 @@ impl Controller {
         let dictionary = self.dictionary();
         let prompt = dictionary::prompt_for_model(&model, &dictionary);
         let requested = self.language();
-        let spec = TranscribeSpec {
+        let mut spec = TranscribeSpec {
             wav_path: wav,
             language: dictation_language(&model, &requested),
             prompt: prompt.clone(),
@@ -279,16 +286,18 @@ impl Controller {
         let run = self.runner();
         let rules = self.rules();
         let enabled = self.ai_wanted() && row.kind == "dictation";
-        let cleaner = self
-            .ai
-            .as_ref()
-            .filter(|_| enabled)
-            .and_then(|source| source());
+        let cleaner = if enabled {
+            self.cleanup_cleaner(Some(row.target_app.as_deref().unwrap_or_default()))
+        } else {
+            None
+        };
         let endpoint = self.ai_uses_endpoint();
         let timeout = self.ai_timeout();
         let started = std::time::Instant::now();
         let _ = token.speech.set(super::runs::Speech::new(started, enabled));
         let retry = move || {
+            let _decoded = archive::prepare(&mut spec.wav_path)
+                .map_err(|_| "Could not decode the saved recording.")?;
             let done = match run(spec, Arc::clone(&token)) {
                 JobOutcome::Done(done) => done,
                 JobOutcome::Failed(error) => return Err(failure_for(&error.code).1),

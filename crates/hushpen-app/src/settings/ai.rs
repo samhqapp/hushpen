@@ -55,7 +55,7 @@ impl Settings {
         if matches!(provider, "local" | "endpoint") {
             self.set("cleanup.llm.provider", json!(provider), cx);
             if provider == "local" && self.stored_bool("cleanup.llm.enabled") {
-                self.download_if_local(cx);
+                self.download_ai_model(cx);
             }
         }
         self.picker = None;
@@ -133,7 +133,7 @@ impl Settings {
             self.set("cleanup.llm.enabled", json!(false), cx);
             return;
         }
-        if self.ai_provider() == "endpoint" {
+        if !self.uses_cleanup_model() {
             self.set("cleanup.llm.enabled", json!(true), cx);
             return;
         }
@@ -144,33 +144,47 @@ impl Settings {
         };
         self.set("cleanup.llm.modelId", json!(model.id), cx);
         self.set("cleanup.llm.enabled", json!(true), cx);
-        self.download_if_local(cx);
+        self.download_ai_model(cx);
     }
 
     pub fn set_ai_model(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.ai_offered().iter().any(|entry| entry.id == id) {
             self.set("cleanup.llm.modelId", json!(id), cx);
             if self.stored_bool("cleanup.llm.enabled") {
-                self.download_if_local(cx);
+                self.download_ai_model(cx);
             }
         }
         self.picker = None;
         cx.notify();
     }
 
-    fn download_if_local(&mut self, cx: &mut Context<Self>) {
-        if self
-            .storage
-            .settings
-            .remote()
-            .local_allowed_for(hushpen_core::remote::ModelKind::Cleanup)
-        {
-            self.download_ai_model(cx);
+    /// A route can use an endpoint first and still need a model on a backup device.
+    pub(super) fn uses_cleanup_model(&self) -> bool {
+        let remote = self.storage.settings.remote();
+        if remote.routes_online_cleanup() {
+            return remote
+                .routes
+                .cleanup
+                .iter()
+                .any(|id| !remote.cleanup_endpoint(id))
+                || self.local_cleanup_allowed();
         }
+        self.ai_provider() == "local"
+    }
+
+    pub(super) fn local_cleanup_allowed(&self) -> bool {
+        let remote = self.storage.settings.remote();
+        self.ai_provider() == "local"
+            && (remote.local_allowed_for(hushpen_core::remote::ModelKind::Cleanup)
+                || (remote.local_models_allowed()
+                    && self.stored_str("cleanup.fallback") == "local"))
     }
 
     /// Starts the download of the chosen cleanup model unless it is there or on its way.
     pub fn download_ai_model(&mut self, cx: &mut Context<Self>) {
+        if !self.local_cleanup_allowed() {
+            return;
+        }
         let (Some(model), Some(ai)) = (self.ai_model(), self.ai.as_ref()) else {
             return;
         };

@@ -204,7 +204,11 @@ pub(super) static REGISTRY: &[Spec] = &[
         Kind::TextList(5),
         |_| json!([])
     ),
-    spec!("dictation.maxMinutes", Kind::Int(2, 60), |_| json!(6)),
+    spec!(
+        "dictation.maxMinutes",
+        Kind::ZeroOrInt(2, hushpen_core::dictation::MAX_TIMED_MINUTES as i64),
+        |_| json!(6)
+    ),
     spec!("audio.inputDeviceId", Kind::Text(256), |_| json!("default")),
     spec!("audio.inputGain", Kind::Float(1.0, 2.0), |_| json!(1.5)),
     spec!(
@@ -281,7 +285,9 @@ pub(super) static REGISTRY: &[Spec] = &[
     ),
     spec!(
         "cleanup.profile",
-        Kind::Choice(&["general", "message", "email", "notes"]),
+        Kind::Choice(&[
+            "auto", "general", "message", "email", "notes", "prompt", "research", "writing",
+        ]),
         |_| json!("general")
     ),
     // The user's changes to the built-in profiles, as "<profile>.<field>": the prompt and the
@@ -381,6 +387,7 @@ pub(super) static REGISTRY: &[Spec] = &[
     spec!(internal "ui.lastView", Kind::Choice(VIEWS), |_| json!("home")),
     spec!(internal "ui.lastSettingsPage", Kind::Choice(SETTINGS_PAGES), |_| json!("general")),
     spec!(internal "ui.modelsInUseExpanded", Kind::Bool, |_| json!(false)),
+    spec!(internal "ui.cleanupProfileCards", Kind::BoolMap, |_| json!({})),
     spec!(internal "ui.keepOnlineDevice", Kind::Bool, |_| json!(false)),
     spec!(internal "ui.windowHeight", Kind::Int(600, 4000), |_| json!(600)),
     spec!(internal "ui.aboutWindowPos", Kind::Position, |_| Value::Null),
@@ -510,9 +517,20 @@ mod tests {
     }
 
     #[test]
+    fn dictation_length_accepts_never_and_up_to_four_hours() {
+        let length = find("dictation.maxMinutes").unwrap();
+        for minutes in [0, 2, 7, 60, 120, 180, 240] {
+            assert_eq!(length.sanitize(&json!(minutes)), Some(json!(minutes)));
+        }
+        for minutes in [-1, 1, 241] {
+            assert_eq!(length.sanitize(&json!(minutes)), None);
+        }
+    }
+
+    #[test]
     fn numeric_keys_report_their_range() {
         let range = |key| find(key).unwrap().range();
-        assert_eq!(range("dictation.maxMinutes"), Some(2.0..=60.0));
+        assert_eq!(range("dictation.maxMinutes"), Some(2.0..=240.0));
         assert_eq!(range("audio.cueVolume"), Some(0.0..=1.0));
         assert_eq!(range("audio.inputGain"), Some(1.0..=2.0));
         assert_eq!(range("audio.enhance.lowCutHz"), Some(0.0..=200.0));

@@ -1,6 +1,82 @@
 use super::http::{Head, Limits, MAX_AUDIO, PER_MINUTE, multipart, respond};
 use super::*;
+use std::sync::atomic::Ordering;
 use std::time::Instant;
+
+#[test]
+fn shared_tls_rechecks_revocation_on_the_same_connection() {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
+    use std::io::{BufRead, BufReader, Read};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::atomic::AtomicBool;
+
+    let folder = tempfile::tempdir().unwrap();
+    let data = folder.path();
+    let (key, _) = shared(data);
+    let workers = workers(data);
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let url = tls::address(data, addr.ip()).unwrap();
+    assert_eq!(url, tls::address(data, addr.ip()).unwrap());
+    let prefix = format!("https://{}:{PORT}/hushpen-tls/", addr.ip());
+    let pin = url
+        .strip_prefix(&prefix)
+        .unwrap()
+        .strip_suffix("/v1")
+        .unwrap();
+    let mut roots = RootCertStore::empty();
+    roots
+        .add(URL_SAFE_NO_PAD.decode(pin).unwrap().into())
+        .unwrap();
+    let config = ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let conn = ClientConnection::new(Arc::new(config), addr.ip().into()).unwrap();
+    let socket = TcpStream::connect(addr).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let mut reader = BufReader::new(StreamOwned::new(conn, socket));
+    let request = |reader: &mut BufReader<StreamOwned<ClientConnection, TcpStream>>| {
+        let stream = reader.get_mut();
+        write!(
+            stream,
+            "GET /v1/models HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {key}\r\n\r\n"
+        )
+        .unwrap();
+        stream.flush().unwrap();
+        let mut lines = reader.by_ref().lines().map(Result::unwrap);
+        let status = lines.next().unwrap();
+        let headers: Vec<_> = lines.take_while(|line| !line.is_empty()).collect();
+        let length = headers
+            .iter()
+            .find_map(|h| h.strip_prefix("Content-Length: "))
+            .unwrap();
+        reader
+            .read_exact(&mut vec![0; length.parse().unwrap()])
+            .unwrap();
+        status
+    };
+    std::thread::scope(|scope| {
+        let (socket, _) = listener.accept().unwrap();
+        let server = scope.spawn(|| {
+            let _ = http::serve(
+                socket,
+                &workers,
+                data,
+                &Limits::default(),
+                &AtomicBool::new(false),
+            );
+        });
+        assert_eq!(request(&mut reader), "HTTP/1.1 200 OK");
+        answer(data, Change::Revoke("Brother".into())).unwrap();
+        assert_eq!(request(&mut reader), "HTTP/1.1 401 Unauthorized");
+        drop(reader);
+        server.join().unwrap();
+    });
+    workers.shutdown();
+}
 
 fn head(method: &str, path: &str, headers: &[(&str, &str)]) -> Head {
     Head {
@@ -43,18 +119,10 @@ fn status_of(
     workers: &Arc<Workers>,
 ) -> u16 {
     let config = load(data);
-    let mut body = body;
-    respond(
-        request,
-        &mut body,
-        &config,
-        limits,
-        workers,
-        data,
-        &mut || Ok(()),
-    )
-    .1
-    .status
+    let mut body = io::BufReader::new(io::Cursor::new(body.to_vec()));
+    respond(request, &mut body, &config, limits, workers, data)
+        .1
+        .status
 }
 
 #[test]
@@ -121,6 +189,17 @@ fn big_bodies_are_refused_before_they_are_read() {
     let limits = Limits::default();
     let (brother, _) = shared(data);
     let auth = format!("Bearer {brother}");
+    for (field, value, expected) in [
+        ("Content-Length", "1", 400),
+        ("Transfer-Encoding", "chunked", 411),
+    ] {
+        let get = head(
+            "GET",
+            "/v1/models",
+            &[("Authorization", &auth), (field, value)],
+        );
+        assert_eq!(status_of(&get, b"", data, &limits, &workers), expected);
+    }
     let too_big = (MAX_AUDIO + 1).to_string();
     let request = head(
         "POST",

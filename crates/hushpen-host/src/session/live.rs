@@ -1,5 +1,6 @@
 use super::{Output, Workers, finish_speech, invalid, lock, send};
 use hound::{SampleFormat, WavSpec, WavWriter};
+use hushpen_core::dictation::{PAIRED_CAPTURE_TIMEOUT, PAIRED_WAV_BYTES};
 use hushpen_core::protocol::Event;
 use hushpen_engine::{JobOutcome, TranscribeSpec};
 use serde_json::Value;
@@ -10,8 +11,6 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-
-const MAX_CAPTURE: Duration = Duration::from_secs(61 * 60);
 
 pub(super) struct Input {
     pub job: u64,
@@ -80,7 +79,7 @@ impl Input {
         let workers = Arc::clone(workers);
         let output = Arc::clone(output);
         let jobs = Arc::clone(jobs);
-        let until = Instant::now() + MAX_CAPTURE;
+        let until = Instant::now() + PAIRED_CAPTURE_TIMEOUT;
         std::thread::spawn(move || {
             let _activity = activity;
             let outcome = loop {
@@ -120,7 +119,7 @@ impl Input {
 
     pub fn append(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.bytes += bytes.len() as u64;
-        if Instant::now() >= self.until || self.bytes > 256 * 1024 * 1024 {
+        if Instant::now() >= self.until || self.bytes > PAIRED_WAV_BYTES {
             return Err(invalid("live audio exceeded its transfer limit"));
         }
         if bytes.is_empty() || bytes.len() > 64 * 1024 || !bytes.len().is_multiple_of(2) {

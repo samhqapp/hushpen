@@ -105,6 +105,9 @@ pub enum Attempt {
 
 /// What runs the model. The real one is [`HostCleaner`]; tests pass a fake.
 pub trait Cleaner: Send + Sync {
+    /// Auto resolves the destination once, before any pieces go to a worker.
+    fn set_profile(&mut self, _profile: Tuned) {}
+
     fn notice(&self) -> Option<String> {
         None
     }
@@ -379,22 +382,38 @@ fn edit_max_tokens(selection: &str) -> u32 {
         .min(MAX_TOKENS as u32)
 }
 
-/// The chosen profile with the user's changes.
-pub fn profile(storage: &Storage) -> Tuned {
-    let chosen = storage
+pub fn selected_profile(storage: &Storage) -> Profile {
+    storage
         .settings
         .get(PROFILE_SETTING)
         .and_then(|value| value.as_str().and_then(Profile::parse))
-        .unwrap_or(Profile::General);
-    profile_of(storage, chosen)
+        .unwrap_or(Profile::General)
+}
+
+/// The chosen profile with the user's changes.
+pub fn profile(storage: &Storage) -> Tuned {
+    profile_of(storage, selected_profile(storage))
 }
 
 /// `profile` with the user's changes.
 pub fn profile_of(storage: &Storage, profile: Profile) -> Tuned {
+    profile_with(
+        storage.settings.get(PROFILE_EDITS_SETTING).as_ref(),
+        profile,
+    )
+}
+
+/// Take one settings snapshot for the whole list of previews.
+pub fn profiles(storage: &Storage) -> impl Iterator<Item = Tuned> + use<> {
     let edits = storage.settings.get(PROFILE_EDITS_SETTING);
+    Profile::ALL
+        .into_iter()
+        .map(move |profile| profile_with(edits.as_ref(), profile))
+}
+
+fn profile_with(edits: Option<&serde_json::Value>, profile: Profile) -> Tuned {
     Tuned::from_edits(profile, |key| {
         edits
-            .as_ref()
             .and_then(|edits| edits.get(key))
             .and_then(|value| value.as_str().map(str::to_owned))
     })
@@ -429,6 +448,22 @@ pub fn family_of(model: &str) -> PromptFamily {
         format!("{model}.gguf")
     };
     PromptFamily::from_model_name(&name).unwrap_or(PromptFamily::Qwen35)
+}
+
+/// The first configured destination determines which controls and timeouts apply.
+pub fn uses_endpoint(storage: &Storage) -> bool {
+    let remote = storage.settings.remote();
+    if remote.routes_online_cleanup() {
+        return remote
+            .routes
+            .cleanup
+            .first()
+            .is_some_and(|id| remote.cleanup_endpoint(id));
+    }
+    storage
+        .settings
+        .get("cleanup.llm.provider")
+        .is_some_and(|provider| provider.as_str() == Some("endpoint"))
 }
 
 /// The cleaner for the provider that the settings name, read at the start of each dictation so
@@ -643,6 +678,11 @@ impl RoutedCleaner {
 }
 
 impl Cleaner for RoutedCleaner {
+    fn set_profile(&mut self, profile: Tuned) {
+        self.online.set_profile(profile.clone());
+        self.profile = profile;
+    }
+
     fn notice(&self) -> Option<String> {
         self.notice
             .lock()
@@ -738,6 +778,10 @@ impl HostCleaner {
 }
 
 impl Cleaner for HostCleaner {
+    fn set_profile(&mut self, profile: Tuned) {
+        self.profile = profile;
+    }
+
     fn prepare(&self, token: &CancelToken, _progress: &Progress) -> Result<(), String> {
         if token.is_cancelled() {
             return Ok(());

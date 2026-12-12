@@ -45,7 +45,7 @@ pub struct Row {
     pub insert_outcome: Option<String>,
     pub target_app: Option<String>,
     pub source_name: Option<String>,
-    /// Relative to the data folder: `audio/<id>.wav`.
+    /// Relative to the data folder, a recording or its compact archive.
     pub audio_path: Option<String>,
     pub audio_removed_at: Option<i64>,
 }
@@ -447,6 +447,15 @@ pub fn count(db: &Database) -> Result<i64> {
     Ok(db
         .connection()
         .query_row("SELECT count(*) FROM transcript", [], |row| row.get(0))?)
+}
+
+/// A delete or retention sweep during compression must never restore the recording.
+pub fn compact_audio(db: &Database, id: &str) -> Result<bool> {
+    ensure_writable(db)?;
+    Ok(db.connection().execute(
+        "UPDATE transcript SET audio_path = ?1 WHERE id = ?2 AND audio_path = ?3",
+        params![format!("audio/{id}.m4a"), id, format!("audio/{id}.wav")],
+    )? == 1)
 }
 
 pub fn latest_dictation_text(db: &Database) -> Result<Option<String>> {

@@ -6,6 +6,7 @@ use super::memory::ask;
 use super::sheet::{self, Page};
 use super::{Devices, Sheet};
 use crate::hook;
+use crate::net::endpoint::shared_address;
 use crate::remote_models::Server;
 use crate::theme::Palette;
 use crate::ui::{self, Kind};
@@ -231,7 +232,16 @@ pub(super) fn render(
 
     if on {
         let urls = status.map(|status| status.urls.clone()).unwrap_or_default();
-        let mut rows: Vec<AnyElement> = if urls.is_empty() {
+        let outdated = urls.iter().any(|url| !shared_address(url));
+        let mut rows: Vec<AnyElement> = if outdated {
+            vec![ui::notice_row(
+                palette,
+                hook::id("devices", "share.urls.update"),
+                "Update this server for encrypted sharing.".into(),
+                ui::Notice::Info,
+                None,
+            )]
+        } else if urls.is_empty() {
             vec![ui::notice_row(
                 palette,
                 hook::id("devices", "share.urls.none"),
@@ -249,7 +259,11 @@ pub(super) fn render(
                         hook::id("devices", &format!("{key}.row")),
                         hook::id("devices", &key),
                         "Address",
-                        Some(url.clone()),
+                        Some(
+                            url.split_once("/hushpen-tls/")
+                                .map_or(url.as_str(), |(origin, _)| origin)
+                                .to_owned(),
+                        ),
                         Some(copy_button(
                             palette,
                             devices,
@@ -281,7 +295,7 @@ pub(super) fn render(
             palette,
             "share.give",
             rows,
-            Some("Paste both into any OpenAI-compatible app. A key shows only once.".into()),
+            Some("Copy the address and key into Hushpen's custom endpoint. The address includes the server certificate.".into()),
         ));
 
         let people = status
@@ -320,7 +334,7 @@ pub(super) fn render(
                 "Add",
                 Kind::Plain,
                 Some(&state.focus.get("share.add", cx)),
-                ready && !state.share_name.read(cx).value().trim().is_empty(),
+                ready && !outdated && !state.share_name.read(cx).value().trim().is_empty(),
                 move |_, cx| devices.update(cx, |state, cx| state.share_add(cx)),
             )
             .into_any_element()

@@ -4,10 +4,19 @@
 
 use super::Page;
 use crate::ai_cleanup;
+use crate::motion;
 use crate::settings::{AiStatus, Settings, slots};
+use crate::theme::{SECONDARY, StyledType, size, space};
 use crate::ui::{self, Kind, Notice};
-use gpui_kit::{AnyElement, App, IntoElement};
-use hushpen_core::llm_prompt::{Profile, PromptFamily, Target};
+use gpui_kit::assets::IconName;
+use gpui_kit::{
+    AnyElement, App, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
+    Styled, TestSupportExt as _, div, px,
+};
+use hushpen_core::llm_prompt::{Profile, Target, Tuned, cleanup_prompt};
+use serde_json::json;
+
+const EXPANDED: &str = "ui.cleanupProfileCards";
 
 pub fn rules(page: &Page, cx: &mut App) -> AnyElement {
     let on = page.settings.read(cx).stored_bool("cleanup.rules");
@@ -85,22 +94,35 @@ fn provider_label(provider: &str) -> &'static str {
     }
 }
 
-/// The local model, its picker, and its status. Nothing while AI cleanup uses an endpoint.
+/// Local and paired workers use the chosen model. Endpoint-only routes have no model to download.
 pub fn ai_model(page: &Page, cx: &mut App) -> Vec<AnyElement> {
-    let (on, provider, model, offered, status) = {
+    let (on, model, offered, status, local) = {
         let me = page.settings.read(cx);
+        if !me.uses_cleanup_model() {
+            return Vec::new();
+        }
         (
             me.stored_bool("cleanup.llm.enabled"),
-            me.ai_provider(),
             me.ai_model(),
             me.ai_offered(),
             me.ai_status(cx),
+            me.local_cleanup_allowed(),
         )
     };
-    let Some(model) = model.filter(|_| provider == "local") else {
+    let Some(model) = model else {
         return Vec::new();
     };
-    let size = crate::models::panel::format_size(model.bytes());
+    let capabilities = if ai_cleanup::family_of(&model.id).follows_instructions() {
+        "Custom prompts and Command Mode"
+    } else {
+        "English cleanup with fixed controls"
+    };
+    let detail = if local {
+        let size = crate::models::panel::format_size(model.bytes());
+        format!("{size} · {capabilities}")
+    } else {
+        format!("Remote · {capabilities}")
+    };
     let menu = page.picker_open("cleanup.aiModel", cx).then(|| {
         let choices = offered
             .into_iter()
@@ -119,11 +141,14 @@ pub fn ai_model(page: &Page, cx: &mut App) -> Vec<AnyElement> {
     let mut rows = vec![page.menu(
         "cleanup.aiModel",
         "AI model",
-        &format!("{size} download. Chosen for this computer."),
+        &detail,
         model.name.clone(),
         slots::AI_MODEL,
         menu,
     )];
+    if !local {
+        return rows;
+    }
     let can_download = on && matches!(status, Some(AiStatus::NotDownloaded | AiStatus::Failed));
     let download = can_download.then(|| {
         let settings = page.settings.clone();
@@ -150,31 +175,23 @@ pub fn ai_model(page: &Page, cx: &mut App) -> Vec<AnyElement> {
 
 /// The profile pop-up: how the cleaned text reads. A profile the user changed says so.
 pub fn profile(page: &Page, cx: &mut App) -> AnyElement {
-    let (current, edited) = {
-        let me = page.settings.read(cx);
-        let storage = &me.storage;
-        let current = me.cleanup_profile();
-        let edited: Vec<bool> = Profile::ALL
-            .iter()
-            .map(|profile| ai_cleanup::profile_of(storage, *profile).edited())
-            .collect();
-        (current, edited)
-    };
+    let me = page.settings.read(cx);
+    let current = me.cleanup_profile();
+    let target = me.cleanup_target();
     let menu = page.picker_open("cleanup.profile", cx).then(|| {
         let close = page.settings.clone();
         let menu = ui::Menu::new(super::settings_id("cleanup.profile.list"), move |cx| {
             close.update(cx, |me, cx| me.close_picker(cx))
         });
-        Profile::ALL
-            .into_iter()
-            .zip(&edited)
+        ai_cleanup::profiles(&me.storage)
             .zip(&page.options)
-            .fold(menu, |menu, ((profile, edited), focus)| {
+            .fold(menu, |menu, (tuned, focus)| {
+                let profile = tuned.profile;
                 let settings = page.settings.clone();
                 menu.option(
                     super::settings_id(&format!("cleanup.profile.option.{}", profile.key())),
                     profile.label(),
-                    edited.then(|| "Edited".to_owned()),
+                    tuned.edited_for(target).then(|| "Edited".to_owned()),
                     profile == current,
                     focus,
                     move |_, cx| {
@@ -183,8 +200,9 @@ pub fn profile(page: &Page, cx: &mut App) -> AnyElement {
                 )
             })
     });
-    let index = Profile::ALL.iter().position(|p| *p == current).unwrap_or(0);
-    let detail = if edited[index] {
+    let detail = if current == Profile::Auto {
+        "Uses the destination app. Unknown apps use General."
+    } else if ai_cleanup::profile_of(&me.storage, current).edited_for(target) {
         "How the cleaned text reads. Edited."
     } else {
         "How the cleaned text reads."
@@ -199,47 +217,159 @@ pub fn profile(page: &Page, cx: &mut App) -> AnyElement {
     )
 }
 
-/// The prompt the cleanup model reads, with the button that opens it: View for S1-mini, whose
-/// prompt is fixed, and Edit for the others.
 pub fn prompt(page: &Page, cx: &mut App) -> AnyElement {
-    let (target, tuned) = {
-        let me = page.settings.read(cx);
-        (me.cleanup_target(), ai_cleanup::profile(&me.storage))
-    };
-    let fixed = target == Target::Local(PromptFamily::S1Mini);
-    let detail = if fixed {
-        let controls = tuned.controls;
-        format!(
-            "S1-mini: {}, {}, {}.",
-            controls.styling.label(),
-            controls.structure.key(),
-            controls.context.key()
+    let me = page.settings.read(cx);
+    let current = me.cleanup_profile();
+    let target = me.cleanup_target();
+    let expanded = me.storage.settings.get(EXPANDED).unwrap_or_default();
+    let palette = page.palette;
+    let mut cards = div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap(px(space::SM))
+        .p(px(size::ROW_PADDING));
+    for (tuned, (toggle, edit, select)) in
+        ai_cleanup::profiles(&me.storage).zip(&me.prompt.card_focus)
+    {
+        let profile = tuned.profile;
+        let key = profile.key();
+        let id = |part: &str| super::settings_id(&format!("cleanup.card.{key}.{part}"));
+        let open = expanded[key] == true;
+        let active = profile == current;
+        let settings = page.settings.clone();
+        let header = ui::press_row(
+            palette,
+            id("toggle"),
+            profile.label(),
+            toggle,
+            true,
+            move |_, cx| {
+                settings.update(cx, |me, cx| {
+                    let mut cards = me.storage.settings.get(EXPANDED).unwrap_or_default();
+                    cards[key] = json!(!open);
+                    if let Err(error) = me.storage.settings.set_internal(EXPANDED, cards) {
+                        me.notice = Some(format!("Could not save the profile view. {error}"));
+                    }
+                    cx.notify();
+                })
+            },
         )
-    } else {
-        "What the model reads before your text.".to_owned()
-    };
-    let settings = page.settings.clone();
-    let button = ui::button(
-        page.palette,
-        super::settings_id("cleanup.prompt"),
-        if fixed {
-            "View\u{2026}"
+        .flex_1()
+        .min_w_0()
+        .child(ui::glyph(
+            palette,
+            if open {
+                IconName::ChevronDown
+            } else {
+                IconName::ChevronRight
+            },
+        ))
+        .child(ui::title(palette).child(profile.label()));
+        let mut row = div()
+            .flex()
+            .items_center()
+            .pr(px(size::ROW_PADDING))
+            .gap(px(space::SM))
+            .child(header);
+        if tuned.edited_for(target) {
+            row = row.child(ui::secondary(palette).child("Edited"));
+        }
+        if profile != Profile::Auto && (open || active) {
+            let (button_id, focus) = if active {
+                (
+                    super::settings_id("cleanup.prompt"),
+                    &page.focus[slots::PROMPT],
+                )
+            } else {
+                (id("edit"), edit)
+            };
+            let back = focus.clone();
+            let settings = page.settings.clone();
+            row = row.child(ui::button(
+                palette,
+                button_id,
+                if target.editable_prompt() {
+                    "Edit\u{2026}"
+                } else {
+                    "View\u{2026}"
+                },
+                Kind::Plain,
+                Some(focus),
+                true,
+                move |window, cx| {
+                    settings.update(cx, |me, cx| {
+                        me.open_prompt(profile, back.clone(), window, cx)
+                    })
+                },
+            ));
+        }
+        if active {
+            row = row.child(ui::secondary(palette).child("Selected"));
         } else {
-            "Edit\u{2026}"
-        },
-        Kind::Plain,
-        Some(&page.focus[slots::PROMPT]),
-        true,
-        move |window, cx| settings.update(cx, |me, cx| me.open_prompt(window, cx)),
-    );
-    ui::labeled_row(
-        page.palette,
-        super::settings_id("cleanup.prompt.row"),
-        "Prompt",
-        Some(detail),
-        button,
-    )
+            let settings = page.settings.clone();
+            row = row.child(ui::button(
+                palette,
+                id("use"),
+                "Use",
+                Kind::Plain,
+                Some(select),
+                true,
+                move |_, cx| settings.update(cx, |me, cx| me.set_cleanup_profile(key, cx)),
+            ));
+        }
+        let preview_id = id("preview");
+        let preview = motion::moving(id("motion"), f32::from(open), motion::BASE, move |at| {
+            let area = div().overflow_hidden().flex_none();
+            if at == 0.0 {
+                return area;
+            }
+            let text = preview_text(target, &tuned);
+            area.max_h(px((4.0 * SECONDARY.size * SECONDARY.line_height
+                + size::ROW_PADDING)
+                * at))
+                .opacity(at)
+                .child(
+                    div()
+                        .id(preview_id)
+                        .test_support()
+                        .aria_label(text.clone())
+                        .text_token(SECONDARY)
+                        .text_color(palette.label_secondary)
+                        .px(px(size::ROW_PADDING))
+                        .pb(px(size::ROW_PADDING))
+                        .line_clamp(4)
+                        .child(text),
+                )
+        });
+        cards = cards.child(
+            ui::group_frame(id("frame"), palette)
+                .flex_none()
+                .child(row)
+                .child(preview),
+        );
+    }
+    cards.into_any_element()
 }
+
+fn preview_text(target: Target, tuned: &Tuned) -> String {
+    if tuned.profile == Profile::Auto {
+        return "Hushpen picks a profile for the destination app. For example, Mail uses Email, \
+                Slack uses Message and ChatGPT uses Prompt. Unknown apps use General."
+            .into();
+    }
+    let sent = cleanup_prompt(target, tuned, &[]);
+    let prompt = match sent.control {
+        Some(controls) => format!("{}\n{}", controls.line(), sent.prompt),
+        None => sent.system(),
+    };
+    let mut preview: String = prompt.chars().take(300).collect();
+    if preview.len() < prompt.len() {
+        preview.push('…');
+    }
+    preview
+}
+
 fn status_text(status: Option<AiStatus>, on: bool) -> String {
     match status {
         None => "No AI model is available.".into(),

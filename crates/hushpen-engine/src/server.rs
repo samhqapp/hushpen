@@ -610,8 +610,8 @@ impl Worker {
             let decode = started.elapsed().saturating_sub(source.waiting);
             (result, source.samples, decode.as_millis() as u64)
         } else {
-            let pcm = match wav::read_mono_16k(wav_path) {
-                Ok(pcm) => pcm,
+            let mut source = match wav::Source::open(wav_path) {
+                Ok(source) => source,
                 Err(detail) => return Event::error(Some(job), error::ENGINE_BAD_AUDIO, detail),
             };
             let started = Instant::now();
@@ -630,16 +630,11 @@ impl Worker {
                     );
                 }
             };
-            let result = engine.transcribe_stream(
-                &mut crate::asr::SliceSource::new(&pcm),
-                options,
-                cancel,
-                &mut report,
-            );
+            let result = engine.transcribe_stream(&mut source, options, cancel, &mut report);
             if result.is_ok() {
                 report(1.0);
             }
-            (result, pcm.len() as u64, elapsed_ms(started))
+            (result, source.samples(), elapsed_ms(started))
         };
         let audio_ms = samples * 1000 / u64::from(wav::SAMPLE_RATE);
         match outcome {

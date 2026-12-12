@@ -1,7 +1,7 @@
 //! Route jobs through paired, online and local workers in priority order.
 
 use crate::controller::{CancelToken, Runner, monotonic_ms};
-use crate::net::endpoint::{Config, Transport as EndpointTransport, UreqTransport};
+use crate::net::endpoint::{Config, Transport as EndpointTransport, UreqTransport, shared_address};
 use crate::storage::Storage;
 use hushpen_core::remote::{
     self, Choice, Fallback, Health, ModelKind, ONLINE, Probe, THIS_COMPUTER,
@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod live;
+mod upload;
 pub(crate) use live::{Capture, LiveJob};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -333,7 +334,10 @@ impl Routing {
             ModelKind::Cleanup => &endpoint.cleanup_model,
         };
         let key = self.endpoint_keys.get(id).cloned();
-        if key.is_none() && endpoint.provider != hushpen_core::online::EndpointProvider::Custom {
+        if key.is_none()
+            && (endpoint.provider != hushpen_core::online::EndpointProvider::Custom
+                || shared_address(&endpoint.base_url))
+        {
             return Err("needs an API key.".into());
         }
         Ok(Config {
@@ -584,6 +588,7 @@ impl Routing {
             ModelKind::Speech,
             &token,
             |device, stream| {
+                let control = stream.control();
                 let client = EngineClient::start_link(
                     Link::Remote(
                         RemoteSpec::new(stream, WorkerKind::Speech)
@@ -593,7 +598,12 @@ impl Routing {
                     EngineLog::discard(),
                 );
                 let loading = client.load_model(device_load(&load, device));
-                let loaded = wait_load(&token, |wait| loading.wait_timeout(wait));
+                let cancel = client.clone();
+                token.on_cancel(move || {
+                    cancel.abort_load();
+                    let _ = control.shutdown();
+                });
+                let loaded = loading.wait_timeout(LOAD_TIMEOUT);
                 let outcome = match loaded {
                     Some(Ok(_)) if !token.is_cancelled() => {
                         let sent = Instant::now();
@@ -631,21 +641,35 @@ impl Routing {
                     capture.wait_for_wav(&token)?;
                 }
                 // SessionWriter has already encoded the PCM and finalized the WAV header.
-                let wav =
-                    std::fs::read(&spec.wav_path).map_err(|_| "could not read the recording.")?;
+                let mut wav = std::fs::File::open(&spec.wav_path)
+                    .map_err(|_| "could not read the recording.")?;
+                let bytes = wav
+                    .metadata()
+                    .map_err(|_| "could not read the recording.")?
+                    .len();
                 if token.is_cancelled() {
                     return Err("was cancelled.".into());
                 }
                 let sent = Instant::now();
-                let text = self
-                    .speech_transport
-                    .transcribe(
-                        &config,
-                        &wav,
-                        spec.language.as_deref(),
-                        spec.prompt.as_deref(),
-                    )
-                    .map_err(|failure| format!("could not transcribe: {}", failure.reason()))?;
+                let send = |audio: &mut dyn io::Read, len| {
+                    if token.is_cancelled() {
+                        return Err("was cancelled.".into());
+                    }
+                    self.speech_transport
+                        .transcribe(
+                            &config,
+                            audio,
+                            len,
+                            spec.language.as_deref(),
+                            spec.prompt.as_deref(),
+                        )
+                        .map_err(|failure| format!("could not transcribe: {}", failure.reason()))
+                };
+                let text = if shared_address(&config.url) && bytes > upload::PART {
+                    upload::parts(&mut wav, bytes, upload::PART, send)?
+                } else {
+                    send(&mut wav, bytes)?
+                };
                 token.remote_speech_done(sent);
                 Ok(JobOutcome::Done(hushpen_engine::Transcription {
                     text,
@@ -655,7 +679,7 @@ impl Routing {
                         .filter(|lang| lang != "auto")
                         .unwrap_or_else(|| "und".into()),
                     segments: Vec::new(),
-                    audio_ms: wav.len().saturating_sub(44) as u64 / 32,
+                    audio_ms: bytes.saturating_sub(44) / 32,
                     decode_ms: sent.elapsed().as_millis() as u64,
                 }))
             },
