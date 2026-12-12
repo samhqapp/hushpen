@@ -174,48 +174,92 @@ pub fn ai_model(page: &Page, cx: &mut App) -> Vec<AnyElement> {
     rows
 }
 
-/// The profile pop-up: how the cleaned text reads. A profile the user changed says so.
+/// The profile header: names the profile in use above the list. The list below is the one place
+/// to switch, so this row only reports, and pressing it opens the active profile's preview.
 pub fn profile(page: &Page, cx: &mut App) -> AnyElement {
-    let me = page.settings.read(cx);
-    let current = me.cleanup_profile();
-    let target = me.cleanup_target();
-    let menu = page.picker_open("cleanup.profile", cx).then(|| {
-        let close = page.settings.clone();
-        let menu = ui::Menu::new(super::settings_id("cleanup.profile.list"), move |cx| {
-            close.update(cx, |me, cx| me.close_picker(cx))
-        });
-        ai_cleanup::profiles_with_labels(&me.storage)
-            .zip(&page.options)
-            .fold(menu, |menu, ((tuned, label), focus)| {
-                let profile = tuned.profile;
-                let settings = page.settings.clone();
-                menu.option(
-                    super::settings_id(&format!("cleanup.profile.option.{}", profile.key())),
-                    label,
-                    tuned.edited_for(target).then(|| "Edited".to_owned()),
-                    profile == current,
-                    focus,
-                    move |_, cx| {
-                        settings.update(cx, |me, cx| me.set_cleanup_profile(&profile.key(), cx))
-                    },
-                )
-            })
-    });
-    let detail = if current == Profile::Auto {
-        "Uses the destination app. Unknown apps use General."
-    } else if ai_cleanup::profile_of(&me.storage, current).edited_for(target) {
-        "How the cleaned text reads. Edited."
-    } else {
-        "How the cleaned text reads."
+    let (current, name, detail) = {
+        let me = page.settings.read(cx);
+        let current = me.cleanup_profile();
+        let target = me.cleanup_target();
+        let detail = if current == Profile::Auto {
+            "Uses the destination app. Unknown apps use General."
+        } else if ai_cleanup::profile_of(&me.storage, current).edited_for(target) {
+            "How the cleaned text reads. Edited."
+        } else {
+            "How the cleaned text reads."
+        };
+        (
+            current,
+            ai_cleanup::profile_label(&me.storage, current).to_string(),
+            detail,
+        )
     };
-    page.menu(
-        "cleanup.profile",
-        "Profile",
-        detail,
-        ai_cleanup::profile_label(&me.storage, current),
-        slots::PROFILE,
-        menu,
-    )
+    let palette = page.palette;
+    let settings = page.settings.clone();
+    div()
+        .id(super::settings_id("cleanup.profile"))
+        .test_support()
+        .role(Role::Button)
+        .aria_label(format!("Profile: {name}"))
+        .track_focus(&page.focus[slots::PROFILE])
+        .flex()
+        .items_center()
+        .gap(px(space::SM))
+        .px(px(size::ROW_PADDING))
+        .py(px(8.0))
+        .rounded(px(5.0))
+        .cursor_pointer()
+        .focus_visible(move |style| style.bg(palette.hover()))
+        .on_click(move |_, _, cx| {
+            settings.update(cx, |me, cx| {
+                toggle_preview(me, current, cx);
+            })
+        })
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(2.0))
+                .child(ui::title(palette).child("Profile"))
+                .child(
+                    ui::secondary(palette)
+                        .child(detail)
+                        .id(super::settings_id("cleanup.profile.row.detail"))
+                        .test_support()
+                        .aria_label(detail),
+                ),
+        )
+        .child(ui::secondary(palette).flex_none().child(name))
+        .into_any_element()
+}
+
+fn cue(tuned: &Tuned, target: Target) -> String {
+    if tuned.edited_for(target) {
+        return if target.editable_prompt() {
+            tuned
+                .prompt
+                .split_whitespace()
+                .take(12)
+                .collect::<Vec<_>>()
+                .join(" ")
+        } else {
+            tuned.controls.line()
+        };
+    }
+    match tuned.profile {
+        Profile::Auto => "Follows the app you dictate into",
+        Profile::General => "Clean, neutral text",
+        Profile::Email => "Complete sentences for mail",
+        Profile::Message => "Short and conversational",
+        Profile::Prompt => "Instructions for an AI",
+        Profile::Notes => "Compact lines and lists",
+        Profile::Research => "Preserves terms, sources and figures",
+        Profile::Writing => "Paragraphs in your own voice",
+        Profile::Custom(_) => "Based on General",
+    }
+    .to_owned()
 }
 
 pub fn prompt(page: &Page, cx: &mut App) -> AnyElement {
@@ -235,19 +279,22 @@ pub fn prompt(page: &Page, cx: &mut App) -> AnyElement {
         )
     };
     let palette = page.palette;
-    let mut cards = div()
+    let mut list = div()
         .flex()
         .flex_col()
         .flex_none()
-        .gap(px(5.0))
-        .p(px(size::ROW_PADDING))
-        .child(add);
-    for (tuned, (toggle, edit, select), label) in profiles {
+        .overflow_hidden()
+        .rounded(px(7.0))
+        .border_1()
+        .border_color(palette.separator)
+        .bg(palette.content.blend(palette.group));
+    for (index, (tuned, (toggle, edit, select), label)) in profiles.into_iter().enumerate() {
         let profile = tuned.profile;
         let key = profile.key();
         let id = |part: &str| super::settings_id(&format!("cleanup.card.{key}.{part}"));
         let open = expanded.contains(&key);
         let active = profile == current;
+        let cue = cue(&tuned, target);
         let settings = page.settings.clone();
         let press = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
             cx.stop_propagation();
@@ -274,53 +321,73 @@ pub fn prompt(page: &Page, cx: &mut App) -> AnyElement {
             .flex()
             .flex_1()
             .min_w_0()
-            .min_h(px(31.0))
+            .min_h(px(32.0))
             .items_center()
             .gap(px(space::XS))
             .rounded(px(5.0))
             .focus_visible(move |style| style.bg(palette.hover()))
             .on_click(press.clone())
             .child(chevron)
-            .child(
-                ui::title(palette)
+            .child({
+                let line = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(space::SM))
                     .min_w_0()
-                    .text_size(px(14.0))
-                    .child(label),
-            );
+                    .overflow_hidden()
+                    .child(
+                        ui::title(palette)
+                            .min_w(px(83.0))
+                            .max_w(px(180.0))
+                            .truncate()
+                            .text_size(px(14.0))
+                            .child(label.clone()),
+                    );
+                if cue.is_empty() {
+                    line
+                } else {
+                    line.child(
+                        ui::secondary(palette)
+                            .min_w_0()
+                            .text_size(px(12.0))
+                            .truncate()
+                            .child(cue),
+                    )
+                }
+            });
         let mut row = div()
             .id(id("row"))
             .flex()
             .items_center()
             .pl(px(5.0))
-            .pr(px(8.0))
+            .pr(px(10.0))
             .gap(px(space::SM))
             .cursor_pointer()
             .on_click(press)
             .child(header);
         if tuned.edited_for(target) {
-            row = row.child(ui::secondary(palette).child("Edited"));
+            row = row.child(
+                ui::secondary(palette)
+                    .flex_none()
+                    .text_size(px(12.0))
+                    .child("Edited"),
+            );
         }
-        if profile != Profile::Auto && (open || active) {
-            let (button_id, focus) = if active {
-                (
-                    super::settings_id("cleanup.prompt"),
-                    &page.focus[slots::PROMPT],
-                )
-            } else {
-                (id("edit"), &edit)
-            };
-            let back = focus.clone();
+        let prompt_label = if target.editable_prompt() {
+            "Edit\u{2026}"
+        } else {
+            "View\u{2026}"
+        };
+        // The active profile keeps its prompt one press away, open or not.
+        if active && profile != Profile::Auto {
+            let back = page.focus[slots::PROMPT].clone();
             let settings = page.settings.clone();
             row = row.child(ui::button(
                 palette,
-                button_id,
-                if target.editable_prompt() {
-                    "Edit\u{2026}"
-                } else {
-                    "View\u{2026}"
-                },
+                super::settings_id("cleanup.prompt"),
+                prompt_label,
                 Kind::Plain,
-                Some(focus),
+                Some(&page.focus[slots::PROMPT]),
                 true,
                 move |window, cx| {
                     settings.update(cx, |me, cx| {
@@ -329,42 +396,79 @@ pub fn prompt(page: &Page, cx: &mut App) -> AnyElement {
                 },
             ));
         }
-        if active {
-            row = row.child(
-                ui::secondary(palette)
-                    .text_size(px(12.0))
-                    .text_color(palette.accent)
-                    .child("✓ Selected"),
-            );
-        } else {
-            let settings = page.settings.clone();
-            row = row.child(ui::button(
-                palette,
-                id("use"),
-                "Use",
-                Kind::Plain,
-                Some(&select),
-                true,
-                move |_, cx| {
-                    settings.update(cx, |me, cx| me.set_cleanup_profile(&profile.key(), cx))
-                },
-            ));
-        }
         if matches!(profile, Profile::Custom(_)) {
             row = row.child(crate::settings::prompt::remove_profile_button(
                 page, profile, cx,
             ));
         }
+        // The single mark of the profile in use: an accent check in a fixed trailing slot, so
+        // names stay aligned whichever row holds it.
+        let mark = div().flex_none().w(px(14.0)).flex().justify_center();
+        row = row.child(mark.children(if active {
+            Some(
+                div()
+                    .id(id("active"))
+                    .test_support()
+                    .aria_label("In use")
+                    .text_size(px(13.0))
+                    .text_color(palette.accent)
+                    .child("✓"),
+            )
+        } else {
+            None
+        }));
         let preview_id = id("preview");
+        let use_id = id("use");
+        let edit_id = id("edit");
+        let actions = page.settings.clone();
         let preview = motion::moving(id("motion"), f32::from(open), motion::BASE, move |at| {
             let area = div().overflow_hidden().flex_none();
             if at == 0.0 {
                 return area;
             }
             let text = preview_text(target, &tuned);
-            area.max_h(px(84.0 * at)).opacity(at).child(
+            let mut footer = div()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap(px(space::SM))
+                .pl(px(32.0))
+                .pr(px(10.0))
+                .pb(px(10.0));
+            if !active && profile != Profile::Auto {
+                let settings = actions.clone();
+                let back = edit.clone();
+                footer = footer.child(ui::button(
+                    palette,
+                    edit_id.clone(),
+                    prompt_label,
+                    Kind::Plain,
+                    Some(&edit),
+                    true,
+                    move |window, cx| {
+                        settings.update(cx, |me, cx| {
+                            me.open_prompt(profile, back.clone(), window, cx)
+                        })
+                    },
+                ));
+            }
+            if !active {
+                let settings = actions.clone();
+                footer = footer.child(ui::button(
+                    palette,
+                    use_id.clone(),
+                    "Use profile",
+                    Kind::Plain,
+                    Some(&select),
+                    true,
+                    move |_, cx| {
+                        settings.update(cx, |me, cx| me.set_cleanup_profile(&profile.key(), cx))
+                    },
+                ));
+            }
+            let area = area.max_h(px(124.0 * at)).opacity(at).child(
                 div()
-                    .id(preview_id)
+                    .id(preview_id.clone())
                     .test_support()
                     .aria_label(text.clone())
                     .text_token(BODY)
@@ -372,28 +476,26 @@ pub fn prompt(page: &Page, cx: &mut App) -> AnyElement {
                     .text_color(palette.label_secondary)
                     .pl(px(32.0))
                     .pr(px(16.0))
-                    .pt(px(2.0))
-                    .pb(px(10.0))
+                    .pb(px(8.0))
                     .line_clamp(4)
                     .child(text),
-            )
+            );
+            if active { area } else { area.child(footer) }
         });
         let settings = page.settings.clone();
-        let frame = div()
+        let mut frame = div()
             .id(id("frame"))
             .test_support()
             .role(Role::Group)
             .flex()
             .flex_col()
             .flex_none()
-            .overflow_hidden()
-            .rounded(px(7.0))
-            .border_1()
-            .border_color(if active {
-                theme::faded(palette.accent, 0.48)
-            } else {
-                palette.separator
-            })
+            .overflow_hidden();
+        if index > 0 {
+            // A quiet divider, inset past the chevron like a native grouped list.
+            frame = frame.child(div().h(px(1.0)).ml(px(32.0)).bg(palette.separator));
+        }
+        let frame = frame
             .on_hover(move |inside, _, cx| {
                 settings.update(cx, |me, cx| {
                     let next = if *inside {
@@ -411,7 +513,7 @@ pub fn prompt(page: &Page, cx: &mut App) -> AnyElement {
             })
             .child(row)
             .child(preview);
-        cards = cards.child(motion::moving(
+        list = list.child(motion::moving(
             id("hover"),
             f32::from(hovered == Some(profile)),
             motion::BASE,
@@ -423,7 +525,15 @@ pub fn prompt(page: &Page, cx: &mut App) -> AnyElement {
             },
         ));
     }
-    cards.into_any_element()
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap(px(space::SM))
+        .p(px(size::ROW_PADDING))
+        .child(add)
+        .child(list)
+        .into_any_element()
 }
 
 fn opened_previews(me: &Settings) -> Vec<String> {
