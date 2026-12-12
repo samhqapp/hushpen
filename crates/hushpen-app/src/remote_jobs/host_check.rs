@@ -145,7 +145,6 @@ fn paired_live_and_shared_inference() {
     let networks = Networks {
         home: !tail,
         tailscale: tail,
-        all: false,
     };
     let addresses = share(Request::ShareSet { on: true, networks }).urls;
     let mut issued = Vec::new();

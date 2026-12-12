@@ -1806,14 +1806,14 @@ fn stage_share(cx: &mut HeadlessAppContext, devices: &Entity<Devices>) {
     devices.update(cx, |devices, cx| {
         devices.share.status = Some(ShareStatus {
             on: true,
+            legacy_all: false,
             networks: Networks {
                 home: true,
                 tailscale: true,
-                all: false,
             },
             urls: vec![
-                "http://192.168.1.24:47322/v1".into(),
-                "http://100.101.2.3:47322/v1".into(),
+                "https://192.168.1.24:47322/hushpen-tls/example/v1".into(),
+                "https://100.101.2.3:47322/hushpen-tls/example/v1".into(),
             ],
             people: vec!["Brother".into(), "Priya".into()],
             new_key: None,

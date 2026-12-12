@@ -104,7 +104,8 @@ fn shared(data: &Path) -> (String, String) {
         },
     )
     .unwrap();
-    let key = |name: &str| match answer(data, Change::Add(name.into())).unwrap() {
+    let interfaces = [("eno1".into(), "192.168.1.20".parse().unwrap())];
+    let key = |name: &str| match answer_on(data, Change::Add(name.into()), &interfaces).unwrap() {
         ModelsReply::Share { share } => share.new_key.unwrap(),
         _ => panic!("no share reply"),
     };
@@ -245,36 +246,116 @@ fn binds_follow_the_ticked_networks_and_never_a_public_address() {
         ("eno1".to_owned(), ip("192.168.1.20")),
         ("docker0".to_owned(), ip("172.17.0.1")),
         ("tailscale0".to_owned(), ip("100.101.2.3")),
+        ("Tailscale".to_owned(), ip("100.100.2.4")),
+        ("utun1".to_owned(), ip("100.100.2.5")),
+        ("utun1".to_owned(), ip("fd7a:115c:a1e0::10")),
+        ("utun2".to_owned(), ip("100.100.2.6")),
+        ("en0".to_owned(), ip("100.80.0.21")),
+        ("docker0".to_owned(), ip("100.80.0.20")),
         ("eth1".to_owned(), ip("203.0.113.9")),
+        ("eth1".to_owned(), ip("0.0.0.0")),
         ("eno1".to_owned(), ip("fe80::1")),
     ];
-    let pick = |home, tailscale, all| {
-        binds(
+    let pick = |home, tailscale| binds(Networks { home, tailscale }, &interfaces);
+    let lan = ip("192.168.1.20");
+    let tail = ip("100.101.2.3");
+    assert_eq!(pick(true, false), [lan]);
+    assert_eq!(
+        pick(false, true),
+        [tail, ip("100.100.2.4"), ip("100.100.2.5")]
+    );
+    assert_eq!(
+        pick(true, true),
+        [lan, tail, ip("100.100.2.4"), ip("100.100.2.5")]
+    );
+    assert!(pick(false, false).is_empty());
+    assert!(allowed_peer(lan, ip("192.168.1.30")));
+    assert!(allowed_peer(lan, ip("::ffff:10.0.0.2")));
+    assert!(allowed_peer(tail, ip("100.80.0.1")));
+    assert!(!allowed_peer(lan, ip("100.80.0.1")));
+    assert!(!allowed_peer(tail, ip("192.168.1.30")));
+    for local in [lan, tail] {
+        assert!(!allowed_peer(local, ip("203.0.113.9")));
+        assert!(!allowed_peer(local, ip("2001:db8::1")));
+    }
+}
+
+#[test]
+fn legacy_wildcard_configs_keep_keys_and_only_explicit_networks() {
+    let folder = tempfile::tempdir().unwrap();
+    let data = folder.path();
+    std::fs::create_dir_all(data.join("config")).unwrap();
+    for home in [false, true] {
+        let old = serde_json::json!({
+            "on": true,
+            "networks": {"home": home, "tailscale": false, "all": true},
+            "keys": [{"name": "Brother", "sha256": digest("hp-old")}],
+        });
+        std::fs::write(path(data), old.to_string()).unwrap();
+        let config = load(data);
+        assert_eq!(config.on, home);
+        assert_eq!(
+            config.networks,
             Networks {
                 home,
-                tailscale,
-                all,
+                tailscale: false
+            }
+        );
+        assert_eq!(person(&config, Some("Bearer hp-old")), Some("Brother"));
+        answer_on(
+            data,
+            Change::Set {
+                on: false,
+                networks: config.networks,
             },
-            &interfaces,
+            &[],
         )
+        .unwrap();
+        assert!(
+            !std::fs::read_to_string(path(data))
+                .unwrap()
+                .contains("\"all\"")
+        );
+        assert_eq!(load(data).keys, config.keys);
+    }
+}
+
+#[test]
+fn refuses_enabled_empty_selection_and_keys_without_addresses() {
+    let folder = tempfile::tempdir().unwrap();
+    let data = folder.path();
+    let interfaces = [("eno1".into(), "192.168.1.20".parse().unwrap())];
+    let add = || Change::Add("Brother".into());
+    assert!(answer_on(data, add(), &interfaces).is_err());
+    let no_networks = Change::Set {
+        on: true,
+        networks: Networks::default(),
     };
-    assert_eq!(pick(true, false, false), [ip("192.168.1.20")]);
-    assert_eq!(pick(false, true, false), [ip("100.101.2.3")]);
     assert_eq!(
-        pick(true, true, false),
-        [ip("192.168.1.20"), ip("100.101.2.3")]
+        answer_on(data, no_networks, &interfaces)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::InvalidInput,
     );
-    assert!(pick(false, false, false).is_empty());
+    assert!(!path(data).exists());
+    let tail = Networks {
+        home: false,
+        tailscale: true,
+    };
+    answer_on(
+        data,
+        Change::Set {
+            on: true,
+            networks: tail,
+        },
+        &interfaces,
+    )
+    .unwrap();
     assert_eq!(
-        pick(false, false, true),
-        [ip("0.0.0.0")],
-        "only All binds 0.0.0.0"
+        answer_on(data, add(), &interfaces).unwrap_err().kind(),
+        io::ErrorKind::NotConnected,
     );
-    assert!(allowed_peer(ip("192.168.1.30")));
-    assert!(allowed_peer(ip("100.80.0.1")));
-    assert!(allowed_peer(ip("::ffff:10.0.0.2")));
-    assert!(!allowed_peer(ip("203.0.113.9")));
-    assert!(!allowed_peer(ip("2001:db8::1")));
+    assert!(load(data).keys.is_empty());
 }
 
 #[test]

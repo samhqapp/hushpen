@@ -36,7 +36,7 @@ static LISTENER: OnceLock<std::thread::Thread> = OnceLock::new();
 pub(crate) struct Config {
     #[serde(default)]
     pub on: bool,
-    #[serde(default = "first_networks")]
+    #[serde(default)]
     pub networks: Networks,
     #[serde(default)]
     pub keys: Vec<Key>,
@@ -52,7 +52,6 @@ fn first_networks() -> Networks {
     Networks {
         home: true,
         tailscale: true,
-        all: false,
     }
 }
 
@@ -72,10 +71,13 @@ fn path(data: &Path) -> PathBuf {
 
 /// No file, or a damaged one, means sharing is off.
 pub(crate) fn load(data: &Path) -> Config {
-    std::fs::read(path(data))
+    let mut config: Config = std::fs::read(path(data))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    // Older files may have enabled only the wildcard option. Keep their keys and stay off.
+    config.on &= config.networks.any();
+    config
 }
 
 fn save(data: &Path, config: &Config) -> io::Result<()> {
@@ -93,32 +95,40 @@ pub(crate) enum Change {
 
 /// The models session's share requests: apply the change, then answer with the status.
 pub(crate) fn answer(data: &Path, change: Change) -> io::Result<ModelsReply> {
+    answer_on(data, change, &interfaces())
+}
+
+fn answer_on(
+    data: &Path,
+    change: Change,
+    interfaces: &[(String, IpAddr)],
+) -> io::Result<ModelsReply> {
     let _one = lock(&SAVING);
     let mut config = load(data);
-    let mut new_key = None;
     let changed = !matches!(change, Change::None);
     let revoking = matches!(change, Change::Revoke(_));
-    match change {
-        Change::None => {}
+    let new_name = match change {
+        Change::None => None,
         Change::Set { on, networks } => {
+            if on && !networks.any() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Choose Home network or Tailscale to turn on sharing.",
+                ));
+            }
             config.on = on;
             config.networks = networks;
+            None
         }
-        Change::Add(name) => {
-            let name = valid_name(&name, &config)?;
-            let key = new_key_text()?;
-            config.keys.push(Key {
-                sha256: digest(&key),
-                name,
-            });
-            new_key = Some(key);
+        Change::Add(name) => Some(valid_name(&name, &config)?),
+        Change::Revoke(name) => {
+            config.keys.retain(|key| key.name != name);
+            None
         }
-        Change::Revoke(name) => config.keys.retain(|key| key.name != name),
-    }
-    // Do not commit a one-time key if we cannot return its address. Revoking
-    // access must still work when the TLS identity is unreadable.
+    };
+    // Revoking access still works when the TLS identity is unreadable.
     let urls = if config.on {
-        match shown(config.networks, &interfaces())
+        match binds(config.networks, interfaces)
             .into_iter()
             .map(|ip| tls::address(data, ip))
             .collect::<io::Result<Vec<_>>>()
@@ -129,6 +139,22 @@ pub(crate) fn answer(data: &Path, change: Change) -> io::Result<ModelsReply> {
         }
     } else {
         Vec::new()
+    };
+    let new_key = if let Some(name) = new_name {
+        if urls.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "Turn on sharing and wait for a Home network or Tailscale address before making a key.",
+            ));
+        }
+        let key = new_key_text()?;
+        config.keys.push(Key {
+            sha256: digest(&key),
+            name,
+        });
+        Some(key)
+    } else {
+        None
     };
     if changed {
         save(data, &config)?;
@@ -145,6 +171,7 @@ pub(crate) fn answer(data: &Path, change: Change) -> io::Result<ModelsReply> {
         share: ShareStatus {
             on: config.on,
             networks: config.networks,
+            legacy_all: false,
             urls,
             people: config.keys.into_iter().map(|key| key.name).collect(),
             new_key,
@@ -204,66 +231,76 @@ fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0, |all, (x, y)| all | (x ^ y)) == 0
 }
 
-/// Tailscale gives each machine an address in 100.64.0.0/10.
-fn tailscale(ip: Ipv4Addr) -> bool {
+fn tailnet_ip(ip: Ipv4Addr) -> bool {
     let [first, second, ..] = ip.octets();
     first == 100 && (64..128).contains(&second)
 }
 
-/// Docker, VM, and container bridges have private addresses but are no home network.
+fn tailnet_link(name: &str, interfaces: &[(String, IpAddr)]) -> bool {
+    name == "tailscale0"
+        || name.eq_ignore_ascii_case("Tailscale")
+        // macOS chooses an available utun number. Check its Tailscale IPv6 prefix.
+        || (name.starts_with("utun")
+            && interfaces.iter().any(|(link, ip)| {
+                link == name
+                    && matches!(ip, IpAddr::V6(ip) if ip.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0])
+            }))
+}
+
+/// Skip virtual links that can also carry private addresses.
 fn virtual_link(name: &str) -> bool {
     [
-        "docker", "br-", "veth", "virbr", "lxc", "cni", "flannel", "podman", "vmnet", "vboxnet",
+        "docker",
+        "br-",
+        "veth",
+        "virbr",
+        "lxc",
+        "cni",
+        "flannel",
+        "podman",
+        "vmnet",
+        "vboxnet",
         "bridge",
+        "vEthernet",
+        "utun",
+        "tun",
+        "tap",
+        "wg",
     ]
     .iter()
     .any(|prefix| name.starts_with(prefix))
 }
 
-/// The addresses to listen on: only the IPv4 addresses of the ticked networks. All networks
-/// is the one case that binds 0.0.0.0, and [`allowed_peer`] still refuses public callers.
+fn selected_ip(networks: Networks, ip: IpAddr) -> bool {
+    let IpAddr::V4(ip) = ip else { return false };
+    (networks.home && ip.is_private()) || (networks.tailscale && tailnet_ip(ip))
+}
+
+/// The IPv4 addresses to listen on and hand out for the selected networks.
 pub(crate) fn binds(networks: Networks, interfaces: &[(String, IpAddr)]) -> Vec<IpAddr> {
-    if networks.all {
-        return vec![IpAddr::V4(Ipv4Addr::UNSPECIFIED)];
-    }
     interfaces
         .iter()
-        .filter_map(|(name, ip)| match ip {
-            IpAddr::V4(ip) => Some((name, *ip)),
-            IpAddr::V6(_) => None,
+        .filter_map(|(name, ip)| {
+            if !selected_ip(networks, *ip) {
+                return None;
+            }
+            let tailnet = tailnet_link(name, interfaces);
+            match ip {
+                IpAddr::V4(v4) if v4.is_private() && !tailnet && !virtual_link(name) => Some(*ip),
+                IpAddr::V4(v4) if tailnet_ip(*v4) && tailnet => Some(*ip),
+                _ => None,
+            }
         })
-        .filter(|(name, ip)| {
-            (networks.tailscale && tailscale(*ip))
-                || (networks.home && ip.is_private() && !virtual_link(name))
-        })
-        .map(|(_, ip)| IpAddr::V4(ip))
         .collect()
 }
 
-/// The addresses the sheet hands out. With All networks, the home and Tailscale ones.
-fn shown(networks: Networks, interfaces: &[(String, IpAddr)]) -> Vec<IpAddr> {
-    let networks = if networks.all {
-        first_networks()
-    } else {
-        networks
+/// A caller must be on the network the listener serves.
+pub(crate) fn allowed_peer(local: IpAddr, peer: IpAddr) -> bool {
+    let (IpAddr::V4(local), IpAddr::V4(peer)) = (local.to_canonical(), peer.to_canonical()) else {
+        return false;
     };
-    binds(networks, interfaces)
-}
-
-/// Loopback, private, link-local, and Tailscale callers; never a public address.
-pub(crate) fn allowed_peer(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => {
-            ip.is_loopback() || ip.is_private() || ip.is_link_local() || tailscale(ip)
-        }
-        IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
-            Some(ip) => allowed_peer(IpAddr::V4(ip)),
-            None => {
-                let first = ip.segments()[0];
-                ip.is_loopback() || first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfe80
-            }
-        },
-    }
+    (local.is_private() && (peer.is_private() || peer.is_link_local()))
+        || (tailnet_ip(local) && tailnet_ip(peer))
 }
 
 fn interfaces() -> Vec<(String, IpAddr)> {

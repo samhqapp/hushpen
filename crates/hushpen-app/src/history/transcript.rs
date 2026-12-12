@@ -73,7 +73,8 @@ impl RenderOnce for Trigger {
             })
             .read(cx)
             .clone();
-        let focus = focus.tab_stop(overflow.get());
+        let truncated = overflow.get();
+        let focus = focus.tab_stop(truncated);
         let current = preview.read(cx).0.clone().filter(|open| open.key == key);
         let overlay = current.map(|open| {
             popover(
@@ -167,6 +168,11 @@ impl RenderOnce for Trigger {
         };
         let element = element.on_hover(on_hover);
         let element = if interactive {
+            let element = if truncated {
+                element.role(Role::Button)
+            } else {
+                element
+            };
             element
                 .track_focus(&focus)
                 .focus_visible(move |style| style.bg(palette.selection))

@@ -42,7 +42,7 @@ fn phone(id: &str, os: Os) -> RemoteDevice {
                 cleanup: true,
             },
         },
-        address: "phone.local:7342".into(),
+        address: "phone.invalid:7342".into(),
         static_public_key: [1; 32],
         transport: Transport::Lan,
         unload_rule: if os == Os::Ios {
@@ -528,6 +528,30 @@ fn hover_device(cx: &mut TestAppContext, view: &Screen) {
     frame(cx, view);
 }
 
+pub(super) fn fixture_reply(
+    request: hushpen_core::remote::manage::ModelsRequest,
+) -> Result<hushpen_core::remote::manage::ModelsReply, String> {
+    use hushpen_core::remote::manage::{ModelsReply, ModelsRequest, Networks, ShareStatus};
+    let new_key = match request {
+        ModelsRequest::Share => None,
+        ModelsRequest::ShareAdd { name } if name == "Desk" => Some("fixture-key".to_owned()),
+        _ => return Err("No fixture for this request".into()),
+    };
+    Ok(ModelsReply::Share {
+        share: ShareStatus {
+            on: true,
+            legacy_all: false,
+            networks: Networks {
+                home: true,
+                tailscale: false,
+            },
+            urls: vec!["https://192.168.1.24:47322/hushpen-tls/example/v1".into()],
+            people: vec![],
+            new_key,
+        },
+    })
+}
+
 #[gpui_kit::test]
 fn share_opens_on_the_managed_server_row(cx: &mut TestAppContext) {
     let view = screen(cx, &[]);
@@ -541,6 +565,30 @@ fn share_opens_on_the_managed_server_row(cx: &mut TestAppContext) {
     view.devices.update(cx, |state, _| {
         assert!(matches!(&state.sheet, Some(Sheet::Share(id)) if id == "desk"));
     });
+    assert!(present(cx, &view, "devices.share.home"));
+    assert!(present(cx, &view, "devices.share.tailscale"));
+    assert!(!present(cx, &view, "devices.share.all"));
+    assert!(present(cx, &view, "devices.share.name.help"));
+    cx.update_window(view.handle, |_, window, cx| {
+        view.devices
+            .read(cx)
+            .share_name
+            .clone()
+            .update(cx, |input, cx| input.set_value("Desk", window, cx))
+    })
+    .unwrap();
+    frame(cx, &view);
+    click(cx, &view, "devices.share.add");
+    assert!(present(cx, &view, "devices.share.key.copy"));
+    view.devices.update(cx, |state, cx| {
+        assert_eq!(state.share.new_key.as_ref().unwrap().0, "Desk");
+        state.share.status.as_mut().unwrap().urls = vec!["http://192.168.1.24:47322/v1".into()];
+        state.share.new_key = None;
+        cx.notify();
+    });
+    frame(cx, &view);
+    assert!(present(cx, &view, "devices.share.urls.update"));
+    assert!(!present(cx, &view, "devices.share.add"));
 }
 
 #[gpui_kit::test]

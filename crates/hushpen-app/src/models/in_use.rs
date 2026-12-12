@@ -116,6 +116,11 @@ impl Memory {
         }
     }
 
+    fn loaded_text(&self) -> String {
+        self.text()
+            .map_or_else(|| "Loaded".to_owned(), |text| format!("Loaded · {text}"))
+    }
+
     fn text(&self) -> Option<String> {
         (self.count > 0).then(|| {
             format!(
@@ -136,6 +141,7 @@ pub(super) struct InUse {
     /// The last answer of the server that would run the shortcut.
     host: Option<(String, HostStatus)>,
     asked: Option<Instant>,
+    probed: bool,
     /// When the view last drew; the samples run only while it shows.
     pub(super) drawn: std::cell::Cell<Option<Instant>>,
     /// Keep loaded or Unload, then − and +.
@@ -152,6 +158,7 @@ impl InUse {
             server: Memory::default(),
             host: None,
             asked: None,
+            probed: false,
             drawn: std::cell::Cell::new(None),
             expanded: settings.get(EXPANDED) == Some(json!(true)),
             grace: Grace::default(),
@@ -207,9 +214,20 @@ impl Models {
 
     /// A probe of the speech route finished.
     pub(super) fn in_use_probed(&mut self) {
+        self.in_use.probed = true;
         match self.target() {
             Target::Local | Target::Endpoint(_) => self.in_use.grace.found(None),
-            Target::Server(device) => self.in_use.grace.found(Some(device)),
+            Target::Server(device) => {
+                if self.in_use.expanded {
+                    self.call(&device.device.id, ModelsRequest::Status, |reply| {
+                        RemoteStep::HostStatus(reply.and_then(|reply| match reply {
+                            ModelsReply::Status { status } => Ok(status),
+                            _ => Err("The server sent an answer this app does not know.".into()),
+                        }))
+                    });
+                }
+                self.in_use.grace.found(Some(device));
+            }
             Target::Nothing => self.in_use.grace.missed(),
         }
     }
@@ -261,20 +279,15 @@ impl Models {
         if due && settings.enabled && !settings.devices.is_empty() {
             self.in_use.asked = Some(Instant::now());
             self.probe_servers();
-            if let Target::Server(device) = self.target() {
-                let id = device.device.id.clone();
-                self.call(&id, ModelsRequest::Status, |reply| {
-                    RemoteStep::HostStatus(reply.and_then(|reply| match reply {
-                        ModelsReply::Status { status } => Ok(status),
-                        _ => Err("The server sent an answer this app does not know.".into()),
-                    }))
-                });
-            }
         }
         cx.notify();
     }
 
     pub(super) fn host_status(&mut self, device: String, status: Result<HostStatus, String>) {
+        if !matches!(self.shown_target(), (Target::Server(current), _) if current.device.id == device)
+        {
+            return;
+        }
         match status {
             Ok(status) => {
                 let key = format!("{device} {:?}", status.speech.file);
@@ -418,7 +431,25 @@ fn group(palette: Palette, models: &Entity<Models>, at: f32, cx: &App) -> AnyEle
                 palette,
                 "runsOn",
                 "Runs on",
-                Some(remote::Refusal::NoReadyDevice.message().to_owned()),
+                Some({
+                    let settings = state.storage.settings.remote();
+                    let route = settings.route(ModelKind::Speech);
+                    let checking = !state.in_use.probed
+                        && settings.enabled
+                        && settings
+                            .devices
+                            .iter()
+                            .any(|d| route.ids().contains(&d.device.id))
+                        && state
+                            .in_use
+                            .asked
+                            .is_none_or(|at| at.elapsed() < SAMPLE * 2);
+                    if checking {
+                        "Checking devices…".to_owned()
+                    } else {
+                        remote::Refusal::NoReadyDevice.message().to_owned()
+                    }
+                }),
             ),
             fact(palette, "memory", "Memory", None),
             fact(palette, "rule", "Stays in memory", None),
@@ -696,7 +727,7 @@ fn server_rows(
         server
     };
     let memory = match host.map(|status| status.speech.state) {
-        Some(MemoryState::Loaded) => state.in_use.server.text(),
+        Some(MemoryState::Loaded) => Some(state.in_use.server.loaded_text()),
         Some(MemoryState::Loading) => Some("Loading".to_owned()),
         Some(MemoryState::NotLoaded) => {
             Some("Not loaded. It loads when you press the shortcut.".to_owned())
@@ -763,7 +794,9 @@ mod tests {
     #[test]
     fn memory_keeps_the_lowest_highest_and_average_of_one_load() {
         let mut memory = Memory::default();
+        assert_eq!(memory.loaded_text(), "Loaded");
         memory.record("1 nano", 300);
+        assert!(memory.loaded_text().starts_with("Loaded · "));
         memory.record("1 nano", 100);
         memory.record("1 nano", 200);
         assert_eq!(

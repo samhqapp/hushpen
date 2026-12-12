@@ -1,7 +1,7 @@
 //! The HTTP/1.1 side of device sharing. Only successful, fully read requests can reuse TLS. Every
 //! request passes the key, the rate limit, and the size cap before its body is read.
 
-use super::{Config, Refusal, allowed_peer, person};
+use super::{Config, Refusal, allowed_peer, person, selected_ip};
 use crate::{Workers, lock};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -121,7 +121,7 @@ impl Drop for Listener {
     }
 }
 
-/// Wait for a connection or a network change. Public callers are dropped before reading.
+/// Wait for a connection or a network change. Drop callers outside the listener's network.
 pub(super) fn accept(
     address: SocketAddr,
     workers: Arc<Workers>,
@@ -151,8 +151,8 @@ pub(super) fn accept(
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(_) => break,
             };
-            if !allowed_peer(peer.ip()) {
-                log::warn!("SHARE_REFUSED public caller");
+            if !allowed_peer(address.ip(), peer.ip()) {
+                log::warn!("SHARE_REFUSED caller outside sharing network");
                 continue;
             }
             if limits.active.fetch_add(1, Ordering::AcqRel) >= MAX_CONNECTIONS {
@@ -224,6 +224,7 @@ fn session(
     limits: &Limits,
     stop: &AtomicBool,
 ) -> io::Result<()> {
+    let ip = socket.local_addr()?.ip();
     let mut reader = BufReader::new(stream);
     for request in 1..=PER_MINUTE {
         if stop.load(Ordering::Acquire) || reader.fill_buf()?.is_empty() {
@@ -238,7 +239,8 @@ fn session(
         if stop.load(Ordering::Acquire) {
             break;
         }
-        let config = super::load(data);
+        let mut config = super::load(data);
+        config.on &= ip.is_loopback() || selected_ip(config.networks, ip);
         let (who, reply) = respond(&head, &mut reader, &config, limits, workers, data);
         let keep = persistent && reply.status == 200 && request < PER_MINUTE;
         let route = match (head.method.as_str(), head.path.trim_end_matches('/')) {
