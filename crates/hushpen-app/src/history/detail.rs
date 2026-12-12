@@ -7,6 +7,7 @@ use super::panel::{
     format_buttons, is_import, is_read, meta_line, notice_row, outcome, source, when,
 };
 use super::playback::{self, KEY_STEP_MS, PlaybackInfo};
+use super::transcript::{Preview, Trigger};
 use crate::controller::ReprocessState;
 use crate::hook;
 use crate::theme::{self, BUTTON, Palette, StyledType, radius, size, space};
@@ -96,6 +97,7 @@ struct Icon {
 /// in the order they are drawn.
 pub(super) fn detail_view(
     history: &Entity<History>,
+    preview: &Entity<Preview>,
     row: Row,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
@@ -397,7 +399,13 @@ pub(super) fn detail_view(
         } else {
             None
         };
-        rows.push(field(palette, key, label, value, trailing));
+        rows.push(if matches!(key, "raw" | "rule" | "llm" | "final") {
+            transcript_field(
+                palette, history, preview, &row.id, key, label, value, trailing,
+            )
+        } else {
+            field(palette, key, label, value, trailing)
+        });
     }
     if is_import(&row) {
         rows.push(field(
@@ -413,8 +421,11 @@ pub(super) fn detail_view(
                 clock(segment.start_ms),
                 clock(segment.end_ms)
             );
-            rows.push(field(
+            rows.push(transcript_field(
                 palette,
+                history,
+                preview,
+                &row.id,
                 &format!("segment.{index}"),
                 &label,
                 Some(segment.text.clone()),
@@ -444,6 +455,52 @@ pub(super) fn detail_view(
             ui::group(hook::id("history", "timing"), palette, fields),
             None,
         ))
+        .into_any_element()
+}
+
+fn transcript_field(
+    palette: Palette,
+    history: &Entity<History>,
+    preview: &Entity<Preview>,
+    row_id: &str,
+    key: &str,
+    label: &str,
+    value: Option<String>,
+    trailing: Option<AnyElement>,
+) -> AnyElement {
+    let value = match value {
+        Some(text) if !text.is_empty() => text,
+        other => return field(palette, key, label, other, trailing),
+    };
+    let full: gpui_kit::SharedString = value.into();
+    ui::row(palette)
+        .id(hook::id("history", &format!("detail.{key}.row")))
+        .test_support()
+        .gap(px(space::LG))
+        .child(
+            div()
+                .flex_none()
+                .whitespace_nowrap()
+                .child(label.to_owned()),
+        )
+        .child(Trigger {
+            preview: preview.clone(),
+            history: history.clone(),
+            key: hook::id(row_id, key),
+            id: hook::id("history", &format!("detail.{key}")),
+            palette,
+            shortened: false,
+            display: full.clone(),
+            full,
+            element: div()
+                .min_w_0()
+                .truncate()
+                .text_right()
+                .text_color(palette.label_secondary),
+            interactive: true,
+            suppressed: ui::is_covered(),
+        })
+        .children(trailing)
         .into_any_element()
 }
 

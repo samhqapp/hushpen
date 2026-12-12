@@ -16,6 +16,7 @@ pub mod playback;
 pub(crate) mod save_dialog;
 mod sweep;
 mod timing;
+mod transcript;
 
 use crate::controller::{Controller, ReprocessState, failure_for};
 use crate::hook;
@@ -327,10 +328,7 @@ impl History {
         let text = self.row(id).and_then(|row| Self::text_of(&row));
         match text {
             Ok(text) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
-                self.message = None;
-                hook::record_event("history", "copied");
-                cx.notify();
+                self.copy_text(text, "copied", cx);
                 Ok(())
             }
             Err(message) => self.refuse(message, cx),
@@ -348,14 +346,18 @@ impl History {
         let text = self.row(id).and_then(|row| Self::original_of(&row));
         match text {
             Ok(text) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
-                self.message = None;
-                hook::record_event("history", "copied-original");
-                cx.notify();
+                self.copy_text(text, "copied-original", cx);
                 Ok(())
             }
             Err(message) => self.refuse(message, cx),
         }
+    }
+
+    fn copy_text(&mut self, text: String, event: &str, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.message = None;
+        hook::record_event("history", event);
+        cx.notify();
     }
 
     pub(crate) fn original_of(row: &Row) -> Result<String, String> {
