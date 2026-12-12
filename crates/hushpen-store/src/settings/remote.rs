@@ -126,6 +126,23 @@ pub struct RemoteSettings {
 }
 
 impl RemoteSettings {
+    pub fn cleanup_endpoint(&self, id: &str) -> bool {
+        id == ONLINE
+            || self
+                .endpoints
+                .iter()
+                .any(|e| e.id == id && e.serves.cleanup)
+    }
+
+    pub fn routes_online_cleanup(&self) -> bool {
+        self.enabled
+            && self
+                .routes
+                .cleanup
+                .iter()
+                .any(|id| self.cleanup_endpoint(id))
+    }
+
     /// Reads a snapshot from the settings registry. Invalid entries never become destinations.
     pub fn from_values(values: &Map<String, Value>) -> Self {
         let no_local_models = values

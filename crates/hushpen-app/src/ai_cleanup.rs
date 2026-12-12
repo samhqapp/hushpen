@@ -444,15 +444,7 @@ pub fn cleaner_for(
         .get("cleanup.llm.provider")
         .is_some_and(|provider| provider.as_str() == Some("endpoint"));
     let remote = storage.settings.remote();
-    // Online cleanup in the route makes the route decide, whatever Settings > Cleanup names.
-    let online = remote.routes.cleanup.iter().any(|id| {
-        id == ONLINE
-            || remote
-                .endpoints
-                .iter()
-                .any(|e| e.id == *id && e.serves.cleanup)
-    });
-    if remote.enabled && (online || !endpoint) {
+    if remote.routes_online_cleanup() || (remote.enabled && !endpoint) {
         return RoutedCleaner::of(storage, host, transport)
             .map(|cleaner| Box::new(cleaner) as Box<dyn Cleaner>);
     }

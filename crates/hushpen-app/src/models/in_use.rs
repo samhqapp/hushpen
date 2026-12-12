@@ -191,6 +191,10 @@ impl Models {
 
     /// What the group names: the [`target`](Self::target), or while none is ready the server
     /// that was, until [`MISSES`] probes in a row miss it. The flag says it answered last time.
+    pub(super) fn shows_local_memory_controls(&self) -> bool {
+        self.in_use.expanded && matches!(self.shown_target(), (Target::Local, _))
+    }
+
     fn shown_target(&self) -> (Target, bool) {
         match self.target() {
             Target::Nothing => match self.in_use.grace.held() {

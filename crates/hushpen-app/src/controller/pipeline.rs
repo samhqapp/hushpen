@@ -86,15 +86,12 @@ impl Controller {
 
     pub(super) fn ai_uses_endpoint(&self) -> bool {
         let remote = self.storage.settings.remote();
-        if remote.enabled
-            && remote.routes.cleanup.first().is_some_and(|id| {
-                remote
-                    .endpoints
-                    .iter()
-                    .any(|e| e.id == *id && e.serves.cleanup)
-            })
-        {
-            return true;
+        if remote.routes_online_cleanup() {
+            return remote
+                .routes
+                .cleanup
+                .first()
+                .is_some_and(|id| remote.cleanup_endpoint(id));
         }
         self.storage
             .settings

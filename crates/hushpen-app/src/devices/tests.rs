@@ -529,6 +529,21 @@ fn hover_device(cx: &mut TestAppContext, view: &Screen) {
 }
 
 #[gpui_kit::test]
+fn share_opens_on_the_managed_server_row(cx: &mut TestAppContext) {
+    let view = screen(cx, &[]);
+    view.devices.update(cx, |state, cx| {
+        let mut server = phone("desk", Os::Linux);
+        server.device.kind = DeviceKind::Server;
+        state.add_paired(server, cx).unwrap();
+    });
+    frame(cx, &view);
+    click(cx, &view, "devices.device.desk.share");
+    view.devices.update(cx, |state, _| {
+        assert!(matches!(&state.sheet, Some(Sheet::Share(id)) if id == "desk"));
+    });
+}
+
+#[gpui_kit::test]
 fn short_hosts_leave_more_room_for_the_model(cx: &mut TestAppContext) {
     let view = screen(cx, &[("oc2", Os::Android)]);
     cx.update_window(view.handle, |_, window, _| {

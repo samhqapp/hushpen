@@ -186,6 +186,7 @@ pub fn render(
             page = page.children(crate::settings::model_controls(
                 settings,
                 crate::views::View::Models,
+                models.read(cx).shows_local_memory_controls(),
                 cx,
             ));
         }

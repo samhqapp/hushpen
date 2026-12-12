@@ -753,6 +753,24 @@ fn device_row(
                 )
             }),
         ))
+        .children((device.device.kind == DeviceKind::Server).then(|| {
+            let key = format!("{row}.share");
+            let (devices, id) = (devices.clone(), row_id.clone());
+            ui::button(
+                palette,
+                hook::id("devices", &key),
+                "Share…",
+                Kind::Plain,
+                Some(&state.focus.get(&key, cx)),
+                state.settings.enabled && !state.busy,
+                move |window, cx| {
+                    devices.update(cx, |state, cx| {
+                        state.focus.opened_by(&key);
+                        state.open_share(&id, window, cx);
+                    })
+                },
+            )
+        }))
         .child(latency_cell(palette, &row, reading.latency))
         .child(device_status(
             palette, devices, state, &row_id, &reading, cx,
