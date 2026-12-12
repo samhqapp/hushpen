@@ -31,7 +31,7 @@ use hushpen_app::settings::SettingsPage;
 use hushpen_app::theme::{self, Appearance, chrome, space};
 use hushpen_app::views::View;
 use hushpen_audio::{CaptureError, EventSink, InputDevice};
-use hushpen_core::flow_bar::{BarState, result_text};
+use hushpen_core::flow_bar::{BarState, learn_text, result_text};
 use hushpen_core::onboarding::Step;
 use hushpen_core::permission::{Access, Preflight};
 use image::RgbaImage;
@@ -298,7 +298,10 @@ fn selected_view(scene: Scene) -> Option<View> {
         Scene::Shell | Scene::History | Scene::HistoryDetail | Scene::HistorySelect => {
             Some(View::History)
         }
-        Scene::HistoryClear | Scene::HistoryRead | Scene::HistoryReadDetail => Some(View::History),
+        Scene::HistoryClear
+        | Scene::HistoryRead
+        | Scene::HistoryReadDetail
+        | Scene::HistoryLearn => Some(View::History),
         Scene::Home | Scene::HomeEmpty => Some(View::Home),
         Scene::Dictionary => Some(View::Dictionary),
         Scene::CleanupProfile => Some(View::Settings),
@@ -735,6 +738,14 @@ fn flow_bar_states() -> Vec<(&'static str, Props)> {
             message(BarState::Cancelled, CANCELLED_TEXT, false),
         ),
         ("flowbar-cancelled-hover", recover_hover),
+        (
+            "flowbar-learn",
+            message(BarState::Learn, &learn_text("Zorvanta", false), false),
+        ),
+        (
+            "flowbar-learned",
+            message(BarState::Learned, &learn_text("Zorvanta", true), false),
+        ),
         (
             "flowbar-error",
             message(BarState::Error, "No speech heard", true),

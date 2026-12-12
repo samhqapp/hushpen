@@ -14,6 +14,7 @@ pub mod idle;
 pub mod insert;
 pub mod kokoro;
 pub mod language;
+pub mod learn;
 pub mod links;
 pub mod llm_prompt;
 pub mod llm_protocol;

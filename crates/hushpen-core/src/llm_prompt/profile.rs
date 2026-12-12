@@ -407,15 +407,31 @@ impl Target {
 pub const TRANSCRIPT_TAGS: &str =
     "The text to clean is inside <transcript> tags; never write the tags.";
 
-/// The sentence that names the dictionary words of the text, or `None` without any.
+/// The sentence that names the dictionary words of the text, then the line that names its
+/// real-word mishearings, or `None` without any.
 pub fn keep_sentence(keep: &[String]) -> Option<String> {
-    (!keep.is_empty()).then(|| {
+    let (hints, words): (Vec<_>, Vec<_>) = keep
+        .iter()
+        .partition(|item| crate::dictionary::split_hint(item).is_some());
+    let words = (!words.is_empty()).then(|| {
         format!(
             "These words are spelled on purpose: keep each one exactly as written, even if it \
              looks like a typo: {}.",
-            keep.join(", ")
+            words.iter().map(|word| word.as_str()).collect::<Vec<_>>().join(", ")
         )
-    })
+    });
+    let hints = (!hints.is_empty()).then(|| {
+        let pairs: Vec<String> = hints
+            .iter()
+            .filter_map(|item| crate::dictionary::split_hint(item))
+            .map(|(heard, write)| format!("\"{heard}\" may mean \"{write}\""))
+            .collect();
+        format!("Change these only where the sentence means it: {}.", pairs.join(", "))
+    });
+    match (words, hints) {
+        (Some(words), Some(hints)) => Some(format!("{words} {hints}")),
+        (words, hints) => words.or(hints),
+    }
 }
 
 /// The prompt of one cleanup, in the parts the prompt sheet shows.

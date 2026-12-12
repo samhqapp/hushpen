@@ -135,6 +135,8 @@ pub enum Scene {
     HistoryRead,
     /// The detail of a read aloud, with Read aloud again in the place of Reprocess.
     HistoryReadDetail,
+    /// The newest row with two learned-word suggestions stacked under it.
+    HistoryLearn,
     Dictionary,
     Files(FilesShot),
     /// The speech models, with the default one and Whisper Base downloaded.
@@ -384,6 +386,7 @@ impl Scene {
             Scene::HistorySelect => "history-select".into(),
             Scene::HistoryClear => "history-clear".into(),
             Scene::HistoryRead => "history-read".into(),
+            Scene::HistoryLearn => "history-learn".into(),
             Scene::HistoryReadDetail => "history-read-detail".into(),
             Scene::Dictionary => "dictionary".into(),
             Scene::Files(shot) => shot.name().into(),
@@ -435,6 +438,7 @@ impl Scene {
             Scene::HistorySelect,
             Scene::HistoryClear,
             Scene::HistoryRead,
+            Scene::HistoryLearn,
             Scene::HistoryReadDetail,
             Scene::Dictionary,
             Scene::Models,
@@ -990,6 +994,16 @@ fn seed_read(storage: &Storage) {
     history::save(&storage.database, &row, &[]).expect("save a read aloud");
 }
 
+/// A made-up name the user fixed, and a real word that only AI cleanup may change.
+fn seed_suggestions(storage: &Storage) {
+    use hushpen_store::suggestion::{self, Kind};
+    for (heard, write, kind) in [("pria", "Priya", Kind::Word), ("launch", "lunch", Kind::Real)] {
+        suggestion::add(&storage.database, "row-0", heard, write, kind)
+            .expect("save a suggestion")
+            .expect("a new suggestion");
+    }
+}
+
 /// When the cloned voice was added: 2026-05-01 10:20 UTC.
 const VOICE_ADDED_AT: u64 = 1_777_630_800_000;
 
@@ -1329,6 +1343,10 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
         Scene::HistoryRead | Scene::HistoryReadDetail => {
             seed_history(&storage);
             seed_read(&storage);
+        }
+        Scene::HistoryLearn => {
+            seed_history(&storage);
+            seed_suggestions(&storage);
         }
         Scene::Dictionary => seed_dictionary(&storage),
         Scene::ShortcutRecorder => {
@@ -1867,7 +1885,7 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             click(cx, handle, "sidebar.history");
             click(cx, handle, "history.clear");
         }
-        Scene::HistoryRead => click(cx, handle, "sidebar.history"),
+        Scene::HistoryRead | Scene::HistoryLearn => click(cx, handle, "sidebar.history"),
         Scene::HistoryReadDetail => {
             click(cx, handle, "sidebar.history");
             click(cx, handle, "history.row.0");

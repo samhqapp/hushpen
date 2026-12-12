@@ -11,6 +11,7 @@ mod delete;
 mod detail;
 pub mod export;
 mod list;
+pub use list::{Answer, STRIP_HEIGHT};
 pub mod panel;
 pub mod playback;
 pub(crate) mod save_dialog;
@@ -28,8 +29,10 @@ use gpui_kit::{
     Pixels, ScrollHandle, Window,
 };
 use hushpen_store::history::{self, Cursor, Row};
+use hushpen_store::suggestion::Suggestion;
 use serde_json::{Value, json};
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -105,6 +108,15 @@ pub struct History {
     silent_playback: bool,
     pub(crate) focus: Focus,
     pub(crate) row_focus: Vec<FocusHandle>,
+    /// Open suggestions by transcript id, each with the focus of its Add, Never, and ✕.
+    suggestions: HashMap<String, Vec<Strip>>,
+}
+
+/// One open suggestion under a row, as the list draws it.
+#[derive(Clone)]
+pub struct Strip {
+    pub suggestion: Suggestion,
+    pub focus: [FocusHandle; 3],
 }
 
 /// What History asks of the window.
@@ -189,6 +201,7 @@ impl History {
             silent_playback: cfg!(test),
             focus,
             row_focus: Vec::new(),
+            suggestions: HashMap::new(),
         };
         view.reload(cx);
         view.start_sweeps(cx);

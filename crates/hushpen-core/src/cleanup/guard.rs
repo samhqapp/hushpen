@@ -121,6 +121,7 @@ pub fn check_keeping(input: &str, output: &str, keep: &[String]) -> Result<Strin
     let output = check(input, output)?;
     if keep
         .iter()
+        .filter(|phrase| dictionary::split_hint(phrase).is_none())
         .any(|phrase| !dictionary::contains_phrase(&output, phrase))
     {
         return Err(Rejection::DroppedPhrase);

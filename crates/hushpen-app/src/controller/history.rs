@@ -381,6 +381,11 @@ impl Controller {
             Ok(result) => match history::reprocess(&self.storage.database, id, &result) {
                 Ok(()) => {
                     self.drop_finished_audio(id);
+                    // The new text is a new chance: hidden suggestions of the row show again.
+                    if let Err(error) = hushpen_store::suggestion::reopen(&self.storage.database, id)
+                    {
+                        log::warn!("the suggestions of a reprocessed row stay hidden: {error}");
+                    }
                     self.history_revision += 1;
                     hook::record_event("history", &format!("reprocessed {id}"));
                     self.reprocess = None;

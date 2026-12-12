@@ -605,6 +605,16 @@ pub fn undo_cleanup(db: &Database, id: &str) -> Result<Option<String>> {
     })
 }
 
+/// Sets the final text of a row, such as after a learned word was put in it.
+pub fn set_final_text(db: &Database, id: &str, text: &str) -> Result<()> {
+    ensure_writable(db)?;
+    db.connection().execute(
+        "UPDATE transcript SET final_text = ?2 WHERE id = ?1",
+        params![id, text],
+    )?;
+    Ok(())
+}
+
 /// Removes a row and its segments and returns them for an undo. `None` when it is not there.
 pub fn delete(db: &Database, id: &str) -> Result<Option<Stored>> {
     ensure_writable(db)?;

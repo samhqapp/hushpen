@@ -841,7 +841,11 @@ impl Controller {
                 && let Some(row_id) = self.last_row.clone()
             {
                 let ai_text = self.ai_text_of(session);
-                self.offer_undo(session, row_id, ai_text.as_deref());
+                self.offer_undo(session, row_id.clone(), ai_text.as_deref());
+                if let Some(pasted) = &text {
+                    self.hint_real_words(&row_id, pasted);
+                    self.watch_paste(session, row_id, pasted);
+                }
             }
         }
         // An undo offer now owns its receipt. History keeps no copy of the original field.
@@ -885,6 +889,7 @@ impl Controller {
             cx.notify();
         }
         self.watch_undo(cx);
+        self.watch_learn(cx);
         if self.machine.state() != State::Idle || self.machine.holds() {
             let _ = self.dispatch(AppEvent::Tick, cx);
         }
@@ -897,6 +902,7 @@ impl Controller {
             && !self.machine.holds()
             && self.undo.is_none()
             && self.shown_ai.is_none()
+            && !self.learning()
     }
 
     /// Hook events for the state change, and the Esc grab that follows the session.

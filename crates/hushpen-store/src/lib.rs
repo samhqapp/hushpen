@@ -14,6 +14,7 @@ pub mod net;
 pub mod retention;
 pub mod secrets;
 pub mod settings;
+pub mod suggestion;
 pub mod time;
 pub mod voices;
 

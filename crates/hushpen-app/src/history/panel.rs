@@ -2,7 +2,7 @@
 //! of one transcript.
 
 use super::transcript::{Preview, Trigger};
-use super::{History, ROW_HEIGHT};
+use super::{Answer, History, ROW_HEIGHT, STRIP_HEIGHT, Strip};
 
 use crate::{hook, motion};
 
@@ -27,6 +27,8 @@ use gpui_kit::{
 use hushpen_core::export::Format;
 
 use hushpen_store::history::Row;
+
+use hushpen_store::suggestion::Kind as SuggestionKind;
 
 const EMPTY_TEXT: &str = "No transcripts yet. Dictate something and it shows here.";
 
@@ -287,10 +289,13 @@ impl RenderOnce for View {
 }
 
 struct Snapshot {
-    /// The drawn rows, with the index of the first, and how many rows lie above and below.
+    /// The drawn rows, with the index of the first, and the height of the rows above and below.
     rows: Vec<Row>,
     first: usize,
-    below: usize,
+    above: f32,
+    below: f32,
+    /// For each drawn row, its open suggestions.
+    strips: Vec<Vec<Strip>>,
     row_focus: Vec<FocusHandle>,
     query: String,
     total: i64,
@@ -340,7 +345,12 @@ fn list_view(
             Snapshot {
                 rows: view.rows()[drawn.clone()].to_vec(),
                 first: drawn.start,
-                below: view.rows().len() - drawn.end,
+                above: view.rows_height(0..drawn.start),
+                below: view.rows_height(drawn.end..view.rows().len()),
+                strips: view.rows()[drawn.clone()]
+                    .iter()
+                    .map(|row| view.strips(&row.id).to_vec())
+                    .collect(),
                 row_focus: view.row_focus[drawn].to_vec(),
                 query: view.query().to_owned(),
                 total: view.total(),
@@ -412,45 +422,45 @@ fn list_view(
             true,
         ));
     }
-    if snap.first > 0 {
-        rows.push((
-            div()
-                .flex_none()
-                .h(px(snap.first as f32 * ROW_HEIGHT))
-                .into_any_element(),
-            false,
-        ));
+    if snap.above > 0.0 {
+        rows.push((div().flex_none().h(px(snap.above)).into_any_element(), false));
     }
-    for (offset, ((row, focus), selected)) in snap
+    for (offset, (((row, focus), selected), strips)) in snap
         .rows
         .into_iter()
         .zip(snap.row_focus)
         .zip(snap.selected)
+        .zip(snap.strips)
         .enumerate()
     {
         let mode = snap.selecting.then_some(selected);
+        let entry = entry_row(
+            palette,
+            history,
+            preview,
+            snap.first + offset,
+            row,
+            focus,
+            mode,
+            cx,
+        );
         rows.push((
-            entry_row(
-                palette,
-                history,
-                preview,
-                snap.first + offset,
-                row,
-                focus,
-                mode,
-                cx,
-            ),
+            if strips.is_empty() {
+                entry
+            } else {
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .child(entry)
+                    .children(strips.into_iter().map(|strip| strip_row(palette, history, strip)))
+                    .into_any_element()
+            },
             false,
         ));
     }
-    if snap.below > 0 {
-        rows.push((
-            div()
-                .flex_none()
-                .h(px(snap.below as f32 * ROW_HEIGHT))
-                .into_any_element(),
-            false,
-        ));
+    if snap.below > 0.0 {
+        rows.push((div().flex_none().h(px(snap.below)).into_any_element(), false));
     }
     if snap.has_more {
         let more = {
@@ -476,6 +486,60 @@ fn list_view(
         ));
     }
     list_group(palette, rows)
+}
+
+/// A suggestion under its row: "Zorvonto → Zorvanta" with Add, Never, and ✕. A hint for a
+/// real word, made while AI cleanup was off, asks "cloud → Claude?" and Add fixes only this row.
+fn strip_row(palette: Palette, history: &Entity<History>, strip: Strip) -> AnyElement {
+    let Strip { suggestion, focus } = strip;
+    let id = suggestion.id;
+    let text = match suggestion.kind {
+        SuggestionKind::Hint => format!("{} \u{2192} {}?", suggestion.heard, suggestion.write),
+        _ => format!("{} \u{2192} {}", suggestion.heard, suggestion.write),
+    };
+    let press = |answer: Answer| {
+        let history = history.clone();
+        move |_: &mut Window, cx: &mut App| {
+            history.update(cx, |history, cx| history.answer_suggestion(id, answer, cx));
+        }
+    };
+    let [add_focus, never_focus, hide_focus] = &focus;
+    ui::row(palette)
+        .id(hook::id("history.suggestion", &id.to_string()))
+        .test_support()
+        .role(Role::Group)
+        .aria_label(text.clone())
+        .h(px(STRIP_HEIGHT))
+        .child(ui::icon(palette, IconName::BookA))
+        .child(ui::title(palette).flex_1().min_w_0().child(text))
+        .child(ui::button(
+            palette,
+            hook::id("history.suggestion.add", &id.to_string()),
+            "Add",
+            Kind::Default,
+            Some(add_focus),
+            true,
+            press(Answer::Add),
+        ))
+        .child(ui::button(
+            palette,
+            hook::id("history.suggestion.never", &id.to_string()),
+            "Never",
+            Kind::Plain,
+            Some(never_focus),
+            true,
+            press(Answer::Never),
+        ))
+        .child(ui::icon_button(
+            palette,
+            hook::id("history.suggestion.hide", &id.to_string()),
+            IconName::X,
+            "Hide".to_owned(),
+            "Hide until reprocessed",
+            hide_focus,
+            press(Answer::Hide),
+        ))
+        .into_any_element()
 }
 
 /// A notice row of the History view, under the id `history.<name>`.

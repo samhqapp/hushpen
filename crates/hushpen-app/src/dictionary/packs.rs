@@ -98,6 +98,7 @@ pub fn parse(id: &'static str, index: usize, text: &str) -> Pack {
                 id: base + at as i64,
                 phrase: phrase.to_owned(),
                 heard_as: heard.filter(|heard| !heard.is_empty()).map(str::to_owned),
+                needs_context: false,
             })
         })
         .collect();

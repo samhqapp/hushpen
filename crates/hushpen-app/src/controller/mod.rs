@@ -57,6 +57,9 @@ mod insert;
 mod keys;
 #[cfg(test)]
 mod keys_tests;
+mod learn;
+#[cfg(test)]
+pub(crate) mod learn_tests;
 mod live;
 #[cfg(test)]
 mod overlap_tests;
@@ -352,6 +355,11 @@ pub struct Controller {
     undo: Option<undo::Standby>,
     /// An undo whose paste `pasting_last` waits for.
     undoing: Option<undo::Undoing>,
+    /// The field of the newest paste, read for a fixed word.
+    watching: Option<learn::Watching>,
+    /// The fixed word the flow bar asks about.
+    asking: Option<learn::Asking>,
+    dictionary_revision: u64,
     /// The text Command Mode edits, while its session listens: in memory only, never logged
     /// or saved.
     selection: Option<String>,
@@ -538,6 +546,9 @@ impl Controller {
             paste_target: None,
             undo: None,
             undoing: None,
+            watching: None,
+            asking: None,
+            dictionary_revision: 0,
             selection: None,
             selecting: None,
             selection_seq: 0,
@@ -998,6 +1009,7 @@ impl Controller {
             "prompt": self.last_prompt,
             "ai": self.ai_json(),
             "undo": self.undo_json(),
+            "learn": self.learn_json(),
         })
     }
 }
