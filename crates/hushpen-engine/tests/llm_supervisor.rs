@@ -389,7 +389,8 @@ fn the_llm_ready_timeout_covers_a_model_load_and_the_speech_engine_keeps_its_own
     assert_eq!(Timing::default().ready_timeout, Duration::from_secs(10));
     let (llm, speech) = (Timing::llm(), Timing::default());
     assert_eq!(llm.pong_timeout, speech.pong_timeout);
-    assert_eq!(llm.cancel_grace, speech.cancel_grace);
+    assert_eq!(llm.cancel_grace, Duration::from_millis(1_500));
+    assert_eq!(speech.cancel_grace, Duration::from_millis(500));
     assert_eq!(llm.backoff, speech.backoff);
 }
 

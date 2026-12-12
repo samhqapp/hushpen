@@ -94,7 +94,10 @@ impl Menu {
         self.actions = true;
         let scroll = ScrollHandle::new();
         let host = div()
+            .id(SharedString::from(format!("{}.host", self.list)))
+            .test_support()
             .track_focus(focus)
+            .role(Role::Group)
             .on_key_down(keys(&self, focus, &scroll, None))
             .child(panel(palette, self, focus, &scroll, None, None).occlude());
         gpui_kit::deferred(

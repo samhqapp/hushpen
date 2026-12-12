@@ -1,6 +1,6 @@
 use super::*;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{TestAppContext, WindowOptions};
+use gpui_kit::{Role, TestAppContext, WindowOptions};
 use hushpen_core::remote::{DeviceKind, PairFailure, Serves, THIS_COMPUTER};
 use std::sync::Arc;
 
@@ -729,6 +729,12 @@ fn device_drop_inserts_before_a_row_and_appends_to_an_empty_route(cx: &mut TestA
 fn row_context_menus_remove_and_restore_a_paired_device(cx: &mut TestAppContext) {
     let view = screen(cx, &[("oc2", Os::Android)]);
     right_click(cx, &view, "devices.speech.oc2");
+    cx.update_window(view.handle, |_, window, _| {
+        let host = window.find("devices.context.host");
+        assert_eq!(host.role(), Some(Role::Group));
+        assert_eq!(host.focused(), Some(true));
+    })
+    .unwrap();
     click(cx, &view, "devices.context.removeSpeech");
     assert!(!present(cx, &view, "devices.speech.oc2"));
     assert!(present(cx, &view, "devices.device.oc2"));
