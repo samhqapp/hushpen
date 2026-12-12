@@ -214,9 +214,7 @@ impl Section {
     pub fn footer(self) -> Option<&'static str> {
         match self {
             Section::Shortcuts => Some("Click a shortcut, then press the keys. Esc cancels."),
-            Section::Cleanup => Some(
-                "AI cleanup stays off until you turn it on. An endpoint is a server you choose, such as Ollama.",
-            ),
+            Section::Cleanup => None,
             Section::Engine => Some("GPU and thread changes reload the speech model."),
             Section::FlowBar => {
                 Some("Dragging the bar overrides the position until you pick again.")
@@ -297,6 +295,11 @@ impl Settings {
             .get(LAST_PAGE)
             .and_then(|value| value.as_str().and_then(SettingsPage::from_key))
             .unwrap_or(SettingsPage::General);
+        let prompt = prompt::PromptSheet::new(
+            crate::ai_cleanup::profiles(&storage).map(|tuned| tuned.profile),
+            cx,
+        );
+        let profile_count = prompt.card_focus.len();
         let mut me = Self {
             page,
             reveal: None,
@@ -314,7 +317,7 @@ impl Settings {
             control_focus: (0..slots::COUNT)
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
-            option_focus: (0..slots::OPTIONS)
+            option_focus: (0..slots::OPTIONS.max(profile_count))
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
             query: String::new(),
@@ -325,7 +328,7 @@ impl Settings {
             endpoint: None,
             updater: None,
             tuning: None,
-            prompt: prompt::PromptSheet::new(cx),
+            prompt,
             in_flight: None,
         };
         me.refresh_login(cx);

@@ -6,17 +6,18 @@ use super::Page;
 use crate::ai_cleanup;
 use crate::motion;
 use crate::settings::{AiStatus, Settings, slots};
-use crate::theme::{SECONDARY, StyledType, size, space};
+use crate::theme::{self, BODY, StyledType, size, space};
 use crate::ui::{self, Kind, Notice};
 use gpui_kit::assets::IconName;
 use gpui_kit::{
-    AnyElement, App, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
-    Styled, TestSupportExt as _, div, px,
+    AnyElement, App, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Role,
+    StatefulInteractiveElement, Styled, TestSupportExt as _, Window, div, px, radians, svg,
 };
 use hushpen_core::llm_prompt::{Profile, Target, Tuned, cleanup_prompt};
-use serde_json::json;
+use serde_json::{Map, Value};
 
 const EXPANDED: &str = "ui.cleanupProfileCards";
+const NEWEST: &str = "last.";
 
 pub fn rules(page: &Page, cx: &mut App) -> AnyElement {
     let on = page.settings.read(cx).stored_bool("cleanup.rules");
@@ -183,19 +184,19 @@ pub fn profile(page: &Page, cx: &mut App) -> AnyElement {
         let menu = ui::Menu::new(super::settings_id("cleanup.profile.list"), move |cx| {
             close.update(cx, |me, cx| me.close_picker(cx))
         });
-        ai_cleanup::profiles(&me.storage)
+        ai_cleanup::profiles_with_labels(&me.storage)
             .zip(&page.options)
-            .fold(menu, |menu, (tuned, focus)| {
+            .fold(menu, |menu, ((tuned, label), focus)| {
                 let profile = tuned.profile;
                 let settings = page.settings.clone();
                 menu.option(
                     super::settings_id(&format!("cleanup.profile.option.{}", profile.key())),
-                    profile.label(),
+                    label,
                     tuned.edited_for(target).then(|| "Edited".to_owned()),
                     profile == current,
                     focus,
                     move |_, cx| {
-                        settings.update(cx, |me, cx| me.set_cleanup_profile(profile.key(), cx))
+                        settings.update(cx, |me, cx| me.set_cleanup_profile(&profile.key(), cx))
                     },
                 )
             })
@@ -211,66 +212,90 @@ pub fn profile(page: &Page, cx: &mut App) -> AnyElement {
         "cleanup.profile",
         "Profile",
         detail,
-        current.label().to_owned(),
+        ai_cleanup::profile_label(&me.storage, current),
         slots::PROFILE,
         menu,
     )
 }
 
 pub fn prompt(page: &Page, cx: &mut App) -> AnyElement {
-    let me = page.settings.read(cx);
-    let current = me.cleanup_profile();
-    let target = me.cleanup_target();
-    let expanded = me.storage.settings.get(EXPANDED).unwrap_or_default();
+    let add = crate::settings::prompt::add_profile_row(page, cx);
+    let (current, target, expanded, hovered, profiles) = {
+        let me = page.settings.read(cx);
+        let profiles = ai_cleanup::profiles_with_labels(&me.storage)
+            .zip(&me.prompt.card_focus)
+            .map(|((tuned, label), focus)| (tuned, focus.clone(), label))
+            .collect::<Vec<_>>();
+        (
+            me.cleanup_profile(),
+            me.cleanup_target(),
+            opened_previews(me),
+            me.prompt.hovered,
+            profiles,
+        )
+    };
     let palette = page.palette;
     let mut cards = div()
         .flex()
         .flex_col()
         .flex_none()
-        .gap(px(space::SM))
-        .p(px(size::ROW_PADDING));
-    for (tuned, (toggle, edit, select)) in
-        ai_cleanup::profiles(&me.storage).zip(&me.prompt.card_focus)
-    {
+        .gap(px(5.0))
+        .p(px(size::ROW_PADDING))
+        .child(add);
+    for (tuned, (toggle, edit, select), label) in profiles {
         let profile = tuned.profile;
         let key = profile.key();
         let id = |part: &str| super::settings_id(&format!("cleanup.card.{key}.{part}"));
-        let open = expanded[key] == true;
+        let open = expanded.contains(&key);
         let active = profile == current;
         let settings = page.settings.clone();
-        let header = ui::press_row(
-            palette,
-            id("toggle"),
-            profile.label(),
-            toggle,
-            true,
-            move |_, cx| {
-                settings.update(cx, |me, cx| {
-                    let mut cards = me.storage.settings.get(EXPANDED).unwrap_or_default();
-                    cards[key] = json!(!open);
-                    if let Err(error) = me.storage.settings.set_internal(EXPANDED, cards) {
-                        me.notice = Some(format!("Could not save the profile view. {error}"));
-                    }
-                    cx.notify();
-                })
-            },
-        )
-        .flex_1()
-        .min_w_0()
-        .child(ui::glyph(
-            palette,
-            if open {
-                IconName::ChevronDown
-            } else {
-                IconName::ChevronRight
-            },
-        ))
-        .child(ui::title(palette).child(profile.label()));
+        let press = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            cx.stop_propagation();
+            settings.update(cx, |me, cx| toggle_preview(me, profile, cx));
+        };
+        let chevron = motion::moving(id("chevron"), f32::from(open), motion::BASE, move |at| {
+            div().flex_none().w(px(23.0)).flex().justify_center().child(
+                svg()
+                    .path(IconName::ChevronRight.path())
+                    .size(px(size::GLYPH))
+                    .text_color(palette.label_secondary)
+                    .with_transformation(gpui_kit::Transformation::rotate(radians(
+                        at * std::f32::consts::FRAC_PI_2,
+                    ))),
+            )
+        });
+        let header = div()
+            .id(id("toggle"))
+            .test_support()
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .aria_expanded(open)
+            .track_focus(&toggle)
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .min_h(px(31.0))
+            .items_center()
+            .gap(px(space::XS))
+            .rounded(px(5.0))
+            .focus_visible(move |style| style.bg(palette.hover()))
+            .on_click(press.clone())
+            .child(chevron)
+            .child(
+                ui::title(palette)
+                    .min_w_0()
+                    .text_size(px(14.0))
+                    .child(label),
+            );
         let mut row = div()
+            .id(id("row"))
             .flex()
             .items_center()
-            .pr(px(size::ROW_PADDING))
+            .pl(px(5.0))
+            .pr(px(8.0))
             .gap(px(space::SM))
+            .cursor_pointer()
+            .on_click(press)
             .child(header);
         if tuned.edited_for(target) {
             row = row.child(ui::secondary(palette).child("Edited"));
@@ -282,7 +307,7 @@ pub fn prompt(page: &Page, cx: &mut App) -> AnyElement {
                     &page.focus[slots::PROMPT],
                 )
             } else {
-                (id("edit"), edit)
+                (id("edit"), &edit)
             };
             let back = focus.clone();
             let settings = page.settings.clone();
@@ -305,7 +330,12 @@ pub fn prompt(page: &Page, cx: &mut App) -> AnyElement {
             ));
         }
         if active {
-            row = row.child(ui::secondary(palette).child("Selected"));
+            row = row.child(
+                ui::secondary(palette)
+                    .text_size(px(12.0))
+                    .text_color(palette.accent)
+                    .child("✓ Selected"),
+            );
         } else {
             let settings = page.settings.clone();
             row = row.child(ui::button(
@@ -313,9 +343,16 @@ pub fn prompt(page: &Page, cx: &mut App) -> AnyElement {
                 id("use"),
                 "Use",
                 Kind::Plain,
-                Some(select),
+                Some(&select),
                 true,
-                move |_, cx| settings.update(cx, |me, cx| me.set_cleanup_profile(key, cx)),
+                move |_, cx| {
+                    settings.update(cx, |me, cx| me.set_cleanup_profile(&profile.key(), cx))
+                },
+            ));
+        }
+        if matches!(profile, Profile::Custom(_)) {
+            row = row.child(crate::settings::prompt::remove_profile_button(
+                page, profile, cx,
             ));
         }
         let preview_id = id("preview");
@@ -325,31 +362,137 @@ pub fn prompt(page: &Page, cx: &mut App) -> AnyElement {
                 return area;
             }
             let text = preview_text(target, &tuned);
-            area.max_h(px((4.0 * SECONDARY.size * SECONDARY.line_height
-                + size::ROW_PADDING)
-                * at))
-                .opacity(at)
-                .child(
-                    div()
-                        .id(preview_id)
-                        .test_support()
-                        .aria_label(text.clone())
-                        .text_token(SECONDARY)
-                        .text_color(palette.label_secondary)
-                        .px(px(size::ROW_PADDING))
-                        .pb(px(size::ROW_PADDING))
-                        .line_clamp(4)
-                        .child(text),
-                )
+            area.max_h(px(84.0 * at)).opacity(at).child(
+                div()
+                    .id(preview_id)
+                    .test_support()
+                    .aria_label(text.clone())
+                    .text_token(BODY)
+                    .line_height(px(18.0))
+                    .text_color(palette.label_secondary)
+                    .pl(px(32.0))
+                    .pr(px(16.0))
+                    .pt(px(2.0))
+                    .pb(px(10.0))
+                    .line_clamp(4)
+                    .child(text),
+            )
         });
-        cards = cards.child(
-            ui::group_frame(id("frame"), palette)
-                .flex_none()
-                .child(row)
-                .child(preview),
-        );
+        let settings = page.settings.clone();
+        let frame = div()
+            .id(id("frame"))
+            .test_support()
+            .role(Role::Group)
+            .flex()
+            .flex_col()
+            .flex_none()
+            .overflow_hidden()
+            .rounded(px(7.0))
+            .border_1()
+            .border_color(if active {
+                theme::faded(palette.accent, 0.48)
+            } else {
+                palette.separator
+            })
+            .on_hover(move |inside, _, cx| {
+                settings.update(cx, |me, cx| {
+                    let next = if *inside {
+                        Some(profile)
+                    } else if me.prompt.hovered == Some(profile) {
+                        None
+                    } else {
+                        return;
+                    };
+                    if me.prompt.hovered != next {
+                        me.prompt.hovered = next;
+                        cx.notify();
+                    }
+                });
+            })
+            .child(row)
+            .child(preview);
+        cards = cards.child(motion::moving(
+            id("hover"),
+            f32::from(hovered == Some(profile)),
+            motion::BASE,
+            move |at| {
+                frame.bg(palette
+                    .content
+                    .blend(palette.group)
+                    .blend(theme::faded(palette.selection, at)))
+            },
+        ));
     }
     cards.into_any_element()
+}
+
+fn opened_previews(me: &Settings) -> Vec<String> {
+    let Some(Value::Object(cards)) = me.storage.settings.get(EXPANDED) else {
+        return Vec::new();
+    };
+    let mut open = Vec::new();
+    let mut newest = None;
+    for (key, value) in cards {
+        if value.as_bool() != Some(true) {
+            continue;
+        }
+        if let Some(key) = key.strip_prefix(NEWEST) {
+            newest = Some(key.to_owned());
+        } else if Profile::parse(&key).is_some() {
+            open.push(key);
+        }
+    }
+    // Legacy settings saved every open card, without an order.
+    open.sort_by_key(|key| newest.as_ref() == Some(key));
+    open.split_off(open.len().saturating_sub(2))
+}
+
+pub(in crate::settings) fn toggle_preview(
+    me: &mut Settings,
+    profile: Profile,
+    cx: &mut Context<Settings>,
+) {
+    let mut open = opened_previews(me);
+    let key = profile.key();
+    if let Some(index) = open.iter().position(|item| item == &key) {
+        open.remove(index);
+    } else {
+        if open.len() == 2 {
+            open.remove(0);
+        }
+        open.push(key);
+    }
+    save_previews(me, open, cx);
+}
+
+pub(in crate::settings) fn remove_preview(
+    me: &mut Settings,
+    profile: Profile,
+    cx: &mut Context<Settings>,
+) {
+    let mut open = opened_previews(me);
+    let key = profile.key();
+    open.retain(|item| item != &key);
+    if me.prompt.hovered == Some(profile) {
+        me.prompt.hovered = None;
+    }
+    save_previews(me, open, cx);
+}
+
+fn save_previews(me: &mut Settings, open: Vec<String>, cx: &mut Context<Settings>) {
+    let mut cards = Map::new();
+    if let Some(key) = open.last() {
+        cards.insert(format!("{NEWEST}{key}"), Value::Bool(true));
+    }
+    cards.extend(open.into_iter().map(|key| (key, Value::Bool(true))));
+    if let Err(error) = me
+        .storage
+        .settings
+        .set_internal(EXPANDED, Value::Object(cards))
+    {
+        me.notice = Some(format!("Could not save the profile view. {error}"));
+    }
+    cx.notify();
 }
 
 fn preview_text(target: Target, tuned: &Tuned) -> String {

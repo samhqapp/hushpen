@@ -65,6 +65,25 @@ fn each_profile_has_its_trained_controls_and_its_own_prompt() {
 }
 
 #[test]
+fn custom_profile_keys_are_canonical_and_defaults_match_general() {
+    let custom = Profile::Custom(12);
+    assert_eq!(custom.key(), "custom-12");
+    assert_eq!(Profile::parse(custom.key()), Some(custom));
+    assert_eq!(custom.resolve("com.apple.mail"), custom);
+    assert_eq!(custom.controls(), Profile::General.controls());
+    assert_eq!(custom.prompt(), Profile::General.prompt());
+    for key in [
+        "custom-",
+        "custom-012",
+        "custom-+12",
+        "custom-4294967296",
+        "custom-12.name",
+    ] {
+        assert_eq!(Profile::parse(key), None, "{key}");
+    }
+}
+
+#[test]
 fn auto_uses_the_destination_and_explicit_choices_always_win() {
     for (app, expected) in [
         ("com.apple.mail", Profile::Email),
