@@ -253,10 +253,12 @@ impl FlowBar {
             } else {
                 Stage::Transcribing
             };
+            let learn = controller.learn_offer();
             (
                 state_for(
                     &mut self.display,
                     Input {
+                        learn: learn.as_ref().map(|(word, added)| (word.as_str(), *added)),
                         pipeline,
                         failure: controller.failure_code(),
                         copied: controller.copied_only(),
@@ -320,7 +322,11 @@ impl FlowBar {
         } else {
             self.work = None;
         }
-        if !matches!(state, BarState::Undo | BarState::Cancelled) && !state.is_failure() {
+        if !matches!(
+            state,
+            BarState::Undo | BarState::Cancelled | BarState::Learn | BarState::Learned
+        ) && !state.is_failure()
+        {
             self.hover = false;
         }
         let still = !(self.animate && !cx.reduce_motion());
@@ -597,6 +603,23 @@ impl FlowBar {
             .update(cx, |controller, cx| controller.undo_cleanup(cx))
     }
 
+    /// Add on the pill that asks to learn a fixed word, or Undo once it was added. A refusal
+    /// shows on the bar like a refused start.
+    pub fn press_learn(&mut self, undo: bool, cx: &mut Context<Self>) {
+        hook::record_event("flowbar", if undo { "learn undo" } else { "learn add" });
+        let pressed = self.controller.update(cx, |controller, cx| {
+            if undo {
+                controller.undo_added(cx)
+            } else {
+                controller.add_offered(cx)
+            }
+        });
+        if let Err(reason) = pressed {
+            self.display.refuse(reason, (self.clock)());
+        }
+        cx.notify();
+    }
+
     /// `hookctl state` section `overlay`.
     pub fn state_json(&self) -> Value {
         let ((x, y), (width, height)) = self.frame();
@@ -699,6 +722,7 @@ fn wake_on_pipeline_change(cx: &mut App, controller: &Entity<Controller>) -> Unb
             controller.copied_only(),
             controller.undo_offered(),
             controller.recover_offered(),
+            controller.learn_offer(),
         )
     };
     let mut seen = key(controller.read(cx));

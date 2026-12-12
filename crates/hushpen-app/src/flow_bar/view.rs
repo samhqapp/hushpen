@@ -53,6 +53,8 @@ pub const UNDO_LABEL: &str = "Undo paste";
 pub const UNDO_HOVER: &str = "Undo";
 pub const HISTORY_LABEL: &str = "Open history";
 pub const RECOVER_LABEL: &str = "Recover";
+/// What the pill asking to learn a word says while the pointer is on its Add button.
+pub const LEARN_LABEL: &str = "Add to Dictionary";
 
 /// One bar of a waveform on one frame: its height and its opacity. Every bar is centred on the
 /// pill's middle line, so the wave never moves up or down.
@@ -170,7 +172,8 @@ impl Props {
             BarState::Transcribing if self.preparing() => vec![self.working_text()],
             BarState::Transcribing => Vec::new(),
             BarState::Result => vec![&self.message],
-            BarState::Undo => vec![&self.message, UNDO_HOVER],
+            BarState::Undo | BarState::Learned => vec![&self.message, UNDO_HOVER],
+            BarState::Learn => vec![&self.message, LEARN_LABEL],
             BarState::Cancelled => vec![&self.message, RECOVER_LABEL],
             BarState::Error | BarState::Blocked if self.open_history => {
                 vec![&self.message, HISTORY_LABEL]
@@ -228,7 +231,9 @@ pub fn size_of(props: &Props) -> (f32, f32) {
             2.0 * size::INSET + working::width() + space::SM + line
         }
         BarState::Transcribing => TRANSCRIBING_SIZE.0,
-        BarState::Undo | BarState::Cancelled => 2.0 * ROUND_END + line,
+        BarState::Undo | BarState::Cancelled | BarState::Learn | BarState::Learned => {
+            2.0 * ROUND_END + line
+        }
         BarState::Error | BarState::Blocked if props.open_history => 2.0 * ROUND_END + line,
         BarState::Result | BarState::Error | BarState::Blocked => 2.0 * size::INSET + line,
     };
@@ -239,7 +244,11 @@ pub fn size_of(props: &Props) -> (f32, f32) {
 fn line_room(props: &Props) -> f32 {
     let (width, _) = size_of(props);
     let ends = match props.state {
-        BarState::Listening | BarState::Undo | BarState::Cancelled => 2.0 * ROUND_END,
+        BarState::Listening
+        | BarState::Undo
+        | BarState::Cancelled
+        | BarState::Learn
+        | BarState::Learned => 2.0 * ROUND_END,
         BarState::Error | BarState::Blocked if props.open_history => 2.0 * ROUND_END,
         BarState::Transcribing => 2.0 * size::INSET + working::width() + space::SM,
         _ => 2.0 * size::INSET,
@@ -496,6 +505,36 @@ fn pill_row(props: &Props, bar: Option<&Entity<FlowBar>>, ghost: Option<&Props>)
                 appear,
             )
         }
+        BarState::Learn => {
+            let line = if props.hover {
+                LEARN_LABEL
+            } else {
+                &props.message
+            };
+            balanced(
+                Mark::Learn,
+                "Fixed word",
+                (line, color::TEXT_PRIMARY, room),
+                Round::Add,
+                bar,
+                appear,
+            )
+        }
+        BarState::Learned => {
+            let line = if props.hover {
+                UNDO_HOVER
+            } else {
+                &props.message
+            };
+            balanced(
+                Mark::Done,
+                &props.message,
+                (line, color::TEXT_PRIMARY, room),
+                Round::UndoAdd,
+                bar,
+                appear,
+            )
+        }
         BarState::Error | BarState::Blocked if props.open_history => {
             let line = if props.hover {
                 (HISTORY_LABEL, color::TEXT_PRIMARY, room)
@@ -720,6 +759,8 @@ enum Mark {
     Cancelled,
     Error,
     Blocked,
+    /// A word the user fixed: the Dictionary's book.
+    Learn,
 }
 
 /// The round mark at the left end of a pill that has a button at the right end, so both ends
@@ -736,6 +777,10 @@ fn status_mark(mark: Mark, said: &str, appear: Appear) -> impl IntoElement {
         ),
         Mark::Error => (color::MARK_ERROR, exclamation(color::STATUS_ERROR)),
         Mark::Blocked => (color::MARK_BLOCKED, exclamation(color::STATUS_WARNING)),
+        Mark::Learn => (
+            color::MARK_CANCELLED,
+            glyph(IconName::BookA, color::TEXT_PRIMARY, appear.scale),
+        ),
     };
     circle_place(appear)
         .id(hook::id("flowbar", "mark"))
@@ -755,6 +800,10 @@ enum Round {
     Undo,
     Recover,
     History,
+    /// Adds the fixed word to the Dictionary.
+    Add,
+    /// Takes that Add back.
+    UndoAdd,
 }
 
 impl Round {
@@ -800,6 +849,22 @@ impl Round {
                 color::ROUND_CANCEL_HOVER,
                 color::TEXT_PRIMARY,
             ),
+            Round::Add => (
+                "learn-add",
+                LEARN_LABEL,
+                IconName::Check,
+                color::ROUND_FINISH,
+                color::ROUND_FINISH_HOVER,
+                color::ON_ROUND_FINISH,
+            ),
+            Round::UndoAdd => (
+                "learn-undo",
+                "Undo add",
+                IconName::Undo2,
+                color::ROUND_CANCEL,
+                color::ROUND_CANCEL_HOVER,
+                color::TEXT_PRIMARY,
+            ),
         }
     }
 }
@@ -828,7 +893,7 @@ fn round_button(kind: Round, bar: Option<&Entity<FlowBar>>, appear: Appear) -> i
         .child(face);
     if let Some(bar) = bar {
         let bar = bar.clone();
-        if matches!(kind, Round::Undo | Round::Recover | Round::History) {
+        if !matches!(kind, Round::Cancel | Round::Finish) {
             // The pop-up is only as big as the pill, so a tooltip would be cut off: the
             // pill's own text names the button while the pointer is on it.
             let hovered = bar.clone();
@@ -843,6 +908,8 @@ fn round_button(kind: Round, bar: Option<&Entity<FlowBar>>, appear: Appear) -> i
                 Round::Undo => bar.press_undo(cx),
                 Round::Recover => bar.press_recover(cx),
                 Round::History => bar.open_history(cx),
+                Round::Add => bar.press_learn(false, cx),
+                Round::UndoAdd => bar.press_learn(true, cx),
             });
         });
     }

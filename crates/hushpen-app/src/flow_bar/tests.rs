@@ -1263,3 +1263,28 @@ fn the_loop_sleeps_only_while_nothing_can_show() {
     assert!(!sleeps(true, true, false), "a press ticks");
     assert!(!sleeps(true, false, true), "a window in use ticks");
 }
+
+#[gpui_kit::test]
+fn a_fixed_word_asks_on_the_idle_pill_and_add_then_undo_answer_it(cx: &mut TestAppContext) {
+    use crate::controller::learn_tests::{fix_and_leave, pasted_rig};
+    let (rig, inserter, text) = pasted_rig(cx);
+    let bar = bar_on(cx, rig);
+    fix_and_leave(cx, &bar.rig, &inserter, &text);
+    bar.tick(cx);
+    bar.now.set(10_000 + RESULT_FLASH_MS + 100);
+
+    assert_eq!(bar.state(cx), BarState::Learn);
+    assert_eq!(bar.props(cx).message, "Add \u{201c}Zorvanta\u{201d}?");
+
+    bar.bar.update(cx, |bar, cx| bar.press_learn(false, cx));
+    assert_eq!(bar.state(cx), BarState::Learned);
+    assert_eq!(bar.props(cx).message, "Added \u{201c}Zorvanta\u{201d}");
+    assert_eq!(
+        hushpen_store::dictionary::list(&bar.rig.storage.database).unwrap().len(),
+        1
+    );
+
+    bar.bar.update(cx, |bar, cx| bar.press_learn(true, cx));
+    assert_eq!(bar.state(cx), BarState::Idle);
+    assert!(hushpen_store::dictionary::list(&bar.rig.storage.database).unwrap().is_empty());
+}
