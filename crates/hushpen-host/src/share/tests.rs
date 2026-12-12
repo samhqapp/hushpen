@@ -1,6 +1,5 @@
 use super::http::{Head, Limits, MAX_AUDIO, PER_MINUTE, multipart, respond};
 use super::*;
-use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 #[test]
@@ -395,7 +394,7 @@ fn an_owner_job_stops_a_shared_one_and_goes_first() {
     let holder = Arc::clone(&workers);
     let release = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(100));
-        holder.release_shared(Part::Speech);
+        holder.release(Part::Speech);
     });
     assert!(
         workers.claim(Part::Speech),
@@ -410,7 +409,48 @@ fn an_owner_job_stops_a_shared_one_and_goes_first() {
         !workers.claim(Part::Speech),
         "owner against owner refuses as before"
     );
-    workers.speech_busy.store(false, Ordering::Release);
+    workers.release(Part::Speech);
     assert!(workers.claim_shared(Part::Speech, Duration::ZERO));
+    workers.shutdown();
+}
+
+#[test]
+fn owner_wakes_as_soon_as_the_shared_job_yields() {
+    let folder = tempfile::tempdir().unwrap();
+    let workers = workers(folder.path());
+    let part = Part::Cleanup;
+    assert!(workers.claim_shared(part, Duration::ZERO));
+    std::thread::scope(|scope| {
+        let owner = scope.spawn(|| workers.claim(part));
+        let until = Instant::now() + Duration::from_secs(1);
+        while !workers.owner_waits(part) {
+            assert!(Instant::now() < until, "owner did not reach the wait");
+            std::thread::yield_now();
+        }
+        let released = Instant::now();
+        workers.release(part);
+        assert!(owner.join().unwrap());
+        assert!(released.elapsed() < Duration::from_millis(45));
+        workers.release(part);
+    });
+    workers.shutdown();
+}
+
+#[test]
+fn shared_requests_wake_on_release() {
+    let folder = tempfile::tempdir().unwrap();
+    let workers = workers(folder.path());
+    for part in [Part::Speech, Part::Cleanup] {
+        assert!(workers.claim(part));
+        std::thread::scope(|scope| {
+            let waiter = scope.spawn(|| workers.claim_shared(part, Duration::from_secs(1)));
+            std::thread::sleep(Duration::from_millis(5));
+            let released = Instant::now();
+            workers.release(part);
+            assert!(waiter.join().unwrap());
+            assert!(released.elapsed() < Duration::from_millis(45));
+            workers.release(part);
+        });
+    }
     workers.shutdown();
 }

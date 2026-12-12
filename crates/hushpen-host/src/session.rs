@@ -448,7 +448,7 @@ fn speech(
                         "the host model load timed out",
                     ),
                 };
-                workers.speech_busy.store(false, Ordering::Release);
+                workers.release(Part::Speech);
                 let _ = send(&output, &event.to_json());
             });
             Ok(())
@@ -509,7 +509,7 @@ fn speech(
                 );
                 drop(audio);
                 lock(&jobs).remove(&job);
-                workers.speech_busy.store(false, Ordering::Release);
+                workers.release(Part::Speech);
             });
             Ok(())
         }
@@ -557,7 +557,7 @@ fn speech(
                 );
                 drop(audio);
                 lock(&jobs).remove(&job);
-                workers.speech_busy.store(false, Ordering::Release);
+                workers.release(Part::Speech);
             });
             Ok(())
         }
@@ -714,7 +714,7 @@ fn cleanup(
                         "the host model load timed out",
                     ),
                 };
-                workers.cleanup_busy.store(false, Ordering::Release);
+                workers.release(Part::Cleanup);
                 let _ = send(&output, &event.to_json());
             });
             return Ok(());
@@ -776,7 +776,7 @@ fn cleanup(
         };
         let _ = send(&output, &event.to_json());
         lock(&jobs).remove(&job);
-        workers.cleanup_busy.store(false, Ordering::Release);
+        workers.release(Part::Cleanup);
     });
     Ok(())
 }

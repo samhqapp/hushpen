@@ -22,6 +22,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
 pub(crate) enum Msg {
+    AudioReady,
     Cmd(Cmd),
     Child { generation: u64, event: ChildEvent },
 }
@@ -205,7 +206,7 @@ impl Manager {
                 ChildEvent::Event(event) => self.event(event),
                 ChildEvent::Closed(reason) => self.down(&reason, Restart::Backoff),
             },
-            Msg::Child { .. } => {}
+            Msg::Child { .. } | Msg::AudioReady => {}
         }
     }
 

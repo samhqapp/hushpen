@@ -3735,6 +3735,7 @@ dependencies = [
  "hushpen-core",
  "hushpen-remote",
  "hushpen-store",
+ "notify",
  "serde_json",
  "sys-locale",
  "tempfile",

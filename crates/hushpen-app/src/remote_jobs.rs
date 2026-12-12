@@ -19,9 +19,9 @@ use std::io;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-mod live;
 #[cfg(test)]
 mod host_check;
+mod live;
 mod upload;
 pub(crate) use live::{Capture, LiveJob};
 
@@ -62,19 +62,11 @@ fn retry_cleanup<T, E>(
 
 pub(crate) fn wait_load<T>(
     token: &CancelToken,
-    mut receive: impl FnMut(Duration) -> Option<T>,
+    abort: impl FnOnce() + Send + 'static,
+    receive: impl FnOnce(Duration) -> Option<T>,
 ) -> Option<T> {
-    let deadline = Instant::now() + LOAD_TIMEOUT;
-    while !token.is_cancelled() {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return None;
-        }
-        if let Some(answer) = receive(left.min(Duration::from_millis(50))) {
-            return Some(answer);
-        }
-    }
-    None
+    token.on_cancel(abort);
+    receive(LOAD_TIMEOUT)
 }
 
 /// A device added over SSH tries its direct address this long before the SSH tunnel.
@@ -601,11 +593,14 @@ impl Routing {
                 );
                 let loading = client.load_model(device_load(&load, device));
                 let cancel = client.clone();
-                token.on_cancel(move || {
-                    cancel.abort_load();
-                    let _ = control.shutdown();
-                });
-                let loaded = loading.wait_timeout(LOAD_TIMEOUT);
+                let loaded = wait_load(
+                    &token,
+                    move || {
+                        cancel.abort_load();
+                        let _ = control.shutdown();
+                    },
+                    |wait| loading.wait_timeout(wait),
+                );
                 let outcome = match loaded {
                     Some(Ok(_)) if !token.is_cancelled() => {
                         let sent = Instant::now();
@@ -1132,16 +1127,18 @@ mod tests {
     }
 
     #[test]
-    fn cancelling_a_model_load_stops_waiting_before_the_next_poll() {
+    fn cancelling_a_model_load_wakes_a_single_full_deadline_wait() {
         let token = CancelToken::default();
-        let mut polls = 0;
-        let answer = wait_load::<()>(&token, |wait| {
-            assert!(wait <= Duration::from_millis(50));
-            polls += 1;
-            token.cancel();
-            None
-        });
-        assert_eq!(answer, None);
-        assert_eq!(polls, 1);
+        let (abort, reply) = std::sync::mpsc::channel();
+        let answer = wait_load(
+            &token,
+            move || abort.send(()).unwrap(),
+            |wait| {
+                assert_eq!(wait, LOAD_TIMEOUT);
+                token.cancel();
+                reply.try_recv().ok()
+            },
+        );
+        assert_eq!(answer, Some(()));
     }
 }

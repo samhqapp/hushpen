@@ -13,8 +13,6 @@ use std::sync::Arc;
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
-/// How often a waiting step looks at the cancel token.
-const POLL: Duration = Duration::from_millis(50);
 /// The transport enforces the timeout itself. This is the margin after which the step stops
 /// waiting for a transport that did not.
 const GRACE: Duration = Duration::from_millis(500);
@@ -113,6 +111,14 @@ impl EndpointCleaner {
         token: &CancelToken,
     ) -> Attempt {
         let (sender, receiver) = channel();
+        let sender = Arc::new(sender);
+        // A crashed transport must still disconnect the receiver.
+        let wake = Arc::downgrade(&sender);
+        token.on_cancel(move || {
+            if let Some(sender) = wake.upgrade() {
+                let _ = sender.send(None);
+            }
+        });
         let transport = Arc::clone(&self.transport);
         let config = Config {
             timeout,
@@ -122,35 +128,31 @@ impl EndpointCleaner {
         let spawned = std::thread::Builder::new()
             .name("endpoint-cleanup".into())
             .spawn(move || {
-                let _ = sender.send(transport.complete(&config, &system, &user, tokens));
+                let _ = sender.send(Some(transport.complete(&config, &system, &user, tokens)));
             });
         if spawned.is_err() {
             return Attempt::Failed(ENDPOINT_FAILED.to_owned());
         }
-        loop {
-            match receiver.recv_timeout(POLL) {
-                Ok(Ok(text)) => {
-                    // Online endpoints give no separate server clock.
-                    let wall_ms = super::elapsed_ms(began);
-                    return Attempt::Remote {
-                        text,
-                        compute_ms: wall_ms,
-                        wall_ms,
-                    };
+        let result = if timeout.is_zero() {
+            receiver.recv().map_err(|_| RecvTimeoutError::Disconnected)
+        } else {
+            receiver.recv_timeout((timeout + GRACE).saturating_sub(began.elapsed()))
+        };
+        match result {
+            Ok(None) => Attempt::Cancelled,
+            Ok(Some(Ok(text))) => {
+                // Online endpoints give no separate server clock.
+                let wall_ms = super::elapsed_ms(began);
+                Attempt::Remote {
+                    text,
+                    compute_ms: wall_ms,
+                    wall_ms,
                 }
-                Ok(Err(failure)) if failure.kind == Kind::Timeout => return Attempt::TimedOut,
-                Ok(Err(failure)) => return Attempt::Failed(failure.code().to_owned()),
-                Err(RecvTimeoutError::Disconnected) => {
-                    return Attempt::Failed(ENDPOINT_FAILED.to_owned());
-                }
-                Err(RecvTimeoutError::Timeout) => {}
             }
-            if token.is_cancelled() {
-                return Attempt::Cancelled;
-            }
-            if !timeout.is_zero() && began.elapsed() >= timeout + GRACE {
-                return Attempt::TimedOut;
-            }
+            Ok(Some(Err(failure))) if failure.kind == Kind::Timeout => Attempt::TimedOut,
+            Ok(Some(Err(failure))) => Attempt::Failed(failure.code().to_owned()),
+            Err(RecvTimeoutError::Disconnected) => Attempt::Failed(ENDPOINT_FAILED.to_owned()),
+            Err(RecvTimeoutError::Timeout) => Attempt::TimedOut,
         }
     }
 }
@@ -324,7 +326,7 @@ mod tests {
 
     #[test]
     fn an_indefinite_wait_accepts_an_answer_after_the_grace_period() {
-        let transport = Scripted::new(Ok("late".into()), GRACE + 3 * POLL);
+        let transport = Scripted::new(Ok("late".into()), GRACE + Duration::from_millis(150));
         let attempt =
             cleaner(&transport).clean("text", &[], Duration::ZERO, &CancelToken::default());
         assert!(
@@ -355,6 +357,7 @@ mod tests {
         let began = Instant::now();
         let attempt = cleaner(&transport).clean("text", &[], Duration::ZERO, &token);
         assert_eq!(attempt, Attempt::Cancelled);
-        assert!(began.elapsed() < Duration::from_secs(1));
+        // The transport answers after 3 s; anything well under that proves cancel woke the wait.
+        assert!(began.elapsed() < Duration::from_millis(500));
     }
 }

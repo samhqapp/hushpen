@@ -98,7 +98,12 @@ impl<P: Protocol> Manager<P> {
         self.publish();
     }
 
-    pub(super) fn send_job(&mut self, job: u64, work: &P::Work, reply: Sender<Reply<P>>) {
+    pub(super) fn send_job(
+        &mut self,
+        job: u64,
+        work: &P::Work,
+        reply: std::sync::Arc<Sender<Reply<P>>>,
+    ) {
         // After a restart that left the model unloaded, the new child learns the model here.
         if self.running.as_ref().is_some_and(|r| !r.configured)
             && let Some(spec) = self.current.clone()
