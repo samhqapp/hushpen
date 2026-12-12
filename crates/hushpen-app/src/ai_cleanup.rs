@@ -15,7 +15,9 @@ use hushpen_core::cleanup::guard;
 use hushpen_core::cleanup::outcome::Outcome;
 use hushpen_core::cleanup::pieces::pieces;
 use hushpen_core::error::{LLM_GUARD_REJECTED, LLM_UNAVAILABLE};
-use hushpen_core::llm_prompt::{Profile, PromptFamily, Target, Tuned, cleanup_prompt};
+use hushpen_core::llm_prompt::{
+    Profile, PromptFamily, Target, Tuned, cleanup_prompt, finish_cleanup,
+};
 use hushpen_core::online::Service;
 use hushpen_core::remote::ONLINE;
 use hushpen_engine::{LlmClient, LlmLoaded, LlmOutcome, LlmSpec, LlmState, LlmWork};
@@ -960,6 +962,14 @@ impl Cleaner for HostCleaner {
 impl HostCleaner {
     fn work(&self, work: LlmWork, timeout: Duration, token: &CancelToken, remote: bool) -> Attempt {
         let started = Instant::now();
+        let cleanup = match &work {
+            LlmWork::Cleanup { system, user, .. } => Some((system.clone(), user.clone())),
+            LlmWork::Command { .. } => None,
+        };
+        let finish = |text: String| match &cleanup {
+            Some((system, user)) => finish_cleanup(system, user, text),
+            None => text,
+        };
         let handle = self.client.run(work);
         let id = handle.id();
         // on_cancel holds one hook: a second hook on this token while we wait would leave the
@@ -976,11 +986,11 @@ impl HostCleaner {
         };
         match outcome {
             Some(LlmOutcome::Done(done)) if remote => Attempt::Remote {
-                text: done.text,
+                text: finish(done.text),
                 compute_ms: done.stats.ms,
                 wall_ms: elapsed_ms(started),
             },
-            Some(LlmOutcome::Done(done)) => Attempt::Done(done.text),
+            Some(LlmOutcome::Done(done)) => Attempt::Done(finish(done.text)),
             Some(LlmOutcome::Cancelled) => Attempt::Cancelled,
             Some(LlmOutcome::Failed(failure)) => Attempt::Failed(failure.code),
             None => {

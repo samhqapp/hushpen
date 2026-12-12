@@ -12,6 +12,7 @@ use gpui_kit::Context;
 use hushpen_core::dictation::{Cue, State};
 use hushpen_core::dictionary;
 use hushpen_core::error::{CLEAN_NO_SELECTION, LLM_UNAVAILABLE};
+use hushpen_core::llm_prompt::Tuned;
 use hushpen_platform::insert::Target;
 use std::sync::Arc;
 
@@ -136,7 +137,11 @@ impl Controller {
                 .unbounded_send((seq, TidyStep::Cleaned(Ok(rule))));
             return;
         }
-        let cleaner = self.cleanup_cleaner(self.tidying.as_ref().map(|t| t.target.label.as_str()));
+        // A selection is written text: it gets a proofread, never the dictation profile's style.
+        let cleaner = self.cleanup_cleaner(None).map(|mut cleaner| {
+            cleaner.set_profile(Tuned::selection());
+            cleaner
+        });
         let timeout = if self.ai_uses_endpoint() {
             self.ai_timeout()
         } else {

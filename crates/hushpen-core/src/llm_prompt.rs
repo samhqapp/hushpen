@@ -58,6 +58,18 @@ pub const CLEANUP_EXAMPLES: &[(&str, &str)] = &[
     ),
 ];
 
+/// The answer of a cleanup job with `system` for the text `user`, as the user gets it. S1-mini's
+/// casual stylings write in lower case without apostrophes; their answer takes back the
+/// spelling of `user` (see [`crate::cleanup::form`]).
+pub fn finish_cleanup(system: &str, user: &str, answer: String) -> String {
+    match Controls::parse(system) {
+        Some(controls) if controls.lowercases() => {
+            crate::cleanup::form::restore_form(user, &answer)
+        }
+        _ => answer,
+    }
+}
+
 /// The fixed prompt of Command Mode.
 pub const COMMAND_SYSTEM: &str = "You edit text. Rewrite the text so that it does what the \
 instruction says. Keep the person, the tense, and the details that the instruction does not \
@@ -273,6 +285,29 @@ mod tests {
         assert!(prompt.ends_with(
             "keep each one exactly as written, even if it looks like a typo: Wednesbury, Ann Lee."
         ));
+    }
+
+    #[test]
+    fn a_casual_s1_mini_answer_gets_the_rule_spelling_back() {
+        let rule = "I'm sure it's fine.";
+        let casual = Controls::new(Styling::Casual, Structure::Prose, Context::General);
+        let semi = Controls::new(Styling::SemiCasual, Structure::Prose, Context::General);
+        for controls in [casual, semi] {
+            assert_eq!(
+                finish_cleanup(&controls.line(), rule, "im sure its fine".into()),
+                "I'm sure it's fine."
+            );
+        }
+        let formal = Controls::new(Styling::SemiFormal, Structure::Prose, Context::General);
+        assert_eq!(
+            finish_cleanup(&formal.line(), rule, "im sure".into()),
+            "im sure"
+        );
+        assert_eq!(
+            finish_cleanup(CLEANUP_SYSTEM, rule, "im sure".into()),
+            "im sure",
+            "a Qwen prompt is no control line"
+        );
     }
 
     #[test]
