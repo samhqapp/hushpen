@@ -41,9 +41,10 @@ pub(super) fn timing_rows(row: &Row) -> Vec<(&'static str, &'static str, String)
         rows.push(("duration", label, clip_duration(row.duration_ms)));
     }
     let total = row.process_ms.filter(|&ms| ms > 0);
+    let budget = super::timing::wait_budget(total, super::timing::stages(row).map(|s| s.ms));
     for stage in super::timing::stages(row) {
         let mut value = elapsed_seconds(stage.ms);
-        if let Some(ms) = total {
+        if let Some(ms) = budget {
             value.push_str(&format!(" ({}% of wait)", stage.percent(ms)));
         }
         rows.push((stage.key, stage.label, value));
