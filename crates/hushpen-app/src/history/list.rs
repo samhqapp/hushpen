@@ -1,11 +1,34 @@
 //! The list of the History view: the page reads, the search, and the rows that are drawn.
 
-use super::{History, PAGE, ROW_HEIGHT};
+use super::{History, PAGE, ROW_HEIGHT, Strip};
 use crate::hook;
 use gpui_kit::{Context, FocusHandle, Point, Window, px};
 use hushpen_store::history::{self, Row};
+use hushpen_store::suggestion;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::time::Instant;
+
+/// The height of one suggestion strip under a row.
+pub const STRIP_HEIGHT: f32 = crate::theme::size::ROW_MIN_HEIGHT;
+
+/// What the user said to a suggestion strip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    Add,
+    Never,
+    Hide,
+}
+
+impl Answer {
+    fn key(self) -> &'static str {
+        match self {
+            Answer::Add => "suggestion add",
+            Answer::Never => "suggestion never",
+            Answer::Hide => "suggestion hide",
+        }
+    }
+}
 
 /// Where the first row starts below the top of the scrolled content, and the most that banners
 /// can add to that.
@@ -33,10 +56,81 @@ impl History {
     /// hundreds of rows would take a whole frame to lay out.
     pub fn window_rows(&self) -> Range<usize> {
         let scrolled = self.scrolled();
-        let first = ((scrolled - LIST_TOP_MAX) / ROW_HEIGHT).floor().max(0.0) as usize;
-        let last = ((scrolled + self.viewport()) / ROW_HEIGHT).ceil().max(0.0) as usize;
+        let (first, last) = if self.suggestions.is_empty() {
+            (
+                ((scrolled - LIST_TOP_MAX) / ROW_HEIGHT).floor().max(0.0) as usize,
+                ((scrolled + self.viewport()) / ROW_HEIGHT).ceil().max(0.0) as usize,
+            )
+        } else {
+            (
+                self.row_at(scrolled - LIST_TOP_MAX),
+                self.row_at(scrolled + self.viewport()) + 1,
+            )
+        };
         let end = (last + BUFFER).min(self.rows.len());
         first.saturating_sub(BUFFER).min(end)..end
+    }
+
+    /// The index of the row at `y` below the first row, when rows have strips under them.
+    fn row_at(&self, y: f32) -> usize {
+        let mut bottom = 0.0;
+        for (index, row) in self.rows.iter().enumerate() {
+            bottom += self.row_height(&row.id);
+            if bottom > y {
+                return index;
+            }
+        }
+        self.rows.len()
+    }
+
+    /// The open suggestions under a row.
+    pub fn strips(&self, id: &str) -> &[Strip] {
+        self.suggestions.get(id).map_or(&[], Vec::as_slice)
+    }
+
+    /// A row and the suggestion strips under it.
+    fn row_height(&self, id: &str) -> f32 {
+        ROW_HEIGHT + self.strips(id).len() as f32 * STRIP_HEIGHT
+    }
+
+    /// The height of these rows with their strips, for the space that stands in for them.
+    pub fn rows_height(&self, rows: Range<usize>) -> f32 {
+        self.rows[rows].iter().map(|row| self.row_height(&row.id)).sum()
+    }
+
+    /// Reads the open suggestions again. Focus handles of suggestions that stay are kept.
+    fn load_suggestions(&mut self, cx: &mut Context<Self>) {
+        let open = suggestion::open(&self.storage.database).unwrap_or_else(|error| {
+            log::warn!("the suggestions could not be read: {error}");
+            Vec::new()
+        });
+        let mut old: HashMap<i64, [FocusHandle; 3]> = self
+            .suggestions
+            .drain()
+            .flat_map(|(_, strips)| strips)
+            .map(|strip| (strip.suggestion.id, strip.focus))
+            .collect();
+        for suggestion in open {
+            let focus = old
+                .remove(&suggestion.id)
+                .unwrap_or_else(|| std::array::from_fn(|_| cx.focus_handle().tab_stop(true)));
+            self.suggestions
+                .entry(suggestion.transcript_id.clone())
+                .or_default()
+                .push(Strip { suggestion, focus });
+        }
+    }
+
+    /// Add, Never, or ✕ on a suggestion strip.
+    pub fn answer_suggestion(&mut self, id: i64, answer: Answer, cx: &mut Context<Self>) {
+        let done = self.controller.update(cx, |controller, cx| match answer {
+            Answer::Add => controller.add_suggestion(id, cx),
+            Answer::Never => controller.dismiss_suggestion(id, true, cx),
+            Answer::Hide => controller.dismiss_suggestion(id, false, cx),
+        });
+        hook::record_event("history", answer.key());
+        self.message = done.err();
+        cx.notify();
     }
 
     /// True when the end of the loaded rows is on the screen and there are more to load. The
@@ -59,8 +153,8 @@ impl History {
     /// Scrolls so that the row shows, and gives its focus handle.
     pub fn reveal_row(&self, index: usize) -> Option<FocusHandle> {
         let handle = self.row_focus.get(index)?.clone();
-        let top = LIST_TOP + index as f32 * ROW_HEIGHT;
-        let bottom = top + ROW_HEIGHT;
+        let top = LIST_TOP + self.rows_height(0..index);
+        let bottom = top + self.row_height(&self.rows[index].id);
         let (scrolled, viewport) = (self.scrolled(), self.viewport());
         let target = if top < scrolled {
             Some(top - ROW_HEIGHT / 2.0)
@@ -94,6 +188,7 @@ impl History {
         self.search_ms = started.elapsed().as_secs_f64() * 1000.0;
         self.asked_at.set(0.0);
         self.total = history::count(&self.storage.database).unwrap_or(0);
+        self.load_suggestions(cx);
         while self.row_focus.len() < self.rows.len() {
             self.row_focus.push(cx.focus_handle().tab_stop(true));
         }
