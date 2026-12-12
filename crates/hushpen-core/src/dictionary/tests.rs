@@ -1,6 +1,32 @@
 use super::*;
 use crate::cleanup::{Options, clean};
 
+#[test]
+fn edits_need_shared_context_and_preserve_names_and_software_spelling() {
+    for (heard, write) in [
+        ("jose", "José"),
+        ("node jay ess", "Node.js"),
+        ("sea plus plus", "C++"),
+    ] {
+        assert_eq!(
+            correction(
+                &format!("Please ask {heard}."),
+                &format!("Please ask {write}.")
+            ),
+            Some((write.into(), heard.into()))
+        );
+    }
+    for edited in [
+        "Different text",
+        "Send to Jo!",
+        "Send to",
+        "Send to a@b.c",
+        "Send to 321",
+    ] {
+        assert_eq!(correction("Send to Jo.", edited), None);
+    }
+}
+
 fn word(id: i64, phrase: &str) -> Entry {
     Entry {
         id,

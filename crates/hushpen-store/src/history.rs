@@ -449,6 +449,18 @@ pub fn count(db: &Database) -> Result<i64> {
         .query_row("SELECT count(*) FROM transcript", [], |row| row.get(0))?)
 }
 
+pub fn latest_dictation_text(db: &Database) -> Result<Option<String>> {
+    Ok(db
+        .connection()
+        .query_row(
+            "SELECT final_text FROM transcript WHERE kind = 'dictation' AND status = 'completed'
+         AND final_text IS NOT NULL ORDER BY created_at DESC, id DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
 /// The newest row, or `None` for an empty history.
 pub fn newest(db: &Database) -> Result<Option<Row>> {
     Ok(db

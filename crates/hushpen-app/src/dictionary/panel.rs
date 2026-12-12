@@ -70,6 +70,17 @@ pub fn render(dictionary: &Entity<Dictionary>, cx: &mut App) -> impl IntoElement
             None,
         ));
     }
+    if editing.is_none() {
+        let target = dictionary.clone();
+        group_rows.push(ui::row(palette)
+            .child(ui::named_lines(palette, hook::id("dictionary", "learn.title"),
+                "Learn a correction".to_owned(), Some((hook::id("dictionary", "learn.help"),
+                "Copy your corrected last dictation. Review the change above, then choose Add.".into()))))
+            .child(ui::button(palette, hook::id("dictionary", "learn"), "Compare clipboard", Kind::Plain,
+                Some(&dictionary.read(cx).learn_focus), true, move |window, cx| {
+                    target.update(cx, |me, cx| me.learn_from_copy(window, cx));
+                })).into_any_element());
+    }
     if rows.is_empty() {
         group_rows.push(ui::notice_row(
             palette,
