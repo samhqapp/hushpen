@@ -22,6 +22,13 @@ fn fillers_go_but_like_stays_when_it_carries_meaning() {
 }
 
 #[test]
+fn a_you_know_that_asks_stays_so_a_statement_keeps_its_meaning() {
+    assert_eq!(on("it is fast, you know?"), "It is fast, you know?");
+    assert_eq!(on("it is fast, you know. ok"), "It is fast. Ok.");
+    assert_eq!(on("it is fast, like?"), "It is fast, like?");
+}
+
+#[test]
 fn repeated_words_collapse_except_allowed_doubles() {
     assert_eq!(on("the the cat sat"), "The cat sat.");
     assert_eq!(

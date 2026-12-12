@@ -20,7 +20,7 @@ pub(crate) const RULE: &str =
 
 #[derive(Default)]
 pub(crate) struct Calls {
-    profile: Option<Tuned>,
+    pub(crate) profile: Option<Tuned>,
     pub(crate) asked: usize,
     pub(crate) seen: Vec<(String, Duration)>,
     /// The dictionary words each cleanup was told to keep.

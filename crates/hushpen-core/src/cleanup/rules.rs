@@ -144,7 +144,9 @@ fn remove_fillers(tokens: Vec<Tok>) -> Vec<Tok> {
             continue;
         };
         let after = tokens.get(at + len);
-        if matches!(kind, Filler::WhenSet) && !(is_pause(out.last()) && is_pause(after)) {
+        // "..., you know?" asks the listener; without it a statement would end in "?".
+        let asks = matches!(after, Some(Tok::Punct(mark)) if mark.starts_with('?'));
+        if matches!(kind, Filler::WhenSet) && (asks || !(is_pause(out.last()) && is_pause(after))) {
             out.push(tokens[at].clone());
             at += 1;
             continue;

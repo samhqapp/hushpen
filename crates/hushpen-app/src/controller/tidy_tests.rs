@@ -5,6 +5,7 @@ use crate::ai_cleanup::Attempt;
 use gpui_kit::TestAppContext;
 use hushpen_core::dictation::{AppEvent, Cue};
 use hushpen_core::insert::Chord;
+use hushpen_core::llm_prompt::Tuned;
 use serde_json::json;
 use std::sync::Arc;
 
@@ -54,6 +55,22 @@ fn the_ai_cleanup_runs_on_the_rule_text_when_it_is_on(cx: &mut TestAppContext) {
 
     assert_eq!(calls.lock().unwrap().seen[0].0, RULE);
     assert_eq!(pasted(&inserter), [corrected]);
+}
+
+#[gpui_kit::test]
+fn a_selection_is_proofread_and_never_gets_the_dictation_style(cx: &mut TestAppContext) {
+    let (rig, _) = setup(cx, Some(SPOKEN));
+    for (key, value) in [
+        ("cleanup.profile", json!("message")),
+        ("cleanup.profileEdits", json!({"message.styling": "casual"})),
+    ] {
+        rig.storage.settings.set(key, value).unwrap();
+    }
+    let calls = ai_answers(cx, &rig, Attempt::Done(RULE.into()), Ok(()));
+
+    press(cx, &rig);
+
+    assert_eq!(calls.lock().unwrap().profile, Some(Tuned::selection()));
 }
 
 #[gpui_kit::test]
