@@ -117,7 +117,7 @@ fn runner(ear: Ear, runs: Arc<Mutex<Vec<TranscribeSpec>>>) -> Runner {
     })
 }
 
-/// The window on Settings, with the row and the sheet attached.
+/// The window on Settings > Audio, with the row and the sheet attached.
 fn rig(cx: &mut TestAppContext, ear: Ear) -> Rig {
     let tmp = tempfile::tempdir().unwrap();
     let storage =
@@ -185,6 +185,7 @@ fn rig(cx: &mut TestAppContext, ear: Ear) -> Rig {
         _tmp: tmp,
     };
     render(cx, &rig);
+    click(cx, &rig, "sidebar.settings.audio");
     rig
 }
 
