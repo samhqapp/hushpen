@@ -650,3 +650,33 @@ fn in_use_names_the_local_model_and_edits_the_idle_rule(cx: &mut TestAppContext)
         "Always loaded"
     );
 }
+
+#[gpui_kit::test]
+fn in_use_survives_rapid_reversals_with_and_without_reduced_motion(cx: &mut TestAppContext) {
+    let (rig, _) = rig(cx);
+    let handle = window(cx, &rig);
+    for reduce in [true, false] {
+        cx.update(|cx| cx.set_reduce_motion(reduce));
+        // Open, fold, open, fold with no frames to settle in between.
+        for _ in 0..2 {
+            click(cx, handle, "models.toggle.inUse");
+            click(cx, handle, "models.toggle.inUse");
+        }
+        cx.run_until_parked();
+        render(cx, handle);
+        assert!(
+            !present(cx, handle, "models.inUse.runsOn.value"),
+            "an even number of clicks ends folded (reduce motion {reduce})"
+        );
+        click(cx, handle, "models.toggle.inUse");
+        cx.run_until_parked();
+        render(cx, handle);
+        assert!(
+            present(cx, handle, "models.inUse.runsOn.value"),
+            "one more click opens it (reduce motion {reduce})"
+        );
+        click(cx, handle, "models.toggle.inUse");
+        cx.run_until_parked();
+        render(cx, handle);
+    }
+}

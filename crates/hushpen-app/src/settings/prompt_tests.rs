@@ -488,3 +488,32 @@ fn the_endpoint_sheet_names_the_tag_rule_it_sends(cx: &mut TestAppContext) {
     );
     assert!(!present(cx, &rig, "settings.cleanup.prompt.examples"));
 }
+
+#[gpui_kit::test]
+fn the_profile_cards_work_from_the_keyboard_and_snap_open_with_reduced_motion(
+    cx: &mut TestAppContext,
+) {
+    let rig = open(cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    // The click only gives the card focus here; the keys below do the work.
+    click(cx, &rig, "settings.cleanup.card.email.toggle");
+    assert!(present(cx, &rig, "settings.cleanup.card.email.preview"));
+    press(cx, &rig, "space");
+    assert!(
+        !present(cx, &rig, "settings.cleanup.card.email.preview"),
+        "Space folds the focused card in one frame"
+    );
+    press(cx, &rig, "enter");
+    assert!(
+        present(cx, &rig, "settings.cleanup.card.email.preview"),
+        "Enter opens it again"
+    );
+    // Tab goes to View…, then Use profile; Enter there picks the profile.
+    press(cx, &rig, "tab");
+    press(cx, &rig, "tab");
+    press(cx, &rig, "enter");
+    assert_eq!(
+        rig.storage.settings.get(PROFILE_SETTING),
+        Some(json!("email"))
+    );
+}
