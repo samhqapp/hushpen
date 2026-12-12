@@ -2,13 +2,12 @@ use super::{Output, Workers, finish_speech, invalid, lock, send};
 use hound::{SampleFormat, WavSpec, WavWriter};
 use hushpen_core::dictation::{PAIRED_CAPTURE_TIMEOUT, PAIRED_WAV_BYTES};
 use hushpen_core::protocol::Event;
-use hushpen_engine::{JobOutcome, TranscribeSpec};
+use hushpen_engine::{JobOutcome, PartialSink, TranscribeSpec};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, BufWriter};
 use std::path::Path;
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -18,6 +17,17 @@ pub(super) struct Input {
     writer: WavWriter<BufWriter<File>>,
     bytes: u64,
     until: Instant,
+}
+
+fn partial_sink(
+    latest: Arc<Mutex<Option<String>>>,
+) -> (PartialSink, std::sync::mpsc::Receiver<()>) {
+    let (wake, updates) = std::sync::mpsc::sync_channel(1);
+    let sink = Arc::new(move |text| {
+        *lock(&latest) = Some(text);
+        let _ = wake.try_send(());
+    });
+    (sink, updates)
 }
 
 impl Input {
@@ -65,14 +75,14 @@ impl Input {
         }
         let activity = workers.job_started();
         let latest = Arc::new(Mutex::new(None));
-        let partial = Arc::clone(&latest);
+        let (partial, updates) = partial_sink(Arc::clone(&latest));
         let handle = workers.speech.transcribe_live(
             TranscribeSpec {
                 wav_path: audio.path().into(),
                 language,
                 prompt,
             },
-            Arc::new(move |text| *lock(&partial) = Some(text)),
+            partial,
         );
         let worker_job = handle.id();
         lock(jobs).insert(job, worker_job);
@@ -82,8 +92,22 @@ impl Input {
         let until = Instant::now() + PAIRED_CAPTURE_TIMEOUT;
         std::thread::spawn(move || {
             let _activity = activity;
+            let deadline = until + Duration::from_secs(300);
+            // The supervisor drops the partial sink when it settles the job.
             let outcome = loop {
-                let outcome = handle.wait_timeout(Duration::from_millis(25));
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    handle.cancel();
+                    break JobOutcome::Cancelled;
+                }
+                if updates.recv_timeout(left).is_err() {
+                    break handle
+                        .wait_timeout(deadline.saturating_duration_since(Instant::now()))
+                        .unwrap_or_else(|| {
+                            handle.cancel();
+                            JobOutcome::Cancelled
+                        });
+                }
                 let text = lock(&latest).take();
                 if let Some(text) = text
                     && send(&output, &Event::Partial { job, text }.to_json()).is_err()
@@ -91,18 +115,11 @@ impl Input {
                     handle.cancel();
                     break JobOutcome::Cancelled;
                 }
-                if let Some(outcome) = outcome {
-                    break outcome;
-                }
-                if Instant::now() > until + Duration::from_secs(300) {
-                    handle.cancel();
-                    break JobOutcome::Cancelled;
-                }
             };
             finish_speech(outcome, job, &output);
             drop(audio);
             lock(&jobs).remove(&job);
-            workers.speech_busy.store(false, Ordering::Release);
+            workers.release(hushpen_core::remote::manage::Part::Speech);
         });
         Ok(Self {
             job,
@@ -138,4 +155,19 @@ impl Input {
         workers.speech.finish_live(self.worker_job);
         Ok(())
     }
+}
+
+#[test]
+fn partials_wake_immediately_and_completion_disconnects() {
+    let latest = Arc::new(Mutex::new(None));
+    let (send, updates) = partial_sink(latest.clone());
+    send("one".into());
+    send("one two".into());
+    assert_eq!(updates.try_recv(), Ok(()));
+    assert_eq!(lock(&latest).take().as_deref(), Some("one two"));
+    drop(send);
+    assert_eq!(
+        updates.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Disconnected)
+    );
 }

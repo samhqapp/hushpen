@@ -159,7 +159,7 @@ pub(crate) enum Cmd<P: Protocol> {
     Run {
         job: u64,
         work: P::Work,
-        reply: Sender<Reply<P>>,
+        reply: Arc<Sender<Reply<P>>>,
     },
     Cancel {
         job: u64,
@@ -270,6 +270,11 @@ impl<P: Protocol> WorkerClient<P> {
         self.inner.shared.lock().clone()
     }
 
+    /// Recheck wait_for predicates when an external cancellation flag changes.
+    pub fn wake_waiters(&self) {
+        self.inner.shared.update(|_| {});
+    }
+
     /// Blocks until `ready` is true for the status or `timeout` passes. Returns whether it held.
     pub fn wait_for(&self, timeout: Duration, ready: impl Fn(&WorkerStatus) -> bool) -> bool {
         let deadline = Instant::now() + timeout;
@@ -315,8 +320,11 @@ impl<P: Protocol> WorkerClient<P> {
     pub fn run(&self, work: P::Work) -> JobHandle<P> {
         let job = self.inner.next_job.fetch_add(1, Ordering::Relaxed);
         let (reply, answer) = mpsc::channel();
+        let reply = Arc::new(reply);
+        let wake = Arc::downgrade(&reply);
         let sent = self.send(Cmd::Run { job, work, reply });
         JobHandle {
+            wake,
             job,
             client: self.clone(),
             answer,
@@ -397,6 +405,7 @@ impl<P: Protocol> LoadHandle<P> {
 
 /// One running or finished job.
 pub struct JobHandle<P: Protocol> {
+    wake: std::sync::Weak<Sender<Reply<P>>>,
     job: u64,
     client: WorkerClient<P>,
     answer: Receiver<Reply<P>>,
@@ -404,6 +413,19 @@ pub struct JobHandle<P: Protocol> {
 }
 
 impl<P: Protocol> JobHandle<P> {
+    /// Let the caller stop waiting immediately while the supervisor enforces cancel grace.
+    pub fn cancel_hook(&self) -> impl FnOnce() + Send + 'static + use<P> {
+        let wake = self.wake.clone();
+        let client = self.client.clone();
+        let job = self.job;
+        move || {
+            if let Some(reply) = wake.upgrade() {
+                let _ = reply.send(Reply::End(Outcome::Cancelled));
+            }
+            client.cancel(job);
+        }
+    }
+
     pub fn id(&self) -> u64 {
         self.job
     }

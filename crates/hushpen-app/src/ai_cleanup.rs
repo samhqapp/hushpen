@@ -693,15 +693,13 @@ impl RoutedCleaner {
     /// first, and given up to [`LOCAL_START`] to load its model.
     fn local(&self, token: &CancelToken) -> Option<HostCleaner> {
         let (client, spec) = self.host.ensure_started()?;
-        let deadline = Instant::now() + LOCAL_START;
-        while !token.is_cancelled() && Instant::now() < deadline {
-            let status = client.status();
-            if status.model.is_some() || matches!(status.state, LlmState::Ready | LlmState::Stopped)
-            {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
+        let wake = client.clone();
+        token.on_cancel(move || wake.wake_waiters());
+        client.wait_for(LOCAL_START, |status| {
+            token.is_cancelled()
+                || status.model.is_some()
+                || matches!(status.state, LlmState::Ready | LlmState::Stopped)
+        });
         Some(HostCleaner {
             client,
             spec,
@@ -722,6 +720,7 @@ impl RoutedCleaner {
             ModelKind::Cleanup,
             token,
             |device, stream| {
+                let control = stream.control();
                 let client = LlmClient::start_link(
                     Link::Remote(
                         RemoteSpec::new(stream, hushpen_remote::WorkerKind::Cleanup)
@@ -736,8 +735,15 @@ impl RoutedCleaner {
                     profile: self.profile.clone(),
                 };
                 let loading = client.load_model(self.spec.clone());
-                let loaded =
-                    crate::remote_jobs::wait_load(token, |wait| loading.wait_timeout(wait));
+                let cancel = client.clone();
+                let loaded = crate::remote_jobs::wait_load(
+                    token,
+                    move || {
+                        cancel.abort_load();
+                        let _ = control.shutdown();
+                    },
+                    |wait| loading.wait_timeout(wait),
+                );
                 let attempt = match loaded {
                     Some(Ok(_)) if !token.is_cancelled() => {
                         match cleaner.work(work.clone(), timeout, token, true) {
@@ -956,17 +962,13 @@ impl HostCleaner {
         let started = Instant::now();
         let handle = self.client.run(work);
         let id = handle.id();
-        let client = self.client.clone();
-        token.on_cancel(move || client.cancel(id));
+        token.on_cancel(handle.cancel_hook());
         let outcome = if timeout.is_zero() {
-            loop {
-                if token.is_cancelled() {
-                    return Attempt::Cancelled;
-                }
-                if let Some(outcome) = handle.wait_timeout(Duration::from_millis(50)) {
-                    break Some(outcome);
-                }
+            let outcome = handle.wait();
+            if token.is_cancelled() {
+                return Attempt::Cancelled;
             }
+            Some(outcome)
         } else {
             handle.wait_timeout(timeout)
         };
@@ -981,7 +983,7 @@ impl HostCleaner {
             Some(LlmOutcome::Failed(failure)) => Attempt::Failed(failure.code),
             None => {
                 // The old text stays now; the worker settles the cancel on its own time.
-                handle.cancel();
+                self.client.cancel(id);
                 if token.is_cancelled() {
                     Attempt::Cancelled
                 } else {
@@ -1350,6 +1352,35 @@ mod tests {
             prepared.expect("prepare returns at once while the model loads"),
             Err(LLM_UNAVAILABLE.to_owned())
         );
+    }
+
+    #[test]
+    fn cancellation_wakes_startup_and_indefinite_cleanup() {
+        let (client, cleaner) = idle_cleaner("s1-mini", Tuned::built_in(Profile::General));
+        let token = CancelToken::default();
+        let wake = client.clone();
+        token.on_cancel(move || wake.wake_waiters());
+        let (started, waiting) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let waiter = scope.spawn(|| {
+                client.wait_for(Duration::from_secs(1), |_| {
+                    started.send(()).unwrap();
+                    token.is_cancelled()
+                })
+            });
+            waiting.recv().unwrap();
+            let start = Instant::now();
+            token.cancel();
+            assert!(waiter.join().unwrap());
+            assert!(start.elapsed() < Duration::from_millis(24));
+        });
+        let start = Instant::now();
+        assert_eq!(
+            cleaner.clean("text", &[], Duration::ZERO, &token),
+            Attempt::Cancelled
+        );
+        assert!(start.elapsed() < Duration::from_millis(45));
+        client.shutdown();
     }
 
     fn idle_cleaner(model: &str, profile: Tuned) -> (LlmClient, HostCleaner) {

@@ -169,10 +169,7 @@ fn load(
     }
     let _activity = workers.job_started();
     let loaded = load_claimed(workers, data, part, path);
-    match part {
-        Part::Speech => workers.speech_busy.store(false, Ordering::Release),
-        Part::Cleanup => workers.cleanup_busy.store(false, Ordering::Release),
-    }
+    workers.release(part);
     loaded?;
     remember(data, part, file);
     Ok(())
@@ -288,7 +285,7 @@ fn set_options(
             if !workers.cleanup_busy.swap(true, Ordering::AcqRel) {
                 break;
             }
-            workers.speech_busy.store(false, Ordering::Release);
+            workers.release(Part::Speech);
         }
         if Instant::now() >= until {
             return Err(io::Error::other(
@@ -298,8 +295,8 @@ fn set_options(
         std::thread::sleep(Duration::from_millis(50));
     }
     let result = apply_options(workers, data, run_on, threads, pick);
-    workers.cleanup_busy.store(false, Ordering::Release);
-    workers.speech_busy.store(false, Ordering::Release);
+    workers.release(Part::Cleanup);
+    workers.release(Part::Speech);
     result
 }
 
@@ -666,7 +663,7 @@ mod tests {
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 std::thread::sleep(Duration::from_millis(75));
-                workers.speech_busy.store(false, Ordering::Release);
+                workers.release(Part::Speech);
             });
             set_options(&workers, data, RunOn::Auto, Some(1)).unwrap();
             assert!(!workers.speech_busy.load(Ordering::Acquire));

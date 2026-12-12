@@ -385,7 +385,7 @@ struct Hold<'a>(&'a Workers, Part);
 
 impl Drop for Hold<'_> {
     fn drop(&mut self) {
-        self.0.release_shared(self.1);
+        self.0.release(self.1);
     }
 }
 

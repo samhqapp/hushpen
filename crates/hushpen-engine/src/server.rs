@@ -23,7 +23,6 @@ use std::collections::hash_map::Entry;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
@@ -53,7 +52,39 @@ type Output = Arc<Mutex<Box<dyn Write + Send>>>;
 struct JobEntry {
     cancel: CancelFlag,
     started: bool,
-    capture_closed: Option<Arc<AtomicBool>>,
+    capture_closed: Option<Arc<Capture>>,
+}
+
+struct Capture {
+    closed: std::sync::atomic::AtomicBool,
+    wake: mpsc::SyncSender<()>,
+    ready: Mutex<Receiver<()>>,
+}
+
+impl Capture {
+    fn new() -> Self {
+        let (wake, ready) = mpsc::sync_channel(1);
+        Self {
+            closed: false.into(),
+            wake,
+            ready: Mutex::new(ready),
+        }
+    }
+
+    fn finish(&self) {
+        self.closed
+            .store(true, std::sync::atomic::Ordering::Release);
+        let _ = self.wake.try_send(());
+    }
+}
+
+impl JobEntry {
+    fn cancel(&self) {
+        self.cancel.cancel();
+        if let Some(capture) = &self.capture_closed {
+            capture.finish();
+        }
+    }
 }
 
 type Jobs = Arc<Mutex<HashMap<u64, JobEntry>>>;
@@ -76,7 +107,7 @@ enum Work {
         job: u64,
         wav_path: PathBuf,
         options: TranscribeOptions,
-        capture_closed: Option<Arc<AtomicBool>>,
+        capture_closed: Option<Arc<Capture>>,
     },
     Import {
         job: u64,
@@ -107,7 +138,7 @@ pub fn serve(input: impl Read, output: impl Write + Send + 'static, config: Serv
     let code = read_requests(input, &output, &jobs, &work_tx, &config);
 
     for entry in lock(&jobs).values() {
-        entry.cancel.cancel();
+        entry.cancel();
     }
     drop(work_tx);
     // A job that ignores its flag must not keep the child alive: the process exits anyway.
@@ -214,7 +245,7 @@ fn read_requests(
                 language,
                 prompt,
             } => {
-                let closed = Arc::new(AtomicBool::new(false));
+                let closed = Arc::new(Capture::new());
                 if register(jobs, job, output, Some(Arc::clone(&closed))) {
                     let _ = work.send(Work::Transcribe {
                         job,
@@ -233,7 +264,7 @@ fn read_requests(
                     .get(&job)
                     .and_then(|entry| entry.capture_closed.as_ref())
                 {
-                    closed.store(true, Ordering::Release);
+                    closed.finish();
                 }
             }
             Request::ImportFile {
@@ -266,12 +297,7 @@ fn read_requests(
 }
 
 /// Records a new job. A job id that is already in use is answered with an error and `false`.
-fn register(
-    jobs: &Jobs,
-    job: u64,
-    output: &Output,
-    capture_closed: Option<Arc<AtomicBool>>,
-) -> bool {
+fn register(jobs: &Jobs, job: u64, output: &Output, capture_closed: Option<Arc<Capture>>) -> bool {
     let fresh = match lock(jobs).entry(job) {
         Entry::Occupied(_) => false,
         Entry::Vacant(slot) => {
@@ -306,7 +332,7 @@ fn decode(frame: &Frame) -> Result<Request, DecodeError> {
 fn cancel(job: u64, jobs: &Jobs, output: &Output) {
     let mut jobs = lock(jobs);
     match jobs.get(&job) {
-        Some(entry) if entry.started => entry.cancel.cancel(),
+        Some(entry) if entry.started => entry.cancel(),
         Some(_) => {
             jobs.remove(&job);
             send(output, &Event::Cancelled { job });
@@ -554,7 +580,7 @@ impl Worker {
         job: u64,
         wav_path: &Path,
         options: &TranscribeOptions,
-        capture_closed: Option<&AtomicBool>,
+        capture_closed: Option<&Capture>,
     ) {
         let Some(cancel) = self.start(job) else {
             return;
@@ -579,7 +605,7 @@ impl Worker {
         wav_path: &Path,
         options: &TranscribeOptions,
         cancel: &CancelFlag,
-        capture_closed: Option<&AtomicBool>,
+        capture_closed: Option<&Capture>,
     ) -> Event {
         let Some(engine) = engine else {
             return Event::error(Some(job), error::ENGINE_NO_MODEL, "no model is loaded");
@@ -589,9 +615,14 @@ impl Worker {
                 Ok(reader) => reader,
                 Err(e) => return Event::error(Some(job), error::ENGINE_BAD_AUDIO, e.to_string()),
             };
+            let wake = closed.wake.clone();
+            let watcher = crate::link::watch_audio(wav_path, move || {
+                let _ = wake.try_send(());
+            });
             let mut source = Recording {
                 reader,
-                closed,
+                capture: closed,
+                watched: watcher.is_ok(),
                 cancel,
                 samples: 0,
                 waiting: Duration::ZERO,
@@ -670,7 +701,8 @@ impl Worker {
 /// Reaching the current end of a recording means wait until the writer closes it.
 struct Recording<'a> {
     reader: hushpen_audio::session::SessionReader,
-    closed: &'a AtomicBool,
+    capture: &'a Capture,
+    watched: bool,
     cancel: &'a CancelFlag,
     samples: u64,
     waiting: Duration,
@@ -684,7 +716,10 @@ impl crate::asr::PcmSource for Recording<'_> {
                 return Err(EngineError::Cancelled);
             }
             // Read after observing close so the final buffer is always drained.
-            let closed = self.closed.load(Ordering::Acquire);
+            let closed = self
+                .capture
+                .closed
+                .load(std::sync::atomic::Ordering::Acquire);
             let count =
                 self.reader
                     .read_chunk(&mut self.chunk)
@@ -701,7 +736,13 @@ impl crate::asr::PcmSource for Recording<'_> {
                 return Ok(false);
             }
             let before = Instant::now();
-            thread::sleep(Duration::from_millis(10));
+            let ready = lock(&self.capture.ready);
+            if self.watched {
+                let _ = ready.recv();
+            } else {
+                // Even without a filesystem watch, Stop and cancel wake immediately.
+                let _ = ready.recv_timeout(Duration::from_millis(10));
+            }
             self.waiting += before.elapsed();
         }
     }
@@ -997,6 +1038,25 @@ mod tests {
             }
         );
         assert_eq!(session.finish(), 0);
+    }
+
+    #[test]
+    fn stop_and_cancel_leave_a_wakeup_even_before_the_eof_wait() {
+        for cancel in [false, true] {
+            let capture = Arc::new(Capture::new());
+            let job = JobEntry {
+                cancel: CancelFlag::new(),
+                started: true,
+                capture_closed: Some(capture.clone()),
+            };
+            if cancel {
+                job.cancel();
+            } else {
+                capture.finish();
+            }
+            assert_eq!(lock(&capture.ready).try_recv(), Ok(()));
+            assert_eq!(job.cancel.is_cancelled(), cancel);
+        }
     }
 
     #[test]

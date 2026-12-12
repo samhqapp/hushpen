@@ -197,7 +197,16 @@ impl Manager {
                 crate::link::LiveUpload::open(job, &spec.wav_path, *finished)
             };
             match upload {
-                Ok(upload) => self.remote_upload = Some(upload),
+                Ok(mut upload) => {
+                    if !finished {
+                        let sender = self.sender.clone();
+                        upload.watcher = crate::link::watch_audio(&spec.wav_path, move || {
+                            let _ = sender.send(super::Msg::AudioReady);
+                        })
+                        .ok();
+                    }
+                    self.remote_upload = Some(upload);
+                }
                 Err(error) => {
                     let _ = reply.send(JobOutcome::Failed(Failure::new(
                         hushpen_core::error::ENGINE_UNAVAILABLE,
