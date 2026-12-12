@@ -250,6 +250,10 @@ pub struct Routing {
     fallback: Fallback,
 }
 
+pub fn local_allowed_for(values: &Map<String, Value>, kind: ModelKind) -> bool {
+    RemoteSettings::from_values(values).local_allowed_for(kind)
+}
+
 pub fn local_models_allowed(values: &Map<String, Value>) -> bool {
     RemoteSettings::from_values(values).local_models_allowed()
 }
@@ -397,7 +401,7 @@ impl Routing {
         local_job: impl FnOnce() -> T,
         mut notice: impl FnMut(String),
     ) -> Result<T, String> {
-        let configured = self.settings.route(kind);
+        let mut configured = self.settings.route(kind);
         let fallback = match kind {
             ModelKind::Speech => Fallback::Next,
             ModelKind::Cleanup
@@ -408,6 +412,10 @@ impl Routing {
             }
             ModelKind::Cleanup => self.fallback,
         };
+        // An explicit fallback can run after a remote failure without joining the saved route.
+        if fallback == Fallback::ThisComputer && !configured.ids().is_empty() {
+            configured.insert_at(THIS_COMPUTER.into(), configured.ids().len());
+        }
         // After a failed try, the fallback rule may rule out the rest of the route.
         let give_up = |attempted: &mut BTreeSet<String>| -> bool {
             let left: Vec<String> = configured
@@ -984,6 +992,7 @@ mod tests {
             .unwrap();
         assert!(matches!(speech(),JobOutcome::Failed(f) if f.detail.contains("revoked")));
         remote.no_local_models = false;
+        remote.routes.speech.push(THIS_COMPUTER.into());
         storage.settings.set_remote(&remote).unwrap();
         assert_eq!(speech(), JobOutcome::Cancelled);
     }
@@ -1005,7 +1014,14 @@ mod tests {
     #[test]
     fn a_failed_online_cleanup_follows_the_fallback_rule() {
         let run = |fallback| {
-            let routing = online_routing(fallback);
+            let mut routing = online_routing(fallback);
+            if fallback == Fallback::ThisComputer {
+                routing
+                    .settings
+                    .routes
+                    .cleanup
+                    .retain(|id| id != THIS_COMPUTER);
+            }
             let mut local = false;
             let mut notice = None;
             let mut attempts = 0;

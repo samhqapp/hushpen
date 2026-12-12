@@ -90,8 +90,8 @@ fn switches_routes_and_forgetting_persist_without_changing_off_defaults(cx: &mut
         state.forget("android", cx).unwrap();
     });
     let saved = storage.settings.remote();
-    assert_eq!(saved.routes.speech, ["ios", THIS_COMPUTER]);
-    assert_eq!(saved.routes.cleanup, ["ios", THIS_COMPUTER]);
+    assert_eq!(saved.routes.speech, ["ios"]);
+    assert_eq!(saved.routes.cleanup, ["ios"]);
 }
 
 #[gpui_kit::test]
@@ -578,6 +578,65 @@ fn hover_swaps_status_for_add_without_moving_the_row(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn local_membership_can_be_restored_by_hover_menu_or_drag(cx: &mut TestAppContext) {
+    let view = screen(cx, &[]);
+    let row = "devices.device.this-computer";
+    assert!(present(cx, &view, row));
+    right_click(cx, &view, "devices.speech.this-computer");
+    assert!(!present(cx, &view, "devices.context.details"));
+    click(cx, &view, "devices.context.removeSpeech");
+    let saved = view.storage.settings.remote();
+    assert!(!saved.local_allowed_for(ModelKind::Speech));
+    assert!(saved.local_allowed_for(ModelKind::Cleanup));
+    assert!(present(cx, &view, "devices.speech.empty"));
+    cx.update_window(view.handle, |_, window, cx| window.hover(row, cx))
+        .unwrap();
+    frame(cx, &view);
+    click(cx, &view, "devices.device.this-computer.add");
+    assert!(present(cx, &view, "devices.speech.this-computer"));
+    right_click(cx, &view, row);
+    assert!(!present(cx, &view, "devices.context.forget"));
+    click(cx, &view, "devices.context.removeSpeech");
+    drag(cx, &view, row, "devices.speech.empty");
+    assert_eq!(
+        view.storage.settings.remote().routes.speech,
+        [THIS_COMPUTER]
+    );
+    right_click(cx, &view, row);
+    click(cx, &view, "devices.context.removeSpeech");
+    right_click(cx, &view, row);
+    click(cx, &view, "devices.context.addSpeech");
+    assert_eq!(
+        view.storage.settings.remote().routes.speech,
+        [THIS_COMPUTER]
+    );
+}
+
+#[gpui_kit::test]
+fn local_device_menu_recovers_only_empty_routes(cx: &mut TestAppContext) {
+    let view = screen(cx, &[("oc2", Os::Android)]);
+    let row = "devices.device.this-computer";
+    right_click(cx, &view, "devices.speech.oc2");
+    click(cx, &view, "devices.context.removeSpeech");
+    right_click(cx, &view, row);
+    click(cx, &view, "devices.context.disableLocal");
+    view.devices.update(cx, |state, cx| {
+        assert!(
+            state
+                .add_to_route(ModelKind::Speech, THIS_COMPUTER, None, cx)
+                .is_err()
+        );
+    });
+    assert!(view.storage.settings.remote().routes.speech.is_empty());
+    right_click(cx, &view, row);
+    assert!(!present(cx, &view, "devices.context.addSpeech"));
+    click(cx, &view, "devices.context.allowLocal");
+    let saved = view.storage.settings.remote();
+    assert_eq!(saved.routes.speech, [THIS_COMPUTER]);
+    assert_eq!(saved.routes.cleanup, ["oc2"]);
+}
+
+#[gpui_kit::test]
 fn device_drop_inserts_before_a_row_and_appends_to_an_empty_route(cx: &mut TestAppContext) {
     let view = screen(cx, &[("oc2", Os::Android)]);
     view.devices.update(cx, |state, cx| {
@@ -945,6 +1004,9 @@ fn invalid_cleanup_timeout_restores_saved_seconds(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn disabling_local_models_hides_the_local_cleanup_options(cx: &mut TestAppContext) {
     let view = cleanup_screen(cx);
+    right_click(cx, &view, "devices.cleanup.this-computer");
+    click(cx, &view, "devices.context.removeCleanup");
+    assert!(!present(cx, &view, "devices.unload"));
     view.devices.update(cx, |state, cx| {
         state.set_setting("cleanup.fallback", serde_json::json!("local"), cx);
     });
@@ -1220,6 +1282,25 @@ fn endpoint_sheet_saves_edits_and_removes_both_routes(cx: &mut TestAppContext) {
     assert!(!edited.endpoints[0].serves.speech);
     assert_eq!(edited.routes.speech, [THIS_COMPUTER]);
     assert_eq!(edited.routes.cleanup, remote.routes.cleanup);
+    view.devices.update(cx, |state, cx| {
+        state.remove_from_route(ModelKind::Cleanup, id, cx).unwrap()
+    });
+    frame(cx, &view);
+    for target in [
+        "devices.speech.this-computer",
+        "devices.cleanup.this-computer",
+    ] {
+        cx.update_window(view.handle, |_, window, cx| {
+            window.drag_to(
+                crate::hook::id("devices", &format!("device.{id}")),
+                target,
+                cx,
+            );
+        })
+        .unwrap();
+        frame(cx, &view);
+    }
+    assert_eq!(view.storage.settings.remote().routes, edited.routes);
     edit(cx);
     click(cx, &view, "devices.endpoint.remove");
     let removed = view.storage.settings.remote();

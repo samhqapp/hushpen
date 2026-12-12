@@ -119,7 +119,7 @@ impl Serves {
     }
 }
 
-/// The local device can only be removed through the local-model switch.
+/// Devices in the order they should be tried. An empty route refuses jobs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Route {
     ids: Vec<String>,
@@ -129,14 +129,11 @@ pub struct Route {
 impl Route {
     pub fn new(ids: Vec<String>, no_local_models: bool) -> Self {
         let mut seen = BTreeSet::new();
-        let mut ids: Vec<_> = ids
+        let ids = ids
             .into_iter()
             .filter(|id| !id.is_empty() && (!no_local_models || id != THIS_COMPUTER))
             .filter(|id| seen.insert(id.clone()))
             .collect();
-        if !no_local_models && !seen.contains(THIS_COMPUTER) {
-            ids.push(THIS_COMPUTER.to_owned());
-        }
         Self {
             ids,
             endpoints: BTreeSet::new(),
@@ -163,9 +160,6 @@ impl Route {
     }
 
     pub fn remove(&mut self, id: &str) -> bool {
-        if id == THIS_COMPUTER {
-            return false;
-        }
         let len = self.ids.len();
         self.ids.retain(|item| item != id);
         self.ids.len() != len
@@ -223,7 +217,7 @@ pub enum Refusal {
 
 impl Refusal {
     pub fn message(self) -> &'static str {
-        "No device is ready. Models are disabled on this computer."
+        "No device in the route is ready. Check Devices or add This computer to the list."
     }
 }
 

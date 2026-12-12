@@ -386,6 +386,7 @@ pub(super) fn row(
         _ => "Text cleanup",
     };
     let row_id = e.id.clone();
+    let name = e.name.clone();
     let reading = reading(palette, state, e);
     let devices_open = devices.clone();
     let e = e.clone();
@@ -421,7 +422,15 @@ pub(super) fn row(
                 });
             },
         ));
-    panel::device_actions(element, devices, state, row_id)
+    panel::device_actions(
+        element,
+        devices,
+        state,
+        row_id,
+        palette,
+        IconName::Cloud,
+        name,
+    )
 }
 
 fn role_row(

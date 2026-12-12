@@ -254,6 +254,14 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                 })
                 .ok();
             if let Some(devices) = &devices {
+                let engine = Rc::clone(&engine);
+                let llm = Rc::clone(&llm);
+                let settings_storage = Rc::clone(&storage);
+                cx.subscribe(devices, move |_, _: &crate::devices::SettingsChanged, _| {
+                    let values = settings_storage.settings.values();
+                    engine.follow_settings(&values);
+                    llm.apply_settings(&values);
+                }).detach();
                 crate::net::devices::attach(devices, Rc::clone(&storage), cx);
                 shell.update(cx, |shell, cx| shell.attach_devices(devices.clone(), cx));
             }
@@ -682,7 +690,7 @@ fn follow_activation(cx: &mut App, onboarding: Entity<Onboarding>, settings: Ent
     .detach();
 }
 
-/// The settings store has no change events. Apply cleanup and voice settings once a second;
+/// Devices saves also update speech and cleanup immediately. Poll for other settings changes;
 /// unchanged settings never reload a model or start an unused voice worker.
 fn follow_worker_settings(
     cx: &mut App,

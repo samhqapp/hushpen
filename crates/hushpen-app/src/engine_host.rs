@@ -5,6 +5,7 @@
 //! else; the supervisor restarts it and reloads the last model.
 
 use crate::worker_bin::worker_path;
+use hushpen_core::remote::ModelKind;
 use hushpen_core::threads::resolve_threads;
 use hushpen_engine::{ChildSpec, EngineClient, EngineLog, LoadSpec, Status, Timing};
 use hushpen_store::data_dir::DataDir;
@@ -78,7 +79,7 @@ impl EngineHost {
 
     pub fn follow_settings(&self, settings: &Map<String, Value>) {
         let cpus = std::thread::available_parallelism().map_or(2, usize::from);
-        if !crate::remote_jobs::local_models_allowed(settings)
+        if !crate::remote_jobs::local_allowed_for(settings, ModelKind::Speech)
             || wanted_load(settings, &self.models_dir, &self.default_model, cpus)
                 .is_some_and(|load| hushpen_store::model_files::is_verified(&load.path))
         {
@@ -89,7 +90,7 @@ impl EngineHost {
     /// Loads the model, GPU choice, and thread count the settings ask for when they differ from
     /// what the child already holds. The change takes effect in the running child.
     pub fn apply_settings(&self, settings: &Map<String, Value>) {
-        if !crate::remote_jobs::local_models_allowed(settings) {
+        if !crate::remote_jobs::local_allowed_for(settings, ModelKind::Speech) {
             let previous = self.loaded.lock().unwrap_or_else(|p| p.into_inner()).take();
             if previous.is_some() {
                 self.client.unload();
