@@ -22,6 +22,9 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::fs::File;
 use std::io::{Read, Write};
+
+/// While a file watch is on, still re-read a growing WAV this often in case an event is late or lost.
+pub(crate) const WATCH_BACKUP: std::time::Duration = std::time::Duration::from_millis(250);
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -738,7 +741,9 @@ impl crate::asr::PcmSource for Recording<'_> {
             let before = Instant::now();
             let ready = lock(&self.capture.ready);
             if self.watched {
-                let _ = ready.recv();
+                // Backup timer: a watcher can lag (Windows reports size changes on cache flush)
+                // or miss a replaced file; never stall a live read until Stop.
+                let _ = ready.recv_timeout(WATCH_BACKUP);
             } else {
                 // Even without a filesystem watch, Stop and cancel wake immediately.
                 let _ = ready.recv_timeout(Duration::from_millis(10));

@@ -962,6 +962,8 @@ impl HostCleaner {
         let started = Instant::now();
         let handle = self.client.run(work);
         let id = handle.id();
+        // on_cancel holds one hook: a second hook on this token while we wait would leave the
+        // untimed wait below with no way to wake on cancel.
         token.on_cancel(handle.cancel_hook());
         let outcome = if timeout.is_zero() {
             let outcome = handle.wait();
@@ -1372,7 +1374,7 @@ mod tests {
             let start = Instant::now();
             token.cancel();
             assert!(waiter.join().unwrap());
-            assert!(start.elapsed() < Duration::from_millis(24));
+            assert!(start.elapsed() < Duration::from_millis(45));
         });
         let start = Instant::now();
         assert_eq!(

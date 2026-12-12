@@ -104,6 +104,9 @@ impl Manager {
             } else if upload.watcher.is_none() {
                 // Preserve live streaming on filesystems without native notifications.
                 consider(Instant::now() + std::time::Duration::from_millis(25));
+            } else {
+                // Backup for a watcher that lags or misses events (see server::WATCH_BACKUP).
+                consider(Instant::now() + crate::server::WATCH_BACKUP);
             }
         }
         match &self.running {

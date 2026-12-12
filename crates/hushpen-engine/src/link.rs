@@ -287,7 +287,8 @@ mod tests {
         })
         .unwrap();
         writer.write(&[0.25; 16000]).unwrap();
-        rx.recv_timeout(std::time::Duration::from_millis(24))
+        // Under WATCH_BACKUP (250 ms), so passing proves the watcher, not the backup timer.
+        rx.recv_timeout(std::time::Duration::from_millis(200))
             .unwrap();
     }
 

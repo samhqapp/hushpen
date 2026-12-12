@@ -357,6 +357,7 @@ mod tests {
         let began = Instant::now();
         let attempt = cleaner(&transport).clean("text", &[], Duration::ZERO, &token);
         assert_eq!(attempt, Attempt::Cancelled);
-        assert!(began.elapsed() < Duration::from_millis(45));
+        // The transport answers after 3 s; anything well under that proves cancel woke the wait.
+        assert!(began.elapsed() < Duration::from_millis(500));
     }
 }

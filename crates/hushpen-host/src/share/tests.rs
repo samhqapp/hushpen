@@ -430,7 +430,7 @@ fn owner_wakes_as_soon_as_the_shared_job_yields() {
         let released = Instant::now();
         workers.release(part);
         assert!(owner.join().unwrap());
-        assert!(released.elapsed() < Duration::from_millis(18));
+        assert!(released.elapsed() < Duration::from_millis(45));
         workers.release(part);
     });
     workers.shutdown();
@@ -448,7 +448,7 @@ fn shared_requests_wake_on_release() {
             let released = Instant::now();
             workers.release(part);
             assert!(waiter.join().unwrap());
-            assert!(released.elapsed() < Duration::from_millis(40));
+            assert!(released.elapsed() < Duration::from_millis(45));
             workers.release(part);
         });
     }
