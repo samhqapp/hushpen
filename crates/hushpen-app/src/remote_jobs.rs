@@ -20,6 +20,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod live;
+#[cfg(test)]
+mod host_check;
 mod upload;
 pub(crate) use live::{Capture, LiveJob};
 

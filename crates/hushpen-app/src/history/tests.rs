@@ -406,6 +406,22 @@ fn short_time_changes_at_local_midnight() {
 }
 
 #[test]
+fn live_work_that_overlaps_recording_is_not_a_percentage_of_stop_latency() {
+    let mut row = row_of("A", 0, "hello");
+    row.process_ms = Some(500);
+    row.transcribe_ms = Some(450);
+    row.cleanup_ms = Some(300);
+    let facts = detail::timing_rows(&row);
+    assert!(facts.iter().all(|(_, _, value)| !value.contains('%')));
+    assert!(
+        facts
+            .iter()
+            .any(|(key, _, value)| *key == "cleanup" && value == "0.3 s")
+    );
+    assert_eq!(timing::wait_budget(Some(500), [700].into_iter()), None);
+}
+
+#[test]
 fn metadata_keeps_only_the_wait_and_detail_explains_each_stage() {
     let mut row = row_of("A", 0, "hello");
     row.process_ms = Some(2_000);

@@ -1,6 +1,7 @@
 //! The settings registry: every key, its default, and its validation rule.
 
 use crate::data_dir::Os;
+use hushpen_core::llm_prompt::Profile;
 use hushpen_core::shortcut::{Combo, Slot};
 use serde_json::{Map, Value, json};
 use std::ops::RangeInclusive;
@@ -13,6 +14,7 @@ pub(super) enum Kind {
     OptionalText(usize),
     /// `auto` or a language code that whisper knows.
     Language,
+    CleanupProfile,
     Choice(&'static [&'static str]),
     Int(i64, i64),
     ZeroOrInt(i64, i64),
@@ -70,6 +72,10 @@ impl Spec {
             Kind::Language => value
                 .as_str()
                 .filter(|s| hushpen_core::language::is_setting_value(s))
+                .map(|_| value.clone()),
+            Kind::CleanupProfile => value
+                .as_str()
+                .and_then(Profile::parse)
                 .map(|_| value.clone()),
             Kind::Choice(options) => value
                 .as_str()
@@ -283,15 +289,11 @@ pub(super) static REGISTRY: &[Spec] = &[
         Kind::AutoOrInt(0, 120),
         |_| json!("auto")
     ),
-    spec!(
-        "cleanup.profile",
-        Kind::Choice(&[
-            "auto", "general", "message", "email", "notes", "prompt", "research", "writing",
-        ]),
-        |_| json!("general")
-    ),
-    // The user's changes to the built-in profiles, as "<profile>.<field>": the prompt and the
-    // three S1-mini controls. A missing field is the built-in value.
+    spec!("cleanup.profile", Kind::CleanupProfile, |_| json!(
+        "general"
+    )),
+    // Custom profile names and prompt/control overrides use "<profile>.<field>".
+    // Missing prompt or control fields use the factory values.
     spec!("cleanup.profileEdits", Kind::TextMap, |_| json!({})),
     // The word packs that are on, by id. All are off until the user turns one on.
     spec!("dictionary.packs", Kind::BoolMap, |_| json!({})),

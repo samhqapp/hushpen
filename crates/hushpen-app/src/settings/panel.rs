@@ -3,7 +3,7 @@
 //! has a stable hook id: `settings.<section>.<name>`.
 
 mod audio;
-mod cleanup;
+pub(super) mod cleanup;
 mod endpoint;
 mod engine;
 mod flow_bar;
@@ -29,8 +29,8 @@ use std::rc::Rc;
 
 /// What a row builder reads: the colors, the view, and the focus handles of its controls.
 pub(super) struct Page {
-    palette: Palette,
-    settings: Entity<Settings>,
+    pub(super) palette: Palette,
+    pub(super) settings: Entity<Settings>,
     shortcuts: Option<Entity<Shortcuts>>,
     focus: Vec<FocusHandle>,
     options: Vec<FocusHandle>,

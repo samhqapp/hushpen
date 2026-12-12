@@ -193,6 +193,69 @@ fn the_profile_starts_on_general_and_a_pick_is_saved(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn comparison_keeps_the_last_two_previews_and_does_not_change_selection(cx: &mut TestAppContext) {
+    let rig = open(cx);
+    click(cx, &rig, "settings.cleanup.card.message.toggle");
+    click(cx, &rig, "settings.cleanup.card.general.toggle");
+    click(cx, &rig, "settings.cleanup.card.auto.toggle");
+    assert!(!present(cx, &rig, "settings.cleanup.card.message.preview"));
+    assert!(present(cx, &rig, "settings.cleanup.card.general.preview"));
+    assert!(present(cx, &rig, "settings.cleanup.card.auto.preview"));
+    assert_eq!(ai_cleanup::selected_profile(&rig.storage), Profile::General);
+    click(cx, &rig, "settings.cleanup.card.auto.use");
+    assert!(present(cx, &rig, "settings.cleanup.card.auto.preview"));
+    click(cx, &rig, "settings.cleanup.card.auto.toggle");
+    assert!(present(cx, &rig, "settings.cleanup.card.general.preview"));
+    assert!(!present(cx, &rig, "settings.cleanup.card.auto.preview"));
+}
+
+#[gpui_kit::test]
+fn a_custom_profile_can_be_created_edited_selected_and_removed(cx: &mut TestAppContext) {
+    let rig = open(cx);
+    set(&rig, "cleanup.llm.modelId", json!("qwen3.5-2b"));
+    set(
+        &rig,
+        PROFILE_EDITS_SETTING,
+        json!({"general.prompt":"Keep my original words."}),
+    );
+    click(cx, &rig, "settings.cleanup.card.add");
+    cx.update_window(rig.handle, |_, window, cx| {
+        rig.settings.update(cx, |me, cx| {
+            me.type_profile_name("Meeting notes", window, cx)
+        })
+    })
+    .unwrap();
+    frame(cx, &rig);
+    click(cx, &rig, "settings.cleanup.card.create");
+    assert_eq!(ai_cleanup::selected_profile(&rig.storage), Profile::General);
+    assert_eq!(
+        ai_cleanup::profile_of(&rig.storage, Profile::Custom(1)).prompt,
+        Profile::General.prompt()
+    );
+    assert!(present(cx, &rig, "settings.cleanup.card.custom-1.preview"));
+    click(cx, &rig, "settings.cleanup.card.custom-1.edit");
+    type_prompt(cx, &rig, "Group action items.");
+    click(cx, &rig, "settings.cleanup.prompt.done");
+    click(cx, &rig, "settings.cleanup.card.custom-1.use");
+    assert_eq!(
+        ai_cleanup::profile(&rig.storage).prompt,
+        "Group action items."
+    );
+    click(cx, &rig, "settings.cleanup.card.custom-1.remove");
+    assert_eq!(
+        ai_cleanup::selected_profile(&rig.storage),
+        Profile::Custom(1)
+    );
+    click(cx, &rig, "settings.cleanup.card.custom-1.remove");
+    assert!(!present(cx, &rig, "settings.cleanup.card.custom-1.toggle"));
+    assert_eq!(ai_cleanup::selected_profile(&rig.storage), Profile::General);
+    assert_eq!(
+        ai_cleanup::profile(&rig.storage).prompt,
+        "Keep my original words."
+    );
+}
+
+#[gpui_kit::test]
 fn profile_cards_select_directly_and_preview_without_switching(cx: &mut TestAppContext) {
     let rig = open(cx);
     set(&rig, "cleanup.llm.modelId", json!("qwen3.5-2b"));

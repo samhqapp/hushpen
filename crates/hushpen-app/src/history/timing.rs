@@ -22,6 +22,11 @@ impl Stage {
     }
 }
 
+// Live decoding can start before Stop. Its full duration isn't a share of the later wait.
+pub(super) fn wait_budget(total: Option<i64>, stages: impl Iterator<Item = i64>) -> Option<i64> {
+    total.filter(|ms| stages.fold(0_i64, i64::saturating_add) <= *ms)
+}
+
 pub(super) fn stages(row: &Row) -> impl Iterator<Item = Stage> + use<> {
     [
         ("speech", "Speech-to-text", style::SPEECH, row.transcribe_ms),
@@ -137,10 +142,12 @@ impl Render for Card {
                             .bg(theme::rgba_of(stage.color))
                     })),
             );
-            let total = self
-                .total
-                .unwrap_or_else(|| self.stages.iter().map(|s| s.ms).sum());
+            let total = wait_budget(self.total, self.stages.iter().map(|s| s.ms));
             for stage in &self.stages {
+                let mut value = elapsed_seconds(stage.ms);
+                if let Some(ms) = total {
+                    value.push_str(&format!(" · {}%", stage.percent(ms)));
+                }
                 card = card.child(
                     div()
                         .flex()
@@ -153,14 +160,13 @@ impl Render for Card {
                                 .bg(theme::rgba_of(stage.color)),
                         )
                         .child(div().flex_1().text_color(palette.label).child(stage.label))
-                        .child(format!(
-                            "{} · {}%",
-                            elapsed_seconds(stage.ms),
-                            stage.percent(total)
-                        )),
+                        .child(value),
                 );
             }
+            if total.is_none() && self.total.is_some() {
+                return card.child("Stage times overlap or include work before Stop.");
+            }
         }
-        card.child("Wait from when you stopped speaking until text was ready.")
+        card.child("Wait until the result was ready.")
     }
 }

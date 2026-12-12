@@ -3,6 +3,7 @@
 //! model. [`cleanup_prompt`] builds what a cleanup sends; the prompt sheet shows the same value.
 
 use super::{CLEANUP_EXAMPLES, CLEANUP_SYSTEM, PromptFamily, S1_MINI_SYSTEM};
+use std::borrow::Cow;
 
 /// One control setting of S1-mini: only the values it was trained on, by the words of its card.
 macro_rules! control {
@@ -148,7 +149,7 @@ const WRITING_PROMPT: &str = prompt!(
      speaker's voice, point of view and tense. Do not add headings or new ideas. "
 );
 
-/// A built-in way for the cleaned text to read.
+/// A way for the cleaned text to read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Profile {
     Auto,
@@ -159,6 +160,7 @@ pub enum Profile {
     Prompt,
     Research,
     Writing,
+    Custom(u32),
 }
 
 impl Profile {
@@ -173,8 +175,12 @@ impl Profile {
         Self::Writing,
     ];
 
-    pub fn key(self) -> &'static str {
-        match self {
+    pub fn key(self) -> String {
+        self.storage_key().into_owned()
+    }
+
+    fn storage_key(self) -> Cow<'static, str> {
+        Cow::Borrowed(match self {
             Self::Auto => "auto",
             Self::General => "general",
             Self::Message => "message",
@@ -183,7 +189,8 @@ impl Profile {
             Self::Prompt => "prompt",
             Self::Research => "research",
             Self::Writing => "writing",
-        }
+            Self::Custom(id) => return Cow::Owned(format!("custom-{id}")),
+        })
     }
 
     pub fn label(self) -> &'static str {
@@ -196,11 +203,19 @@ impl Profile {
             Self::Prompt => "Prompt",
             Self::Research => "Research",
             Self::Writing => "Writing",
+            Self::Custom(_) => "Custom",
         }
     }
 
-    pub fn parse(text: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|profile| profile.key() == text)
+    pub fn parse(text: impl AsRef<str>) -> Option<Self> {
+        let text = text.as_ref();
+        if let Some(id) = text.strip_prefix("custom-") {
+            let number = id.parse::<u32>().ok()?;
+            return (number.to_string() == id).then_some(Self::Custom(number));
+        }
+        Self::ALL
+            .into_iter()
+            .find(|profile| profile.storage_key() == text)
     }
 
     /// Resolve Auto locally from the destination's bundle ID, window class or executable.
@@ -236,7 +251,9 @@ impl Profile {
     pub fn controls(self) -> Controls {
         use {Context::*, Structure::*, Styling::*};
         match self {
-            Self::Auto | Self::General => Controls::new(SemiFormal, Prose, General),
+            Self::Auto | Self::General | Self::Custom(_) => {
+                Controls::new(SemiFormal, Prose, General)
+            }
             Self::Message => Controls::new(SemiCasual, Prose, General),
             Self::Email => Controls::new(SemiFormal, Prose, Email),
             Self::Notes => Controls::new(SemiFormal, Lists, General),
@@ -249,7 +266,7 @@ impl Profile {
     /// The built-in prompt for Qwen and endpoints.
     pub fn prompt(self) -> &'static str {
         match self {
-            Self::Auto | Self::General => CLEANUP_SYSTEM,
+            Self::Auto | Self::General | Self::Custom(_) => CLEANUP_SYSTEM,
             Self::Message => MESSAGE_PROMPT,
             Self::Email => EMAIL_PROMPT,
             Self::Notes => NOTES_PROMPT,
@@ -287,7 +304,8 @@ impl Tuned {
     /// that is blank, too long, or not a trained value keeps the built-in value.
     pub fn from_edits(profile: Profile, get: impl Fn(&str) -> Option<String>) -> Self {
         let mut tuned = Self::built_in(profile);
-        let field = |name: &str| get(&format!("{}.{name}", profile.key()));
+        let key = profile.storage_key();
+        let field = |name: &str| get(&format!("{key}.{name}"));
         if let Some(prompt) = field("prompt").filter(|prompt| valid_prompt(prompt)) {
             tuned.prompt = prompt;
         }
@@ -320,6 +338,7 @@ impl Tuned {
     /// Every stored field of this profile with its new value: `None` for a value that is the
     /// built-in one, so the store drops it.
     pub fn edits(&self) -> Vec<(String, Option<String>)> {
+        let key = self.profile.storage_key();
         let built_in = Self::built_in(self.profile);
         let changed = |value: &str, default: &str| (value != default).then(|| value.to_owned());
         let values = [
@@ -334,7 +353,7 @@ impl Tuned {
         FIELDS
             .into_iter()
             .zip(values)
-            .map(|(name, value)| (format!("{}.{name}", self.profile.key()), value))
+            .map(|(name, value)| (format!("{key}.{name}"), value))
             .collect()
     }
 }

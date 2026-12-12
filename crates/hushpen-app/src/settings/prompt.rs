@@ -21,6 +21,10 @@ use hushpen_core::llm_prompt::{
 };
 use serde_json::{Value, json};
 
+#[path = "profile_actions.rs"]
+mod profile_actions;
+pub(in crate::settings) use profile_actions::{add_profile_row, remove_profile_button};
+
 /// Stands for the dictionary words of a text, which only a dictation has.
 const WORDS: &str = "<the dictionary words in the text>";
 
@@ -47,7 +51,9 @@ pub struct SheetFocus {
 pub struct PromptSheet {
     /// Reviewing a different profile must not switch the next dictation to it.
     editing: Profile,
-    pub card_focus: [(FocusHandle, FocusHandle, FocusHandle); Profile::ALL.len()],
+    pub card_focus: Vec<(FocusHandle, FocusHandle, FocusHandle)>,
+    pub hovered: Option<Profile>,
+    profiles: profile_actions::ProfileActions,
     /// Where the cleanup runs, read when the sheet opens.
     target: Option<Target>,
     /// The prompt as the user types it. Built the first time the sheet opens.
@@ -57,11 +63,13 @@ pub struct PromptSheet {
 }
 
 impl PromptSheet {
-    pub fn new(cx: &mut App) -> Self {
+    pub fn new(profiles: impl Iterator<Item = Profile>, cx: &mut App) -> Self {
         let stop = |cx: &mut App| cx.focus_handle().tab_stop(true);
-        Self {
+        let mut sheet = Self {
             editing: Profile::General,
-            card_focus: std::array::from_fn(|_| (stop(cx), stop(cx), stop(cx))),
+            card_focus: Vec::new(),
+            hovered: None,
+            profiles: profile_actions::ProfileActions::new(cx),
             target: None,
             text: None,
             return_focus: None,
@@ -73,6 +81,18 @@ impl PromptSheet {
                 reset: stop(cx),
                 done: stop(cx),
             },
+        };
+        for profile in profiles {
+            sheet.add_card_focus(profile, cx);
+        }
+        sheet
+    }
+
+    fn add_card_focus(&mut self, profile: Profile, cx: &mut App) {
+        let stop = |cx: &mut App| cx.focus_handle().tab_stop(true);
+        self.card_focus.push((stop(cx), stop(cx), stop(cx)));
+        if let Profile::Custom(id) = profile {
+            self.profiles.remove_focus.insert(id, stop(cx));
         }
     }
 }
@@ -91,7 +111,9 @@ impl Settings {
     }
 
     pub fn set_cleanup_profile(&mut self, key: &str, cx: &mut Context<Self>) {
-        if let Some(profile) = Profile::parse(key) {
+        if let Some(profile) = Profile::parse(key)
+            && ai_cleanup::profile_of(&self.storage, profile).profile == profile
+        {
             self.set(PROFILE_SETTING, json!(profile.key()), cx);
         }
         self.picker = None;
@@ -309,7 +331,7 @@ pub fn render(
     let sent = cleanup_prompt(target, &tuned, &[WORDS.to_owned()]);
     let title = match tuned.profile {
         Profile::Prompt => "AI prompt".to_owned(),
-        profile => format!("{} prompt", profile.label()),
+        profile => format!("{} prompt", ai_cleanup::profile_label(&me.storage, profile)),
     };
     let line = match target {
         Target::Local(PromptFamily::S1Mini) => {

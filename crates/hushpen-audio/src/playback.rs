@@ -1,7 +1,7 @@
 //! Playback of a saved WAV on the default output device, with pause, seek, and a position.
 //!
-//! The file is decoded into memory when the player opens, so seeking is instant and the output
-//! callback only reads memory. The output stream opens on a thread of its own at the first
+//! Long History recordings decode ahead on a worker. The output callback only reads memory.
+//! The output stream opens on a thread of its own at the first
 //! `play`, because opening one takes up to a second on PulseAudio and the window must not wait
 //! for it. The stream closes when the player is dropped.
 
@@ -12,6 +12,8 @@ use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
+
+mod recording;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlaybackError(pub String);
@@ -29,6 +31,7 @@ impl std::error::Error for PlaybackError {}
 struct Track {
     /// Mono samples at `rate`.
     samples: Vec<f32>,
+    window: Option<recording::Window>,
     rate: u32,
     /// The next sample to play, in `samples`, with a fraction.
     position: f64,
@@ -43,7 +46,11 @@ impl Track {
     /// interpolation turns the file rate into the device rate.
     fn fill(&mut self, out: &mut [f32], channels: usize) {
         let step = f64::from(self.rate) / f64::from(self.out_rate.max(1));
-        let length = self.samples.len();
+        let length = self
+            .window
+            .as_ref()
+            .map_or(self.samples.len(), |w| w.length);
+        let start = self.window.as_ref().map_or(0, |w| w.start);
         for frame in out.chunks_mut(channels.max(1)) {
             let mut value = 0.0;
             if self.playing {
@@ -51,15 +58,21 @@ impl Track {
                 if index >= length {
                     self.playing = false;
                     self.position = length as f64;
-                } else {
+                } else if index >= start && index - start < self.samples.len() {
+                    let index = index - start;
                     let current = self.samples[index];
                     let next = self.samples.get(index + 1).copied().unwrap_or(current);
-                    let fraction = (self.position - index as f64) as f32;
+                    let fraction = self.position.fract() as f32;
                     value = current + (next - current) * fraction;
                     self.position += step;
                 }
             }
             frame.fill(value);
+        }
+        if self.playing
+            && let Some(window) = &self.window
+        {
+            window.request(self.position as usize, self.samples.len());
         }
     }
 
@@ -99,6 +112,7 @@ impl Player {
         let duration_ms = (samples.len() as u64 * 1000) / u64::from(rate);
         let track = Arc::new(Mutex::new(Track {
             samples,
+            window: None,
             rate,
             position: 0.0,
             playing: false,
@@ -159,8 +173,16 @@ impl Player {
     pub fn play(&mut self) {
         {
             let mut track = lock(&self.track);
-            if track.position as usize >= track.samples.len() {
+            if track.position as usize
+                >= track
+                    .window
+                    .as_ref()
+                    .map_or(track.samples.len(), |w| w.length)
+            {
                 track.position = 0.0;
+            }
+            if let Some(window) = &track.window {
+                window.request(track.position as usize, track.samples.len());
             }
             track.error = None;
             track.playing = true;
@@ -195,7 +217,10 @@ impl Player {
     pub fn seek_ms(&mut self, ms: u64) {
         let mut track = lock(&self.track);
         let ms = ms.min(self.duration_ms);
-        track.position = ms as f64 / 1000.0 * f64::from(track.rate);
+        track.position = ms as f64 * f64::from(track.rate) / 1000.0;
+        if let Some(window) = &track.window {
+            window.request(track.position as usize, track.samples.len());
+        }
     }
 
     fn fail(&self, message: String) {
@@ -375,6 +400,7 @@ mod tests {
     fn track(samples: Vec<f32>, rate: u32, out_rate: u32) -> Track {
         Track {
             samples,
+            window: None,
             rate,
             position: 0.0,
             playing: true,
@@ -397,6 +423,84 @@ mod tests {
             }
         }
         writer.finalize().unwrap();
+    }
+
+    #[test]
+    fn history_seeks_both_directions_and_refills_without_retaining_the_whole_clip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("long.wav");
+        write_ramp(&path, 16_000, 1, 16_000 * 65);
+        let mut player = Player::recording(&path).unwrap().silenced();
+        player.play();
+        for ms in [0, 2432, 62123, 443, 64999] {
+            player.seek_ms(ms);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            loop {
+                let mut track = lock(&player.track);
+                assert_eq!(track.error, None);
+                let at = track.position as usize;
+                assert_eq!(at as u64, ms * 16);
+                let start = track.window.as_ref().unwrap().start;
+                if (start..start + track.samples.len()).contains(&at) {
+                    assert!(track.samples.len() < 6 * 16_000);
+                    track.out_rate = track.rate;
+                    let mut sample = [0.0];
+                    track.fill(&mut sample, 1);
+                    assert!(
+                        (sample[0] - (at % 100) as f32 * 100.0 / 32768.0).abs() < 0.001,
+                        "at {ms} ms, sample {at}, start {start}, got {}",
+                        sample[0]
+                    );
+                    break;
+                }
+                drop(track);
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "seek timed out at {ms}"
+                );
+                thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn archived_aac_seeks_and_supplies_real_samples() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sample.wav");
+        let archive = dir.path().join("sample.m4a");
+        write_ramp(&path, 16_000, 1, 16_000 * 12);
+        assert!(
+            std::process::Command::new("/usr/bin/afconvert")
+                .args(["-f", "m4af", "-d", "aac", "-b", "48000"])
+                .arg(&path)
+                .arg(&archive)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut player = Player::recording(&archive).unwrap().silenced();
+        player.play();
+        for ms in [9600, 1200, 5100] {
+            player.seek_ms(ms);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            loop {
+                let mut track = lock(&player.track);
+                assert_eq!(track.error, None);
+                let mut samples = [0.0; 1024];
+                track.out_rate = track.rate;
+                track.fill(&mut samples, 1);
+                if samples.iter().any(|v| v.abs() > 0.01) {
+                    break;
+                }
+                drop(track);
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "missing audio at {ms} ms"
+                );
+                thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
     }
 
     #[test]

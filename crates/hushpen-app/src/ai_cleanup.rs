@@ -19,6 +19,7 @@ use hushpen_core::llm_prompt::{Profile, PromptFamily, Target, Tuned, cleanup_pro
 use hushpen_core::online::Service;
 use hushpen_core::remote::ONLINE;
 use hushpen_engine::{LlmClient, LlmLoaded, LlmOutcome, LlmSpec, LlmState, LlmWork};
+use serde_json::{Map, Value};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
@@ -27,6 +28,7 @@ use std::time::{Duration, Instant};
 pub const PROFILE_SETTING: &str = "cleanup.profile";
 /// The user's changes to the profiles: `<profile>.<field>` to the new value.
 pub const PROFILE_EDITS_SETTING: &str = "cleanup.profileEdits";
+const LAST_CUSTOM_ID_FIELD: &str = "lastCustomId";
 
 const MIN_TOKENS: usize = 32;
 const MAX_TOKENS: usize = 1024;
@@ -382,7 +384,7 @@ fn edit_max_tokens(selection: &str) -> u32 {
         .min(MAX_TOKENS as u32)
 }
 
-pub fn selected_profile(storage: &Storage) -> Profile {
+fn stored_profile(storage: &Storage) -> Profile {
     storage
         .settings
         .get(PROFILE_SETTING)
@@ -390,54 +392,172 @@ pub fn selected_profile(storage: &Storage) -> Profile {
         .unwrap_or(Profile::General)
 }
 
+pub fn selected_profile(storage: &Storage) -> Profile {
+    let profile = stored_profile(storage);
+    if matches!(profile, Profile::Custom(_)) {
+        return existing_profile(&profile_edits(storage), profile);
+    }
+    profile
+}
+
 /// The chosen profile with the user's changes.
 pub fn profile(storage: &Storage) -> Tuned {
-    profile_of(storage, selected_profile(storage))
+    profile_of(storage, stored_profile(storage))
 }
 
 /// `profile` with the user's changes.
 pub fn profile_of(storage: &Storage, profile: Profile) -> Tuned {
-    profile_with(
-        storage.settings.get(PROFILE_EDITS_SETTING).as_ref(),
-        profile,
-    )
+    let edits = profile_edits(storage);
+    profile_with(&edits, existing_profile(&edits, profile))
 }
 
-/// Take one settings snapshot for the whole list of previews.
+pub fn profile_label(storage: &Storage, profile: Profile) -> String {
+    if matches!(profile, Profile::Custom(_)) {
+        return label_with(&profile_edits(storage), profile);
+    }
+    profile.label().to_owned()
+}
+
 pub fn profiles(storage: &Storage) -> impl Iterator<Item = Tuned> + use<> {
-    let edits = storage.settings.get(PROFILE_EDITS_SETTING);
+    profiles_with_labels(storage).map(|(tuned, _)| tuned)
+}
+
+/// Take one settings snapshot for the whole list of previews and their labels.
+pub fn profiles_with_labels(storage: &Storage) -> impl Iterator<Item = (Tuned, String)> + use<> {
+    let edits = profile_edits(storage);
+    let mut custom: Vec<_> = custom_profiles(&edits).map(|(id, _)| id).collect();
+    custom.sort_unstable();
     Profile::ALL
         .into_iter()
-        .map(move |profile| profile_with(edits.as_ref(), profile))
+        .chain(custom.into_iter().map(Profile::Custom))
+        .map(move |profile| (profile_with(&edits, profile), label_with(&edits, profile)))
 }
 
-fn profile_with(edits: Option<&serde_json::Value>, profile: Profile) -> Tuned {
+fn label_with(edits: &Map<String, Value>, profile: Profile) -> String {
+    match profile {
+        Profile::Custom(_) => custom_name(edits, profile).unwrap_or(Profile::General.label()),
+        _ => profile.label(),
+    }
+    .to_owned()
+}
+
+fn profile_with(edits: &Map<String, Value>, profile: Profile) -> Tuned {
     Tuned::from_edits(profile, |key| {
-        edits
-            .and_then(|edits| edits.get(key))
-            .and_then(|value| value.as_str().map(str::to_owned))
+        edits.get(key).and_then(Value::as_str).map(str::to_owned)
     })
 }
 
+fn profile_edits(storage: &Storage) -> Map<String, Value> {
+    match storage.settings.get(PROFILE_EDITS_SETTING) {
+        Some(Value::Object(edits)) => edits,
+        _ => Map::new(),
+    }
+}
+
+fn existing_profile(edits: &Map<String, Value>, profile: Profile) -> Profile {
+    if matches!(profile, Profile::Custom(_)) && custom_name(edits, profile).is_none() {
+        Profile::General
+    } else {
+        profile
+    }
+}
+
+fn valid_custom_name(name: &str) -> bool {
+    !name.trim().is_empty()
+        && name.trim().chars().count() <= 40
+        && !name
+            .chars()
+            .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+}
+
+fn custom_name(edits: &Map<String, Value>, profile: Profile) -> Option<&str> {
+    edits
+        .get(&format!("{}.name", profile.key()))
+        .and_then(Value::as_str)
+        .filter(|name| valid_custom_name(name))
+}
+
+fn custom_profiles(edits: &Map<String, Value>) -> impl Iterator<Item = (u32, &str)> {
+    edits.iter().filter_map(|(key, value)| {
+        let Profile::Custom(id) = Profile::parse(key.strip_suffix(".name")?)? else {
+            return None;
+        };
+        let name = value.as_str().filter(|name| valid_custom_name(name))?;
+        Some((id, name))
+    })
+}
+
+/// The new profile and its updated settings map, ready to save.
+pub fn add_profile(storage: &Storage, name: &str) -> Result<(Profile, Value), String> {
+    if !valid_custom_name(name) {
+        return Err(
+            "Enter a name of 1 to 40 characters without line breaks or control characters.".into(),
+        );
+    }
+    let name = name.trim();
+    let mut edits = profile_edits(storage);
+    let lower = name.to_lowercase();
+    if Profile::ALL
+        .into_iter()
+        .any(|p| p.label().to_lowercase() == lower)
+        || custom_profiles(&edits).any(|(_, name)| name.to_lowercase() == lower)
+    {
+        return Err("A cleanup profile already has that name.".into());
+    }
+    // Keep the last assigned ID so adding a profile cannot revive a deleted selection.
+    let last_assigned = edits
+        .get(LAST_CUSTOM_ID_FIELD)
+        .and_then(Value::as_str)
+        .and_then(|id| id.parse::<u32>().ok());
+    let id = edits
+        .keys()
+        .filter_map(|key| match Profile::parse(key.split_once('.')?.0)? {
+            Profile::Custom(id) => Some(id),
+            _ => None,
+        })
+        .chain(last_assigned)
+        .max()
+        .unwrap_or_default()
+        .checked_add(1)
+        .ok_or("No cleanup profile IDs remain.")?;
+    let profile = Profile::Custom(id);
+    edits.insert(
+        format!("{}.name", profile.key()),
+        Value::String(name.to_owned()),
+    );
+    edits.insert(LAST_CUSTOM_ID_FIELD.into(), Value::String(id.to_string()));
+    Ok((profile, Value::Object(edits)))
+}
+
+/// The settings map with this custom profile's name and edits removed.
+pub fn remove_profile(storage: &Storage, profile: Profile) -> Result<Value, String> {
+    if !matches!(profile, Profile::Custom(_)) {
+        return Err("Built-in cleanup profiles cannot be deleted.".into());
+    }
+    let mut edits = profile_edits(storage);
+    if custom_name(&edits, profile).is_none() {
+        return Err("That cleanup profile no longer exists.".into());
+    }
+    let prefix = format!("{}.", profile.key());
+    edits.retain(|key, _| !key.starts_with(&prefix));
+    Ok(Value::Object(edits))
+}
+
 /// The stored changes with `tuned` in place of what they hold for its profile. A field with the
-/// built-in value is dropped, so a reset profile leaves nothing behind.
-pub fn edits_with(storage: &Storage, tuned: &Tuned) -> serde_json::Value {
-    let mut edits = storage
-        .settings
-        .get(PROFILE_EDITS_SETTING)
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default();
+/// factory value is dropped, so resetting a profile keeps just its name.
+pub fn edits_with(storage: &Storage, tuned: &Tuned) -> Value {
+    let mut edits = profile_edits(storage);
     for (key, value) in tuned.edits() {
         match value {
             Some(value) => {
-                edits.insert(key, serde_json::Value::String(value));
+                edits.insert(key, Value::String(value));
             }
             None => {
                 edits.remove(&key);
             }
         }
     }
-    serde_json::Value::Object(edits)
+    Value::Object(edits)
 }
 
 /// The prompt family of a local cleanup model, by its catalog id or file name.
@@ -1333,6 +1453,94 @@ mod tests {
         assert_eq!(profile_of(&storage, Profile::General).prompt, "Other.");
         assert_eq!(family_of("s1-mini-q4_k_m"), PromptFamily::S1Mini);
         assert_eq!(family_of("qwen3.5-2b"), PromptFamily::Qwen35);
+    }
+
+    #[test]
+    fn custom_profiles_keep_their_name_and_edits_until_deleted() {
+        use serde_json::json;
+        let tmp = tempfile::tempdir().unwrap();
+        let data = hushpen_store::data_dir::DataDir::open(tmp.path().join("data")).unwrap();
+        let storage = crate::storage::open(data).unwrap();
+        assert!(
+            storage
+                .settings
+                .set(PROFILE_SETTING, json!("custom-01"))
+                .is_err()
+        );
+        storage
+            .settings
+            .set(
+                PROFILE_EDITS_SETTING,
+                json!({"general.prompt": "Edited General."}),
+            )
+            .unwrap();
+
+        let (custom, edits) = add_profile(&storage, " Client notes ").unwrap();
+        assert_eq!(custom, Profile::Custom(1));
+        assert_eq!(profile_of(&storage, custom).profile, Profile::General);
+        storage.settings.set(PROFILE_EDITS_SETTING, edits).unwrap();
+        storage
+            .settings
+            .set(PROFILE_SETTING, json!(custom.key()))
+            .unwrap();
+        assert_eq!(selected_profile(&storage), custom);
+        assert_eq!(profile_label(&storage, custom), "Client notes");
+        assert_eq!(profile(&storage), Tuned::built_in(custom));
+        for name in [
+            " ",
+            "CLIENT NOTES",
+            "GENERAL",
+            "Bad\nname",
+            &"語".repeat(41),
+        ] {
+            assert!(add_profile(&storage, name).is_err(), "{name:?}");
+        }
+
+        let mut tuned = profile(&storage);
+        tuned.prompt = "Format my client notes.".into();
+        tuned.controls.styling = hushpen_core::llm_prompt::Styling::Casual;
+        let mut edits = edits_with(&storage, &tuned);
+        edits["custom-10.name"] = json!("Other notes");
+        edits["custom-2.name"] = json!("More notes");
+        storage.settings.set(PROFILE_EDITS_SETTING, edits).unwrap();
+        assert_eq!(profile(&storage), tuned);
+        assert_eq!(
+            profiles_with_labels(&storage)
+                .skip(Profile::ALL.len())
+                .map(|(tuned, label)| (tuned.profile, label))
+                .collect::<Vec<_>>(),
+            [
+                (custom, "Client notes".into()),
+                (Profile::Custom(2), "More notes".into()),
+                (Profile::Custom(10), "Other notes".into()),
+            ]
+        );
+        let reset = edits_with(&storage, &Tuned::built_in(custom));
+        assert_eq!(reset["custom-1.name"], "Client notes");
+        assert!(reset.get("custom-1.prompt").is_none());
+        assert!(reset.get("custom-1.styling").is_none());
+
+        assert!(remove_profile(&storage, Profile::General).is_err());
+        let edits = remove_profile(&storage, custom).unwrap();
+        assert!(
+            !edits
+                .as_object()
+                .unwrap()
+                .keys()
+                .any(|key| key.starts_with("custom-1."))
+        );
+        assert_eq!(edits["custom-10.name"], "Other notes");
+        storage.settings.set(PROFILE_EDITS_SETTING, edits).unwrap();
+        assert_eq!(selected_profile(&storage), Profile::General);
+        assert_eq!(profile(&storage).prompt, "Edited General.");
+
+        let (higher, edits) = add_profile(&storage, " New notes ").unwrap();
+        assert_eq!(higher, Profile::Custom(11));
+        storage.settings.set(PROFILE_EDITS_SETTING, edits).unwrap();
+        let edits = remove_profile(&storage, higher).unwrap();
+        storage.settings.set(PROFILE_EDITS_SETTING, edits).unwrap();
+        let (next, _) = add_profile(&storage, "New notes").unwrap();
+        assert_eq!(next, Profile::Custom(12));
     }
 
     /// A model with S1-mini's limit in words: prompt and answer share `context` words, so a long

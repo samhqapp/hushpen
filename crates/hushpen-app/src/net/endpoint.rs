@@ -361,9 +361,15 @@ fn settle(failure: &Failure) {
     log::warn!("{ENDPOINT_FAILED} host={} {result}", failure.host);
 }
 
+// Bound the number of pools. Only the origin and public pin survive a request.
+static POOLS: Mutex<Vec<(String, ureq::Agent)>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub(crate) fn forget_connection(url: &str) {
+    POOLS.lock().unwrap().retain(|(key, _)| key != url);
+}
+
 fn agent(target: &mut Target) -> Result<ureq::Agent, Kind> {
-    // Bound the number of pools. Only the origin and public pin survive a request.
-    static POOLS: Mutex<Vec<(String, ureq::Agent)>> = Mutex::new(Vec::new());
     let invalid = Kind::Blocked(UrlError::Invalid);
     let origin_end = target.base.find("://").ok_or(invalid)? + 3;
     let path = target.base[origin_end..]
