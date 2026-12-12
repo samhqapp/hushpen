@@ -1,7 +1,7 @@
 //! A live edit addresses one accessibility element. No key is sent to the front app.
 
 use super::guard::{self, MacProbe, attribute};
-use crate::insert::{LiveError, LiveSpan, Target};
+use crate::insert::{FieldWatch, LiveError, LiveSpan, Target};
 use core_foundation::array::CFArray;
 use core_foundation::base::{CFRange, CFType, CFTypeID, CFTypeRef, TCFType};
 use core_foundation::string::{CFString, CFStringRef};
@@ -105,10 +105,46 @@ fn editable_focus(target: &Target) -> Option<CFType> {
         return None;
     }
     let field = focused(target)?;
-    match guard::read_attribute(&field, "AXSubrole") {
-        Ok(value) if value.downcast::<CFString>()? != "AXSecureTextField" => Some(field),
-        Err(ATTRIBUTE_UNSUPPORTED | NO_VALUE) => Some(field),
-        _ => None,
+    let subrole = guard::read_attribute(&field, "AXSubrole")
+        .map(|value| value.downcast::<CFString>().map(|role| role.to_string()));
+    plain_field(subrole).then_some(field)
+}
+
+/// Whether a field with this AXSubrole may be read or written: never a secure (password) field,
+/// and a field without a subrole is a plain one.
+fn plain_field(subrole: Result<Option<String>, i32>) -> bool {
+    match subrole {
+        Ok(Some(role)) => role != "AXSecureTextField",
+        Ok(None) => false,
+        Err(code) => matches!(code, ATTRIBUTE_UNSUPPORTED | NO_VALUE),
+    }
+}
+
+struct Watched {
+    target: Target,
+    field: CFType,
+}
+
+// SAFETY: as for Span, the only CF object kept is an AXUIElement, and the watch has one owner.
+unsafe impl Send for Watched {}
+
+/// Starts reading the focused field after a paste. A field whose AXValue cannot be read, as in
+/// some Electron apps, gives `None`, so the watch ends quietly before it starts.
+pub(super) fn watch(target: &Target) -> Option<Box<dyn FieldWatch>> {
+    let field = editable_focus(target)?;
+    text(&field, "AXValue")?;
+    Some(Box::new(Watched {
+        target: target.clone(),
+        field,
+    }))
+}
+
+impl FieldWatch for Watched {
+    fn read(&self) -> Option<String> {
+        if editable_focus(&self.target).as_ref() != Some(&self.field) {
+            return None;
+        }
+        text(&self.field, "AXValue")
     }
 }
 
@@ -299,6 +335,16 @@ impl LiveSpan for Span {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn secure_fields_are_never_read_or_written() {
+        assert!(!plain_field(Ok(Some("AXSecureTextField".into()))));
+        assert!(!plain_field(Ok(None)), "a subrole that is not text");
+        assert!(!plain_field(Err(CANNOT_COMPLETE)), "the app did not answer");
+        assert!(plain_field(Ok(Some("AXSearchField".into()))));
+        assert!(plain_field(Err(ATTRIBUTE_UNSUPPORTED)));
+        assert!(plain_field(Err(NO_VALUE)));
+    }
 
     #[test]
     fn caret_offsets_include_only_complete_unicode_scalars() {

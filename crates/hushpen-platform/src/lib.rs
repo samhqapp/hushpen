@@ -12,6 +12,7 @@ pub mod memory;
 pub mod permissions;
 pub mod reduce_motion;
 pub mod restart;
+pub mod spell;
 pub mod tray_host;
 pub mod window;
 
