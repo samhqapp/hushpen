@@ -50,6 +50,24 @@ pub fn dictation_entries(storage: &Storage) -> Vec<Entry> {
     entries
 }
 
+/// Reads the list again when the controller added or took back a learned word.
+pub fn follow_learned(
+    dictionary: &Entity<Dictionary>,
+    controller: &Entity<crate::controller::Controller>,
+    cx: &mut App,
+) {
+    let dictionary = dictionary.downgrade();
+    let mut seen = controller.read(cx).dictionary_revision();
+    cx.observe(controller, move |controller, cx| {
+        let now = controller.read(cx).dictionary_revision();
+        if now != seen {
+            seen = now;
+            let _ = dictionary.update(cx, |dictionary, cx| dictionary.reload(cx));
+        }
+    })
+    .detach();
+}
+
 impl Dictionary {
     pub fn new(storage: Rc<Storage>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let phrase =
@@ -112,7 +130,7 @@ impl Dictionary {
         &self.heard
     }
 
-    fn reload(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
         match store::list(&self.storage.database) {
             Ok(entries) => self.entries = entries,
             Err(error) => self.message = Some(error.to_string()),

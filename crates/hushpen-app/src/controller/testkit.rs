@@ -16,7 +16,7 @@ use hushpen_core::insert::flow::Step;
 use hushpen_core::insert::{Chord, Outcome as InsertOutcome, Overrides, Report, Restore};
 use hushpen_core::shortcut::BUILT_IN_HANDS_FREE;
 use hushpen_engine::{JobOutcome, TranscribeSpec, Transcription};
-use hushpen_platform::insert::{Inserter, Target, UndoError};
+use hushpen_platform::insert::{FieldWatch, Inserter, Target, UndoError};
 use hushpen_store::data_dir::DataDir;
 use hushpen_store::model_files;
 use serde_json::json;
@@ -390,6 +390,18 @@ pub struct FakeInserter {
     /// While set, the next `insert` waits after it settled for a message or 5 s, as the
     /// clipboard restore does.
     pub restore_wait: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    /// What the focused field holds after the paste. `None`: it cannot be read, as a
+    /// password field or an app without AXValue.
+    pub field: Arc<Mutex<Option<String>>>,
+}
+
+/// The pasted-into field of a [`FakeInserter`].
+struct FakeField(Arc<Mutex<Option<String>>>);
+
+impl FieldWatch for FakeField {
+    fn read(&self) -> Option<String> {
+        self.0.lock().unwrap().clone()
+    }
 }
 
 impl FakeInserter {
@@ -419,6 +431,7 @@ impl FakeInserter {
             selection_reads: std::sync::atomic::AtomicUsize::new(0),
             selection_delay: Mutex::new(std::time::Duration::ZERO),
             restore_wait: Mutex::new(None),
+            field: Arc::default(),
         })
     }
 }
@@ -476,6 +489,11 @@ impl Inserter for FakeInserter {
         self.log.lock().unwrap().push("undo".to_owned());
         self.undos.lock().unwrap().push(target.clone());
         Ok(())
+    }
+
+    fn watch(&self, _target: &Target) -> Option<Box<dyn FieldWatch>> {
+        self.field.lock().unwrap().as_ref()?;
+        Some(Box::new(FakeField(Arc::clone(&self.field))))
     }
 }
 

@@ -286,6 +286,9 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                     cx,
                 )
             });
+            if let Some(dictionary) = &dictionary {
+                crate::dictionary::follow_learned(dictionary, &controller, cx);
+            }
             let import = cx.new(|cx| {
                 Import::new(
                     ImportParts {

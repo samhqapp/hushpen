@@ -47,7 +47,7 @@ impl Controller {
     }
 
     /// A new dictation is news: the offer is over once the machine leaves Idle and Done.
-    fn dictating(&self) -> bool {
+    pub(super) fn dictating(&self) -> bool {
         !matches!(
             self.machine.state(),
             hushpen_core::dictation::State::Idle | hushpen_core::dictation::State::Done
