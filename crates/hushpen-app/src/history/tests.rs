@@ -663,6 +663,129 @@ fn copy_puts_the_final_text_on_the_clipboard(cx: &mut TestAppContext) {
     );
 }
 
+#[gpui_kit::test]
+fn each_transcript_stage_opens_a_floating_card_and_copies_its_own_text(cx: &mut TestAppContext) {
+    const CARD: &str = "history.transcript-popover";
+    const COPY: &str = "history.transcript-copy";
+    const TEXT: &str = "history.transcript-text";
+
+    let view = open(cx);
+    let paragraph = "मेरा café résumé 🎙️ with two  spaces and a long line. ".repeat(80);
+    let raw = format!("Raw\n{paragraph}\nTail\t ");
+    let rule = format!("Rules\n{paragraph}");
+    let cleanup = format!("Cleanup\n{paragraph}");
+    let final_text = format!("Final\n{paragraph}");
+    let mut row = row_of("A", 1_000, &final_text);
+    row.raw_text = Some(raw.clone());
+    row.rule_text = Some(rule.clone());
+    row.llm_text = Some(cleanup.clone());
+    row.llm_outcome = Some("used".into());
+    history::save(&view.rig.storage.database, &row, &[]).unwrap();
+    reload(cx, &view);
+
+    let row_height = bounds(cx, &view, "history.row.0").size.height;
+    cx.update_window(view.handle, move |_, window, cx| {
+        window.click_at("history.row.0", point(px(12.0), row_height / 2.0), cx)
+    })
+    .unwrap();
+    frame(cx, &view);
+
+    for (field, expected) in [
+        ("raw", raw),
+        ("rule", rule),
+        ("llm", cleanup),
+        ("final", final_text),
+    ] {
+        let target = format!("history.detail.{field}");
+        let row = format!("{target}.row");
+        let before = bounds(cx, &view, &row);
+        let target = gpui_kit::SharedString::from(target);
+        cx.update_window(view.handle, move |_, window, cx| window.hover(target, cx))
+            .unwrap();
+        frame(cx, &view);
+
+        let card = bounds(cx, &view, CARD);
+        assert!(card.left() >= px(0.0) && card.right() <= px(space::WINDOW_WIDTH));
+        assert!(card.top() >= px(0.0) && card.bottom() <= px(space::WINDOW_HEIGHT));
+        let copy = bounds(cx, &view, COPY);
+        assert!(copy.left() > card.center().x && copy.right() <= card.right());
+        assert_eq!(bounds(cx, &view, &row), before);
+        if field == "raw" {
+            let text = bounds(cx, &view, TEXT);
+            assert!(text.size.height > card.size.height);
+            cx.update_window(view.handle, |_, window, cx| {
+                window.scroll(CARD, ScrollDelta::Pixels(point(px(0.0), px(-120.0))), cx)
+            })
+            .unwrap();
+            frame(cx, &view);
+            assert!(bounds(cx, &view, TEXT).top() < text.top());
+            assert_eq!(bounds(cx, &view, COPY), copy);
+            assert_eq!(bounds(cx, &view, &row), before);
+        }
+
+        click(cx, &view, COPY);
+        assert_eq!(
+            crate::controller::testkit::clipboard(cx).as_deref(),
+            Some(expected.as_str()),
+            "{field}",
+        );
+        cx.update_window(view.handle, |_, window, cx| {
+            window.hover("history.back", cx)
+        })
+        .unwrap();
+        frame(cx, &view);
+        cx.executor().advance_clock(Duration::from_millis(200));
+        frame(cx, &view);
+        assert!(!present(cx, &view, CARD));
+    }
+}
+
+#[gpui_kit::test]
+fn a_pinned_transcript_closes_on_escape_without_leaving_detail(cx: &mut TestAppContext) {
+    let view = open(cx);
+    seed(&view, "A", 1_000, &"a very long transcript ".repeat(100));
+    reload(cx, &view);
+    click(cx, &view, "history.row.0");
+    click(cx, &view, "history.detail.final");
+    assert!(present(cx, &view, "history.transcript-popover"));
+    cx.update_window(view.handle, |_, window, cx| window.press("escape", cx))
+        .unwrap();
+    frame(cx, &view);
+    assert!(!present(cx, &view, "history.transcript-popover"));
+    assert!(present(cx, &view, "history.detail"));
+}
+
+#[gpui_kit::test]
+fn hovering_a_cut_history_title_opens_its_full_transcript_and_an_outside_click_closes_it(
+    cx: &mut TestAppContext,
+) {
+    let view = open(cx);
+    let transcript = format!("  Привет\n{}\n끝  ", "full list transcript ".repeat(50));
+    seed(&view, "A", 1_000, &transcript);
+    seed(&view, "B", 2_000, "the first entry");
+    reload(cx, &view);
+
+    assert!(!present(cx, &view, "history.transcript-popover"));
+    cx.update_window(view.handle, |_, window, cx| {
+        window.hover("history.name.1", cx)
+    })
+    .unwrap();
+    frame(cx, &view);
+    cx.executor().advance_clock(Duration::from_millis(600));
+    frame(cx, &view);
+
+    assert!(present(cx, &view, "history.row.1"));
+    assert!(present(cx, &view, "history.transcript-popover"));
+    click(cx, &view, "history.transcript-copy");
+    assert_eq!(
+        crate::controller::testkit::clipboard(cx).as_deref(),
+        Some(transcript.as_str()),
+    );
+
+    click(cx, &view, "history.search");
+    assert!(!present(cx, &view, "history.transcript-popover"));
+}
+
 fn seed_cleaned(view: &Fixture, id: &str, target: &str) {
     let mut row = row_of(id, 1_000, "the AI words");
     row.rule_text = Some("the rule words".into());

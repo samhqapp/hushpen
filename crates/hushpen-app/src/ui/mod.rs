@@ -25,6 +25,7 @@ pub use rows::{
     notice_row, press_row, row, slider_row, toggle_row,
 };
 pub use sheet::{Sheet, sheet};
+pub(crate) use tooltip::is_covered;
 pub use tooltip::{covered, tooltip, tooltip_card, tooltip_if_cut};
 
 use crate::theme::{BODY, Palette, SECONDARY, StyledType, size, space};

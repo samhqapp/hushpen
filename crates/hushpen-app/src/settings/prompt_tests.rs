@@ -100,7 +100,7 @@ fn open(cx: &mut TestAppContext) -> Rig {
             },
             cx,
         );
-        // The window shows the top of the list; the search brings the two rows there.
+        // Bring the profile settings to the top of the list.
         me.set_query("profile".into(), cx);
     });
     shell.update(cx, |shell, cx| {
@@ -167,16 +167,27 @@ fn type_prompt(cx: &mut TestAppContext, rig: &Rig, text: &str) {
 }
 
 #[gpui_kit::test]
-fn the_profile_starts_on_general_and_a_pick_is_saved(cx: &mut TestAppContext) {
+fn the_profile_starts_on_general_and_an_explicit_pick_is_saved(cx: &mut TestAppContext) {
     let rig = open(cx);
     assert_eq!(
         label(cx, &rig, "settings.cleanup.profile").as_deref(),
         Some("Profile: General")
     );
     assert_eq!(profile_state(cx, &rig)["edited"], false);
+    assert_eq!(
+        label(cx, &rig, "settings.cleanup.card.general.active").as_deref(),
+        Some("In use")
+    );
+    assert!(!present(cx, &rig, "settings.cleanup.card.email.use"));
 
-    click(cx, &rig, "settings.cleanup.profile");
-    click(cx, &rig, "settings.cleanup.profile.option.email");
+    click(cx, &rig, "settings.cleanup.card.email.toggle");
+    assert!(present(cx, &rig, "settings.cleanup.card.email.preview"));
+    assert_eq!(ai_cleanup::selected_profile(&rig.storage), Profile::General);
+    assert_eq!(
+        label(cx, &rig, "settings.cleanup.card.email.use").as_deref(),
+        Some("Use profile")
+    );
+    click(cx, &rig, "settings.cleanup.card.email.use");
 
     assert_eq!(
         rig.storage.settings.get(PROFILE_SETTING),
@@ -186,6 +197,8 @@ fn the_profile_starts_on_general_and_a_pick_is_saved(cx: &mut TestAppContext) {
         label(cx, &rig, "settings.cleanup.profile").as_deref(),
         Some("Profile: Email")
     );
+    assert!(!present(cx, &rig, "settings.cleanup.card.general.active"));
+    assert!(present(cx, &rig, "settings.cleanup.card.email.active"));
     assert_eq!(
         ai_cleanup::profile(&rig.storage),
         Tuned::built_in(Profile::Email)
@@ -199,6 +212,7 @@ fn comparison_keeps_the_last_two_previews_and_does_not_change_selection(cx: &mut
     click(cx, &rig, "settings.cleanup.card.general.toggle");
     click(cx, &rig, "settings.cleanup.card.auto.toggle");
     assert!(!present(cx, &rig, "settings.cleanup.card.message.preview"));
+    assert!(!present(cx, &rig, "settings.cleanup.card.message.use"));
     assert!(present(cx, &rig, "settings.cleanup.card.general.preview"));
     assert!(present(cx, &rig, "settings.cleanup.card.auto.preview"));
     assert_eq!(ai_cleanup::selected_profile(&rig.storage), Profile::General);
@@ -256,7 +270,7 @@ fn a_custom_profile_can_be_created_edited_selected_and_removed(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
-fn profile_cards_select_directly_and_preview_without_switching(cx: &mut TestAppContext) {
+fn inactive_profiles_can_be_previewed_edited_and_used(cx: &mut TestAppContext) {
     let rig = open(cx);
     set(&rig, "cleanup.llm.modelId", json!("qwen3.5-2b"));
     for profile in Profile::ALL {
@@ -264,12 +278,16 @@ fn profile_cards_select_directly_and_preview_without_switching(cx: &mut TestAppC
         assert_eq!(ai_cleanup::selected_profile(&rig.storage), profile);
     }
     frame(cx, &rig);
+    assert!(!present(cx, &rig, "settings.cleanup.card.auto.preview"));
+    assert!(!present(cx, &rig, "settings.cleanup.card.auto.use"));
+    click(cx, &rig, "settings.cleanup.card.auto.toggle");
+    assert_eq!(ai_cleanup::selected_profile(&rig.storage), Profile::Writing);
     click(cx, &rig, "settings.cleanup.card.auto.use");
     assert_eq!(
         rig.storage.settings.get(PROFILE_SETTING),
         Some(json!("auto"))
     );
-    assert!(!present(cx, &rig, "settings.cleanup.card.auto.preview"));
+    assert!(present(cx, &rig, "settings.cleanup.card.auto.preview"));
     assert!(!present(cx, &rig, "settings.cleanup.card.auto.use"));
     assert!(!present(cx, &rig, "settings.cleanup.card.general.preview"));
     click(cx, &rig, "settings.cleanup.card.general.toggle");
@@ -289,6 +307,8 @@ fn profile_cards_select_directly_and_preview_without_switching(cx: &mut TestAppC
     );
     click(cx, &rig, "settings.cleanup.card.general.toggle");
     assert!(!present(cx, &rig, "settings.cleanup.card.general.preview"));
+    assert!(!present(cx, &rig, "settings.cleanup.card.general.use"));
+    click(cx, &rig, "settings.cleanup.card.general.toggle");
     click(cx, &rig, "settings.cleanup.card.general.use");
     assert_eq!(ai_cleanup::profile(&rig.storage).prompt, "Keep my words.");
     assert_eq!(

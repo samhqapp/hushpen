@@ -189,19 +189,27 @@ impl Settings {
 pub(in crate::settings) fn add_profile_row(page: &Page, cx: &mut App) -> AnyElement {
     let actions = &page.settings.read(cx).prompt.profiles;
     let add = page.settings.clone();
-    let row = div()
-        .flex()
-        .flex_col()
-        .gap(px(space::SM))
-        .child(div().flex().justify_end().child(ui::button(
-            page.palette,
-            id("add"),
-            "+ Add profile",
-            Kind::Plain,
-            Some(&actions.add_focus),
-            true,
-            move |window, cx| add.update(cx, |me, cx| me.open_profile_form(window, cx)),
-        )));
+    let row = div().flex().flex_col().gap(px(space::SM)).child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(space::SM))
+            .child(
+                ui::secondary(page.palette)
+                    .flex_1()
+                    .min_w_0()
+                    .child("Open up to two profiles to compare them."),
+            )
+            .child(ui::button(
+                page.palette,
+                id("add"),
+                "+ Add profile",
+                Kind::Plain,
+                Some(&actions.add_focus),
+                true,
+                move |window, cx| add.update(cx, |me, cx| me.open_profile_form(window, cx)),
+            )),
+    );
     let Some(name) = &actions.name else {
         return row.into_any_element();
     };

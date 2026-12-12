@@ -1,6 +1,7 @@
 //! The History view: one group with the search box and a row for each transcript, or the detail
 //! of one transcript.
 
+use super::transcript::{Preview, Trigger};
 use super::{History, ROW_HEIGHT};
 
 use crate::{hook, motion};
@@ -19,8 +20,8 @@ use gpui_kit::component::input::InputState;
 
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, Entity, FocusHandle, FontFeatures, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, Role, StatefulInteractiveElement, Styled, Window,
-    div, px, svg, transparent_black,
+    IntoElement, KeyDownEvent, ParentElement, RenderOnce, Role, StatefulInteractiveElement, Styled,
+    Window, div, px, svg, transparent_black,
 };
 
 use hushpen_core::export::Format;
@@ -36,11 +37,7 @@ pub fn title(row: &Row) -> String {
     if row.status == "cancelled" {
         return "Not transcribed".to_owned();
     }
-    let text = [&row.final_text, &row.rule_text, &row.raw_text]
-        .into_iter()
-        .flatten()
-        .find(|text| !text.trim().is_empty());
-    if let Some(text) = text {
+    if let Some(text) = title_text(row) {
         let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
         return match line.char_indices().nth(TITLE_CHARS) {
             Some((end, _)) => format!("{}\u{2026}", &line[..end]),
@@ -56,6 +53,14 @@ pub fn title(row: &Row) -> String {
         ("failed", None) => "Transcription failed".to_owned(),
         _ => "No text".to_owned(),
     }
+}
+
+fn title_text(row: &Row) -> Option<&str> {
+    [&row.final_text, &row.rule_text, &row.raw_text]
+        .into_iter()
+        .flatten()
+        .find(|text| !text.trim().is_empty())
+        .map(String::as_str)
 }
 
 /// How the run ended, in words. The error code stays in the row, the log, and the export.
@@ -248,11 +253,36 @@ pub fn audio_note(row: &Row, available: bool) -> Option<String> {
     })
 }
 
-pub fn render(history: &Entity<History>, cx: &mut App) -> impl IntoElement + use<> {
-    let detail = history.read(cx).detail().cloned();
-    match detail {
-        Some(row) => super::detail::detail_view(history, row, cx).into_any_element(),
-        None => list_view(history, cx).into_any_element(),
+pub fn render(history: &Entity<History>, _: &mut App) -> impl IntoElement + use<> {
+    View {
+        history: history.clone(),
+        covered: ui::is_covered(),
+    }
+}
+
+#[derive(IntoElement)]
+struct View {
+    history: Entity<History>,
+    covered: bool,
+}
+
+impl RenderOnce for View {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let history = &self.history;
+        let detail = history.read(cx).detail().cloned();
+        let key = detail.as_ref().map_or("list", |row| row.id.as_str());
+        let preview = window.use_keyed_state(
+            hook::id(
+                "history.transcript",
+                if self.covered { "covered" } else { key },
+            ),
+            cx,
+            |_, _| Preview::default(),
+        );
+        ui::covered(self.covered, || match detail {
+            Some(row) => super::detail::detail_view(history, &preview, row, cx).into_any_element(),
+            None => list_view(history, &preview, cx).into_any_element(),
+        })
     }
 }
 
@@ -293,7 +323,11 @@ fn list_group(palette: Palette, rows: Vec<(AnyElement, bool)>) -> AnyElement {
     frame.into_any_element()
 }
 
-fn list_view(history: &Entity<History>, cx: &mut App) -> impl IntoElement + use<> {
+fn list_view(
+    history: &Entity<History>,
+    preview: &Entity<Preview>,
+    cx: &mut App,
+) -> impl IntoElement + use<> {
     if history.read(cx).page_due() {
         let history = history.clone();
         cx.defer(move |cx| history.update(cx, |history, cx| history.load_more(cx)));
@@ -396,7 +430,16 @@ fn list_view(history: &Entity<History>, cx: &mut App) -> impl IntoElement + use<
     {
         let mode = snap.selecting.then_some(selected);
         rows.push((
-            entry_row(palette, history, snap.first + offset, row, focus, mode, cx),
+            entry_row(
+                palette,
+                history,
+                preview,
+                snap.first + offset,
+                row,
+                focus,
+                mode,
+                cx,
+            ),
             false,
         ));
     }
@@ -663,8 +706,9 @@ pub(super) fn banner(
 fn entry_row(
     palette: Palette,
     history: &Entity<History>,
+    preview: &Entity<Preview>,
     index: usize,
-    row: Row,
+    mut row: Row,
     focus: FocusHandle,
     selection: Option<bool>,
     cx: &App,
@@ -710,6 +754,7 @@ fn entry_row(
         }
     };
     let headline = title(&row);
+    let row_id = row.id.clone();
     let ListMeta { parts, wait } = list_meta_parts(&row);
     let detail_label = parts.join(" | ");
     let detail = meta_line(palette, parts, wait.map(|at| (at, &row)))
@@ -729,9 +774,34 @@ fn entry_row(
         (None, _) if is_read(&row) => IconName::Volume2,
         (None, _) => IconName::Clock,
     };
+    let original = (!selecting && row.status != "cancelled")
+        .then(|| {
+            [&mut row.final_text, &mut row.rule_text, &mut row.raw_text]
+                .into_iter()
+                .find(|value| value.as_ref().is_some_and(|text| !text.trim().is_empty()))
+                .and_then(Option::take)
+                .map(gpui_kit::SharedString::from)
+        })
+        .flatten();
     let hovered = history.read(cx).hovered_row.as_ref() == Some(&row.id);
     let place = hook::id("history.hover", &row.id);
     let history = history.clone();
+    let row_id_for_hover = row_id.clone();
+    let on_hover = {
+        let history = history.clone();
+        move |inside: &bool, _: &mut Window, cx: &mut App| {
+            history.update(cx, |history, cx| {
+                if *inside {
+                    history.hovered_row = Some(row_id_for_hover.clone());
+                } else if history.hovered_row.as_ref() == Some(&row_id_for_hover) {
+                    history.hovered_row = None;
+                } else {
+                    return;
+                }
+                cx.notify();
+            });
+        }
+    };
     let element = div()
         .id(hook::indexed("history", "row", index))
         .test_support()
@@ -748,28 +818,29 @@ fn entry_row(
         .border_2()
         .border_color(transparent_black())
         .cursor_pointer()
-        .on_hover(move |inside, _, cx| {
-            history.update(cx, |history, cx| {
-                if *inside {
-                    history.hovered_row = Some(row.id.clone());
-                } else if history.hovered_row.as_ref() == Some(&row.id) {
-                    history.hovered_row = None;
-                } else {
-                    return;
-                }
-                cx.notify();
-            });
-        })
+        .on_hover(on_hover)
         .active(move |style| style.bg(palette.selection))
         .focus_visible(move |style| style.border_color(palette.accent))
         .on_click(on_click)
         .on_key_down(on_key);
-    let text = ui::named_lines(
-        palette,
-        hook::indexed("history", "name", index),
-        headline,
-        None,
-    )
+    let id = hook::indexed("history", "name", index);
+    let text = if let Some(full) = original {
+        ui::text_column().child(Trigger {
+            preview: preview.clone(),
+            history,
+            key: row_id.into(),
+            id,
+            palette,
+            shortened: headline.ends_with('\u{2026}') && full.chars().nth(TITLE_CHARS).is_some(),
+            display: headline.into(),
+            full,
+            element: ui::title(palette),
+            interactive: false,
+            suppressed: ui::is_covered(),
+        })
+    } else {
+        ui::named_lines(palette, id, headline, None)
+    }
     .child(detail);
     let element = element.child(ui::icon(palette, glyph)).child(text);
     let content = motion::moving(place, f32::from(hovered), motion::FAST, move |at| {

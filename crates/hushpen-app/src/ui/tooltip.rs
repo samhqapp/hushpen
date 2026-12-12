@@ -18,6 +18,10 @@ thread_local! {
     static COVERED: Cell<bool> = const { Cell::new(false) };
 }
 
+pub(crate) fn is_covered() -> bool {
+    COVERED.get()
+}
+
 /// Runs `build` with the tooltips of what it builds turned off while `covered`. Only builders
 /// that run inside `build` see it, so a view that renders later on its own keeps its tooltips.
 pub fn covered<R>(covered: bool, build: impl FnOnce() -> R) -> R {
