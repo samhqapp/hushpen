@@ -142,6 +142,9 @@ pub(super) struct InUse {
     host: Option<(String, HostStatus)>,
     asked: Option<Instant>,
     probed: bool,
+    /// A server answered a status request, with a status or an error. Until then Memory reads
+    /// "Checking…", not "Not available".
+    status_answered: bool,
     /// When the view last drew; the samples run only while it shows.
     pub(super) drawn: std::cell::Cell<Option<Instant>>,
     /// Keep loaded or Unload, then − and +.
@@ -159,6 +162,7 @@ impl InUse {
             host: None,
             asked: None,
             probed: false,
+            status_answered: false,
             drawn: std::cell::Cell::new(None),
             expanded: settings.get(EXPANDED) == Some(json!(true)),
             grace: Grace::default(),
@@ -288,6 +292,7 @@ impl Models {
         {
             return;
         }
+        self.in_use.status_answered = true;
         match status {
             Ok(status) => {
                 let key = format!("{device} {:?}", status.speech.file);
@@ -388,7 +393,21 @@ pub(super) struct Disclosure(pub Palette, pub Entity<Models>);
 
 impl gpui_kit::RenderOnce for Disclosure {
     fn render(self, window: &mut gpui_kit::Window, cx: &mut App) -> impl IntoElement {
-        let expanded = self.1.read(cx).in_use.expanded;
+        let in_use = &self.1.read(cx).in_use;
+        let expanded = in_use.expanded;
+        // The view just came into sight: sample now, not at the next tick up to SAMPLE away.
+        if expanded
+            && in_use
+                .drawn
+                .get()
+                .is_none_or(|at| at.elapsed() >= SAMPLE * 2)
+        {
+            in_use.drawn.set(Some(Instant::now()));
+            let models = self.1.clone();
+            window.defer(cx, move |_, cx| {
+                models.update(cx, |models, cx| models.sample_in_use(cx));
+            });
+        }
         let at = crate::motion::toward(
             "models.inUse.disclosure",
             f32::from(expanded),
@@ -735,7 +754,8 @@ fn server_rows(
         Some(MemoryState::Failed) => host
             .and_then(|status| status.speech.detail.clone())
             .or_else(|| Some("The load failed".to_owned())),
-        None => None,
+        None if state.in_use.status_answered => None,
+        None => Some("Checking…".to_owned()),
     };
     let rule = match device.unload_rule {
         UnloadRule::KeepLoaded => "Always loaded (Load before you speak)".to_owned(),
