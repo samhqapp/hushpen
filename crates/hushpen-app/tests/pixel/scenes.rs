@@ -476,6 +476,7 @@ impl Scene {
                 | Scene::DevicesDetail
                 | Scene::DevicesKeep
                 | Scene::DevicesShare
+                | Scene::EndpointFailure
         )
     }
 
@@ -510,6 +511,10 @@ impl Scene {
                 | Scene::Onboarding(_)
                 | Scene::Capabilities(_)
                 | Scene::PermissionsChanged
+                // The memory rows moved to Models; the search shows only a link to them.
+                | Scene::Settings(
+                    SettingsShot::Memory | SettingsShot::MemoryKeep | SettingsShot::MemoryUnload
+                )
         )
     }
 
@@ -2078,9 +2083,8 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             click(cx, handle, "models.device");
         }
         Scene::EndpointFailure => {
-            click(cx, handle, "sidebar.settings");
-            // The search keeps the endpoint form on one screen, with the failure under it.
-            type_search(cx, handle, "endpoint");
+            // The endpoint form lives under the servers on Devices.
+            click(cx, handle, "sidebar.devices");
             for step in [
                 "settings.cleanup.provider",
                 "settings.cleanup.provider.option.endpoint",

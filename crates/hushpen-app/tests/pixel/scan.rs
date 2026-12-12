@@ -96,6 +96,8 @@ fn color_owners(nodes: &[Node]) -> Vec<(String, Rect)> {
             || node.id == "home.map"
             // A running Transcribe file draws its progress ring in the accent.
             || node.id.starts_with("import.progress.")
+            // The accent check of the Cleanup profile in use.
+            || (node.id.starts_with("settings.cleanup.card.") && node.id.ends_with(".active"))
             || node.id.contains("status")
             || node.id.contains(".state.");
         if allowed {
@@ -349,6 +351,17 @@ fn reason(line: Line, nodes: &[Node]) -> Option<&'static str> {
         {
             return Some("the page under the scrim of a sheet");
         }
+    }
+    // The Cleanup profile list draws one rounded outline around its stacked card frames.
+    if !line.horizontal
+        && visible().any(|node| {
+            node.id.starts_with("settings.cleanup.card.")
+                && node.id.ends_with(".frame")
+                && ((line.at - node.rect.x).abs() <= TOLERANCE + 1.0
+                    || (line.at - node.rect.right()).abs() <= TOLERANCE + 1.0)
+        })
+    {
+        return Some("outline of the profile list");
     }
     for group in visible().filter(|node| node.is("Group")) {
         let rect = group.rect;

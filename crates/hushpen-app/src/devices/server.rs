@@ -187,7 +187,7 @@ fn part_row(
     let (detail, tone) = match shown {
         MemoryState::Loaded => (
             format!(
-                "{model} \u{b7} {} in memory{}",
+                "{model} \u{b7} {}{}",
                 gigabytes(memory.bytes.max(need)),
                 memory
                     .runs_on
