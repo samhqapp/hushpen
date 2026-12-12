@@ -141,8 +141,8 @@ ureq = { version = "=3.4.2", default-features = false, features = ["rustls", "gz
 [patch.crates-io]
 # GPUI requires the chrono package name. Use the maintained 0.4-compatible fork.
 chrono = { path = "vendor/chrono" }
-# GPUI 0.3.7 with one change in window.rs: a covered window draws a frame when an
-# accessibility client starts reading it, as accesskit requires (#137).
+# GPUI 0.3.7 with one change in window.rs: a covered, hidden, or minimized window still
+# draws when its content changes, so it never keeps a blank frame (#137).
 gpui-pre-macos = { path = "vendor/gpui-pre-macos" }
 # Snow 0.10 still pins dalek 4. Use the fixed dalek until Snow updates its dependency.
 snow = { path = "vendor/snow" }

@@ -2015,10 +2015,10 @@ impl PlatformWindow for MacWindow {
         self.0.as_ref().lock().request_frame_callback = Some(callback);
     }
 
-    // Hushpen patch (#137): the display link stops while a window is covered, so a window
-    // ordered in behind another one kept a blank first frame, and accesskit's activation
-    // refresh never drew the full tree. Ask AppKit to display the layer instead, at most
-    // every 100 ms so animations in a covered window cannot spin the CPU.
+    // Hushpen patch (#137): the display link stops while a window is covered, hidden, or
+    // minimized, so a window that `open -g` put away kept the blank frame it drew before its
+    // views attached, and accesskit's activation refresh never drew the full tree. Draw the
+    // frame here instead, at most every 100 ms so an animation cannot spin the CPU.
     fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
         let state = Arc::downgrade(&self.0);
         let (foreground, background) = {
@@ -2038,14 +2038,16 @@ impl PlatformWindow for MacWindow {
                     background.timer(Duration::from_millis(100)).await;
                     pending.set(false);
                     let Some(state) = state.upgrade() else { return };
-                    let lock = state.lock();
-                    unsafe {
-                        let window = lock.native_window;
-                        let ordered_in: BOOL = msg_send![window, isVisible];
-                        if covered_on_screen(ordered_in == YES, window.occlusionState()) {
-                            let layer: id = msg_send![lock.native_view.as_ptr(), layer];
-                            let _: () = msg_send![layer, setNeedsDisplay];
-                        }
+                    let mut lock = state.lock();
+                    let occlusion = unsafe { lock.native_window.occlusionState() };
+                    if !display_link_stopped(occlusion) {
+                        return;
+                    }
+                    // Same as `step`: the GPUI callback draws only when the window is dirty.
+                    if let Some(mut callback) = lock.request_frame_callback.take() {
+                        drop(lock);
+                        callback(Default::default());
+                        state.lock().request_frame_callback = Some(callback);
                     }
                 })
                 .detach();
@@ -3320,10 +3322,10 @@ extern "C" fn set_frame_size(this: &Object, _: Sel, size: NSSize) {
     };
 }
 
-/// An ordered-in window that AppKit reports as not visible gets no display-link frames.
-/// Ordered-out (hidden, minimized) windows draw when they come back, so they are skipped.
-fn covered_on_screen(ordered_in: bool, occlusion: NSWindowOcclusionState) -> bool {
-    ordered_in && !occlusion.contains(NSWindowOcclusionState::NSWindowOcclusionStateVisible)
+/// `start_display_link` runs the link only for a visible window: covered, hidden, and
+/// minimized windows get no frames from it.
+fn display_link_stopped(occlusion: NSWindowOcclusionState) -> bool {
+    !occlusion.contains(NSWindowOcclusionState::NSWindowOcclusionStateVisible)
 }
 
 extern "C" fn display_layer(this: &Object, _: Sel, _: id) {
@@ -3953,12 +3955,9 @@ mod tests {
     }
 
     #[test]
-    fn only_covered_ordered_in_windows_need_a_wake() {
-        let visible = NSWindowOcclusionState::NSWindowOcclusionStateVisible;
-        let covered = NSWindowOcclusionState::empty();
-        assert!(covered_on_screen(true, covered));
-        assert!(!covered_on_screen(true, visible));
-        assert!(!covered_on_screen(false, covered));
-        assert!(!covered_on_screen(false, visible));
+    fn covered_hidden_and_minimized_windows_draw_without_the_display_link() {
+        // AppKit reports covered, ordered-out, and minimized windows alike: no Visible bit.
+        assert!(display_link_stopped(NSWindowOcclusionState::empty()));
+        assert!(!display_link_stopped(NSWindowOcclusionState::NSWindowOcclusionStateVisible));
     }
 }
