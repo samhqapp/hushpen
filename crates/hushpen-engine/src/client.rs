@@ -253,6 +253,7 @@ pub(crate) enum Cmd {
         job: u64,
     },
     Unload,
+    Park,
     /// Stops a model load that runs: the child is killed and comes back with the model it
     /// had before.
     AbortLoad,
@@ -320,6 +321,11 @@ pub struct EngineClient {
 }
 
 impl EngineClient {
+    /// Retire the local child after outstanding jobs finish. A load starts it again.
+    pub fn park(&self) {
+        let _ = self.inner.commands.send(manager::Msg::Cmd(Cmd::Park));
+    }
+
     pub fn unload(&self) {
         let _ = self.inner.commands.send(manager::Msg::Cmd(Cmd::Unload));
     }
@@ -340,10 +346,19 @@ impl EngineClient {
     }
 
     pub fn start_link(spec: crate::Link, timing: Timing, log: Arc<EngineLog>) -> Self {
+        Self::supervise(spec, timing, log, false)
+    }
+
+    pub fn start_parked(spec: ChildSpec, timing: Timing, log: Arc<EngineLog>) -> Self {
+        Self::supervise(crate::Link::Child(spec), timing, log, true)
+    }
+
+    fn supervise(spec: crate::Link, timing: Timing, log: Arc<EngineLog>, parked: bool) -> Self {
         let control = spec.control();
         let shared = Arc::new(Shared::new());
         let (sender, receiver) = mpsc::channel();
         let thread = manager::spawn(manager::Setup {
+            parked,
             spec,
             timing,
             log,

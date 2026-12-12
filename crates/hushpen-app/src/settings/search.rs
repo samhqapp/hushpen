@@ -6,6 +6,18 @@ use super::Section::{
 };
 use RowId::*;
 
+impl RowId {
+    pub(super) fn destination(self) -> Option<crate::views::View> {
+        use crate::views::View;
+        match self {
+            AiModel | IdlePolicy | IdleMinutes => Some(View::Models),
+            AiSource | EndpointPreset | EndpointUrl | EndpointModel | EndpointKey
+            | EndpointTest => Some(View::Devices),
+            _ => None,
+        }
+    }
+}
+
 /// One row of the Settings list. A row may draw more than one line, such as the options of an
 /// open picker or a notice that belongs to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -363,8 +375,7 @@ pub static ROWS: &[RowMeta] = &[
         "cleanup.aiModel",
         "AI model",
         &["llm", "download", "qwen", "s1-mini", "superwhisper"],
-    )
-    .under(AiSource),
+    ),
     RowMeta::new(
         EndpointPreset,
         Cleanup,

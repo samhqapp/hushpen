@@ -366,16 +366,33 @@ fn fact_with(
 
 /// The In use group. It shows for every pick of the device menu: what the shortcut runs does
 /// not depend on whose list you browse.
-pub(super) fn group(palette: Palette, models: &Entity<Models>, cx: &App) -> AnyElement {
+#[derive(IntoElement)]
+pub(super) struct Disclosure(pub Palette, pub Entity<Models>);
+
+impl gpui_kit::RenderOnce for Disclosure {
+    fn render(self, window: &mut gpui_kit::Window, cx: &mut App) -> impl IntoElement {
+        let expanded = self.1.read(cx).in_use.expanded;
+        let at = crate::motion::toward(
+            "models.inUse.disclosure",
+            f32::from(expanded),
+            crate::motion::BASE,
+            window,
+            cx,
+        );
+        group(self.0, &self.1, at, cx)
+    }
+}
+
+fn group(palette: Palette, models: &Entity<Models>, at: f32, cx: &App) -> AnyElement {
     let state = models.read(cx);
     let expanded = state.in_use.expanded;
     let section = div()
         .flex()
         .flex_col()
-        .gap(px(space::XS + space::XXS))
+        .gap(px((space::XS + space::XXS) * at))
         .w_full()
-        .child(heading(palette, models, expanded));
-    if !expanded {
+        .child(heading(palette, models, expanded, at));
+    if at == 0.0 {
         return section.into_any_element();
     }
     state.in_use.drawn.set(Some(Instant::now()));
@@ -403,26 +420,37 @@ pub(super) fn group(palette: Palette, models: &Entity<Models>, cx: &App) -> AnyE
             fact(palette, "rule", "Stays in memory", None),
         ],
     };
+    let content = ui::section(
+        palette,
+        ui::group(hook::id("models", "list.inUse"), palette, rows),
+        Some((
+            hook::id("models", "help.inUse"),
+            "The model your shortcut runs if you press it now.".to_owned(),
+        )),
+    );
+    if at == 1.0 {
+        return section.child(content).into_any_element();
+    }
+    // Four fixed rows, three separators, two borders and one help line.
+    let help = crate::theme::SECONDARY;
+    let height = 4.0 * size::ROW_MIN_HEIGHT
+        + 5.0 * space::HAIRLINE
+        + space::XS
+        + help.size * help.line_height;
     section
-        .child(ui::section(
-            palette,
-            ui::group(hook::id("models", "list.inUse"), palette, rows),
-            Some((
-                hook::id("models", "help.inUse"),
-                "The model your shortcut runs if you press it now.".to_owned(),
-            )),
-        ))
+        .child(
+            div()
+                .h(px(height * at))
+                .overflow_hidden()
+                .opacity(at)
+                .child(content),
+        )
         .into_any_element()
 }
 
 /// The "In use" heading with a chevron; a click opens or folds the group.
-fn heading(palette: Palette, models: &Entity<Models>, expanded: bool) -> impl IntoElement {
+fn heading(palette: Palette, models: &Entity<Models>, expanded: bool, at: f32) -> impl IntoElement {
     let models = models.clone();
-    let chevron = if expanded {
-        IconName::ChevronDown
-    } else {
-        IconName::ChevronRight
-    };
     div()
         .id(hook::id("models", "toggle.inUse"))
         .test_support()
@@ -442,7 +470,10 @@ fn heading(palette: Palette, models: &Entity<Models>, expanded: bool) -> impl In
         ))
         .child(
             svg()
-                .path(chevron.path())
+                .path(IconName::ChevronRight.path())
+                .with_transformation(gpui_kit::Transformation::rotate(gpui_kit::radians(
+                    at * std::f32::consts::FRAC_PI_2,
+                )))
                 .size(px(size::NAV_ICON * 0.7))
                 .text_color(palette.label_tertiary),
         )

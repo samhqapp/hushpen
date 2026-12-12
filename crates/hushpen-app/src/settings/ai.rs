@@ -55,7 +55,7 @@ impl Settings {
         if matches!(provider, "local" | "endpoint") {
             self.set("cleanup.llm.provider", json!(provider), cx);
             if provider == "local" && self.stored_bool("cleanup.llm.enabled") {
-                self.download_ai_model(cx);
+                self.download_if_local(cx);
             }
         }
         self.picker = None;
@@ -144,18 +144,29 @@ impl Settings {
         };
         self.set("cleanup.llm.modelId", json!(model.id), cx);
         self.set("cleanup.llm.enabled", json!(true), cx);
-        self.download_ai_model(cx);
+        self.download_if_local(cx);
     }
 
     pub fn set_ai_model(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.ai_offered().iter().any(|entry| entry.id == id) {
             self.set("cleanup.llm.modelId", json!(id), cx);
             if self.stored_bool("cleanup.llm.enabled") {
-                self.download_ai_model(cx);
+                self.download_if_local(cx);
             }
         }
         self.picker = None;
         cx.notify();
+    }
+
+    fn download_if_local(&mut self, cx: &mut Context<Self>) {
+        if self
+            .storage
+            .settings
+            .remote()
+            .local_allowed_for(hushpen_core::remote::ModelKind::Cleanup)
+        {
+            self.download_ai_model(cx);
+        }
     }
 
     /// Starts the download of the chosen cleanup model unless it is there or on its way.

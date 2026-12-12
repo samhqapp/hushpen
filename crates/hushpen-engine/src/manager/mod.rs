@@ -33,6 +33,7 @@ pub(crate) enum ChildEvent {
 }
 
 pub(crate) struct Setup {
+    pub parked: bool,
     pub spec: crate::Link,
     pub timing: Timing,
     pub log: Arc<EngineLog>,
@@ -120,6 +121,7 @@ struct Manager {
     /// Why the restart reload of `current` waits, until a load or an unload.
     held_back: Option<String>,
     stopped: bool,
+    parked: bool,
 }
 
 impl Manager {
@@ -147,12 +149,17 @@ impl Manager {
             gpu: false,
             restarts: 0,
             held_back: None,
-            stopped: false,
+            stopped: setup.parked,
+            parked: setup.parked,
         }
     }
 
     fn run(mut self) {
-        self.start_child();
+        if self.parked {
+            self.publish();
+        } else {
+            self.start_child();
+        }
         loop {
             let message = match self.next_wakeup() {
                 Some(at) => self
@@ -171,7 +178,17 @@ impl Manager {
                 Ok(message) => self.handle(message),
                 Err(RecvTimeoutError::Timeout) => {}
             }
-            self.tick();
+            if self.parked && !self.stopped && self.inflight.is_empty() && self.pending.is_empty() {
+                self.generation += 1;
+                self.next_start = None;
+                self.current = None;
+                self.held_back = None;
+                self.gpu = false;
+                self.broken = None;
+                self.stop();
+            } else {
+                self.tick();
+            }
         }
     }
 
