@@ -43,7 +43,10 @@ impl Devices {
 
     pub fn share_add(&mut self, cx: &mut Context<Self>) {
         let name = self.share_name.read(cx).value().trim().to_owned();
-        if name.is_empty() {
+        if name.is_empty()
+            || self.share.pending
+            || !self.share.status.as_ref().is_some_and(can_generate)
+        {
             return;
         }
         self.share_send(
@@ -66,7 +69,7 @@ impl Devices {
         self.share_send(ModelsRequest::ShareRevoke { name }, None, cx);
     }
 
-    /// `added` is the name an Add asked a key for.
+    /// `added` identifies the recipient of a newly generated key.
     fn share_send(
         &mut self,
         request: ModelsRequest,
@@ -169,31 +172,54 @@ pub(super) fn render(
         palette,
         hook::id("devices", "share.on"),
         "Share this server",
-        "People with a key use its models, not the machine.",
+        "A key grants access to models only.",
         on,
         &state.focus.get("share.on", cx),
-        toggle("share.on", Box::new(move |networks| (!on, networks))),
+        toggle(
+            "share.on",
+            Box::new(move |mut networks| {
+                if !on && !networks.any() {
+                    networks.home = true;
+                }
+                (!on, networks)
+            }),
+        ),
     )];
+    // Group footers and row details are cut to one line, so every longer explanation is a row of
+    // its own that wraps inside the group.
+    use crate::theme::{SECONDARY, StyledType as _, space};
+    use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _, TestSupportExt as _};
+    let note = |key: &str, text: String, trailing: Option<AnyElement>| -> AnyElement {
+        ui::row(palette)
+            .id(hook::id("devices", key))
+            .test_support()
+            .child(
+                gpui_kit::div()
+                    .flex_1()
+                    .min_w_0()
+                    .py(gpui_kit::px(space::XXS))
+                    .text_token(SECONDARY)
+                    .text_color(palette.label_secondary)
+                    .child(text),
+            )
+            .children(trailing)
+            .into_any_element()
+    };
+
     if on {
         type Pick = fn(&mut Networks) -> &mut bool;
-        let choices: [(&str, &'static str, &str, Pick); 3] = [
+        let choices: [(&str, &'static str, &str, Pick); 2] = [
             (
                 "share.home",
-                "Home network",
-                "Wi-Fi and cable addresses, such as 192.168.1.20",
+                "Local network",
+                "Wi-Fi and cable, such as 192.168.1.20",
                 |n| &mut n.home,
             ),
             (
                 "share.tailscale",
                 "Tailscale",
-                "Your tailnet addresses, such as 100.101.2.3",
+                "Your tailnet, such as 100.101.2.3",
                 |n| &mut n.tailscale,
-            ),
-            (
-                "share.all",
-                "All networks",
-                "Every address. Callers from the internet are still refused.",
-                |n| &mut n.all,
             ),
         ];
         for (key, title, detail, field) in choices {
@@ -210,43 +236,86 @@ pub(super) fn render(
                     key,
                     Box::new(move |mut networks| {
                         *field(&mut networks) = !value;
-                        (true, networks)
+                        // Turning the last network off turns sharing off.
+                        (networks.any(), networks)
                     }),
                 ),
             ));
         }
     }
-    let help = share.error.clone().or_else(|| {
-        status
-            .is_none()
-            .then(|| "Reading the server\u{2026}".to_owned())
-    });
+    if let Some(error) = share.error.clone() {
+        rows.push(ui::notice_row(
+            palette,
+            hook::id("devices", "share.error"),
+            error,
+            ui::Notice::Failure,
+            None,
+        ));
+    }
+    let help = if status.is_none() && share.error.is_none() {
+        "Reading the server\u{2026}"
+    } else {
+        "Your own dictation goes first."
+    };
     body.push(sheet::section(
         palette,
         "share.group",
         rows,
-        Some(
-            help.unwrap_or_else(|| "Off by default. Your own dictation always goes first.".into()),
-        ),
+        Some(help.into()),
     ));
 
     if on {
         let urls = status.map(|status| status.urls.clone()).unwrap_or_default();
-        let outdated = urls.iter().any(|url| !shared_address(url));
-        let mut rows: Vec<AnyElement> = if outdated {
-            vec![ui::notice_row(
-                palette,
-                hook::id("devices", "share.urls.update"),
-                "Update this server for encrypted sharing.".into(),
-                ui::Notice::Info,
-                None,
-            )]
+        let blocked = !status.is_some_and(can_generate);
+        let mut rows: Vec<AnyElement> = if status.is_some_and(|s| s.legacy_all) {
+            vec![note("share.legacy", "This server is listening on all networks. Turn sharing off, then choose a private network.".into(), None)]
+        } else if urls.iter().any(|url| !shared_address(url)) {
+            let update = {
+                use hushpen_store::settings::Transport;
+                let devices = devices.clone();
+                let host = match &device.transport {
+                    Transport::Ssh { host, .. } => Some(host.clone()),
+                    _ => None,
+                };
+                ui::button(
+                    palette,
+                    hook::id("devices", "share.update"),
+                    "Add Device…",
+                    Kind::Default,
+                    Some(&state.focus.get("share.update", cx)),
+                    true,
+                    move |window, cx| {
+                        let host = host.clone();
+                        devices.update(cx, |state, cx| {
+                            state.select_method(super::AddMethod::Remote, cx);
+                            if let Some(host) = host {
+                                state
+                                    .host
+                                    .update(cx, |input, cx| input.set_value(host, window, cx));
+                            }
+                        })
+                    },
+                )
+                .into_any_element()
+            };
+            vec![
+                note(
+                    "share.urls.update",
+                    "Update Hushpen on this server before generating keys. This version lacks encrypted sharing."
+                        .into(),
+                    None,
+                ),
+                note(
+                    "share.urls.update.action",
+                    "Reconnect over SSH after updating.".into(),
+                    Some(update),
+                ),
+            ]
         } else if urls.is_empty() {
-            vec![ui::notice_row(
-                palette,
-                hook::id("devices", "share.urls.none"),
-                "No address on the picked networks yet.".into(),
-                ui::Notice::Info,
+            vec![note(
+                "share.urls.none",
+                "No address available. Connect the server to a selected network, then reopen Share."
+                    .into(),
                 None,
             )]
         } else {
@@ -275,6 +344,14 @@ pub(super) fn render(
                 })
                 .collect()
         };
+        if !blocked {
+            rows.push(note(
+                "share.give.how",
+                "Copy the address and key into Devices → Add Endpoint on the other computer."
+                    .into(),
+                None,
+            ));
+        }
         if let Some((person, key)) = &share.new_key {
             rows.push(ui::fact_row(
                 palette,
@@ -290,13 +367,15 @@ pub(super) fn render(
                     cx,
                 )),
             ));
+            rows.push(note(
+                "share.key.once",
+                format!(
+                    "Copy this key now and send it privately to {person}. It appears only once."
+                ),
+                None,
+            ));
         }
-        body.push(sheet::section(
-            palette,
-            "share.give",
-            rows,
-            Some("Copy the address and key into Hushpen's custom endpoint. The address includes the server certificate.".into()),
-        ));
+        body.push(sheet::section(palette, "share.give", rows, None));
 
         let people = status
             .map(|status| status.people.clone())
@@ -326,33 +405,44 @@ pub(super) fn render(
                 )
             })
             .collect();
-        let add = {
-            let devices = devices.clone();
-            ui::button(
-                palette,
-                hook::id("devices", "share.add"),
-                "Add",
-                Kind::Plain,
-                Some(&state.focus.get("share.add", cx)),
-                ready && !outdated && !state.share_name.read(cx).value().trim().is_empty(),
-                move |_, cx| devices.update(cx, |state, cx| state.share_add(cx)),
-            )
-            .into_any_element()
-        };
-        rows.push(ui::field_row(
-            palette,
-            hook::id("devices", "share.name"),
-            "New key",
-            "A name for the person, such as Brother",
-            &state.share_name,
-            Some(add),
-        ));
-        body.push(sheet::section(
-            palette,
-            "share.people",
-            rows,
-            Some("Revoke stops a key at once.".into()),
-        ));
+        if !blocked {
+            let typed = !state.share_name.read(cx).value().trim().is_empty();
+            rows.push(note(
+                "share.name.help",
+                "Name the person or device. You can revoke each key separately.".into(),
+                None,
+            ));
+            let add = {
+                let devices = devices.clone();
+                ui::button(
+                    palette,
+                    hook::id("devices", "share.add"),
+                    "Generate key",
+                    Kind::Default,
+                    Some(&state.focus.get("share.add", cx)),
+                    ready && typed,
+                    move |_, cx| devices.update(cx, |state, cx| state.share_add(cx)),
+                )
+                .into_any_element()
+            };
+            rows.push(
+                ui::row(palette)
+                    .id(hook::id("devices", "share.name.row"))
+                    .test_support()
+                    .gap(gpui_kit::px(space::SM))
+                    .child(gpui_kit::div().flex_1().min_w_0().child(ui::field(
+                        palette,
+                        hook::id("devices", "share.name"),
+                        "Person or device name",
+                        &state.share_name,
+                    )))
+                    .child(add)
+                    .into_any_element(),
+            );
+        }
+        if !rows.is_empty() {
+            body.push(sheet::section(palette, "share.people", rows, None));
+        }
     }
 
     let back = {
@@ -370,10 +460,18 @@ pub(super) fn render(
     };
     Some(Page {
         title: format!("Share {name}"),
-        subtitle: "Let people on your network use this server's models".into(),
+        subtitle: "Share models over your local network or Tailscale.".into(),
         label: format!("Share {name}"),
         body,
         left: Some(back),
         right: vec![sheet::done(palette, devices, cx)],
     })
+}
+
+fn can_generate(status: &ShareStatus) -> bool {
+    status.on
+        && !status.legacy_all
+        && status.networks.any()
+        && !status.urls.is_empty()
+        && status.urls.iter().all(|url| shared_address(url))
 }

@@ -295,11 +295,17 @@ pub(super) async fn ask(
     server: Result<Server, String>,
     request: ModelsRequest,
 ) -> Result<ModelsReply, String> {
+    let server = server?;
+    // GPUI's deterministic test dispatcher cannot be woken from an OS thread.
+    #[cfg(test)]
+    if server.device.address.ends_with(".invalid:7342") {
+        return super::tests::fixture_reply(request);
+    }
     let (reply, answer) = oneshot::channel();
     let spawned = std::thread::Builder::new()
         .name("hushpen-server-models".into())
         .spawn(move || {
-            let _ = reply.send(server.and_then(|server| server.call(&request)));
+            let _ = reply.send(server.call(&request));
         });
     if spawned.is_err() {
         return Err("Could not start the request.".into());

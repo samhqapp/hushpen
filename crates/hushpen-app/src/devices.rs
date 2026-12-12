@@ -216,7 +216,7 @@ impl Devices {
             reprobe: None,
             memory: memory::Memory::default(),
             share: share::Share::default(),
-            share_name: Self::input(window, cx, "Name", false),
+            share_name: Self::input(window, cx, "Person or device name", false),
             name: cx.new(|cx| InputState::new(window, cx).placeholder("Device name")),
             transport: None,
             window: window.window_handle(),
@@ -759,6 +759,7 @@ impl Devices {
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.share = Default::default();
         cx.emit(Request::CancelOffer);
         self.sheet = None;
         self.endpoint = None;
@@ -785,6 +786,7 @@ impl Devices {
     }
 
     pub fn open_detail(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.share = Default::default();
         if let Some(device) = self.device(id) {
             let name = device.device.name.clone();
             self.name
