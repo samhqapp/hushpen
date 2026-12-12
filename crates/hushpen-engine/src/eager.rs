@@ -136,13 +136,9 @@ fn next_cut(
     None
 }
 
-/// Joins the parts in spoken order. `at` is where each part starts, in samples.
-fn join(parts: Vec<(usize, Transcript)>) -> Transcript {
-    let mut text = String::new();
-    let mut segments = Vec::new();
-    let mut language = None;
-    for (at, part) in parts {
-        let offset = (at * 1000 / RATE) as u64;
+fn joined_text(parts: &[(usize, Transcript)]) -> String {
+    let mut text = String::with_capacity(parts.iter().map(|(_, part)| part.text.len() + 1).sum());
+    for (_, part) in parts {
         let words = part.text.trim();
         if !words.is_empty() {
             if !text.is_empty() {
@@ -150,6 +146,17 @@ fn join(parts: Vec<(usize, Transcript)>) -> Transcript {
             }
             text.push_str(words);
         }
+    }
+    text
+}
+
+/// Only the final transcript needs recording-relative segment times.
+fn join(parts: Vec<(usize, Transcript)>) -> Transcript {
+    let text = joined_text(&parts);
+    let mut segments = Vec::new();
+    let mut language = None;
+    for (at, part) in parts {
+        let offset = (at * 1000 / RATE) as u64;
         if part.language != "und" {
             language.get_or_insert(part.language);
         }
@@ -293,7 +300,7 @@ pub(crate) fn transcribe(
             {
                 options.language = Some(part.language.clone());
             }
-            partial(&join(parts.clone()).text);
+            partial(&joined_text(&parts));
         }
         if !more {
             break;
