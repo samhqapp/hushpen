@@ -1,8 +1,7 @@
 //! The Kokoro voice model: the files of its catalog entry and the voices it speaks.
 //!
-//! sherpa-onnx 2.0 has no espeak-ng, so the worker turns text into phonemes itself with the US
-//! English lexicon the entry ships, and only the English voices are offered. The British voices
-//! read with the same lexicon.
+//! sherpa-onnx 2.0 has no espeak-ng, so the worker turns text into phonemes itself with misaki's
+//! US and British lexicons, which it bundles (D-69), and only the English voices are offered.
 //!
 //! The weights are Kokoro v1.0 from onnx-community, `model_q8f16`: int8 matrix weights with
 //! float16 everywhere else. sherpa-onnx's own all-int8 export lost 6 dB at 1-3 kHz and added
@@ -19,9 +18,11 @@ pub const MODEL_FILE: &str = "model.int8.onnx";
 pub const RUN_MODEL_FILE: &str = "model.sherpa.onnx";
 pub const VOICES_FILE: &str = "voices.bin";
 pub const TOKENS_FILE: &str = "tokens.txt";
-pub const LEXICON_FILE: &str = "lexicon-us-en.txt";
 /// Every file the worker opens, in the order the catalog lists them.
-pub const FILES: [&str; 4] = [MODEL_FILE, VOICES_FILE, TOKENS_FILE, LEXICON_FILE];
+pub const FILES: [&str; 3] = [MODEL_FILE, VOICES_FILE, TOKENS_FILE];
+/// Files earlier versions downloaded into the model folder and nothing reads now: sherpa-onnx's
+/// US lexicon (6 MB), unused since the worker bundles misaki's (D-69).
+pub const RETIRED_FILES: [&str; 1] = ["lexicon-us-en.txt"];
 /// The rate Kokoro speaks at.
 pub const SAMPLE_RATE: u32 = 24_000;
 pub const DEFAULT_VOICE: &str = "af_heart";
@@ -38,8 +39,8 @@ pub const STYLE_WIDTH: usize = 256;
 pub const SPEAKER_BYTES: usize = STYLE_ROWS * STYLE_WIDTH * 4;
 /// The bytes of `voices.bin`.
 pub const VOICES_BYTES: usize = SPEAKERS * SPEAKER_BYTES;
-/// The speaker a mix file holds the blend in: `em_santa`, a Spanish voice the lexicon cannot
-/// read, so every offered voice stays in the file as it is.
+/// The speaker a mix file holds the blend in: `em_santa`, a Spanish voice the English phonemes
+/// do not suit, so every offered voice stays in the file as it is.
 pub const MIX_SPEAKER: i32 = 53;
 /// The folder in `models/tts/` that keeps the voices files of mixes.
 pub const MIX_DIR: &str = "mixes";
@@ -121,8 +122,8 @@ const fn voice(
 }
 
 /// The English voices of `kokoro-int8-multi-lang-v1_0`, numbered as in its speaker table
-/// (speakers 28 to 53 speak languages the lexicon does not cover). The traits, Target Quality,
-/// Training Duration, and Overall Grade columns copy VOICES.md.
+/// (speakers 28 to 53 speak languages the English phonemes do not cover). The traits, Target
+/// Quality, Training Duration, and Overall Grade columns copy VOICES.md.
 pub const VOICES: [KokoroVoice; 28] = [
     voice("af_alloy", 0, "🚺", "B", MM, "C"),
     voice("af_aoede", 1, "🚺", "B", H, "C+"),
@@ -332,11 +333,21 @@ mod tests {
             [34, 33, 33]
         );
         assert_eq!(
-            shares(&[("af_heart", 100), ("am_adam", 25), ("bf_emma", 25), ("bm_george", 50)]),
+            shares(&[
+                ("af_heart", 100),
+                ("am_adam", 25),
+                ("bf_emma", 25),
+                ("bm_george", 50)
+            ]),
             [50, 13, 12, 25]
         );
         // The smallest weight beside three of the largest still gets a share.
-        let tiny = shares(&[("af_heart", 100), ("am_adam", 100), ("bf_emma", 100), ("bm_lewis", 5)]);
+        let tiny = shares(&[
+            ("af_heart", 100),
+            ("am_adam", 100),
+            ("bf_emma", 100),
+            ("bm_lewis", 5),
+        ]);
         assert!(tiny.iter().all(|share| *share >= 1), "{tiny:?}");
         for weight in MIX_WEIGHTS {
             let all = shares(&[("af_bella", u32::from(weight)), ("bf_emma", 100)]);

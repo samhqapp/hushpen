@@ -13,7 +13,7 @@
 tmp/
 scratch/
 data/
-# Pronunciation lexicons are embedded with include_bytes!, so they must be tracked.
+# The bundled misaki lexicons (D-69), compiled in with include_bytes!.
 !crates/hushpen-tts/data/
 *.log
 *.local

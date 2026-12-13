@@ -209,6 +209,9 @@ lavapipe at scale 2 (1880x1200) and compares it with
 `<view>-diff.png` to `HUSHPEN_PIXEL_OUT` (the container's `TMPDIR`, on the data drive). Updating
 baselines is an explicit step: run the test with `HUSHPEN_PIXEL_UPDATE=1` and
 `HUSHPEN_PIXEL_BASELINES` pointing at a writable folder, then review and commit the PNGs.
+On a Linux host, start that container with `--user "$(id -u):$(id -g)"`. The image runs as root,
+so without it the build writes root-owned files into the mounted target folder and later builds
+as your user fail with "Permission denied".
 
 ## Mac
 

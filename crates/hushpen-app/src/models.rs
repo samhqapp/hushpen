@@ -182,6 +182,7 @@ impl Models {
         }
         sweep_retired_llm(&storage.data.llm_models_dir());
         sweep_retired_speech(&storage, catalog);
+        sweep_retired_voice_files(&storage.data.tts_models_dir());
         let offered = catalog.offered_llm();
         let rows = speech_order(catalog)
             .into_iter()
@@ -710,6 +711,23 @@ fn sweep_retired_llm(dir: &std::path::Path) {
         match model_files::remove(&path) {
             Ok(()) => log::info!("MODELS_RETIRED removed {id}.gguf"),
             Err(error) => log::warn!("MODELS_RETIRED could not remove {id}.gguf: {error}"),
+        }
+    }
+}
+
+/// Deletes the Kokoro files an earlier version downloaded and nothing reads now, such as
+/// sherpa-onnx's lexicon (6 MB). The model's other files stay, so it needs no new download.
+fn sweep_retired_voice_files(dir: &std::path::Path) {
+    use hushpen_core::kokoro;
+
+    for name in kokoro::RETIRED_FILES {
+        let path = dir.join(kokoro::MODEL_ID).join(name);
+        if !path.exists() && !model_files::stamp_path(&path).exists() {
+            continue;
+        }
+        match model_files::remove(&path) {
+            Ok(()) => log::info!("MODELS_RETIRED removed {name}"),
+            Err(error) => log::warn!("MODELS_RETIRED could not remove {name}: {error}"),
         }
     }
 }
