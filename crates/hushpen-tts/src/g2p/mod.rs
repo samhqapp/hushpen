@@ -31,6 +31,13 @@ pub trait OovModel: Send + Sync {
     fn phonemes(&self, word: &str) -> Option<String>;
 }
 
+/// One model shared by the American and the British pipeline.
+impl<T: OovModel + ?Sized> OovModel for std::sync::Arc<T> {
+    fn phonemes(&self, word: &str) -> Option<String> {
+        (**self).phonemes(word)
+    }
+}
+
 /// The default model for unknown words: none, so the pipeline spells or splits them.
 pub struct NoOov;
 
@@ -41,6 +48,7 @@ impl OovModel for NoOov {
 }
 
 mod lexicon;
+pub mod oov;
 mod rules;
 pub mod tagger;
 

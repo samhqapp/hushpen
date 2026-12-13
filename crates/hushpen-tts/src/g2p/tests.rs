@@ -150,6 +150,15 @@ fn homographs_follow_the_rule_tags() {
 }
 
 #[test]
+fn names_whose_spelling_hides_the_sound_come_from_the_built_in_list() {
+    assert!(us("Siobhan met Niamh and Saoirse.").starts_with("ʃɪvˈɔn mˈɛt nˈiv ænd sˈɜɹʃə"));
+    assert!(us("Prof. Nguyen spoke.").contains("nwˈɪn"));
+    assert!(gb("Chloe met Eoin.").contains("klˈQi") && gb("Chloe met Eoin.").contains("ˈQən"));
+    // The lexicon's own entry wins over the list.
+    assert!(us("Oisin spoke.").starts_with("ˈOʃin"));
+}
+
+#[test]
 fn lead_the_metal_and_row_the_argument_have_their_own_sense() {
     let lead = |text: &str| us(text).contains("lˈɛd");
     assert!(lead("Old lead pipes are toxic."));

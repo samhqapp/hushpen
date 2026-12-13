@@ -17,7 +17,7 @@ pub(crate) fn fold(c: char) -> char {
 }
 
 /// A Latin letter with a mark as the plain letter: the lexicon has `cafe`, not `café`.
-fn plain_letter(c: char) -> char {
+pub(crate) fn plain_letter(c: char) -> char {
     match c {
         'à'..='å' => 'a',
         'À'..='Å' => 'A',
@@ -366,8 +366,10 @@ mod tests {
     #[test]
     fn an_unknown_name_keeps_its_split_before_an_ending() {
         let lexicon = Lexicon::get(false);
-        let name = last_resort(lexicon, "Patel");
-        assert_eq!(name, "pˌætˌɛl");
-        assert_eq!(last_resort(lexicon, "Patel's"), format!("{name}z"));
+        let name = last_resort(lexicon, "Okafor");
+        assert!(!name.is_empty() && !name.contains("ˈO kˈA"), "{name}");
+        assert_eq!(last_resort(lexicon, "Okafor's"), format!("{name}z"));
+        // A name the built-in list knows keeps its reading before the ending.
+        assert_eq!(last_resort(lexicon, "Patel's"), "pətˈɛlz");
     }
 }

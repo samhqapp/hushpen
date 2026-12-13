@@ -124,6 +124,56 @@ pub(crate) struct Lexicon {
     silvers: Dict,
 }
 
+/// Common names whose spelling hides the sound, which misaki's lexicons lack and the unknown-word
+/// model reads by the letters (`Siobhan` as sˈIəbhæn): name, American, British. The lexicon's
+/// own entry wins where it has one.
+const NAMES: [(&str, &str, &str); 44] = [
+    ("Siobhan", "ʃɪvˈɔn", "ʃɪvˈɔːn"),
+    ("Saoirse", "sˈɜɹʃə", "sˈɜːʃə"),
+    ("Niamh", "nˈiv", "nˈiːv"),
+    ("Aoife", "ˈifə", "ˈiːfə"),
+    ("Caoimhe", "kˈivə", "kˈiːvə"),
+    ("Aoibheann", "ˈivən", "ˈiːvən"),
+    ("Sinead", "ʃɪnˈAd", "ʃɪnˈAd"),
+    ("Eoin", "ˈOən", "ˈQən"),
+    ("Tadhg", "tˈIɡ", "tˈIɡ"),
+    ("Roisin", "ɹOʃˈin", "ɹQʃˈiːn"),
+    ("Ciaran", "kˈɪɹən", "kˈɪəɹən"),
+    ("Grainne", "ɡɹˈɔnjə", "ɡɹˈɔːnjə"),
+    ("Padraig", "pˈɔɹɪɡ", "pˈɔːɹɪɡ"),
+    ("Cillian", "kˈɪliən", "kˈɪliən"),
+    ("Seamus", "ʃˈAməs", "ʃˈAməs"),
+    ("Sean", "ʃˈɔn", "ʃˈɔːn"),
+    ("Dafydd", "dˈævɪð", "dˈavɪð"),
+    ("Sian", "ʃˈɑn", "ʃˈɑːn"),
+    ("Ioan", "jˈOən", "jˈQən"),
+    ("Nguyen", "nwˈɪn", "nwˈɪn"),
+    ("Joaquin", "wɑkˈin", "wakˈiːn"),
+    ("Jose", "hOzˈA", "hQzˈA"),
+    ("Joao", "ʒuˈW", "ʒuˈW"),
+    ("Garcia", "ɡɑɹsˈiə", "ɡɑːsˈiːə"),
+    ("Mateo", "mətˈAO", "mətˈAQ"),
+    ("Thiago", "ʧiˈɑɡO", "ʧiˈɑːɡQ"),
+    ("Chloe", "klˈOi", "klˈQi"),
+    ("Zoe", "zˈOi", "zˈQi"),
+    ("Hermione", "həɹmˈIəni", "hɜːmˈIəni"),
+    ("Phoebe", "fˈibi", "fˈiːbi"),
+    ("Katherine", "kˈæθɹɪn", "kˈaθɹɪn"),
+    ("Leopold", "lˈiəpˌOld", "lˈiːəpˌQld"),
+    ("Jacques", "ʒˈɑk", "ʒˈak"),
+    ("Pierre", "piˈɛɹ", "piˈɛː"),
+    ("Francois", "fɹɑnswˈɑ", "fɹɒnswˈɑː"),
+    ("Benoit", "bənwˈɑ", "bənwˈɑː"),
+    ("Mohammed", "mOhˈæməd", "mQhˈaməd"),
+    ("Siddharth", "sɪdˈɑɹθ", "sɪdˈɑːθ"),
+    ("Patel", "pətˈɛl", "pətˈɛl"),
+    ("Xi", "ʃˈi", "ʃˈiː"),
+    ("Xiaoming", "ʃjˌWmˈɪŋ", "ʃjˌWmˈɪŋ"),
+    ("Zhou", "ʤˈO", "ʤˈQ"),
+    ("Zhang", "ʤˈɑŋ", "ʤˈaŋ"),
+    ("Qian", "ʧjˈɛn", "ʧjˈɛn"),
+];
+
 impl Lexicon {
     /// The lexicon of an accent, unpacked on first use (about 6 MB of JSON each).
     pub(crate) fn get(british: bool) -> &'static Self {
@@ -153,6 +203,12 @@ impl Lexicon {
                 let senses = [("DEFAULT", ps), (OTHER_SENSE, other.into())];
                 let map = senses.map(|(tag, ps)| (tag.into(), Some(ps))).into();
                 golds.0.insert(word.into(), Entry::Tagged(map));
+            }
+        }
+        for (name, us, gb) in NAMES {
+            if golds.get(name).is_none() {
+                let ps = if british { gb } else { us };
+                golds.0.insert(name.into(), Entry::One(ps.into()));
             }
         }
         Self {

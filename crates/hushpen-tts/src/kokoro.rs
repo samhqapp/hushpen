@@ -3,8 +3,11 @@
 use crate::backend::{Backend, CancelFlag, JobError, LoadError, LoadSpec, Session};
 use crate::clean::Cleaner;
 use crate::g2p::G2p;
+use crate::g2p::oov::NeuralOov;
+use crate::g2p::tagger::Perceptron;
 use crate::mix;
 use crate::model_file;
+use crate::runtime;
 use crate::sherpa::{Api, KokoroFiles, Tts};
 use hushpen_core::error::{SPEECH_FAILED, SPEECH_VOICE_MISSING};
 use hushpen_core::kokoro::{
@@ -52,6 +55,11 @@ impl Backend for SherpaBackend {
         let api = self.api().map_err(failed)?;
         // The American lexicon unpacks while the model loads, so the first sentence does not wait.
         std::thread::spawn(|| G2p::new(false));
+        // Without it, unknown words fall back to lexicon pieces or letter names.
+        let oov = NeuralOov::load(&runtime::onnxruntime_path())
+            .inspect_err(|problem| eprintln!("hushpen-tts: {problem}"))
+            .ok()
+            .map(Arc::new);
         let model = model_file::runnable(&spec.dir.join(MODEL_FILE)).map_err(failed)?;
         let voices = spec.dir.join(VOICES_FILE);
         let mut session = KokoroSession {
@@ -67,6 +75,7 @@ impl Backend for SherpaBackend {
             loaded: voices.clone(),
             voices,
             g2p: [None, None],
+            oov,
         };
         let tts = session
             .load_voices(&session.voices.clone())
@@ -100,6 +109,8 @@ struct KokoroSession {
     /// The American and the British pipeline, each made on its first sentence. A lexicon
     /// takes 0.1 to 0.3 s to unpack and stays in memory for the whole process.
     g2p: [Option<G2p>; 2],
+    /// The unknown-word model both pipelines share (D-68); `None` when it did not load.
+    oov: Option<Arc<NeuralOov>>,
 }
 
 impl KokoroSession {
@@ -165,8 +176,14 @@ impl Session for KokoroSession {
         sink: &mut dyn FnMut(&[f32]),
     ) -> Result<(), JobError> {
         let (speaker, file, british) = self.speaker(voice.unwrap_or(DEFAULT_VOICE))?;
+        let oov = self.oov.clone();
         let sentences = self.g2p[usize::from(british)]
-            .get_or_insert_with(|| G2p::new(british))
+            .get_or_insert_with(|| match oov {
+                Some(oov) => {
+                    G2p::with_hooks(british, Box::new(Perceptron::default()), Box::new(oov))
+                }
+                None => G2p::new(british),
+            })
             .sentences(text);
         if sentences.is_empty() {
             return Ok(());

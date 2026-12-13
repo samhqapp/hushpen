@@ -6,6 +6,8 @@
 //! `spacy` feeds spaCy's own tokens and tags, to measure the rules alone. `-v` prints misses.
 
 use hushpen_tts::g2p::G2p;
+use hushpen_tts::g2p::oov::NeuralOov;
+use hushpen_tts::g2p::tagger::Perceptron;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
@@ -32,7 +34,16 @@ fn main() {
     let spacy = args.iter().any(|a| a == "spacy");
     let verbose = args.iter().any(|a| a == "-v");
     let loading = Instant::now();
-    let g2p = G2p::new(args.iter().any(|a| a == "gb"));
+    let british = args.iter().any(|a| a == "gb");
+    // `--oov <libonnxruntime>`: the unknown-word model, as the worker runs it.
+    let g2p = match args.iter().position(|a| a == "--oov") {
+        Some(i) => G2p::with_hooks(
+            british,
+            Box::new(Perceptron::default()),
+            Box::new(NeuralOov::load(std::path::Path::new(&args[i + 1])).expect("the model")),
+        ),
+        None => G2p::new(british),
+    };
     g2p.phonemes("warm up");
     println!(
         "lexicon load: {:.0} ms",

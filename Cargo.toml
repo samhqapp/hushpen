@@ -75,6 +75,9 @@ llama-cpp-2 = { version = "=0.1.158", default-features = false }
 cc = "=1.6.0"
 # The voice worker opens the sherpa-onnx C library at run time (version already locked).
 libloading = "=0.8.9"
+# The voice worker runs its unknown-word model on the ONNX Runtime library sherpa-onnx ships,
+# opened at run time (no download, no build-time binaries).
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic"] }
 
 # Audio.
 cpal = "=0.18.2"
