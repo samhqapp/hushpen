@@ -325,8 +325,12 @@ fn selected_view(scene: Scene) -> Option<View> {
         | Scene::DevicesShare => None,
         // The open menu floats over the list with its own surface.
         Scene::ModelsDevice => None,
-        Scene::About | Scene::AboutBottom | Scene::AboutChecked => Some(View::About),
-        Scene::Settings(_) | Scene::Menu(_) | Scene::ShortcutRecorder => Some(View::Settings),
+        Scene::About | Scene::AboutBottom | Scene::AboutChecked | Scene::FocusButton => {
+            Some(View::About)
+        }
+        Scene::Settings(_) | Scene::Menu(_) | Scene::ShortcutRecorder | Scene::FocusSwitch => {
+            Some(View::Settings)
+        }
         Scene::EndpointFailure => Some(View::Devices),
         Scene::Onboarding(_) | Scene::PermissionsChanged | Scene::Capabilities(_) => None,
     }

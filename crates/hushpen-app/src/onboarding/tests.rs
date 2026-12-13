@@ -2095,7 +2095,7 @@ mod window {
         assert_eq!(
             (off.2, off.3),
             (42.0, 28.0),
-            "the track, its padding, and the ring: no room for On or Off"
+            "the track and its focus padding: no room for On or Off"
         );
 
         tab_to(cx, handle, "onboarding.updates.toggle");

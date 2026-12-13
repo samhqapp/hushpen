@@ -242,7 +242,6 @@ pub mod size {
     /// The one center line of the window chrome, from the window top: the window controls, the
     /// app name in the sidebar, and the view title all center on it.
     pub const CHROME_CENTER: f32 = 26.0;
-    pub const FOCUS_RING: f32 = 2.0;
     /// A small glyph at the end of a row or inside a button.
     pub const GLYPH: f32 = 12.0;
     /// The track of a switch.
@@ -577,6 +576,12 @@ impl Palette {
     pub fn hover(&self) -> Rgba {
         faded(self.selection, 0.6)
     }
+
+    /// The fill of a control under keyboard focus: twice the control fill, a step above hover.
+    /// No control draws a focus ring (D-32).
+    pub fn focus(&self) -> Rgba {
+        faded(self.control, 2.0)
+    }
 }
 
 /// What the app knows about the appearance.
@@ -683,7 +688,7 @@ fn apply(cx: &mut App) {
         theme.radius = px(radius::BUTTON);
         theme.radius_lg = px(radius::GROUP);
         // No focus ring or border on any kit control (fields, text areas, sliders): the caret
-        // or the house fill shows focus.
+        // or the house focus fill shows focus (D-32).
         theme.focus_ring = false;
         theme.colors.background = palette.content.into();
         theme.colors.foreground = palette.label.into();
@@ -955,7 +960,6 @@ mod tests {
             size_of("traffic-light-minimize", "size"),
             size::TRAFFIC_LIGHT
         );
-        assert_eq!(size_of("focus-ring", "size"), size::FOCUS_RING);
         assert_eq!(size_of("menu", "padding"), size::MENU_PADDING);
         assert_eq!(size_of("menu", "minWidth"), size::MENU_MIN_WIDTH);
         assert_eq!(size_of("menu", "maxWidth"), size::MENU_MAX_WIDTH);
@@ -986,10 +990,6 @@ mod tests {
         assert_eq!(
             component("sidebar-row-selected", "backgroundColor"),
             "{colors.dark-selection}"
-        );
-        assert_eq!(
-            component("focus-ring", "borderColor"),
-            "{colors.dark-accent}"
         );
     }
 
@@ -1101,6 +1101,9 @@ mod tests {
             "520",
             "208",
             "panel:",
+            // No control draws a focus ring; focus is a fill (D-32).
+            "focus-ring",
+            "focus ring",
             "rounded.panel",
         ] {
             assert!(!design.contains(old), "DESIGN.md still has {old}");

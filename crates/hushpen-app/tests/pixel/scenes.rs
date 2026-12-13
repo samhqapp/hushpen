@@ -173,6 +173,10 @@ pub enum Scene {
     PromptS1,
     /// The Dictionary preview sheet of the Tech terms pack.
     DictionaryPreview,
+    /// About with Check for Updates reached by Tab: the keyboard focus fill on a button.
+    FocusButton,
+    /// Settings General with Launch at login reached by Tab: the focus fill around a switch.
+    FocusSwitch,
     /// Devices with two phones and two servers in the two routes.
     Devices,
     /// Devices scrolled to the end: the paired devices under Add Device.
@@ -403,6 +407,8 @@ impl Scene {
             Scene::Settings(shot) => format!("settings-{}", shot.key()),
             Scene::EndpointFailure => "settings-cleanup-endpoint-failure".into(),
             Scene::ShortcutRecorder => "shortcut-recorder".into(),
+            Scene::FocusButton => "focus-button".into(),
+            Scene::FocusSwitch => "focus-switch".into(),
             Scene::EnhanceTune => "settings-enhance".into(),
             Scene::EnhanceFind => "settings-enhance-find".into(),
             Scene::CleanupProfile => "settings-cleanup-profile".into(),
@@ -455,6 +461,8 @@ impl Scene {
         scenes.extend(SettingsShot::ALL.into_iter().map(Scene::Settings));
         scenes.push(Scene::EndpointFailure);
         scenes.push(Scene::ShortcutRecorder);
+        scenes.push(Scene::FocusButton);
+        scenes.push(Scene::FocusSwitch);
         scenes.push(Scene::EnhanceTune);
         scenes.push(Scene::EnhanceFind);
         scenes.push(Scene::CleanupProfile);
@@ -1218,6 +1226,27 @@ fn type_search(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, q
     cx.run_until_parked();
 }
 
+/// Presses Tab until `id` has the focus, so the control shows keyboard focus.
+fn tab_to(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, id: &str) {
+    let id = SharedString::from(id.to_owned());
+    for _ in 0..40 {
+        cx.update_window(handle, |_, window, cx| window.press("tab", cx))
+            .expect("press Tab");
+        cx.run_until_parked();
+        let reached = cx
+            .update_window(handle, |_, window, _| {
+                window
+                    .try_find(id.clone())
+                    .is_some_and(|found| focused(&found))
+            })
+            .expect("look for the focus");
+        if reached {
+            return;
+        }
+    }
+    panic!("Tab never reached {id}");
+}
+
 /// Clicks `id`, scrolling the page first like the mouse wheel does.
 fn click_scrolled(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, id: &str) {
     scroll_by(cx, handle, 5_000.0);
@@ -1947,6 +1976,15 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
         Scene::AboutChecked => {
             click(cx, handle, "sidebar.about");
             click(cx, handle, "about.checkForUpdates");
+        }
+        Scene::FocusButton => {
+            click(cx, handle, "sidebar.about");
+            tab_to(cx, handle, "about.checkForUpdates");
+        }
+        Scene::FocusSwitch => {
+            click(cx, handle, "sidebar.settings");
+            click(cx, handle, "sidebar.settings.general");
+            tab_to(cx, handle, "settings.general.launchAtLogin");
         }
         Scene::Settings(shot) => {
             click(cx, handle, "sidebar.settings");

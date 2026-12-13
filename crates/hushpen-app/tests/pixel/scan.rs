@@ -299,7 +299,7 @@ fn reason(line: Line, nodes: &[Node]) -> Option<&'static str> {
         .filter(|node| node.focused)
         .any(|node| node.rect.inflated(BLEED).has(line.from + 1.0, line.at))
     {
-        return Some("the focus ring");
+        return Some("the edge of a focus fill");
     }
     // The app icon draws its own tile edge and rim.
     let (x, y) = if line.horizontal {

@@ -9,7 +9,7 @@ use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::{
     AnyElement, App, Entity, InteractiveElement, IntoElement, ParentElement, Role,
-    StatefulInteractiveElement, Styled, Window, div, px, transparent_black,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 const FIELD_MIN_HEIGHT: f32 = 84.0;
@@ -103,10 +103,8 @@ pub(super) fn view(
                     })
                     .w_full()
                     .min_h(px(FIELD_MIN_HEIGHT))
-                    .p(px(space::SM - size::FOCUS_RING))
+                    .p(px(space::SM))
                     .rounded(px(radius::BUTTON))
-                    .border_2()
-                    .border_color(transparent_black())
                     .bg(palette.control)
                     .text_token(BODY)
                     .text_color(if passed {
@@ -114,7 +112,7 @@ pub(super) fn view(
                     } else {
                         palette.label_secondary
                     })
-                    .focus_visible(move |style| style.border_color(palette.accent))
+                    .focus_visible(move |style| style.bg(palette.focus()))
                     .child(if passed {
                         shown
                     } else {
