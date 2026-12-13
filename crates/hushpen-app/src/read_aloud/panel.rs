@@ -11,6 +11,7 @@ use gpui_kit::{
     AnyElement, App, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
+use hushpen_core::kokoro::search::{self as voice_search, Query};
 use hushpen_core::kokoro::{KokoroVoice, MIX_MAX_VOICES, VOICES};
 use hushpen_speech::{MAX_SPEED, MIN_SPEED};
 
@@ -431,8 +432,9 @@ fn set_weight(read: &Entity<ReadAloud>, index: Option<usize>) -> impl Fn(f32, &m
     }
 }
 
-/// Every Kokoro voice but the `taken` ones, grouped by accent with a hairline between the
-/// groups. `chosen` has the check.
+/// Every Kokoro voice but the `taken` ones, US then British with a hairline between, best grade
+/// first, each with its grade. The search takes grade and tag tokens (`kokoro::search`).
+/// `chosen` has the check.
 fn voice_menu(
     read: &Entity<ReadAloud>,
     scope: &str,
@@ -448,8 +450,9 @@ fn voice_menu(
     let close = read.clone();
     let mut list = ui::Menu::new(hook::id(scope, &format!("{name}.list")), move |cx| {
         close.update(cx, |read, cx| read.close_menu(cx))
-    });
-    let offered: Vec<&KokoroVoice> = VOICES.iter().filter(|each| !taken.contains(each)).collect();
+    })
+    .search_help(voice_search::PLACEHOLDER, voice_search::HINT);
+    let offered = voice_search::by_grade(VOICES.iter().filter(|each| !taken.contains(each)));
     for (index, (voice, focus)) in offered.iter().zip(focus).enumerate() {
         let read = read.clone();
         let id = voice.id;
@@ -467,9 +470,14 @@ fn voice_menu(
                 });
             },
         );
+        if !voice.grade.is_empty() {
+            list = list.badge(voice.grade);
+        }
+        let voice: &'static KokoroVoice = voice;
+        list = list.keep(move |query| Query::parse(query).matches(voice));
         if offered
             .get(index + 1)
-            .is_some_and(|next| next.group() != voice.group())
+            .is_some_and(|next| next.language() != voice.language())
         {
             list = list.separator();
         }
