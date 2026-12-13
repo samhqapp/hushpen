@@ -329,10 +329,12 @@ impl FlowBar {
         } else {
             self.work = None;
         }
+        let reading = state == BarState::Transcribing && stage == Stage::Speaking;
         if !matches!(
             state,
             BarState::Undo | BarState::Cancelled | BarState::Learn | BarState::Learned
         ) && !state.is_failure()
+            && !reading
         {
             self.hover = false;
         }
@@ -542,6 +544,15 @@ impl FlowBar {
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
         hook::record_event("flowbar", "cancel");
         self.send(AppEvent::Esc, cx);
+    }
+
+    /// Stop on the reading pill: the shortcut reading stops, as with Esc.
+    pub fn stop_reading(&mut self, cx: &mut Context<Self>) {
+        hook::record_event("flowbar", "stop reading");
+        self.hover = false;
+        self.controller
+            .update(cx, |controller, cx| controller.stop_reading(cx));
+        cx.notify();
     }
 
     fn send(&mut self, event: AppEvent, cx: &mut Context<Self>) {

@@ -36,12 +36,17 @@ struct Track {
     /// The next sample to play, in `samples`, with a fraction.
     position: f64,
     playing: bool,
+    /// Output frames left of the fade-out that `pause` started; zero when none runs.
+    fading: u32,
     /// The sample rate of the output device. Zero until the output has opened.
     out_rate: u32,
     /// The filter from `rate` to `out_rate`, made at the first fill that needs it.
     filter: Option<Interpolator>,
     error: Option<String>,
 }
+
+/// How long `pause` fades the sound out: a cut in the middle of a wave clicks.
+const FADE_MS: u32 = 8;
 
 /// Input samples on each side of the point the interpolator plays: 32 is 1.3 ms at 24 kHz.
 const TAPS: usize = 32;
@@ -135,6 +140,7 @@ impl Track {
                 let index = self.position as usize;
                 if index >= length {
                     self.playing = false;
+                    self.fading = 0;
                     self.position = length as f64;
                 } else if index >= start && index - start < self.samples.len() {
                     let at = self.position - start as f64;
@@ -143,6 +149,11 @@ impl Track {
                         _ => self.samples[at as usize],
                     };
                     self.position += step;
+                }
+                if self.fading > 0 {
+                    value *= self.fading as f32 / self.fade_frames() as f32;
+                    self.fading -= 1;
+                    self.playing = self.fading > 0;
                 }
             }
             frame.fill(value);
@@ -156,6 +167,19 @@ impl Track {
 
     fn position_ms(&self) -> u64 {
         (self.position / f64::from(self.rate) * 1000.0) as u64
+    }
+
+    fn fade_frames(&self) -> u32 {
+        (self.out_rate * FADE_MS / 1000).max(1)
+    }
+
+    /// Stops the sound: over [`FADE_MS`] while the output plays it, at once otherwise.
+    fn pause(&mut self) {
+        if self.playing && self.out_rate > 0 && self.fading == 0 {
+            self.fading = self.fade_frames();
+        } else if self.fading == 0 {
+            self.playing = false;
+        }
     }
 }
 
@@ -194,6 +218,7 @@ impl Player {
             rate,
             position: 0.0,
             playing: false,
+            fading: 0,
             out_rate: 0,
             filter: None,
             error: None,
@@ -239,8 +264,10 @@ impl Player {
         lock(&self.track).position_ms().min(self.duration_ms)
     }
 
+    /// False from `pause` on, while its fade-out still sounds.
     pub fn is_playing(&self) -> bool {
-        lock(&self.track).playing
+        let track = lock(&self.track);
+        track.playing && track.fading == 0
     }
 
     /// Why the output could not open or stopped, once it has.
@@ -265,6 +292,7 @@ impl Player {
             }
             track.error = None;
             track.playing = true;
+            track.fading = 0;
         }
         if !self.started && !self.silent {
             self.started = true;
@@ -288,8 +316,9 @@ impl Player {
         self.duration_ms = (track.samples.len() as u64 * 1000) / u64::from(track.rate);
     }
 
+    /// Stops the sound with a short fade-out, so it ends without a click.
     pub fn pause(&mut self) {
-        lock(&self.track).playing = false;
+        lock(&self.track).pause();
     }
 
     /// Moves to `ms`, keeping playing or paused as it is.
@@ -311,7 +340,8 @@ impl Player {
 
 impl Drop for Player {
     fn drop(&mut self) {
-        // The thread ends when its queue closes, which drops the stream.
+        // The thread ends when its queue closes, which drops the stream after the fade-out.
+        self.pause();
         self.requests = None;
     }
 }
@@ -398,6 +428,10 @@ fn run(queue: &Receiver<()>, track: &Arc<Mutex<Track>>) {
         }
     };
     while queue.recv().is_ok() {}
+    // A dropped player fades out first; a few device buffers cover the fade.
+    if lock(track).fading > 0 {
+        thread::sleep(std::time::Duration::from_millis(u64::from(FADE_MS) * 6));
+    }
     drop(stream);
 }
 
@@ -483,6 +517,7 @@ mod tests {
             rate,
             position: 0.0,
             playing: true,
+            fading: 0,
             out_rate,
             filter: None,
             error: None,
@@ -677,6 +712,25 @@ mod tests {
         track.fill(&mut out, 1);
         assert!(out.iter().all(|sample| *sample == 0.0));
         assert_eq!(track.position_ms(), 250);
+    }
+
+    #[test]
+    fn pause_fades_out_over_eight_ms_then_is_silent() {
+        let mut track = track(vec![1.0; 16_000], 16_000, 16_000);
+        track.pause();
+        assert!(track.playing, "the fade still sounds");
+        let mut out = vec![0.0; 400];
+        track.fill(&mut out, 1);
+        let fade = 16_000 * FADE_MS as usize / 1000;
+        assert_eq!(out[0], 1.0);
+        assert!(out.windows(2).take(fade).all(|pair| pair[1] < pair[0]));
+        assert!(out[fade - 1] > 0.0 && out[fade - 1] < 0.01);
+        assert!(out[fade..].iter().all(|sample| *sample == 0.0));
+        assert!(!track.playing);
+
+        let mut idle = super::tests::track(vec![1.0; 100], 16_000, 0);
+        idle.pause();
+        assert!(!idle.playing, "with no output open, the stop is at once");
     }
 
     #[test]

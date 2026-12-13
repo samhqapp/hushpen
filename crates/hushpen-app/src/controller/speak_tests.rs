@@ -107,6 +107,35 @@ fn the_shortcut_stops_a_reading_that_plays(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn esc_stops_a_shortcut_reading_and_is_grabbed_only_while_it_plays(cx: &mut TestAppContext) {
+    let (rig, _, player) = setup(cx, Some(SELECTION));
+    let grabs = Rc::new(RefCell::new(Vec::new()));
+    rig.controller.update(cx, |controller, _| {
+        let grabs = Rc::clone(&grabs);
+        controller.attach_keys(
+            super::KeysStatus::Available,
+            Rc::new(move |active| grabs.borrow_mut().push(active)),
+        );
+    });
+
+    press(cx, &rig, 1_000).unwrap();
+    assert_eq!(*grabs.borrow(), vec![true], "the reading takes Esc");
+
+    send_at(cx, &rig, 1_500, AppEvent::Esc).unwrap();
+    assert_eq!(player.stops.get(), 1);
+    assert!(!rig.controller.read_with(cx, |c, cx| c.reading(cx)));
+    assert_eq!(*grabs.borrow(), vec![true, false], "the stop lets Esc go");
+    assert_eq!(machine_state(cx, &rig), State::Idle);
+
+    // A reading that ends by itself lets Esc go too.
+    press(cx, &rig, 2_000).unwrap();
+    player.playing.set(false);
+    rig.controller
+        .update(cx, |controller, cx| controller.speaker_changed(cx));
+    assert_eq!(*grabs.borrow(), vec![true, false, true, false]);
+}
+
+#[gpui_kit::test]
 fn nothing_selected_says_so_on_the_flow_bar(cx: &mut TestAppContext) {
     let (rig, _, player) = setup(cx, Some("   "));
 

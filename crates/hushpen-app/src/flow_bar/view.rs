@@ -404,6 +404,12 @@ pub fn content(
             .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
                 up_outside.update(cx, |bar, cx| bar.release(cx));
             });
+        if props.state == BarState::Transcribing && props.stage == Stage::Speaking {
+            let hovered = bar.clone();
+            pill = pill.on_hover(move |inside: &bool, _: &mut Window, cx: &mut App| {
+                hovered.update(cx, |bar, cx| bar.hover_button(*inside, cx));
+            });
+        }
     }
     // The old content fades out before the new one fades in, so only one row draws. A wave
     // that turns into the next wave stays, and only the circles around it come and go.
@@ -472,6 +478,14 @@ fn pill_row(props: &Props, bar: Option<&Entity<FlowBar>>, ghost: Option<&Props>)
                     .child(wave(props))
                     .child(ghost_circle(Round::Finish, going))
             }
+            // The reading pill under the pointer: Stop at the right, where Finish is while
+            // listening, and the wave stays in the middle.
+            None if props.stage == Stage::Speaking && props.hover => base
+                .px(px(size::BUTTON_INSET))
+                .justify_between()
+                .child(circle_place(appear))
+                .child(wave(props))
+                .child(round_button(Round::Stop, bar, appear)),
             None => centered().child(wave(props)),
         },
         BarState::Result => {
@@ -806,6 +820,8 @@ enum Round {
     Add,
     /// Takes that Add back.
     UndoAdd,
+    /// Stops a shortcut reading.
+    Stop,
 }
 
 impl Round {
@@ -867,6 +883,14 @@ impl Round {
                 color::ROUND_CANCEL_HOVER,
                 color::TEXT_PRIMARY,
             ),
+            Round::Stop => (
+                "stop-reading",
+                "Stop reading",
+                IconName::Square,
+                color::ROUND_CANCEL,
+                color::ROUND_CANCEL_HOVER,
+                color::TEXT_PRIMARY,
+            ),
         }
     }
 }
@@ -895,7 +919,8 @@ fn round_button(kind: Round, bar: Option<&Entity<FlowBar>>, appear: Appear) -> i
         .child(face);
     if let Some(bar) = bar {
         let bar = bar.clone();
-        if !matches!(kind, Round::Cancel | Round::Finish) {
+        // Stop shows while the pointer is on the pill, which tracks the hover itself.
+        if !matches!(kind, Round::Cancel | Round::Finish | Round::Stop) {
             // The pop-up is only as big as the pill, so a tooltip would be cut off: the
             // pill's own text names the button while the pointer is on it.
             let hovered = bar.clone();
@@ -912,6 +937,7 @@ fn round_button(kind: Round, bar: Option<&Entity<FlowBar>>, appear: Appear) -> i
                 Round::History => bar.open_history(cx),
                 Round::Add => bar.press_learn(false, cx),
                 Round::UndoAdd => bar.press_learn(true, cx),
+                Round::Stop => bar.stop_reading(cx),
             });
         });
     }

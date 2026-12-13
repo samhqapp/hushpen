@@ -663,6 +663,9 @@ fn flow_bar_states() -> Vec<(&'static str, Props)> {
     };
     let mut still = working(Stage::Transcribing, None, 0);
     still.still = true;
+    // A shortcut reading under the pointer: Stop shows at the right.
+    let mut reading_hover = working(Stage::Speaking, None, 420);
+    reading_hover.hover = true;
     let message = |state: BarState, text: &str, open_history: bool| Props {
         message: text.into(),
         open_history,
@@ -717,6 +720,7 @@ fn flow_bar_states() -> Vec<(&'static str, Props)> {
             working(Stage::Preparing, None, 700),
         ),
         ("flowbar-transcribing-still", still),
+        ("flowbar-reading-hover", reading_hover),
         (
             "flowbar-result",
             message(BarState::Result, result_text(false), false),

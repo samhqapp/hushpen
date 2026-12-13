@@ -15,6 +15,8 @@ struct FakeVoice {
     spoken: Mutex<Vec<(String, Option<String>, f32)>>,
     /// The code each chunk fails with, if any.
     fail: Mutex<Option<&'static str>>,
+    /// When set, each chunk waits for a token first.
+    gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
 }
 
 impl FakeVoice {
@@ -23,6 +25,7 @@ impl FakeVoice {
             voices,
             spoken: Mutex::default(),
             fail: Mutex::default(),
+            gate: Mutex::default(),
         })
     }
 
@@ -55,6 +58,9 @@ impl SpeechEngine for FakeVoice {
     }
 
     fn speak(&self, text: &str, voice: Option<&str>, speed: f32) -> Result<Pcm, SpeechError> {
+        if let Some(gate) = &*self.gate.lock().unwrap() {
+            let _ = gate.recv();
+        }
         if let Some(code) = *self.fail.lock().unwrap() {
             return Err(SpeechError::new(code, "fake"));
         }
@@ -390,6 +396,41 @@ fn play_speaks_the_text_with_the_chosen_voice_and_speed(cx: &mut TestAppContext)
     let state = state(cx, &fixture);
     assert_eq!(state["complete"], true);
     assert!(state["audio_ms"].as_u64().unwrap() >= 100);
+}
+
+#[gpui_kit::test]
+fn playback_starts_with_the_first_chunk_before_the_rest_is_made(cx: &mut TestAppContext) {
+    let (fixture, cx) = open(cx);
+    type_text(cx, &fixture, &"A sentence of a few words here. ".repeat(12));
+    fixture.read.update(cx, |read, cx| read.play(cx).unwrap());
+    // The synthesis thread on a real thread: the first chunk is made, the second waits.
+    let (tokens, gate) = std::sync::mpsc::channel();
+    let engine = FakeVoice::kokoro();
+    *engine.gate.lock().unwrap() = Some(gate);
+    let synthesis = hushpen_speech::synthesize(engine, fixture_text(cx, &fixture), None, 1.0);
+    tokens.send(()).unwrap();
+    let first = synthesis
+        .events()
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap();
+    assert!(matches!(first, SpeechEvent::Audio { done: 1, total, .. } if total > 1));
+
+    fixture.read.update(cx, |read, cx| read.speech(first, cx));
+    let playing = fixture.read.read_with(cx, |read, _| {
+        read.audio.as_ref().unwrap().player.is_playing()
+    });
+    assert!(playing, "the first chunk plays at once");
+    assert_eq!(
+        state(cx, &fixture)["complete"],
+        false,
+        "the rest is still being made"
+    );
+    synthesis.cancel();
+    drop(tokens);
+}
+
+fn fixture_text(cx: &mut VisualTestContext, fixture: &Fixture) -> String {
+    cx.update(|_, cx| fixture.read.read(cx).text.read(cx).value().to_string())
 }
 
 #[gpui_kit::test]
