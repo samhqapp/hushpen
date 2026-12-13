@@ -73,8 +73,6 @@ llama-cpp-2 = { version = "=0.1.158", default-features = false }
 cc = "=1.6.0"
 # The voice worker opens the sherpa-onnx C library at run time (version already locked).
 libloading = "=0.8.9"
-# Chatterbox runs on the ONNX Runtime library that ships beside sherpa-onnx, opened at run time.
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-22"] }
 
 # Audio.
 cpal = "=0.18.2"
@@ -100,7 +98,6 @@ global-hotkey = "=0.8.0"
 objc2 = "=0.6.4"
 objc2-app-kit = "=0.3.2"
 objc2-application-services = "=0.3.2"
-objc2-avf-audio = { version = "=0.3.2", default-features = false }
 objc2-core-graphics = "=0.3.2"
 objc2-foundation = "=0.3.2"
 objc2-service-management = "=0.3.2"

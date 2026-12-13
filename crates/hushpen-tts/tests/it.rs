@@ -1,15 +1,12 @@
-//! Heavy integration tests: the real `hushpen-tts` process with the real Kokoro and Chatterbox
-//! models, sherpa-onnx, and ONNX Runtime.
+//! Heavy integration tests: the real `hushpen-tts` process with the real Kokoro model,
+//! sherpa-onnx, and ONNX Runtime.
 //!
-//! The Kokoro folder is `HUSHPEN_TEST_TTS_DIR`, or `$HUSHPEN_TEST_ASSETS/models/tts/<model id>`;
-//! the Chatterbox folders are `$HUSHPEN_TEST_ASSETS/models/tts/chatterbox-turbo` and
-//! `chatterbox-nano`. The library folder is `HUSHPEN_TTS_RUNTIME_DIR` (see
-//! `cargo xtask tts-runtime`).
+//! The Kokoro folder is `HUSHPEN_TEST_TTS_DIR`, or `$HUSHPEN_TEST_ASSETS/models/tts/<model id>`.
+//! The library folder is `HUSHPEN_TTS_RUNTIME_DIR` (see `cargo xtask tts-runtime`).
 //! `HUSHPEN_TEST_THREADS` sets the thread count (default 2). With `HUSHPEN_TEST_WAV_DIR` the mix
-//! test writes the audio of its two voices and their mix there.
+//! test writes the audio of its voices and their blends there.
 #![cfg(feature = "heavy")]
 
-use hushpen_core::chatterbox::{self, DEFAULT_VOICE_FILE, NANO_ID, TOKENIZER_FILE, TURBO_ID};
 use hushpen_core::error;
 use hushpen_core::kokoro::{
     FILES, LEXICON_FILE, MIX_DIR, MODEL_ID, SAMPLE_RATE, VOICES_BYTES, VoiceMix,
@@ -18,7 +15,6 @@ use hushpen_core::protocol::write_json;
 use hushpen_core::tts_protocol::{
     TTS_PROTOCOL_VERSION, TtsEngine, TtsEvent, TtsRequest, read_event,
 };
-use hushpen_tts::chatterbox::tokenizer::Tokenizer;
 use hushpen_tts::phonemes::Lexicon;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
@@ -41,20 +37,6 @@ fn model_dir() -> PathBuf {
         .unwrap_or_else(|| panic!("set HUSHPEN_TEST_TTS_DIR to the Kokoro model folder"));
     assert!(
         dir.join(LEXICON_FILE).is_file(),
-        "{} has no model",
-        dir.display()
-    );
-    dir
-}
-
-fn chatterbox_dir(id: &str) -> PathBuf {
-    let root = std::env::var_os("HUSHPEN_TEST_ASSETS")
-        .unwrap_or_else(|| panic!("set HUSHPEN_TEST_ASSETS to the test assets folder"));
-    let dir = PathBuf::from(root).join("models/tts").join(id);
-    assert!(
-        chatterbox::FILES
-            .iter()
-            .all(|file| dir.join(file).is_file()),
         "{} has no model",
         dir.display()
     );
@@ -313,10 +295,11 @@ fn linked_model(name: &str) -> PathBuf {
 }
 
 #[test]
-fn a_mix_of_two_voices_speaks_and_the_plain_voices_still_do() {
+fn blends_of_two_and_three_voices_speak_and_the_plain_voices_still_do() {
     let dir = linked_model("mix");
     let mut worker = Worker::start_with(TtsEngine::Kokoro, &dir);
-    let mix = VoiceMix::new("af_heart", "am_adam", 50).unwrap();
+    let mix = VoiceMix::new(&[("af_heart", 50), ("am_adam", 50)]).unwrap();
+    let three = VoiceMix::new(&[("af_heart", 50), ("am_adam", 30), ("bf_emma", 20)]).unwrap();
     let text = "The quiet river carried seven paper boats past the old mill.";
     let mut spoken = Vec::new();
     for (job, voice) in [
@@ -324,6 +307,7 @@ fn a_mix_of_two_voices_speaks_and_the_plain_voices_still_do() {
         (2, "am_adam"),
         (3, mix.id().as_str()),
         (4, "af_heart"),
+        (6, three.id().as_str()),
     ] {
         worker.speak(job, text, voice);
         let (samples, end) = worker.spoken(job);
@@ -335,7 +319,8 @@ fn a_mix_of_two_voices_speaks_and_the_plain_voices_still_do() {
     }
     if let Some(out) = std::env::var_os("HUSHPEN_TEST_WAV_DIR") {
         let out = PathBuf::from(out);
-        for (name, samples) in ["a-af_heart", "b-am_adam", "mix-50"].iter().zip(&spoken) {
+        let names = ["a-af_heart", "b-am_adam", "mix-50", "a-again", "mix-three"];
+        for (name, samples) in names.iter().zip(&spoken) {
             write_wav(&out.join(format!("{name}.wav")), samples);
         }
     }
@@ -403,224 +388,57 @@ fn cancel_stops_a_long_job_after_its_first_audio() {
     worker.finish();
 }
 
-/// Ids from the Hugging Face tokenizer of the models (`tokenizers` 0.22) for the same texts.
-const REFERENCE_IDS: [(&str, &[u32]); 10] = [
-    ("Hello world.", &[15496, 995, 13, 50256, 50256]),
-    (
-        "Oh, that's hilarious! [chuckle] Um anyway, we do have a new model in store.",
-        &[
-            5812, 11, 326, 338, 20105, 0, 220, 50274, 21039, 6949, 11, 356, 466, 423, 257, 649,
-            2746, 287, 3650, 13, 50256, 50256,
-        ],
-    ),
-    (
-        "It costs $5.20 \u{2014} really?  Yes\u{2026}",
-        &[
-            1026, 3484, 720, 20, 13, 1238, 851, 1107, 30, 220, 3363, 1399, 50256, 50256,
-        ],
-    ),
-    (
-        "Don't stop; we'll see you're right, they've said I'm sure it'd work.",
-        &[
-            3987, 470, 2245, 26, 356, 1183, 766, 345, 821, 826, 11, 484, 1053, 531, 314, 1101,
-            1654, 340, 1549, 670, 13, 50256, 50256,
-        ],
-    ),
-    (
-        "Line one\nLine two\n\n  indented   spaces",
-        &[
-            13949, 530, 198, 13949, 734, 628, 220, 773, 4714, 220, 220, 9029, 50256, 50256,
-        ],
-    ),
-    (
-        "Caf\u{e9} na\u{ef}ve fa\u{e7}ade r\u{e9}sum\u{e9} \u{65e5}\u{672c}\u{8a9e} emoji \u{1f642} done",
-        &[
-            34, 1878, 2634, 41492, 24685, 16175, 671, 40560, 16345, 2634, 10545, 245, 98, 17312,
-            105, 45739, 252, 44805, 32485, 1760, 50256, 50256,
-        ],
-    ),
-    (
-        "[laugh][sigh] tags back to back [clear throat] and [unknown] tag",
-        &[
-            50275, 50268, 15940, 736, 284, 736, 220, 50267, 290, 685, 34680, 60, 7621, 50256, 50256,
-        ],
-    ),
-    (
-        "Numbers 1234567 and 3.14159, mixed abc123def.",
-        &[
-            49601, 17031, 2231, 3134, 290, 513, 13, 1415, 19707, 11, 7668, 450, 66, 10163, 4299,
-            13, 50256, 50256,
-        ],
-    ),
-    (
-        "  leading and trailing  ",
-        &[220, 3756, 290, 25462, 220, 220, 50256, 50256],
-    ),
-    ("", &[50256, 50256]),
-];
-
+/// The audio of a paragraph, as the app plays it: pieces of the worker joined end to end.
+/// With `HUSHPEN_TEST_WAV_DIR` it is written as `paragraph.wav`, with the piece starts in
+/// `paragraph-joins.txt`. The player side of a click-free reading is in hushpen-audio.
 #[test]
-fn the_chatterbox_tokenizer_gives_the_reference_ids() {
-    let path = chatterbox_dir(TURBO_ID).join(TOKENIZER_FILE);
-    let mut tokenizer = Tokenizer::read(&path).expect("the tokenizer");
-    for (text, ids) in REFERENCE_IDS {
-        assert_eq!(tokenizer.encode(text), ids, "{text:?}");
-    }
-}
-
-/// A copy of the model's own clip as 16 kHz 16-bit stereo, so the worker reads, resamples,
-/// and mixes down a clip that is not in its own format.
-fn foreign_clip(model: &Path, dir: &Path) -> PathBuf {
-    let mut reader = hound::WavReader::open(model.join(DEFAULT_VOICE_FILE)).expect("the clip");
-    let samples: Vec<f32> = reader.samples::<f32>().map(Result::unwrap).collect();
-    let path = dir.join("reference.wav");
-    let spec = hound::WavSpec {
-        channels: 2,
-        sample_rate: 16_000,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-    let mut writer = hound::WavWriter::create(&path, spec).expect("a clip file");
-    for index in 0..samples.len() * 2 / 3 {
-        let value = (samples[index * 3 / 2].clamp(-1.0, 1.0) * 32_000.0) as i16;
-        writer.write_sample(value).unwrap();
-        writer.write_sample(value).unwrap();
-    }
-    writer.finalize().unwrap();
-    path
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("hushpen-tts-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("a scratch folder");
-    dir
-}
-
-const CHATTERBOX_TEXT: &str = "Hushpen reads your notes aloud on this computer. The meeting \
-starts at 9:30, so please bring the report and don't be late.";
-
-#[test]
-fn chatterbox_reads_with_its_own_voice_and_with_a_cloned_one() {
-    for id in [TURBO_ID, NANO_ID] {
-        let dir = chatterbox_dir(id);
-        let clips = scratch(id);
-        let clip = foreign_clip(&dir, &clips);
-        let mut worker = Worker::start_with(TtsEngine::Chatterbox, &dir);
-        for (job, voice) in [(1, None), (2, Some(clip.to_string_lossy().into_owned()))] {
-            let started = Instant::now();
-            worker.speak_with(job, CHATTERBOX_TEXT, voice.as_deref());
-            let (samples, end) = worker.spoken(job);
-            let TtsEvent::Done { stats, .. } = end else {
-                panic!("{id}: expected done, got {end:?}");
-            };
-            let seconds = samples.len() as f64 / 24_000.0;
-            let peak = samples.iter().fold(0.0_f32, |peak, s| peak.max(s.abs()));
-            let rtf = started.elapsed().as_secs_f64() / seconds;
-            eprintln!("{id} {voice:?}: {seconds:.1} s, rtf={rtf:.3}, {stats:?}");
-            // 22 words read at 2 to 4 words a second, with the pauses.
-            assert!((5.0..14.0).contains(&seconds), "{id}: {seconds} s");
-            assert!(peak > 0.05 && peak <= 1.0, "{id}: peak {peak}");
-            assert!(stats.first_audio_ms < stats.ms);
-        }
-        let cached = chatterbox::conditioning_path(&clip, id);
-        assert!(
-            cached.is_file(),
-            "{id}: the clone is kept at {}",
-            cached.display()
-        );
-        let logged = worker.stderr_lines();
-        assert!(logged.is_empty(), "{id}: the runtime logged: {logged:?}");
-        worker.finish();
-        std::fs::remove_dir_all(&clips).unwrap();
-    }
-}
-
-#[test]
-fn chatterbox_refuses_other_languages_and_clips_it_cannot_clone() {
-    let dir = chatterbox_dir(NANO_ID);
-    let clips = scratch("bad-clips");
-    let short = clips.join("short.wav");
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate: 24_000,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-    let mut writer = hound::WavWriter::create(&short, spec).unwrap();
-    for at in 0..12_000 {
-        let value = (f32::sin(at as f32 * 0.05) * 9_000.0) as i16;
-        writer.write_sample(value).unwrap();
-    }
-    writer.finalize().unwrap();
-    let missing = clips.join("missing.wav");
-    let mut worker = Worker::start_with(TtsEngine::Chatterbox, &dir);
-    worker.speak_with(1, "Das ist nicht der Weg, und ich weiß es nicht.", None);
-    let (_, end) = worker.spoken(1);
-    assert!(
-        matches!(&end, TtsEvent::Error { job: Some(1), code, .. } if code == error::SPEECH_NOT_ENGLISH),
-        "{end:?}"
-    );
-    for (job, clip) in [(2, &short), (3, &missing)] {
-        worker.speak_with(job, "Hello there.", Some(&clip.to_string_lossy()));
-        let (_, end) = worker.spoken(job);
-        assert!(
-            matches!(&end, TtsEvent::Error { code, .. } if code == error::SPEECH_VOICE_CLIP),
-            "{end:?}"
-        );
-    }
-    worker.finish();
-    std::fs::remove_dir_all(&clips).unwrap();
-}
-
-#[test]
-fn cancel_stops_a_chatterbox_job_within_a_sentence() {
-    let mut worker = Worker::start_with(TtsEngine::Chatterbox, &chatterbox_dir(TURBO_ID));
-    let text = "This is one sentence of a long text that goes on and on for a while. ".repeat(8);
-    worker.speak_with(4, &text, None);
-    assert!(matches!(worker.next(), TtsEvent::Audio { job: 4, .. }));
-    let started = Instant::now();
-    worker.send(&TtsRequest::Cancel { job: 4 });
-    let (_, end) = worker.spoken(4);
-    assert_eq!(end, TtsEvent::Cancelled { job: 4 });
-    // One decoder run at most, never the rest of the text.
-    assert!(
-        started.elapsed() < Duration::from_secs(3),
-        "cancel took {:?}",
-        started.elapsed()
-    );
-    worker.send(&TtsRequest::Ping);
-    assert_eq!(worker.next(), TtsEvent::Pong);
-    worker.finish();
-}
-
-#[test]
-fn one_worker_switches_from_kokoro_to_chatterbox_and_back() {
+fn a_paragraph_joins_its_pieces_in_silence_and_never_clips() {
+    const PARAGRAPH: &str = "Hushpen reads this selected sentence out loud with the Kokoro \
+voice. The quiet river carried seven paper boats past the old mill, and nobody noticed. Then the \
+rain started, softly at first, and the children ran home laughing. It was Tuesday, the 21st of \
+March, and the clock struck four.";
     let mut worker = Worker::start();
-    let models = [
-        (TtsEngine::Chatterbox, chatterbox_dir(NANO_ID), None),
-        (TtsEngine::Kokoro, model_dir(), Some("af_heart")),
-    ];
-    for (job, (engine, dir, voice)) in (1..).zip(models) {
-        worker.send(&TtsRequest::LoadModel {
-            dir: dir.to_string_lossy().into_owned(),
-            engine,
-            threads: threads(),
-            idle_secs: 300,
-        });
-        assert!(matches!(worker.next(), TtsEvent::Loading { .. }));
+    worker.speak(1, PARAGRAPH, "af_heart");
+    let mut samples = Vec::new();
+    let mut joins = Vec::new();
+    loop {
+        match worker.next() {
+            TtsEvent::Audio {
+                sample_rate,
+                samples: piece,
+                ..
+            } => {
+                assert_eq!(sample_rate, SAMPLE_RATE);
+                joins.push(samples.len());
+                samples.extend(piece);
+            }
+            TtsEvent::Done { .. } => break,
+            other => panic!("expected audio, got {other:?}"),
+        }
+    }
+    eprintln!("{} samples in pieces from {joins:?}", samples.len());
+    assert!(joins.len() > 1, "one piece for each sentence");
+    let clipped = samples
+        .iter()
+        .filter(|sample| sample.abs() >= 0.999)
+        .count();
+    assert_eq!(clipped, 0, "samples at full scale crackle");
+    // 5 ms on each side of a join: a piece that stops mid-sound pops when the next one starts.
+    for &join in &joins {
+        let around = &samples[join.saturating_sub(120)..(join + 120).min(samples.len())];
+        let loudest = around
+            .iter()
+            .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
         assert!(
-            matches!(worker.next(), TtsEvent::Loaded { .. }),
-            "{engine:?}"
+            loudest < 0.01,
+            "the join at {join} is not silent: {loudest}"
         );
-        worker.speak_with(job, "Hello there, this is a test.", voice);
-        let (samples, end) = worker.spoken(job);
-        assert!(matches!(end, TtsEvent::Done { .. }), "{engine:?}: {end:?}");
-        assert!(
-            samples.len() > 12_000,
-            "{engine:?}: {} samples",
-            samples.len()
-        );
+    }
+    if let Some(out) = std::env::var_os("HUSHPEN_TEST_WAV_DIR") {
+        let out = PathBuf::from(out);
+        write_wav(&out.join("paragraph.wav"), &samples);
+        let text: Vec<String> = joins.iter().map(ToString::to_string).collect();
+        std::fs::write(out.join("paragraph-joins.txt"), text.join("\n")).unwrap();
     }
     worker.finish();
 }

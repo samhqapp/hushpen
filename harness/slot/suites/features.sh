@@ -3,21 +3,21 @@
 # control in the title bar, the Audio enhance row and its sheet, a dictation fed with
 # `hookctl feed-wav`, an instant restart (a new dictation 200 ms after the last one stopped, while
 # the old one still transcribes; both rows land in History in the order they were spoken),
-# silence skipping (30 s of silence and of faint noise give no words), a Chatterbox Turbo export
-# with its Read aloud row in History, and the Manage Voices sheet. A dictation ends in the
-# clipboard here, like the Home suite: no paste target is in front.
-# Needs base-q5_1 from /assets/models/whisper, the chatterbox-turbo folder from /assets/models/tts, and
-# speech-short.wav, speech-es.wav, and dictation-45s.wav in /assets/fixtures. Chatterbox wants
-# more than the default slot: start it as `VAL_CPUS=4 VAL_MEM=4g harness/run-suite.sh features
-# --slots 1` (a 4 CPU slot counts as 2 busy slots). It empties /data and restarts the app, so the
-# slot must not be shared. Runs in one slot through with-env.sh.
+# silence skipping (30 s of silence and of faint noise give no words), a Kokoro export with a
+# blend of two voices and its Read aloud row in History, and the Read aloud page of Settings. A
+# dictation ends in the clipboard here, like the Home suite: no paste target is in front.
+# Needs base-q5_1 from /assets/models/whisper, the kokoro-82m-int8 folder from /assets/models/tts,
+# and speech-short.wav, speech-es.wav, and dictation-45s.wav in /assets/fixtures. Start it as
+# `VAL_CPUS=4 VAL_MEM=4g harness/run-suite.sh features --slots 1` (a 4 CPU slot counts as 2 busy
+# slots). It empties /data and restarts the app, so the slot must not be shared. Runs in one slot
+# through with-env.sh.
 . /harness/slot/lib.sh
 . /harness/slot/dictate-lib.sh
 
 DB=/data/history/history.db
-TTS_ID=chatterbox-turbo
+TTS_ID=kokoro-82m-int8
 SENTENCE="The quick brown fox jumps over the lazy dog."
-EXPORT=/out/chatterbox-turbo.wav
+EXPORT=/out/kokoro-blend.wav
 SILENCE=$RUN_OUT/gen/silence-30s.wav
 NOISE=$RUN_OUT/gen/noise-30s.wav
 
@@ -72,7 +72,7 @@ event_times() { # since RUN_T0: "<t_ms> <detail>" of the dictation events
   $HC events | jq -r --argjson t0 "$RUN_T0" '.[] | select(.kind == "dictation" and .t_ms >= $t0) | "\(.t_ms) \(.detail)"'
 }
 
-echo "== setup: base-q5_1 and the Chatterbox Turbo files, WAVs of silence and noise"
+echo "== setup: base-q5_1 and the Kokoro files, WAVs of silence and noise"
 fresh base-q5_1
 /harness/slot/app.sh stop
 mkdir -p /data/models/tts "$RUN_OUT/padded" "$RUN_OUT/gen"
@@ -248,28 +248,29 @@ done
 [ -f /app/ggml-silero-v5.1.2.bin ] || failures+="the speech detector model is not next to the app; "
 check_failures "silence skipping" "30 s of digital silence and 30 s of faint noise both ended in no-speech with no words and the clipboard untouched; the Silero model is in /app" "$failures"
 
-echo "== Chatterbox Turbo export and its History row"
+echo "== Kokoro export of a blend and its History row"
 failures=""
 open_view files
 hook_action files-mode '{"mode":"readAloud"}' >/dev/null
 hook_action read-text "{\"text\":\"$SENTENCE\"}" >/dev/null
-hook_action read-engine "{\"engine\":\"$TTS_ID\"}" >/dev/null || failures+="the engine was refused; "
+hook_action read-voice '{"id":"af_heart"}' >/dev/null || failures+="the voice was refused; "
+hook_action read-blend '{"voices":[["am_adam",30]],"weight":70}' >/dev/null || failures+="the blend was refused; "
 read_loaded() { [ "$(st .read.loading)" = false ]; }
 wait_until 20 read_loaded
 sleep 0.4
-shot feat-07-chatterbox-engine
-[ "$(st .read.engine)" = "$TTS_ID" ] || failures+="the engine is $(st .read.engine); "
+shot feat-07-kokoro-blend
+[ "$(st .read.spoken_voice)" = "af_heart:70+am_adam:30" ] || failures+="the blend reads '$(st .read.spoken_voice)'; "
 [ "$(st .read.needs_model)" = false ] || failures+="the view says the model is missing: $(st .read.needs_model); "
 reads_before=$(q "select count(*) from transcript where kind = 'read'")
 rm -f "$EXPORT"
 $HC paths "$EXPORT" >/dev/null
 hook_action read-export >/dev/null || failures+="Export Audio was refused: $(st .read.error); "
 sleep 3
-shot feat-07-chatterbox-working
+shot feat-07-kokoro-working
 exported() { [ -s "$EXPORT" ] || [ -n "$(st .read.error | grep -v '^null$')" ]; }
 wait_until 400 exported
 sleep 1
-shot feat-07-chatterbox-done
+shot feat-07-kokoro-done
 if [ -s "$EXPORT" ]; then
   python3 /harness/slot/wavstat.py "$EXPORT" >"$RUN_OUT/feat-07-wav.txt"
   secs=$(sed -n 's/.*secs=\([0-9.]*\).*/\1/p' "$RUN_OUT/feat-07-wav.txt")
@@ -280,7 +281,7 @@ else
 fi
 wait_until 20 rows_are read $((reads_before + 1)) || failures+="History holds $(q "select count(*) from transcript where kind = 'read'") read rows, not $((reads_before + 1)); "
 row=$(q "select id from transcript where kind = 'read' order by created_at desc limit 1")
-[ "$(q "select model_id || '|' || status || '|' || final_text from transcript where id = '$row'")" = "$TTS_ID|completed|$SENTENCE" ] ||
+[ "$(q "select model_id || '|' || status || '|' || final_text from transcript where id = '$row'")" = "kokoro|completed|$SENTENCE" ] ||
   failures+="the row reads '$(q "select model_id, status, final_text from transcript where id = '$row'")'; "
 [ "$(q "select duration_ms > 500 from transcript where id = '$row'")" = 1 ] || failures+="the row length is $(q "select duration_ms from transcript where id = '$row'") ms; "
 open_view history
@@ -292,30 +293,21 @@ hook_action history-open "{\"id\":\"$row\"}" >/dev/null
 wait_until 5 rendered history.detail
 sleep 0.5
 shot feat-07-history-detail
-check_failures "Chatterbox Turbo export" "wrote $(cat "$RUN_OUT/feat-07-wav.txt" 2>/dev/null) and added one Read aloud row ('$meta')" "$failures"
+check_failures "Kokoro blend export" "wrote $(cat "$RUN_OUT/feat-07-wav.txt" 2>/dev/null) and added one Read aloud row ('$meta')" "$failures"
 
-echo "== Manage Voices sheet"
+echo "== Read aloud page of Settings"
 failures=""
 hook_action history-close >/dev/null
-open_view files
-hook_action files-mode '{"mode":"readAloud"}' >/dev/null
-sleep 0.4
-rendered read.manage || failures+="no Manage Voices button for Chatterbox; "
-hclick read.manage || failures+="could not reach Manage Voices; "
-sleep 0.4
-wait_until 5 st_is .voices.sheet list || failures+="the sheet is '$(st .voices.sheet)', not the list; "
+open_view settings
+hclick sidebar.settings.readAloud || failures+="could not reach the Read aloud page; "
 sleep 0.5
-shot feat-08-voices
-$HC tree >"$RUN_OUT/feat-08-tree.json"
-rendered voices.sheet || failures+="the sheet is not in the tree; "
-built_in=$(jq -r '[.[] | select(.id == "voices.name.0")] | first | .text // ""' "$RUN_OUT/feat-08-tree.json")
-detail=$(jq -r '[.[] | select(.id == "voices.detail.0")] | first | .text // ""' "$RUN_OUT/feat-08-tree.json")
-default=$(jq -r '[.[] | select(.id == "voices.default.0")] | first | .text // ""' "$RUN_OUT/feat-08-tree.json")
-[ "$built_in" = Built-in ] || failures+="the first row is '$built_in', not Built-in; "
-[ "$detail" = "Comes with the model" ] || failures+="the first row says '$detail'; "
-[ "$default" = Default ] || failures+="the first row has '$default' in the default column; "
-[ "$(st .voices.default_name)" = Built-in ] || failures+="the default voice is '$(st .voices.default_name)'; "
-real_click voices.done
-wait_until 5 st_is .voices.sheet null || failures+="Done left the sheet open; "
-shot feat-08-voices-closed
-check_failures "Manage Voices sheet" "the sheet opened on the list with the Built-in row ('$detail') marked Default; Done closed it" "$failures"
+shot feat-08-read-aloud-settings
+for id in settings.readAloud.voice settings.readAloud.blend.0 settings.readAloud.blendWeight.0 \
+  settings.readAloud.add settings.readAloud.speed settings.readAloud.preview; do
+  rendered "$id" || failures+="no $id on the page; "
+done
+real_click settings.readAloud.add || failures+="could not click Add Voice; "
+sleep 0.4
+[ "$(st '.read.blend | length')" = 2 ] || failures+="Add Voice left $(st '.read.blend | length') blended voices; "
+shot feat-08-read-aloud-added
+check_failures "Read aloud page" "the page shows the voice, the blend with its weight, Add Voice, Speed, and Preview; Add Voice blended a second voice in" "$failures"

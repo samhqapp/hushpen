@@ -72,7 +72,7 @@ pub use speak::Speaker;
 #[cfg(test)]
 mod recover_tests;
 #[cfg(test)]
-mod speak_tests;
+pub(crate) mod speak_tests;
 #[cfg(test)]
 pub(crate) mod testkit;
 #[cfg(test)]
@@ -373,6 +373,8 @@ pub struct Controller {
     speaker: Option<Speaker>,
     /// The selection read of the read-aloud shortcut that is waiting.
     speaking: Option<u64>,
+    /// The shortcut started the reading that plays, so the flow bar shows it.
+    reading: bool,
     spoken: UnboundedSender<command::SelectionRead>,
     /// The clean-up-selection run that waits for its read or its cleanup.
     tidying: Option<tidy::Tidying>,
@@ -556,6 +558,7 @@ impl Controller {
             selections,
             speaker: None,
             speaking: None,
+            reading: false,
             spoken,
             tidying: None,
             tidied,

@@ -64,7 +64,7 @@ pub const SECTIONS: &[Section] = &[
     Section {
         id: "onnxruntime",
         title: "ONNX Runtime",
-        note: "Model runtime the hushpen-tts voice worker loads for sherpa-onnx and for the Chatterbox voices (Microsoft, https://github.com/microsoft/onnxruntime, version 1.28.2). MIT license. The third-party notices of the library follow its own license.",
+        note: "Model runtime the hushpen-tts voice worker loads for sherpa-onnx (Microsoft, https://github.com/microsoft/onnxruntime, version 1.28.2). MIT license. The third-party notices of the library follow its own license.",
         texts: &[
             "packaging/licenses/manual/mit-onnxruntime.txt",
             "packaging/licenses/manual/onnxruntime-notices.txt",
@@ -153,12 +153,6 @@ pub const SECTIONS: &[Section] = &[
         title: "Kokoro voice model",
         note: "The voice model Hushpen downloads on request for Read aloud: Kokoro 82M, int8 build (by hexgrad, from https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0). Apache License 2.0.",
         texts: &[APACHE],
-    },
-    Section {
-        id: "chatterbox-models",
-        title: "Chatterbox voice models",
-        note: "The voice models Hushpen downloads on request for Read aloud: Chatterbox Turbo and Chatterbox Nano by Resemble AI (https://github.com/resemble-ai/chatterbox), as ONNX builds with 4-bit weights from https://huggingface.co/ResembleAI/chatterbox-turbo-ONNX and https://huggingface.co/Masterx/chatterbox-nano-ONNX, with the default voice clip from https://huggingface.co/onnx-community/chatterbox-ONNX. MIT license.",
-        texts: &["packaging/licenses/manual/mit-chatterbox.txt"],
     },
 ];
 
@@ -283,7 +277,7 @@ mod tests {
     fn section_ids_are_unique() {
         let ids: BTreeSet<_> = SECTIONS.iter().map(|s| s.id).collect();
         assert_eq!(ids.len(), SECTIONS.len());
-        assert_eq!(SECTIONS.len(), 20);
+        assert_eq!(SECTIONS.len(), 19);
         assert!(ids.contains("permissionflow"));
     }
 

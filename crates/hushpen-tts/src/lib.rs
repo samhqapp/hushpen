@@ -1,9 +1,8 @@
 //! The local voice worker. The `hushpen-tts` binary loads the sherpa-onnx library for Kokoro
-//! and the ONNX Runtime library for Chatterbox at run time; the app never does. It talks to the app over the pipe protocol
-//! in `hushpen-core`.
+//! at run time; the app never does. It talks to the app over the pipe protocol in
+//! `hushpen-core`.
 
 pub mod backend;
-pub mod chatterbox;
 pub mod entry;
 pub mod kokoro;
 pub mod mix;

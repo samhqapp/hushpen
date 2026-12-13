@@ -1,6 +1,6 @@
 //! The voices files of Kokoro mixes. sherpa-onnx speaks one speaker of the voices file it
 //! loads, so a mix is a copy of `voices.bin` whose [`MIX_SPEAKER`] holds the weighted average of
-//! the two voices' style vectors. The pinned `voices.bin` is only read: its checksum must stay
+//! the blended voices' style vectors. The pinned `voices.bin` is only read: its checksum must stay
 //! valid.
 
 use hushpen_core::kokoro::{MIX_SPEAKER, SPEAKER_BYTES, VOICES_BYTES, VoiceMix};
@@ -25,19 +25,15 @@ pub fn blend(voices: &[u8], mix: &VoiceMix) -> Result<Vec<u8>, String> {
         ));
     }
     let index = |speaker: i32| usize::try_from(speaker).unwrap_or(0);
-    let (base, with) = (
-        speaker(voices, index(mix.base.speaker)),
-        speaker(voices, index(mix.with.speaker)),
-    );
-    let (base_weight, with_weight) = mix.weights();
+    let mut blended = vec![0.0_f32; SPEAKER_BYTES / 4];
+    for ((voice, _), weight) in mix.parts.iter().zip(mix.weights()) {
+        let style = speaker(voices, index(voice.speaker)).as_chunks::<4>().0;
+        for (sum, value) in blended.iter_mut().zip(style) {
+            *sum += f32::from_le_bytes(*value) * weight;
+        }
+    }
     let mut out = voices.to_vec();
     let start = index(MIX_SPEAKER) * SPEAKER_BYTES;
-    let blended = base
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(with.as_chunks::<4>().0)
-        .map(|(a, b)| f32::from_le_bytes(*a) * base_weight + f32::from_le_bytes(*b) * with_weight);
     for (slot, value) in out[start..start + SPEAKER_BYTES]
         .as_chunks_mut::<4>()
         .0
@@ -137,7 +133,7 @@ mod tests {
     #[test]
     fn the_blend_is_the_weighted_average_in_the_mix_speaker_only() {
         let source = voices();
-        let mix = VoiceMix::new("af_heart", "am_adam", 25).unwrap();
+        let mix = pair(25);
         let mixed = blend(&source, &mix).unwrap();
         assert_eq!(mixed.len(), source.len());
         let slot = usize::try_from(MIX_SPEAKER).unwrap();
@@ -156,8 +152,29 @@ mod tests {
     }
 
     #[test]
+    fn three_voices_blend_by_their_shares() {
+        let source = voices();
+        // Heart is speaker 3, Adam 11, Emma 21.
+        let mix = VoiceMix::new(&[("af_heart", 100), ("am_adam", 60), ("bf_emma", 40)]).unwrap();
+        assert_eq!(mix.id(), "af_heart:50+am_adam:30+bf_emma:20");
+        let mixed = blend(&source, &mix).unwrap();
+        let slot = usize::try_from(MIX_SPEAKER).unwrap();
+        for index in [0, STYLE_WIDTH + 7] {
+            let want = float(&source, 3, index) * 0.5
+                + float(&source, 11, index) * 0.3
+                + float(&source, 21, index) * 0.2;
+            assert!((float(&mixed, slot, index) - want).abs() < 1e-5, "{index}");
+        }
+        assert!((float(&mixed, slot, 0) - 9.0).abs() < 1e-5);
+    }
+
+    fn pair(percent: u32) -> VoiceMix {
+        VoiceMix::new(&[("af_heart", 100 - percent), ("am_adam", percent)]).unwrap()
+    }
+
+    #[test]
     fn a_voices_file_of_another_size_is_refused() {
-        let mix = VoiceMix::new("af_heart", "am_adam", 50).unwrap();
+        let mix = pair(50);
         let problem = blend(&[0; 16], &mix).unwrap_err();
         assert!(problem.contains("16 bytes"), "{problem}");
     }
@@ -168,9 +185,9 @@ mod tests {
         let source = root.0.join("voices.bin");
         fs::write(&source, voices()).unwrap();
         let dir = root.0.join("mixes");
-        let mix = |percent| VoiceMix::new("af_heart", "am_adam", percent).unwrap();
+        let mix = pair;
         let first = ensure(&source, &dir, &mix(50)).unwrap();
-        assert_eq!(first, dir.join("af_heart+am_adam-50.bin"));
+        assert_eq!(first, dir.join("af_heart-50+am_adam-50.bin"));
         let written = modified(&first);
         assert_eq!(ensure(&source, &dir, &mix(50)).unwrap(), first);
         assert_eq!(
@@ -195,9 +212,9 @@ mod tests {
         assert_eq!(
             left,
             [
-                "af_heart+am_adam-10.bin",
-                "af_heart+am_adam-20.bin",
-                "af_heart+am_adam-30.bin"
+                "af_heart-70+am_adam-30.bin",
+                "af_heart-80+am_adam-20.bin",
+                "af_heart-90+am_adam-10.bin"
             ]
         );
     }
@@ -207,7 +224,7 @@ mod tests {
         let root = Scratch::new("mix-cut");
         let source = root.0.join("voices.bin");
         fs::write(&source, voices()).unwrap();
-        let mix = VoiceMix::new("bf_emma", "bm_george", 40).unwrap();
+        let mix = VoiceMix::new(&[("bf_emma", 60), ("bm_george", 40)]).unwrap();
         let path = root.0.join(mix.file_name());
         fs::write(&path, b"cut").unwrap();
         assert_eq!(ensure(&source, &root.0, &mix).unwrap(), path);

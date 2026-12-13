@@ -315,43 +315,22 @@ pub(super) static REGISTRY: &[Spec] = &[
     ),
     spec!("files.language", Kind::Language, |_| json!("auto")),
     spec!("files.translate", Kind::Bool, |_| json!(false)),
-    spec!(
-        "readAloud.engine",
-        Kind::Choice(&["system", "kokoro", "chatterbox-turbo", "chatterbox-nano"]),
-        |_| json!("system")
-    ),
-    spec!(
-        "readAloud.voice.system",
-        Kind::OptionalText(256),
-        |_| json!("")
-    ),
+    // The Kokoro voice, by id. Empty is the model's default voice.
     spec!(
         "readAloud.voice.kokoro",
         Kind::OptionalText(256),
         |_| json!("")
     ),
-    // The Kokoro voice blended into the chosen one, by id. Empty is no mix.
+    // The voices blended into the chosen one, with their weights: `am_adam:50+bf_emma:25`.
+    // Empty is no blend.
     spec!(
-        "readAloud.voice.kokoroMix",
-        Kind::OptionalText(64),
-        |_| json!("")
-    ),
-    // The share of the blended voice, in percent.
-    spec!(
-        "readAloud.voice.kokoroMixPercent",
-        Kind::Int(10, 90),
-        |_| json!(50)
-    ),
-    // One choice for both Chatterbox models, which read with the same voices. Empty is the
-    // default voice of the voice library.
-    spec!(
-        "readAloud.voice.chatterbox",
+        "readAloud.voice.kokoroBlend",
         Kind::OptionalText(256),
         |_| json!("")
     ),
-    // The voice library's default voice, by id. Empty is the voice that comes with the model.
-    spec!("readAloud.defaultVoice", Kind::OptionalText(64), |_| json!(
-        ""
+    // The weight of the chosen voice in a blend.
+    spec!("readAloud.voice.kokoroWeight", Kind::Int(5, 100), |_| json!(
+        50
     )),
     spec!("readAloud.speed", Kind::Float(0.5, 2.0), |_| json!(1.0)),
     spec!("readAloud.format", Kind::Choice(&["wav"]), |_| json!("wav")),
@@ -414,6 +393,7 @@ const SETTINGS_PAGES: &[&str] = &[
     "dictation",
     "shortcuts",
     "audio",
+    "readAloud",
     "cleanup",
     "permissions",
     "advanced",
@@ -552,26 +532,13 @@ mod tests {
         assert_eq!(sanitize("files.mode", json!("import")), None);
         assert_eq!(sanitize("files.language", json!("es")), Some(json!("es")));
         assert_eq!(sanitize("files.language", json!("xx")), None);
-        assert_eq!(sanitize("readAloud.engine", json!("piper")), None);
-        assert_eq!(
-            sanitize("readAloud.engine", json!("chatterbox-nano")),
-            Some(json!("chatterbox-nano"))
-        );
-        assert_eq!(
-            sanitize("readAloud.defaultVoice", json!("")),
-            Some(json!(""))
-        );
+        assert!(find("readAloud.engine").is_none(), "Kokoro is the only engine");
         assert_eq!(sanitize("readAloud.speed", json!(2.5)), None);
         assert_eq!(sanitize("readAloud.speed", json!(0.5)), Some(json!(0.5)));
         assert_eq!(sanitize("readAloud.format", json!("mp3")), None);
-        assert_eq!(
-            sanitize("readAloud.voice.kokoroMixPercent", json!(95)),
-            None
-        );
-        assert_eq!(
-            sanitize("readAloud.voice.kokoroMixPercent", json!(30)),
-            Some(json!(30))
-        );
+        let weight = "readAloud.voice.kokoroWeight";
+        assert_eq!(sanitize(weight, json!(0)), None);
+        assert_eq!(sanitize(weight, json!(30)), Some(json!(30)));
     }
 
     #[test]

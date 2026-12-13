@@ -4,7 +4,7 @@
 #
 # Contents: GPUI and platform build deps, Mesa lavapipe (software Vulkan), the X11 test stack
 # (Xvfb, openbox, xdotool, xclip, ImageMagick, xinput), PulseAudio, D-Bus with the portal and a
-# StatusNotifier host, the paste targets, espeak-ng, and the Rust toolchain named in
+# StatusNotifier host, the paste targets, and the Rust toolchain named in
 # rust-toolchain.toml.
 FROM ubuntu:24.04
 
@@ -57,14 +57,9 @@ RUN curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal \
       --default-toolchain 1.99.0 -c rustfmt -c clippy \
  && rustc --version && cargo --version && cargo fmt --version && cargo clippy --version
 
-# The Linux system voice for Read aloud (`hushpen-speech`). A layer of its own, so adding it did
-# not rebuild the toolchain layer.
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends --fix-missing espeak-ng \
- && espeak-ng --version \
- && rm -rf /var/lib/apt/lists/*
-
 # picom, the compositor that `slot/compositor.sh` starts and stops, so the transparent window
-# with rounded corners can be checked with and without one. Its own layer, like espeak-ng.
+# with rounded corners can be checked with and without one. A layer of its own, so adding it did
+# not rebuild the toolchain layer.
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends --fix-missing picom \
  && picom --version \
  && rm -rf /var/lib/apt/lists/*

@@ -33,22 +33,18 @@ pub const MAX_SPEED: f32 = 2.0;
 pub enum TtsEngine {
     /// Kokoro on sherpa-onnx, with the voices of its speaker table.
     Kokoro,
-    /// Chatterbox Turbo or Nano on ONNX Runtime, which clone the voice of a clip.
-    Chatterbox,
 }
 
 impl TtsEngine {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Kokoro => "kokoro",
-            Self::Chatterbox => "chatterbox",
         }
     }
 
     pub fn parse(text: &str) -> Option<Self> {
         match text {
             "kokoro" => Some(Self::Kokoro),
-            "chatterbox" => Some(Self::Chatterbox),
             _ => None,
         }
     }
@@ -95,9 +91,9 @@ pub enum TtsRequest {
     },
     /// The voices of the Kokoro model.
     ListVoices,
-    /// Speaks one chunk of plain text. For Kokoro `voice` is a `VoiceInfo::id` or the id of a
-    /// mix of two of them (`af_heart:70+am_adam:30`, see [`crate::kokoro::VoiceMix`]); for
-    /// Chatterbox it is the path of the WAV clip to clone. `None` is the model's default voice.
+    /// Speaks one chunk of plain text. `voice` is a `VoiceInfo::id` or the id of a blend of
+    /// two or more of them (`af_heart:70+am_adam:30`, see [`crate::kokoro::VoiceMix`]). `None`
+    /// is the model's default voice.
     Speak {
         job: u64,
         text: String,
@@ -151,7 +147,7 @@ impl TtsRequest {
             "load_model" => Ok(Self::LoadModel {
                 dir: fields.string("dir")?,
                 engine: TtsEngine::parse(&fields.string("engine")?)
-                    .ok_or_else(|| Fields::wrong("engine", "kokoro or chatterbox"))?,
+                    .ok_or_else(|| Fields::wrong("engine", "kokoro"))?,
                 threads: fields.u32("threads")?,
                 idle_secs: fields
                     .optional_u64("idle_secs")?
@@ -458,12 +454,6 @@ mod tests {
                 threads: 4,
                 idle_secs: 300,
             },
-            TtsRequest::LoadModel {
-                dir: "/m/tts/chatterbox-turbo".into(),
-                engine: TtsEngine::Chatterbox,
-                threads: 8,
-                idle_secs: 0,
-            },
             TtsRequest::ListVoices,
             TtsRequest::Speak {
                 job: 3,
@@ -480,7 +470,7 @@ mod tests {
             TtsRequest::Speak {
                 job: 5,
                 text: "Hi.".into(),
-                voice: Some("/d/voices/a1/reference.wav".into()),
+                voice: Some("bf_emma".into()),
                 speed: 0.75,
             },
             TtsRequest::Cancel { job: 3 },
@@ -495,7 +485,7 @@ mod tests {
 
     #[test]
     fn a_kokoro_mix_travels_as_its_voice_id() {
-        let mix = crate::kokoro::VoiceMix::new("af_heart", "bm_george", 40).unwrap();
+        let mix = crate::kokoro::VoiceMix::new(&[("af_heart", 60), ("bm_george", 40)]).unwrap();
         let request = TtsRequest::Speak {
             job: 7,
             text: "Hello there.".into(),

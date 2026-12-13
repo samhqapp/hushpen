@@ -41,9 +41,8 @@ pub struct LoadError {
 pub trait Session: Send {
     fn sample_rate(&self) -> u32;
 
-    /// Speaks `text` with `voice`, or with the model's default voice for `None`. For Kokoro
-    /// the voice is the id of a speaker, for Chatterbox the path of the clip to clone. `sink`
-    /// gets the audio piece by piece while it is made.
+    /// Speaks `text` with `voice`, or with the model's default voice for `None`. The voice is
+    /// the id of a speaker or of a blend. `sink` gets the audio piece by piece while it is made.
     fn speak(
         &mut self,
         text: &str,

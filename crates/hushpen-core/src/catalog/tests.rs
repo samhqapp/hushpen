@@ -136,7 +136,7 @@ fn every_embedded_model_has_its_kind_and_its_details() {
             assert!(info.ram_peak_bytes >= info.ram_idle_bytes, "{}", entry.id);
             assert!(
                 [
-                    "F16", "Q5_0", "Q5_1", "Q4_K", "Q4_K_M", "Q8_0", "INT8", "Q4"
+                    "F16", "Q5_0", "Q5_1", "Q4_K", "Q4_K_M", "Q8_0", "INT8"
                 ]
                 .contains(&info.quantization.as_str()),
                 "{} has an unknown quantization",
@@ -160,15 +160,8 @@ fn every_embedded_model_has_its_kind_and_its_details() {
                 let repo = info
                     .source_page
                     .trim_start_matches("https://huggingface.co");
-                // The Turbo repository ships no voice clip, so its default voice comes from
-                // another Chatterbox export.
-                let from = if file.file == crate::chatterbox::DEFAULT_VOICE_FILE {
-                    "https://huggingface.co/"
-                } else {
-                    repo
-                };
                 assert!(
-                    file.url.contains(from) && file.url.contains("/resolve/"),
+                    file.url.contains(repo) && file.url.contains("/resolve/"),
                     "{} is not from its source page",
                     file.file
                 );
@@ -498,44 +491,9 @@ fn the_kokoro_voice_is_pinned_file_by_file_with_every_file_the_worker_opens() {
 }
 
 #[test]
-fn the_chatterbox_voices_are_pinned_with_every_file_the_worker_opens() {
-    let repos = [
-        (
-            crate::chatterbox::TURBO_ID,
-            "ResembleAI/chatterbox-turbo-ONNX",
-            725_633_828,
-        ),
-        (
-            crate::chatterbox::NANO_ID,
-            "Masterx/chatterbox-nano-ONNX",
-            496_223_239,
-        ),
-    ];
-    for (id, repo, total) in repos {
-        let entry = embedded().voice(id).unwrap();
-        let files: Vec<_> = entry.files.iter().map(|f| f.file.as_str()).collect();
-        assert_eq!(files, crate::chatterbox::FILES, "{id}");
-        for file in &entry.files {
-            let pinned = format!("https://huggingface.co/{repo}/resolve/");
-            let clip = "https://huggingface.co/onnx-community/chatterbox-ONNX/resolve/";
-            assert!(
-                file.url.starts_with(&pinned) || file.url.starts_with(clip),
-                "{}",
-                file.url
-            );
-            assert!(
-                file.url.ends_with(&format!("/{}", file.file)),
-                "{}",
-                file.url
-            );
-        }
-        assert_eq!(entry.bytes(), total, "{id}");
-        assert_eq!(
-            (entry.license.as_str(), entry.languages),
-            ("MIT", Languages::English)
-        );
-        assert!(!entry.default, "Kokoro stays the voice the app proposes");
-    }
+fn kokoro_is_the_only_voice_model() {
+    let ids: Vec<_> = embedded().voice.iter().map(|entry| entry.id.as_str()).collect();
+    assert_eq!(ids, [crate::kokoro::MODEL_ID]);
 }
 
 #[test]

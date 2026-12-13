@@ -31,8 +31,11 @@ use std::time::Duration;
 /// 7: new installs default to Cohere Transcribe 2 Nano. A schema 6 file with no speech choice
 /// is pinned to Nemotron Unified, the default it had.
 /// 8: the Sound volume default went from 12.5% to 5%.
-const SCHEMA_VERSION: i64 = 8;
+/// 9: Kokoro is the only read aloud engine; the two-voice mix became a blend of more voices.
+const SCHEMA_VERSION: i64 = 9;
 const SPEECH_KEY: &str = "dictation.modelId";
+const BLEND_KEY: &str = "readAloud.voice.kokoroBlend";
+const WEIGHT_KEY: &str = "readAloud.voice.kokoroWeight";
 const UNKNOWN_KEY: &str = "_unknown";
 
 /// A stored value, as it was written when it was the default.
@@ -277,6 +280,26 @@ fn parse(bytes: &[u8], os: Os) -> Option<(State, bool)> {
         state.values.insert(SPEECH_KEY.into(), json!(pinned));
         changed = true;
     }
+    // The mix of schema 8 (one voice blended in at 10% to 90%) becomes a blend with the same
+    // shares. The old keys, like the engine choice, stay in the unknown map.
+    if !stored.contains_key(BLEND_KEY)
+        && let Some(mix) = stored
+            .get("readAloud.voice.kokoroMix")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty() && !id.contains([':', '+']))
+    {
+        let percent = stored
+            .get("readAloud.voice.kokoroMixPercent")
+            .and_then(Value::as_i64)
+            .unwrap_or(50)
+            .clamp(10, 90);
+        state
+            .values
+            .insert(BLEND_KEY.into(), json!(format!("{mix}:{percent}")));
+        state.values.insert(WEIGHT_KEY.into(), json!(100 - percent));
+        changed = true;
+    }
     changed |= REGISTRY
         .iter()
         .any(|Spec { key, .. }| !stored.contains_key(*key));
@@ -379,6 +402,37 @@ mod tests {
             parse(bytes.as_bytes(), Os::Mac).unwrap().0.values[SPEECH_KEY],
             json!("")
         );
+    }
+
+    #[test]
+    fn a_chatterbox_choice_and_a_two_voice_mix_move_to_kokoro_and_a_blend() {
+        let migrated = |values: Value| {
+            let bytes = json!({"schemaVersion": 8, "values": values}).to_string();
+            parse(bytes.as_bytes(), Os::Mac).unwrap().0
+        };
+        let state = migrated(json!({
+            "readAloud.engine": "chatterbox-turbo",
+            "readAloud.voice.chatterbox": "a1",
+            "readAloud.voice.kokoro": "af_heart",
+            "readAloud.voice.kokoroMix": "am_adam",
+            "readAloud.voice.kokoroMixPercent": 30,
+        }));
+        assert_eq!(state.values[BLEND_KEY], json!("am_adam:30"));
+        assert_eq!(state.values[WEIGHT_KEY], json!(70));
+        assert_eq!(state.values["readAloud.voice.kokoro"], json!("af_heart"));
+        assert!(!state.values.contains_key("readAloud.engine"));
+        assert_eq!(state.unknown["readAloud.engine"], json!("chatterbox-turbo"));
+        // No mix, and a blend already set, are left as they are.
+        let plain = migrated(json!({"readAloud.voice.kokoroMix": ""}));
+        assert_eq!(plain.values[BLEND_KEY], json!(""));
+        assert_eq!(plain.values[WEIGHT_KEY], json!(50));
+        let kept = migrated(json!({
+            "readAloud.voice.kokoroMix": "am_adam",
+            BLEND_KEY: "bf_emma:40",
+            WEIGHT_KEY: 60,
+        }));
+        assert_eq!(kept.values[BLEND_KEY], json!("bf_emma:40"));
+        assert_eq!(kept.values[WEIGHT_KEY], json!(60));
     }
 
     fn stored_hands_free(version: i64, values: Value, os: Os) -> Value {

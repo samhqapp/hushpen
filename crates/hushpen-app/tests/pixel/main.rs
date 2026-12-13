@@ -319,8 +319,6 @@ fn selected_view(scene: Scene) -> Option<View> {
         | Scene::PromptQwen
         | Scene::PromptS1
         | Scene::DictionaryPreview
-        | Scene::Voices
-        | Scene::VoicesAdd
         | Scene::DevicesAdd(_)
         | Scene::DevicesDetail
         | Scene::DevicesKeep

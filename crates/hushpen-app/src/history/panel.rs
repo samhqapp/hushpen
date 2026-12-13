@@ -6,8 +6,6 @@ use super::{Answer, History, ROW_HEIGHT, STRIP_HEIGHT, Strip};
 
 use crate::{hook, motion};
 
-use crate::read_aloud::EngineKind;
-
 use crate::theme::{self, Palette, size, space};
 
 use crate::ui::{self, Kind, Notice};
@@ -227,9 +225,16 @@ pub(super) fn is_read(row: &Row) -> bool {
     row.kind == "read"
 }
 
-/// The name Read aloud gives the engine of a read, such as Chatterbox Turbo.
+/// The name of the engine of a read. Reads made before Kokoro was the only engine keep theirs.
 pub(super) fn engine_name(key: &str) -> String {
-    EngineKind::from_key(key).map_or_else(|| key.to_owned(), |engine| engine.label().to_owned())
+    match key {
+        "kokoro" => "Kokoro",
+        "system" => "System voice",
+        "chatterbox-turbo" => "Chatterbox Turbo",
+        "chatterbox-nano" => "Chatterbox Nano",
+        other => other,
+    }
+    .to_owned()
 }
 
 /// What the detail view says in place of the player, or `None` when the audio plays.

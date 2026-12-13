@@ -38,14 +38,92 @@ struct Track {
     playing: bool,
     /// The sample rate of the output device. Zero until the output has opened.
     out_rate: u32,
+    /// The filter from `rate` to `out_rate`, made at the first fill that needs it.
+    filter: Option<Interpolator>,
     error: Option<String>,
 }
 
+/// Input samples on each side of the point the interpolator plays: 32 is 1.3 ms at 24 kHz.
+const TAPS: usize = 32;
+/// Rows of the filter table between two input samples. A point between two rows mixes them.
+const PHASES: usize = 128;
+
+/// A windowed-sinc low-pass sampled at `PHASES + 1` points between two input samples, for a
+/// rate change that adds no sound of its own. Linear interpolation mirrors the top of the band
+/// above it: from 24 kHz Kokoro speech to a 48 kHz device, the 6-12 kHz of every "s" and "t"
+/// came back at 12-18 kHz only 5 dB quieter, a sharp crackle on top of the voice.
+struct Interpolator {
+    out_rate: u32,
+    /// Row `p` holds the `2 * TAPS` weights of the inputs `index + 1 - TAPS ..= index + TAPS`
+    /// for the point `index + p / PHASES`.
+    table: Vec<f32>,
+}
+
+impl Interpolator {
+    fn new(rate: u32, out_rate: u32) -> Self {
+        use std::f64::consts::PI;
+        // The cutoff in cycles per input sample: under the lower of the two Nyquist rates, with
+        // room for the filter to fall before it.
+        let cutoff = 0.45 * (f64::from(out_rate) / f64::from(rate)).min(1.0);
+        let mut table = Vec::with_capacity((PHASES + 1) * 2 * TAPS);
+        for phase in 0..=PHASES {
+            let fraction = phase as f64 / PHASES as f64;
+            let row: Vec<f64> = (0..2 * TAPS)
+                .map(|tap| {
+                    // The distance from the point to this input, in input samples.
+                    let t = tap as f64 + 1.0 - TAPS as f64 - fraction;
+                    let x = 2.0 * cutoff * t;
+                    let sinc = if x == 0.0 {
+                        1.0
+                    } else {
+                        (PI * x).sin() / (PI * x)
+                    };
+                    let w = t / TAPS as f64;
+                    sinc * (0.42 + 0.5 * (PI * w).cos() + 0.08 * (2.0 * PI * w).cos())
+                })
+                .collect();
+            // Each row sums to 1, so a steady level plays at the same level.
+            let sum: f64 = row.iter().sum();
+            table.extend(row.iter().map(|weight| (weight / sum) as f32));
+        }
+        Self { out_rate, table }
+    }
+
+    /// The sound at `position`. An input outside `samples` counts as the nearest one inside
+    /// it: the next piece of streamed speech or the next decoded block is not there yet.
+    fn at(&self, samples: &[f32], position: f64) -> f32 {
+        let index = position as usize;
+        let phase = position.fract() * PHASES as f64;
+        let row = (phase as usize).min(PHASES - 1);
+        let mix = (phase - row as f64) as f32;
+        let (low, high) = (
+            &self.table[row * 2 * TAPS..(row + 1) * 2 * TAPS],
+            &self.table[(row + 1) * 2 * TAPS..(row + 2) * 2 * TAPS],
+        );
+        let last = samples.len() - 1;
+        let first = index as isize + 1 - TAPS as isize;
+        let mut value = 0.0;
+        for tap in 0..2 * TAPS {
+            let input = samples[(first + tap as isize).clamp(0, last as isize) as usize];
+            value += input * (low[tap] + (high[tap] - low[tap]) * mix);
+        }
+        value
+    }
+}
+
 impl Track {
-    /// Writes the next frames of the track, or silence while it is paused or ended. Linear
-    /// interpolation turns the file rate into the device rate.
+    /// Writes the next frames of the track, or silence while it is paused or ended. A
+    /// band-limited filter turns the file rate into the device rate (see [`Interpolator`]).
     fn fill(&mut self, out: &mut [f32], channels: usize) {
         let step = f64::from(self.rate) / f64::from(self.out_rate.max(1));
+        if self.rate != self.out_rate
+            && self
+                .filter
+                .as_ref()
+                .is_none_or(|filter| filter.out_rate != self.out_rate)
+        {
+            self.filter = Some(Interpolator::new(self.rate, self.out_rate.max(1)));
+        }
         let length = self
             .window
             .as_ref()
@@ -59,11 +137,11 @@ impl Track {
                     self.playing = false;
                     self.position = length as f64;
                 } else if index >= start && index - start < self.samples.len() {
-                    let index = index - start;
-                    let current = self.samples[index];
-                    let next = self.samples.get(index + 1).copied().unwrap_or(current);
-                    let fraction = self.position.fract() as f32;
-                    value = current + (next - current) * fraction;
+                    let at = self.position - start as f64;
+                    value = match &self.filter {
+                        Some(filter) if self.rate != self.out_rate => filter.at(&self.samples, at),
+                        _ => self.samples[at as usize],
+                    };
                     self.position += step;
                 }
             }
@@ -117,6 +195,7 @@ impl Player {
             position: 0.0,
             playing: false,
             out_rate: 0,
+            filter: None,
             error: None,
         }));
         Ok(Self {
@@ -405,6 +484,7 @@ mod tests {
             position: 0.0,
             playing: true,
             out_rate,
+            filter: None,
             error: None,
         }
     }
@@ -521,12 +601,71 @@ mod tests {
         assert!(out.chunks(2).all(|frame| frame[0] == frame[1]));
     }
 
+    fn tone(hz: f64, rate: u32, at: usize) -> f32 {
+        (0.5 * (std::f64::consts::TAU * hz * at as f64 / f64::from(rate)).sin()) as f32
+    }
+
+    /// The power of `out` at `hz`, from one bin of a Fourier transform.
+    fn power(out: &[f32], rate: u32, hz: f64) -> f64 {
+        let (mut re, mut im) = (0.0, 0.0);
+        for (at, sample) in out.iter().enumerate() {
+            let angle = std::f64::consts::TAU * hz * at as f64 / f64::from(rate);
+            re += f64::from(*sample) * angle.cos();
+            im += f64::from(*sample) * angle.sin();
+        }
+        re * re + im * im
+    }
+
     #[test]
-    fn interpolation_runs_between_two_samples() {
-        let mut track = track(vec![0.0, 1.0, 1.0], 1, 2);
-        let mut out = vec![0.0; 2];
+    fn a_rate_change_adds_no_mirror_sound_above_the_voice() {
+        // 10 kHz is the top of an "s" in 24 kHz Kokoro speech. Linear interpolation to a 48 kHz
+        // device also played it at 14 kHz, only 6 dB quieter: the sharp crackle on the voice.
+        let samples = (0..24_000).map(|at| tone(10_000.0, 24_000, at)).collect();
+        let mut track = track(samples, 24_000, 48_000);
+        let mut out = vec![0.0; 46_000];
         track.fill(&mut out, 1);
-        assert_eq!(out, vec![0.0, 0.5]);
+        let out = &out[1_000..45_000];
+        let (voice, mirror) = (power(out, 48_000, 10_000.0), power(out, 48_000, 14_000.0));
+        let db = 10.0 * (mirror / voice).log10();
+        assert!(
+            db < -60.0,
+            "the mirror at 14 kHz is {db:.1} dB under the tone"
+        );
+    }
+
+    #[test]
+    fn speech_appended_while_it_plays_joins_without_a_jump() {
+        // 0.1 s pieces of a 200 Hz tone at 24 kHz, each appended when under 50 ms is left, as
+        // Read aloud appends the next sentence.
+        let piece = |from: usize| -> Vec<f32> {
+            (from..from + 2_400)
+                .map(|at| tone(200.0, 24_000, at))
+                .collect()
+        };
+        let mut player = Player::from_samples(24_000, piece(0)).unwrap();
+        player.silent = true;
+        {
+            let mut track = lock(&player.track);
+            track.out_rate = 48_000;
+            track.playing = true;
+        }
+        let (mut out, mut appended) = (Vec::new(), 2_400);
+        while out.len() < 44_000 {
+            let mut block = [0.0; 480];
+            lock(&player.track).fill(&mut block, 1);
+            out.extend(block);
+            if appended as f64 - lock(&player.track).position < 1_200.0 {
+                player.append(&piece(appended));
+                appended += 2_400;
+            }
+        }
+        for (at, sample) in out.iter().enumerate().skip(TAPS * 2) {
+            let expected = tone(200.0, 48_000, at);
+            assert!(
+                (sample - expected).abs() < 1e-3,
+                "{sample} at {at}, expected {expected}"
+            );
+        }
     }
 
     #[test]

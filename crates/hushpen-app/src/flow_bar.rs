@@ -241,12 +241,19 @@ impl FlowBar {
         let (mut shown, stage) = {
             let controller = self.controller.read(cx);
             // A clean-up of the selection has no session; the pill shows it as a cleanup.
+            // A shortcut reading has no session either; the pill shows it while it is made and
+            // plays.
+            let reading = controller.reading(cx) && controller.state() == State::Idle;
             let pipeline = if controller.tidying() {
                 State::Cleaning
+            } else if reading {
+                State::Transcribing
             } else {
                 controller.state()
             };
-            let stage = if controller.ai_phase() == Some(Phase::Preparing) {
+            let stage = if reading {
+                Stage::Speaking
+            } else if controller.ai_phase() == Some(Phase::Preparing) {
                 Stage::Preparing
             } else if pipeline == State::Cleaning {
                 Stage::Cleaning
@@ -714,9 +721,12 @@ fn sleeps(bar_gone: bool, pressed: bool, window_in_use: bool) -> bool {
 fn wake_on_pipeline_change(cx: &mut App, controller: &Entity<Controller>) -> UnboundedReceiver<()> {
     let (wake, woken) = unbounded();
     cx.set_global(Waker(wake.clone()));
-    let key = |controller: &Controller| {
+    // A shortcut reading has no pipeline state of its own, so it is part of the key: without it
+    // a sleeping loop never shows the reading pill.
+    let key = |controller: &Controller, cx: &App| {
         (
             controller.state(),
+            controller.reading(cx),
             controller.flash().map(|flash| flash.seq),
             controller.failure_code(),
             controller.copied_only(),
@@ -725,9 +735,9 @@ fn wake_on_pipeline_change(cx: &mut App, controller: &Entity<Controller>) -> Unb
             controller.learn_offer(),
         )
     };
-    let mut seen = key(controller.read(cx));
+    let mut seen = key(controller.read(cx), cx);
     cx.observe(controller, move |controller, cx| {
-        let now = key(controller.read(cx));
+        let now = key(controller.read(cx), cx);
         if now != seen {
             seen = now;
             let _ = wake.unbounded_send(());

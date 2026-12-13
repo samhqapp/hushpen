@@ -158,6 +158,8 @@ impl Props {
             &self.message
         } else if self.preparing() {
             "Preparing the AI model"
+        } else if self.stage == Stage::Speaking {
+            "Reading aloud"
         } else {
             "Transcribing"
         }
