@@ -1,9 +1,10 @@
 //! Phoneme error rate of the misaki port against misaki itself, by category.
 //!
-//! `cargo run --release -p hushpen-tts --example g2p_eval -- misaki.tsv [text|spacy] [gb] [-v]`
-//! reads the reference from `tmp/g2p-eval/reference.py` (category, sentence, misaki phonemes,
-//! misaki without fallback, spaCy tokens as `text/TAG/space`). `text` runs the whole pipeline;
-//! `spacy` feeds spaCy's own tokens and tags, to measure the rules alone. `-v` prints misses.
+//! `cargo run --release -p hushpen-tts --example g2p_eval -- misaki.tsv [text|spacy] [gb] [-v|-a]
+//! [--oov <libonnxruntime>]` reads the reference from `tmp/g2p-eval/reference.py` (category,
+//! sentence, misaki phonemes, misaki without fallback, spaCy tokens as `text/TAG/space`). `text`
+//! runs the whole pipeline; `spacy` feeds spaCy's own tokens and tags, to measure the rules alone.
+//! `-v` prints misses, `-a` every line.
 
 use hushpen_tts::g2p::G2p;
 use hushpen_tts::g2p::oov::NeuralOov;
@@ -33,6 +34,7 @@ fn main() {
     let path = args.first().expect("the misaki.tsv path");
     let spacy = args.iter().any(|a| a == "spacy");
     let verbose = args.iter().any(|a| a == "-v");
+    let every = args.iter().any(|a| a == "-a");
     let loading = Instant::now();
     let british = args.iter().any(|a| a == "gb");
     // `--oov <libonnxruntime>`: the unknown-word model, as the worker runs it.
@@ -86,7 +88,7 @@ fn main() {
         entry.1 += length;
         entry.2 += 1;
         entry.3 += usize::from(errors == 0);
-        if verbose && errors > 0 {
+        if verbose && errors > 0 || every {
             println!("{category}: {sentence}\n  misaki: {reference}\n  ours:   {ours}");
         }
     }

@@ -150,6 +150,16 @@ fn homographs_follow_the_rule_tags() {
 }
 
 #[test]
+fn the_tagger_keeps_the_rule_tags_that_match_spacy() {
+    // The perceptron reads `IT` as a pronoun, `-5` as `:`, `am` as a verb and `in` as `IN`.
+    assert!(us("Contact the IT team.").contains("ˌItˈi"));
+    assert!(us("The WHO issued a warning.").contains("dˌʌbᵊljuˌAʧˈO"));
+    assert!(us("Wake me up at 6 am.").contains("ˌAˈɛm"));
+    assert!(us("It was -5 outside.").contains("mˈInəs fˈIv"));
+    assert!(us("Well, that settles it.").contains("ðˈæt"));
+}
+
+#[test]
 fn names_whose_spelling_hides_the_sound_come_from_the_built_in_list() {
     assert!(us("Siobhan met Niamh and Saoirse.").starts_with("ʃɪvˈɔn mˈɛt nˈiv ænd sˈɜɹʃə"));
     assert!(us("Prof. Nguyen spoke.").contains("nwˈɪn"));
