@@ -4,16 +4,7 @@
 //! were trained on public-domain books tagged by `en_core_web_sm` (MIT), so it gives the same
 //! Penn Treebank tags. `train.rs` trains it; D-67 records the data and the numbers.
 
-/// A Penn Treebank tag, as spaCy's `en_core_web_sm` gives misaki: `NN`, `VBD`, `JJ`...
-pub type Tag = &'static str;
-
-/// Gives a part of speech per token, so a homograph picks its POS-keyed lexicon entry.
-// shortcut: defined here because the G2P port's hooks (pr/g2p-rules) have not landed; move it
-// to `g2p` when they do.
-pub trait Tagger: Send + Sync {
-    /// One tag per token, in order; `None` keeps the pipeline's own guess. `tokens.len()` items.
-    fn tag(&self, tokens: &[&str]) -> Vec<Option<Tag>>;
-}
+pub use super::{Tag, Tagger};
 
 mod senses;
 #[cfg(test)]

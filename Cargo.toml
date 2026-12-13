@@ -57,6 +57,8 @@ log = "=0.4.34"
 serde_json = "=1.0.151"
 # Typed JSON for the models session (versions already locked by GPUI).
 serde = { version = "=1.0.229", features = ["derive"] }
+# The bundled misaki lexicons are gzipped JSON (version already locked by ureq).
+flate2 = "=1.1.10"
 # Free and resident memory on macOS (version already locked).
 libc = "=0.2.190"
 raw-window-handle = "=0.6.2"

@@ -16,10 +16,12 @@ workspace = true
 heavy = []
 
 [dependencies]
+flate2.workspace = true
 hound.workspace = true
 hushpen-core.workspace = true
 libloading.workspace = true
 ort.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 
 [lib]

@@ -7,6 +7,52 @@
 //! clause shape: `the camera records in HD` and `muscles contract when` need a verb there.
 
 use super::Tag;
+use crate::g2p::OTHER_SENSE;
+
+/// Words near `lead` that make it the metal: `lead pipes`, `toxic lead`, `lead poisoning`.
+const METAL: [&str; 24] = [
+    "pipe",
+    "pipes",
+    "paint",
+    "poisoning",
+    "pencil",
+    "pencils",
+    "toxic",
+    "zinc",
+    "copper",
+    "tin",
+    "iron",
+    "metal",
+    "metals",
+    "mercury",
+    "arsenic",
+    "solder",
+    "bullet",
+    "bullets",
+    "shot",
+    "weights",
+    "ore",
+    "apron",
+    "contamination",
+    "exposure",
+];
+/// Words near `row` that make it an argument: `a blazing row over pay`.
+const QUARREL: [&str; 14] = [
+    "blazing",
+    "furious",
+    "heated",
+    "bitter",
+    "huge",
+    "public",
+    "diplomatic",
+    "political",
+    "erupted",
+    "broke",
+    "over",
+    "about",
+    "had",
+    "after",
+];
 
 /// Words before a verb that make it the base form: `did you read`, `to read`, `can read`.
 const BASE_BEFORE: [&str; 15] = [
@@ -355,6 +401,17 @@ pub(super) fn apply(tokens: &[&str], tags: &mut [Tag]) {
                 (false, _) if tag == "VBN" => tag,
                 (false, _) => "VBD",
             },
+            "lead" if !tag.starts_with("VB") && near(i, 3, &METAL) => OTHER_SENSE,
+            // Not `a row of seats`, `in a row`, `the front row`, or `row the boat`.
+            "row"
+                if tag.starts_with("NN")
+                    && (matches!(prev, "a" | "the") || QUARREL.contains(&prev))
+                    && word(i + 1) != "of"
+                    && !matches!(word(i.wrapping_sub(2)), "in" | "front" | "back")
+                    && near(i, 3, &QUARREL) =>
+            {
+                OTHER_SENSE
+            }
             "bass" if near(i, 4, &FISH) => "NN",
             "bass" => "JJ",
             "tear" | "tears" if tag.starts_with("NN") && !near(i, 5, &CRYING) => {
@@ -370,8 +427,8 @@ pub(super) fn apply(tokens: &[&str], tags: &mut [Tag]) {
                 if word(i) == "bow" { "VB" } else { "VBZ" }
             }
             "minute" => {
-                let tiny_after =
-                    TINY.contains(&word(i + 1)) && !matches!(prev, "last" | "one" | "per" | "each");
+                let tiny_after = TINY.contains(&word(i + 1))
+                    && !matches!(prev, "last" | "one" | "per" | "each" | "-");
                 // `the differences are minute.`
                 let predicate = LINKING.contains(&before)
                     && matches!(word(i + 1), "." | "," | "!" | "?" | "and");

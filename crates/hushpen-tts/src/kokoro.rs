@@ -2,13 +2,16 @@
 
 use crate::backend::{Backend, CancelFlag, JobError, LoadError, LoadSpec, Session};
 use crate::clean::Cleaner;
+use crate::g2p::G2p;
+use crate::g2p::oov::NeuralOov;
+use crate::g2p::tagger::Perceptron;
 use crate::mix;
 use crate::model_file;
-use crate::phonemes::Lexicon;
+use crate::runtime;
 use crate::sherpa::{Api, KokoroFiles, Tts};
 use hushpen_core::error::{SPEECH_FAILED, SPEECH_VOICE_MISSING};
 use hushpen_core::kokoro::{
-    DEFAULT_VOICE, FILES, LEXICON_FILE, MIX_DIR, MIX_SPEAKER, MODEL_FILE, SAMPLE_RATE, TOKENS_FILE,
+    DEFAULT_VOICE, FILES, KokoroVoice, MIX_DIR, MIX_SPEAKER, MODEL_FILE, SAMPLE_RATE, TOKENS_FILE,
     VOICES, VOICES_FILE, VoiceMix, find_voice,
 };
 use std::path::{Path, PathBuf};
@@ -50,7 +53,13 @@ impl Backend for SherpaBackend {
             return Err(failed(format!("{} has no {missing}", spec.dir.display())));
         }
         let api = self.api().map_err(failed)?;
-        let lexicon = Lexicon::read(&spec.dir.join(LEXICON_FILE)).map_err(failed)?;
+        // The American lexicon unpacks while the model loads, so the first sentence does not wait.
+        std::thread::spawn(|| G2p::new(false));
+        // Without it, unknown words fall back to lexicon pieces or letter names.
+        let oov = NeuralOov::load(&runtime::onnxruntime_path())
+            .inspect_err(|problem| eprintln!("hushpen-tts: {problem}"))
+            .ok()
+            .map(Arc::new);
         let model = model_file::runnable(&spec.dir.join(MODEL_FILE)).map_err(failed)?;
         let voices = spec.dir.join(VOICES_FILE);
         let mut session = KokoroSession {
@@ -65,7 +74,8 @@ impl Backend for SherpaBackend {
             tts: None,
             loaded: voices.clone(),
             voices,
-            lexicon,
+            g2p: [None, None],
+            oov,
         };
         let tts = session
             .load_voices(&session.voices.clone())
@@ -96,7 +106,11 @@ struct KokoroSession {
     /// The voices file `tts` was loaded with: `voices` or a mix file. Every offered voice
     /// speaks the same from either, because a mix file changes only [`MIX_SPEAKER`].
     loaded: PathBuf,
-    lexicon: Lexicon,
+    /// The American and the British pipeline, each made on its first sentence. A lexicon
+    /// takes 0.1 to 0.3 s to unpack and stays in memory for the whole process.
+    g2p: [Option<G2p>; 2],
+    /// The unknown-word model both pipelines share (D-68); `None` when it did not load.
+    oov: Option<Arc<NeuralOov>>,
 }
 
 impl KokoroSession {
@@ -123,9 +137,12 @@ impl KokoroSession {
 
     /// The speaker of `voice` and the voices file that holds it: `None` for whichever file is
     /// loaded.
-    fn speaker(&self, voice: &str) -> Result<(i32, Option<PathBuf>), JobError> {
+    /// The speaker, its mix file, and whether it speaks British English (a mix speaks as its
+    /// largest share).
+    fn speaker(&self, voice: &str) -> Result<(i32, Option<PathBuf>, bool), JobError> {
+        let british = |found: &KokoroVoice| found.language() == "en-GB";
         if let Some(found) = find_voice(voice) {
-            return Ok((found.speaker, None));
+            return Ok((found.speaker, None, british(found)));
         }
         let mix = VoiceMix::parse(voice).ok_or_else(|| JobError::Failed {
             code: SPEECH_VOICE_MISSING,
@@ -136,7 +153,12 @@ impl KokoroSession {
                 code: SPEECH_FAILED,
                 detail,
             })?;
-        Ok((MIX_SPEAKER, Some(file)))
+        let main = mix.parts.iter().max_by_key(|(_, share)| *share);
+        Ok((
+            MIX_SPEAKER,
+            Some(file),
+            main.is_some_and(|(found, _)| british(found)),
+        ))
     }
 }
 
@@ -153,8 +175,16 @@ impl Session for KokoroSession {
         cancel: &CancelFlag,
         sink: &mut dyn FnMut(&[f32]),
     ) -> Result<(), JobError> {
-        let (speaker, file) = self.speaker(voice.unwrap_or(DEFAULT_VOICE))?;
-        let sentences = self.lexicon.sentences(text);
+        let (speaker, file, british) = self.speaker(voice.unwrap_or(DEFAULT_VOICE))?;
+        let oov = self.oov.clone();
+        let sentences = self.g2p[usize::from(british)]
+            .get_or_insert_with(|| match oov {
+                Some(oov) => {
+                    G2p::with_hooks(british, Box::new(Perceptron::default()), Box::new(oov))
+                }
+                None => G2p::new(british),
+            })
+            .sentences(text);
         if sentences.is_empty() {
             return Ok(());
         }

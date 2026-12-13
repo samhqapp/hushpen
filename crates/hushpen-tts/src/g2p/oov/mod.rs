@@ -31,12 +31,7 @@ const CACHE_WORDS: usize = 20_000;
 /// The vowels of [`PHONEMES`]: an answer without one is no word.
 const VOWELS: &str = "AIOWYiuæɑɔəɛɜɪʊʌᵊᵻ";
 
-/// Phonemes for a word no lexicon and no rule knows, such as the name `Patel`.
-pub trait OovModel: Send + Sync {
-    /// The phonemes of `word` in misaki's alphabet with stress marks (`pətˈɛl`), or `None`.
-    /// A flap `ɾ` or a glottal stop `ʔ` may appear; Kokoro v1.0 wants them as `T` and `t`.
-    fn phonemes(&self, word: &str) -> Option<String>;
-}
+pub use super::OovModel;
 
 /// The unknown-word model, with its answers cached per word.
 pub struct NeuralOov {
@@ -107,7 +102,7 @@ impl OovModel for NeuralOov {
 fn encode(word: &str) -> Option<Vec<i64>> {
     let ids: Vec<i64> = word
         .chars()
-        .map(|c| crate::phonemes::fold(c).to_ascii_lowercase())
+        .map(|c| super::rules::plain_letter(super::rules::fold(c)).to_ascii_lowercase())
         .map(|c| LETTERS[1..].find(c).map(|at| at as i64 + 1))
         .collect::<Option<_>>()?;
     (1..=MAX_LETTERS)
