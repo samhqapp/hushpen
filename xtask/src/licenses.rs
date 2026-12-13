@@ -154,6 +154,12 @@ pub const SECTIONS: &[Section] = &[
         note: "The voice model Hushpen downloads on request for Read aloud: Kokoro 82M by hexgrad: the int8/float16 weights from https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX, the voices and tokens from https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0. Apache License 2.0.",
         texts: &[APACHE],
     },
+    Section {
+        id: "misaki",
+        title: "misaki",
+        note: "English text-to-phoneme rules the hushpen-tts voice worker ports to Rust, and the American and British pronunciation lexicons it bundles (us_gold, us_silver, gb_gold, gb_silver): misaki 0.9.4 by hexgrad, https://github.com/hexgrad/misaki. Apache License 2.0.",
+        texts: &[APACHE],
+    },
 ];
 
 pub fn escape(text: &str) -> String {

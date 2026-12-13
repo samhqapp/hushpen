@@ -3868,9 +3868,11 @@ dependencies = [
 name = "hushpen-tts"
 version = "2.6.2"
 dependencies = [
+ "flate2",
  "hound",
  "hushpen-core",
  "libloading",
+ "serde",
  "serde_json",
 ]
 

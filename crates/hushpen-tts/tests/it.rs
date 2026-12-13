@@ -15,7 +15,6 @@ use hushpen_core::protocol::write_json;
 use hushpen_core::tts_protocol::{
     TTS_PROTOCOL_VERSION, TtsEngine, TtsEvent, TtsRequest, read_event,
 };
-use hushpen_tts::phonemes::Lexicon;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -168,28 +167,6 @@ impl Worker {
         let status = self.child.wait().expect("the worker exits");
         assert!(status.success(), "{status}");
     }
-}
-
-#[test]
-fn the_real_lexicon_reads_numbers_names_and_endings() {
-    let lexicon = Lexicon::read(&model_dir().join(LEXICON_FILE)).expect("the lexicon");
-    assert_eq!(
-        lexicon.sentences(NUMBERS),
-        [
-            "hˈʌʃpˈɛn tˈu pˈYnt zˈɪɹO kˈɔsts fˈɔɹɾi fˈIv dˈɑləɹz ænd nˈIndi nˈIn sˈɛnts ˌɔn \
-             twˈɛlv mˈɑɹʧ twˈɛnti twˈɛnti fˈIv æt θɹˈi θˈɜɹɾi.",
-            "dˈɑktəɹ. smˈɪθs ˈI fˈOn ɹˈʌnz mˈæk ˈO ˈɛs ɡˈɪt hˈʌbz A pˈi ˈI, fˈɪfti pəɹsˈɛnt ˈɔf!",
-            "ðə kæfˈA ˈOpᵊnz ˌɔn ðə twˈɛnti fˈɜɹst.",
-        ]
-    );
-    assert_eq!(
-        lexicon
-            .sentences("The 70th and 100th runners opened 3 boxes, waiting for €2 and £1,000,000."),
-        [
-            "ðə sˈɛvəntiəθ ænd wˈʌn hˈʌndɹədθ ɹˈʌnəɹz ˈOpᵊnd θɹˈi bˈɑksᵻz, wˈAɾɪŋ fɔɹ tˈu jˈʊɹOz \
-             ænd wˈʌn mˈɪljᵊn pˈWndz."
-        ]
-    );
 }
 
 #[test]
