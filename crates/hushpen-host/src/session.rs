@@ -29,13 +29,20 @@ const GATE_WAIT: Duration = Duration::from_secs(2);
 /// The app opens one session per cleanup, so its next call can arrive while the host still
 /// closes the last one. Refusing at once made that call fail with "already serves a client";
 /// a short wait lets it through, and a client that really holds the worker is still refused.
-fn take_gate(gate: &Mutex<()>, wait: Duration) -> io::Result<std::sync::MutexGuard<'_, ()>> {
+fn take_gate(gate: &Mutex<()>, wait: Duration) -> io::Result<Gate<'_>> {
     let until = Instant::now() + wait;
+    let mut closing = lock(&CLOSING);
     loop {
         match gate.try_lock() {
-            Ok(guard) => return Ok(guard),
+            Ok(guard) => return Ok(Gate(Some(guard))),
             Err(std::sync::TryLockError::WouldBlock) if Instant::now() < until => {
-                std::thread::sleep(Duration::from_millis(20));
+                // A session's close wakes this at once. A holder outside the sessions, such
+                // as a model change on the phone, sends no wakeup: look again after 20 ms.
+                let left = until.saturating_duration_since(Instant::now());
+                closing = CLOSED
+                    .wait_timeout(closing, left.min(Duration::from_millis(20)))
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0;
             }
             Err(_) => {
                 return Err(io::Error::new(
@@ -44,6 +51,21 @@ fn take_gate(gate: &Mutex<()>, wait: Duration) -> io::Result<std::sync::MutexGua
                 ));
             }
         }
+    }
+}
+
+static CLOSING: Mutex<()> = Mutex::new(());
+static CLOSED: std::sync::Condvar = std::sync::Condvar::new();
+
+/// A session's hold on its worker. Letting go wakes the sessions waiting in [`take_gate`].
+#[derive(Debug)]
+struct Gate<'a>(Option<std::sync::MutexGuard<'a, ()>>);
+
+impl Drop for Gate<'_> {
+    fn drop(&mut self) {
+        drop(self.0.take());
+        let _closing = lock(&CLOSING);
+        CLOSED.notify_all();
     }
 }
 
@@ -810,6 +832,31 @@ mod tests {
         assert_eq!(worker_threads(8, 4).unwrap(), 4);
         assert_eq!(worker_threads(2, 4).unwrap(), 2);
         assert_eq!(worker_threads(8, 0).unwrap(), 1);
+    }
+
+    /// The next cleanup session starts when the last one closes; a 20 ms sleep loop used to
+    /// add up to 20 ms.
+    #[test]
+    fn a_closing_session_wakes_the_next_one_at_once() {
+        let gate = Arc::new(Mutex::new(()));
+        let held = Arc::clone(&gate);
+        let (taken, ready) = std::sync::mpsc::channel();
+        let closing = std::thread::spawn(move || {
+            let guard = take_gate(&held, Duration::ZERO).unwrap();
+            taken.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(60));
+            drop(guard);
+            Instant::now()
+        });
+        ready.recv().unwrap();
+        let _next = take_gate(&gate, Duration::from_secs(2)).unwrap();
+        let woke = Instant::now();
+        let closed = closing.join().unwrap();
+        let late = woke.saturating_duration_since(closed);
+        assert!(
+            late < Duration::from_millis(5),
+            "woke {late:?} after the close"
+        );
     }
 
     #[test]

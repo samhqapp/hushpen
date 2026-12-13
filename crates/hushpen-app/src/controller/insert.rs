@@ -51,6 +51,7 @@ impl Controller {
         self.last_text = Some(text.clone());
         let ready_unix_ms = unix_ms();
         let run = self.run_of(session);
+        super::runs::lock(&run.found).insert_at = Some(std::time::Instant::now());
         let mut typed_into = None;
         let text = if let Some(draft) = &mut run.draft {
             let mut report = Report::new(&draft.target.label);

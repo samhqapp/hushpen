@@ -758,16 +758,19 @@ impl RoutedCleaner {
             },
             |id| {
                 let started = Instant::now();
-                let attempt = if id == ONLINE {
-                    online(&self.online)
+                let custom;
+                let cleaner = if id == ONLINE {
+                    &self.online
                 } else {
                     let config = self.routing.endpoint_config(id, ModelKind::Cleanup)?;
-                    online(
-                        &EndpointCleaner::new(Arc::clone(&self.transport), config)
-                            .with_profile(self.profile.clone()),
-                    )
+                    custom = EndpointCleaner::new(Arc::clone(&self.transport), config)
+                        .with_profile(self.profile.clone());
+                    &custom
                 };
-                match attempt {
+                match online(cleaner) {
+                    Attempt::Failed(code) if cleaner.refused() => {
+                        Err(format!("{}{code}", crate::remote_jobs::REFUSED))
+                    }
                     Attempt::Failed(code) => Err(format!("could not clean up: {code}")),
                     Attempt::TimedOut => Err("timed out during cleanup.".into()),
                     done => {

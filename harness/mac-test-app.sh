@@ -6,6 +6,8 @@
 # ad-hoc signature pins them to one build hash, a certificate keeps them across rebuilds.
 # Quit the app before the copy step. HUSHPEN_SIGN_IDENTITY overrides the identity name.
 # --live uses Hushpen's file-backed Developer ID signer and a fixed, WAV-only test bundle.
+# Both bundles carry NSLocalNetworkUsageDescription: without it macOS's Local Network privacy
+# refuses every LAN connect with OS error 65 (No route to host); loopback and Tailscale still work.
 set -eu
 ROOT=${HUSHPEN_ROOT:-/Volumes/External1TB/data/_custom/droid/hushpen}
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -62,6 +64,7 @@ cat >"$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   $PRIVACY_PLIST
+  <key>NSLocalNetworkUsageDescription</key><string>Hushpen connects to devices you choose for speech recognition and text cleanup.</string>
 </dict>
 </plist>
 PLIST

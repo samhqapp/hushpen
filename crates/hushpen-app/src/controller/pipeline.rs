@@ -134,6 +134,7 @@ impl Controller {
                 .and_then(|eager| Some((eager.finish(&raw)?, eager)));
             run.pending.raw = raw;
             run.pending.rule = rule.clone();
+            lock(&run.found).cleanup_at = Some(std::time::Instant::now());
             (Arc::clone(&run.found), eager)
         };
         let store = |last: &LastAi, record: ai_cleanup::Record| {
@@ -724,6 +725,7 @@ impl Controller {
                 ));
                 return;
             }
+            lock(&found).flushed_at = Some(std::time::Instant::now());
             let whole = |spec, token| {
                 if !routing.settings.enabled {
                     return engine(spec, token);
@@ -753,6 +755,7 @@ impl Controller {
                 Some(outcome) => outcome,
                 None => whole(spec, token),
             };
+            lock(&found).speech_at = Some(std::time::Instant::now());
             let event = match outcome {
                 JobOutcome::Done(done) => {
                     {

@@ -281,18 +281,20 @@ fn set_options(
     // Reserve both workers through the restart so no job or second change can slip in.
     let until = Instant::now() + Duration::from_secs(20);
     loop {
-        if !workers.speech_busy.swap(true, Ordering::AcqRel) {
-            if !workers.cleanup_busy.swap(true, Ordering::AcqRel) {
-                break;
-            }
+        let blocked = if workers.speech_busy.swap(true, Ordering::AcqRel) {
+            Part::Speech
+        } else if workers.cleanup_busy.swap(true, Ordering::AcqRel) {
             workers.release(Part::Speech);
-        }
+            Part::Cleanup
+        } else {
+            break;
+        };
         if Instant::now() >= until {
             return Err(io::Error::other(
                 "the server is busy, try again in a moment",
             ));
         }
-        std::thread::sleep(Duration::from_millis(50));
+        workers.wait_released(blocked, until);
     }
     let result = apply_options(workers, data, run_on, threads, pick);
     workers.release(Part::Cleanup);

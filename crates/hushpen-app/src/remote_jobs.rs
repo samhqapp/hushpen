@@ -32,15 +32,20 @@ const LOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const JOB_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// Cancellation stops routing without recording a device failure.
+/// The start of an online cleanup failure that a retry would only repeat: an HTTP 4xx other
+/// than 408 and 429, such as a 400 for a model the account cannot use.
+pub(crate) const REFUSED: &str = "refused the request: ";
+
 fn retry_cleanup<T, E>(
     kind: ModelKind,
     token: &CancelToken,
+    refused: impl Fn(&E) -> bool,
     mut job: impl FnMut() -> Result<T, E>,
 ) -> Result<Result<T, E>, String> {
     let mut result = job();
     if kind == ModelKind::Cleanup {
         for ms in [250, 750] {
-            if result.is_ok() || token.is_cancelled() {
+            if token.is_cancelled() || result.as_ref().err().is_none_or(&refused) {
                 break;
             }
             let (wake, wait) = std::sync::mpsc::channel();
@@ -490,7 +495,12 @@ impl Routing {
                         .iter()
                         .find(|e| e.id == id)
                         .map_or("Online cleanup", |e| e.name.as_str());
-                    let result = retry_cleanup(kind, token, || online_job(&id))?;
+                    let result = retry_cleanup(
+                        kind,
+                        token,
+                        |detail: &String| detail.starts_with(REFUSED),
+                        || online_job(&id),
+                    )?;
                     match result {
                         Ok(done) => {
                             self.router.failed(&id, None);
@@ -520,21 +530,26 @@ impl Routing {
                         return Err("No device finished the job.".into());
                     }
                     let name = &device.device.name;
-                    let result = retry_cleanup(kind, token, || {
-                        let start = Instant::now();
-                        let stream = self.connect(device).map_err(|_| None)?;
-                        let probe = Probe::Ready {
-                            latency_ms: u32::try_from(start.elapsed().as_millis())
-                                .unwrap_or(u32::MAX),
-                        };
-                        health
-                            .lock()
-                            .unwrap_or_else(|p| p.into_inner())
-                            .entry(id.clone())
-                            .or_default()
-                            .record(probe, monotonic_ms());
-                        remote_job(device, stream).map_err(Some)
-                    })?;
+                    let result = retry_cleanup(
+                        kind,
+                        token,
+                        |_| false,
+                        || {
+                            let start = Instant::now();
+                            let stream = self.connect(device).map_err(|_| None)?;
+                            let probe = Probe::Ready {
+                                latency_ms: u32::try_from(start.elapsed().as_millis())
+                                    .unwrap_or(u32::MAX),
+                            };
+                            health
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .entry(id.clone())
+                                .or_default()
+                                .record(probe, monotonic_ms());
+                            remote_job(device, stream).map_err(Some)
+                        },
+                    )?;
                     match result {
                         Ok(done) => {
                             self.router.failed(&id, None);
@@ -1110,6 +1125,32 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(attempts, 1);
         assert!(routing.router.failures.lock().unwrap().is_empty());
+    }
+
+    /// A 400 from an online endpoint came back three times over 3.4 s before the fallback ran.
+    #[test]
+    fn a_refused_online_cleanup_falls_back_at_once() {
+        let routing = online_routing(Fallback::ThisComputer);
+        let mut attempts = 0;
+        let began = Instant::now();
+        let result = routing.run_with_online(
+            ModelKind::Cleanup,
+            &CancelToken::default(),
+            |_, _| Err("no device".to_owned()),
+            Some(|| {
+                attempts += 1;
+                Err::<&str, _>(format!("{REFUSED}ENDPOINT_FAILED"))
+            }),
+            || "local",
+            |_| {},
+        );
+        assert_eq!(result, Ok("local"));
+        assert_eq!(attempts, 1);
+        assert!(
+            began.elapsed() < Duration::from_millis(200),
+            "{:?}",
+            began.elapsed()
+        );
     }
 
     #[test]
