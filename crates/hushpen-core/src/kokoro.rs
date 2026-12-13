@@ -7,6 +7,8 @@
 //! The v1.0 weights include the 2026-10-26 int8 fix: the two STFT convolutions stay in
 //! float32, so their phase calculation cannot divide quantized zero by zero.
 
+pub mod search;
+
 /// The catalog id of the model, also its folder in `models/tts/`.
 pub const MODEL_ID: &str = "kokoro-82m-int8";
 pub const MODEL_FILE: &str = "model.int8.onnx";
@@ -43,12 +45,22 @@ pub const MIX_MAX_VOICES: usize = 4;
 pub const MIX_WEIGHTS: std::ops::RangeInclusive<u8> = 5..=100;
 pub const DEFAULT_MIX_WEIGHT: u8 = 50;
 
-/// One voice: its id in the model's speaker table and its speaker number there.
+/// One voice: its id in the model's speaker table, its speaker number there, and the grades of
+/// Kokoro's VOICES.md (hexgrad/Kokoro-82M, v1.0 voices). An empty grade is one VOICES.md leaves
+/// blank.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KokoroVoice {
     /// `af_heart`: `a` is US and `b` British English, `f` or `m` the voice, then its name.
     pub id: &'static str,
     pub speaker: i32,
+    /// The Overall Grade, `A` to `F+`.
+    pub grade: &'static str,
+    /// The Target Quality: how clean the reference audio is and how well its text matches it.
+    pub quality: &'static str,
+    /// How much of its audio the model trained on.
+    pub training: &'static str,
+    /// The trait symbols of VOICES.md, such as `🚺❤️`.
+    pub traits: &'static str,
 }
 
 impl KokoroVoice {
@@ -80,41 +92,61 @@ impl KokoroVoice {
     }
 }
 
-const fn voice(id: &'static str, speaker: i32) -> KokoroVoice {
-    KokoroVoice { id, speaker }
+const HH: &str = "10 to 100 hours";
+const H: &str = "1 to 10 hours";
+const MM: &str = "10 to 100 minutes";
+const M: &str = "1 to 10 minutes";
+
+const fn voice(
+    id: &'static str,
+    speaker: i32,
+    traits: &'static str,
+    quality: &'static str,
+    training: &'static str,
+    grade: &'static str,
+) -> KokoroVoice {
+    KokoroVoice {
+        id,
+        speaker,
+        grade,
+        quality,
+        training,
+        traits,
+    }
 }
 
 /// The English voices of `kokoro-int8-multi-lang-v1_0`, numbered as in its speaker table
-/// (speakers 28 to 53 speak languages the lexicon does not cover).
+/// (speakers 28 to 53 speak languages the lexicon does not cover). The traits, Target Quality,
+/// Training Duration, and Overall Grade columns copy VOICES.md.
 pub const VOICES: [KokoroVoice; 28] = [
-    voice("af_alloy", 0),
-    voice("af_aoede", 1),
-    voice("af_bella", 2),
-    voice("af_heart", 3),
-    voice("af_jessica", 4),
-    voice("af_kore", 5),
-    voice("af_nicole", 6),
-    voice("af_nova", 7),
-    voice("af_river", 8),
-    voice("af_sarah", 9),
-    voice("af_sky", 10),
-    voice("am_adam", 11),
-    voice("am_echo", 12),
-    voice("am_eric", 13),
-    voice("am_fenrir", 14),
-    voice("am_liam", 15),
-    voice("am_michael", 16),
-    voice("am_onyx", 17),
-    voice("am_puck", 18),
-    voice("am_santa", 19),
-    voice("bf_alice", 20),
-    voice("bf_emma", 21),
-    voice("bf_isabella", 22),
-    voice("bf_lily", 23),
-    voice("bm_daniel", 24),
-    voice("bm_fable", 25),
-    voice("bm_george", 26),
-    voice("bm_lewis", 27),
+    voice("af_alloy", 0, "🚺", "B", MM, "C"),
+    voice("af_aoede", 1, "🚺", "B", H, "C+"),
+    voice("af_bella", 2, "🚺🔥", "A", HH, "A-"),
+    voice("af_heart", 3, "🚺❤️", "", "", "A"),
+    voice("af_jessica", 4, "🚺", "C", MM, "D"),
+    voice("af_kore", 5, "🚺", "B", H, "C+"),
+    voice("af_nicole", 6, "🚺🎧", "B", HH, "B-"),
+    voice("af_nova", 7, "🚺", "B", MM, "C"),
+    voice("af_river", 8, "🚺", "C", MM, "D"),
+    voice("af_sarah", 9, "🚺", "B", H, "C+"),
+    voice("af_sky", 10, "🚺", "B", M, "C-"),
+    voice("am_adam", 11, "🚹", "D", H, "F+"),
+    voice("am_echo", 12, "🚹", "C", MM, "D"),
+    voice("am_eric", 13, "🚹", "C", MM, "D"),
+    voice("am_fenrir", 14, "🚹", "B", H, "C+"),
+    voice("am_liam", 15, "🚹", "C", MM, "D"),
+    voice("am_michael", 16, "🚹", "B", H, "C+"),
+    voice("am_onyx", 17, "🚹", "C", MM, "D"),
+    voice("am_puck", 18, "🚹", "B", H, "C+"),
+    voice("am_santa", 19, "🚹", "C", M, "D-"),
+    voice("bf_alice", 20, "🚺", "C", MM, "D"),
+    voice("bf_emma", 21, "🚺", "B", HH, "B-"),
+    voice("bf_isabella", 22, "🚺", "B", MM, "C"),
+    voice("bf_lily", 23, "🚺", "C", MM, "D"),
+    voice("bm_daniel", 24, "🚹", "C", MM, "D"),
+    voice("bm_fable", 25, "🚹", "B", MM, "C"),
+    voice("bm_george", 26, "🚹", "B", MM, "C"),
+    voice("bm_lewis", 27, "🚹", "C", H, "D+"),
 ];
 
 pub fn find_voice(id: &str) -> Option<&'static KokoroVoice> {

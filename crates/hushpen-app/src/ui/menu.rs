@@ -26,6 +26,7 @@ use std::rc::Rc;
 type Close = Rc<dyn Fn(&mut App)>;
 type Choose = Rc<dyn Fn(&mut Window, &mut App)>;
 type CustomQuery = Box<dyn Fn(String, &mut Window, &mut App)>;
+type Keep = Rc<dyn Fn(&str) -> bool>;
 
 /// One option of a menu.
 struct Choice {
@@ -39,6 +40,10 @@ struct Choice {
     tone: Option<Rgba>,
     /// A hairline under the option, which sets the next options apart.
     rule: bool,
+    /// An etched badge at the right end, such as a voice's grade.
+    badge: Option<&'static str>,
+    /// Whether a search query keeps the option, in place of a match on its label.
+    keep: Option<Keep>,
 }
 
 /// The open menu of a pop-up button: the list box `list` and its options. `close` runs after a
@@ -50,6 +55,8 @@ pub struct Menu {
     close: Close,
     always_searchable: bool,
     custom: Option<(FocusHandle, CustomQuery)>,
+    /// The placeholder of the search field and the line of tokens under it.
+    help: Option<(&'static str, &'static str)>,
 }
 
 impl Menu {
@@ -61,6 +68,7 @@ impl Menu {
             close: Rc::new(close),
             always_searchable: false,
             custom: None,
+            help: None,
         }
     }
 
@@ -145,6 +153,8 @@ impl Menu {
             choose: Rc::new(choose),
             tone: None,
             rule: false,
+            badge: None,
+            keep: None,
         });
         self
     }
@@ -154,6 +164,28 @@ impl Menu {
         if let Some(last) = self.choices.last_mut() {
             last.tone = Some(tone);
         }
+        self
+    }
+
+    /// An etched badge at the right end of the last option.
+    pub fn badge(mut self, badge: &'static str) -> Self {
+        if let Some(last) = self.choices.last_mut() {
+            last.badge = Some(badge);
+        }
+        self
+    }
+
+    /// Decides whether a query keeps the last option, in place of a match on its label.
+    pub fn keep(mut self, keep: impl Fn(&str) -> bool + 'static) -> Self {
+        if let Some(last) = self.choices.last_mut() {
+            last.keep = Some(Rc::new(keep));
+        }
+        self
+    }
+
+    /// A search placeholder and a line under the field that lists what the query takes.
+    pub fn search_help(mut self, placeholder: &'static str, hint: &'static str) -> Self {
+        self.help = Some((placeholder, hint));
         self
     }
 
@@ -186,6 +218,9 @@ impl Menu {
         }
         let needle = query.to_lowercase();
         self.choices.retain(|each| {
+            if let Some(keep) = &each.keep {
+                return keep(query);
+            }
             each.label.to_lowercase().contains(&needle)
                 || (self.custom.is_some()
                     && each
@@ -385,7 +420,11 @@ impl RenderOnce for Host {
         if let Some(search) = &search
             && opening
         {
-            search.update(cx, |input, cx| input.set_value("", window, cx));
+            let placeholder = menu.help.map_or("Search", |(placeholder, _)| placeholder);
+            search.update(cx, |input, cx| {
+                input.set_value("", window, cx);
+                input.set_placeholder(placeholder, window, cx);
+            });
             let field = search.read(cx).focus_handle(cx);
             window.defer(cx, {
                 let field = field.clone();
@@ -568,6 +607,7 @@ fn panel(
         list,
         choices,
         close,
+        help,
         ..
     } = menu;
     let outside = {
@@ -609,12 +649,23 @@ fn panel(
         seen.clamp(size::MENU_MIN_WIDTH, size::MENU_MAX_WIDTH)
     });
     let field = search.map(|search| {
-        div().w_full().mb(px(space::XS)).child(search_field(
-            palette,
-            SharedString::from(format!("{list}.search")),
-            "Search options",
-            &search.input,
-        ))
+        div()
+            .w_full()
+            .mb(px(space::XS))
+            .child(search_field(
+                palette,
+                SharedString::from(format!("{list}.search")),
+                "Search options",
+                &search.input,
+            ))
+            .children(help.map(|(_, hint)| {
+                secondary(palette)
+                    .id(SharedString::from(format!("{list}.hint")))
+                    .test_support()
+                    .pt(px(space::XS))
+                    .px(px(space::SM))
+                    .child(hint)
+            }))
     });
     div()
         .min_w(px(fixed_width.unwrap_or(min_width)))
@@ -691,8 +742,11 @@ fn option_row(
         choose,
         tone,
         rule: _,
+        badge,
+        keep: _,
     } = choice;
     let status_id = SharedString::from(format!("{id}.status"));
+    let id_badge = format!("{id}.badge");
     let (close, button) = (Rc::clone(close), button.clone());
     let on_click = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
         choose(window, cx);
@@ -738,6 +792,8 @@ fn option_row(
         })
         .on_click(on_click)
         .children((!actions).then_some(check));
+    let badge =
+        badge.map(|word| crate::models::panel::etched_badge(palette, id_badge.into(), word));
     match (detail, tone) {
         // A toned detail is a reading, such as a ping: a status at the right end like a value.
         (Some(detail), Some(tone)) => element
@@ -758,5 +814,6 @@ fn option_row(
             .child(secondary(palette).flex_1().min_w_0().child(detail)),
         (None, _) => element.child(title(palette).flex_1().min_w_0().child(label)),
     }
+    .children(badge)
     .into_any_element()
 }

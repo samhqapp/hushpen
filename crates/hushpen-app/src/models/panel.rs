@@ -546,11 +546,16 @@ fn badge(palette: Palette, badge: Badge, place: Place, index: usize) -> AnyEleme
         Badge::Default => ("default", "Default"),
         Badge::New => ("new", "New"),
     };
+    etched_badge(palette, place.id(part, index), word)
+}
+
+/// The etched plate with `word`, also the grade of a voice in the voice picker.
+pub(crate) fn etched_badge(palette: Palette, id: SharedString, word: &'static str) -> AnyElement {
     let dark = palette.appearance.is_dark();
     // The layout box takes the word's width with see-through text; the canvas paints the
     // plate and the text on whole device pixels.
     div()
-        .id(place.id(part, index))
+        .id(id)
         .test_support()
         .role(Role::Status)
         .aria_label(word)

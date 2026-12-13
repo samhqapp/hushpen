@@ -292,31 +292,40 @@ pub enum FilesShot {
     /// Read aloud with Heart at 70 blended with Adam at 30: the weight, Blend with, and Add
     /// Voice rows.
     ReadKokoroMix,
-    /// The open Blend with pop-up: the voices grouped by accent, with a search field.
+    /// The open Blend with pop-up: US then British voices, best grade first, with a search field
+    /// and its token hint.
     ReadKokoroMixMenu,
+    /// The Blend with pop-up searched for `@female >=c+`: female voices of C+ and better.
+    ReadKokoroMenuFiltered,
 }
 
 impl FilesShot {
-    pub const ALL: [FilesShot; 6] = [
+    pub const ALL: [FilesShot; 7] = [
         FilesShot::Empty,
         FilesShot::DragOver,
         FilesShot::Queue,
         FilesShot::ReadAloud,
         FilesShot::ReadKokoroMix,
         FilesShot::ReadKokoroMixMenu,
+        FilesShot::ReadKokoroMenuFiltered,
     ];
 
     fn reads_aloud(self) -> bool {
         matches!(
             self,
-            FilesShot::ReadAloud | FilesShot::ReadKokoroMix | FilesShot::ReadKokoroMixMenu
+            FilesShot::ReadAloud
+                | FilesShot::ReadKokoroMix
+                | FilesShot::ReadKokoroMixMenu
+                | FilesShot::ReadKokoroMenuFiltered
         )
     }
 
     fn on_kokoro(self) -> bool {
         matches!(
             self,
-            FilesShot::ReadKokoroMix | FilesShot::ReadKokoroMixMenu
+            FilesShot::ReadKokoroMix
+                | FilesShot::ReadKokoroMixMenu
+                | FilesShot::ReadKokoroMenuFiltered
         )
     }
 
@@ -328,6 +337,7 @@ impl FilesShot {
             FilesShot::ReadAloud => "files-read-aloud",
             FilesShot::ReadKokoroMix => "files-read-aloud-kokoro-mix",
             FilesShot::ReadKokoroMixMenu => "files-read-aloud-kokoro-mix-menu",
+            FilesShot::ReadKokoroMenuFiltered => "files-read-aloud-kokoro-menu-filtered",
         }
     }
 }
@@ -1836,7 +1846,10 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             cx.run_until_parked();
         }
         Scene::Files(
-            shot @ (FilesShot::ReadAloud | FilesShot::ReadKokoroMix | FilesShot::ReadKokoroMixMenu),
+            shot @ (FilesShot::ReadAloud
+            | FilesShot::ReadKokoroMix
+            | FilesShot::ReadKokoroMixMenu
+            | FilesShot::ReadKokoroMenuFiltered),
         ) => {
             click(cx, handle, "files.mode.readAloud");
             click(cx, handle, "read.text");
@@ -1847,8 +1860,17 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             })
             .expect("type the text");
             cx.run_until_parked();
-            if shot == FilesShot::ReadKokoroMixMenu {
+            if matches!(
+                shot,
+                FilesShot::ReadKokoroMixMenu | FilesShot::ReadKokoroMenuFiltered
+            ) {
                 click(cx, handle, "read.blend.0");
+            }
+            if shot == FilesShot::ReadKokoroMenuFiltered {
+                // The menu focuses its search field as it opens.
+                cx.update_window(handle, |_, window, cx| window.input("@female >=c+", cx))
+                    .expect("type the search");
+                cx.run_until_parked();
             }
         }
         Scene::Files(FilesShot::Queue) => {
