@@ -154,6 +154,12 @@ pub const SECTIONS: &[Section] = &[
         note: "The voice model Hushpen downloads on request for Read aloud: Kokoro 82M by hexgrad: the int8/float16 weights from https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX, the voices and tokens from https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0. Apache License 2.0.",
         texts: &[APACHE],
     },
+    Section {
+        id: "pos-tagger",
+        title: "Part-of-speech tagger",
+        note: "The word-class tagger that picks how Read aloud says words such as read, live, and record, built into the hushpen-tts worker. Hushpen trained its weights on public-domain Project Gutenberg books tagged by spaCy en_core_web_sm 3.8.0 (ExplosionAI GmbH, https://github.com/explosion/spacy-models), MIT license.",
+        texts: &["packaging/licenses/manual/mit-spacy-en-core-web-sm.txt"],
+    },
 ];
 
 pub fn escape(text: &str) -> String {
@@ -277,7 +283,7 @@ mod tests {
     fn section_ids_are_unique() {
         let ids: BTreeSet<_> = SECTIONS.iter().map(|s| s.id).collect();
         assert_eq!(ids.len(), SECTIONS.len());
-        assert_eq!(SECTIONS.len(), 19);
+        assert_eq!(SECTIONS.len(), 20);
         assert!(ids.contains("permissionflow"));
     }
 

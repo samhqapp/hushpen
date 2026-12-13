@@ -5,6 +5,7 @@
 pub mod backend;
 pub mod clean;
 pub mod entry;
+pub mod g2p;
 pub mod kokoro;
 pub mod mix;
 mod model_file;
