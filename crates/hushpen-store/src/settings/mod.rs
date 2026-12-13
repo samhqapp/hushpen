@@ -4,6 +4,8 @@
 //! know are kept under `values._unknown`. Every write goes through a temp
 //! file and a rename, so a crash never leaves a half-written file.
 
+#[cfg(test)]
+mod defaults_guard;
 mod registry;
 mod remote;
 
