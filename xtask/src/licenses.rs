@@ -160,6 +160,12 @@ pub const SECTIONS: &[Section] = &[
         note: "The word-class tagger that picks how Read aloud says words such as read, live, and record, built into the hushpen-tts worker. Hushpen trained its weights on public-domain Project Gutenberg books tagged by spaCy en_core_web_sm 3.8.0 (ExplosionAI GmbH, https://github.com/explosion/spacy-models), MIT license.",
         texts: &["packaging/licenses/manual/mit-spacy-en-core-web-sm.txt"],
     },
+    Section {
+        id: "g2p-model",
+        title: "Unknown-word pronunciation model",
+        note: "The model that gives Read aloud the sounds of words no word list has, such as names, built into the hushpen-tts worker. Hushpen trained it on two word lists: misaki's US gold and silver lexicons by hexgrad (https://github.com/hexgrad/misaki), Apache License 2.0, and the Carnegie Mellon Pronouncing Dictionary (https://github.com/cmusphinx/cmudict), whose license follows.",
+        texts: &[APACHE, "packaging/licenses/manual/bsd-cmudict.txt"],
+    },
 ];
 
 pub fn escape(text: &str) -> String {
@@ -283,7 +289,7 @@ mod tests {
     fn section_ids_are_unique() {
         let ids: BTreeSet<_> = SECTIONS.iter().map(|s| s.id).collect();
         assert_eq!(ids.len(), SECTIONS.len());
-        assert_eq!(SECTIONS.len(), 20);
+        assert_eq!(SECTIONS.len(), 21);
         assert!(ids.contains("permissionflow"));
     }
 
