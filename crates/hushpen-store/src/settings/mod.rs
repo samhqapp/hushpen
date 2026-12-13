@@ -32,7 +32,9 @@ use std::time::Duration;
 /// is pinned to Nemotron Unified, the default it had.
 /// 8: the Sound volume default went from 12.5% to 5%.
 /// 9: Kokoro is the only read aloud engine; the two-voice mix became a blend of more voices.
-const SCHEMA_VERSION: i64 = 9;
+/// 10: eager cleanup (D-64) went from off to on. A build in between wrote the off default to
+/// the file, and it kept that dictation's whole text for after Stop.
+const SCHEMA_VERSION: i64 = 10;
 const SPEECH_KEY: &str = "dictation.modelId";
 const BLEND_KEY: &str = "readAloud.voice.kokoroBlend";
 const WEIGHT_KEY: &str = "readAloud.voice.kokoroWeight";
@@ -42,6 +44,7 @@ const UNKNOWN_KEY: &str = "_unknown";
 enum Old {
     Number(f64),
     Text(&'static str),
+    Bool(bool),
 }
 
 impl Old {
@@ -49,6 +52,7 @@ impl Old {
         match self {
             Old::Number(old) => value.as_f64() == Some(*old),
             Old::Text(old) => value.as_str() == Some(*old),
+            Old::Bool(old) => value.as_bool() == Some(*old),
         }
     }
 }
@@ -56,13 +60,14 @@ impl Old {
 /// Defaults that changed: the key, the old default, and the schema version that replaced it. A
 /// file older than that version that still stores the old default never had it chosen by the
 /// user, so the new default applies, unless another shortcut already holds its keys.
-const OLD_DEFAULTS: [(&str, Old, i64); 5] = [
+const OLD_DEFAULTS: [(&str, Old, i64); 6] = [
     ("audio.inputGain", Old::Number(1.0), 2),
     ("audio.cueVolume", Old::Number(0.5), 2),
     ("audio.cueVolume", Old::Number(0.25), 3),
     ("audio.cueVolume", Old::Number(0.125), 8),
     // Linux keeps the gestures as its default, so there this changes nothing.
     ("shortcut.handsFree", Old::Text(BUILT_IN_HANDS_FREE), 4),
+    ("cleanup.llm.eager", Old::Bool(false), 10),
 ];
 
 /// The smallest and the largest number the registry accepts for `key`, or `None` when the key
@@ -433,6 +438,19 @@ mod tests {
         }));
         assert_eq!(kept.values[BLEND_KEY], json!("bf_emma:40"));
         assert_eq!(kept.values[WEIGHT_KEY], json!(60));
+    }
+
+    #[test]
+    fn eager_cleanup_stored_off_by_the_old_default_turns_on_once() {
+        let eager = |version: i64| {
+            let values = json!({"cleanup.llm.eager": false});
+            let bytes = json!({"schemaVersion": version, "values": values}).to_string();
+            parse(bytes.as_bytes(), Os::Mac).unwrap().0.values["cleanup.llm.eager"].clone()
+        };
+        // A schema 9 file kept the off default from the build that shipped it off.
+        assert_eq!(eager(9), json!(true));
+        // After the migration, off is a choice and stays.
+        assert_eq!(eager(10), json!(false));
     }
 
     fn stored_hands_free(version: i64, values: Value, os: Os) -> Value {
