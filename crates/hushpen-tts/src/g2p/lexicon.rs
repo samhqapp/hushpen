@@ -2,7 +2,7 @@
 //! acronyms, stress, and the `-s`, `-ed`, `-ing` endings of known stems.
 
 use super::rules::numbers;
-use super::{Ctx, Tag, Token};
+use super::{Ctx, OTHER_SENSE, Tag, Token};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::io::Read;
@@ -146,9 +146,18 @@ impl Lexicon {
                 include_bytes!("../../data/us_silver.json.gz"),
             )
         };
+        let mut golds = Dict::read(gold);
+        // misaki's gold has one plain reading for these; the tagger's senses pick the other.
+        for (word, other) in [("lead", "lˈɛd"), ("row", "ɹˈW")] {
+            if let Some(Entry::One(ps)) = golds.0.remove(word) {
+                let senses = [("DEFAULT", ps), (OTHER_SENSE, other.into())];
+                let map = senses.map(|(tag, ps)| (tag.into(), Some(ps))).into();
+                golds.0.insert(word.into(), Entry::Tagged(map));
+            }
+        }
         Self {
             british,
-            golds: Dict::read(gold),
+            golds,
             silvers: Dict::read(silver),
         }
     }

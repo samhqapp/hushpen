@@ -1,0 +1,334 @@
+read:P	I [read] the news every morning before work.
+read:D	I [read] that book last summer and loved it.
+read:D	She has [read] every message in the thread.
+read:P	Please [read] the instructions before you start.
+read:D	The report was [read] aloud at the meeting.
+read:P	Can you [read] this label for me?
+read:D	Yesterday he [read] the whole contract twice.
+read:P	They [read] to their kids every night.
+read:D	Have you [read] the new policy yet?
+read:P	I will [read] it tomorrow morning.
+read:D	We [read] about the outage in the newspaper last week.
+read:P	Kids who [read] a lot tend to write better.
+read:D	He had already [read] the letter when she arrived.
+read:P	Do you [read] French?
+read:D	The email I [read] this morning was confusing.
+read:P	You should [read] more books.
+read:D	It was the best novel I had ever [read].
+read:P	Most people [read] on their phones now.
+read:D	After she [read] the results, she called her doctor.
+read:P	I want to [read] your essay.
+read:D	The poem was [read] by the author herself.
+read:P	Let me [read] that again.
+read:D	Last night I [read] until two in the morning.
+read:P	Students [read] two chapters each week.
+read:D	The judge [read] the verdict in a calm voice.
+read:P	Did you [read] the reviews before buying it?
+read:D	I've [read] your proposal and I have a few questions.
+read:P	We usually [read] the minutes at the start of each meeting.
+read:D	When I first [read] the news, I could not believe it.
+read:P	Remember to [read] the fine print.
+live:A	The concert will be broadcast [live] on Saturday.
+live:V	We [live] in a small town near the coast.
+live:V	Where do you [live] now?
+live:A	Be careful, that wire is [live].
+live:A	The band played a [live] set at the festival.
+live:V	They want to [live] closer to their parents.
+live:V	I could not [live] without coffee.
+live:A	The game is streaming [live] right now.
+lives:V	She [lives] with two roommates downtown.
+lives:N	The firefighters saved many [lives] that day.
+lives:V	He [lives] for the weekends.
+lives:N	Their [lives] changed after the move.
+live:A	We watched a [live] performance of the opera.
+live:V	Plants cannot [live] without light.
+live:A	The feature is now [live] for all users.
+live:V	Long [live] the king!
+record:N	She broke the world [record] in the final.
+record:V	Please [record] the meeting so I can watch it later.
+record:N	Keep a [record] of every payment.
+record:V	The band will [record] a new album next year.
+records:N	Medical [records] are stored securely.
+records:V	The camera [records] in high definition.
+record:N	He has a clean driving [record].
+record:V	We need to [record] the results carefully.
+record:N	The company had a [record] year.
+record:V	Did you [record] the call?
+record:N	For the [record], I disagreed with the plan.
+recorded:V	The song was [recorded] in one take.
+present:N	I bought her a birthday [present].
+present:V	She will [present] the findings on Monday.
+present:N	At [present], we have no plans to expand.
+present:V	The team is ready to [present] their design.
+present:N	Everyone [present] agreed with the decision.
+present:V	Please [present] your ticket at the gate.
+presents:N	The kids opened their [presents] early.
+presents:V	The museum [presents] a new exhibit this fall.
+present:N	Live in the [present], not the past.
+present:V	Let me [present] our new colleague, Maria.
+present:N	The [present] situation is not ideal.
+present:V	They [present] a strong argument for change.
+object:N	A strange [object] was found on the beach.
+object:V	I [object] to the way this was handled.
+object:N	The [object] of the game is to score points.
+object:V	Does anyone [object] to the new schedule?
+objects:N	Small [objects] can be a choking hazard.
+objects:V	If nobody [objects], we will start now.
+object:N	Each [object] in the list has a name and a value.
+object:V	They did not [object] when we raised the price.
+wind:N	The [wind] blew the leaves across the yard.
+wind:V	Remember to [wind] the clock every Sunday.
+wind:N	A cold [wind] came in from the north.
+wind:V	The road starts to [wind] through the hills.
+winds:N	Strong [winds] knocked out power across the city.
+winds:V	The path [winds] along the river.
+wind:N	Solar and [wind] power are getting cheaper.
+wind:V	Let's [wind] down the meeting and grab lunch.
+tear:N	A single [tear] rolled down her cheek.
+tear:V	Be careful not to [tear] the paper.
+tears:N	She was in [tears] after the call.
+tears:V	He always [tears] the wrapping paper off quickly.
+tear:V	There is a [tear] in my jacket.
+tear:V	They plan to [tear] down the old warehouse.
+tears:N	The movie brought [tears] to my eyes.
+tear:V	Don't [tear] the label off the box.
+tear:V	The wear and [tear] on the tires is obvious.
+tear:N	He wiped a [tear] from his eye.
+close:S	We live [close] to the school.
+close:Z	Please [close] the door behind you.
+close:S	She is a [close] friend of mine.
+close:Z	The store will [close] early today.
+close:S	That was a [close] call.
+close:Z	Don't forget to [close] the app before updating.
+close:Z	At the [close] of trading, shares were up three percent.
+close:S	Stay [close] to me in the crowd.
+close:S	The two teams are very [close] in the standings.
+close:Z	We hope to [close] the deal by Friday.
+closed:Z	The road was [closed] for repairs.
+close:S	Take a [close] look at the numbers.
+use:N	What is the [use] of complaining?
+use:V	You can [use] my laptop.
+use:N	This tool has many [uses] in the kitchen.
+use:V	We [use] this app every day.
+use:N	The [use] of phones is not allowed in class.
+use:V	How do I [use] this feature?
+use:N	It's no [use] trying to fix it now.
+use:V	They [use] solar panels on the roof.
+use:N	The room is for staff [use] only.
+use:V	Feel free to [use] the kitchen.
+used:T	I [used] to live in Chicago.
+used:Z	She [used] a hammer to fix the shelf.
+used:T	We [used] to play soccer every weekend.
+used:Z	The money was [used] for repairs.
+used:T	He is [used] to working late.
+used:Z	I [used] the wrong password three times.
+used:T	They [used] to call me every day.
+used:Z	This car was [used] by my grandfather.
+used:T	You'll get [used] to it.
+used:Z	We [used] the old data for the report.
+minute:N	Give me a [minute] to finish this.
+minute:A	There are [minute] differences between the two samples.
+minute:N	The train leaves in one [minute].
+minute:A	The camera can detect [minute] changes in color.
+minute:N	Wait a [minute], I forgot my keys.
+minute:A	Only a [minute] amount of the drug is needed.
+wound:N	The nurse cleaned the [wound] carefully.
+wound:V	She [wound] the cable around her hand.
+wound:N	It was a deep [wound] that needed stitches.
+wound:V	The trail [wound] up the side of the mountain.
+wound:V	He [wound] the watch and put it on.
+wound:N	The [wound] healed after two weeks.
+wound:V	The party [wound] down around midnight.
+wounds:N	The soldier had [wounds] on both arms.
+bass:M	He plays [bass] in a jazz band.
+bass:F	We caught a large [bass] in the lake.
+bass:M	Turn up the [bass] on the speaker.
+bass:F	Grilled sea [bass] is on the menu tonight.
+bass:M	The [bass] line in this song is great.
+bass:F	The river is full of [bass] and trout.
+bass:M	She sings [bass] in the choir.
+bass:M	He bought a new [bass] guitar.
+row:L	We sat in the front [row].
+row:A	They had a huge [row] about money.
+row:L	Add a new [row] to the table.
+row:L	She won three games in a [row].
+row:L	They [row] across the lake every morning.
+row:A	The [row] between the two leaders made headlines.
+row:L	Each [row] in the spreadsheet is one customer.
+row:A	The neighbors had a noisy [row] last night.
+bow:W	The actors took a [bow] at the end of the show.
+bow:O	She tied a red [bow] on the gift.
+bow:W	The servants [bow] when the king enters.
+bow:O	He shot the arrow from a wooden [bow].
+bow:W	The waves crashed over the [bow] of the ship.
+bow:O	The violinist picked up her [bow].
+bow:W	They [bow] their heads in prayer.
+bow:O	Her hair was tied in a [bow].
+lead:L	She will [lead] the team next season.
+lead:M	Old pipes may contain [lead].
+lead:L	Our team took the [lead] in the second half.
+lead:M	The paint was full of [lead].
+lead:L	These roads [lead] to the city center.
+lead:M	He sharpened his [lead] pencil.
+lead:L	Who will [lead] the project?
+lead:M	[Lead] poisoning is a serious risk for children.
+lead:L	The police are following a new [lead].
+lead:L	She plays the [lead] role in the film.
+content:N	The [content] of the website is updated daily.
+content:A	He seemed [content] with the result.
+content:N	We need more video [content].
+content:A	I am [content] to wait.
+content:N	Check the [content] before you post it.
+content:A	She was [content] with a simple life.
+desert:N	The Sahara is the largest hot [desert].
+desert:V	Soldiers who [desert] are punished.
+desert:N	They crossed the [desert] on camels.
+desert:V	He would never [desert] his friends.
+desert:N	It rarely rains in the [desert].
+desert:V	Don't [desert] me now.
+refuse:V	I [refuse] to give up.
+refuse:N	The city collects [refuse] on Mondays.
+refuse:V	They [refuse] to pay the fee.
+refuse:N	The [refuse] was piled high behind the restaurant.
+refuse:V	You can [refuse] the offer.
+refuse:N	Please put [refuse] in the green bin.
+produce:V	The factory can [produce] ten thousand units a day.
+produce:N	The store sells fresh [produce] from local farms.
+produce:V	Bees [produce] honey.
+produce:N	Wash the [produce] before eating it.
+produce:V	We need to [produce] a report by Friday.
+produce:N	The [produce] section is near the entrance.
+project:N	The [project] is due next month.
+project:V	They [project] sales will double.
+project:N	Our team finished the [project] early.
+project:V	Try to [project] your voice to the back of the room.
+project:N	This open source [project] has many contributors.
+project:V	We [project] the slides onto the wall.
+projects:N	She manages three [projects] at once.
+project:V	The analysts [project] a small drop in prices.
+permit:N	You need a [permit] to park here.
+permit:V	The rules do not [permit] smoking indoors.
+permit:N	He applied for a work [permit].
+permit:V	Weather [permit]ting, we will hike tomorrow.
+permit:N	The building [permit] was approved last week.
+permit:V	We cannot [permit] this kind of behavior.
+house:N	They bought a [house] in the suburbs.
+house:V	The museum will [house] the collection.
+house:N	The [house] is painted blue.
+house:V	The new building will [house] two hundred students.
+house:N	Come over to my [house] after work.
+house:V	These shelters [house] families in need.
+excuse:N	That is not a good [excuse].
+excuse:V	Please [excuse] the mess.
+excuse:N	He always has an [excuse] for being late.
+excuse:V	[Excuse] me, where is the station?
+excuse:N	She made up an [excuse] to leave early.
+excuse:V	We cannot [excuse] this behavior.
+perfect:A	The weather was [perfect] for a picnic.
+perfect:V	She spent years trying to [perfect] her technique.
+perfect:A	Nobody is [perfect].
+perfect:V	We need more time to [perfect] the design.
+perfect:A	That is a [perfect] example.
+perfect:V	He worked to [perfect] the recipe.
+increase:N	There was a sharp [increase] in prices.
+increase:V	We plan to [increase] the budget.
+increase:N	The [increase] in traffic is a problem.
+increase:V	Exercise can [increase] your energy.
+increase:N	Workers asked for a pay [increase].
+increase:V	Sales [increase] every December.
+separate:A	Keep raw meat on a [separate] plate.
+separate:V	Please [separate] the recycling from the trash.
+separate:A	They sleep in [separate] rooms.
+separate:V	It is hard to [separate] fact from fiction.
+separate:A	That is a [separate] issue.
+separate:V	The teacher had to [separate] the two boys.
+estimate:N	The contractor gave us an [estimate].
+estimate:V	We [estimate] the cost at two million dollars.
+estimate:N	That is a rough [estimate].
+estimate:V	Can you [estimate] how long it will take?
+estimate:N	Our best [estimate] is three weeks.
+estimate:V	Experts [estimate] that the population will grow.
+conduct:N	His [conduct] at work was unprofessional.
+conduct:V	We will [conduct] a survey next month.
+conduct:N	The code of [conduct] applies to everyone.
+conduct:V	Copper wires [conduct] electricity well.
+contract:N	She signed a two-year [contract].
+contract:V	Muscles [contract] when you exercise.
+contract:N	The [contract] expires in June.
+contract:V	Metals [contract] as they cool.
+contract:N	We lost the [contract] to a competitor.
+contract:V	Many people [contract] the flu in winter.
+subject:N	Math is my favorite [subject].
+subject:V	They will [subject] the samples to high heat.
+subject:N	Please change the [subject] line of the email.
+subject:A	Prices are [subject] to change.
+subject:N	The [subject] of the talk is climate change.
+subject:V	We should not [subject] users to more popups.
+dove:N	A white [dove] landed on the roof.
+dove:V	She [dove] into the pool.
+dove:N	The [dove] is a symbol of peace.
+dove:V	He [dove] under the table when the alarm went off.
+invalid:A	The password you entered is [invalid].
+invalid:N	He cared for his mother, who was an [invalid].
+invalid:A	This ticket is [invalid].
+invalid:A	The form shows an [invalid] date.
+conflict:N	The [conflict] lasted for years.
+conflict:V	These results [conflict] with earlier studies.
+conflict:N	There is a scheduling [conflict] on Monday.
+conflict:V	Your plans [conflict] with mine.
+progress:N	We are making good [progress].
+progress:V	As the day [progress]es, it gets hotter.
+progress:N	Track your [progress] in the app.
+progress:V	Students [progress] at their own pace.
+suspect:N	The police arrested a [suspect].
+suspect:V	I [suspect] he already knows.
+suspect:N	The main [suspect] has an alibi.
+suspect:V	Doctors [suspect] a virus is to blame.
+survey:N	Please fill out the [survey].
+survey:V	They [survey] the land before building.
+survey:N	The [survey] results are in.
+survey:V	We [survey] our customers every year.
+abuse:N	Drug [abuse] is a serious problem.
+abuse:V	Do not [abuse] your power.
+abuse:N	The report describes years of [abuse].
+abuse:V	Some users [abuse] the free trial.
+upset:A	She was [upset] about the news.
+upset:N	The underdog pulled off a huge [upset].
+upset:A	Don't be [upset] with me.
+upset:N	It was the biggest [upset] in tournament history.
+deliberate:A	It was a [deliberate] attempt to mislead.
+deliberate:V	The jury will [deliberate] tomorrow.
+deliberate:A	Her steps were slow and [deliberate].
+deliberate:V	They need time to [deliberate].
+learned:A	He was a [learned] man who read Greek and Latin.
+learned:V	I [learned] a lot from this course.
+learned:A	The [learned] professor gave a long lecture.
+learned:V	She [learned] to drive at sixteen.
+graduate:N	He is a recent college [graduate].
+graduate:V	She will [graduate] in May.
+graduate:N	The company hires many [graduate]s.
+graduate:V	Most students [graduate] in four years.
+moderate:A	The storm brought [moderate] rain.
+moderate:V	She will [moderate] the panel discussion.
+moderate:A	Drink coffee in [moderate] amounts.
+moderate:V	Volunteers [moderate] the forum.
+alternate:A	Take an [alternate] route.
+alternate:V	The lights [alternate] between red and blue.
+associate:N	She is an [associate] at the law firm.
+associate:V	People [associate] the color red with danger.
+attribute:N	Patience is an important [attribute].
+attribute:V	We [attribute] the delay to bad weather.
+rebel:N	The [rebel] forces took the city.
+rebel:V	Teenagers often [rebel] against their parents.
+insult:N	That comment was an [insult].
+insult:V	I did not mean to [insult] you.
+contest:N	She won the singing [contest].
+contest:V	He plans to [contest] the result.
+import:N	Coffee is a major [import].
+import:V	You can [import] your contacts from a file.
+convert:V	We can [convert] the file to PDF.
+convert:N	He is a recent [convert] to the cause.
+reject:V	They may [reject] the proposal.
+reject:N	This part is a factory [reject].
+decrease:N	There was a small [decrease] in sales.
+decrease:V	Costs will [decrease] next year.

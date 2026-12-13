@@ -9,6 +9,10 @@
 /// `VBN`, `VBP`, `VBZ`, `JJ`, `RB`, `IN`, `DT`, `PRP`, `TO`, `CD`, `.`, `,`, `$`, `HYPH`...
 pub type Tag = &'static str;
 
+/// Our own noun tag for the sense misaki's lexicon lacks: `lead` the metal (lˈɛd) and `row`
+/// an argument (ɹˈW). A tagger gives it; the lexicon reads it as a noun.
+pub const OTHER_SENSE: Tag = "NN-SENSE2";
+
 /// Gives a part of speech per token, so a homograph picks its lexicon entry: misaki's lexicon
 /// keys variants by tag (`VBD` and `VBN` for `read` as ɹˈɛd, `VBP` and `DEFAULT` for ɹˈid;
 /// `NOUN` for the noun `record`, `VERB` for the verb).
@@ -27,15 +31,6 @@ pub trait OovModel: Send + Sync {
     fn phonemes(&self, word: &str) -> Option<String>;
 }
 
-/// The default tagger: no opinion, the pipeline's rule tags stand.
-pub struct NoTagger;
-
-impl Tagger for NoTagger {
-    fn tag(&self, tokens: &[&str]) -> Vec<Option<Tag>> {
-        vec![None; tokens.len()]
-    }
-}
-
 /// The default model for unknown words: none, so the pipeline spells or splits them.
 pub struct NoOov;
 
@@ -47,6 +42,7 @@ impl OovModel for NoOov {
 
 mod lexicon;
 mod rules;
+pub mod tagger;
 
 use lexicon::{CONSONANTS, Lexicon, PRIMARY, VOWELS, apply_stress, stress_weight};
 use rules::tokenize;
@@ -63,6 +59,8 @@ const NON_QUOTE_PUNCTS: &str = ";:,.!?—…";
 const PUNCT_TAGS: [&str; 11] = [
     ".", ",", "-LRB-", "-RRB-", "``", "\"\"", "''", ":", "$", "#", "NFP",
 ];
+/// Rule tags a [`Tagger`] does not override.
+const RULE_TAGS: [&str; 5] = ["CD", "TO", "POS", "RP", "HYPH"];
 /// The Penn tags spaCy's English model gives, so a tag from outside maps to a `Tag`.
 const PENN: [&str; 50] = [
     ".", ",", "-LRB-", "-RRB-", "``", "\"\"", "''", ":", "$", "#", "NFP", "ADD", "AFX", "CC", "CD",
@@ -343,9 +341,14 @@ pub struct G2p {
 }
 
 impl G2p {
-    /// American (`british: false`) or British English, with no tagger and no unknown-word model.
+    /// American (`british: false`) or British English, with the bundled tagger (D-67) and no
+    /// unknown-word model.
     pub fn new(british: bool) -> Self {
-        Self::with_hooks(british, Box::new(NoTagger), Box::new(NoOov))
+        Self::with_hooks(
+            british,
+            Box::new(tagger::Perceptron::default()),
+            Box::new(NoOov),
+        )
     }
 
     pub fn with_hooks(british: bool, tagger: Box<dyn Tagger>, oov: Box<dyn OovModel>) -> Self {
@@ -369,8 +372,17 @@ impl G2p {
             texts.len(),
             "a tagger returns one tag per token"
         );
-        for (tag, better) in tags.iter_mut().zip(better) {
-            if let Some(better) = better {
+        for ((tag, better), text) in tags.iter_mut().zip(better).zip(&texts) {
+            // The rules settle numbers, `to`, possessives, `log-in`'s `in`, punctuation,
+            // acronyms (`IT`, `WHO`), `6 am`, and `that` as spaCy does (the tagger reads `-5` as
+            // `:` and `IT` as `PRP`); the tagger settles the other words.
+            let acronym = text.len() > 1 && text.chars().all(|c| c.is_ascii_uppercase());
+            if let Some(better) = better
+                && !RULE_TAGS.contains(tag)
+                && !PUNCT_TAGS.contains(tag)
+                && !acronym
+                && !matches!(*text, "that" | "That" | "am")
+            {
                 *tag = better;
             }
         }

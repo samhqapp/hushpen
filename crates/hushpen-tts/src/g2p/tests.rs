@@ -149,6 +149,22 @@ fn homographs_follow_the_rule_tags() {
     assert_eq!(us("I object to that plan."), "ˌI əbʤˈɛkt tə ðˈæt plˈæn.");
 }
 
+#[test]
+fn lead_the_metal_and_row_the_argument_have_their_own_sense() {
+    let lead = |text: &str| us(text).contains("lˈɛd");
+    assert!(lead("Old lead pipes are toxic."));
+    assert!(lead("Lead paint is toxic."));
+    assert!(!lead("She will lead the team."));
+    assert!(!lead("Our team took the lead."));
+    let quarrel = |text: &str| us(text).contains("ɹˈW");
+    assert!(quarrel("They had a row over money."));
+    assert!(quarrel("A blazing row broke out."));
+    assert!(!quarrel("We sat in the front row."));
+    assert!(!quarrel("They won three games in a row."));
+    assert!(!quarrel("A row of houses."));
+    assert!(gb("They had a row over money.").contains("ɹˈW"));
+}
+
 struct Past;
 impl Tagger for Past {
     fn tag(&self, tokens: &[&str]) -> Vec<Option<Tag>> {
@@ -194,7 +210,7 @@ fn sentences_split_for_kokoro() {
         [
             "hˌʌʃpˈɛn tˈu kˈɔsts fˈɔɹTi fˈIv dˈɑləɹz ænd nˈIndi nˈIn sˈɛnts ˌɔn twˈɛlv mˈɑɹʧ \
              twˈɛnti twˈɛnti fˈIv æt θɹˈi:θˈɜɹTi.",
-            "dˈɑktəɹ smˈɪθs ˈIfˌOn ɹˈʌnz mˈækˌɑs (ɡˌɪthˈʌbz ˌApˌiˈI), fˈɪfti pəɹsˈɛnt ˈɔf!",
+            "dˈɑktəɹ smˈɪθs ˈIfˌOn ɹˈʌnz mˌækˌOˈɛs (ɡˌɪthˈʌbz ˌApˌiˈI), fˈɪfti pəɹsˈɛnt ˈɔf!",
             "ðə kæfˈA ˈOpᵊnz ˌɔn ðə twˈɛnti fˈɜɹst.",
         ]
     );

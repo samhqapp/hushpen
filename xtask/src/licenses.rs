@@ -160,6 +160,12 @@ pub const SECTIONS: &[Section] = &[
         note: "English text-to-phoneme rules the hushpen-tts voice worker ports to Rust, and the American and British pronunciation lexicons it bundles (us_gold, us_silver, gb_gold, gb_silver): misaki 0.9.4 by hexgrad, https://github.com/hexgrad/misaki. Apache License 2.0.",
         texts: &[APACHE],
     },
+    Section {
+        id: "pos-tagger",
+        title: "Part-of-speech tagger",
+        note: "The word-class tagger that picks how Read aloud says words such as read, live, and record, built into the hushpen-tts worker. Hushpen trained its weights on public-domain Project Gutenberg books tagged by spaCy en_core_web_sm 3.8.0 (ExplosionAI GmbH, https://github.com/explosion/spacy-models), MIT license.",
+        texts: &["packaging/licenses/manual/mit-spacy-en-core-web-sm.txt"],
+    },
 ];
 
 pub fn escape(text: &str) -> String {
@@ -283,7 +289,7 @@ mod tests {
     fn section_ids_are_unique() {
         let ids: BTreeSet<_> = SECTIONS.iter().map(|s| s.id).collect();
         assert_eq!(ids.len(), SECTIONS.len());
-        assert_eq!(SECTIONS.len(), 19);
+        assert_eq!(SECTIONS.len(), 20);
         assert!(ids.contains("permissionflow"));
     }
 
