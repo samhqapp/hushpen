@@ -30,9 +30,7 @@ use hushpen_app::shell::Shell;
 use hushpen_app::shortcuts::{KeyControl, Shortcuts};
 use hushpen_app::storage::{self, Storage};
 use hushpen_app::theme::{Appearance, space};
-use hushpen_app::tts_host::built_in_voice;
 use hushpen_app::updater::{Checker, Parts as UpdaterParts, SystemInstaller, Updater, wall_clock};
-use hushpen_app::voices::{Parts as VoiceParts, VoiceLibrary};
 use hushpen_core::error::ENGINE_BAD_AUDIO;
 use hushpen_core::onboarding::{Session, Step};
 use hushpen_core::os::Os;
@@ -52,7 +50,6 @@ use hushpen_speech::{Pcm, SpeechEngine, SpeechError, Voice, VoiceQuality};
 use hushpen_store::data_dir::DataDir;
 use hushpen_store::history::{self, Row};
 use hushpen_store::settings::{RemoteDevice, RemoteSettings, Routes, Transport};
-use hushpen_store::voices::Library;
 use image::RgbaImage;
 use serde_json::json;
 use std::cell::RefCell;
@@ -174,10 +171,6 @@ pub enum Scene {
     PromptS1,
     /// The Dictionary preview sheet of the Tech terms pack.
     DictionaryPreview,
-    /// The Manage Voices sheet on its list: the built-in voice and a cloned default voice.
-    Voices,
-    /// The Manage Voices sheet on Add Voice, before a take.
-    VoicesAdd,
     /// Devices with two phones and two servers in the two routes.
     Devices,
     /// Devices scrolled to the end: the paired devices under Add Device.
@@ -294,21 +287,19 @@ pub enum FilesShot {
     Queue,
     /// Read aloud with text in the text area, opened in the mode the user last picked.
     ReadAloud,
-    /// Read aloud on Chatterbox Turbo with a cloned default voice and the voice library row.
-    ReadChatterbox,
-    /// Read aloud on Kokoro with Heart blended with 30% of Adam: the Mix with and Mix rows.
+    /// Read aloud with Heart at 70 blended with Adam at 30: the weight, Blend with, and Add
+    /// Voice rows.
     ReadKokoroMix,
-    /// The open Mix with pop-up: nineteen voices, so it has a search field.
+    /// The open Blend with pop-up: the voices grouped by accent, with a search field.
     ReadKokoroMixMenu,
 }
 
 impl FilesShot {
-    pub const ALL: [FilesShot; 7] = [
+    pub const ALL: [FilesShot; 6] = [
         FilesShot::Empty,
         FilesShot::DragOver,
         FilesShot::Queue,
         FilesShot::ReadAloud,
-        FilesShot::ReadChatterbox,
         FilesShot::ReadKokoroMix,
         FilesShot::ReadKokoroMixMenu,
     ];
@@ -316,10 +307,7 @@ impl FilesShot {
     fn reads_aloud(self) -> bool {
         matches!(
             self,
-            FilesShot::ReadAloud
-                | FilesShot::ReadChatterbox
-                | FilesShot::ReadKokoroMix
-                | FilesShot::ReadKokoroMixMenu
+            FilesShot::ReadAloud | FilesShot::ReadKokoroMix | FilesShot::ReadKokoroMixMenu
         )
     }
 
@@ -336,7 +324,6 @@ impl FilesShot {
             FilesShot::DragOver => "files-drag-over",
             FilesShot::Queue => "files-queue",
             FilesShot::ReadAloud => "files-read-aloud",
-            FilesShot::ReadChatterbox => "files-read-aloud-chatterbox",
             FilesShot::ReadKokoroMix => "files-read-aloud-kokoro-mix",
             FilesShot::ReadKokoroMixMenu => "files-read-aloud-kokoro-mix-menu",
         }
@@ -344,11 +331,12 @@ impl FilesShot {
 }
 
 impl SettingsShot {
-    pub const ALL: [SettingsShot; 12] = [
+    pub const ALL: [SettingsShot; 13] = [
         SettingsShot::Page(SettingsPage::General),
         SettingsShot::Page(SettingsPage::Dictation),
         SettingsShot::Page(SettingsPage::Shortcuts),
         SettingsShot::Page(SettingsPage::Audio),
+        SettingsShot::Page(SettingsPage::ReadAloud),
         SettingsShot::Page(SettingsPage::Cleanup),
         SettingsShot::Page(SettingsPage::Permissions),
         SettingsShot::Page(SettingsPage::Advanced),
@@ -408,8 +396,6 @@ impl Scene {
             Scene::PromptQwen => "settings-prompt-qwen".into(),
             Scene::PromptS1 => "settings-prompt-s1-mini".into(),
             Scene::DictionaryPreview => "dictionary-pack-preview".into(),
-            Scene::Voices => "voices".into(),
-            Scene::VoicesAdd => "voices-add".into(),
             Scene::Devices => "devices".into(),
             Scene::DevicesBottom => "devices-bottom".into(),
             Scene::DevicesAdd(shot) => shot.key().into(),
@@ -461,8 +447,6 @@ impl Scene {
         scenes.push(Scene::PromptQwen);
         scenes.push(Scene::PromptS1);
         scenes.push(Scene::DictionaryPreview);
-        scenes.push(Scene::Voices);
-        scenes.push(Scene::VoicesAdd);
         scenes.extend(Self::devices());
         scenes
     }
@@ -528,8 +512,6 @@ impl Scene {
                 | Scene::PromptQwen
                 | Scene::PromptS1
                 | Scene::DictionaryPreview
-                | Scene::Voices
-                | Scene::VoicesAdd
                 | Scene::DevicesAdd(_)
                 | Scene::DevicesDetail
                 | Scene::DevicesKeep
@@ -988,11 +970,11 @@ fn seed_read(storage: &Storage) {
         kind: "read".into(),
         status: "completed".into(),
         duration_ms: 9_400,
-        model_id: Some("chatterbox-turbo".into()),
+        model_id: Some("kokoro".into()),
         language_requested: Some("en".into()),
         final_text: Some(READ_TEXT.into()),
         insert_outcome: Some("none".into()),
-        source_name: Some("Anna".into()),
+        source_name: Some("Heart".into()),
         audio_path: Some(relative),
         ..Row::default()
     };
@@ -1009,33 +991,13 @@ fn seed_suggestions(storage: &Storage) {
     }
 }
 
-/// When the cloned voice was added: 2026-05-01 10:20 UTC.
-const VOICE_ADDED_AT: u64 = 1_777_630_800_000;
-
-/// Read aloud on Chatterbox Turbo, with one cloned voice that is the default voice.
-fn seed_chatterbox(storage: &Storage) {
-    let anna = Library::new(storage.data.voices_dir())
-        .add("Anna", 8_000, VOICE_ADDED_AT, |path| {
-            std::fs::write(path, b"clip")
-        })
-        .expect("add a cloned voice");
-    let settings = &storage.settings;
-    settings
-        .set("readAloud.engine", json!("chatterbox-turbo"))
-        .expect("store the engine");
-    settings
-        .set("readAloud.defaultVoice", json!(anna.id))
-        .expect("store the default voice");
-}
-
-/// Read aloud on Kokoro: Heart with 30% of Adam.
+/// Read aloud on Kokoro: Heart at 70 blended with Adam at 30.
 fn seed_kokoro_mix(storage: &Storage) {
     let settings = &storage.settings;
     for (key, value) in [
-        ("readAloud.engine", json!("kokoro")),
         ("readAloud.voice.kokoro", json!("af_heart")),
-        ("readAloud.voice.kokoroMix", json!("am_adam")),
-        ("readAloud.voice.kokoroMixPercent", json!(30)),
+        ("readAloud.voice.kokoroWeight", json!(70)),
+        ("readAloud.voice.kokoroBlend", json!("am_adam:30")),
     ] {
         settings.set(key, value).expect("store a Kokoro setting");
     }
@@ -1075,48 +1037,6 @@ fn length_report() -> ImportProgress {
 /// The text the Read aloud scene types.
 const READ_TEXT: &str = "Hushpen reads this text aloud with the voice you pick. Long texts are \
                          read in parts, and the first part plays while the rest is made.";
-
-/// A speech engine with a fixed list of voices, so the voice menus read the same everywhere.
-struct FixedVoices;
-
-impl SpeechEngine for FixedVoices {
-    fn voices(&self) -> Result<Vec<Voice>, SpeechError> {
-        let voice = |id: &str, name: &str, language: &str, quality| Voice {
-            id: id.into(),
-            name: name.into(),
-            language: language.into(),
-            quality,
-        };
-        Ok(vec![
-            voice("samantha", "Samantha", "en-US", VoiceQuality::Enhanced),
-            voice("daniel", "Daniel", "en-GB", VoiceQuality::Default),
-            voice("anna", "Anna", "de-DE", VoiceQuality::Default),
-        ])
-    }
-
-    fn speak(&self, _: &str, _: Option<&str>, _: f32) -> Result<Pcm, SpeechError> {
-        Err(SpeechError::failed("the scenes play no sound"))
-    }
-}
-
-/// Chatterbox as the app lists it: the voice of the model, then each voice of the library.
-struct ChatterboxVoices(std::path::PathBuf);
-
-impl SpeechEngine for ChatterboxVoices {
-    fn voices(&self) -> Result<Vec<Voice>, SpeechError> {
-        let cloned = Library::new(&self.0).list().into_iter().map(|entry| Voice {
-            id: entry.id,
-            name: entry.name,
-            language: "en".into(),
-            quality: VoiceQuality::Default,
-        });
-        Ok(std::iter::once(built_in_voice()).chain(cloned).collect())
-    }
-
-    fn speak(&self, _: &str, _: Option<&str>, _: f32) -> Result<Pcm, SpeechError> {
-        Err(SpeechError::failed("the scenes play no sound"))
-    }
-}
 
 /// Kokoro as the app lists it: the English voices of the model.
 struct KokoroVoices;
@@ -1371,19 +1291,9 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                     .set("files.mode", json!("readAloud"))
                     .expect("store the mode");
             }
-            if shot == FilesShot::ReadChatterbox {
-                seed_chatterbox(&storage);
-            }
             if shot.on_kokoro() {
                 seed_kokoro_mix(&storage);
             }
-        }
-        Scene::Voices | Scene::VoicesAdd => {
-            storage
-                .settings
-                .set("files.mode", json!("readAloud"))
-                .expect("store the mode");
-            seed_chatterbox(&storage);
         }
         Scene::Models
         | Scene::ModelsBottom
@@ -1421,6 +1331,9 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                     .settings
                     .set("engine.idlePolicy", json!(policy))
                     .expect("store the idle policy");
+            }
+            if shot == SettingsShot::Page(SettingsPage::ReadAloud) {
+                seed_kokoro_mix(&storage);
             }
         }
         Scene::CleanupProfile => {
@@ -1644,8 +1557,31 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                         History::new(Rc::clone(&storage), controller.clone(), window, cx)
                     });
                     let dictionary = cx.new(|cx| Dictionary::new(Rc::clone(&storage), window, cx));
-                    let manual =
-                        matches!(scene, Scene::Files(_) | Scene::Voices | Scene::VoicesAdd);
+                    let manual = matches!(scene, Scene::Files(_));
+                    let reads = manual
+                        || matches!(
+                            scene,
+                            Scene::Settings(SettingsShot::Page(SettingsPage::ReadAloud))
+                        );
+                    let read = reads.then(|| {
+                        cx.new(|cx| {
+                            ReadAloud::new(
+                                ReadParts {
+                                    storage: Rc::clone(&storage),
+                                    kokoro: Arc::new(KokoroVoices),
+                                    spawn: models::thread_spawner(),
+                                    silent: true,
+                                },
+                                window,
+                                cx,
+                            )
+                        })
+                    });
+                    if let Some(read) = &read {
+                        settings.update(cx, |settings, cx| {
+                            settings.attach_read_aloud(read.clone(), cx)
+                        });
+                    }
                     let files = manual.then(|| {
                         let import = cx.new(|cx| {
                             Import::new(
@@ -1676,39 +1612,7 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                                 .collect();
                             import.update(cx, |import, cx| import.add_paths(paths, cx));
                         }
-                        let voices: Arc<dyn SpeechEngine> = Arc::new(FixedVoices);
-                        let kokoro: Arc<dyn SpeechEngine> = Arc::new(KokoroVoices);
-                        let chatterbox: Arc<dyn SpeechEngine> =
-                            Arc::new(ChatterboxVoices(storage.data.voices_dir()));
-                        let library = cx.new(|cx| {
-                            VoiceLibrary::new(
-                                VoiceParts {
-                                    storage: Rc::clone(&storage),
-                                    mic: Some(mic.clone()),
-                                    spawn: models::thread_spawner(),
-                                    silent: true,
-                                },
-                                window,
-                                cx,
-                            )
-                        });
-                        let read = cx.new(|cx| {
-                            ReadAloud::new(
-                                ReadParts {
-                                    storage: Rc::clone(&storage),
-                                    system: voices,
-                                    kokoro,
-                                    turbo: Arc::clone(&chatterbox),
-                                    nano: chatterbox,
-                                    library: Some(library),
-                                    spawn: models::thread_spawner(),
-                                    silent: true,
-                                },
-                                window,
-                                cx,
-                            )
-                        });
-                        cx.new(|cx| Files::new(Rc::clone(&storage), import, Some(read), cx))
+                        cx.new(|cx| Files::new(Rc::clone(&storage), import, read.clone(), cx))
                     });
                     if scene.on_devices() {
                         let devices = cx.new(|cx| Devices::new(Rc::clone(&storage), window, cx));
@@ -1915,10 +1819,7 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             cx.run_until_parked();
         }
         Scene::Files(
-            shot @ (FilesShot::ReadAloud
-            | FilesShot::ReadChatterbox
-            | FilesShot::ReadKokoroMix
-            | FilesShot::ReadKokoroMixMenu),
+            shot @ (FilesShot::ReadAloud | FilesShot::ReadKokoroMix | FilesShot::ReadKokoroMixMenu),
         ) => {
             click(cx, handle, "files.mode.readAloud");
             click(cx, handle, "read.text");
@@ -1930,7 +1831,7 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             .expect("type the text");
             cx.run_until_parked();
             if shot == FilesShot::ReadKokoroMixMenu {
-                click(cx, handle, "read.mix");
+                click(cx, handle, "read.blend.0");
             }
         }
         Scene::Files(FilesShot::Queue) => {
@@ -2050,15 +1951,6 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
         Scene::DictionaryPreview => {
             click(cx, handle, "sidebar.dictionary");
             click(cx, handle, "dictionary.pack.tech-terms.preview");
-        }
-        Scene::Voices => {
-            click(cx, handle, "files.mode.readAloud");
-            click(cx, handle, "read.manage");
-        }
-        Scene::VoicesAdd => {
-            click(cx, handle, "files.mode.readAloud");
-            click(cx, handle, "read.manage");
-            click(cx, handle, "voices.add");
         }
         Scene::Devices => click(cx, handle, "sidebar.devices"),
         Scene::DevicesBottom => {

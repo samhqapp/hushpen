@@ -36,9 +36,12 @@ pub const VOICES_BYTES: usize = SPEAKERS * SPEAKER_BYTES;
 pub const MIX_SPEAKER: i32 = 53;
 /// The folder in `models/tts/` that keeps the voices files of mixes.
 pub const MIX_DIR: &str = "mixes";
-/// The share of the second voice a mix may take, in percent.
-pub const MIX_PERCENTS: std::ops::RangeInclusive<u8> = 1..=99;
-pub const DEFAULT_MIX_PERCENT: u8 = 50;
+/// The most voices one blend takes.
+pub const MIX_MAX_VOICES: usize = 4;
+/// The weights a voice of a blend takes, as the Blend sliders set them. Shares are each
+/// weight over the sum of all weights.
+pub const MIX_WEIGHTS: std::ops::RangeInclusive<u8> = 5..=100;
+pub const DEFAULT_MIX_WEIGHT: u8 = 50;
 
 /// One voice: its id in the model's speaker table and its speaker number there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +66,16 @@ impl KokoroVoice {
             "en-GB"
         } else {
             "en-US"
+        }
+    }
+
+    /// The accent and the voice, for a menu that groups the voices: `American, female`.
+    pub fn group(&self) -> &'static str {
+        match self.id.get(..2) {
+            Some("af") => "American, female",
+            Some("am") => "American, male",
+            Some("bf") => "British, female",
+            _ => "British, male",
         }
     }
 }
@@ -108,62 +121,108 @@ pub fn find_voice(id: &str) -> Option<&'static KokoroVoice> {
     VOICES.iter().find(|voice| voice.id == id)
 }
 
-/// Two voices blended into one: the style vectors of `base` and `with`, weighted by
-/// `100 - percent` and `percent`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Two to [`MIX_MAX_VOICES`] voices blended into one: their style vectors, weighted by their
+/// shares.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VoiceMix {
-    pub base: &'static KokoroVoice,
-    pub with: &'static KokoroVoice,
-    /// The share of `with`, in [`MIX_PERCENTS`].
-    pub percent: u8,
+    /// Each voice and its share in percent. The shares are 1 or more and add up to 100.
+    pub parts: Vec<(&'static KokoroVoice, u8)>,
 }
 
 impl VoiceMix {
-    /// `None` for an unknown voice, a voice mixed with itself, or a share out of range.
-    pub fn new(base: &str, with: &str, percent: u8) -> Option<Self> {
-        let (base, with) = (find_voice(base)?, find_voice(with)?);
-        (base != with && MIX_PERCENTS.contains(&percent)).then_some(Self {
-            base,
-            with,
-            percent,
+    /// The blend of voices with weights in any unit, such as the [`MIX_WEIGHTS`] of the Blend
+    /// sliders. The shares are rounded to whole percents that add up to 100. `None` for fewer
+    /// than two voices or more than [`MIX_MAX_VOICES`], an unknown voice, a voice twice, or a
+    /// weight of 0.
+    pub fn new(weighted: &[(&str, u32)]) -> Option<Self> {
+        if !(2..=MIX_MAX_VOICES).contains(&weighted.len())
+            || weighted.iter().any(|(_, weight)| *weight == 0)
+        {
+            return None;
+        }
+        let voices = weighted
+            .iter()
+            .map(|(id, _)| find_voice(id))
+            .collect::<Option<Vec<_>>>()?;
+        if voices
+            .iter()
+            .enumerate()
+            .any(|(i, voice)| voices[..i].contains(voice))
+        {
+            return None;
+        }
+        let total: u32 = weighted.iter().map(|(_, weight)| weight).sum();
+        let shares = percents(
+            &weighted
+                .iter()
+                .map(|(_, weight)| f64::from(*weight) * 100.0 / f64::from(total))
+                .collect::<Vec<_>>(),
+        );
+        Some(Self {
+            parts: voices.into_iter().zip(shares).collect(),
         })
     }
 
     /// Reads the voice id of a mix, such as `af_heart:70+am_adam:30`. The shares add up to 100.
     pub fn parse(id: &str) -> Option<Self> {
-        let (base, with) = id.split_once('+')?;
-        let share = |part: &str| {
+        let mut weighted = Vec::new();
+        for part in id.split('+') {
             let (voice, percent) = part.split_once(':')?;
-            Some((voice.to_owned(), percent.parse::<u8>().ok()?))
-        };
-        let ((base, base_percent), (with, percent)) = (share(base)?, share(with)?);
-        if u16::from(base_percent) + u16::from(percent) != 100 {
+            weighted.push((voice, u32::from(percent.parse::<u8>().ok()?)));
+        }
+        if weighted.iter().map(|(_, share)| share).sum::<u32>() != 100 {
             return None;
         }
-        Self::new(&base, &with, percent)
+        // Shares that add up to 100 round to themselves.
+        Self::new(&weighted)
     }
 
     /// The voice id that `Speak` takes for this mix.
     pub fn id(&self) -> String {
-        format!(
-            "{}:{}+{}:{}",
-            self.base.id,
-            100 - self.percent,
-            self.with.id,
-            self.percent
-        )
+        self.joined(':', "+")
     }
 
-    /// The weights of `base` and `with`. They add up to 1.
-    pub fn weights(&self) -> (f32, f32) {
-        let with = f32::from(self.percent) / 100.0;
-        (1.0 - with, with)
+    /// The weight of each voice, in the order of [`Self::parts`]. They add up to 1.
+    pub fn weights(&self) -> Vec<f32> {
+        self.parts
+            .iter()
+            .map(|(_, share)| f32::from(*share) / 100.0)
+            .collect()
     }
 
-    /// The name of the voices file in [`MIX_DIR`]: one file for each pair and share.
+    /// The name of the voices file in [`MIX_DIR`]: one file for each blend.
     pub fn file_name(&self) -> String {
-        format!("{}+{}-{}.bin", self.base.id, self.with.id, self.percent)
+        format!("{}.bin", self.joined('-', "+"))
     }
+
+    fn joined(&self, inner: char, outer: &str) -> String {
+        self.parts
+            .iter()
+            .map(|(voice, share)| format!("{}{inner}{share}", voice.id))
+            .collect::<Vec<_>>()
+            .join(outer)
+    }
+}
+
+/// Whole percents that add up to 100 from exact ones that do (largest remainder first), each
+/// at least 1.
+fn percents(exact: &[f64]) -> Vec<u8> {
+    let mut shares: Vec<u32> = exact.iter().map(|share| share.floor() as u32).collect();
+    let mut order: Vec<usize> = (0..exact.len()).collect();
+    order.sort_by(|a, b| {
+        (exact[*b] - exact[*b].floor()).total_cmp(&(exact[*a] - exact[*a].floor()))
+    });
+    let missing = 100u32.saturating_sub(shares.iter().sum());
+    for index in order.iter().cycle().take(missing as usize) {
+        shares[*index] += 1;
+    }
+    // A share under 1% takes a point from the largest.
+    while let Some(zero) = shares.iter().position(|share| *share == 0) {
+        let largest = (0..shares.len()).max_by_key(|i| shares[*i]).unwrap_or(0);
+        shares[largest] -= 1;
+        shares[zero] = 1;
+    }
+    shares.into_iter().map(|share| share as u8).collect()
 }
 
 #[cfg(test)]
@@ -205,23 +264,51 @@ mod tests {
         assert!(VOICES.iter().all(|voice| voice.speaker != MIX_SPEAKER));
     }
 
-    #[test]
-    fn a_mix_id_round_trips_and_its_weights_add_up_to_one() {
-        let mix = VoiceMix::new("af_heart", "am_adam", 30).unwrap();
-        assert_eq!(mix.id(), "af_heart:70+am_adam:30");
-        assert_eq!(VoiceMix::parse(&mix.id()), Some(mix));
-        for percent in MIX_PERCENTS {
-            let (base, with) = VoiceMix::new("af_bella", "bf_emma", percent)
-                .unwrap()
-                .weights();
-            assert!((base + with - 1.0).abs() < 1e-6, "{percent}");
-            assert!(base > 0.0 && with > 0.0, "{percent}");
-        }
-        assert_eq!(mix.weights(), (0.7, 0.3));
+    fn pair(percent: u32) -> VoiceMix {
+        VoiceMix::new(&[("af_heart", 100 - percent), ("am_adam", percent)]).unwrap()
     }
 
     #[test]
-    fn a_malformed_mix_id_is_refused() {
+    fn a_mix_id_round_trips_and_its_weights_add_up_to_one() {
+        let mix = pair(30);
+        assert_eq!(mix.id(), "af_heart:70+am_adam:30");
+        assert_eq!(VoiceMix::parse(&mix.id()), Some(mix.clone()));
+        assert_eq!(mix.weights(), [0.7, 0.3]);
+        let three = VoiceMix::parse("af_heart:50+am_adam:30+bf_emma:20").unwrap();
+        assert_eq!(three.id(), "af_heart:50+am_adam:30+bf_emma:20");
+        assert_eq!(three.weights(), [0.5, 0.3, 0.2]);
+    }
+
+    #[test]
+    fn slider_weights_become_whole_shares_that_add_up_to_100() {
+        let shares = |weighted: &[(&str, u32)]| -> Vec<u8> {
+            let mix = VoiceMix::new(weighted).unwrap();
+            assert_eq!(
+                mix.parts.iter().map(|(_, s)| u32::from(*s)).sum::<u32>(),
+                100
+            );
+            mix.parts.iter().map(|(_, share)| *share).collect()
+        };
+        assert_eq!(shares(&[("af_heart", 50), ("am_adam", 50)]), [50, 50]);
+        assert_eq!(
+            shares(&[("af_heart", 50), ("am_adam", 50), ("bf_emma", 50)]),
+            [34, 33, 33]
+        );
+        assert_eq!(
+            shares(&[("af_heart", 100), ("am_adam", 25), ("bf_emma", 25), ("bm_george", 50)]),
+            [50, 13, 12, 25]
+        );
+        // The smallest weight beside three of the largest still gets a share.
+        let tiny = shares(&[("af_heart", 100), ("am_adam", 100), ("bf_emma", 100), ("bm_lewis", 5)]);
+        assert!(tiny.iter().all(|share| *share >= 1), "{tiny:?}");
+        for weight in MIX_WEIGHTS {
+            let all = shares(&[("af_bella", u32::from(weight)), ("bf_emma", 100)]);
+            assert!(all.iter().all(|share| *share >= 1), "{weight}");
+        }
+    }
+
+    #[test]
+    fn a_malformed_mix_is_refused() {
         for id in [
             "af_heart",
             "af_heart:50+af_heart:50",
@@ -232,26 +319,20 @@ mod tests {
             "af_heart:50+am_adam",
             "af_heart:-5+am_adam:105",
             "af_heart:50+am_adam:50+bf_emma:0",
+            "af_heart:20+am_adam:20+bf_emma:20+bm_george:20+bm_lewis:20",
         ] {
             assert_eq!(VoiceMix::parse(id), None, "{id}");
         }
+        assert_eq!(VoiceMix::new(&[("af_heart", 50)]), None);
+        assert_eq!(VoiceMix::new(&[("af_heart", 50), ("am_adam", 0)]), None);
     }
 
     #[test]
-    fn each_pair_and_share_has_its_own_cache_file() {
-        let name = |base, with, percent| VoiceMix::new(base, with, percent).unwrap().file_name();
-        assert_eq!(name("af_heart", "am_adam", 50), "af_heart+am_adam-50.bin");
-        assert_eq!(
-            name("af_heart", "am_adam", 50),
-            name("af_heart", "am_adam", 50)
-        );
-        assert_ne!(
-            name("af_heart", "am_adam", 50),
-            name("am_adam", "af_heart", 50)
-        );
-        assert_ne!(
-            name("af_heart", "am_adam", 50),
-            name("af_heart", "am_adam", 60)
-        );
+    fn each_blend_has_its_own_cache_file() {
+        assert_eq!(pair(50).file_name(), "af_heart-50+am_adam-50.bin");
+        assert_eq!(pair(50).file_name(), pair(50).file_name());
+        assert_ne!(pair(50).file_name(), pair(60).file_name());
+        let swapped = VoiceMix::new(&[("am_adam", 50), ("af_heart", 50)]).unwrap();
+        assert_ne!(pair(50).file_name(), swapped.file_name());
     }
 }

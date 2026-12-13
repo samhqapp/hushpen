@@ -1,7 +1,6 @@
 use super::*;
 use crate::storage;
 use gpui_kit::{TestAppContext, VisualTestContext};
-use hushpen_core::error::SPEECH_UNAVAILABLE;
 use hushpen_speech::{Pcm, VoiceQuality};
 use hushpen_store::data_dir::DataDir;
 use std::cell::RefCell;
@@ -25,6 +24,24 @@ impl FakeVoice {
             spoken: Mutex::default(),
             fail: Mutex::default(),
         })
+    }
+
+    /// Kokoro with its model, speaking every voice of [`VOICES`].
+    fn kokoro() -> Arc<Self> {
+        Self::new(Ok(VOICES
+            .iter()
+            .map(|voice| Voice {
+                id: voice.id.into(),
+                name: voice.name(),
+                language: voice.language().into(),
+                quality: VoiceQuality::Default,
+            })
+            .collect()))
+    }
+
+    fn spoken_voices(&self) -> Vec<Option<String>> {
+        let spoken = self.spoken.lock().unwrap();
+        spoken.iter().map(|(_, voice, _)| voice.clone()).collect()
     }
 }
 
@@ -52,49 +69,25 @@ impl SpeechEngine for FakeVoice {
     }
 }
 
-fn voice(id: &str, language: &str) -> Voice {
-    Voice {
-        id: id.into(),
-        name: id.into(),
-        language: language.into(),
-        quality: VoiceQuality::Default,
-    }
-}
-
 type Work = Rc<RefCell<VecDeque<Box<dyn FnOnce() + Send>>>>;
 
 struct Fixture {
     read: Entity<ReadAloud>,
     storage: Rc<Storage>,
-    system: Arc<FakeVoice>,
-    turbo: Arc<FakeVoice>,
-    library: Entity<VoiceLibrary>,
+    kokoro: Arc<FakeVoice>,
     work: Work,
     folder: tempfile::TempDir,
 }
 
 fn open(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
-    open_with(cx, None)
+    open_with(cx, FakeVoice::kokoro())
 }
 
-/// The fixture with a Kokoro that speaks `kokoro`, or one without its model for `None`.
-fn open_with(
-    cx: &mut TestAppContext,
-    kokoro: Option<Arc<FakeVoice>>,
-) -> (Fixture, &mut VisualTestContext) {
+fn open_with(cx: &mut TestAppContext, kokoro: Arc<FakeVoice>) -> (Fixture, &mut VisualTestContext) {
     cx.update(gpui_kit::init);
     let folder = tempfile::tempdir().unwrap();
     let storage =
         Rc::new(storage::open(DataDir::open(folder.path().join("data")).unwrap()).unwrap());
-    let system = FakeVoice::new(Ok(vec![
-        voice("en-1", "en-US"),
-        voice("en-2", "en-GB"),
-        voice("de-1", "de-DE"),
-    ]));
-    let no_model = || Err(SpeechError::new(SPEECH_UNAVAILABLE, "no model"));
-    let kokoro = kokoro.unwrap_or_else(|| FakeVoice::new(no_model()));
-    let turbo = FakeVoice::new(Ok(vec![voice(BUILT_IN_VOICE, "en")]));
-    let nano = FakeVoice::new(no_model());
     let work: Work = Rc::default();
     let spawn: Spawner = {
         let work = Rc::clone(&work);
@@ -104,22 +97,9 @@ fn open_with(
         })
     };
     let window = cx.add_empty_window();
-    let library = window.update(|window, cx| {
-        let parts = crate::voices::Parts {
-            storage: Rc::clone(&storage),
-            mic: None,
-            spawn: Rc::clone(&spawn),
-            silent: true,
-        };
-        cx.new(|cx| VoiceLibrary::new(parts, window, cx))
-    });
     let parts = Parts {
         storage: Rc::clone(&storage),
-        system: Arc::clone(&system) as Arc<dyn SpeechEngine>,
-        kokoro,
-        turbo: Arc::clone(&turbo) as Arc<dyn SpeechEngine>,
-        nano,
-        library: Some(library.clone()),
+        kokoro: Arc::clone(&kokoro) as Arc<dyn SpeechEngine>,
         spawn,
         silent: true,
     };
@@ -127,14 +107,17 @@ fn open_with(
     let fixture = Fixture {
         read,
         storage,
-        system,
-        turbo,
-        library,
+        kokoro,
         work,
         folder,
     };
     run_all(window, &fixture);
     (fixture, window)
+}
+
+/// Kokoro without its downloaded model.
+fn no_model() -> Arc<FakeVoice> {
+    FakeVoice::new(Err(SpeechError::new(SPEECH_UNAVAILABLE, "no model")))
 }
 
 /// Runs every job that waits for a thread, then applies its events.
@@ -159,186 +142,194 @@ fn type_text(cx: &mut VisualTestContext, fixture: &Fixture, text: &str) {
 }
 
 #[gpui_kit::test]
-fn the_voices_of_the_system_list_by_language_with_english_first(cx: &mut TestAppContext) {
+fn every_kokoro_voice_is_listed_with_its_accent_and_heart_is_the_default(
+    cx: &mut TestAppContext,
+) {
     let (fixture, cx) = open(cx);
     let state = state(cx, &fixture);
-    assert_eq!(state["engine"], "system");
-    assert_eq!(state["language"], "en");
-    assert_eq!(state["languages"], json!(["en", "de"]));
-    let ids: Vec<String> = fixture
-        .read
-        .read_with(cx, |read, _| read.language_voices())
-        .into_iter()
-        .map(|voice| voice.id)
-        .collect();
-    assert_eq!(ids, ["en-1", "en-2"]);
-    fixture
-        .read
-        .update(cx, |read, cx| read.set_language("de", cx))
-        .unwrap();
+    assert_eq!(state["voice"], DEFAULT_VOICE);
+    assert_eq!(state["voice_name"], "Heart");
+    assert_eq!(state["spoken_voice"], DEFAULT_VOICE);
+    assert_eq!(state["blend"], json!([]));
+    let voices = state["voices"].as_array().unwrap();
+    assert_eq!(voices.len(), VOICES.len());
+    let george = voices.iter().find(|voice| voice["id"] == "bm_george").unwrap();
     assert_eq!(
-        fixture.read.read_with(cx, |read, _| read.language_voices())[0].id,
-        "de-1"
+        (&george["name"], &george["group"]),
+        (&json!("George"), &json!("British, male"))
     );
 }
 
 #[gpui_kit::test]
-fn the_engine_voice_and_speed_are_kept_in_settings(cx: &mut TestAppContext) {
+fn the_voice_blend_and_speed_are_kept_in_settings(cx: &mut TestAppContext) {
     let (fixture, cx) = open(cx);
     fixture.read.update(cx, |read, cx| {
-        read.set_voice(Some("en-2"), cx).unwrap();
+        read.set_voice("bf_emma", cx).unwrap();
         read.set_speed(1.23, cx).unwrap();
-        assert!(read.set_voice(Some("fr-9"), cx).is_err());
+        assert!(read.set_voice("zf_xiaobei", cx).is_err());
+        read.add_blend_voice(cx).unwrap();
+        read.set_blend_voice(0, "am_adam", cx).unwrap();
+        read.set_weight(Some(0), 32.0, cx).unwrap();
+        read.set_weight(None, 68.0, cx).unwrap();
     });
     let settings = &fixture.storage.settings;
-    assert_eq!(settings.get("readAloud.voice.system"), Some(json!("en-2")));
+    assert_eq!(settings.get(VOICE_SETTING), Some(json!("bf_emma")));
     assert_eq!(settings.get(SPEED_SETTING), Some(json!(1.25)));
-
-    fixture
-        .read
-        .update(cx, |read, cx| read.set_engine(EngineKind::Kokoro, cx))
-        .unwrap();
-    run_all(cx, &fixture);
-    assert_eq!(settings.get(ENGINE_SETTING), Some(json!("kokoro")));
-    // Each engine keeps its own voice.
-    assert_eq!(state(cx, &fixture)["voice"], Value::Null);
-}
-
-fn kokoro_voices() -> Arc<FakeVoice> {
-    FakeVoice::new(Ok(vec![
-        voice("af_heart", "en-US"),
-        voice("am_adam", "en-US"),
-        voice("bf_emma", "en-GB"),
-    ]))
+    assert_eq!(settings.get(BLEND_SETTING), Some(json!("am_adam:30")));
+    assert_eq!(settings.get(WEIGHT_SETTING), Some(json!(70)));
+    assert_eq!(state(cx, &fixture)["spoken_voice"], "bf_emma:70+am_adam:30");
 }
 
 #[gpui_kit::test]
-fn kokoro_reads_a_mix_of_the_chosen_voice_and_another(cx: &mut TestAppContext) {
-    let kokoro = kokoro_voices();
-    let (fixture, cx) = open_with(cx, Some(Arc::clone(&kokoro)));
-    fixture
-        .read
-        .update(cx, |read, cx| read.set_engine(EngineKind::Kokoro, cx))
-        .unwrap();
-    run_all(cx, &fixture);
-    let first = state(cx, &fixture);
-    assert_eq!(first["mix"], Value::Null, "no mix by default");
-    assert_eq!(first["mix_percent"], 50);
-    // Mix with lists the other voices of the language of the default voice, Heart.
-    assert_eq!(first["mix_voices"], json!(["am_adam", "bf_emma"]));
-    assert_eq!(first["spoken_voice"], Value::Null);
+fn kokoro_reads_a_blend_of_three_voices_by_their_weights(cx: &mut TestAppContext) {
+    let (fixture, cx) = open(cx);
     fixture.read.update(cx, |read, cx| {
+        read.set_weight(None, 50.0, cx).unwrap();
+        read.add_blend_voice(cx).unwrap();
+        read.set_blend_voice(0, "am_adam", cx).unwrap();
+        read.add_blend_voice(cx).unwrap();
+        read.set_blend_voice(1, "bf_emma", cx).unwrap();
+        read.set_weight(Some(0), 25.0, cx).unwrap();
+        read.set_weight(Some(1), 25.0, cx).unwrap();
         assert!(
-            read.set_mix(Some("af_heart"), cx).is_err(),
+            read.set_blend_voice(1, "am_adam", cx).is_err(),
+            "a voice is in a blend once"
+        );
+        assert!(
+            read.set_blend_voice(1, DEFAULT_VOICE, cx).is_err(),
             "not with itself"
         );
-        read.set_mix(Some("am_adam"), cx).unwrap();
-        read.set_mix_percent(34.0, cx).unwrap();
     });
-    let settings = &fixture.storage.settings;
-    assert_eq!(settings.get(KOKORO_MIX_SETTING), Some(json!("am_adam")));
-    assert_eq!(settings.get(KOKORO_MIX_PERCENT_SETTING), Some(json!(30)));
     assert_eq!(
         state(cx, &fixture)["spoken_voice"],
-        "af_heart:70+am_adam:30"
+        "af_heart:50+am_adam:25+bf_emma:25"
     );
 
     type_text(cx, &fixture, "Hello there.");
     fixture.read.update(cx, |read, cx| read.play(cx)).unwrap();
     run_all(cx, &fixture);
-    let spoken = kokoro.spoken.lock().unwrap().clone();
+    let spoken = fixture.kokoro.spoken_voices();
+    assert!(!spoken.is_empty());
     assert!(
         spoken
             .iter()
-            .all(|(_, voice, _)| voice.as_deref() == Some("af_heart:70+am_adam:30")),
+            .all(|voice| voice.as_deref() == Some("af_heart:50+am_adam:25+bf_emma:25")),
         "{spoken:?}"
     );
     let row = history::newest(&fixture.storage.database).unwrap().unwrap();
-    assert_eq!(row.source_name.as_deref(), Some("Heart with 30% Adam"));
-
-    // A voice that is the Mix with voice reads alone.
-    fixture
-        .read
-        .update(cx, |read, cx| read.set_voice(Some("am_adam"), cx))
-        .unwrap();
-    let alone = state(cx, &fixture);
     assert_eq!(
-        (alone["mix"].clone(), alone["spoken_voice"].clone()),
-        (Value::Null, json!("am_adam"))
+        row.source_name.as_deref(),
+        Some("Heart 50%, Adam 25%, Emma 25%")
     );
-    fixture
-        .read
-        .update(cx, |read, cx| read.set_mix(None, cx))
-        .unwrap();
-    assert_eq!(settings.get(KOKORO_MIX_SETTING), Some(json!("")));
 }
 
 #[gpui_kit::test]
-fn the_mix_belongs_to_kokoro_only(cx: &mut TestAppContext) {
-    let (fixture, cx) = open_with(cx, Some(kokoro_voices()));
+fn a_blend_takes_up_to_four_voices_and_drops_the_one_that_becomes_the_voice(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, cx) = open(cx);
+    fixture.read.update(cx, |read, cx| {
+        for _ in 1..MIX_MAX_VOICES {
+            read.add_blend_voice(cx).unwrap();
+        }
+        assert!(read.add_blend_voice(cx).is_err(), "four voices at most");
+    });
+    let blended: Vec<&str> = fixture
+        .read
+        .read_with(cx, |read, _| read.blend().iter().map(|(voice, _)| voice.id).collect());
+    assert_eq!(blended.len(), MIX_MAX_VOICES - 1);
+    assert!(!blended.contains(&DEFAULT_VOICE));
+
+    // The blended voice that becomes the voice leaves the blend.
+    let chosen = blended[1];
+    fixture
+        .read
+        .update(cx, |read, cx| read.set_voice(chosen, cx))
+        .unwrap();
+    let left: Vec<&str> = fixture
+        .read
+        .read_with(cx, |read, _| read.blend().iter().map(|(voice, _)| voice.id).collect());
+    assert_eq!(left, [blended[0], blended[2]]);
+
+    fixture.read.update(cx, |read, cx| {
+        read.remove_blend_voice(0, cx).unwrap();
+        read.remove_blend_voice(0, cx).unwrap();
+        assert!(read.remove_blend_voice(0, cx).is_err());
+    });
+    assert_eq!(state(cx, &fixture)["spoken_voice"], chosen);
+    assert_eq!(fixture.storage.settings.get(BLEND_SETTING), Some(json!("")));
+}
+
+#[gpui_kit::test]
+fn a_blend_setting_with_unknown_or_repeated_voices_keeps_the_valid_ones(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, cx) = open(cx);
     fixture
         .storage
         .settings
-        .set(KOKORO_MIX_SETTING, json!("en-2"))
+        .set(
+            BLEND_SETTING,
+            json!("am_adam:30+zz_nobody:40+am_adam:20+af_heart:50+bf_emma:500+bm_george:10"),
+        )
         .unwrap();
-    let state = state(cx, &fixture);
-    assert_eq!(state["engine"], "system");
-    assert_eq!(state["mix_voices"], json!([]));
-    assert_eq!(state["mix"], Value::Null);
-    assert!(
-        fixture
-            .read
-            .update(cx, |read, cx| read.set_mix(Some("en-2"), cx))
-            .is_err()
-    );
+    let blend: Vec<(&str, u8)> = fixture.read.read_with(cx, |read, _| {
+        read.blend()
+            .iter()
+            .map(|(voice, weight)| (voice.id, *weight))
+            .collect()
+    });
+    assert_eq!(blend, [("am_adam", 30), ("bm_george", 10)]);
 }
 
 #[test]
-fn the_mix_slider_moves_in_steps_of_ten_by_key_and_by_drag() {
-    assert_eq!(mix_position(10), 0.0);
-    assert_eq!(mix_position(90), 1.0);
-    assert_eq!(mix_position(50), 0.5);
-    for percent in (MIX_MIN..=MIX_MAX).step_by(usize::from(MIX_STEP)) {
-        let at = mix_position(percent);
-        let right = percent_at((at + SLIDER_KEY_STEP).clamp(0.0, 1.0), percent);
-        let left = percent_at((at - SLIDER_KEY_STEP).clamp(0.0, 1.0), percent);
-        assert_eq!(
-            right,
-            (percent + MIX_STEP).min(MIX_MAX),
-            "right from {percent}"
-        );
-        assert_eq!(
-            left,
-            percent.saturating_sub(MIX_STEP).max(MIX_MIN),
-            "left from {percent}"
-        );
+fn weights_snap_to_steps_of_five_between_five_and_one_hundred() {
+    assert_eq!(snap_weight(32.0), 30);
+    assert_eq!(snap_weight(33.0), 35);
+    assert_eq!(snap_weight(0.0), 5);
+    assert_eq!(snap_weight(-40.0), 5);
+    assert_eq!(snap_weight(250.0), 100);
+    assert_eq!(weight_position(5), 0.0);
+    assert_eq!(weight_position(100), 1.0);
+    for weight in MIX_WEIGHTS.step_by(usize::from(WEIGHT_STEP)) {
+        let position = weight_position(weight);
+        let back = f32::from(*MIX_WEIGHTS.start())
+            + position * f32::from(MIX_WEIGHTS.end() - MIX_WEIGHTS.start());
+        assert_eq!(snap_weight(back), weight, "slider round trip of {weight}");
     }
-    assert_eq!(percent_at(0.0, 50), 10, "Home");
-    assert_eq!(percent_at(1.0, 50), 90, "End");
-    assert_eq!(
-        percent_at(0.53, 50),
-        50,
-        "a drag rounds to the nearest share"
-    );
-    assert_eq!(percent_at(0.6, 50), 60);
-    assert_eq!(snap_percent(95.0), 90);
-    assert_eq!(snap_percent(-5.0), 10);
-    assert_eq!(snap_percent(44.0), 40);
+}
+
+#[gpui_kit::test]
+fn preview_reads_the_sample_with_the_blend_and_stays_out_of_history(cx: &mut TestAppContext) {
+    let (fixture, cx) = open(cx);
+    fixture.read.update(cx, |read, cx| {
+        read.set_voice("bm_george", cx).unwrap();
+        read.set_speed(1.5, cx).unwrap();
+        read.preview(cx).unwrap();
+    });
+    assert!(fixture.read.read_with(cx, |read, _| read.previewing()));
+    run_all(cx, &fixture);
+    let spoken = fixture.kokoro.spoken.lock().unwrap().clone();
+    assert!(!spoken.is_empty());
+    assert!(spoken.iter().all(|(text, voice, speed)| {
+        PREVIEW_TEXT.contains(text.trim()) && voice.as_deref() == Some("bm_george") && *speed == 1.5
+    }));
+    assert!(rows(&fixture).is_empty(), "a Preview is not a read");
+    assert_eq!(state(cx, &fixture)["text_chars"], 0, "the text is left alone");
 }
 
 #[gpui_kit::test]
 fn kokoro_without_its_model_says_to_download_it_and_play_is_refused(cx: &mut TestAppContext) {
-    let (fixture, cx) = open(cx);
+    let (fixture, cx) = open_with(cx, no_model());
     type_text(cx, &fixture, "Hello there.");
-    fixture
-        .read
-        .update(cx, |read, cx| read.set_engine(EngineKind::Kokoro, cx))
-        .unwrap();
-    run_all(cx, &fixture);
     let state = state(cx, &fixture);
     assert_eq!(state["needs_model"], true);
-    assert!(state["unavailable"].as_str().unwrap().contains("Models"));
+    assert_eq!(
+        state["unavailable"],
+        "Kokoro needs its voice model. Download it in Models."
+    );
     assert!(fixture.read.update(cx, |read, cx| read.play(cx)).is_err());
+    assert!(fixture.read.update(cx, |read, cx| read.preview(cx)).is_err());
     assert!(fixture.work.borrow().is_empty(), "nothing was spoken");
 }
 
@@ -348,12 +339,7 @@ fn kokoro_that_is_updating_says_updating_and_points_to_models(cx: &mut TestAppCo
         SPEECH_UNAVAILABLE,
         format!("the Kokoro voice model {}", crate::tts_host::UPDATING),
     )));
-    let (fixture, cx) = open_with(cx, Some(updating));
-    fixture
-        .read
-        .update(cx, |read, cx| read.set_engine(EngineKind::Kokoro, cx))
-        .unwrap();
-    run_all(cx, &fixture);
+    let (fixture, cx) = open_with(cx, updating);
     let state = state(cx, &fixture);
     assert_eq!(state["needs_model"], true);
     let why = state["unavailable"].as_str().unwrap();
@@ -362,22 +348,44 @@ fn kokoro_that_is_updating_says_updating_and_points_to_models(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn a_speech_that_fails_later_tells_the_window(cx: &mut TestAppContext) {
+    let (fixture, cx) = open(cx);
+    let failed = Rc::new(RefCell::new(Vec::new()));
+    let heard = Rc::clone(&failed);
+    cx.update(|_, cx| {
+        cx.subscribe(&fixture.read, move |_, event: &ReadFailed, _| {
+            heard.borrow_mut().push(event.0.clone());
+        })
+        .detach();
+    });
+    *fixture.kokoro.fail.lock().unwrap() = Some(SPEECH_VOICE_MISSING);
+    type_text(cx, &fixture, "Hello there.");
+    fixture.read.update(cx, |read, cx| read.play(cx)).unwrap();
+    run_all(cx, &fixture);
+    assert_eq!(
+        failed.borrow().as_slice(),
+        ["That voice is not in the model. Choose another voice."]
+    );
+    assert_eq!(state(cx, &fixture)["playing"], false);
+}
+
+#[gpui_kit::test]
 fn play_speaks_the_text_with_the_chosen_voice_and_speed(cx: &mut TestAppContext) {
     let (fixture, cx) = open(cx);
     type_text(cx, &fixture, "One sentence. Another sentence.");
     fixture.read.update(cx, |read, cx| {
-        read.set_voice(Some("en-2"), cx).unwrap();
+        read.set_voice("am_adam", cx).unwrap();
         read.set_speed(1.5, cx).unwrap();
         read.play(cx).unwrap();
     });
     assert!(fixture.read.read_with(cx, |read, _| read.playing()));
     run_all(cx, &fixture);
-    let spoken = fixture.system.spoken.lock().unwrap().clone();
+    let spoken = fixture.kokoro.spoken.lock().unwrap().clone();
     assert!(!spoken.is_empty());
     assert!(
         spoken
             .iter()
-            .all(|(_, voice, speed)| voice.as_deref() == Some("en-2") && *speed == 1.5)
+            .all(|(_, voice, speed)| voice.as_deref() == Some("am_adam") && *speed == 1.5)
     );
     let state = state(cx, &fixture);
     assert_eq!(state["complete"], true);
@@ -530,139 +538,6 @@ fn a_text_file_opens_in_the_text_area(cx: &mut TestAppContext) {
     assert!(fixture.read.read_with(cx, |read, _| read.error().is_some()));
 }
 
-/// Keeps a cloned voice in the library as the sheet would, without a clip worth hearing.
-fn clone_voice(cx: &mut VisualTestContext, fixture: &Fixture, name: &str) -> String {
-    let dir = fixture.storage.data.voices_dir();
-    let entry = hushpen_store::voices::Library::new(dir)
-        .add(name, 6_000, 1, |path| std::fs::write(path, b"clip"))
-        .unwrap();
-    fixture.library.update(cx, |library, cx| library.reload(cx));
-    entry.id
-}
-
-#[gpui_kit::test]
-fn chatterbox_reads_with_the_default_voice_of_the_library_unless_one_is_chosen(
-    cx: &mut TestAppContext,
-) {
-    let (fixture, cx) = open(cx);
-    fixture
-        .read
-        .update(cx, |read, cx| {
-            read.set_engine(EngineKind::ChatterboxTurbo, cx)
-        })
-        .unwrap();
-    run_all(cx, &fixture);
-    let built_in = state(cx, &fixture);
-    assert_eq!(built_in["engine"], "chatterbox-turbo");
-    assert_eq!(built_in["spoken_voice"], BUILT_IN_VOICE);
-    assert_eq!(built_in["default_voice_name"], "Built-in");
-    let anna = clone_voice(cx, &fixture, "Anna");
-    fixture
-        .library
-        .update(cx, |library, cx| library.set_default(Some(&anna), cx))
-        .unwrap();
-    run_all(cx, &fixture);
-    let cloned = state(cx, &fixture);
-    assert_eq!(cloned["voice"], Value::Null, "the menu stays on Default");
-    assert_eq!(cloned["spoken_voice"], json!(anna));
-    assert_eq!(cloned["default_voice_name"], "Anna");
-    type_text(cx, &fixture, "Hello there.");
-    fixture.read.update(cx, |read, cx| read.play(cx)).unwrap();
-    run_all(cx, &fixture);
-    let spoken = fixture.turbo.spoken.lock().unwrap().clone();
-    assert!(!spoken.is_empty());
-    assert!(
-        spoken
-            .iter()
-            .all(|(_, voice, _)| voice.as_deref() == Some(anna.as_str()))
-    );
-    fixture
-        .read
-        .update(cx, |read, cx| read.set_voice(Some(BUILT_IN_VOICE), cx))
-        .unwrap();
-    assert_eq!(state(cx, &fixture)["spoken_voice"], BUILT_IN_VOICE);
-    assert_eq!(
-        fixture.storage.settings.get(CHATTERBOX_VOICE_SETTING),
-        Some(json!(BUILT_IN_VOICE))
-    );
-}
-
-#[gpui_kit::test]
-fn text_chatterbox_cannot_read_offers_the_system_voice(cx: &mut TestAppContext) {
-    let (fixture, cx) = open(cx);
-    *fixture.turbo.fail.lock().unwrap() = Some(SPEECH_NOT_ENGLISH);
-    fixture
-        .read
-        .update(cx, |read, cx| {
-            read.set_engine(EngineKind::ChatterboxTurbo, cx)
-        })
-        .unwrap();
-    run_all(cx, &fixture);
-    type_text(cx, &fixture, "Guten Tag, wie geht es dir heute?");
-    fixture.read.update(cx, |read, cx| read.play(cx)).unwrap();
-    run_all(cx, &fixture);
-    let failed = state(cx, &fixture);
-    assert!(failed["error"].as_str().unwrap().contains("English only"));
-    assert_eq!(failed["offers_other_engine"], true);
-    fixture
-        .read
-        .update(cx, |read, cx| read.set_engine(EngineKind::System, cx))
-        .unwrap();
-    let moved = state(cx, &fixture);
-    assert_eq!(moved["engine"], "system");
-    assert_eq!(moved["error"], Value::Null);
-    assert_eq!(moved["offers_other_engine"], false);
-}
-
-#[gpui_kit::test]
-fn the_engine_menu_marks_the_models_that_are_not_downloaded(cx: &mut TestAppContext) {
-    let (fixture, cx) = open(cx);
-    fixture
-        .read
-        .update(cx, |read, cx| read.toggle_menu(Menu::Engine, cx));
-    fixture.read.read_with(cx, |read, _| {
-        assert!(read.missing(EngineKind::Kokoro));
-        assert!(read.missing(EngineKind::ChatterboxNano));
-        assert!(!read.missing(EngineKind::ChatterboxTurbo));
-        assert!(!read.missing(EngineKind::System));
-    });
-    fixture
-        .read
-        .update(cx, |read, cx| {
-            read.set_engine(EngineKind::ChatterboxNano, cx)
-        })
-        .unwrap();
-    run_all(cx, &fixture);
-    let state = state(cx, &fixture);
-    assert_eq!(state["needs_model"], true);
-    assert_eq!(
-        state["unavailable"],
-        "Chatterbox Nano needs its voice model. Download it in Models."
-    );
-    let engines: Vec<&str> = state["engines"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|engine| engine["key"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        engines,
-        ["system", "kokoro", "chatterbox-turbo", "chatterbox-nano"]
-    );
-}
-
-#[gpui_kit::test]
-fn manage_voices_opens_the_library_sheet(cx: &mut TestAppContext) {
-    let (fixture, cx) = open(cx);
-    fixture
-        .read
-        .update_in(cx, |read, window, cx| read.manage_voices(window, cx));
-    assert_eq!(
-        fixture.library.read_with(cx, |library, _| library.page()),
-        Some(VoicesPage::List)
-    );
-}
-
 /// The rows of the history, newest first.
 fn rows(fixture: &Fixture) -> Vec<Row> {
     history::page(&fixture.storage.database, "", None, 50)
@@ -691,7 +566,7 @@ fn a_read_spoken_to_the_end_goes_in_history_with_its_audio(cx: &mut TestAppConte
     let saved = count_saved(cx, &fixture);
     type_text(cx, &fixture, "Hello there.");
     fixture.read.update(cx, |read, cx| {
-        read.set_voice(Some("en-2"), cx).unwrap();
+        read.set_voice("bf_emma", cx).unwrap();
         read.play(cx).unwrap();
     });
     run_all(cx, &fixture);
@@ -702,8 +577,8 @@ fn a_read_spoken_to_the_end_goes_in_history_with_its_audio(cx: &mut TestAppConte
     assert_eq!(row.kind, "read");
     assert_eq!(row.status, "completed");
     assert_eq!(row.final_text.as_deref(), Some("Hello there."));
-    assert_eq!(row.model_id.as_deref(), Some("system"));
-    assert_eq!(row.source_name.as_deref(), Some("en-2"));
+    assert_eq!(row.model_id.as_deref(), Some("kokoro"));
+    assert_eq!(row.source_name.as_deref(), Some("Emma"));
     assert_eq!(row.language_requested.as_deref(), Some("en"));
     assert_eq!(row.insert_outcome.as_deref(), Some("none"));
     assert!(row.duration_ms >= 100, "{} ms", row.duration_ms);
@@ -721,17 +596,6 @@ fn a_read_spoken_to_the_end_goes_in_history_with_its_audio(cx: &mut TestAppConte
     run_all(cx, &fixture);
     assert_eq!(rows(&fixture).len(), 1);
     assert_eq!(saved.get(), 1);
-}
-
-#[gpui_kit::test]
-fn the_default_voice_of_an_engine_is_named_default_in_history(cx: &mut TestAppContext) {
-    let (fixture, cx) = open(cx);
-    type_text(cx, &fixture, "Hello there.");
-    fixture.read.update(cx, |read, cx| read.play(cx)).unwrap();
-    run_all(cx, &fixture);
-    let row = rows(&fixture).remove(0);
-    assert_eq!(row.source_name.as_deref(), Some(DEFAULT_VOICE));
-    assert_eq!(row.language_requested, None);
 }
 
 #[gpui_kit::test]
@@ -764,7 +628,7 @@ fn a_stopped_or_failed_read_leaves_no_history_row(cx: &mut TestAppContext) {
         read.stop(cx);
     });
     run_all(cx, &fixture);
-    *fixture.system.fail.lock().unwrap() = Some(SPEECH_VOICE_MISSING);
+    *fixture.kokoro.fail.lock().unwrap() = Some(SPEECH_VOICE_MISSING);
     fixture.read.update(cx, |read, cx| read.play(cx)).unwrap();
     run_all(cx, &fixture);
     assert!(state(cx, &fixture)["error"].is_string());

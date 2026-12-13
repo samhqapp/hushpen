@@ -9,18 +9,18 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-const SELECTION: &str = "the zebrafinch sings at dawn";
+pub(crate) const SELECTION: &str = "the zebrafinch sings at dawn";
 
 /// A player that keeps what it was asked to play.
 #[derive(Default)]
-struct FakePlayer {
+pub(crate) struct FakePlayer {
     spoken: RefCell<Vec<String>>,
-    playing: Cell<bool>,
+    pub(crate) playing: Cell<bool>,
     stops: Cell<usize>,
     refusal: RefCell<Option<String>>,
 }
 
-fn setup(
+pub(crate) fn setup(
     cx: &mut TestAppContext,
     selected: Option<&str>,
 ) -> (Rig, Arc<FakeInserter>, Rc<FakePlayer>) {
@@ -59,7 +59,7 @@ fn setup(
 }
 
 /// Presses the shortcut and runs the selection read it queued, if any.
-fn press(cx: &mut TestAppContext, rig: &Rig, at: u64) -> Result<(), String> {
+pub(crate) fn press(cx: &mut TestAppContext, rig: &Rig, at: u64) -> Result<(), String> {
     let sent = send_at(cx, rig, at, AppEvent::ReadAloud);
     let job = rig.work.borrow_mut().pop_front();
     if let Some(job) = job {
@@ -173,4 +173,43 @@ fn onboarding_refuses_the_shortcut(cx: &mut TestAppContext) {
         assert!(press(cx, &rig, 1_000).is_err(), "{gate:?}");
     }
     assert_eq!(inserter.selection_reads.load(Ordering::SeqCst), 0);
+}
+
+#[gpui_kit::test]
+fn a_shortcut_reading_shows_on_the_flow_bar_until_the_player_ends(cx: &mut TestAppContext) {
+    let (rig, _, player) = setup(cx, Some(SELECTION));
+    assert!(!rig.controller.read_with(cx, |c, cx| c.reading(cx)));
+
+    press(cx, &rig, 1_000).unwrap();
+    assert!(rig.controller.read_with(cx, |c, cx| c.reading(cx)));
+
+    player.playing.set(false);
+    rig.controller
+        .update(cx, |controller, cx| controller.speaker_changed(cx));
+    assert!(!rig.controller.read_with(cx, |c, cx| c.reading(cx)));
+    assert_eq!(flash(cx, &rig), None);
+}
+
+#[gpui_kit::test]
+fn a_shortcut_reading_that_fails_later_shows_why(cx: &mut TestAppContext) {
+    let (rig, _, player) = setup(cx, Some(SELECTION));
+    // A read of the Manual view that fails is not the flow bar's to show.
+    rig.controller
+        .update(cx, |controller, cx| controller.read_failed("early", cx));
+    assert_eq!(flash(cx, &rig), None);
+
+    press(cx, &rig, 1_000).unwrap();
+    player.playing.set(false);
+    rig.controller.update(cx, |controller, cx| {
+        controller.read_failed("Kokoro needs its voice model. Download it in Models.", cx)
+    });
+
+    assert_eq!(
+        flash(cx, &rig),
+        Some((
+            "SPEECH_FAILED",
+            "Kokoro needs its voice model. Download it in Models.".to_owned()
+        ))
+    );
+    assert!(!rig.controller.read_with(cx, |c, cx| c.reading(cx)));
 }

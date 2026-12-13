@@ -8,7 +8,7 @@
 # Builds the debug app (features test-automation and update-test-feed; the debug app is never shipped), hookctl, and the hushpen-asr, hushpen-llm, and hushpen-tts workers for the harness platform (linux/arm64 unless HUSHPEN_PLATFORM says otherwise) in the hushpen-build
 # container and copies them to $HUSHPEN_ROOT/harness-bin, the folder every slot mounts as /app.
 # `cargo xtask tts-runtime` puts the pinned sherpa-onnx and ONNX Runtime libraries there too, which
-# the voice worker opens (Chatterbox needs libonnxruntime.so). The repo mounts read-only. Heavy (4 CPUs): counts as 2 busy slots.
+# the voice worker opens (sherpa-onnx needs libonnxruntime.so). The repo mounts read-only. Heavy (4 CPUs): counts as 2 busy slots.
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 docker image inspect "$HARNESS_IMAGE" >/dev/null 2>&1 || die "no image $HARNESS_IMAGE; run harness-image"

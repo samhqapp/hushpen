@@ -137,6 +137,25 @@ fn settings_id(name: &str) -> SharedString {
     hook::id("settings", name)
 }
 
+/// The rows of the Read aloud page, drawn by Read aloud itself so the Manual view shows the
+/// same voice. Preview carries the last error of a read.
+fn read_aloud_rows(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
+    const SCOPE: &str = "settings.readAloud";
+    let Some(read) = page.settings.read(cx).read_aloud.clone() else {
+        return Vec::new();
+    };
+    let palette = page.palette;
+    match row {
+        RowId::Voice => crate::read_aloud::panel::voice_rows(palette, &read, SCOPE, cx),
+        RowId::ReadSpeed => vec![crate::read_aloud::panel::speed_row(palette, &read, SCOPE, cx)],
+        _ => {
+            let mut rows = vec![crate::read_aloud::panel::preview_row(palette, &read, SCOPE, cx)];
+            rows.extend(crate::read_aloud::panel::notice_rows(palette, &read, SCOPE, cx));
+            rows
+        }
+    }
+}
+
 /// The lines a row draws: none when it does not apply, such as the endpoint fields while AI
 /// cleanup runs on this computer.
 fn rows_of(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
@@ -156,6 +175,7 @@ fn rows_of(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
             let mic = page.settings.read(cx).mic.clone();
             crate::mic::panel::rows(&mic, cx)
         }
+        RowId::Voice | RowId::ReadSpeed | RowId::ReadPreview => read_aloud_rows(row, page, cx),
         RowId::InputGain => vec![audio::input_gain(page, cx)],
         RowId::Enhance => vec![audio::enhance(page, cx)],
         RowId::MuteOutput => vec![audio::mute_output(page, cx)],

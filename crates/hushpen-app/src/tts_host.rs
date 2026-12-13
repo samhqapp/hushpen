@@ -1,16 +1,12 @@
 //! The app's side of the voice worker: starts the `hushpen-tts` child through the supervisor at
-//! the first read aloud with a voice model, and only when every file of that model is there
-//! and verified. A user who never reads aloud with a model never starts the process. One worker
-//! serves Kokoro, Chatterbox Turbo, and Chatterbox Nano: a read with another model loads that
-//! model in place of the last. The worker drops the model after the idle time of `engine.idlePolicy`
-//! only when that policy is Unload.
+//! the first read aloud, and only when every file of the Kokoro model is there and verified. A
+//! user who never reads aloud never starts the process. The worker drops the model after the
+//! idle time of `engine.idlePolicy` only when that policy is Unload.
 //!
-//! [`TtsHost::engine`] gives each model as a [`SpeechEngine`], so Read aloud streams and cancels
-//! it the same way as the system voice. A worker crash or hang ends the chunk in a `SPEECH_*`
-//! error, never a wait without end.
+//! [`TtsHost::engine`] gives the model as a [`SpeechEngine`], so Read aloud streams and cancels
+//! it. A worker crash or hang ends the chunk in a `SPEECH_*` error, never a wait without end.
 
 use crate::worker_bin::worker_path;
-use hushpen_core::chatterbox::{self, BUILT_IN_VOICE};
 use hushpen_core::error;
 use hushpen_core::kokoro::{self, VOICES};
 use hushpen_core::threads::auto_threads;
@@ -22,7 +18,6 @@ use hushpen_engine::{
 use hushpen_speech::{Pcm, SpeechEngine, SpeechError, Voice, VoiceQuality};
 use hushpen_store::data_dir::DataDir;
 use hushpen_store::model_files;
-use hushpen_store::voices::Library;
 use serde_json::{Map, Value};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -33,44 +28,28 @@ use std::time::Duration;
 /// slow CPU, with room to spare.
 const PIECE_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// A voice model the worker runs.
+/// The voice model the worker runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VoiceModel {
     Kokoro,
-    ChatterboxTurbo,
-    ChatterboxNano,
 }
 
 impl VoiceModel {
     /// The catalog id, also the model's folder in `models/tts/`.
     pub fn id(self) -> &'static str {
-        match self {
-            VoiceModel::Kokoro => kokoro::MODEL_ID,
-            VoiceModel::ChatterboxTurbo => chatterbox::TURBO_ID,
-            VoiceModel::ChatterboxNano => chatterbox::NANO_ID,
-        }
+        kokoro::MODEL_ID
     }
 
     pub fn name(self) -> &'static str {
-        match self {
-            VoiceModel::Kokoro => "Kokoro",
-            VoiceModel::ChatterboxTurbo => "Chatterbox Turbo",
-            VoiceModel::ChatterboxNano => "Chatterbox Nano",
-        }
+        "Kokoro"
     }
 
     fn engine(self) -> TtsEngine {
-        match self {
-            VoiceModel::Kokoro => TtsEngine::Kokoro,
-            VoiceModel::ChatterboxTurbo | VoiceModel::ChatterboxNano => TtsEngine::Chatterbox,
-        }
+        TtsEngine::Kokoro
     }
 
     fn files(self) -> &'static [&'static str] {
-        match self {
-            VoiceModel::Kokoro => &kokoro::FILES,
-            VoiceModel::ChatterboxTurbo | VoiceModel::ChatterboxNano => &chatterbox::FILES,
-        }
+        &kokoro::FILES
     }
 }
 
@@ -84,7 +63,6 @@ struct State {
 
 pub struct TtsHost {
     models_dir: PathBuf,
-    voices: Library,
     log_path: PathBuf,
     program: PathBuf,
     state: Mutex<State>,
@@ -99,7 +77,6 @@ impl TtsHost {
     pub(crate) fn with_program(data: &DataDir, program: PathBuf) -> Self {
         Self {
             models_dir: data.tts_models_dir(),
-            voices: Library::new(data.voices_dir()),
             log_path: data.tts_log_path(),
             program,
             state: Mutex::new(State {
@@ -229,26 +206,6 @@ impl TtsHost {
         }
     }
 
-    /// What the worker takes as the voice: a Kokoro id, or the clip of a Chatterbox voice.
-    fn voice_param(
-        &self,
-        model: VoiceModel,
-        voice: Option<&str>,
-    ) -> Result<Option<String>, SpeechError> {
-        match (model, voice) {
-            (VoiceModel::Kokoro, voice) => Ok(voice.map(str::to_owned)),
-            (_, None) => Ok(None),
-            (_, Some(id)) if id == BUILT_IN_VOICE => Ok(None),
-            (_, Some(id)) => self
-                .voices
-                .get(id)
-                .and_then(|_| self.voices.clip_path(id))
-                .map(|clip| Some(clip.to_string_lossy().into_owned()))
-                .ok_or_else(|| {
-                    SpeechError::new(error::SPEECH_VOICE_MISSING, format!("no voice `{id}`"))
-                }),
-        }
-    }
 }
 
 /// One voice model of the worker, as Read aloud sees it.
@@ -266,26 +223,15 @@ impl SpeechEngine for ModelVoice {
         if !downloaded(&self.host.models_dir, self.model) {
             return Err(not_installed(&self.host.models_dir, self.model));
         }
-        Ok(match self.model {
-            VoiceModel::Kokoro => VOICES
-                .iter()
-                .map(|voice| Voice {
-                    id: voice.id.to_owned(),
-                    name: voice.name(),
-                    language: voice.language().to_owned(),
-                    quality: VoiceQuality::Premium,
-                })
-                .collect(),
-            VoiceModel::ChatterboxTurbo | VoiceModel::ChatterboxNano => {
-                let cloned = self.host.voices.list().into_iter().map(|voice| Voice {
-                    id: voice.id,
-                    name: voice.name,
-                    language: "en".to_owned(),
-                    quality: VoiceQuality::Premium,
-                });
-                std::iter::once(built_in_voice()).chain(cloned).collect()
-            }
-        })
+        Ok(VOICES
+            .iter()
+            .map(|voice| Voice {
+                id: voice.id.to_owned(),
+                name: voice.name(),
+                language: voice.language().to_owned(),
+                quality: VoiceQuality::Premium,
+            })
+            .collect())
     }
 
     fn speak(&self, text: &str, voice: Option<&str>, speed: f32) -> Result<Pcm, SpeechError> {
@@ -308,10 +254,9 @@ impl SpeechEngine for ModelVoice {
         speed: f32,
         sink: &mut dyn FnMut(Pcm) -> bool,
     ) -> Result<(), SpeechError> {
-        let voice = self.host.voice_param(self.model, voice)?;
         let job = self.host.client(self.model)?.run(TtsWork {
             text: text.to_owned(),
-            voice,
+            voice: voice.map(str::to_owned),
             speed,
         });
         loop {
@@ -350,16 +295,6 @@ fn drain(job: &TtsJobHandle) {
     while let Some(TtsReply::Progress(_)) = job.next(PIECE_TIMEOUT) {}
 }
 
-/// The voice that comes with a Chatterbox model, listed before the cloned ones.
-pub fn built_in_voice() -> Voice {
-    Voice {
-        id: BUILT_IN_VOICE.to_owned(),
-        name: "Built-in".to_owned(),
-        language: "en".to_owned(),
-        quality: VoiceQuality::Premium,
-    }
-}
-
 /// The end of the detail of an unavailable voice model whose files are an earlier version that
 /// Models is replacing. Read aloud tells it from a model that is not downloaded.
 pub const UPDATING: &str = "is updating";
@@ -385,8 +320,6 @@ fn speech_error(failure: &Failure) -> SpeechError {
     let code = match failure.code.as_str() {
         error::SPEECH_VOICE_MISSING => error::SPEECH_VOICE_MISSING,
         error::SPEECH_NO_TEXT => error::SPEECH_NO_TEXT,
-        error::SPEECH_NOT_ENGLISH => error::SPEECH_NOT_ENGLISH,
-        error::SPEECH_VOICE_CLIP => error::SPEECH_VOICE_CLIP,
         error::TTS_UNAVAILABLE | error::TTS_LOAD_FAILED | error::TTS_NO_MODEL => {
             error::SPEECH_UNAVAILABLE
         }
@@ -491,11 +424,6 @@ mod tests {
 
         std::fs::File::create(&path).unwrap().set_len(10).unwrap();
         assert!(detail(models.path()).ends_with("is not downloaded"));
-        assert!(
-            not_installed(models.path(), VoiceModel::ChatterboxNano)
-                .detail
-                .ends_with("is not downloaded")
-        );
     }
 
     fn host(data: &DataDir) -> Arc<TtsHost> {
@@ -530,13 +458,6 @@ mod tests {
                 .threads,
             2
         );
-        assert_eq!(
-            wanted_load(models.path(), VoiceModel::ChatterboxNano, 4),
-            None
-        );
-        let nano = stamped_model(models.path(), VoiceModel::ChatterboxNano);
-        let wanted = wanted_load(models.path(), VoiceModel::ChatterboxNano, 4).unwrap();
-        assert_eq!((wanted.dir, wanted.engine), (nano, TtsEngine::Chatterbox));
     }
 
     #[test]
@@ -549,9 +470,6 @@ mod tests {
         stamped_model(models.path(), VoiceModel::Kokoro);
         std::fs::remove_file(dir.join(kokoro::LEXICON_FILE)).unwrap();
         assert_eq!(wanted_load(models.path(), VoiceModel::Kokoro, 4), None);
-        let turbo = stamped_model(models.path(), VoiceModel::ChatterboxTurbo);
-        std::fs::remove_file(turbo.join(chatterbox::DEFAULT_VOICE_FILE)).unwrap();
-        assert!(!downloaded(models.path(), VoiceModel::ChatterboxTurbo));
     }
 
     #[test]
@@ -559,13 +477,11 @@ mod tests {
         let data_dir = tempfile::tempdir().unwrap();
         let data = DataDir::open(data_dir.path()).unwrap();
         let host = host(&data);
-        for model in [VoiceModel::Kokoro, VoiceModel::ChatterboxTurbo] {
-            let engine = host.engine(model);
-            assert_eq!(engine.voices().unwrap_err().code, error::SPEECH_UNAVAILABLE);
-            let refused = engine.speak("Hello.", None, 1.0).unwrap_err();
-            assert_eq!(refused.code, error::SPEECH_UNAVAILABLE);
-            assert!(refused.detail.contains(model.name()), "{}", refused.detail);
-        }
+        let engine = host.engine(VoiceModel::Kokoro);
+        assert_eq!(engine.voices().unwrap_err().code, error::SPEECH_UNAVAILABLE);
+        let refused = engine.speak("Hello.", None, 1.0).unwrap_err();
+        assert_eq!(refused.code, error::SPEECH_UNAVAILABLE);
+        assert!(refused.detail.contains("Kokoro"), "{}", refused.detail);
         assert!(host.status().is_none(), "nothing starts without the model");
     }
 
@@ -589,43 +505,10 @@ mod tests {
     }
 
     #[test]
-    fn chatterbox_lists_its_own_voice_then_the_cloned_ones_and_reads_with_their_clips() {
-        let data_dir = tempfile::tempdir().unwrap();
-        let data = DataDir::open(data_dir.path()).unwrap();
-        stamped_model(&data.tts_models_dir(), VoiceModel::ChatterboxNano);
-        let library = Library::new(data.voices_dir());
-        let anna = library
-            .add("Anna", 6_000, 1, |path| std::fs::write(path, b"clip"))
-            .unwrap();
-        let host = host(&data);
-        let voices = host.engine(VoiceModel::ChatterboxNano).voices().unwrap();
-        let names: Vec<&str> = voices.iter().map(|voice| voice.name.as_str()).collect();
-        assert_eq!(names, ["Built-in", "Anna"]);
-        assert!(voices.iter().all(|voice| voice.language == "en"));
-        let model = VoiceModel::ChatterboxNano;
-        assert_eq!(host.voice_param(model, None).unwrap(), None);
-        assert_eq!(host.voice_param(model, Some(BUILT_IN_VOICE)).unwrap(), None);
-        let clip = host.voice_param(model, Some(&anna.id)).unwrap().unwrap();
-        assert_eq!(Path::new(&clip), library.clip_path(&anna.id).unwrap());
-        for gone in ["v404", "../etc"] {
-            let missing = host.voice_param(model, Some(gone)).unwrap_err();
-            assert_eq!(missing.code, error::SPEECH_VOICE_MISSING);
-        }
-        assert_eq!(
-            host.voice_param(VoiceModel::Kokoro, Some("af_bella"))
-                .unwrap()
-                .as_deref(),
-            Some("af_bella")
-        );
-    }
-
-    #[test]
     fn worker_codes_become_read_aloud_codes() {
         let cases = [
             (error::SPEECH_VOICE_MISSING, error::SPEECH_VOICE_MISSING),
             (error::SPEECH_NO_TEXT, error::SPEECH_NO_TEXT),
-            (error::SPEECH_NOT_ENGLISH, error::SPEECH_NOT_ENGLISH),
-            (error::SPEECH_VOICE_CLIP, error::SPEECH_VOICE_CLIP),
             (error::TTS_LOAD_FAILED, error::SPEECH_UNAVAILABLE),
             (error::TTS_UNAVAILABLE, error::SPEECH_UNAVAILABLE),
             (error::TTS_CRASHED, error::SPEECH_FAILED),

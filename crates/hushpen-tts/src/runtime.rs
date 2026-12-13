@@ -1,6 +1,6 @@
 //! Where the native libraries are. The package puts sherpa-onnx and ONNX Runtime beside the
 //! worker on Linux and in the bundle's `Contents/Frameworks` on macOS. sherpa-onnx links ONNX
-//! Runtime; the Chatterbox backend opens the same ONNX Runtime library itself.
+//! Runtime; `--check-runtime` reads the version of that ONNX Runtime library.
 
 use std::path::{Path, PathBuf};
 
@@ -26,7 +26,7 @@ pub fn library_path() -> PathBuf {
     path_of(LIBRARY)
 }
 
-/// The ONNX Runtime library the Chatterbox backend opens.
+/// The ONNX Runtime library sherpa-onnx links.
 pub fn onnxruntime_path() -> PathBuf {
     path_of(ONNXRUNTIME)
 }

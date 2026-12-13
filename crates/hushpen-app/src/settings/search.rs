@@ -38,6 +38,9 @@ pub enum RowId {
     Sounds,
     CueVolume,
     MaxLength,
+    Voice,
+    ReadSpeed,
+    ReadPreview,
     Rules,
     SpokenPunctuation,
     AiCleanup,
@@ -344,6 +347,41 @@ pub static ROWS: &[RowMeta] = &[
         &["cue", "volume", "loud", "beep", "sound"],
     ),
     RowMeta::new(
+        Voice,
+        super::Section::ReadAloud,
+        "readAloud.voice",
+        "Voice",
+        &[
+            "read aloud",
+            "speak",
+            "speech",
+            "tts",
+            "text to speech",
+            "kokoro",
+            "voice",
+            "blend",
+            "mix",
+            "weight",
+            "accent",
+            "american",
+            "british",
+        ],
+    ),
+    RowMeta::new(
+        ReadSpeed,
+        super::Section::ReadAloud,
+        "readAloud.speed",
+        "Speed",
+        &["read aloud", "speak", "speech", "tts", "fast", "slow", "rate"],
+    ),
+    RowMeta::new(
+        ReadPreview,
+        super::Section::ReadAloud,
+        "readAloud.preview",
+        "Preview",
+        &["read aloud", "speak", "speech", "tts", "listen", "hear", "test", "sample"],
+    ),
+    RowMeta::new(
         Rules,
         Cleanup,
         "cleanup.rules",
@@ -575,7 +613,17 @@ mod tests {
                 .all(|key| key.starts_with("shortcut."))
         );
         assert_eq!(keys("hotkey").len(), 7);
-        assert_eq!(keys("speak"), ["shortcut.readAloud", "engine.idlePolicy"]);
+        assert_eq!(
+            keys("speak"),
+            [
+                "shortcut.readAloud",
+                "readAloud.voice",
+                "readAloud.speed",
+                "readAloud.preview",
+                "engine.idlePolicy"
+            ]
+        );
+        assert_eq!(keys("blend"), ["readAloud.voice"]);
         for alias in ["mute", "silence", "music", "pause"] {
             assert_eq!(keys(alias), ["audio.muteWhileDictating"]);
         }

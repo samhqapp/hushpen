@@ -265,8 +265,8 @@ fn version_2_keeps_every_older_row_and_takes_read_aloud_rows() {
         kind: "read".to_owned(),
         status: "completed".to_owned(),
         final_text: Some("Read this aloud".to_owned()),
-        model_id: Some("chatterbox-turbo".to_owned()),
-        source_name: Some("Narrator".to_owned()),
+        model_id: Some("kokoro-82m-int8".to_owned()),
+        source_name: Some("Heart".to_owned()),
         ..Row::default()
     };
     let old = Database::open_with_migrations(&path, &MIGRATIONS[..1]).unwrap();
@@ -309,7 +309,7 @@ fn version_2_keeps_every_older_row_and_takes_read_aloud_rows() {
     );
 
     history::save(&db, &read, &[]).unwrap();
-    assert_eq!(found("narrator"), ["03"], "a new row goes into the index");
+    assert_eq!(found("heart"), ["03"], "a new row goes into the index");
     let keys: i64 = db
         .connection()
         .query_row("PRAGMA foreign_keys", [], |row| row.get(0))

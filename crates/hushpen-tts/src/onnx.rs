@@ -1,34 +1,7 @@
-//! ONNX Runtime for the Chatterbox models. The worker opens the library at run time, the same
-//! file sherpa-onnx links, and keeps one environment for the whole process.
+//! The ONNX Runtime library that sherpa-onnx links. The worker only reads its version, for
+//! `--check-runtime`.
 
-use ort::environment::Environment;
-use ort::session::Session;
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
-
-static ENVIRONMENT: OnceLock<Environment> = OnceLock::new();
-static OPENING: Mutex<()> = Mutex::new(());
-
-/// The environment of the process. The first call opens `library`; a failed open is tried
-/// again on the next call.
-pub fn environment(library: &Path) -> Result<&'static Environment, String> {
-    if let Some(environment) = ENVIRONMENT.get() {
-        return Ok(environment);
-    }
-    let _opening = OPENING
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(environment) = ENVIRONMENT.get() {
-        return Ok(environment);
-    }
-    let built = ort::init_from(library)
-        .map_err(|problem| format!("cannot open ONNX Runtime: {problem}"))?
-        .with_name("hushpen-tts")
-        .with_telemetry(false)
-        .build()
-        .map_err(|problem| format!("cannot start ONNX Runtime: {}", problem.message()))?;
-    Ok(ENVIRONMENT.get_or_init(|| built))
-}
 
 /// The version of the ONNX Runtime library at `library`, such as `1.28.2`. Its build string
 /// does not hold it, so it is read from the C API.
@@ -61,17 +34,4 @@ pub fn version(library: &Path) -> Result<String, String> {
             .to_string_lossy()
             .into_owned())
     }
-}
-
-/// Opens one graph on the CPU with `threads` threads for each operator.
-pub fn session(environment: &Environment, graph: &Path, threads: usize) -> Result<Session, String> {
-    let failed = |message: &str| format!("cannot open {}: {message}", graph.display());
-    Session::builder(environment)
-        .map_err(|problem| failed(problem.message()))?
-        .with_intra_threads(threads.max(1))
-        .map_err(|problem| failed(problem.message()))?
-        .with_inter_threads(1)
-        .map_err(|problem| failed(problem.message()))?
-        .commit_from_file(graph)
-        .map_err(|problem| failed(problem.message()))
 }

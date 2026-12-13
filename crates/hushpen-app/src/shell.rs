@@ -256,10 +256,6 @@ impl Shell {
                 ReadRequest::Saved => shell.history_changed(cx),
             })
             .detach();
-            // The voice library sheet draws over the window.
-            if let Some(library) = read.read(cx).library().cloned() {
-                cx.observe(&library, |_, _, cx| cx.notify()).detach();
-            }
         }
         self.files = Some(files);
         cx.notify();
@@ -418,11 +414,8 @@ impl Shell {
                 dictionary.update(cx, |dictionary, cx| dictionary.dismiss_preview(cx));
             }
             if let Some(read) = self.read_aloud(cx) {
-                if let Some(library) = read.read(cx).library().cloned() {
-                    library.update(cx, |library, cx| library.dismiss(cx));
-                }
                 // A voice model may have downloaded in Models since Read aloud last looked.
-                if view == View::Manual {
+                if matches!(view, View::Manual | View::Settings) {
                     read.update(cx, |read, cx| read.refresh(cx));
                 }
             }
@@ -1175,15 +1168,6 @@ impl Render for Shell {
                         dictionary::panel::preview_sheet(dictionary, window, cx)
                     })
                     .or_else(|| {
-                        let library = self
-                            .read_aloud(cx)
-                            .filter(|_| self.active == View::Manual)?
-                            .read(cx)
-                            .library()
-                            .cloned()?;
-                        crate::voices::sheet::render(&library, window, cx)
-                    })
-                    .or_else(|| {
                         let devices = self
                             .devices
                             .as_ref()
@@ -1523,7 +1507,7 @@ mod tests {
         click(cx, handle, "sidebar.settings");
         click(cx, handle, "sidebar.settings.audio");
         press(cx, handle, "down");
-        assert!(focused(cx, handle, "sidebar.settings.cleanup"));
+        assert!(focused(cx, handle, "sidebar.settings.readAloud"));
         press(cx, handle, "up");
         assert!(focused(cx, handle, "sidebar.settings.audio"));
 

@@ -1,17 +1,11 @@
-//! Read aloud: text preparation, the speech engine seam, and the system voice of each OS.
+//! Read aloud: text preparation and the speech engine seam.
 //!
 //! An engine speaks one chunk of plain text at a time. `synthesize` splits the text into
 //! chunks, runs the engine on a thread of its own, resamples every chunk to `SAMPLE_RATE`, and
 //! streams the audio with progress, so every engine gets the same streaming and cancel.
 
-#[cfg(any(target_os = "linux", test))]
-mod espeak;
-#[cfg(target_os = "macos")]
-mod macos;
 mod synthesis;
 pub mod text;
-#[cfg(target_os = "windows")]
-mod windows;
 
 pub use synthesis::{SpeechEvent, Synthesis, synthesize};
 pub use text::{MAX_TEXT_BYTES, TextFormat, prepare, read_text_file};
@@ -79,7 +73,7 @@ impl fmt::Display for SpeechError {
 
 impl std::error::Error for SpeechError {}
 
-/// One way to turn text into speech: the system voice here, a voice model in its own child.
+/// One way to turn text into speech, such as the Kokoro model in its own child.
 pub trait SpeechEngine: Send + Sync {
     /// The installed voices, or `SPEECH_UNAVAILABLE` when this engine cannot run here.
     fn voices(&self) -> Result<Vec<Voice>, SpeechError>;
@@ -109,14 +103,4 @@ pub trait SpeechEngine: Send + Sync {
         sink(self.speak(text, voice, speed)?);
         Ok(())
     }
-}
-
-/// The system voice of this OS: AVSpeechSynthesizer on macOS, espeak-ng on Linux.
-pub fn system_engine() -> Box<dyn SpeechEngine> {
-    #[cfg(target_os = "macos")]
-    return Box::new(macos::SystemVoice);
-    #[cfg(target_os = "linux")]
-    return Box::new(espeak::Espeak::default());
-    #[cfg(target_os = "windows")]
-    return Box::new(windows::SystemVoice);
 }
