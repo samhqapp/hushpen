@@ -174,7 +174,7 @@ mod tests {
         }
     }
 
-    /// Five sentences that are one chunk each.
+    /// Five long sentences: at least one chunk each.
     fn five_chunks() -> String {
         (1..=5)
             .map(|n| format!("Sentence {n} {}.", "word ".repeat(40)))
@@ -200,10 +200,12 @@ mod tests {
         let text = five_chunks();
         let synthesis = synthesize(engine.clone(), text.clone(), None, 9.0);
         let events = collect(&synthesis);
-        assert_eq!(events.len(), 6);
-        assert_eq!(events[5], SpeechEvent::Done);
+        let chunks = crate::text::chunks(&text).len();
+        assert!(chunks >= 5);
+        assert_eq!(events.len(), chunks + 1);
+        assert_eq!(events[chunks], SpeechEvent::Done);
         let spoken = engine.spoken.lock().unwrap().clone();
-        for (index, event) in events[..5].iter().enumerate() {
+        for (index, event) in events[..chunks].iter().enumerate() {
             let SpeechEvent::Audio {
                 samples,
                 done,
@@ -212,7 +214,7 @@ mod tests {
             else {
                 panic!("not audio: {event:?}");
             };
-            assert_eq!((*done, *total), (index + 1, 5));
+            assert_eq!((*done, *total), (index + 1, chunks));
             assert_eq!(samples.len(), spoken[index].0.len() * 2);
             assert_eq!(spoken[index].1, MAX_SPEED);
         }

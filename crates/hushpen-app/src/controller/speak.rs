@@ -40,8 +40,20 @@ impl Controller {
     pub fn speaker_changed(&mut self, cx: &mut Context<Self>) {
         if self.reading && !self.reading(cx) {
             self.reading = false;
+            self.sync_escape();
             cx.notify();
         }
+    }
+
+    /// Stops the shortcut reading: the shortcut again, Esc, or Stop on the reading pill.
+    pub fn stop_reading(&mut self, cx: &mut Context<Self>) {
+        self.speaking = None;
+        self.reading = false;
+        if let Some(speaker) = self.speaker.clone() {
+            (speaker.stop)(cx);
+        }
+        self.sync_escape();
+        cx.notify();
     }
 
     /// A reading failed after it started. One the shortcut started shows the flow bar flash.
@@ -49,6 +61,7 @@ impl Controller {
         if !std::mem::take(&mut self.reading) {
             return;
         }
+        self.sync_escape();
         hook::record_event("read", &format!("shortcut failed {SPEECH_FAILED}"));
         self.show_flash(SPEECH_FAILED, message.to_owned());
         cx.notify();
@@ -61,9 +74,7 @@ impl Controller {
             return;
         };
         if (speaker.playing)(cx) {
-            self.speaking = None;
-            self.reading = false;
-            (speaker.stop)(cx);
+            self.stop_reading(cx);
             hook::record_event("read", "shortcut stop");
             return;
         }
@@ -116,6 +127,7 @@ impl Controller {
             Some(text) => match (speaker.speak)(text, cx) {
                 Ok(()) => {
                     self.reading = true;
+                    self.sync_escape();
                     hook::record_event("read", "shortcut play");
                 }
                 Err(message) => {

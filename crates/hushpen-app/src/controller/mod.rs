@@ -885,6 +885,13 @@ impl Controller {
                 changed = true;
                 continue;
             }
+            // A running session keeps Esc; with none, Esc stops the shortcut reading.
+            if event == AppEvent::Esc && self.reading && !self.machine.state().takes_escape() {
+                self.stop_reading(cx);
+                hook::record_event("read", "esc stop");
+                changed = true;
+                continue;
+            }
             if event == AppEvent::CleanSelection {
                 self.clean_selection_pressed(cx);
                 changed = true;

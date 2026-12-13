@@ -71,20 +71,31 @@ fn too_long() -> SpeechError {
     )
 }
 
-/// Splits prepared text into chunks of whole sentences of at most `CHUNK_BYTES`.
+/// The first chunk: about ten words, so the voice starts after a second of work, not after
+/// the whole first sentence.
+const FIRST_CHUNK_BYTES: usize = 60;
+/// Marks after which a long sentence is cut, so each chunk is a whole clause.
+const CLAUSE_MARKS: [char; 3] = [',', ';', ':'];
+
+/// Splits prepared text into chunks of whole sentences. The first chunk is short and the
+/// budget grows by half for each next one, up to `CHUNK_BYTES`, so the next chunk is made
+/// while the ones before it play. A sentence longer than a chunk is cut after a clause.
 pub(crate) fn chunks(text: &str) -> Vec<&str> {
     let mut chunks = Vec::new();
     let (mut start, mut end) = (0, 0);
+    let mut budget = FIRST_CHUNK_BYTES;
     for (offset, sentence) in text.split_sentence_bound_indices() {
         let sentence_end = offset + sentence.len();
-        if sentence_end - start > CHUNK_BYTES && end > start {
+        if sentence_end - start > budget && end > start {
             push_trimmed(&mut chunks, &text[start..end]);
+            budget = (budget * 3 / 2).min(CHUNK_BYTES);
             start = end;
         }
         end = sentence_end;
-        while end - start > CHUNK_BYTES {
-            let cut = word_cut(&text[start..end]);
+        while end - start > budget {
+            let cut = clause_cut(&text[start..end], budget);
             push_trimmed(&mut chunks, &text[start..start + cut]);
+            budget = (budget * 3 / 2).min(CHUNK_BYTES);
             start += cut;
         }
     }
@@ -99,10 +110,28 @@ fn push_trimmed<'a>(chunks: &mut Vec<&'a str>, chunk: &'a str) {
     }
 }
 
-/// Where to cut a sentence longer than a chunk: the last space that fits, or inside a word
-/// when there is none.
-fn word_cut(sentence: &str) -> usize {
-    let limit = sentence.floor_char_boundary(CHUNK_BYTES);
+/// Where to cut a sentence longer than `budget`. A clause may run to half again the budget
+/// (never over `CHUNK_BYTES`): the whole rest when it fits there, else after the last clause
+/// mark within the budget or the first one beyond it. With no clause in reach: the last
+/// space within the budget, or inside a word when there is none.
+fn clause_cut(sentence: &str, budget: usize) -> usize {
+    let stretch = (budget * 3 / 2).min(CHUNK_BYTES);
+    if sentence.trim_end().len() <= stretch {
+        return sentence.len();
+    }
+    let limit = sentence.floor_char_boundary(budget);
+    let marks: Vec<usize> = sentence
+        .char_indices()
+        .filter(|&(at, mark)| {
+            CLAUSE_MARKS.contains(&mark) && sentence[at + 1..].starts_with(char::is_whitespace)
+        })
+        .map(|(at, _)| at + 1)
+        .take_while(|&cut| cut <= stretch)
+        .collect();
+    let within = marks.iter().rev().find(|&&cut| cut <= limit);
+    if let Some(&cut) = within.or(marks.first()) {
+        return cut;
+    }
     match sentence[..limit].rfind(char::is_whitespace) {
         Some(space) if space > 0 => space,
         _ => limit,
@@ -255,15 +284,34 @@ mod tests {
     }
 
     #[test]
-    fn chunks_hold_whole_sentences_up_to_the_limit() {
-        let sentence = "This sentence has exactly fifty bytes in it, yes. ";
-        assert_eq!(sentence.len(), 50);
-        let text = sentence.repeat(13);
+    fn chunks_hold_whole_sentences_and_grow_from_a_short_first_one_to_the_limit() {
+        let sentence = "Short one. ";
+        let text = sentence.repeat(100);
         let parts = chunks(&text);
-        assert_eq!(parts.len(), 3);
-        assert!(parts.iter().all(|part| part.len() <= CHUNK_BYTES));
-        assert!(parts.iter().all(|part| part.ends_with("yes.")));
-        assert_eq!(parts.concat().len(), text.trim().len() - 2);
+        let sizes: Vec<usize> = parts.iter().map(|part| part.len()).collect();
+        // Budgets 60, 90, 135, 202, then 300.
+        assert_eq!(sizes, [54, 87, 131, 197, 296, 296, 32]);
+        assert!(parts.iter().all(|part| part.ends_with("one.")));
+        assert_eq!(parts.join(" "), text.trim());
+    }
+
+    #[test]
+    fn the_first_chunk_is_a_short_clause_and_long_sentences_are_cut_after_clauses() {
+        let text = "When you select a long email and press the read aloud shortcut, Hushpen \
+                    should start talking almost at once, because nobody wants to sit in silence \
+                    while a whole page of text turns into speech before the first word plays. \
+                    The voice model runs on this computer.";
+        let parts = chunks(text);
+        assert_eq!(
+            parts,
+            [
+                "When you select a long email and press the read aloud shortcut,",
+                "Hushpen should start talking almost at once,",
+                "because nobody wants to sit in silence while a whole page of text turns into \
+                 speech before the first word plays.",
+                "The voice model runs on this computer.",
+            ]
+        );
     }
 
     #[test]

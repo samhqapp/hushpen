@@ -504,6 +504,76 @@ mod tests {
         assert!(host.status().is_none(), "listing voices starts no worker");
     }
 
+    /// A paragraph of 150 words, for the time to the first audio.
+    const PARAGRAPH: &str = "When you select a long email and press the read aloud shortcut, \
+        Hushpen should start talking almost at once, because nobody wants to sit in silence \
+        while a whole page of text turns into speech before the first word plays. The voice \
+        model runs on this computer, so every sentence costs real work on the processor. That \
+        is why the reader splits the text into short pieces and speaks the first one while the \
+        rest is still being made. A short opening piece comes out fast, and the longer pieces \
+        that follow have time to finish before the sound reaches them. If the processor is \
+        busy with something else, the reader still keeps a few sentences ready ahead of the \
+        voice, so there are no gaps at all between them. Pressing Escape or the shortcut again stops \
+        the voice straight away, without a click, and the small reading pill closes.";
+
+    /// Measures the time from a read to its first audio with the real Kokoro model, through the
+    /// worker and the chunking of Read aloud. `HUSHPEN_TEST_TTS_DIR` is the model folder,
+    /// `HUSHPEN_TTS_BIN` the worker (debug builds also need `HUSHPEN_TTS_RUNTIME_DIR`).
+    #[test]
+    #[ignore = "needs the Kokoro model and the worker"]
+    fn first_audio_of_a_long_paragraph() {
+        use hushpen_speech::{SpeechEvent, synthesize};
+        use std::time::Instant;
+        let model = PathBuf::from(std::env::var_os("HUSHPEN_TEST_TTS_DIR").unwrap());
+        let program = PathBuf::from(std::env::var_os("HUSHPEN_TTS_BIN").unwrap());
+        let root = tempfile::tempdir().unwrap();
+        let data = DataDir::open(root.path()).unwrap();
+        std::fs::create_dir_all(data.tts_models_dir()).unwrap();
+        std::os::unix::fs::symlink(&model, data.tts_models_dir().join(VoiceModel::Kokoro.id()))
+            .unwrap();
+        let host = Arc::new(TtsHost::with_program(&data, program));
+        let engine = host.engine(VoiceModel::Kokoro);
+        assert_eq!(PARAGRAPH.split_whitespace().count(), 150);
+        let mut warm = Vec::new();
+        for run in 0..6 {
+            let started = Instant::now();
+            let synthesis = synthesize(Arc::clone(&engine), PARAGRAPH.into(), None, 1.0);
+            let (mut first, mut audio) = (None, 0usize);
+            // Playback as the player does it: a piece that comes after the sound ran out
+            // leaves a gap of silence.
+            let (mut played_to, mut gaps) = (0.0f64, 0.0f64);
+            loop {
+                match synthesis.events().recv().unwrap() {
+                    SpeechEvent::Audio { samples, .. } => {
+                        let now = started.elapsed().as_secs_f64();
+                        if first.is_some() && now > played_to {
+                            gaps += now - played_to;
+                        }
+                        first.get_or_insert_with(|| started.elapsed());
+                        played_to = played_to.max(now)
+                            + samples.len() as f64 / f64::from(hushpen_speech::SAMPLE_RATE);
+                        audio += samples.len();
+                    }
+                    SpeechEvent::Done => break,
+                    other => panic!("{other:?}"),
+                }
+            }
+            let first = first.unwrap().as_millis();
+            let total = started.elapsed().as_millis();
+            let seconds = audio as f64 / f64::from(hushpen_speech::SAMPLE_RATE);
+            let gap_ms = (gaps * 1000.0) as u64;
+            println!(
+                "run {run}: first_audio_ms={first} all_ms={total} audio_s={seconds:.1} gap_ms={gap_ms}"
+            );
+            if run > 0 {
+                warm.push(first);
+            }
+        }
+        warm.sort_unstable();
+        println!("warm median first_audio_ms={}", warm[warm.len() / 2]);
+        host.shutdown();
+    }
+
     #[test]
     fn worker_codes_become_read_aloud_codes() {
         let cases = [

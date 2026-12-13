@@ -926,7 +926,13 @@ impl Controller {
         ) {
             self.selection = None;
         }
-        let take_escape = state.takes_escape();
+        self.sync_escape();
+    }
+
+    /// Esc belongs to Hushpen while a session runs or a shortcut reading plays, and to the
+    /// focused app otherwise.
+    pub(super) fn sync_escape(&mut self) {
+        let take_escape = self.machine.state().takes_escape() || self.reading;
         if take_escape != self.esc_taken {
             self.esc_taken = take_escape;
             if let Some(session_active) = &self.session_active {

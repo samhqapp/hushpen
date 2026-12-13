@@ -352,6 +352,41 @@ fn the_processing_wave_stands_where_the_listening_wave_stood(cx: &mut TestAppCon
     assert_eq!(listened.1, processed.1);
 }
 
+#[gpui_kit::test]
+fn the_reading_pill_under_the_pointer_shows_stop_where_finish_stands(cx: &mut TestAppContext) {
+    let mut listening = Props::new(BarState::Listening);
+    listening.levels = vec![0.6; WAVE_BARS];
+    let listened = Drawn::open(cx, listening);
+    let (finish, listened_wave) = (
+        listened.edges(cx, "finish").unwrap(),
+        listened.edges(cx, "wave").unwrap(),
+    );
+    let mut reading = Props::new(BarState::Transcribing);
+    reading.stage = Stage::Speaking;
+    reading.still = true;
+    assert_eq!(
+        Drawn::open(cx, reading.clone()).edges(cx, "stop-reading"),
+        None
+    );
+
+    reading.hover = true;
+    let hovered = Drawn::open(cx, reading);
+    assert_eq!(hovered.edges(cx, "stop-reading"), Some(finish));
+    assert_eq!(
+        hovered.edges(cx, "wave"),
+        Some(listened_wave),
+        "the wave stays"
+    );
+    let stop = cx
+        .update_window(hovered.window, |_, window, _| {
+            window.try_find("flowbar.stop-reading")
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(stop.role(), Some(Role::Button));
+    assert_eq!(stop.label(), Some("Stop reading"));
+}
+
 #[test]
 fn a_turning_wave_starts_from_the_old_bars_and_ends_on_the_new_ones() {
     let mut listening = Props::new(BarState::Listening);
