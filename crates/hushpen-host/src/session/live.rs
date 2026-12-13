@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, BufWriter};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub(super) struct Input {
@@ -17,6 +17,8 @@ pub(super) struct Input {
     writer: WavWriter<BufWriter<File>>,
     bytes: u64,
     until: Instant,
+    /// When the client's last audio arrived, so the log can split host time from transport.
+    finished: Arc<OnceLock<Instant>>,
 }
 
 fn partial_sink(
@@ -90,6 +92,8 @@ impl Input {
         let output = Arc::clone(output);
         let jobs = Arc::clone(jobs);
         let until = Instant::now() + PAIRED_CAPTURE_TIMEOUT;
+        let finished = Arc::new(OnceLock::<Instant>::new());
+        let tail = Arc::clone(&finished);
         std::thread::spawn(move || {
             let _activity = activity;
             let deadline = until + Duration::from_secs(300);
@@ -117,6 +121,9 @@ impl Input {
                 }
             };
             finish_speech(outcome, job, &output);
+            if let Some(at) = tail.get() {
+                log::info!("LIVE_TAIL job={job} ms={}", at.elapsed().as_millis());
+            }
             drop(audio);
             lock(&jobs).remove(&job);
             workers.release(hushpen_core::remote::manage::Part::Speech);
@@ -127,6 +134,7 @@ impl Input {
             writer,
             bytes: 0,
             until,
+            finished,
         })
     }
 
@@ -151,6 +159,7 @@ impl Input {
     }
 
     pub fn finish(self, workers: &Workers) -> io::Result<()> {
+        let _ = self.finished.set(Instant::now());
         self.writer.finalize().map_err(io::Error::other)?;
         workers.speech.finish_live(self.worker_job);
         Ok(())

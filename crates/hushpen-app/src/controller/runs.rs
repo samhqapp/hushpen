@@ -122,7 +122,14 @@ impl Run {
 /// Written by the worker threads of one session.
 #[derive(Default)]
 pub(super) struct Found {
+    /// The recording file is closed with its last audio.
+    pub flushed_at: Option<Instant>,
+    /// The final transcript arrived.
+    pub speech_at: Option<Instant>,
+    pub cleanup_at: Option<Instant>,
+    /// Cleanup ended and the text is ready to insert.
     pub ready_at: Option<Instant>,
+    pub insert_at: Option<Instant>,
     pub decode_ms: Option<u64>,
     pub remote_notice: Option<String>,
     pub duration_ms: Option<i64>,

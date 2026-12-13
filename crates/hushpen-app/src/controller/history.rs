@@ -55,6 +55,42 @@ pub(super) fn network_ms(
         .and_then(|ms| i64::try_from(ms).ok())
 }
 
+/// Milliseconds after Stop at which each step of one dictation happened, such as
+/// `flushed=41 speech=212 cleanup_start=213 cleanup_end=480 insert_start=481 field=530
+/// insert_end=533`. `field_ms` is when the app took the text, counted from the insert start.
+pub(super) fn stage_line(
+    stop: std::time::Instant,
+    found: &super::runs::Found,
+    field_ms: Option<u64>,
+) -> String {
+    use std::fmt::Write;
+    let ms = |at: std::time::Instant| at.saturating_duration_since(stop).as_millis() as u64;
+    let field = found
+        .insert_at
+        .zip(field_ms)
+        .map(|(at, field)| at + std::time::Duration::from_millis(field));
+    let mut line = String::new();
+    for (name, at) in [
+        ("flushed", found.flushed_at),
+        ("speech", found.speech_at),
+        ("cleanup_start", found.cleanup_at),
+        ("cleanup_end", found.ready_at),
+        ("insert_start", found.insert_at),
+        ("field", field),
+        ("insert_end", Some(std::time::Instant::now())),
+    ] {
+        if let Some(at) = at {
+            let _ = write!(
+                line,
+                "{}{name}={}",
+                if line.is_empty() { "" } else { " " },
+                ms(at)
+            );
+        }
+    }
+    line
+}
+
 impl Controller {
     /// The `audio/<id>.wav` path of a row, when the file is there.
     pub fn audio_file(&self, row: &Row) -> Option<PathBuf> {
@@ -93,6 +129,10 @@ impl Controller {
         _cx: &mut Context<Self>,
     ) {
         let (insert_outcome, target_app) = self.insert_summary(session, text.is_some());
+        let field_ms = match &*self.last_insert.lock().unwrap_or_else(|p| p.into_inner()) {
+            Some((owner, _, report)) if *owner == session => report.first_receipt_ms,
+            _ => None,
+        };
         let retention = self.retention();
         let run = self.run_of(session);
         let wav = run.wav.clone().filter(|path| path.is_file());
@@ -102,8 +142,12 @@ impl Controller {
         let created_at = history::now_ms();
         let id = history::new_id(u64::try_from(created_at).unwrap_or(0));
         let speech = run.cancel.as_ref().and_then(|token| token.speech.get());
-        let (detected, ai, segments, decode_ms, process_ms) = {
+        let (detected, ai, segments, decode_ms, process_ms, stages) = {
             let mut found = super::runs::lock(&run.found);
+            let stages = speech.map(|speech| stage_line(speech.started, &found, field_ms));
+            if let Some(stages) = &stages {
+                log::info!("DICTATION_STAGES session={session} {stages}");
+            }
             (
                 found.language.clone(),
                 found.ai.clone(),
@@ -112,6 +156,7 @@ impl Controller {
                 speech.zip(found.ready_at).map(|(speech, ready)| {
                     ready.saturating_duration_since(speech.started).as_millis() as i64
                 }),
+                stages,
             )
         };
         let pending = &run.pending;
@@ -143,6 +188,7 @@ impl Controller {
             transcribe_ms: decode_ms.and_then(|ms| i64::try_from(ms).ok()),
             cleanup_ms: cleanup.compute_ms.and_then(|ms| i64::try_from(ms).ok()),
             network_ms: network_ms(speech_wall, decode_ms, cleanup.network_ms),
+            stages,
             model_id: pending.model_id.clone(),
             language_requested: pending.language_requested.clone(),
             language_detected: detected,
@@ -382,7 +428,8 @@ impl Controller {
                 Ok(()) => {
                     self.drop_finished_audio(id);
                     // The new text is a new chance: hidden suggestions of the row show again.
-                    if let Err(error) = hushpen_store::suggestion::reopen(&self.storage.database, id)
+                    if let Err(error) =
+                        hushpen_store::suggestion::reopen(&self.storage.database, id)
                     {
                         log::warn!("the suggestions of a reprocessed row stay hidden: {error}");
                     }

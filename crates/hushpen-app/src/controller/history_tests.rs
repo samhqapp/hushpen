@@ -124,6 +124,34 @@ fn a_pasted_dictation_makes_one_complete_row_with_its_audio(cx: &mut TestAppCont
     assert_eq!(row.cleanup_ms, None);
     assert_eq!(row.network_ms, None);
     assert!(row.process_ms.is_some());
+    // Every step after Stop, in order, each no earlier than the one before.
+    let stages = row.stages.as_deref().unwrap();
+    let mut steps: Vec<(&str, u64)> = stages
+        .split(' ')
+        .map(|pair| pair.split_once('=').unwrap())
+        .map(|(name, ms)| (name, ms.parse().unwrap()))
+        .collect();
+    let names: Vec<&str> = steps.iter().map(|step| step.0).collect();
+    assert_eq!(
+        names,
+        [
+            "flushed",
+            "speech",
+            "cleanup_start",
+            "cleanup_end",
+            "insert_start",
+            "field",
+            "insert_end"
+        ],
+        "{stages}"
+    );
+    // The fake paste reports its receipt on its own clock, 90 ms after the insert start.
+    assert_eq!(steps[5].1, steps[4].1 + 90, "{stages}");
+    steps.remove(5);
+    assert!(
+        steps.windows(2).all(|pair| pair[0].1 <= pair[1].1),
+        "{stages}"
+    );
     assert_eq!(row.model_id.as_deref(), Some("base"));
     assert_eq!(row.language_requested.as_deref(), Some("auto"));
     assert_eq!(row.language_detected.as_deref(), Some("en"));

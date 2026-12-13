@@ -203,6 +203,10 @@ impl Manager {
                         upload.watcher = crate::link::watch_audio(&spec.wav_path, move || {
                             let _ = sender.send(super::Msg::AudioReady);
                         })
+                        .inspect_err(|error| {
+                            let text = format!("live audio is sent every 25 ms: {error}");
+                            self.log.write(Level::Warn, "NO_FILE_WATCH", &text);
+                        })
                         .ok();
                     }
                     self.remote_upload = Some(upload);

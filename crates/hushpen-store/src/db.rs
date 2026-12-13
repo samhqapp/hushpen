@@ -187,8 +187,13 @@ CREATE TRIGGER suggestion_row_deleted AFTER DELETE ON transcript BEGIN
 END;
 ";
 
+// The wall time of each step after Stop, as the DICTATION_STAGES log line writes it.
+const SCHEMA_V7: &str = "
+ALTER TABLE transcript ADD COLUMN stages TEXT;
+";
+
 pub const MIGRATIONS: &[&str] = &[
-    SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6,
+    SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7,
 ];
 
 /// The `user_version` this build writes.

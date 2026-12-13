@@ -10,6 +10,7 @@ use hushpen_core::llm_prompt::{
     COMMAND_SYSTEM, Profile, Target, Tuned, cleanup_prompt, command_user,
 };
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
@@ -21,6 +22,8 @@ pub struct EndpointCleaner {
     transport: Arc<dyn Transport>,
     config: Config,
     profile: Tuned,
+    /// The last request got an HTTP 4xx that a retry would get again (not 408 or 429).
+    refused: AtomicBool,
 }
 
 impl EndpointCleaner {
@@ -30,7 +33,13 @@ impl EndpointCleaner {
             transport,
             config,
             profile: Tuned::built_in(Profile::General),
+            refused: AtomicBool::new(false),
         }
+    }
+
+    /// True when the last request was refused for good: the same request fails again.
+    pub fn refused(&self) -> bool {
+        self.refused.load(Ordering::Acquire)
     }
 
     pub fn with_profile(self, profile: Tuned) -> Self {
@@ -138,6 +147,9 @@ impl EndpointCleaner {
         } else {
             receiver.recv_timeout((timeout + GRACE).saturating_sub(began.elapsed()))
         };
+        let refused = matches!(&result, Ok(Some(Err(failure)))
+            if matches!(failure.kind, Kind::Status(status) if (400..500).contains(&status) && status != 408 && status != 429));
+        self.refused.store(refused, Ordering::Release);
         match result {
             Ok(None) => Attempt::Cancelled,
             Ok(Some(Ok(text))) => {
@@ -321,6 +333,22 @@ mod tests {
                 Attempt::Failed("ENDPOINT_FAILED".into()),
                 "{kind:?}"
             );
+        }
+    }
+
+    #[test]
+    fn only_a_client_error_that_repeats_marks_the_request_refused() {
+        for (status, refused) in [
+            (400, true),
+            (404, true),
+            (408, false),
+            (429, false),
+            (500, false),
+        ] {
+            let transport = Scripted::new(Err(failure(Kind::Status(status))), Duration::ZERO);
+            let cleaner = cleaner(&transport);
+            cleaner.clean("text", &[], Duration::from_secs(6), &CancelToken::default());
+            assert_eq!(cleaner.refused(), refused, "{status}");
         }
     }
 

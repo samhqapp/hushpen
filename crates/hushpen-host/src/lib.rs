@@ -275,6 +275,17 @@ impl Workers {
         self.owners_waiting[Self::lane(part)].load(Ordering::Acquire) > 0
     }
 
+    /// Waits until `part` is released or `until` passes. [`Workers::release`] wakes it.
+    pub(crate) fn wait_released(&self, part: Part, until: Instant) {
+        let lane = Self::lane(part);
+        let shared = lock(&self.shared[lane]);
+        if self.busy(part).load(Ordering::Acquire)
+            && let Some(left) = until.checked_duration_since(Instant::now())
+        {
+            let _ = self.changed[lane].wait_timeout(shared, left);
+        }
+    }
+
     pub(crate) fn release(&self, part: Part) {
         let lane = Self::lane(part);
         let mut shared = lock(&self.shared[lane]);

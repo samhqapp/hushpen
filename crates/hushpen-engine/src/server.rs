@@ -621,6 +621,9 @@ impl Worker {
             let wake = closed.wake.clone();
             let watcher = crate::link::watch_audio(wav_path, move || {
                 let _ = wake.try_send(());
+            })
+            .inspect_err(|error| {
+                eprintln!("engine: no file watch, live audio is read every 10 ms: {error}")
             });
             let mut source = Recording {
                 reader,
