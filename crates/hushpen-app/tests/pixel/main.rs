@@ -306,9 +306,11 @@ fn selected_view(scene: Scene) -> Option<View> {
         Scene::Dictionary => Some(View::Dictionary),
         Scene::CleanupProfile => Some(View::Settings),
         Scene::Files(_) => Some(View::Manual),
-        Scene::Models | Scene::ModelsBottom | Scene::ModelsSearch | Scene::ModelsNoMatch => {
-            Some(View::Models)
-        }
+        Scene::Models
+        | Scene::ModelsBottom
+        | Scene::ModelsSearch
+        | Scene::ModelsNoMatch
+        | Scene::ModelsCleanupReady => Some(View::Models),
         Scene::Devices | Scene::DevicesBottom => Some(View::Devices),
         // The scrim dims the whole window, so the shell colors do not hold under a sheet.
         Scene::ModelsDetails

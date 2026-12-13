@@ -118,12 +118,17 @@ pub fn ai_model(page: &Page, cx: &mut App) -> Vec<AnyElement> {
     } else {
         "English cleanup with fixed controls"
     };
-    let detail = if local {
+    // A ready model needs no action, so its state joins the subtitle instead of a row of its own.
+    let ready = local && matches!(status, Some(AiStatus::Ready));
+    let mut detail = if local {
         let size = crate::models::panel::format_size(model.bytes());
         format!("{size} · {capabilities}")
     } else {
         format!("Remote · {capabilities}")
     };
+    if ready {
+        detail = format!("{detail} · {}", status_text(status, on));
+    }
     let menu = page.picker_open("cleanup.aiModel", cx).then(|| {
         let choices = offered
             .into_iter()
@@ -147,7 +152,7 @@ pub fn ai_model(page: &Page, cx: &mut App) -> Vec<AnyElement> {
         slots::AI_MODEL,
         menu,
     )];
-    if !local {
+    if !local || ready {
         return rows;
     }
     let can_download = on && matches!(status, Some(AiStatus::NotDownloaded | AiStatus::Failed));

@@ -149,6 +149,8 @@ pub enum Scene {
     ModelsSearch,
     /// A Models query no model matches.
     ModelsNoMatch,
+    /// Models with S1-mini downloaded: "Ready" sits in the AI model row, with no row of its own.
+    ModelsCleanupReady,
     /// The Home language pop-up, which has a hundred options, so it has a search field.
     Menu(MenuShot),
     About,
@@ -395,6 +397,7 @@ impl Scene {
             Scene::ModelsDetails => "models-details".into(),
             Scene::ModelsSearch => "models-search".into(),
             Scene::ModelsNoMatch => "models-search-empty".into(),
+            Scene::ModelsCleanupReady => "models-cleanup-ready".into(),
             Scene::Menu(shot) => format!("menu-{}", shot.key()),
             Scene::About => "about".into(),
             Scene::AboutBottom => "about-bottom".into(),
@@ -446,6 +449,7 @@ impl Scene {
             Scene::ModelsDetails,
             Scene::ModelsSearch,
             Scene::ModelsNoMatch,
+            Scene::ModelsCleanupReady,
             Scene::About,
             Scene::AboutBottom,
             Scene::AboutChecked,
@@ -1207,8 +1211,12 @@ fn seed_models(storage: &Storage) {
 }
 
 fn seed_speech(storage: &Storage, entry: &hushpen_core::catalog::ModelEntry) {
-    let dir = storage.data.whisper_models_dir();
-    std::fs::create_dir_all(&dir).expect("create the models folder");
+    seed_files(&storage.data.whisper_models_dir(), entry);
+}
+
+/// The files of `entry` in `dir` at their full size with a stamp, so the model reads as ready.
+fn seed_files(dir: &std::path::Path, entry: &hushpen_core::catalog::ModelEntry) {
+    std::fs::create_dir_all(dir).expect("create the models folder");
     for file in &entry.files {
         let path = dir.join(&file.file);
         std::fs::File::create(&path)
@@ -1390,6 +1398,12 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
         | Scene::ModelsDetails
         | Scene::ModelsSearch
         | Scene::ModelsNoMatch => seed_models(&storage),
+        Scene::ModelsCleanupReady => {
+            seed_models(&storage);
+            let catalog = hushpen_core::catalog::embedded();
+            let cleanup = catalog.llm("s1-mini").expect("S1-mini in the catalog");
+            seed_files(&storage.data.llm_models_dir(), cleanup);
+        }
         Scene::ModelsDevice => {
             seed_models(&storage);
             seed_devices(&storage);
@@ -1603,7 +1617,10 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                         settings.attach_tuning(tuning, cx);
                         if matches!(
                             scene,
-                            Scene::CleanupProfile | Scene::PromptQwen | Scene::PromptS1
+                            Scene::CleanupProfile
+                                | Scene::PromptQwen
+                                | Scene::PromptS1
+                                | Scene::ModelsCleanupReady
                         ) {
                             settings.attach_ai(
                                 hushpen_app::settings::AiParts {
@@ -1956,7 +1973,7 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             // The queue sits under the drop zone and the options.
             scroll_by(cx, handle, -5_000.0);
         }
-        Scene::Models => click(cx, handle, "sidebar.models"),
+        Scene::Models | Scene::ModelsCleanupReady => click(cx, handle, "sidebar.models"),
         Scene::ModelsBottom => {
             click(cx, handle, "sidebar.models");
             scroll_by(cx, handle, -5_000.0);
