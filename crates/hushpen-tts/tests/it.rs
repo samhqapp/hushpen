@@ -9,7 +9,7 @@
 
 use hushpen_core::error;
 use hushpen_core::kokoro::{
-    FILES, LEXICON_FILE, MIX_DIR, MODEL_ID, SAMPLE_RATE, VOICES_BYTES, VoiceMix,
+    FILES, MIX_DIR, MODEL_FILE, MODEL_ID, SAMPLE_RATE, VOICES_BYTES, VoiceMix,
 };
 use hushpen_core::protocol::write_json;
 use hushpen_core::tts_protocol::{
@@ -35,7 +35,7 @@ fn model_dir() -> PathBuf {
         })
         .unwrap_or_else(|| panic!("set HUSHPEN_TEST_TTS_DIR to the Kokoro model folder"));
     assert!(
-        dir.join(LEXICON_FILE).is_file(),
+        dir.join(MODEL_FILE).is_file(),
         "{} has no model",
         dir.display()
     );

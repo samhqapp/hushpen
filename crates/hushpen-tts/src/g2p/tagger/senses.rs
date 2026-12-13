@@ -401,9 +401,48 @@ pub(super) fn apply(tokens: &[&str], tags: &mut [Tag]) {
                 (false, _) if tag == "VBN" => tag,
                 (false, _) => "VBD",
             },
-            "lead" if !tag.starts_with("VB") && near(i, 3, &METAL) => OTHER_SENSE,
+            // `Produce prices went up.`, `fresh produce stalls`: a noun before a noun. At the start
+            // of a sentence only when a verb follows, so `Produce results quickly.` stays a verb.
+            w if STRESS.contains(&w)
+                && !matches!(w, "house" | "wind" | "tear" | "wound" | "bow" | "lead")
+                && tag.starts_with("VB")
+                && matches!(next_tag, "NN" | "NNS")
+                && if i == 0 || matches!(prev, "." | "!" | "?" | "\"") {
+                    !no_verb_after()
+                } else {
+                    matches!(tags[i - 1], "DT" | "JJ" | "PRP$" | "IN")
+                } =>
+            {
+                "NN"
+            }
+            "lead" | "leads"
+                if (!tag.starts_with("VB") && near(i, 3, &METAL))
+                    || matches!(prev, "pencil" | "pencils") =>
+            {
+                OTHER_SENSE
+            }
+            // `they rowed about money`, `rowing with her`, `rowed over pay`, but not `rowed over
+            // the bay`. The bare verb sense is too rare to guess, so these words must follow.
+            "row" | "rows" | "rowed" | "rowing"
+                if tag.starts_with("VB")
+                    && match word(i + 1) {
+                        "about" => true,
+                        "with" => {
+                            matches!(
+                                word(i + 2),
+                                "him" | "her" | "them" | "me" | "us" | "you" | "each"
+                            )
+                        }
+                        "over" => {
+                            !matches!(tags.get(i + 2), Some(&("DT" | "IN" | "TO" | "RB")) | None)
+                        }
+                        _ => false,
+                    } =>
+            {
+                OTHER_SENSE
+            }
             // Not `a row of seats`, `in a row`, `the front row`, or `row the boat`.
-            "row"
+            "row" | "rows"
                 if tag.starts_with("NN")
                     && (matches!(prev, "a" | "the") || QUARREL.contains(&prev))
                     && word(i + 1) != "of"

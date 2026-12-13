@@ -156,7 +156,7 @@ fn every_embedded_model_has_its_kind_and_its_details() {
                 "{}",
                 entry.id
             );
-            // Kokoro's weights come from its source page, its voices, tokens and lexicon from
+            // Kokoro's weights come from its source page, its voices and tokens from
             // sherpa-onnx's export of the same model (D-28).
             let sherpa = "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0/";
             for file in &entry.files {
@@ -462,12 +462,8 @@ fn the_kokoro_voice_is_pinned_file_by_file_with_every_file_the_worker_opens() {
             687,
             "6ebb6bb288f20f3ae8d004d3c2ca27697da27c037d75e81a60e2a6a663f95425",
         ),
-        (
-            5_956_885,
-            "7daaab53a181be9885b853a8582bf1838186317e5dadacbcef9c426d6fa0da14",
-        ),
     ];
-    // The weights come from onnx-community (D-28); the voices, tokens and lexicon from
+    // The weights come from onnx-community (D-28); the voices and tokens from
     // sherpa-onnx's export, whose voices are the same floats as hexgrad's.
     let weights = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/\
         1939ad2a8e416c0acfeecc08a694d14ef25f2231/onnx/model_q8f16.onnx";
@@ -495,7 +491,7 @@ fn the_kokoro_voice_is_pinned_file_by_file_with_every_file_the_worker_opens() {
             file.url
         );
     }
-    assert_eq!(entry.bytes(), 120_192_117);
+    assert_eq!(entry.bytes(), 114_235_232);
     assert!(entry.info.as_ref().unwrap().ram_peak_bytes < 1_500_000_000);
     assert_eq!(entry.license, "Apache-2.0");
     assert_eq!(entry.languages, Languages::English);
@@ -504,7 +500,11 @@ fn the_kokoro_voice_is_pinned_file_by_file_with_every_file_the_worker_opens() {
 
 #[test]
 fn kokoro_is_the_only_voice_model() {
-    let ids: Vec<_> = embedded().voice.iter().map(|entry| entry.id.as_str()).collect();
+    let ids: Vec<_> = embedded()
+        .voice
+        .iter()
+        .map(|entry| entry.id.as_str())
+        .collect();
     assert_eq!(ids, [crate::kokoro::MODEL_ID]);
 }
 

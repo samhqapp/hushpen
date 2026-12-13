@@ -124,6 +124,17 @@ pub(crate) struct Lexicon {
     silvers: Dict,
 }
 
+/// The second reading of words misaki reads only one way, keyed on [`OTHER_SENSE`]: `lead` the
+/// metal and `row` the argument, with their inflected forms. Both alphabets write them the same.
+const SECOND_SENSES: [(&str, &str); 6] = [
+    ("lead", "lˈɛd"),
+    ("leads", "lˈɛdz"),
+    ("row", "ɹˈW"),
+    ("rows", "ɹˈWz"),
+    ("rowed", "ɹˈWd"),
+    ("rowing", "ɹˈWɪŋ"),
+];
+
 /// Common names whose spelling hides the sound, which misaki's lexicons lack and the unknown-word
 /// model reads by the letters (`Siobhan` as sˈIəbhæn): name, American, British. The lexicon's
 /// own entry wins where it has one.
@@ -197,12 +208,16 @@ impl Lexicon {
             )
         };
         let mut golds = Dict::read(gold);
-        // misaki's gold has one plain reading for these; the tagger's senses pick the other.
-        for (word, other) in [("lead", "lˈɛd"), ("row", "ɹˈW")] {
-            if let Some(Entry::One(ps)) = golds.0.remove(word) {
-                let senses = [("DEFAULT", ps), (OTHER_SENSE, other.into())];
-                let map = senses.map(|(tag, ps)| (tag.into(), Some(ps))).into();
-                golds.0.insert(word.into(), Entry::Tagged(map));
+        let mut silvers = Dict::read(silver);
+        // misaki has one plain reading for these; the tagger's senses pick the other.
+        // `rows` and `rowed` live in silver, so both dictionaries get the patch.
+        for (word, other) in SECOND_SENSES {
+            for dict in [&mut golds, &mut silvers] {
+                if let Some(Entry::One(ps)) = dict.0.remove(word) {
+                    let senses = [("DEFAULT", ps), (OTHER_SENSE, other.into())];
+                    let map = senses.map(|(tag, ps)| (tag.into(), Some(ps))).into();
+                    dict.0.insert(word.into(), Entry::Tagged(map));
+                }
             }
         }
         for (name, us, gb) in NAMES {
@@ -214,7 +229,7 @@ impl Lexicon {
         Self {
             british,
             golds,
-            silvers: Dict::read(silver),
+            silvers,
         }
     }
 
