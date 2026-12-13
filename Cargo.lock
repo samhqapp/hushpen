@@ -3673,6 +3673,7 @@ dependencies = [
  "gpui-kit",
  "gpui-pre-wgpu",
  "gpui-tray",
+ "hound",
  "hushpen-audio",
  "hushpen-core",
  "hushpen-engine",
