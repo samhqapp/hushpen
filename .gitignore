@@ -13,6 +13,8 @@
 tmp/
 scratch/
 data/
+# Pronunciation lexicons are embedded with include_bytes!, so they must be tracked.
+!crates/hushpen-tts/data/
 *.log
 *.local
 .env
