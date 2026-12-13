@@ -136,7 +136,7 @@ fn every_embedded_model_has_its_kind_and_its_details() {
             assert!(info.ram_peak_bytes >= info.ram_idle_bytes, "{}", entry.id);
             assert!(
                 [
-                    "F16", "Q5_0", "Q5_1", "Q4_K", "Q4_K_M", "Q8_0", "INT8"
+                    "F16", "Q5_0", "Q5_1", "Q4_K", "Q4_K_M", "Q8_0", "INT8", "Q8F16"
                 ]
                 .contains(&info.quantization.as_str()),
                 "{} has an unknown quantization",
@@ -156,12 +156,16 @@ fn every_embedded_model_has_its_kind_and_its_details() {
                 "{}",
                 entry.id
             );
+            // Kokoro's weights come from its source page, its voices, tokens and lexicon from
+            // sherpa-onnx's export of the same model (D-28).
+            let sherpa = "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0/";
             for file in &entry.files {
                 let repo = info
                     .source_page
                     .trim_start_matches("https://huggingface.co");
+                let kokoro = entry.id == crate::kokoro::MODEL_ID && file.url.starts_with(sherpa);
                 assert!(
-                    file.url.contains(repo) && file.url.contains("/resolve/"),
+                    (file.url.contains(repo) || kokoro) && file.url.contains("/resolve/"),
                     "{} is not from its source page",
                     file.file
                 );
@@ -447,8 +451,8 @@ fn the_kokoro_voice_is_pinned_file_by_file_with_every_file_the_worker_opens() {
     assert_eq!(files, crate::kokoro::FILES);
     let expect = [
         (
-            114_202_993,
-            "75635ea3b85a32d00094dcdd61a258aba87c160f7c264c304a7b3ae9d734195e",
+            86_033_585,
+            "04c658aec1b6008857c2ad10f8c589d4180d0ec427e7e6118ceb487e215c3cd0",
         ),
         (
             28_200_960,
@@ -463,7 +467,12 @@ fn the_kokoro_voice_is_pinned_file_by_file_with_every_file_the_worker_opens() {
             "7daaab53a181be9885b853a8582bf1838186317e5dadacbcef9c426d6fa0da14",
         ),
     ];
+    // The weights come from onnx-community (D-28); the voices, tokens and lexicon from
+    // sherpa-onnx's export, whose voices are the same floats as hexgrad's.
+    let weights = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/\
+        1939ad2a8e416c0acfeecc08a694d14ef25f2231/onnx/model_q8f16.onnx";
     let repo = "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0/resolve/";
+    assert_eq!(entry.files[0].url, weights);
     for (file, (bytes, sha)) in entry.files.iter().zip(expect) {
         assert_eq!(
             (file.bytes, file.sha256.as_str()),
@@ -471,6 +480,9 @@ fn the_kokoro_voice_is_pinned_file_by_file_with_every_file_the_worker_opens() {
             "{}",
             file.file
         );
+        if file.url == weights {
+            continue;
+        }
         assert!(
             file.url
                 .starts_with(&format!("{repo}57adb37fc0e8d4bd430cfc1b8f8c2294945b9af2/")),
@@ -483,7 +495,7 @@ fn the_kokoro_voice_is_pinned_file_by_file_with_every_file_the_worker_opens() {
             file.url
         );
     }
-    assert_eq!(entry.bytes(), 148_361_525);
+    assert_eq!(entry.bytes(), 120_192_117);
     assert!(entry.info.as_ref().unwrap().ram_peak_bytes < 1_500_000_000);
     assert_eq!(entry.license, "Apache-2.0");
     assert_eq!(entry.languages, Languages::English);
@@ -539,6 +551,12 @@ fn kokoro_replaces_the_first_weights_it_shipped_with() {
     assert_eq!(
         pin.sha256,
         "4b86207ef680e394d8343bee22dfc4c512e5c707c6d9578e3f35ab09bffd6b36"
+    );
+    // The all-int8 weights before the q8f16 ones.
+    let pin = model.old_pin_of_size(114_202_993).unwrap();
+    assert_eq!(
+        pin.sha256,
+        "75635ea3b85a32d00094dcdd61a258aba87c160f7c264c304a7b3ae9d734195e"
     );
     assert_eq!(model.old_pin_of_size(model.bytes), None);
     assert!(

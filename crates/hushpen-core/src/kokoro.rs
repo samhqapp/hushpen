@@ -4,14 +4,19 @@
 //! English lexicon the entry ships, and only the English voices are offered. The British voices
 //! read with the same lexicon.
 //!
-//! The v1.0 weights include the 2026-10-26 int8 fix: the two STFT convolutions stay in
-//! float32, so their phase calculation cannot divide quantized zero by zero.
+//! The weights are Kokoro v1.0 from onnx-community, `model_q8f16`: int8 matrix weights with
+//! float16 everywhere else. sherpa-onnx's own all-int8 export lost 6 dB at 1-3 kHz and added
+//! low rumble and DC against the original model; this one is within 2-4 dB flat (D-28).
 
 pub mod search;
 
 /// The catalog id of the model, also its folder in `models/tts/`.
 pub const MODEL_ID: &str = "kokoro-82m-int8";
+/// The pinned weights, which carry no sherpa-onnx metadata.
 pub const MODEL_FILE: &str = "model.int8.onnx";
+/// The copy of [`MODEL_FILE`] with sherpa-onnx's metadata added, which the worker writes next
+/// to it and loads.
+pub const RUN_MODEL_FILE: &str = "model.sherpa.onnx";
 pub const VOICES_FILE: &str = "voices.bin";
 pub const TOKENS_FILE: &str = "tokens.txt";
 pub const LEXICON_FILE: &str = "lexicon-us-en.txt";

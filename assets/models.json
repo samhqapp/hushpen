@@ -207,18 +207,22 @@
       "description": "Natural English voices for Read aloud, made on this computer.",
       "speed": 4,
       "accuracy": 4,
-      "quantization": "INT8",
-      "ram_idle_bytes": 370000000,
-      "ram_peak_bytes": 570000000,
+      "quantization": "Q8F16",
+      "ram_idle_bytes": 310000000,
+      "ram_peak_bytes": 520000000,
       "recommended_for": "Reading text and files aloud in English",
-      "source_page": "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0",
+      "source_page": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX",
       "files": [
         {
           "file": "model.int8.onnx",
-          "bytes": 114202993,
-          "sha256": "75635ea3b85a32d00094dcdd61a258aba87c160f7c264c304a7b3ae9d734195e",
-          "url": "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0/resolve/57adb37fc0e8d4bd430cfc1b8f8c2294945b9af2/model.int8.onnx",
+          "bytes": 86033585,
+          "sha256": "04c658aec1b6008857c2ad10f8c589d4180d0ec427e7e6118ceb487e215c3cd0",
+          "url": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231/onnx/model_q8f16.onnx",
           "replaces": [
+            {
+              "bytes": 114202993,
+              "sha256": "75635ea3b85a32d00094dcdd61a258aba87c160f7c264c304a7b3ae9d734195e"
+            },
             {
               "bytes": 114203756,
               "sha256": "4b86207ef680e394d8343bee22dfc4c512e5c707c6d9578e3f35ab09bffd6b36"

@@ -28,6 +28,10 @@ const MAX_ACRONYM: usize = 6;
 
 /// The phonemes before which `the` is `ði`, not `ðə`.
 const VOWELS: &str = "AIOWYaeiouæɑɒɔəɛɜɪʊʌᵊᵻɐ";
+/// The vowels misaki places a stress mark before (its `VOWELS`).
+const STRESS_VOWELS: &str = "AIOQWYaiuæɑɒɔəɛɜɪʊʌᵻ";
+/// Titles whose period is not the end of a sentence: `Dr. Patel` reads on without a stop.
+const TITLES: [&str; 6] = ["dr", "mr", "mrs", "ms", "prof", "vs"];
 /// The phonemes before a final `t` that American English reads as a flap: `waited` is
 /// `wˈAɾᵻd`.
 const FLAP_BEFORE: &str = "AIOWYiuæɑəɛɪɹʊʌ";
@@ -44,6 +48,8 @@ enum Piece {
     Word(String),
     /// `the`, whose sound depends on the word after it.
     The,
+    /// `to`, likewise: `tə` before a consonant, `tʊ` before a vowel, `tu` before a pause.
+    To,
     Mark(char),
 }
 
@@ -77,7 +83,15 @@ impl Lexicon {
         for (index, piece) in pieces.iter().enumerate() {
             match piece {
                 Piece::Word(phonemes) => out.word(phonemes),
-                Piece::The => out.word(the(pieces.get(index + 1))),
+                Piece::The => out.word(match next_vowel(pieces.get(index + 1)) {
+                    Some(true) => "ði",
+                    _ => "ðə",
+                }),
+                Piece::To => out.word(match next_vowel(pieces.get(index + 1)) {
+                    Some(true) => "tʊ",
+                    Some(false) => "tə",
+                    None => "tu",
+                }),
                 Piece::Mark(mark) => out.mark(*mark),
             }
         }
@@ -103,6 +117,14 @@ impl Lexicon {
                 let word: String = chars[at..end].iter().collect();
                 self.word(&word, &mut pieces);
                 at = end;
+                let title = TITLES.contains(&word.to_lowercase().as_str());
+                if title
+                    && chars.get(at) == Some(&'.')
+                    && chars.get(at + 1).is_some_and(|c| c.is_whitespace())
+                    && chars[at + 1..].iter().any(|c| c.is_alphanumeric())
+                {
+                    at += 1;
+                }
                 continue;
             }
             let next_is_digit = chars.get(at + 1).is_some_and(char::is_ascii_digit);
@@ -134,8 +156,14 @@ impl Lexicon {
     }
 
     fn word(&self, word: &str, pieces: &mut Vec<Piece>) {
-        if word.eq_ignore_ascii_case("the") {
-            return pieces.push(Piece::The);
+        // misaki's special cases for words the lexicon reads too strongly.
+        match word {
+            "the" | "The" | "THE" => return pieces.push(Piece::The),
+            "to" | "To" | "TO" => return pieces.push(Piece::To),
+            "I" => return pieces.push(Piece::Word("ˌI".to_owned())),
+            "an" | "An" => return pieces.push(Piece::Word("ɐn".to_owned())),
+            "vs" | "Vs" => return self.word("versus", pieces),
+            _ => {}
         }
         let letters = word.chars().count();
         let capitals = word.chars().all(char::is_uppercase);
@@ -144,7 +172,7 @@ impl Lexicon {
             return self.spell(word, pieces);
         }
         if let Some(phonemes) = self.pronounce(word) {
-            return pieces.push(Piece::Word(phonemes));
+            return pieces.push(Piece::Word(capital_stress(word, phonemes)));
         }
         if let Some(stem) = word
             .strip_suffix("'s")
@@ -289,16 +317,39 @@ impl Lexicon {
     }
 }
 
-/// `ði` before a vowel, `ðə` before anything else.
-fn the(next: Option<&Piece>) -> &'static str {
-    let vowel = match next {
-        Some(Piece::Word(phonemes)) => phonemes
-            .chars()
-            .find(|c| !STRESS.contains(c))
-            .is_some_and(|c| VOWELS.contains(c)),
-        _ => false,
+/// Whether the next word starts with a vowel sound; `None` before a mark or the end.
+fn next_vowel(next: Option<&Piece>) -> Option<bool> {
+    match next {
+        Some(Piece::Word(phonemes)) => Some(
+            phonemes
+                .chars()
+                .find(|c| !STRESS.contains(c))
+                .is_some_and(|c| VOWELS.contains(c)),
+        ),
+        Some(Piece::The | Piece::To) => Some(false),
+        _ => None,
+    }
+}
+
+/// misaki's stress for a word with capitals: an unstressed `She` gets a secondary stress, an
+/// all-capitals word a primary one. Kokoro learned its sentence starts and names that way.
+fn capital_stress(word: &str, phonemes: String) -> String {
+    if word.chars().all(|c| !c.is_uppercase()) || phonemes.contains(STRESS) {
+        // An all-capitals word with only a secondary stress gets a primary one.
+        if word.chars().all(|c| !c.is_lowercase()) && !phonemes.contains('ˈ') {
+            return phonemes.replace('ˌ', "ˈ");
+        }
+        return phonemes;
+    }
+    let mark = if word.chars().all(|c| !c.is_lowercase()) {
+        'ˈ'
+    } else {
+        'ˌ'
     };
-    if vowel { "ði" } else { "ðə" }
+    match phonemes.find(|c| STRESS_VOWELS.contains(c)) {
+        Some(at) => format!("{}{mark}{}", &phonemes[..at], &phonemes[at..]),
+        None => phonemes,
+    }
 }
 
 fn last_two(phonemes: &str) -> (Option<char>, Option<char>) {
@@ -453,7 +504,13 @@ impl Sentences {
         if !self.current.is_empty() {
             self.current.push(' ');
         }
-        self.current.push_str(phonemes);
+        // Kokoro v1.0 learned the American flap as `T` and the glottal stop as `t` (misaki
+        // writes them so for every model before 2.0); its `ɾ` is the Spanish tap.
+        self.current.extend(phonemes.chars().map(|c| match c {
+            'ɾ' => 'T',
+            'ʔ' => 't',
+            c => c,
+        }));
         self.words += 1;
         self.phonemes += count + 1;
     }
@@ -546,7 +603,7 @@ mod tests {
         );
         assert_eq!(
             one(&lexicon, "Wait... what - now \u{2014} ok"),
-            "<wait>… <what>— <now>— <ok>"
+            "<wˌait>… <what>— <now>— <ok>"
         );
         assert!(lexicon.sentences(" ... !? ").is_empty());
         assert!(lexicon.sentences("").is_empty());
@@ -571,11 +628,11 @@ mod tests {
         let lexicon = common();
         assert_eq!(
             one(&lexicon, "Meet at 3:30 on 12 March 2025."),
-            "<meet> <at> <three> <thirty> <on> <twelve> <march> <twenty> <twenty> <five>."
+            "<meet> <at> <three> <thirty> <on> <twelve> <mˌarch> <twenty> <twenty> <five>."
         );
         assert_eq!(
             one(&lexicon, "It costs $45.99, 50% off."),
-            "<it> <costs> <forty> <five> <dollars> <and> <ninety> <nine> <cents>, <fifty> \
+            "<ˌit> <costs> <forty> <five> <dollars> <and> <ninety> <nine> <cents>, <fifty> \
              <percent> <off>."
         );
         assert_eq!(
@@ -591,11 +648,11 @@ mod tests {
         let lexicon = common();
         assert_eq!(
             one(&lexicon, "Smith's iPhone runs macOS"),
-            "<smith>z <i> <phone> <runs> <mac> <o> <s>"
+            "<smˌith>z <i> <phone> <runs> <mac> <o> <s>"
         );
         assert_eq!(
             one(&lexicon, "Hushpen on GitHub's API"),
-            "<hush><pen> <on> <git> <hub>z <a> <p> <i>"
+            "<hush><pen> <on> <gˌit> <hˌub>z <a> <p> <i>"
         );
         assert_eq!(one(&lexicon, "xq & (ok)"), "<x> <q> <and> <ok>");
         assert_eq!(one(&lexicon, "OS and us"), "<o> <s> <and> <us>");
@@ -604,7 +661,7 @@ mod tests {
                 &lexicon,
                 "Caf\u{e9} \u{4f60}\u{597d} \u{f8}x \u{201c}ok\u{201d}"
             ),
-            "<cafe> <x> <ok>"
+            "<cˌafe> <x> <ok>"
         );
     }
 
@@ -644,6 +701,34 @@ mod tests {
             "ðə bˈɑks, ði ˈOpᵊn bˈɑks"
         );
         assert_eq!(one(&lexicon, "a box"), "ɐ bˈɑks");
+    }
+
+    /// Each case is the output of misaki (Kokoro's own front end) for the same text.
+    #[test]
+    fn function_words_flaps_capitals_and_titles_read_as_misaki_does() {
+        let lexicon = Lexicon::new([
+            ("she", "ʃi"),
+            ("i", "ˈI"),
+            ("to", "tu"),
+            ("an", "æn"),
+            ("run", "ɹˈʌn"),
+            ("eat", "ˈit"),
+            ("meeting", "mˈiɾɪŋ"),
+            ("dr", "dˈɑktəɹ"),
+            ("smith", "smˈɪθ"),
+            ("left", "lˈɛft"),
+            ("versus", "vˈɜɹsəs"),
+            ("nasa", "nˌæsə"),
+        ]);
+        assert_eq!(
+            one(&lexicon, "She run to run, I run to eat an eat to."),
+            "ʃˌi ɹˈʌn tə ɹˈʌn, ˌI ɹˈʌn tʊ ˈit ɐn ˈit tu."
+        );
+        assert_eq!(one(&lexicon, "the meeting"), "ðə mˈiTɪŋ");
+        assert_eq!(
+            lexicon.sentences("Dr. Smith left. Smith vs NASA."),
+            ["dˈɑktəɹ smˈɪθ lˈɛft.", "smˈɪθ vˈɜɹsəs nˈæsə."]
+        );
     }
 
     #[test]
