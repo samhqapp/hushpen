@@ -3,9 +3,11 @@
 //! `hushpen-core`.
 
 pub mod backend;
+pub mod clean;
 pub mod entry;
 pub mod kokoro;
 pub mod mix;
+mod model_file;
 mod numbers;
 pub mod onnx;
 pub mod phonemes;

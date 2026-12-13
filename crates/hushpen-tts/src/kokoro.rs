@@ -1,7 +1,9 @@
 //! The Kokoro model on sherpa-onnx: the worker's real backend.
 
 use crate::backend::{Backend, CancelFlag, JobError, LoadError, LoadSpec, Session};
+use crate::clean::Cleaner;
 use crate::mix;
+use crate::model_file;
 use crate::phonemes::Lexicon;
 use crate::sherpa::{Api, KokoroFiles, Tts};
 use hushpen_core::error::{SPEECH_FAILED, SPEECH_VOICE_MISSING};
@@ -49,10 +51,11 @@ impl Backend for SherpaBackend {
         }
         let api = self.api().map_err(failed)?;
         let lexicon = Lexicon::read(&spec.dir.join(LEXICON_FILE)).map_err(failed)?;
+        let model = model_file::runnable(&spec.dir.join(MODEL_FILE)).map_err(failed)?;
         let voices = spec.dir.join(VOICES_FILE);
         let mut session = KokoroSession {
             api,
-            model: spec.dir.join(MODEL_FILE),
+            model,
             tokens: spec.dir.join(TOKENS_FILE),
             mixes: spec
                 .dir
@@ -160,6 +163,8 @@ impl Session for KokoroSession {
             code: SPEECH_FAILED,
             detail,
         };
+        let mut cleaner = Cleaner::new();
+        let mut cleaned = Vec::new();
         let result = self.load_voices(&file).map_err(failed)?.generate(
             &sentences,
             speaker,
@@ -168,7 +173,10 @@ impl Session for KokoroSession {
                 if cancel.is_cancelled() {
                     return false;
                 }
-                sink(samples);
+                cleaned.clear();
+                cleaned.extend_from_slice(samples);
+                cleaner.run(&mut cleaned);
+                sink(&cleaned);
                 true
             },
         );
