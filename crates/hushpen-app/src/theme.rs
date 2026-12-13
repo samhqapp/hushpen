@@ -682,14 +682,15 @@ fn apply(cx: &mut App) {
         theme.font_family = FONT_FAMILY.into();
         theme.radius = px(radius::BUTTON);
         theme.radius_lg = px(radius::GROUP);
-        // A focused field keeps a thin accent border and no glow around it.
+        // No focus ring or border on any kit control (fields, text areas, sliders): the caret
+        // or the house fill shows focus.
         theme.focus_ring = false;
         theme.colors.background = palette.content.into();
         theme.colors.foreground = palette.label.into();
         theme.colors.muted_foreground = palette.label_secondary.into();
         theme.colors.border = palette.separator.into();
         theme.colors.input = palette.separator.into();
-        theme.colors.ring = palette.accent.into();
+        theme.colors.ring = gpui_kit::transparent_black().into();
         theme.colors.popover = palette.menu.into();
         theme.colors.popover_foreground = palette.label.into();
         theme.colors.sidebar = palette.sidebar.into();

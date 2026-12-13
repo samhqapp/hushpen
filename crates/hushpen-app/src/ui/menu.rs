@@ -783,13 +783,7 @@ fn option_row(
         .text_color(palette.label)
         .cursor_pointer()
         .hover(move |style| style.bg(palette.hover()))
-        .focus_visible(move |style| {
-            if actions {
-                style.bg(palette.hover())
-            } else {
-                style.border_color(palette.accent)
-            }
-        })
+        .focus_visible(move |style| style.bg(palette.hover()))
         .on_click(on_click)
         .children((!actions).then_some(check));
     let badge =

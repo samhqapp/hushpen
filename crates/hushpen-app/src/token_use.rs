@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 /// Where a token may be used: a file under `src`, the function that holds the use, the token.
 /// A use inside `focus_visible(..)` is a focus ring and is allowed anywhere.
-const ALLOWED: [(&str, &str, &str); 38] = [
+const ALLOWED: [(&str, &str, &str); 37] = [
     // The drop zone outlines in it while files are dragged over the window, as a drop target.
     ("import/panel.rs", "drop_zone", "accent"),
     // The default button fills with it; the plain button is a link and takes it for text.
@@ -16,8 +16,6 @@ const ALLOWED: [(&str, &str, &str); 38] = [
     // The track of a switch that is on, and the filled part of a slider.
     ("ui/controls.rs", "switch", "accent"),
     ("ui/controls.rs", "slider", "accent"),
-    // The option's focus ring is inside a multi-line focus_visible closure.
-    ("ui/menu.rs", "option_row", "accent"),
     // The recorder that waits for keys has the focus ring while it waits.
     ("shortcuts/panel.rs", "shortcut_row", "accent"),
     // Status words: Ready, Failed. The warning token also colors the attention icon.
