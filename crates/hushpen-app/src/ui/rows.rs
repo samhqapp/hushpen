@@ -325,7 +325,7 @@ pub fn meter_row(palette: Palette, view: &str, levels: &[f32], listening: bool) 
         .into_any_element()
 }
 
-/// A row that works like a button: the hover fill, the ring under keyboard focus, and the click.
+/// A row that works like a button: the hover fill, the same fill under keyboard focus, and the click.
 /// Add the text and the trailing glyph as children.
 pub fn press_row<F: Fn(&mut Window, &mut App) + 'static>(
     palette: Palette,
@@ -341,16 +341,15 @@ pub fn press_row<F: Fn(&mut Window, &mut App) + 'static>(
         .test_support()
         .role(Role::Button)
         .aria_label(label)
-        .px(px(size::ROW_PADDING - size::FOCUS_RING))
-        .border_2()
-        .border_color(gpui_kit::transparent_black());
+        // The room the old 2 px focus ring took, so the row keeps its height.
+        .py(px(space::SM));
     if enabled {
         let on_click = move |_: &ClickEvent, window: &mut Window, cx: &mut App| press(window, cx);
         element
             .track_focus(focus)
             .cursor_pointer()
             .hover(move |style| style.bg(palette.hover()))
-            .focus_visible(move |style| style.border_color(palette.accent))
+            .focus_visible(move |style| style.bg(palette.hover()))
             .on_click(on_click)
     } else {
         element.text_color(palette.label_tertiary)

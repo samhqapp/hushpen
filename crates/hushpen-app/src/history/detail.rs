@@ -17,7 +17,6 @@ use gpui_kit::assets::IconName;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Entity, FocusHandle, InteractiveElement, IntoElement,
     KeyDownEvent, ParentElement, Pixels, Role, StatefulInteractiveElement, Styled, Window, div, px,
-    transparent_black,
 };
 use hushpen_core::{catalog, language};
 use hushpen_store::history::Row;
@@ -610,14 +609,12 @@ fn player_row(palette: Palette, history: &Entity<History>, id: &str, player: Pla
                 .flex_1()
                 .min_w_0()
                 .h(px(size::BUTTON_HEIGHT))
-                .px(px(size::FOCUS_RING))
+                .px(px(space::XS))
                 .flex()
                 .items_center()
                 .rounded(px(radius::BUTTON))
-                .border_2()
-                .border_color(transparent_black())
                 .cursor_pointer()
-                .focus_visible(move |style| style.border_color(palette.accent))
+                .focus_visible(move |style| style.bg(palette.focus()))
                 .on_click(seek_to)
                 .on_key_down(seek_by_key)
                 .child(track),

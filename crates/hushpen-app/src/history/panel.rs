@@ -19,7 +19,7 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, Entity, FocusHandle, FontFeatures, InteractiveElement,
     IntoElement, KeyDownEvent, ParentElement, RenderOnce, Role, StatefulInteractiveElement, Styled,
-    Window, div, px, svg, transparent_black,
+    Window, div, px, svg,
 };
 
 use hushpen_core::export::Format;
@@ -883,13 +883,11 @@ fn entry_row(
         .flex()
         .items_center()
         .gap(px(ui::ROW_GAP))
-        .px(px(size::ROW_PADDING - size::FOCUS_RING))
-        .border_2()
-        .border_color(transparent_black())
+        .px(px(size::ROW_PADDING))
         .cursor_pointer()
         .on_hover(on_hover)
         .active(move |style| style.bg(palette.selection))
-        .focus_visible(move |style| style.border_color(palette.accent))
+        .focus_visible(move |style| style.bg(palette.hover()))
         .on_click(on_click)
         .on_key_down(on_key);
     let id = hook::indexed("history", "name", index);
@@ -929,7 +927,7 @@ fn entry_row(
             )
         }))
     });
-    // The line sits outside the focus ring, so it spans the group like every other line.
+    // The line sits outside the focus fill, so it spans the group like every other line.
     div()
         .h(px(ROW_HEIGHT))
         .w_full()

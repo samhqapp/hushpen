@@ -27,7 +27,6 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, ExternalPaths, FocusHandle,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
     Point, Render, Role, ScrollHandle, StatefulInteractiveElement, Styled, Window, div, px, svg,
-    transparent_black,
 };
 use serde_json::json;
 use std::rc::Rc;
@@ -719,7 +718,6 @@ fn nav_row(
     focus: &FocusHandle,
 ) -> impl StatefulInteractiveElement + Styled + IntoElement + use<> {
     {
-        // The 2 px border is always there so the focus ring never shifts the row.
         let item = div()
             .id(id)
             .test_support()
@@ -732,14 +730,19 @@ fn nav_row(
             .w_full()
             .h(px(size::NAV_ITEM_HEIGHT))
             .flex_none()
-            .px(px(size::NAV_ITEM_PADDING - size::FOCUS_RING))
+            .px(px(size::NAV_ITEM_PADDING))
             .rounded(px(radius::SELECTION))
-            .border_2()
-            .border_color(transparent_black())
             .cursor_pointer()
             .text_token(BODY)
             .text_color(palette.label)
-            .focus_visible(move |style| style.border_color(palette.accent));
+            // Keyboard focus is a fill a step above the row's own (D-32).
+            .focus_visible(move |style| {
+                style.bg(if active {
+                    palette.focus()
+                } else {
+                    palette.hover()
+                })
+            });
         let item = if active {
             item.bg(palette.selection)
         } else {
