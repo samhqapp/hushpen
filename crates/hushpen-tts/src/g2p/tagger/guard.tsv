@@ -1,0 +1,77 @@
+# 50 homograph cases: case, expected phonemes, target index, spaCy tokens.
+# gold rows: misaki 0.9.4 us_gold.json entries (Apache-2.0) of the target words.
+case	ɹˈɛd	3	Last night she read three chapters in one sitting .
+case	ɹˈid	3	I ca n't read your handwriting .
+case	jˈust	1	I used to hate vegetables .
+case	jˈuzd	3	The room is used for storage .
+case	mInˈut	4	The sensor picks up minute changes in pressure .
+case	mˈɪnət	5	The train leaves in a minute .
+case	bˈæs	3	We grilled the bass for dinner .
+case	bˈAs	1	The bass player was late .
+case	tˈɪɹ	2	A single tear slid down his face .
+case	tˈɛɹ	4	Careful , you might tear your sleeve .
+case	bˈO	7	He tied his shoes with a double bow .
+case	bˈW	5	The pianist stood up to bow .
+case	lˈIv	5	The concert will be broadcast live .
+case	lˈɪv	1	Penguins live in the southern hemisphere .
+case	klˈOs	2	We live close to a park .
+case	klˈOz	4	Do n't forget to close the gate .
+case	jˈus	1	The use of phones is not allowed here .
+case	jˈuz	5	This app is easy to use .
+case	ɹˈɛkəɹd	3	There is no record of the payment .
+case	ɹəkˈɔɹd	3	The device can record up to ten hours .
+case	pɹˈɛzᵊnt	1	The present was wrapped in gold paper .
+case	pɹizˈɛnt	3	The team will present its findings next week .
+case	ˈɑbʤəkt	1	The object was too heavy to lift .
+case	əbʤˈɛkt	2	My neighbors object to the new fence .
+case	wˈɪnd	1	The wind picked up after sunset .
+case	wˈInd	1	Please wind the rope around the post .
+case	wˈund	4	The doctor stitched the wound .
+case	wˈWnd	1	He wound the old watch before bed .
+case	kəntˈɛnt	3	The baby seemed content after eating .
+case	kˈɑntɛnt	3	We review all content before it goes live .
+case	ˌʌpsˈɛt	3	Do n't be upset with me .
+case	ˈʌpsˌɛt	4	It was the biggest upset of the tournament .
+case	lˈɜɹnɪd	1	The learned judge cited an old case .
+case	lˈɜɹnd	1	She learned French in Paris .
+case	ɹˈɛfjˌus	3	The truck collects refuse from the street .
+case	ɹəfjˈuz	2	Some patients refuse treatment .
+case	kˈɑntɹˌækt	1	The contract ends in June .
+case	kəntɹˈækt	1	Muscles contract and relax during exercise .
+case	kˈɑnflˌɪkt	3	There is a conflict in my schedule .
+case	kənflˈɪkt	2	Their stories conflict on several points .
+case	pɹˈɑɡɹəs	4	We are tracking our progress each week .
+case	pɹəɡɹˈɛs	1	Patients progress through three stages .
+case	hˈWs	1	The house needs a new roof .
+case	hˈWz	3	This building will house fifty students .
+case	dˈɛzəɹt	1	The desert gets cold at night .
+case	dəzˈɜɹt	2	Do n't desert me now .
+case	lˈIvz	4	The flood changed their lives forever .
+case	lˈɪvz	1	Who lives in that big house ?
+case	ɹˈɛkəɹdz	2	Old vinyl records are popular again .
+case	ɹəkˈɔɹdz	1	He records every lecture on his phone .
+gold	bass	ADJ=bˈAs DEFAULT=bˈæs
+gold	bow	DEFAULT=bˈO VERB=bˈW
+gold	close	DEFAULT=klˈOs NOUN=klˈOz VERB=klˈOz
+gold	conflict	DEFAULT=kˈɑnflˌɪkt VERB=kənflˈɪkt
+gold	content	DEFAULT=kəntˈɛnt NOUN=kˈɑntɛnt
+gold	contract	DEFAULT=kˈɑntɹˌækt VERB=kəntɹˈækt
+gold	desert	DEFAULT=dˈɛzəɹt VERB=dəzˈɜɹt
+gold	house	DEFAULT=hˈWs VERB=hˈWz
+gold	learned	ADJ=lˈɜɹnɪd DEFAULT=lˈɜɹnd
+gold	live	DEFAULT=lˈIv VERB=lˈɪv
+gold	lives	DEFAULT=lˈIvz VERB=lˈɪvz
+gold	minute	ADJ=mInˈut DEFAULT=mˈɪnət
+gold	object	DEFAULT=ˈɑbʤəkt VERB=əbʤˈɛkt
+gold	present	DEFAULT=pɹˈɛzᵊnt VERB=pɹizˈɛnt
+gold	progress	DEFAULT=pɹˈɑɡɹəs VERB=pɹəɡɹˈɛs
+gold	read	ADJ=ɹˈɛd DEFAULT=ɹˈid VBD=ɹˈɛd VBN=ɹˈɛd VBP=ɹˈɛd
+gold	record	DEFAULT=ɹˈɛkəɹd VERB=ɹəkˈɔɹd
+gold	records	DEFAULT=ɹˈɛkəɹdz VERB=ɹəkˈɔɹdz
+gold	refuse	DEFAULT=ɹəfjˈuz NOUN=ɹˈɛfjˌus
+gold	tear	DEFAULT=tˈɪɹ VERB=tˈɛɹ
+gold	upset	DEFAULT=ˌʌpsˈɛt NOUN=ˈʌpsˌɛt
+gold	use	DEFAULT=jˈuz NOUN=jˈus
+gold	used	DEFAULT=jˈuzd VBD=jˈust
+gold	wind	DEFAULT=wˈɪnd VERB=wˈInd
+gold	wound	DEFAULT=wˈund VBD=wˈWnd VBN=wˈWnd VBP=wˈWnd
