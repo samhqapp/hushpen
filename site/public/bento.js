@@ -165,11 +165,11 @@
   // Read aloud: Kokoro's Mix with slider runs from 10% to 90% in steps of ten
   const ra = document.querySelector('[data-read]');
   if (ra) {
-    const w = ra.querySelector('.ra-w'), sl = ra.querySelector('.ra-sl'), pct = ra.querySelector('.ra-v b');
+    const w = ra.querySelector('.ra-w'), sl = ra.querySelector('.ra-sl');
     let seed = 9;
     const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     w.innerHTML = Array.from({ length: 36 }, (_, i) => `<i style="--n:${i};--r:${rnd().toFixed(2)};--h:${(0.25 + 0.75 * rnd()).toFixed(2)}"></i>`).join('');
-    const mix = p => { pct.textContent = p + '%'; sl.style.setProperty('--v', ((p - 10) / 80).toFixed(3)); };
+    const mix = p => { sl.style.setProperty('--v', ((p - 10) / 80).toFixed(3)); };
     const STEPS = [30, 50, 70, 50];
     let n = 0;
     mix(30);
@@ -255,4 +255,14 @@
       },
     }));
   });
+
+  // Read aloud homographs: one sentence at a time, while the pill reads it
+  const hg = document.querySelector('[data-hg]');
+  if (hg && window.FlowBar) {
+    const lines = [...hg.querySelectorAll('.hg-ln')], dots = [...hg.querySelectorAll('.hg-dots i')];
+    const fb = FlowBar.create(hg.querySelector('[data-fb]'), { scale: 2, state: 'reading', seed: 3 });
+    let on = 0;
+    const show = i => { lines.forEach((l, j) => { l.classList.toggle('on', j === i); l.classList.toggle('was', j === on); }); dots.forEach((d, j) => d.classList.toggle('on', j === i)); on = i; };
+    loop(hg, async () => { fb.quiet = false; await hold(hg, 1450); fb.quiet = true; await hold(hg, 450); show((on + 1) % lines.length); });
+  }
 })();
