@@ -205,7 +205,6 @@ impl TtsHost {
             client.shutdown();
         }
     }
-
 }
 
 /// One voice model of the worker, as Read aloud sees it.
@@ -468,8 +467,18 @@ mod tests {
         std::fs::write(dir.join(kokoro::TOKENS_FILE), b"changed tokens").unwrap();
         assert_eq!(wanted_load(models.path(), VoiceModel::Kokoro, 4), None);
         stamped_model(models.path(), VoiceModel::Kokoro);
-        std::fs::remove_file(dir.join(kokoro::LEXICON_FILE)).unwrap();
+        std::fs::remove_file(dir.join(kokoro::VOICES_FILE)).unwrap();
         assert_eq!(wanted_load(models.path(), VoiceModel::Kokoro, 4), None);
+    }
+
+    #[test]
+    fn an_install_with_the_retired_lexicon_stays_downloaded() {
+        let models = tempfile::tempdir().unwrap();
+        let dir = stamped_model(models.path(), VoiceModel::Kokoro);
+        for name in kokoro::RETIRED_FILES {
+            std::fs::write(dir.join(name), b"old sherpa lexicon").unwrap();
+        }
+        assert!(wanted_load(models.path(), VoiceModel::Kokoro, 4).is_some());
     }
 
     #[test]

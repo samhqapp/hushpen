@@ -56,6 +56,34 @@ fn startup_removes_a_retired_stamp_even_if_the_model_is_gone() {
     assert!(!model_files::stamp_path(&path).exists());
 }
 
+#[test]
+fn startup_removes_the_retired_kokoro_lexicon_and_keeps_the_model() {
+    use hushpen_core::kokoro::{FILES, MODEL_ID, RETIRED_FILES};
+    let dir = tempfile::tempdir().unwrap();
+    let kokoro = dir.path().join(MODEL_ID);
+    std::fs::create_dir_all(&kokoro).unwrap();
+    for name in RETIRED_FILES.iter().chain(&FILES) {
+        let path = kokoro.join(name);
+        std::fs::write(&path, ALPHA).unwrap();
+        model_files::write_stamp(&path, &"a".repeat(64)).unwrap();
+    }
+    sweep_retired_voice_files(dir.path());
+    for name in RETIRED_FILES {
+        assert!(!kokoro.join(name).exists(), "{name}");
+        assert!(
+            !model_files::stamp_path(&kokoro.join(name)).exists(),
+            "{name}"
+        );
+    }
+    for name in FILES {
+        assert_eq!(std::fs::read(kokoro.join(name)).unwrap(), ALPHA, "{name}");
+        assert!(
+            model_files::stamp_path(&kokoro.join(name)).exists(),
+            "{name}"
+        );
+    }
+}
+
 // Here and not in the view file, because the scan of color tokens skips the test files.
 #[test]
 fn the_state_word_shows_only_what_is_happening_and_the_default() {
@@ -234,12 +262,18 @@ fn in_use_remembers_each_toggle(cx: &mut TestAppContext) {
     let settings = &rig.storage.settings;
     for expanded in [true, false] {
         rig.models.update(cx, Models::toggle_in_use);
-        assert_eq!(settings.get("ui.modelsInUseExpanded"), Some(json!(expanded)));
+        assert_eq!(
+            settings.get("ui.modelsInUseExpanded"),
+            Some(json!(expanded))
+        );
         let restored = cx.update(|cx| in_use::InUse::new(settings, cx));
         assert_eq!(restored.expanded, expanded);
         let reopened =
             hushpen_store::settings::SettingsStore::open(&rig.storage.data.config_dir()).unwrap();
-        assert_eq!(reopened.get("ui.modelsInUseExpanded"), Some(json!(expanded)));
+        assert_eq!(
+            reopened.get("ui.modelsInUseExpanded"),
+            Some(json!(expanded))
+        );
     }
 }
 

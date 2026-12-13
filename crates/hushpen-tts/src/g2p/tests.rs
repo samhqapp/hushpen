@@ -184,6 +184,38 @@ fn lead_the_metal_and_row_the_argument_have_their_own_sense() {
     assert!(gb("They had a row over money.").contains("ɹˈW"));
 }
 
+#[test]
+fn the_second_senses_cover_plurals_and_verb_forms() {
+    let quarrel = |text: &str, ps: &str| us(text).contains(ps) && gb(text).contains(ps);
+    assert!(quarrel("The rows over pay went on for weeks.", "ɹˈWz"));
+    assert!(quarrel("Bitter rows broke out.", "ɹˈWz"));
+    assert!(quarrel("They rowed about money.", "ɹˈWd"));
+    assert!(quarrel("They were rowing with her again.", "ɹˈWɪŋ"));
+    assert!(us("The rows of seats were full.").contains("ɹˈOz"));
+    assert!(us("They rowed over the bay.").contains("ɹˈOd"));
+    assert!(us("She goes rowing on Sundays.").contains("ɹˈOɪŋ"));
+    assert!(us("Pencil leads break easily.").contains("lˈɛdz"));
+    assert!(us("She leads the team.").contains("lˈidz"));
+}
+
+/// Where misaki's own reading is wrong, the line follows the dictionary meaning instead.
+#[test]
+fn homographs_read_by_meaning() {
+    let both = |text: &str, ps: &str| us(text).contains(ps) && gb(text).contains(ps);
+    // The music sense is "base"; misaki reads it as the fish.
+    assert!(both("The bass line is great.", "bˈAs"));
+    // A ship's front and a bend are both "bough"; misaki reads them as the knot.
+    assert!(both("The bow of the ship rose.", "bˈW"));
+    assert!(both("Take a bow after the show.", "bˈW"));
+    // The noun before a noun.
+    assert!(us("Produce prices went up.").contains("pɹˈOdˌus"));
+    assert!(gb("Produce prices went up.").contains("pɹˈɒdjuːs"));
+    assert!(us("Produce results quickly.").contains("pɹədˈus"));
+    // The verb after a plural subject; misaki reads it as the noun.
+    assert!(us("Muscles contract when cold.").contains("kəntɹˈækt"));
+    assert!(gb("Muscles contract when cold.").contains("kəntɹˈakt"));
+}
+
 struct Past;
 impl Tagger for Past {
     fn tag(&self, tokens: &[&str]) -> Vec<Option<Tag>> {

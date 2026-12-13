@@ -13,6 +13,8 @@
 tmp/
 scratch/
 data/
+# The bundled misaki lexicons (D-69), compiled in with include_bytes!.
+!crates/hushpen-tts/data/
 *.log
 *.local
 .env
