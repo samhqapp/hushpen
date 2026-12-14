@@ -80,6 +80,7 @@ fn open_help_link(url: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
     use gpui_kit::AppContext as _;
 
     fn titles(menu: &Menu) -> Vec<String> {
