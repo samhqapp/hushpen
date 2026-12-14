@@ -31,6 +31,8 @@ pub fn spec() -> WavSpec {
 
 pub struct SessionWriter {
     writer: WavWriter<BufWriter<File>>,
+    #[cfg(windows)]
+    checkpoint: File,
     samples: u64,
     since_checkpoint: u64,
 }
@@ -42,11 +44,15 @@ impl SessionWriter {
             .create_new(true)
             .open(path)
             .map_err(hound::Error::IoError)?;
+        #[cfg(windows)]
+        let checkpoint = file.try_clone()?;
         let mut writer = WavWriter::new(BufWriter::new(file), spec())?;
         // The header is valid from the first moment, even before any audio.
         writer.flush()?;
         Ok(Self {
             writer,
+            #[cfg(windows)]
+            checkpoint,
             samples: 0,
             since_checkpoint: 0,
         })
@@ -67,6 +73,9 @@ impl SessionWriter {
         if self.since_checkpoint >= CHECKPOINT_SAMPLES {
             self.since_checkpoint = 0;
             self.writer.flush()?;
+            // Windows can defer directory change notifications while the WAV is cached.
+            #[cfg(windows)]
+            self.checkpoint.sync_data()?;
         }
         Ok(())
     }
