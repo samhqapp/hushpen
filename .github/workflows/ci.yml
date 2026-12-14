@@ -209,6 +209,7 @@ jobs:
       - name: Engine smoke (CPU, 2 threads)
         if: inputs.suite == 'engine' || inputs.suite == 'full'
         env:
+          HUSHPEN_BIN: ${{ github.workspace }}/target/release/hushpen${{ runner.os == 'Windows' && '.exe' || '' }}
           HUSHPEN_TEST_MODEL: ${{ github.workspace }}/models/ggml-tiny.en.bin
           HUSHPEN_TEST_PARAKEET_MODEL: ${{ github.workspace }}/models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin
         run: |
