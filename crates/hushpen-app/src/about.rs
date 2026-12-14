@@ -73,7 +73,8 @@ pub enum Target {
     DataFolder,
     Website,
     Github,
-    Issues,
+    Forum,
+    Support,
     Licenses,
     LogFolder,
 }
@@ -84,7 +85,8 @@ impl Target {
             Target::DataFolder => "data-folder",
             Target::Website => "website",
             Target::Github => "github",
-            Target::Issues => "issues",
+            Target::Forum => "forum",
+            Target::Support => "support",
             Target::Licenses => "licenses",
             Target::LogFolder => "log-folder",
         }
@@ -96,9 +98,10 @@ impl Target {
             Target::DataFolder => 1,
             Target::Website => 2,
             Target::Github => 3,
-            Target::Issues => 4,
-            Target::Licenses => 5,
-            Target::LogFolder => 6,
+            Target::Forum => 4,
+            Target::Support => 5,
+            Target::Licenses => 6,
+            Target::LogFolder => 7,
         }
     }
 }
@@ -106,8 +109,8 @@ impl Target {
 /// The slot of Check for Updates in [`About::focus`].
 const CHECK_SLOT: usize = 0;
 /// The slot of the About window Animation switch, after the links.
-const ANIMATION_SLOT: usize = 7;
-const SLOTS: usize = 8;
+const ANIMATION_SLOT: usize = 8;
+const SLOTS: usize = 9;
 
 const NOTICES_FILE: &str = "THIRD-PARTY-NOTICES.html";
 
@@ -286,7 +289,8 @@ impl About {
             }
             Target::Website => links::SITE_URL.to_owned(),
             Target::Github => links::REPO_URL.to_owned(),
-            Target::Issues => links::ISSUES_URL.to_owned(),
+            Target::Forum => links::FORUM_URL.to_owned(),
+            Target::Support => links::SUPPORT_URL.to_owned(),
             Target::Licenses => self
                 .notices
                 .as_ref()
@@ -297,7 +301,9 @@ impl About {
             Target::DataFolder | Target::LogFolder => {
                 self.opener.open_path(std::path::Path::new(&url))
             }
-            Target::Website | Target::Github | Target::Issues => self.opener.open_url(&url),
+            Target::Website | Target::Github | Target::Forum | Target::Support => {
+                self.opener.open_url(&url)
+            }
             Target::Licenses if url.is_empty() => {
                 Err("the notices file is not part of this install".to_owned())
             }
@@ -310,9 +316,10 @@ impl About {
         }));
         hook::record_event("about", &format!("open {}", target.key()));
         self.notice = result.err().map(|error| match target {
-            Target::Website | Target::Github | Target::Issues => {
+            Target::Website | Target::Github | Target::Forum => {
                 format!("The browser could not be opened: {error}")
             }
+            Target::Support => format!("Email support at support@samhq.app: {error}"),
             Target::Licenses => format!("The licenses could not be opened: {error}"),
             Target::DataFolder | Target::LogFolder => {
                 format!("The folder could not be opened: {error}")

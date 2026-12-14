@@ -187,7 +187,8 @@ fn each_control_opens_its_target_and_logs_the_request(cx: &mut TestAppContext) {
         Target::LogFolder,
         Target::Website,
         Target::Github,
-        Target::Issues,
+        Target::Forum,
+        Target::Support,
     ] {
         rig.about.update(cx, |me, cx| me.open(target, cx));
     }
@@ -201,10 +202,15 @@ fn each_control_opens_its_target_and_logs_the_request(cx: &mut TestAppContext) {
     );
     assert_eq!(
         *rig.opener.urls.lock().unwrap(),
-        vec![links::SITE_URL, links::REPO_URL, links::ISSUES_URL]
+        vec![
+            links::SITE_URL,
+            links::REPO_URL,
+            links::FORUM_URL,
+            links::SUPPORT_URL,
+        ]
     );
     let requests = read(cx, &rig, |me, _| me.requests.borrow().clone());
-    assert_eq!(requests.len(), 5);
+    assert_eq!(requests.len(), 6);
     assert_eq!(
         requests[0],
         json!({
@@ -219,7 +225,11 @@ fn each_control_opens_its_target_and_logs_the_request(cx: &mut TestAppContext) {
     );
     assert_eq!(
         requests[4],
-        json!({"target": "issues", "url": links::ISSUES_URL, "ok": true})
+        json!({"target": "forum", "url": links::FORUM_URL, "ok": true})
+    );
+    assert_eq!(
+        requests[5],
+        json!({"target": "support", "url": links::SUPPORT_URL, "ok": true})
     );
 }
 
@@ -390,6 +400,24 @@ fn label(cx: &mut TestAppContext, handle: AnyWindowHandle, id: &'static str) -> 
 }
 
 #[gpui_kit::test]
+fn the_about_window_opens_forum_and_support(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let window = cx.update(|cx| {
+        gpui_kit::init(cx);
+        super::window::open(&rig.about, cx);
+        cx.windows()[0]
+    });
+    frame(cx, window);
+
+    click(cx, window, "aboutWindow.open.forum");
+    click(cx, window, "aboutWindow.open.support");
+    assert_eq!(
+        *rig.opener.urls.lock().unwrap(),
+        [links::FORUM_URL, links::SUPPORT_URL]
+    );
+}
+
+#[gpui_kit::test]
 fn the_view_shows_the_header_the_facts_the_links_and_the_copyright(cx: &mut TestAppContext) {
     let rig = rig(cx);
     rig.attach_models(cx);
@@ -409,7 +437,8 @@ fn the_view_shows_the_header_the_facts_the_links_and_the_copyright(cx: &mut Test
         ("about.open.data-folder", "Show"),
         ("about.open.website", "Website"),
         ("about.open.github", "GitHub"),
-        ("about.open.issues", "Report an issue"),
+        ("about.open.forum", "Forum"),
+        ("about.open.support", "Support"),
         ("about.open.licenses", "Open-source licenses"),
         ("about.open.log-folder", "Open log folder"),
         ("about.copyright", COPYRIGHT),

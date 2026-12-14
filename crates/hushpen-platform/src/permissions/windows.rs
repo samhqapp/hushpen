@@ -119,12 +119,13 @@ fn check_url(url: &str) -> std::io::Result<()> {
     if ["https://", "http://", "ms-settings:"]
         .iter()
         .any(|scheme| lower.starts_with(scheme))
+        || url == hushpen_core::links::SUPPORT_URL
     {
         Ok(())
     } else {
         Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
-            "only http, https, or ms-settings addresses can be opened",
+            "only web, Windows Settings, and SamHQ support addresses can be opened",
         ))
     }
 }
@@ -197,11 +198,12 @@ mod tests {
     }
 
     #[test]
-    fn only_web_and_settings_urls_are_allowed() {
+    fn only_web_settings_and_support_urls_are_allowed() {
         for url in [
             "https://hushpen.samhq.app",
             "HTTP://localhost",
             "ms-settings:privacy-microphone",
+            hushpen_core::links::SUPPORT_URL,
         ] {
             assert!(check_url(url).is_ok());
         }
@@ -211,6 +213,7 @@ mod tests {
             "--help",
             "",
             "ftp://host",
+            "mailto:other@example.com",
         ] {
             assert!(check_url(url).is_err());
         }

@@ -324,7 +324,7 @@
       await beat(1400);
     },
   });
-  // Web mail, after Gmail in Safari: the reply is sent, the compose window drops away, and the toast confirms it
+  // Web mail in Safari: the reply is sent, the compose window drops away, and the toast confirms it
   const ROWS = [
     [1, 'Sam Okafor', 'Lunch next week?', 'Are you free Tuesday or Wednesday? There is a new place on Pine Street.', '9:24 AM'],
     [1, 'Luca Moretti', 'Train times for Saturday', 'The 7:40 gets in at 10:05, so we have the whole morning.', '9:12 AM'],
@@ -338,7 +338,7 @@
     n: 4, name: 'Web mail', app: 'Safari', menus: SAFARI, shot: '.wm-pop', zone: '.wm-pop',
     html: `<div class="hw-w hc sf a4">${TL}${safari('mail.google.com', gm('sf-fav'))}
       <div class="br-pg"><div class="wm-ui">
-        <div class="a4-hd"><span class="a4-hb mn">${mi('menu')}</span><span class="a4-logo">${gm('a4-mk')}<span>Gmail</span></span><div class="a4-q">${mi('search')}<span>Search mail</span>${mi('tune')}</div><span class="a4-hb">${mi('help')}</span><span class="a4-hb">${mi('gear')}</span><span class="a4-hb">${mi('apps')}</span>${av('noah')}</div>
+        <div class="a4-hd"><span class="a4-hb mn">${mi('menu')}</span><span class="a4-logo">${gm('a4-mk')}<span>Mail</span></span><div class="a4-q">${mi('search')}<span>Search mail</span>${mi('tune')}</div><span class="a4-hb">${mi('help')}</span><span class="a4-hb">${mi('gear')}</span><span class="a4-hb">${mi('apps')}</span>${av('noah')}</div>
         <div class="a4-m">
           <div class="wm-sb"><span class="wm-cmp">${mi('edit')}Compose</span>
             <a class="on"><span>${mi('inbox')}Inbox</span><b>12</b></a><a><span>${mi('star')}Starred</span></a><a><span>${mi('clock')}Snoozed</span></a><a><span>${mi('send')}Sent</span></a><a><span>${mi('draft')}Drafts</span><b>1</b></a><a><span>${mi('expand')}More</span></a>

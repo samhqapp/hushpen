@@ -135,8 +135,8 @@ pub fn request(permission: Permission, repair: bool) {
 }
 
 /// Opens a link: a System Settings link (`Permission::settings_url`) on macOS, or a web page
-/// in the default browser through `xdg-open` on Linux, where any other scheme is refused. It
-/// returns before the program answers. Call this only after a click.
+/// in the default browser, or the SamHQ support address in the default mail app.
+/// Returns before the program answers. Call this only after a click.
 pub fn open_url(url: &str) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     return macos::open_url(url);

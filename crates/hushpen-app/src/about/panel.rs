@@ -13,10 +13,16 @@ use gpui_kit::{
 };
 
 /// The rows of the links group, top to bottom, with the short address shown on the right.
-const LINKS: [(Target, &str, Option<&str>); 5] = [
+pub(super) const CONTACT_LINKS: [(Target, &str, Option<&str>); 2] = [
+    (Target::Forum, "Forum", Some("forum.samhq.app")),
+    (Target::Support, "Support", Some("support@samhq.app")),
+];
+
+const LINKS: [(Target, &str, Option<&str>); 6] = [
     (Target::Website, "Website", Some("hushpen.samhq.app")),
     (Target::Github, "GitHub", Some("samhqapp/hushpen")),
-    (Target::Issues, "Report an issue", None),
+    CONTACT_LINKS[0],
+    CONTACT_LINKS[1],
     (Target::Licenses, "Open-source licenses", None),
     (Target::LogFolder, "Open log folder", None),
 ];
@@ -63,9 +69,8 @@ pub fn render(about: &Entity<About>, cx: &mut App) -> impl IntoElement + use<> {
             link_row(
                 palette,
                 about,
-                target,
-                title,
-                address,
+                "about",
+                (target, title, address),
                 &focus[target.slot()],
             )
         })
@@ -273,17 +278,16 @@ fn opens(about: &Entity<About>, target: Target) -> impl Fn(&mut Window, &mut App
     move |_, cx| about.update(cx, |me, cx| me.open(target, cx))
 }
 
-fn link_row(
+pub(super) fn link_row(
     palette: Palette,
     about: &Entity<About>,
-    target: Target,
-    title: &'static str,
-    address: Option<&'static str>,
+    scope: &str,
+    (target, title, address): (Target, &'static str, Option<&'static str>),
     focus: &FocusHandle,
 ) -> AnyElement {
     ui::press_row(
         palette,
-        hook::id("about", &format!("open.{}", target.key())),
+        hook::id(scope, &format!("open.{}", target.key())),
         title,
         focus,
         true,
@@ -306,6 +310,8 @@ mod tests {
             let url = match target {
                 Target::Website => links::SITE_URL,
                 Target::Github => links::REPO_URL,
+                Target::Forum => links::FORUM_URL,
+                Target::Support => links::SUPPORT_URL,
                 _ => continue,
             };
             assert!(url.contains(address.unwrap()), "{url}");
