@@ -29,6 +29,23 @@ env:
   GGML_NATIVE: "OFF"
 
 jobs:
+  native-engine:
+    if: inputs.suite == 'engine' || inputs.suite == 'full'
+    runs-on: ubuntu-24.04
+    permissions:
+      statuses: read
+    steps:
+      - name: Require the full native suite with private recordings and Metal
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/status" \
+            --jq '.statuses[] | select(.context == "engine/native") | .state')
+          if [ "$state" != success ]; then
+            echo "::error::Run scripts/native-engine.sh on this commit with the Mac test fixtures before dispatching CI."
+            exit 1
+          fi
+
   gate:
     if: (inputs.suite == 'gate' || inputs.suite == 'full') && inputs.targets != 'windows-x64'
     runs-on: ubuntu-24.04
@@ -195,16 +212,20 @@ jobs:
           HUSHPEN_TEST_MODEL: ${{ github.workspace }}/models/ggml-tiny.en.bin
           HUSHPEN_TEST_PARAKEET_MODEL: ${{ github.workspace }}/models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin
         run: |
-          echo "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f  models/ggml-tiny.en.bin" | shasum -a 256 -c -
-          echo "8b205b8b39c6535e153de6fb11c51db46125d45c4f16ba496fe41a0fe71b885e  models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin" | shasum -a 256 -c -
+          sha=(shasum -a 256)
+          if [ "$RUNNER_OS" = Windows ]; then sha=(sha256sum); fi
+          echo "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f  models/ggml-tiny.en.bin" | "${sha[@]}" -c -
+          echo "8b205b8b39c6535e153de6fb11c51db46125d45c4f16ba496fe41a0fe71b885e  models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin" | "${sha[@]}" -c -
           # The import tests, the Spanish translate test, and the Parakeet-to-Whisper switch read
           # fixtures and the base models from the owner's test-assets folders, which a runner does
           # not have. On the arm64 runners one Parakeet encoder span on the CPU, which cannot be
           # stopped, takes far over the one second the cancel test allows (2.5 s on Linux, minutes
           # on the macOS VM), so that timing runs on x64 and on the owner's Mac.
+          # The native release suite runs Unified with the private WAVs and times Metal on a real GPU.
           slow=()
           if [ "${{ matrix.target }}" != linux-x64 ]; then slow=(--skip parakeet::parakeet_stops_a_long_cpu_job_within_one_second); fi
-          cargo test --release -p hushpen-engine --features heavy --test it --locked -- --test-threads=1 --nocapture --skip import:: --skip a_spanish_clip_translates_to_english --skip parakeet::parakeet_dictation_and_files_work_through_the_child "${slow[@]}"
+          if [ "$RUNNER_OS" = macOS ]; then slow+=(--skip parakeet::parakeet_stops_a_long_gpu_job_within_one_second); fi
+          cargo test --release -p hushpen-engine --features heavy --test it --locked -- --test-threads=1 --nocapture --skip unified::a_one_minute_window_keeps_its_words --skip import:: --skip a_spanish_clip_translates_to_english --skip parakeet::parakeet_dictation_and_files_work_through_the_child "${slow[@]}"
       - name: Engine smoke (Metal, best effort)
         if: (inputs.suite == 'engine' || inputs.suite == 'full') && matrix.target == 'macos-arm64'
         continue-on-error: true
@@ -230,7 +251,9 @@ jobs:
       - name: LLM smoke (CPU, 2 threads)
         if: inputs.suite == 'engine' || inputs.suite == 'full'
         run: |
-          echo "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517  models/Qwen3.5-0.8B-Q4_K_M.gguf" | shasum -a 256 -c -
+          sha=(shasum -a 256)
+          if [ "$RUNNER_OS" = Windows ]; then sha=(sha256sum); fi
+          echo "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517  models/Qwen3.5-0.8B-Q4_K_M.gguf" | "${sha[@]}" -c -
           ./target/release/hushpen-llm --smoke models/Qwen3.5-0.8B-Q4_K_M.gguf --threads 2 --plumbing
       - name: LLM smoke (Metal, best effort)
         if: (inputs.suite == 'engine' || inputs.suite == 'full') && matrix.target == 'macos-arm64'
