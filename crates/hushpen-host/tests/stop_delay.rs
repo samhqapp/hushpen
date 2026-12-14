@@ -113,7 +113,7 @@ fn bench(speech: Link, cleanup_link: Link, models: &std::path::Path, address: &s
             path: model("whisper", "cohere-transcribe-2-nano-q8_0.gguf"),
             gpu: true,
             threads: 4,
-            idle: cleanup.idle.clone(),
+            idle: cleanup.idle,
             keep: true,
         })
         .wait_timeout(WAIT)

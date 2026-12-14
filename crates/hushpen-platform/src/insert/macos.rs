@@ -12,7 +12,9 @@ mod background;
 mod guard;
 mod live;
 
-use super::{FieldWatch, Inserter, LiveSpan, SystemClock, Target, UndoError, mono_ms, plan, undo_guard};
+use super::{
+    FieldWatch, Inserter, LiveSpan, SystemClock, Target, UndoError, mono_ms, plan, undo_guard,
+};
 use crate::keyboard_layout::{self, LayoutCache};
 use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation};
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};

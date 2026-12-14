@@ -400,7 +400,13 @@ pub(super) fn detail_view(
         };
         rows.push(if matches!(key, "raw" | "rule" | "llm" | "final") {
             transcript_field(
-                palette, history, preview, &row.id, key, label, value, trailing,
+                palette,
+                (history, preview),
+                &row.id,
+                key,
+                label,
+                value,
+                trailing,
             )
         } else {
             field(palette, key, label, value, trailing)
@@ -422,8 +428,7 @@ pub(super) fn detail_view(
             );
             rows.push(transcript_field(
                 palette,
-                history,
-                preview,
+                (history, preview),
                 &row.id,
                 &format!("segment.{index}"),
                 &label,
@@ -459,8 +464,7 @@ pub(super) fn detail_view(
 
 fn transcript_field(
     palette: Palette,
-    history: &Entity<History>,
-    preview: &Entity<Preview>,
+    (history, preview): (&Entity<History>, &Entity<Preview>),
     row_id: &str,
     key: &str,
     label: &str,

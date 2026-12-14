@@ -473,12 +473,10 @@ impl DictationMachine {
     fn stop_listening(&mut self, now: u64) -> Vec<Effect> {
         let session = self.run.session;
         self.enter(State::Transcribing, now);
-        let mut effects = vec![
-            Effect::StopCapture {
-                session,
-                keep: true,
-            },
-        ];
+        let mut effects = vec![Effect::StopCapture {
+            session,
+            keep: true,
+        }];
         effects.extend(self.release_work());
         effects
     }

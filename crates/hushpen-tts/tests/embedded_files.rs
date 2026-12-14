@@ -40,8 +40,15 @@ fn untracked(files: &[PathBuf]) -> Vec<String> {
 #[test]
 fn every_embedded_file_is_tracked_by_git() {
     let mut files = Vec::new();
-    embedded_paths(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
-    assert!(files.len() >= 4, "found only {} embedded files", files.len());
+    embedded_paths(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut files,
+    );
+    assert!(
+        files.len() >= 4,
+        "found only {} embedded files",
+        files.len()
+    );
     let missing = untracked(&files);
     assert!(
         missing.is_empty(),

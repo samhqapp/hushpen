@@ -538,8 +538,11 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let data = DataDir::open(root.path()).unwrap();
         std::fs::create_dir_all(data.tts_models_dir()).unwrap();
-        std::os::unix::fs::symlink(&model, data.tts_models_dir().join(VoiceModel::Kokoro.id()))
-            .unwrap();
+        #[cfg(unix)]
+        use std::os::unix::fs::symlink as symlink_dir;
+        #[cfg(windows)]
+        use std::os::windows::fs::symlink_dir;
+        symlink_dir(&model, data.tts_models_dir().join(VoiceModel::Kokoro.id())).unwrap();
         let host = Arc::new(TtsHost::with_program(&data, program));
         let engine = host.engine(VoiceModel::Kokoro);
         assert_eq!(PARAGRAPH.split_whitespace().count(), 150);

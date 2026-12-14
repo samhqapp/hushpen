@@ -164,6 +164,35 @@ fn host_label(site: &Site) -> String {
     }
 }
 
+fn declared_url(path: &str, scheme: &str, host: &str, test_module: bool) -> bool {
+    match (path, scheme, host) {
+        ("crates/hushpen-core/src/links.rs", "https", "forum.samhq.app")
+        | ("crates/hushpen-core/src/endpoint.rs", "https", "openrouter.ai")
+        | ("crates/hushpen-core/src/online.rs", "https", "api.openai.com" | "api.anthropic.com")
+        | (
+            "crates/hushpen-app/src/devices/tests.rs",
+            "https",
+            "192.168.1.24" | "box.example" | "other.example",
+        )
+        | ("crates/hushpen-app/src/devices/tests.rs", "http", "192.168.1.24")
+        | ("crates/hushpen-app/tests/pixel/scenes.rs", "https", "192.168.1.24" | "100.101.2.3")
+        | ("crates/hushpen-app/src/remote_jobs/host_check.rs", "https", "100.")
+        | (
+            "crates/hushpen-store/src/settings/remote/tests.rs",
+            "https",
+            "example.com" | "other.example",
+        )
+        | ("crates/hushpen-store/src/settings/remote/tests.rs", "http", "remote.example") => true,
+        (
+            "crates/hushpen-core/src/online.rs" | "crates/hushpen-store/src/secrets.rs",
+            "https",
+            "openrouter.ai" | "evil.example",
+        )
+        | ("crates/hushpen-core/src/online.rs", "http", "box") => test_module,
+        _ => false,
+    }
+}
+
 pub fn scan_source(rel_path: &str, text: &str) -> (Vec<Site>, Vec<Violation>) {
     let mut sites = Vec::new();
     let mut violations = Vec::new();
@@ -178,7 +207,13 @@ pub fn scan_source(rel_path: &str, text: &str) -> (Vec<Site>, Vec<Violation>) {
     });
     let lines: Vec<&str> = text.lines().collect();
 
+    let mut test_module = false;
     for (index, line) in lines.iter().enumerate() {
+        if *line == "mod tests {" && index > 0 {
+            test_module = matches!(lines[index - 1], "#[cfg(test)]" | "#[cfg(all(test, unix))]");
+        } else if *line == "}" {
+            test_module = false;
+        }
         if line.trim_start().starts_with("//") {
             continue;
         }
@@ -216,7 +251,7 @@ pub fn scan_source(rel_path: &str, text: &str) -> (Vec<Site>, Vec<Violation>) {
                 purpose: purpose_near(&lines, index),
                 host: Some(host.clone()),
             });
-            if host.contains('{') {
+            if host.contains('{') || declared_url(rel_path, scheme, &host, test_module) {
                 continue;
             }
             if host.eq_ignore_ascii_case(COUNT_HOST) {
@@ -441,6 +476,38 @@ mod tests {
             .into_iter()
             .map(|v| v.message)
             .collect()
+    }
+
+    #[test]
+    fn preset_and_fixture_hosts_stay_in_their_own_files() {
+        let online = "crates/hushpen-core/src/online.rs";
+        let preset = r#"url("https://api.openai.com/v1")"#;
+        assert!(violations(online, preset).is_empty());
+        assert_eq!(
+            violations("crates/hushpen-app/src/net/update.rs", preset).len(),
+            1
+        );
+        assert_eq!(violations(online, "http://api.openai.com/v1").len(), 1);
+        assert_eq!(violations(online, "https://evil.example/v1").len(), 1);
+        assert!(
+            violations(
+                online,
+                "#[cfg(test)]\nmod tests {\n    https://evil.example/v1\n}"
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            violations(online, "mod tests {\n    https://evil.example/v1\n}").len(),
+            1
+        );
+        assert_eq!(
+            violations(
+                online,
+                "#[cfg(test)]\nmod tests {\n}\nhttps://evil.example/v1"
+            )
+            .len(),
+            1
+        );
     }
 
     #[test]

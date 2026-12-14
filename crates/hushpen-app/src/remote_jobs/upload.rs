@@ -15,7 +15,7 @@ pub(super) fn parts(
     let mut header = [0; HEADER as usize];
     let failed = |_| "could not read the recording.";
     wav.read_exact(&mut header).map_err(failed)?;
-    if &header[..4] != b"RIFF" || &header[36..40] != b"data" || bytes % 2 != 0 {
+    if &header[..4] != b"RIFF" || &header[36..40] != b"data" || !bytes.is_multiple_of(2) {
         return Err("expected a session WAV.".into());
     }
     let mut result = String::new();
@@ -32,12 +32,16 @@ pub(super) fn parts(
             wav.seek(SeekFrom::Start(offset + start)).map_err(failed)?;
             wav.read_exact(&mut tail).map_err(failed)?;
             let (quiet, _) = tail
-                .chunks_exact(FRAME)
+                .as_chunks::<FRAME>()
+                .0
+                .iter()
                 .enumerate()
                 .min_by_key(|(_, frame)| {
                     frame
-                        .chunks_exact(2)
-                        .map(|s| u64::from(i16::from_le_bytes([s[0], s[1]]).unsigned_abs()))
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|&s| u64::from(i16::from_le_bytes(s).unsigned_abs()))
                         .sum::<u64>()
                 })
                 .unwrap();

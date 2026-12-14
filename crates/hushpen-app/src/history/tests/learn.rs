@@ -34,29 +34,50 @@ fn a_row_stacks_its_suggestions_under_it_and_add_never_and_hide_answer_them(
     for id in [made_up.id, real.id, other.id] {
         assert!(present(cx, &view, &format!("history.suggestion.{id}")));
         assert!(present(cx, &view, &format!("history.suggestion.add.{id}")));
-        assert!(present(cx, &view, &format!("history.suggestion.never.{id}")));
+        assert!(present(
+            cx,
+            &view,
+            &format!("history.suggestion.never.{id}")
+        ));
         assert!(present(cx, &view, &format!("history.suggestion.hide.{id}")));
     }
     let height = cx.update(|cx| view.history.read(cx).rows_height(0..1));
-    assert_eq!(height, ROW_HEIGHT + 3.0 * STRIP_HEIGHT, "the row grew by three strips");
+    assert_eq!(
+        height,
+        ROW_HEIGHT + 3.0 * STRIP_HEIGHT,
+        "the row grew by three strips"
+    );
 
     click(cx, &view, &format!("history.suggestion.add.{}", made_up.id));
     let entries = hushpen_store::dictionary::list(&view.rig.storage.database).unwrap();
-    let entry = entries.iter().find(|entry| entry.phrase == "Zorvanta").unwrap();
+    let entry = entries
+        .iter()
+        .find(|entry| entry.phrase == "Zorvanta")
+        .unwrap();
     assert_eq!(entry.heard_as.as_deref(), Some("zorvonto"));
     assert!(!entry.needs_context, "a made-up word is a plain fix rule");
 
     click(cx, &view, &format!("history.suggestion.never.{}", real.id));
     assert!(
-        suggestion::add(&view.rig.storage.database, "older", "cloud", "Claude", Kind::Real)
-            .unwrap()
-            .is_none(),
+        suggestion::add(
+            &view.rig.storage.database,
+            "older",
+            "cloud",
+            "Claude",
+            Kind::Real
+        )
+        .unwrap()
+        .is_none(),
         "Never is for good, on every row"
     );
 
     click(cx, &view, &format!("history.suggestion.hide.{}", other.id));
     assert!(strip_ids(cx, &view, "newer").is_empty());
-    assert!(!present(cx, &view, &format!("history.suggestion.{}", other.id)));
+    assert!(!present(
+        cx,
+        &view,
+        &format!("history.suggestion.{}", other.id)
+    ));
     let height = cx.update(|cx| view.history.read(cx).rows_height(0..1));
     assert_eq!(height, ROW_HEIGHT);
 }
@@ -77,8 +98,13 @@ fn a_hint_fixes_only_its_own_row(cx: &mut TestAppContext) {
 
     click(cx, &view, &format!("history.suggestion.add.{}", hint.id));
 
-    let row = history::get(&view.rig.storage.database, "row").unwrap().unwrap();
-    assert_eq!(row.final_text.as_deref(), Some("ask Claude to write the tests"));
+    let row = history::get(&view.rig.storage.database, "row")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        row.final_text.as_deref(),
+        Some("ask Claude to write the tests")
+    );
     assert!(
         hushpen_store::dictionary::list(&view.rig.storage.database)
             .unwrap()
@@ -127,5 +153,9 @@ fn reprocess_shows_the_hidden_suggestions_of_the_row_again(cx: &mut TestAppConte
     frame(cx, &view);
 
     assert_eq!(strip_ids(cx, &view, &id), [first.id, second.id]);
-    assert!(present(cx, &view, &format!("history.suggestion.{}", first.id)));
+    assert!(present(
+        cx,
+        &view,
+        &format!("history.suggestion.{}", first.id)
+    ));
 }

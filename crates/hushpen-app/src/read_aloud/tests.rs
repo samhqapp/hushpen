@@ -148,9 +148,7 @@ fn type_text(cx: &mut VisualTestContext, fixture: &Fixture, text: &str) {
 }
 
 #[gpui_kit::test]
-fn every_kokoro_voice_is_listed_with_its_accent_and_heart_is_the_default(
-    cx: &mut TestAppContext,
-) {
+fn every_kokoro_voice_is_listed_with_its_accent_and_heart_is_the_default(cx: &mut TestAppContext) {
     let (fixture, cx) = open(cx);
     let state = state(cx, &fixture);
     assert_eq!(state["voice"], DEFAULT_VOICE);
@@ -159,7 +157,10 @@ fn every_kokoro_voice_is_listed_with_its_accent_and_heart_is_the_default(
     assert_eq!(state["blend"], json!([]));
     let voices = state["voices"].as_array().unwrap();
     assert_eq!(voices.len(), VOICES.len());
-    let george = voices.iter().find(|voice| voice["id"] == "bm_george").unwrap();
+    let george = voices
+        .iter()
+        .find(|voice| voice["id"] == "bm_george")
+        .unwrap();
     assert_eq!(
         (&george["name"], &george["group"]),
         (&json!("George"), &json!("British, male"))
@@ -240,9 +241,9 @@ fn a_blend_takes_up_to_four_voices_and_drops_the_one_that_becomes_the_voice(
         }
         assert!(read.add_blend_voice(cx).is_err(), "four voices at most");
     });
-    let blended: Vec<&str> = fixture
-        .read
-        .read_with(cx, |read, _| read.blend().iter().map(|(voice, _)| voice.id).collect());
+    let blended: Vec<&str> = fixture.read.read_with(cx, |read, _| {
+        read.blend().iter().map(|(voice, _)| voice.id).collect()
+    });
     assert_eq!(blended.len(), MIX_MAX_VOICES - 1);
     assert!(!blended.contains(&DEFAULT_VOICE));
 
@@ -252,9 +253,9 @@ fn a_blend_takes_up_to_four_voices_and_drops_the_one_that_becomes_the_voice(
         .read
         .update(cx, |read, cx| read.set_voice(chosen, cx))
         .unwrap();
-    let left: Vec<&str> = fixture
-        .read
-        .read_with(cx, |read, _| read.blend().iter().map(|(voice, _)| voice.id).collect());
+    let left: Vec<&str> = fixture.read.read_with(cx, |read, _| {
+        read.blend().iter().map(|(voice, _)| voice.id).collect()
+    });
     assert_eq!(left, [blended[0], blended[2]]);
 
     fixture.read.update(cx, |read, cx| {
@@ -267,9 +268,7 @@ fn a_blend_takes_up_to_four_voices_and_drops_the_one_that_becomes_the_voice(
 }
 
 #[gpui_kit::test]
-fn a_blend_setting_with_unknown_or_repeated_voices_keeps_the_valid_ones(
-    cx: &mut TestAppContext,
-) {
+fn a_blend_setting_with_unknown_or_repeated_voices_keeps_the_valid_ones(cx: &mut TestAppContext) {
     let (fixture, cx) = open(cx);
     fixture
         .storage
@@ -321,7 +320,11 @@ fn preview_reads_the_sample_with_the_blend_and_stays_out_of_history(cx: &mut Tes
         PREVIEW_TEXT.contains(text.trim()) && voice.as_deref() == Some("bm_george") && *speed == 1.5
     }));
     assert!(rows(&fixture).is_empty(), "a Preview is not a read");
-    assert_eq!(state(cx, &fixture)["text_chars"], 0, "the text is left alone");
+    assert_eq!(
+        state(cx, &fixture)["text_chars"],
+        0,
+        "the text is left alone"
+    );
 }
 
 #[gpui_kit::test]
@@ -335,7 +338,12 @@ fn kokoro_without_its_model_says_to_download_it_and_play_is_refused(cx: &mut Tes
         "Kokoro needs its voice model. Download it in Models."
     );
     assert!(fixture.read.update(cx, |read, cx| read.play(cx)).is_err());
-    assert!(fixture.read.update(cx, |read, cx| read.preview(cx)).is_err());
+    assert!(
+        fixture
+            .read
+            .update(cx, |read, cx| read.preview(cx))
+            .is_err()
+    );
     assert!(fixture.work.borrow().is_empty(), "nothing was spoken");
 }
 

@@ -428,7 +428,10 @@ fn list_view(
         ));
     }
     if snap.above > 0.0 {
-        rows.push((div().flex_none().h(px(snap.above)).into_any_element(), false));
+        rows.push((
+            div().flex_none().h(px(snap.above)).into_any_element(),
+            false,
+        ));
     }
     for (offset, (((row, focus), selected), strips)) in snap
         .rows
@@ -441,8 +444,7 @@ fn list_view(
         let mode = snap.selecting.then_some(selected);
         let entry = entry_row(
             palette,
-            history,
-            preview,
+            (history, preview),
             snap.first + offset,
             row,
             focus,
@@ -458,14 +460,21 @@ fn list_view(
                     .flex()
                     .flex_col()
                     .child(entry)
-                    .children(strips.into_iter().map(|strip| strip_row(palette, history, strip)))
+                    .children(
+                        strips
+                            .into_iter()
+                            .map(|strip| strip_row(palette, history, strip)),
+                    )
                     .into_any_element()
             },
             false,
         ));
     }
     if snap.below > 0.0 {
-        rows.push((div().flex_none().h(px(snap.below)).into_any_element(), false));
+        rows.push((
+            div().flex_none().h(px(snap.below)).into_any_element(),
+            false,
+        ));
     }
     if snap.has_more {
         let more = {
@@ -774,8 +783,7 @@ pub(super) fn banner(
 
 fn entry_row(
     palette: Palette,
-    history: &Entity<History>,
-    preview: &Entity<Preview>,
+    (history, preview): (&Entity<History>, &Entity<Preview>),
     index: usize,
     mut row: Row,
     focus: FocusHandle,

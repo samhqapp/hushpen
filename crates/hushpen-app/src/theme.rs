@@ -695,7 +695,7 @@ fn apply(cx: &mut App) {
         theme.colors.muted_foreground = palette.label_secondary.into();
         theme.colors.border = palette.separator.into();
         theme.colors.input = palette.separator.into();
-        theme.colors.ring = gpui_kit::transparent_black().into();
+        theme.colors.ring = gpui_kit::transparent_black();
         theme.colors.popover = palette.menu.into();
         theme.colors.popover_foreground = palette.label.into();
         theme.colors.sidebar = palette.sidebar.into();

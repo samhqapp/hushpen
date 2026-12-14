@@ -1006,7 +1006,10 @@ fn seed_read(storage: &Storage) {
 /// A made-up name the user fixed, and a real word that only AI cleanup may change.
 fn seed_suggestions(storage: &Storage) {
     use hushpen_store::suggestion::{self, Kind};
-    for (heard, write, kind) in [("pria", "Priya", Kind::Word), ("launch", "lunch", Kind::Real)] {
+    for (heard, write, kind) in [
+        ("pria", "Priya", Kind::Word),
+        ("launch", "lunch", Kind::Real),
+    ] {
         suggestion::add(&storage.database, "row-0", heard, write, kind)
             .expect("save a suggestion")
             .expect("a new suggestion");

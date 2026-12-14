@@ -54,7 +54,10 @@ fn real_word(id: i64, heard: &str, write: &str) -> Entry {
 
 #[test]
 fn a_real_word_entry_changes_nothing_by_itself_and_hints_ai_cleanup() {
-    let entries = [real_word(1, "cloud", "Claude"), replace(2, "zorvonto", "Zorvanta")];
+    let entries = [
+        real_word(1, "cloud", "Claude"),
+        replace(2, "zorvonto", "Zorvanta"),
+    ];
     assert_eq!(
         run("ask cloud and zorvonto", &entries),
         "ask cloud and Zorvanta"

@@ -63,7 +63,7 @@ fn endpoints_and_keys_survive_restart_without_changing_legacy_online() {
             .contains("sk-first")
     );
     let reopened = SettingsStore::open(root.path()).unwrap().remote();
-    assert_eq!(reopened.endpoints, [endpoint.clone()]);
+    assert_eq!(reopened.endpoints, remote.endpoints);
     assert_eq!(reopened.routes.speech, ["endpoint-1"]);
     assert_eq!(reopened.routes.cleanup, [ONLINE]);
     let route = reopened.route(ModelKind::Speech);

@@ -55,7 +55,7 @@ fn stop_to_cleaned_text() {
             path: models.join("whisper/cohere-transcribe-2-nano-q8_0.gguf"),
             gpu: true,
             threads: 4,
-            idle: spec.idle.clone(),
+            idle: spec.idle,
             keep: true,
         })
         .wait_timeout(WAIT)

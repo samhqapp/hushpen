@@ -53,7 +53,7 @@ fn paired_live_and_shared_inference() {
         path: "cohere-transcribe-2-nano-q8_0.gguf".into(),
         gpu: true,
         threads: 4,
-        idle: spec.idle.clone(),
+        idle: spec.idle,
         keep: true,
     };
     engine

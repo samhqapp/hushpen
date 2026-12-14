@@ -129,9 +129,10 @@ pub fn state_for(display: &mut Display, input: Input<'_>, now_ms: u64) -> Shown 
     let message = match state {
         BarState::Result | BarState::Undo => result_text(input.copied).to_owned(),
         BarState::Cancelled => CANCELLED_TEXT.to_owned(),
-        BarState::Learn | BarState::Learned => {
-            learn_text(input.learn.map_or("", |(word, _)| word), state == BarState::Learned)
-        }
+        BarState::Learn | BarState::Learned => learn_text(
+            input.learn.map_or("", |(word, _)| word),
+            state == BarState::Learned,
+        ),
         BarState::Error | BarState::Blocked => display
             .refusal
             .clone()
@@ -432,13 +433,19 @@ mod tests {
             ..input(State::Idle)
         };
         let shown = state_for(&mut display, asked, 0);
-        assert_eq!((shown.state, shown.message.as_str()), (BarState::Learn, "Add “Zorvanta”?"));
+        assert_eq!(
+            (shown.state, shown.message.as_str()),
+            (BarState::Learn, "Add “Zorvanta”?")
+        );
         let added = Input {
             learn: Some(("Zorvanta", true)),
             ..input(State::Idle)
         };
         let shown = state_for(&mut display, added, 0);
-        assert_eq!((shown.state, shown.message.as_str()), (BarState::Learned, "Added “Zorvanta”"));
+        assert_eq!(
+            (shown.state, shown.message.as_str()),
+            (BarState::Learned, "Added “Zorvanta”")
+        );
         for state in [
             BarState::Listening,
             BarState::Transcribing,

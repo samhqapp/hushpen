@@ -289,7 +289,11 @@ fn expected() -> Vec<(State, AppEvent, State, Vec<Effect>)> {
             code: ENGINE_CRASHED,
         },
         State::Failed,
-        vec![failed_row(None, ENGINE_CRASHED), notify(ENGINE_CRASHED), STOP_CUE],
+        vec![
+            failed_row(None, ENGINE_CRASHED),
+            notify(ENGINE_CRASHED),
+            STOP_CUE,
+        ],
     ));
     rows.push((
         State::Cleaning,
@@ -1333,7 +1337,11 @@ fn the_end_sound_plays_once_at_the_outcome_with_or_without_a_paste() {
         assert_eq!(heard.iter().sum::<usize>(), want, "{run:?}");
         assert_eq!(heard[1], 0, "the stop key plays no end sound: {run:?}");
         if want == 1 {
-            assert_eq!(heard.last(), Some(&1), "the sound comes with the outcome: {run:?}");
+            assert_eq!(
+                heard.last(),
+                Some(&1),
+                "the sound comes with the outcome: {run:?}"
+            );
         }
     }
 }

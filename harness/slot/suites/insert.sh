@@ -202,6 +202,8 @@ check_failures "VAL-INS-005 rich clipboard" "(a) image/png back with AE $diff; (
 
 echo "== VAL-INS-006 with no paste receipt, the clipboard is restored at the 2 s cap"
 failures=""
+# Settings opens on General. The paste notice lives on the Dictation page.
+$HC click sidebar.settings.dictation >/dev/null || failures+="could not open Dictation settings; "
 set_clip OLD
 focus "$IDLE"
 ptt_to_chord speech-short.wav || failures+="no paste key was sent; "
@@ -309,6 +311,15 @@ done
 check_failures "VAL-INS-010 paste latency" "gaps ${gaps[*]} ms, largest $worst ms" "$failures"
 
 echo "== VAL-PTT-014 an engine crash or no speech during a hotkey dictation inserts nothing"
+crash_transcriber() {
+  local pid
+  pid=$($HC state | jq -er --argjson session "$crash_session" '
+    select(.pipeline.session == $session and .pipeline.state == "transcribing"
+      and .engine.state == "ready" and .engine.model == "base-q5_1") | .engine.pid') || return 1
+  [[ "$pid" =~ ^[1-9][0-9]*$ && "$pid" != "$1" ]] || return 1
+  [ "/proc/$pid/exe" -ef /app/hushpen-asr ] && [ "$(awk '/^PPid:/ {print $2}' "/proc/$pid/status")" = "$(ui_pid)" ] || return 1
+  kill -9 "$pid"
+}
 failures=""
 set_clip OLD
 focus "$GT"
@@ -319,11 +330,14 @@ set_clip OLD
 T0=$(now_ms)
 xdotool keydown $HOLD
 wait_until 5 pstate_is listening
+crash_session=$($HC state | jq -er .pipeline.session)
 speech dictation-45s.wav
 xdotool keyup $HOLD
 wait_until 10 pstate_is transcribing || failures+="(a) never reached transcribing; "
 pid_before=$($HC state | jq -r .engine.pid)
-kill -9 "$pid_before" 2>/dev/null || failures+="(a) could not kill the engine $pid_before; "
+# A failed live job retries the whole WAV. Fail that job too to exercise a terminal crash.
+crash_transcriber "" || failures+="(a) could not kill the engine $pid_before; "
+wait_until 30 crash_transcriber "$pid_before" || failures+="(a) could not kill the retry; "
 wait_until 60 run_ended || failures+="(a) the run did not end; "
 shot ptt-014-a
 case ",$(pevents)," in *,failed,*) ;; *) failures+="(a) events were '$(pevents)'; " ;; esac
