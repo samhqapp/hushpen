@@ -116,8 +116,10 @@ mod tests {
         assert_eq!(titles(&menus[3]), ["Ask on the forum", "Email support"]);
     }
 
+    #[cfg(target_os = "macos")]
     struct Blank;
 
+    #[cfg(target_os = "macos")]
     impl gpui_kit::Render for Blank {
         fn render(
             &mut self,
@@ -128,6 +130,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     fn open(cx: &mut gpui_kit::TestAppContext) -> gpui_kit::AnyWindowHandle {
         cx.update(|cx| {
             gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |_, cx| {
