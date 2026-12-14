@@ -417,7 +417,11 @@ pub fn keep_sentence(keep: &[String]) -> Option<String> {
         format!(
             "These words are spelled on purpose: keep each one exactly as written, even if it \
              looks like a typo: {}.",
-            words.iter().map(|word| word.as_str()).collect::<Vec<_>>().join(", ")
+            words
+                .iter()
+                .map(|word| word.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
         )
     });
     let hints = (!hints.is_empty()).then(|| {
@@ -426,7 +430,10 @@ pub fn keep_sentence(keep: &[String]) -> Option<String> {
             .filter_map(|item| crate::dictionary::split_hint(item))
             .map(|(heard, write)| format!("\"{heard}\" may mean \"{write}\""))
             .collect();
-        format!("Change these only where the sentence means it: {}.", pairs.join(", "))
+        format!(
+            "Change these only where the sentence means it: {}.",
+            pairs.join(", ")
+        )
     });
     match (words, hints) {
         (Some(words), Some(hints)) => Some(format!("{words} {hints}")),

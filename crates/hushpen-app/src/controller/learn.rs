@@ -48,7 +48,9 @@ pub(super) struct Asking {
 }
 
 fn lock(reads: &Mutex<Reads>) -> std::sync::MutexGuard<'_, Reads> {
-    reads.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    reads
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// One read on a worker thread. The lock is not held during the AX call, so the main thread
@@ -60,7 +62,9 @@ fn read_once(reads: &Mutex<Reads>, open: Option<&dyn Fn() -> Option<Box<dyn Fiel
     };
     let field = field.or_else(|| open.and_then(|open| open()));
     let value = field.as_ref().and_then(|field| field.read());
-    let going = watch.as_mut().is_some_and(|watch| watch.see(value.as_deref()));
+    let going = watch
+        .as_mut()
+        .is_some_and(|watch| watch.see(value.as_deref()));
     let mut reads = lock(reads);
     (reads.field, reads.watch) = (field, watch);
     reads.ended = !going;
@@ -143,7 +147,14 @@ impl Controller {
                 reads.field = None;
                 reads.watch.take().and_then(learn::Watch::fix)
             };
-            hook::record_event("learn", if fix.is_some() { "watch fixed" } else { "watch ended" });
+            hook::record_event(
+                "learn",
+                if fix.is_some() {
+                    "watch fixed"
+                } else {
+                    "watch ended"
+                },
+            );
             if let Some(fix) = fix {
                 self.offer_fix(&watching, fix, cx);
             }
@@ -178,7 +189,13 @@ impl Controller {
         } else {
             Kind::Word
         };
-        match suggestion::add(&self.storage.database, &watching.row_id, &heard, &fix.write, kind) {
+        match suggestion::add(
+            &self.storage.database,
+            &watching.row_id,
+            &heard,
+            &fix.write,
+            kind,
+        ) {
             Ok(Some(suggestion)) => {
                 hook::record_event("learn", "offered");
                 self.asking = Some(Asking {
@@ -292,7 +309,8 @@ impl Controller {
                     heard_as: Some(found.heard.clone()),
                     needs_context: false,
                 };
-                let text = dictionary::apply(row.final_text.as_deref().unwrap_or_default(), &[rule]);
+                let text =
+                    dictionary::apply(row.final_text.as_deref().unwrap_or_default(), &[rule]);
                 history::set_final_text(db, &row.id, &text).map_err(|error| error.to_string())?;
                 self.cleanup_undone(&row.id, text, cx);
                 None
@@ -314,7 +332,11 @@ impl Controller {
         let state = if never { State::Never } else { State::Hidden };
         suggestion::set_state(&self.storage.database, id, state, None)
             .map_err(|error| error.to_string())?;
-        if self.asking.as_ref().is_some_and(|asking| asking.suggestion.id == id) {
+        if self
+            .asking
+            .as_ref()
+            .is_some_and(|asking| asking.suggestion.id == id)
+        {
             self.asking = None;
         }
         hook::record_event("learn", if never { "never" } else { "hidden" });

@@ -226,8 +226,16 @@ pub fn voice_rows(
                     .map(|(_, (other, _))| *other),
             )
             .collect();
-        let menu = (view.menu() == Some(Menu::Blend(index)))
-            .then(|| voice_menu(read, scope, Menu::Blend(index), each, &taken, &view.focus.options));
+        let menu = (view.menu() == Some(Menu::Blend(index))).then(|| {
+            voice_menu(
+                read,
+                scope,
+                Menu::Blend(index),
+                each,
+                &taken,
+                &view.focus.options,
+            )
+        });
         let remover = {
             let read = read.clone();
             move |_: &mut Window, cx: &mut App| {
@@ -312,12 +320,7 @@ pub fn voice_rows(
 }
 
 /// The Speed slider.
-pub fn speed_row(
-    palette: Palette,
-    read: &Entity<ReadAloud>,
-    scope: &str,
-    cx: &App,
-) -> AnyElement {
+pub fn speed_row(palette: Palette, read: &Entity<ReadAloud>, scope: &str, cx: &App) -> AnyElement {
     let view = read.read(cx);
     let speed = view.speed();
     let slider = {

@@ -1280,13 +1280,19 @@ fn a_fixed_word_asks_on_the_idle_pill_and_add_then_undo_answer_it(cx: &mut TestA
     assert_eq!(bar.state(cx), BarState::Learned);
     assert_eq!(bar.props(cx).message, "Added \u{201c}Zorvanta\u{201d}");
     assert_eq!(
-        hushpen_store::dictionary::list(&bar.rig.storage.database).unwrap().len(),
+        hushpen_store::dictionary::list(&bar.rig.storage.database)
+            .unwrap()
+            .len(),
         1
     );
 
     bar.bar.update(cx, |bar, cx| bar.press_learn(true, cx));
     assert_eq!(bar.state(cx), BarState::Idle);
-    assert!(hushpen_store::dictionary::list(&bar.rig.storage.database).unwrap().is_empty());
+    assert!(
+        hushpen_store::dictionary::list(&bar.rig.storage.database)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[gpui_kit::test]
@@ -1296,11 +1302,17 @@ fn a_shortcut_reading_wakes_the_sleeping_loop_when_it_starts_and_ends(cx: &mut T
     let mut woken = cx.update(|cx| wake_on_pipeline_change(cx, &rig.controller));
 
     press(cx, &rig, 1_000).unwrap();
-    assert!(woken.try_recv().is_ok(), "the reading pill needs the loop awake");
+    assert!(
+        woken.try_recv().is_ok(),
+        "the reading pill needs the loop awake"
+    );
 
     while woken.try_recv().is_ok() {}
     player.playing.set(false);
     rig.controller
         .update(cx, |controller, cx| controller.speaker_changed(cx));
-    assert!(woken.try_recv().is_ok(), "the pill leaves once the reading ends");
+    assert!(
+        woken.try_recv().is_ok(),
+        "the pill leaves once the reading ends"
+    );
 }

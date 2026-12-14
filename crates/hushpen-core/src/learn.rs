@@ -88,7 +88,9 @@ pub fn heard_in_raw(raw: &str, pasted: &str, heard: &str) -> String {
         if word != before {
             return None;
         }
-        let right = raw_folded[left + 1..].iter().position(|word| word == after)?;
+        let right = raw_folded[left + 1..]
+            .iter()
+            .position(|word| word == after)?;
         (1..=4)
             .contains(&right)
             .then(|| raw_words[left + 1..left + 1 + right].join(" "))
@@ -124,7 +126,10 @@ mod tests {
         let pasted = "Send it to Zorvonto today.";
         let edited = "Hi. Send it to Zorvanta today.";
         assert_eq!(
-            watched(pasted, &[Some("Hi. Send it to Zorvonto today."), Some(edited)]),
+            watched(
+                pasted,
+                &[Some("Hi. Send it to Zorvonto today."), Some(edited)]
+            ),
             (true, fix("Zorvanta", "Zorvonto"))
         );
     }
@@ -138,7 +143,11 @@ mod tests {
             Some("Send it to Zorvanta today. Thanks a lot and see you"),
         ];
         assert_eq!(watched(pasted, &reads).1, fix("Zorvanta", "Zorvonto"));
-        let undone = [Some(pasted), Some("Send it to Zorvanta today."), Some(pasted)];
+        let undone = [
+            Some(pasted),
+            Some("Send it to Zorvanta today."),
+            Some(pasted),
+        ];
         assert_eq!(watched(pasted, &undone).1, None);
     }
 
@@ -174,14 +183,24 @@ mod tests {
 
     #[test]
     fn heard_maps_back_to_the_raw_text() {
-        assert_eq!(heard_in_raw("ask cloud about it", "Ask cloud about it.", "cloud"), "cloud");
+        assert_eq!(
+            heard_in_raw("ask cloud about it", "Ask cloud about it.", "cloud"),
+            "cloud"
+        );
         // Cleanup changed "zorvonto" to "Zorvont"; the neighbors find the raw words.
         assert_eq!(
-            heard_in_raw("send it to zor von to today", "Send it to Zorvont today.", "Zorvont"),
+            heard_in_raw(
+                "send it to zor von to today",
+                "Send it to Zorvont today.",
+                "Zorvont"
+            ),
             "zor von to"
         );
         // No neighbors to anchor on: keep what was pasted.
-        assert_eq!(heard_in_raw("something else", "Zorvont", "Zorvont"), "Zorvont");
+        assert_eq!(
+            heard_in_raw("something else", "Zorvont", "Zorvont"),
+            "Zorvont"
+        );
     }
 
     #[test]

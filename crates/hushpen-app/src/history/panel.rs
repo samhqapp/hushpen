@@ -428,7 +428,10 @@ fn list_view(
         ));
     }
     if snap.above > 0.0 {
-        rows.push((div().flex_none().h(px(snap.above)).into_any_element(), false));
+        rows.push((
+            div().flex_none().h(px(snap.above)).into_any_element(),
+            false,
+        ));
     }
     for (offset, (((row, focus), selected), strips)) in snap
         .rows
@@ -458,14 +461,21 @@ fn list_view(
                     .flex()
                     .flex_col()
                     .child(entry)
-                    .children(strips.into_iter().map(|strip| strip_row(palette, history, strip)))
+                    .children(
+                        strips
+                            .into_iter()
+                            .map(|strip| strip_row(palette, history, strip)),
+                    )
                     .into_any_element()
             },
             false,
         ));
     }
     if snap.below > 0.0 {
-        rows.push((div().flex_none().h(px(snap.below)).into_any_element(), false));
+        rows.push((
+            div().flex_none().h(px(snap.below)).into_any_element(),
+            false,
+        ));
     }
     if snap.has_more {
         let more = {

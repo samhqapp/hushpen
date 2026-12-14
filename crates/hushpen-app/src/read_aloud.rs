@@ -21,8 +21,8 @@ use hushpen_core::error::{
     SPEECH_UNAVAILABLE, SPEECH_VOICE_MISSING,
 };
 use hushpen_core::kokoro::{
-    DEFAULT_MIX_WEIGHT, DEFAULT_VOICE, KokoroVoice, MIX_MAX_VOICES, MIX_WEIGHTS, VOICES,
-    VoiceMix, find_voice,
+    DEFAULT_MIX_WEIGHT, DEFAULT_VOICE, KokoroVoice, MIX_MAX_VOICES, MIX_WEIGHTS, VOICES, VoiceMix,
+    find_voice,
 };
 use hushpen_speech::{
     MAX_SPEED, MIN_SPEED, SAMPLE_RATE, SpeechEngine, SpeechError, SpeechEvent, TextFormat, Voice,
@@ -298,7 +298,11 @@ impl ReadAloud {
     pub fn blend(&self) -> Vec<(&'static KokoroVoice, u8)> {
         let mut parts: Vec<(&'static KokoroVoice, u8)> = Vec::new();
         let base = self.voice();
-        for part in self.text_setting(BLEND_SETTING).unwrap_or_default().split('+') {
+        for part in self
+            .text_setting(BLEND_SETTING)
+            .unwrap_or_default()
+            .split('+')
+        {
             let Some((id, weight)) = part.split_once(':') else {
                 continue;
             };
@@ -464,7 +468,11 @@ impl ReadAloud {
         Ok(())
     }
 
-    pub fn remove_blend_voice(&mut self, index: usize, cx: &mut Context<Self>) -> Result<(), String> {
+    pub fn remove_blend_voice(
+        &mut self,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         let mut blend = self.blend();
         if index >= blend.len() {
             return Err(format!("The blend has no voice {}.", index + 1));
@@ -537,7 +545,10 @@ impl ReadAloud {
         position: f32,
         cx: &mut Context<Self>,
     ) {
-        let (low, high) = (f32::from(*MIX_WEIGHTS.start()), f32::from(*MIX_WEIGHTS.end()));
+        let (low, high) = (
+            f32::from(*MIX_WEIGHTS.start()),
+            f32::from(*MIX_WEIGHTS.end()),
+        );
         // Every weight of the slider is one the setting takes.
         let _ = self.set_weight(index, low + position.clamp(0.0, 1.0) * (high - low), cx);
     }

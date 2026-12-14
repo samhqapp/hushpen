@@ -100,7 +100,13 @@ pub fn add(
     conn.execute(
         "INSERT INTO suggestion (transcript_id, heard, write, kind, created_at) \
          VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![transcript_id, heard, write, kind.key(), time::now_unix_ms() as i64],
+        params![
+            transcript_id,
+            heard,
+            write,
+            kind.key(),
+            time::now_unix_ms() as i64
+        ],
     )?;
     get(db, conn.last_insert_rowid())
 }

@@ -147,10 +147,16 @@ fn read_aloud_rows(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
     let palette = page.palette;
     match row {
         RowId::Voice => crate::read_aloud::panel::voice_rows(palette, &read, SCOPE, cx),
-        RowId::ReadSpeed => vec![crate::read_aloud::panel::speed_row(palette, &read, SCOPE, cx)],
+        RowId::ReadSpeed => vec![crate::read_aloud::panel::speed_row(
+            palette, &read, SCOPE, cx,
+        )],
         _ => {
-            let mut rows = vec![crate::read_aloud::panel::preview_row(palette, &read, SCOPE, cx)];
-            rows.extend(crate::read_aloud::panel::notice_rows(palette, &read, SCOPE, cx));
+            let mut rows = vec![crate::read_aloud::panel::preview_row(
+                palette, &read, SCOPE, cx,
+            )];
+            rows.extend(crate::read_aloud::panel::notice_rows(
+                palette, &read, SCOPE, cx,
+            ));
             rows
         }
     }

@@ -95,7 +95,10 @@ impl History {
 
     /// The height of these rows with their strips, for the space that stands in for them.
     pub fn rows_height(&self, rows: Range<usize>) -> f32 {
-        self.rows[rows].iter().map(|row| self.row_height(&row.id)).sum()
+        self.rows[rows]
+            .iter()
+            .map(|row| self.row_height(&row.id))
+            .sum()
     }
 
     /// Reads the open suggestions again. Focus handles of suggestions that stay are kept.

@@ -329,9 +329,11 @@ pub(super) static REGISTRY: &[Spec] = &[
         |_| json!("")
     ),
     // The weight of the chosen voice in a blend.
-    spec!("readAloud.voice.kokoroWeight", Kind::Int(5, 100), |_| json!(
-        50
-    )),
+    spec!(
+        "readAloud.voice.kokoroWeight",
+        Kind::Int(5, 100),
+        |_| json!(50)
+    ),
     spec!("readAloud.speed", Kind::Float(0.5, 2.0), |_| json!(1.0)),
     spec!("readAloud.format", Kind::Choice(&["wav"]), |_| json!("wav")),
     // Linux workers carry Vulkan (D-65); a computer without a usable GPU still runs on the CPU.
@@ -532,7 +534,10 @@ mod tests {
         assert_eq!(sanitize("files.mode", json!("import")), None);
         assert_eq!(sanitize("files.language", json!("es")), Some(json!("es")));
         assert_eq!(sanitize("files.language", json!("xx")), None);
-        assert!(find("readAloud.engine").is_none(), "Kokoro is the only engine");
+        assert!(
+            find("readAloud.engine").is_none(),
+            "Kokoro is the only engine"
+        );
         assert_eq!(sanitize("readAloud.speed", json!(2.5)), None);
         assert_eq!(sanitize("readAloud.speed", json!(0.5)), Some(json!(0.5)));
         assert_eq!(sanitize("readAloud.format", json!("mp3")), None);
