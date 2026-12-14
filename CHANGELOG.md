@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.7.0
+
+- Read aloud starts speaking sooner and uses the sentence to pronounce words like “read” and “live”. It also handles prices, dates, and times more accurately.
+- Search Kokoro voices by grade, accent, or gender. Mix up to three voices and stop playback with Escape or the Stop button.
+- Dictation starts cleaning up text while you speak so you wait less after you stop. History shows how long each step took.
+- Choose where to run speech recognition and cleanup, manage models on paired devices, and connect an OpenAI-compatible endpoint.
+- Includes the fixes from the unpublished 2.6.2 build, including the macOS 27 Caps Lock crash fix.
+
 ## 2.6.2
 
 - Fixes a crash on macOS 27: pressing Caps Lock no longer quits Hushpen.
