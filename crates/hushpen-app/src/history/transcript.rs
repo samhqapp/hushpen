@@ -78,12 +78,10 @@ impl RenderOnce for Trigger {
         let current = preview.read(cx).0.clone().filter(|open| open.key == key);
         let overlay = current.map(|open| {
             popover(
-                &preview,
-                &history,
+                (&history, &preview),
                 open,
                 palette,
-                &focus,
-                &copy_focus,
+                (&focus, &copy_focus),
                 full.clone(),
                 window,
                 cx,
@@ -274,12 +272,10 @@ fn leave(preview: &Entity<Preview>, key: &SharedString, window: &mut Window, cx:
 }
 
 fn popover(
-    preview: &Entity<Preview>,
-    history: &Entity<History>,
+    (history, preview): (&Entity<History>, &Entity<Preview>),
     open: Open,
     palette: Palette,
-    opener: &FocusHandle,
-    copy_focus: &FocusHandle,
+    (opener, copy_focus): (&FocusHandle, &FocusHandle),
     full: SharedString,
     window: &mut Window,
     cx: &mut App,

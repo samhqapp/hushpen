@@ -59,7 +59,7 @@ pub enum RemoteStep {
     /// A probe for the picker ended; the menu reads the new health.
     Probed,
     /// The memory and model of the server that would run the shortcut, for In use.
-    HostStatus(Result<hushpen_core::remote::manage::HostStatus, String>),
+    HostStatus(Box<Result<hushpen_core::remote::manage::HostStatus, String>>),
 }
 
 /// One option of the picker.
@@ -260,7 +260,7 @@ impl Models {
                 return;
             }
             RemoteStep::HostStatus(status) => {
-                self.host_status(device, status);
+                self.host_status(device, *status);
                 cx.notify();
                 return;
             }

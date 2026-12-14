@@ -444,8 +444,7 @@ fn list_view(
         let mode = snap.selecting.then_some(selected);
         let entry = entry_row(
             palette,
-            history,
-            preview,
+            (history, preview),
             snap.first + offset,
             row,
             focus,
@@ -784,8 +783,7 @@ pub(super) fn banner(
 
 fn entry_row(
     palette: Palette,
-    history: &Entity<History>,
-    preview: &Entity<Preview>,
+    (history, preview): (&Entity<History>, &Entity<Preview>),
     index: usize,
     mut row: Row,
     focus: FocusHandle,

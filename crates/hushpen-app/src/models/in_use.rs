@@ -224,10 +224,10 @@ impl Models {
             Target::Server(device) => {
                 if self.in_use.expanded {
                     self.call(&device.device.id, ModelsRequest::Status, |reply| {
-                        RemoteStep::HostStatus(reply.and_then(|reply| match reply {
+                        RemoteStep::HostStatus(Box::new(reply.and_then(|reply| match reply {
                             ModelsReply::Status { status } => Ok(status),
                             _ => Err("The server sent an answer this app does not know.".into()),
-                        }))
+                        })))
                     });
                 }
                 self.in_use.grace.found(Some(device));

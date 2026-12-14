@@ -84,7 +84,7 @@ impl Render for DragPreview {
                 spread_radius: px(0.0),
                 inset: false,
             }])
-            .child(ui::icon(palette, self.icon.clone()))
+            .child(ui::icon(palette, self.icon))
             .child(
                 ui::value(palette)
                     .max_w(px(220.0))
@@ -829,7 +829,7 @@ pub(super) fn device_actions(
             move |drag, offset, _, cx| {
                 cx.new(|_| DragPreview {
                     palette,
-                    icon: drag.icon.clone(),
+                    icon: drag.icon,
                     name: drag.name.clone(),
                     offset,
                 })
