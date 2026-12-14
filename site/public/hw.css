@@ -236,9 +236,9 @@
 .x-np.on { grid-template-rows: 1fr; } .x-np.on .x-po { opacity: 1; }
 .x-toast { position: absolute; left: 50%; bottom: 20px; z-index: 3; display: flex; gap: 24px; align-items: center; height: 44px; padding: 0 16px; border-radius: 4px; background: #1D9BF0; color: #fff; box-shadow: 0 4px 16px rgba(0, 0, 0, .14); opacity: 0; translate: -50% 12px; transition: opacity .25s var(--ease), translate .35s var(--ease); }
 .x-toast b { font-weight: 700; } .x-toast.on { opacity: 1; translate: -50% 0; }
-/* Web mail, after Gmail (Google Material 3): the header with the search field, the navigation with Compose, the
+/* Web mail: the header with the search field, the navigation with Compose, the
    inbox card, and the compose window docked at the bottom right. Google Sans (Flex) sets the header, the
-   navigation, the tabs, and the buttons; Roboto the mail rows; Arial the message, as Gmail does. */
+   navigation, the tabs, and the buttons; Roboto the mail rows; Arial the message. */
 .br-pg { flex: 1; position: relative; overflow: hidden; }
 .a4 { --hx-c: #1F1F1F; }
 .wm-ui { --gs: "hw-gsans", "Google Sans", "hw-roboto", Roboto, Arial, sans-serif; position: absolute; inset: 0; display: flex; flex-direction: column; background: #F6F8FC; color: #1F1F1F; font: 14px/20px "hw-roboto", Roboto, Arial, sans-serif; letter-spacing: 0; }
@@ -276,7 +276,7 @@
 .wm-r span { overflow: hidden; text-overflow: ellipsis; }
 .wm-r em { font-style: normal; color: #5E5E5E; }
 .wm-r small { text-align: right; font-size: 12px; }
-/* The compose window at Gmail's own 540 px width, as tall as the page under the header */
+/* The 540 px compose window is as tall as the page under the header. */
 .wm-pop { position: absolute; right: 16px; bottom: 0; z-index: 2; display: flex; flex-direction: column; width: 540px; height: calc(100% - 64px); overflow: hidden; border-radius: 8px 8px 0 0; background: #fff; box-shadow: 0 8px 10px 1px rgba(0, 0, 0, .14), 0 3px 14px 2px rgba(0, 0, 0, .12), 0 5px 5px -3px rgba(0, 0, 0, .2); }
 .wm-ph { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px 0 16px; background: #F2F6FC; color: #041E49; font-family: var(--gs); font-weight: 500; }
 .wm-ph .mi { color: #444746; }
