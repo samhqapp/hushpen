@@ -3722,6 +3722,7 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+ "windows 0.62.2",
 ]
 
 [[package]]

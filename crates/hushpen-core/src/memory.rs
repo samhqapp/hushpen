@@ -187,6 +187,30 @@ mod platform {
         None
     }
 
+    #[cfg(windows)]
+    #[allow(unsafe_code)]
+    pub fn resident(pid: u32) -> Option<u64> {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::ProcessStatus::{
+            K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+        };
+        use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+
+        let size = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        let mut counters = PROCESS_MEMORY_COUNTERS {
+            cb: size,
+            ..Default::default()
+        };
+        // SAFETY: the buffer matches the supplied size. Close our handle even if the query fails.
+        unsafe {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+            let read = K32GetProcessMemoryInfo(process, &raw mut counters, size);
+            let _ = CloseHandle(process);
+            read.as_bool().then_some(counters.WorkingSetSize as u64)
+        }
+    }
+
+    #[cfg(not(windows))]
     pub fn resident(_pid: u32) -> Option<u64> {
         None
     }
