@@ -27,12 +27,12 @@ pub(super) fn check_url(url: &str) -> io::Result<()> {
         url.get(..scheme.len())
             .is_some_and(|head| head.eq_ignore_ascii_case(scheme))
     });
-    if web {
+    if web || url == hushpen_core::links::SUPPORT_URL {
         Ok(())
     } else {
         Err(io::Error::new(
             ErrorKind::InvalidInput,
-            "only an http or https address can be opened",
+            "only web and SamHQ support addresses can be opened",
         ))
     }
 }
@@ -106,14 +106,16 @@ mod tests {
     }
 
     #[test]
-    fn only_web_addresses_pass_the_url_check() {
+    fn only_web_and_support_addresses_pass_the_url_check() {
         assert!(check_url("https://github.com/samhqapp/hushpen").is_ok());
         assert!(check_url("HTTP://localhost:8080/x").is_ok());
+        assert!(check_url(hushpen_core::links::SUPPORT_URL).is_ok());
         for refused in [
             "file:///etc/passwd",
             "x-apple.systempreferences:com.apple.preference",
             "--help",
             "ftp://example.com",
+            "mailto:other@example.com",
             "",
         ] {
             assert_eq!(
