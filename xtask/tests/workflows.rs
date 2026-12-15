@@ -270,15 +270,21 @@ fn release_yml_signs_with_the_secret_key_in_the_release_job_only() {
             assert!(!line.contains(echoing), "{line}");
         }
     }
-    assert!(
-        !job(&text, "verify").contains("secrets."),
-        "verify needs no secret"
+    // Cargo needs the read-only key of samhq-telemetry-rs in every job, once.
+    let crate_key = "key: ${{ secrets.SAMHQ_TELEMETRY_RS_KEY }}";
+    let verify = job(&text, "verify");
+    assert_eq!(verify.matches(crate_key).count(), 1);
+    assert_eq!(
+        verify.matches("secrets.").count(),
+        1,
+        "verify needs no other secret"
     );
-    // The only secret a build reads is the IndieCrumb key of the crash symbol upload.
+    // The only other secret a build reads is the IndieCrumb key of the crash symbol upload.
     let package = job(&text, "package");
+    assert_eq!(package.matches(crate_key).count(), 1);
     assert_eq!(
         package.matches("secrets.").count(),
-        package.matches("secrets.INDIECRUMB_SYMBOLS_KEY }}").count(),
+        1 + package.matches("secrets.INDIECRUMB_SYMBOLS_KEY }}").count(),
         "builds need no other secret"
     );
 }
