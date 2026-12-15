@@ -8,7 +8,7 @@
 <h3>{{name}}</h3>
 <ul>
 {{#each used_by}}
-<li>{{crate.name}} {{crate.version}}{{#if crate.repository}} (<a href="{{crate.repository}}">{{crate.repository}}</a>){{/if}}</li>
+<li>{{crate.name}} {{crate.version}}{{#if (eq crate.name "indiecrumb")}} (by samhq, license text below){{else}}{{#if crate.repository}} (<a href="{{crate.repository}}">{{crate.repository}}</a>){{/if}}{{/if}}</li>
 {{/each}}
 </ul>
 <pre>{{text}}</pre>

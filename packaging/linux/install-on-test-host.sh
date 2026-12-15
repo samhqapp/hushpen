@@ -4,6 +4,9 @@ set -euo pipefail
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
 
+# The read-only deploy key that lets cargo in the container fetch samhq-telemetry-rs.
+crate_key=$HOME/.ssh/samhq-telemetry-rs_deploy
+
 # Return success for a first install or a newer major/minor series.
 needs_install() {
   local candidate=$1 installed=$2 force=$3
@@ -34,6 +37,10 @@ container() (
     -e HUSHPEN_BUILD_VERSION -e GGML_NATIVE -e APPIMAGE_EXTRACT_AND_RUN -e NO_STRIP \
     -e CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=false -e CARGO_BUILD_JOBS=2 \
     -e PATH=/opt/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    -v "$crate_key:/run/crate-key:ro" -v "$HOME/.ssh/known_hosts:/etc/ssh/ssh_known_hosts:ro" \
+    -e CARGO_NET_GIT_FETCH_WITH_CLI=true -e GIT_SSH_COMMAND='ssh -i /run/crate-key -o IdentitiesOnly=yes' \
+    -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=url.ssh://git@github.com/samhqapp/samhq-telemetry-rs.insteadOf \
+    -e GIT_CONFIG_VALUE_0=https://github.com/samhqapp/samhq-telemetry-rs \
     -w /src hushpen-val:noble "$@"
 )
 
@@ -117,6 +124,7 @@ for tool in docker flock timeout pgrep sha256sum tar; do
   command -v "$tool" >/dev/null || die "Missing tool: $tool"
 done
 docker --context default image inspect hushpen-val:noble >/dev/null || die 'Missing hushpen-val:noble image.'
+[[ -r $crate_key && -r $HOME/.ssh/known_hosts ]] || die "Missing $crate_key or ~/.ssh/known_hosts with github.com."
 if pgrep -x LeagueofLegends >/dev/null; then
   die 'The LeagueofLegends game is running on this host. Retry after it exits.'
 fi

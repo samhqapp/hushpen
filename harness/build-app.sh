@@ -14,6 +14,11 @@
 docker image inspect "$HARNESS_IMAGE" >/dev/null 2>&1 || die "no image $HARNESS_IMAGE; run harness-image"
 mkdir -p "$HARNESS_BIN" "$HARNESS_TARGET" "$HUSHPEN_ROOT/tmp-linux" \
   "$HUSHPEN_ROOT/cargo-home-linux/registry" "$HUSHPEN_ROOT/cargo-home-linux/git"
+# The container has no key for samhq-telemetry-rs, so this machine fetches the crates first.
+# Under CI's sudo there is no cargo here; ci.yml has already fetched them.
+if command -v cargo >/dev/null; then
+  (cd "$HUSHPEN_REPO" && CARGO_HOME="$HUSHPEN_ROOT/cargo-home-linux" cargo fetch --locked) || die "cargo fetch failed"
+fi
 docker rm -f hushpen-build >/dev/null 2>&1
 docker run --rm --platform "$HARNESS_PLATFORM" --name hushpen-build --cpus 4 --memory 6g \
   -v "$HUSHPEN_REPO:/src:ro" \
