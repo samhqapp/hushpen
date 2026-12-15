@@ -73,6 +73,10 @@ fn the_notices_carry_the_license_texts_the_sections_name() {
         !html.contains("replaced by the full list"),
         "the placeholder page is still in place"
     );
+    assert!(
+        !html.contains("github.com/samhqapp/samhq-telemetry-rs"),
+        "readers cannot open the samhq-telemetry-rs link; keep the indiecrumb case in about.hbs"
+    );
 }
 
 /// `name version` of every third-party crate in the normal dependency tree of the
