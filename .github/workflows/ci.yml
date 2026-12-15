@@ -52,6 +52,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/crate-key
+        with:
+          key: ${{ secrets.SAMHQ_TELEMETRY_RS_KEY }}
       - name: Install the pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
@@ -79,6 +82,9 @@ jobs:
       RUST_TEST_THREADS: "4"
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/crate-key
+        with:
+          key: ${{ secrets.SAMHQ_TELEMETRY_RS_KEY }}
       - uses: ilammy/msvc-dev-cmd@v1
       - name: Install the pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
@@ -131,6 +137,9 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/crate-key
+        with:
+          key: ${{ secrets.SAMHQ_TELEMETRY_RS_KEY }}
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
       - name: Configure libclang on Windows
@@ -280,6 +289,9 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/crate-key
+        with:
+          key: ${{ secrets.SAMHQ_TELEMETRY_RS_KEY }}
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
       - name: Configure libclang on Windows
@@ -409,8 +421,15 @@ jobs:
       HUSHPEN_TEST_ASSETS: /home/runner/work/_temp/assets
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/crate-key
+        with:
+          key: ${{ secrets.SAMHQ_TELEMETRY_RS_KEY }}
       - name: Free disk space for the debug build and the image
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Install the pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Fetch the crates for the harness container, which has no key
+        run: CARGO_HOME="$HUSHPEN_ROOT/cargo-home-linux" cargo fetch --locked
       - name: Fetch the Base Q5 model and the speech clip
         run: |
           mkdir -p "$HUSHPEN_TEST_ASSETS/models/whisper" "$HUSHPEN_TEST_ASSETS/fixtures"
@@ -464,10 +483,15 @@ jobs:
       HUSHPEN_UPDATE_TEST: /home/runner/work/_temp/update-test
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/crate-key
+        with:
+          key: ${{ secrets.SAMHQ_TELEMETRY_RS_KEY }}
       - name: Free disk space for the builds and the image
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - name: Install the pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
+      - name: Fetch the crates for the harness container, which has no key
+        run: CARGO_HOME="$HUSHPEN_ROOT/cargo-home-linux" cargo fetch --locked
       - uses: Swatinem/rust-cache@v2
         with:
           key: updater-x64

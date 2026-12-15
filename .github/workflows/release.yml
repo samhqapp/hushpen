@@ -119,6 +119,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: refs/tags/${{ inputs.tag }}
+      - uses: ./.github/actions/crate-key
+        with:
+          key: ${{ secrets.SAMHQ_TELEMETRY_RS_KEY }}
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
       - name: Configure libclang on Windows
@@ -216,6 +219,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: refs/tags/${{ inputs.tag }}
+      - uses: ./.github/actions/crate-key
+        with:
+          key: ${{ secrets.SAMHQ_TELEMETRY_RS_KEY }}
       - name: Install the pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
@@ -277,6 +283,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: refs/tags/${{ inputs.tag }}
+      - uses: ./.github/actions/crate-key
+        with:
+          key: ${{ secrets.SAMHQ_TELEMETRY_RS_KEY }}
       - name: Install the pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
@@ -330,6 +339,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: refs/tags/${{ inputs.tag }}
+      - uses: ./.github/actions/crate-key
+        with:
+          key: ${{ secrets.SAMHQ_TELEMETRY_RS_KEY }}
       - name: Install the pinned toolchain and minisign
         run: |
           rustup show active-toolchain || rustup toolchain install
