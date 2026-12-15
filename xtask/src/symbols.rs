@@ -172,7 +172,7 @@ fn build_id(readelf: &str) -> Result<String, String> {
     Ok(guid_text(&bytes))
 }
 
-/// indiecrumb-rs's `le_guid_text`: a little-endian GUID (the RSDS record's, which the PDB repeats), or
+/// samhq-telemetry-rs's `le_guid_text`: a little-endian GUID (the RSDS record's, which the PDB repeats), or
 /// a GNU build id read as one: the first 16 bytes, zero-padded, with the first three fields
 /// byte-swapped (the Breakpad and Sentry rule).
 fn guid_text(bytes: &[u8]) -> String {
@@ -328,7 +328,7 @@ mod tests {
     #[test]
     fn pdb_guid_matches_the_crash_frames() {
         // RSDS and PDB info stream bytes of {01020304-0506-0708-090A-0B0C0D0E0F10}, the form dumpbin
-        // prints; indiecrumb-rs `le_guid_text` turns the same bytes into the same id (and pads short ids).
+        // prints; samhq-telemetry-rs `le_guid_text` turns the same bytes into the same id (and pads short ids).
         let raw = [4, 3, 2, 1, 6, 5, 8, 7, 9, 10, 11, 12, 13, 14, 15, 16];
         assert_eq!(guid_text(&raw), "01020304-0506-0708-090A-0B0C0D0E0F10");
         assert_eq!(guid_text(&[1, 2]), "00000201-0000-0000-0000-000000000000");
