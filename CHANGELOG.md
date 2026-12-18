@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.7.2
+
+- The third-party notices show the license text of the crash and usage reporting library.
+- Release builds fetch that library with a read-only key.
+
 ## 2.7.1
 
 - Read aloud starts speaking sooner and uses the sentence to pronounce words like “read” and “live”. It also handles prices, dates, and times more accurately.
