@@ -1,3 +1,5 @@
+import hushpen.AndroidVersion
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -13,6 +15,16 @@ val bundledLicenses = tasks.register<Copy>("bundleLicenses") {
     from(rootProject.file("../../LICENSE"))
     into(layout.buildDirectory.dir("generated/licenses"))
 }
+val appVersion: AndroidVersion = AndroidVersion.resolve(providers.environmentVariable("HUSHPEN_BUILD_VERSION").orNull) {
+    providers.fileContents(rootProject.layout.projectDirectory.file("../../Cargo.toml")).asText.get()
+}
+tasks.register("writeVersionCode") {
+    val code = appVersion.code
+    val output = layout.buildDirectory.file("outputs/version-code.txt")
+    inputs.property("code", code)
+    outputs.file(output)
+    doLast { output.get().asFile.writeText("$code\n") }
+}
 
 android {
     namespace = "com.mandalsuraj.hushpen"
@@ -21,8 +33,8 @@ android {
         applicationId = "com.mandalsuraj.hushpen"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = providers.environmentVariable("HUSHPEN_BUILD_VERSION").orElse("2.5.0").get()
+        versionCode = appVersion.code
+        versionName = appVersion.name
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
