@@ -1,6 +1,7 @@
 package com.mandalsuraj.hushpen.ime
 
 import android.content.SharedPreferences
+import android.text.InputType
 import android.view.inputmethod.EditorInfo
 import androidx.compose.runtime.Immutable
 import com.mandalsuraj.hushpen.R
@@ -11,11 +12,11 @@ enum class HapticStrength { Light, Medium, Strong }
 enum class MicMode { TapAndHold, TapOnly, HoldOnly }
 enum class OneHanded { Off, Left, Right }
 enum class KeyLayout { Qwerty, Qwertz, Azerty }
-enum class ToolbarItem { Clipboard, PasteLast, Presets, Language, Undo, ReadAloud, Edit, QuickSettings, KeyboardPicker }
+enum class ToolbarItem { Clipboard, PasteLast, Presets, Language, Undo, ReadAloud, Edit, QuickSettings, KeyboardPicker, Emoji, KeyboardSettings }
 
 @Immutable
 data class KeyboardPrefs(
-    val sound: Boolean = false,
+    val sound: Boolean = true,
     val haptics: Boolean = true,
     val hapticStrength: HapticStrength = HapticStrength.Light,
     val popups: Boolean = true,
@@ -110,7 +111,7 @@ data class KeyboardPrefs(
         val ClipCountChoices = listOf(50, 100, 200, 500)
         val ClipAgeChoices = listOf(1, 7, 30, 90, 0)
         val GainChoices = listOf(50, 75, 100, 150, 200, 300)
-        val DefaultPins = listOf(ToolbarItem.Clipboard, ToolbarItem.Undo, ToolbarItem.QuickSettings)
+        val DefaultPins = listOf(ToolbarItem.Clipboard, ToolbarItem.Emoji, ToolbarItem.Undo, ToolbarItem.KeyboardSettings)
 
         fun encodePins(pins: List<ToolbarItem>) = pins.joinToString(",") { it.name }
 
@@ -195,8 +196,42 @@ data class EnterKey(val description: String, val icon: Int, val label: String? =
     }
 }
 
+@Immutable
+data class EditorTraits(val chat: Boolean = false, val learns: Boolean = true, val session: Int = 0) {
+    companion object {
+        private val TextPasswords = setOf(
+            InputType.TYPE_TEXT_VARIATION_PASSWORD, InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+            InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+        )
+        private val ChatVariations = setOf(InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE, InputType.TYPE_TEXT_VARIATION_LONG_MESSAGE)
+
+        fun password(inputType: Int): Boolean {
+            val variation = inputType and InputType.TYPE_MASK_VARIATION
+            return when (inputType and InputType.TYPE_MASK_CLASS) {
+                InputType.TYPE_CLASS_TEXT -> variation in TextPasswords
+                InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                else -> false
+            }
+        }
+
+        fun chat(inputType: Int, imeOptions: Int): Boolean {
+            if (inputType and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT || password(inputType)) return false
+            return inputType and InputType.TYPE_MASK_VARIATION in ChatVariations ||
+                (imeOptions and EditorInfo.IME_MASK_ACTION == EditorInfo.IME_ACTION_SEND && imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION == 0)
+        }
+
+        fun learns(inputType: Int, imeOptions: Int): Boolean =
+            !password(inputType) && imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0
+
+        fun of(info: EditorInfo, session: Int) =
+            EditorTraits(chat(info.inputType, info.imeOptions), learns(info.inputType, info.imeOptions), session)
+
+        fun tablet(smallestWidthDp: Int): Boolean = smallestWidthDp >= 600
+    }
+}
+
 class KeyboardActions(
-    val type: (String) -> Unit,
+    val type: (String) -> Boolean,
     val space: () -> Unit,
     val backspace: () -> Unit,
     val deleteWord: () -> Unit,
@@ -205,5 +240,5 @@ class KeyboardActions(
     val switchKeyboard: () -> Unit,
     val showKeyboardPicker: () -> Unit,
     val undo: () -> Unit,
-    val openApp: () -> Unit,
+    val openSettings: () -> Unit,
 )

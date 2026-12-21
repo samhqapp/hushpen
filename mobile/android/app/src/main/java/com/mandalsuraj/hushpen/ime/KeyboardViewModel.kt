@@ -21,6 +21,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +47,8 @@ data class KeyboardState(
     val editing: Boolean = false,
     val speaking: Boolean = false,
     val canSpeak: Boolean = true,
+    val voice: Voice = Voice.Cold,
+    val voiceNote: String = "",
 )
 
 class KeyboardViewModel(
@@ -59,6 +62,7 @@ class KeyboardViewModel(
     val presets = repository.presets
     val dictation = repository.dictationPrefs
     val languages = repository.speechLanguages
+    val recentEmoji = repository.recentEmoji
     private val mutablePartial = MutableStateFlow("")
     val partial = mutablePartial.asStateFlow()
     val clipboard = ClipboardHub(context, viewModelScope) { prefs.value }
@@ -66,6 +70,7 @@ class KeyboardViewModel(
     private var machine = newMachine()
     private val events = Channel<Pair<Dictation, DictationEvent>>(Channel.UNLIMITED)
     private val microphone = Microphone(context)
+    val level = microphone.level
     private val audio = mutableMapOf<ULong, File>()
     private val jobs = mutableMapOf<ULong, Job>()
     private var insert: ((String) -> Boolean)? = null
@@ -75,8 +80,18 @@ class KeyboardViewModel(
     private var deadline: Job? = null
     private var autoShifted = false
     private var lastShiftTap = 0L
-    private var warming: Job? = null
+    private var wanted = false
     private var release: Job? = null
+    private var releasing: Job? = null
+    private val warmer = VoiceWarmer(
+        viewModelScope,
+        settle = {
+            stopping?.join()
+            releasing?.cancelAndJoin()
+        },
+        load = { repository.loadSelectedModel() },
+        publish = { voice, note -> mutableState.value = state.value.copy(voice = voice, voiceNote = note) },
+    )
     private val folder = File(context.cacheDir, "dictation")
     private val takes = mutableMapOf<ULong, Take>()
     private val lives = mutableMapOf<ULong, Deferred<ULong?>>()
@@ -96,6 +111,8 @@ class KeyboardViewModel(
     private fun newMachine() = Dictation(prefs.value.maxMinutes.toULong())
 
     init {
+        viewModelScope.launch { repository.speechSources.collect { if (wanted) warm() } }
+        viewModelScope.launch { repository.loadedSpeech.collect { warmer.loaded(it) } }
         viewModelScope.launch {
             for ((owner, event) in events) {
                 if (owner !== machine) continue
@@ -104,7 +121,11 @@ class KeyboardViewModel(
                         if (owner !== machine) break
                         execute(owner, effect)
                     }
-                    if (owner === machine) mutableState.value = mutableState.value.copy(phase = owner.snapshot(now()).state)
+                    if (owner === machine) {
+                        val busy = state.value.phase in BusyPhases
+                        mutableState.value = mutableState.value.copy(phase = owner.snapshot(now()).state)
+                        if (busy && wanted && state.value.phase !in BusyPhases) warm()
+                    }
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
@@ -130,6 +151,8 @@ class KeyboardViewModel(
 
     fun closeInput() {
         insert = null
+        wanted = false
+        warmer.clear()
         deadline?.cancel()
         deadline = null
         jobs.values.forEach { it.cancel() }
@@ -162,19 +185,19 @@ class KeyboardViewModel(
     fun warm() {
         release?.cancel()
         release = null
-        if (!state.value.canDictate || warming?.isActive == true) return
-        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
-        if (repository.serverState.value.running) return
-        warming = viewModelScope.launch {
-            try {
-                stopping?.join()
-                repository.loadSelectedModel()
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                Log.i("Hushpen", "Speech model preload skipped.", error)
-            }
-        }
+        wanted = true
+        if (state.value.phase in BusyPhases) return
+        val source = repository.speechSource()
+        val loaded = repository.loadedSpeech.value
+        warmer.loaded(loaded)
+        warmer.warm(source, blocked(source), loaded.takeIf { releasing?.isActive != true })
+    }
+
+    private fun blocked(source: SpeechSource): String? = when {
+        !state.value.canDictate -> "Dictation is off in password fields."
+        context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED -> "Allow the microphone in Hushpen first."
+        source.serving && !source.remote -> "The speech model is serving a desktop."
+        else -> null
     }
 
     /** Keeps the model loaded for the chosen idle time after the keyboard closes. */
@@ -190,8 +213,8 @@ class KeyboardViewModel(
     /** Frees the model now unless a dictation is running. Used for low memory too. */
     fun releaseNow() {
         if (inputOpen && state.value.phase in BusyPhases) return
-        warming?.cancel()
-        viewModelScope.launch {
+        if (!repository.speechSource().remote) warmer.clear()
+        releasing = viewModelScope.launch {
             stopping?.join()
             runCatching { repository.releaseSpeech() }
                 .onFailure { Log.w("Hushpen", "Speech release failed.", it) }
@@ -203,7 +226,11 @@ class KeyboardViewModel(
         if (state.value.canDictate != canDictate) mutableState.value = state.value.copy(canDictate = canDictate)
     }
 
-    fun update(change: (KeyboardPrefs) -> KeyboardPrefs) = settle { repository.setKeyboardPrefs(change(prefs.value)) }
+    fun update(change: (KeyboardPrefs) -> KeyboardPrefs) = settle {
+        val next = change(prefs.value)
+        if (next != prefs.value) repository.setKeyboardPrefs(next)
+    }
+    fun useEmoji(emoji: String) = settle { repository.useEmoji(emoji) }
     fun setCleanup(enabled: Boolean) = settle { repository.setCleanup(enabled) }
     fun selectPreset(id: String) = settle { repository.selectPreset(id) }
     fun setLanguage(code: String) = settle { repository.setDictationPrefs(dictation.value.withLanguage(code)) }
@@ -306,6 +333,10 @@ class KeyboardViewModel(
 
     fun symbols() {
         mutableState.value = mutableState.value.copy(symbols = !state.value.symbols)
+    }
+
+    fun letters() {
+        mutableState.value = mutableState.value.copy(symbols = false)
     }
 
     fun typed() {

@@ -1,6 +1,16 @@
 package com.mandalsuraj.hushpen.ime
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -25,6 +35,8 @@ internal class KeyboardStyle(
     val error: Color,
     val icon: Color,
     val popup: Color,
+    val micIdle: Color,
+    val shimmer: Color,
 ) {
     companion object {
         val Light = KeyboardStyle(
@@ -44,6 +56,8 @@ internal class KeyboardStyle(
             error = Color(0xFFFF3B30),
             icon = Color(0xB3000000),
             popup = Color(0xFFFFFFFF),
+            micIdle = Color(0xFF6C6C70),
+            shimmer = Color(0xB3FFFFFF),
         )
         val Dark = KeyboardStyle(
             board = Color(0xFF2B2B2D),
@@ -62,6 +76,33 @@ internal class KeyboardStyle(
             error = Color(0xFFFF453A),
             icon = Color(0xB3FFFFFF),
             popup = Color(0xFF7C7C80),
+            micIdle = Color(0xFFAEAEB2),
+            shimmer = Color(0x29FFFFFF),
+        )
+    }
+}
+
+internal fun micTint(state: KeyboardState, style: KeyboardStyle): Color = when {
+    !state.canDictate -> style.micIdle.copy(alpha = .5f)
+    state.voice == Voice.Ready -> style.action
+    else -> style.micIdle
+}
+
+@Composable
+internal fun Modifier.shimmer(on: Boolean, color: Color): Modifier {
+    if (!on) return this
+    val sweep = rememberInfiniteTransition(label = "shimmer")
+    val progress = sweep.animateFloat(-.4f, 1.4f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "sweep")
+    return drawWithContent {
+        drawContent()
+        val center = size.width * progress.value
+        val band = size.width * .35f + size.height
+        drawRect(
+            Brush.linearGradient(
+                listOf(Color.Transparent, color, Color.Transparent),
+                start = Offset(center - band, 0f),
+                end = Offset(center + band, size.height),
+            ),
         )
     }
 }
@@ -84,9 +125,9 @@ internal class KeyMetrics private constructor(step: Int) {
         private val All = Array(RowHeights.size, ::KeyMetrics)
         fun of(step: Int) = All[step.coerceIn(0, All.lastIndex)]
 
-        val Radius = 5.dp
+        val Radius = 11.dp
         val Gap = 6.dp
-        val RowGap = 11.dp
+        val RowGap = 8.dp
         val BottomInset = 2.dp
         val HandleHeight = 14.dp
         val TrackpadStep = 9.dp

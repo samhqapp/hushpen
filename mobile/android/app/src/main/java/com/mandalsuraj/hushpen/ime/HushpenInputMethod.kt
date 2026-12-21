@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.SystemClock
 import android.inputmethodservice.InputMethodService
 import android.text.InputType
+import android.util.Log
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -54,6 +55,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
     private var selectionStart = -1
     private var selectionEnd = -1
     private val enterKey = mutableStateOf(EnterKey.Return)
+    private val traits = mutableStateOf(EditorTraits())
     private val systemBars = mutableStateOf(PaddingValues(0.dp))
     private var lastSpace = 0L
 
@@ -86,9 +88,9 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
             val actions = KeyboardActions(
                 type = ::type, space = ::space, backspace = ::backspace, deleteWord = ::deleteWord, enter = ::enter,
                 moveCursor = ::moveCursor, switchKeyboard = ::switchKeyboard, showKeyboardPicker = ::showKeyboardPicker,
-                undo = ::undo, openApp = ::openApp,
+                undo = ::undo, openSettings = ::openSettings,
             )
-            setContent { HushpenTheme { HushpenKeyboard(model, enterKey.value, actions, systemBars.value, ::tintBars) } }
+            setContent { HushpenTheme { HushpenKeyboard(model, enterKey.value, actions, traits.value, systemBars.value, ::tintBars) } }
         }
     }
 
@@ -112,24 +114,18 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         selectionStart = attribute.initialSelStart
         selectionEnd = attribute.initialSelEnd
         lastSpace = 0L
+        traits.value = EditorTraits.of(attribute, traits.value.session + if (restarting) 0 else 1)
         // A restart is the same editor reconnecting. Keep a running dictation alive through it.
         if (restarting && model.inputOpen) model.refreshInput(allowsDictation(attribute))
         else model.openInput(allowsDictation(attribute), ::insertDictation)
     }
 
-    private fun allowsDictation(attribute: EditorInfo): Boolean {
-        val inputClass = attribute.inputType and InputType.TYPE_MASK_CLASS
-        val variation = attribute.inputType and InputType.TYPE_MASK_VARIATION
-        val password = (inputClass == InputType.TYPE_CLASS_TEXT && variation in setOf(
-            InputType.TYPE_TEXT_VARIATION_PASSWORD, InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
-            InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
-        )) || (inputClass == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
-        return !password
-    }
+    private fun allowsDictation(attribute: EditorInfo): Boolean = !EditorTraits.password(attribute.inputType)
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         enterKey.value = EnterKey.of(info)
+        traits.value = EditorTraits.of(info, traits.value.session)
         window.window?.decorView?.rootWindowInsets?.let { readInsets(WindowInsetsCompat.toWindowInsetsCompat(it)) }
         if (!model.inputOpen) {
             model.openInput(allowsDictation(info), ::insertDictation)
@@ -180,11 +176,12 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         model.autoShift(info.inputType != InputType.TYPE_NULL && connection.getCursorCapsMode(info.inputType) != 0)
     }
 
-    private fun type(text: String) {
+    private fun type(text: String): Boolean {
         receipt = null
         lastSpace = 0L
-        currentInputConnection?.commitText(text, 1)
+        val sent = currentInputConnection?.commitText(text, 1) == true
         model.typed()
+        return sent
     }
 
     /** Space, or a period and space when space is tapped twice quickly after a word, as on iOS. */
@@ -346,8 +343,16 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         model.setUndo(false)
     }
 
-    private fun openApp() {
-        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    private fun openSettings() {
+        val intent = Intent(this, MainActivity::class.java)
+            .setAction(MainActivity.OPEN_KEYBOARD_SETTINGS)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        try {
+            startActivity(intent)
+        } catch (error: RuntimeException) {
+            Log.w("Hushpen", "Keyboard settings did not open.", error)
+            return model.notice("Keyboard settings did not open.")
+        }
         requestHideSelf(0)
     }
 

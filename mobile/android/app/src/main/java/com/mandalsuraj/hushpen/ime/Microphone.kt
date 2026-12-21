@@ -16,6 +16,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -26,6 +29,9 @@ import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.log10
+import kotlin.math.sqrt
 
 data class MicSettings(
     val noiseSuppressor: Boolean = false,
@@ -46,16 +52,23 @@ internal class Microphone(private val context: Context) {
     private var failure: Throwable? = null
     private val operation = Mutex()
     private var effects: List<AudioEffect> = emptyList()
+    private val mutableLevel = MutableStateFlow(0f)
+    val level: StateFlow<Float> = mutableLevel.asStateFlow()
+    private val session = AtomicInteger()
+
+    private fun publishLevel(owner: Int, value: Float) = synchronized(session) {
+        if (session.get() == owner) mutableLevel.value = value
+    }
+
+    private fun resetLevel(): Int = synchronized(session) {
+        mutableLevel.value = 0f
+        session.incrementAndGet()
+    }
 
     suspend fun start(file: File, maxBytes: Long, settings: MicSettings = MicSettings(), onFailure: (Throwable) -> Unit) = withContext(Dispatchers.IO) { operation.withLock {
         require(maxBytes in 1..Int.MAX_VALUE.toLong() - 44) { "Invalid recording limit." }
         check(recorder == null) { "Microphone is already recording." }
-        check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            "Allow the microphone in Hushpen first."
-        }
-        val bytes = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        check(bytes > 0) { "The microphone does not support 16 kHz audio." }
-        val record = open(bytes)
+        val record = open(context)
         try {
             check(record.state == AudioRecord.STATE_INITIALIZED) { "The microphone did not open." }
             record.startRecording()
@@ -69,17 +82,19 @@ internal class Microphone(private val context: Context) {
         val gain = settings.gain
         failure = null
         running.set(true)
+        val owner = resetLevel()
         reader = scope.launch(Dispatchers.IO) {
             try {
                 RandomAccessFile(file, "rw").use { output ->
                     output.setLength(0)
                     output.write(wavHeader(0))
-                    val buffer = ByteArray(bytes)
+                    val buffer = ByteArray(record.bufferSizeInFrames)
                     while (running.get()) {
                         val count = record.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
                         if (count < 0 && running.get()) error("Microphone read failed ($count).")
                         if (count > 0) {
                             if (gain != 100) amplify(buffer, count, gain)
+                            publishLevel(owner, loudness(buffer, count))
                             check(output.length() + count <= maxBytes + 44) { "The recording reached its maximum length." }
                             output.write(buffer, 0, count)
                         }
@@ -93,11 +108,14 @@ internal class Microphone(private val context: Context) {
                 failure = error
                 running.set(false)
                 onFailure(error)
+            } finally {
+                publishLevel(owner, 0f)
             }
         }
     } }
 
     suspend fun stop() = operation.withLock { withContext(Dispatchers.IO) {
+        resetLevel()
         val record = recorder ?: return@withContext
         running.set(false)
         try {
@@ -130,12 +148,19 @@ internal class Microphone(private val context: Context) {
     companion object {
         const val SAMPLE_RATE = 16_000
 
-        private fun open(bytes: Int): AudioRecord = AudioRecord.Builder()
-            .setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
-            .setAudioFormat(AudioFormat.Builder().setSampleRate(SAMPLE_RATE)
-                .setChannelMask(AudioFormat.CHANNEL_IN_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-            .setBufferSizeInBytes(bytes * 2)
-            .build()
+        private fun open(context: Context): AudioRecord {
+            if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                error("Allow the microphone in Hushpen first.")
+            }
+            val bytes = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            check(bytes > 0) { "The microphone does not support 16 kHz audio." }
+            return AudioRecord.Builder()
+                .setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+                .setAudioFormat(AudioFormat.Builder().setSampleRate(SAMPLE_RATE)
+                    .setChannelMask(AudioFormat.CHANNEL_IN_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                .setBufferSizeInBytes(bytes * 2)
+                .build()
+        }
 
         private fun enhance(record: AudioRecord, settings: MicSettings): List<AudioEffect> {
             val id = record.audioSessionId
@@ -157,13 +182,21 @@ internal class Microphone(private val context: Context) {
             }
         }
 
-        suspend fun sample(context: Context, settings: MicSettings, milliseconds: Int): ShortArray = withContext(Dispatchers.IO) {
-            check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                "Allow the microphone in Hushpen first."
+        internal fun loudness(buffer: ByteArray, count: Int): Float {
+            val samples = count / 2
+            if (samples <= 0) return 0f
+            var squares = 0.0
+            for (index in 0 until samples) {
+                val sample = (buffer[index * 2].toInt() and 255) or (buffer[index * 2 + 1].toInt() shl 8)
+                squares += sample.toDouble() * sample
             }
-            val bytes = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-            check(bytes > 0) { "The microphone does not support 16 kHz audio." }
-            val record = open(bytes)
+            val rms = sqrt(squares / samples)
+            if (rms < 1) return 0f
+            return ((20 * log10(rms / 32768.0) + 55) / 45).coerceIn(0.0, 1.0).toFloat()
+        }
+
+        suspend fun sample(context: Context, settings: MicSettings, milliseconds: Int): ShortArray = withContext(Dispatchers.IO) {
+            val record = open(context)
             var effects = emptyList<AudioEffect>()
             try {
                 check(record.state == AudioRecord.STATE_INITIALIZED) { "The microphone did not open." }

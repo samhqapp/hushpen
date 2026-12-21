@@ -4,8 +4,10 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.PointF
 import android.graphics.Rect
 import android.os.SystemClock
+import android.text.InputType
 import android.view.MotionEvent
 import android.view.InputDevice
 import android.view.ViewConfiguration
@@ -112,6 +114,58 @@ class KeyboardSmokeTest {
                 action == 42
             }
             expectText(scenario, "hello ")
+        }
+    }
+
+    @Test fun recentEmojiSurviveSavingAndIgnoreBadData() {
+        val recent = listOf("❤️", "🐻‍❄️", ":)")
+        assertEquals(recent, RecentEmoji.decode(RecentEmoji.encode(recent)))
+        assertEquals(emptyList<String>(), RecentEmoji.decode(null))
+        assertEquals(emptyList<String>(), RecentEmoji.decode("not json"))
+        assertEquals(listOf("a"), RecentEmoji.decode("""["a", 3, null, " ", "a"]"""))
+    }
+
+    @Test fun aMessageFieldTypesEmojiOnTapAndACommaOnHold() {
+        enableKeyboard()
+        runBlocking { app.repository.clearRecentEmoji() }
+        ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.editor.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE
+                activity.getSystemService(InputMethodManager::class.java).restartInput(activity.editor)
+            }
+            waitFor("the emoji key beside the globe") { nodes("Emoji").any { it.isLongClickable } }
+            touch(nodes("Emoji").first { it.isLongClickable }, 850)
+            expectText(scenario, ",")
+            touch(nodes("Emoji").first { it.isLongClickable }, 0)
+            click("😀")
+            click("😀")
+            expectText(scenario, ",😀😀")
+            waitFor("one saved recent emoji") { app.repository.recentEmoji.value == listOf("😀") }
+            click("Backspace")
+            expectText(scenario, ",😀")
+            click("Letters")
+            click("h")
+            expectText(scenario, ",😀h")
+        }
+        runBlocking { app.repository.clearRecentEmoji() }
+    }
+
+    @Test fun toolsPinByDraggingAndUnpinWhenDraggedOff() {
+        enableKeyboard()
+        val saved = app.repository.keyboardPrefs.value
+        try {
+            runBlocking { app.repository.setKeyboardPrefs(saved.copy(pins = emptyList())) }
+            ActivityScenario.launch(ImeTestActivity::class.java).use {
+                click("Tools")
+                val bar = center(reveal("Tools"))
+                drag(center(reveal("Clipboard")), bar)
+                waitFor("Clipboard on the bar") { app.repository.keyboardPrefs.value.pins == listOf(ToolbarItem.Clipboard) }
+                click("Back to keys")
+                drag(center(reveal("Clipboard")), center(reveal("g")))
+                waitFor("an empty bar") { app.repository.keyboardPrefs.value.pins.isEmpty() }
+            }
+        } finally {
+            runBlocking { app.repository.setKeyboardPrefs(saved) }
         }
     }
 
@@ -253,23 +307,51 @@ class KeyboardSmokeTest {
         instrumentation.uiAutomation.windows.forEach { it.root }
     }
 
-    private fun hold(label: String, milliseconds: Long) {
-        val node = reveal(label)
-        val bounds = Rect()
-        node.getBoundsInScreen(bounds)
+    private fun hold(label: String, milliseconds: Long) = touch(reveal(label), milliseconds)
+
+    private fun touch(node: AccessibilityNodeInfo, milliseconds: Long) {
+        val at = center(node)
         val started = SystemClock.uptimeMillis()
-        fun send(action: Int) {
-            val event = MotionEvent.obtain(started, SystemClock.uptimeMillis(), action,
-                bounds.exactCenterX(), bounds.exactCenterY(), 0)
-            event.source = InputDevice.SOURCE_TOUCHSCREEN
-            try {
-                assertTrue("The emulator must accept $label touch.", instrumentation.uiAutomation.injectInputEvent(event, true))
-            } finally { event.recycle() }
-        }
-        send(MotionEvent.ACTION_DOWN)
-        SystemClock.sleep(ViewConfiguration.getLongPressTimeout() + milliseconds)
-        send(MotionEvent.ACTION_UP)
+        send(started, MotionEvent.ACTION_DOWN, at)
+        if (milliseconds > 0) SystemClock.sleep(ViewConfiguration.getLongPressTimeout() + milliseconds)
+        send(started, MotionEvent.ACTION_UP, at)
         instrumentation.waitForIdleSync()
+    }
+
+    private fun drag(from: PointF, to: PointF) {
+        val started = SystemClock.uptimeMillis()
+        send(started, MotionEvent.ACTION_DOWN, from)
+        SystemClock.sleep(ViewConfiguration.getLongPressTimeout() + 850L)
+        for (step in 1..10) {
+            send(started, MotionEvent.ACTION_MOVE, PointF(from.x + (to.x - from.x) * step / 10, from.y + (to.y - from.y) * step / 10))
+            SystemClock.sleep(16)
+        }
+        send(started, MotionEvent.ACTION_UP, to)
+        instrumentation.waitForIdleSync()
+    }
+
+    private fun center(node: AccessibilityNodeInfo): PointF {
+        val bounds = Rect().also(node::getBoundsInScreen)
+        return PointF(bounds.exactCenterX(), bounds.exactCenterY())
+    }
+
+    private fun send(started: Long, action: Int, at: PointF) {
+        val event = MotionEvent.obtain(started, SystemClock.uptimeMillis(), action, at.x, at.y, 0)
+        event.source = InputDevice.SOURCE_TOUCHSCREEN
+        try {
+            assertTrue("The emulator must accept touch.", instrumentation.uiAutomation.injectInputEvent(event, true))
+        } finally { event.recycle() }
+    }
+
+    private fun nodes(label: String): List<AccessibilityNodeInfo> {
+        val found = mutableListOf<AccessibilityNodeInfo>()
+        fun search(node: AccessibilityNodeInfo) {
+            if (node.contentDescription?.toString() == label && node.isVisibleToUser) found.add(node)
+            for (index in 0 until node.childCount) node.getChild(index)?.let(::search)
+        }
+        instrumentation.uiAutomation.windows.filter { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+            .forEach { window -> window.root?.let(::search) }
+        return found
     }
 
     private fun reveal(label: String): AccessibilityNodeInfo {
