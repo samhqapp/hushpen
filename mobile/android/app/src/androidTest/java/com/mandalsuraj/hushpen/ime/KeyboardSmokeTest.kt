@@ -1,11 +1,16 @@
 package com.mandalsuraj.hushpen.ime
 
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.UiAutomation
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.PointF
 import android.graphics.Rect
+import android.os.PersistableBundle
 import android.os.SystemClock
 import android.text.InputType
 import android.view.MotionEvent
@@ -21,6 +26,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.lifecycle.ViewModelStore
 import com.mandalsuraj.hushpen.PhoneApplication
+import com.mandalsuraj.hushpen.PhoneRepository
+import com.mandalsuraj.hushpen.ime.clipboard.ClipboardStore
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -125,9 +132,204 @@ class KeyboardSmokeTest {
         assertEquals(listOf("a"), RecentEmoji.decode("""["a", 3, null, " ", "a"]"""))
     }
 
-    @Test fun aMessageFieldTypesEmojiOnTapAndACommaOnHold() {
+    private fun withPrefs(change: (KeyboardPrefs) -> KeyboardPrefs, test: () -> Unit) {
+        val saved = app.repository.keyboardPrefs.value
+        try {
+            runBlocking { app.repository.setKeyboardPrefs(change(saved)) }
+            test()
+        } finally {
+            runBlocking { app.repository.setKeyboardPrefs(saved) }
+        }
+    }
+
+    private fun withRecentEmoji(recent: List<String>, test: () -> Unit) {
+        fun replace(next: List<String>) = runBlocking {
+            app.repository.clearRecentEmoji()
+            next.reversed().forEach { app.repository.useEmoji(it) }
+        }
+        val saved = app.repository.recentEmoji.value
+        try {
+            replace(recent)
+            test()
+        } finally {
+            replace(saved)
+        }
+    }
+
+    @Test fun aPasswordFieldNeitherShowsNorSavesRecentEmoji() = withRecentEmoji(listOf("🎉")) {
+        withPrefs({ it.copy(pins = listOf(ToolbarItem.Emoji)) }) {
+            enableKeyboard()
+            ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.editor.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    activity.getSystemService(InputMethodManager::class.java).restartInput(activity.editor)
+                }
+                waitFor("a password field") { nodes("Mic").any { it.stateDescription?.toString() == "Off in password fields" } }
+                click("Emoji")
+                click("😀")
+                expectText(scenario, "😀")
+                assertTrue("Recent emoji must stay hidden.", nodes("Recent").isEmpty())
+                assertEquals(listOf("🎉"), app.repository.recentEmoji.value)
+                assertEquals(listOf("🎉"), PhoneRepository(app).recentEmoji.value)
+            }
+        }
+    }
+
+    @Test fun theGearOpensKeyboardSettingsColdAndWarmAndHidesTheKeyboard() = withPrefs({ it.copy(pins = listOf(ToolbarItem.KeyboardSettings)) }) {
         enableKeyboard()
-        runBlocking { app.repository.clearRecentEmoji() }
+        ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
+            fun openSettings() {
+                click("Keyboard settings")
+                waitFor("the keyboard settings screen") { find("Size and layout")?.isVisibleToUser == true }
+                waitFor("a hidden keyboard") { instrumentation.uiAutomation.windows.none { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } }
+            }
+            openSettings()
+            scenario.onActivity { it.startActivity(Intent(it, ImeTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)) }
+            openSettings()
+        }
+    }
+
+    @Test fun rotationKeepsTheTextThePinsAndTyping() = withPrefs({ it.copy(pins = listOf(ToolbarItem.Clipboard)) }) {
+        enableKeyboard()
+        ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
+            fun orientation(): Int {
+                var value = 0
+                scenario.onActivity { value = it.resources.configuration.orientation }
+                return value
+            }
+            val before = orientation()
+            try {
+                click("h")
+                expectText(scenario, "h")
+                assertTrue(instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_90))
+                waitFor("a rotated screen") { orientation() != before }
+                click("i")
+                expectText(scenario, "hi")
+                assertTrue("The pin must survive rotation.", reveal("Clipboard").isVisibleToUser)
+            } finally {
+                instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_0)
+                instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_UNFREEZE)
+            }
+        }
+    }
+
+    @Test fun pinnedTextAndImagesSurviveClearingAndReopening() {
+        val folder = File(app.cacheDir, "clipboard-test-${System.nanoTime()}")
+        try {
+            ClipboardStore(app, folder).use { store ->
+                listOf("img-pinned.png", "img-loose.png").forEach { name ->
+                    store.image(name).writeText("image")
+                    store.thumb(name).writeText("thumb")
+                    store.put(name, null, name, "image/png", 1)
+                }
+                store.put("a", "pinned text", null, null, 2)
+                store.put("b", "loose text", null, null, 3)
+                store.page(0, 10).filter { it.preview == "pinned text" || it.file == "img-pinned.png" }.forEach { store.setPinned(it.id, true) }
+                store.clear(keepPinned = true)
+            }
+            ClipboardStore(app, folder).use { store ->
+                val left = store.page(0, 10)
+                assertEquals(setOf("pinned text", ""), left.map { it.preview }.toSet())
+                assertTrue(left.all { it.pinned })
+                assertTrue(store.image("img-pinned.png").isFile && store.thumb("img-pinned.png").isFile)
+                assertFalse(store.image("img-loose.png").exists() || store.thumb("img-loose.png").exists())
+            }
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test fun aCopyCanBePinnedFromThePanelAndASensitiveCopyIsNeverSaved() = withPrefs({ it.copy(clipboard = true, pins = listOf(ToolbarItem.Clipboard)) }) {
+        enableKeyboard()
+        val plain = "plain copy ${System.nanoTime()}"
+        val secret = "secret copy ${System.nanoTime()}"
+        val manager = app.getSystemService(ClipboardManager::class.java)
+        fun saved() = ClipboardStore(app).use { store -> store.page(0, 1_000).filter { it.preview == plain || it.preview == secret } }
+        try {
+            ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
+                reveal("Clipboard")
+                scenario.onActivity {
+                    manager.setPrimaryClip(ClipData.newPlainText("test", secret).apply {
+                        description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+                    })
+                }
+                SystemClock.sleep(1_000)
+                scenario.onActivity { manager.setPrimaryClip(ClipData.newPlainText("test", plain)) }
+                click("Clipboard")
+                assertTrue(reveal(plain).performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK))
+                click("Pin")
+                waitFor("one pinned copy") { saved().map { it.preview to it.pinned } == listOf(plain to true) }
+                assertEquals("A sensitive copy must stay out of the panel.", null, find(secret))
+            }
+        } finally {
+            ClipboardStore(app).use { store -> store.delete(store.page(0, 1_000).filter { it.preview == plain || it.preview == secret }.map { it.id }) }
+            instrumentation.runOnMainSync { manager.clearPrimaryClip() }
+        }
+    }
+
+    @Test fun everyMicModeStartsAndStopsAsItSays() {
+        enableKeyboard()
+        fun quiet(prefs: KeyboardPrefs) = prefs.copy(autoStart = false, livePreview = false, cue = false)
+        fun mode(mode: MicMode, test: () -> Unit) = withPrefs({ quiet(it).copy(micMode = mode) }) {
+            ActivityScenario.launch(ImeTestActivity::class.java).use { test() }
+        }
+        fun cancel() {
+            click("Cancel")
+            waitFor("an idle mic") { phase() !in setOf("listening", "cancelled") }
+        }
+        mode(MicMode.TapOnly) {
+            hold("Mic", 850)
+            reveal("Dictation: listening")
+            cancel()
+        }
+        mode(MicMode.HoldOnly) {
+            touch(reveal("Mic"), 0)
+            SystemClock.sleep(500)
+            assertFalse("A tap must not start hold to talk.", phase() == "listening")
+            press(reveal("Mic")) { reveal("Dictation: listening") }
+            waitFor("a stopped hold") { phase() != "listening" }
+        }
+        mode(MicMode.TapAndHold) {
+            touch(reveal("Mic"), 0)
+            reveal("Dictation: listening")
+            cancel()
+            press(reveal("Mic")) { reveal("Dictation: listening") }
+            waitFor("a stopped hold") { phase() != "listening" }
+        }
+        mode(MicMode.TapAndHold) {
+            press(reveal("Mic")) {
+                reveal("Dictation: listening")
+                click("Finish")
+                waitFor("Finish to stop the hold") { phase() != "listening" }
+            }
+            SystemClock.sleep(500)
+            assertFalse("Releasing after Finish must not leave the mic on.", phase() == "listening")
+        }
+    }
+
+    private fun phase(): String {
+        fun search(node: AccessibilityNodeInfo): String? {
+            node.text?.toString()?.takeIf { it.startsWith("Dictation: ") }?.let { return it.removePrefix("Dictation: ") }
+            return (0 until node.childCount).firstNotNullOfOrNull { index -> node.getChild(index)?.let(::search) }
+        }
+        return instrumentation.uiAutomation.windows.filter { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+            .firstNotNullOfOrNull { window -> window.root?.let(::search) } ?: "idle"
+    }
+
+    private fun press(node: AccessibilityNodeInfo, whileHeld: () -> Unit) {
+        val at = center(node)
+        val started = SystemClock.uptimeMillis()
+        send(started, MotionEvent.ACTION_DOWN, at)
+        try {
+            whileHeld()
+        } finally {
+            send(started, MotionEvent.ACTION_UP, at)
+        }
+        instrumentation.waitForIdleSync()
+    }
+
+    @Test fun aMessageFieldTypesEmojiOnTapAndACommaOnHold() = withRecentEmoji(emptyList()) {
+        enableKeyboard()
         ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 activity.editor.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE
@@ -141,31 +343,32 @@ class KeyboardSmokeTest {
             click("😀")
             expectText(scenario, ",😀😀")
             waitFor("one saved recent emoji") { app.repository.recentEmoji.value == listOf("😀") }
+            assertEquals("A new repository must read it back.", listOf("😀"), PhoneRepository(app).recentEmoji.value)
             click("Backspace")
             expectText(scenario, ",😀")
             click("Letters")
             click("h")
             expectText(scenario, ",😀h")
         }
-        runBlocking { app.repository.clearRecentEmoji() }
     }
 
-    @Test fun toolsPinByDraggingAndUnpinWhenDraggedOff() {
+    @Test fun toolsPinByDraggingAndUnpinWhenDraggedOff() = withPrefs({ it.copy(pins = emptyList()) }) {
         enableKeyboard()
-        val saved = app.repository.keyboardPrefs.value
-        try {
-            runBlocking { app.repository.setKeyboardPrefs(saved.copy(pins = emptyList())) }
-            ActivityScenario.launch(ImeTestActivity::class.java).use {
-                click("Tools")
-                val bar = center(reveal("Tools"))
-                drag(center(reveal("Clipboard")), bar)
-                waitFor("Clipboard on the bar") { app.repository.keyboardPrefs.value.pins == listOf(ToolbarItem.Clipboard) }
-                click("Back to keys")
-                drag(center(reveal("Clipboard")), center(reveal("g")))
-                waitFor("an empty bar") { app.repository.keyboardPrefs.value.pins.isEmpty() }
-            }
-        } finally {
-            runBlocking { app.repository.setKeyboardPrefs(saved) }
+        fun pins() = app.repository.keyboardPrefs.value.pins
+        ActivityScenario.launch(ImeTestActivity::class.java).use {
+            click("Tools")
+            val bar = center(reveal("Tools"))
+            drag(center(reveal("Clipboard")), bar, MotionEvent.ACTION_CANCEL)
+            SystemClock.sleep(500)
+            assertTrue("A cancelled drag must not pin.", pins().isEmpty())
+            drag(center(reveal("Clipboard")), bar)
+            waitFor("Clipboard on the bar") { pins() == listOf(ToolbarItem.Clipboard) }
+            click("Back to keys")
+            drag(center(reveal("Clipboard")), center(reveal("g")), MotionEvent.ACTION_CANCEL)
+            SystemClock.sleep(500)
+            assertEquals("A cancelled drag must not unpin.", listOf(ToolbarItem.Clipboard), pins())
+            drag(center(reveal("Clipboard")), center(reveal("g")))
+            waitFor("an empty bar") { pins().isEmpty() }
         }
     }
 
@@ -179,7 +382,7 @@ class KeyboardSmokeTest {
             app.repository.selectModel("base-q5_1")
         }
         ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
-            scenario.onActivity { it.editor.setText("Previous text"); it.editor.selectAll() }
+            scenario.onActivity { it.editor.setText("Previous text"); it.editor.setSelection(it.editor.text.length) }
             click("Mic")
             val speechState = reveal("Dictation: listening")
             assertTrue("The listening state must be visible.", speechState.isVisibleToUser)
@@ -189,9 +392,10 @@ class KeyboardSmokeTest {
             waitFor("real speech insertion", 450_000) {
                 failIfSpeechStopped(speechState)
                 scenario.onActivity { transcript = it.editor.text.toString() }
-                transcript.isNotBlank() && transcript != "Previous text"
+                transcript != "Previous text"
             }
-            assertTrue("The real model must return a transcript.", transcript.any(Char::isLetter))
+            assertTrue("Speech must follow the text before the cursor.", transcript.startsWith("Previous text "))
+            assertTrue("The real model must return a transcript.", transcript.removePrefix("Previous text").any(Char::isLetter))
             click("Undo")
             expectText(scenario, "Previous text")
             scenario.onActivity { it.editor.setText("") }
@@ -318,7 +522,7 @@ class KeyboardSmokeTest {
         instrumentation.waitForIdleSync()
     }
 
-    private fun drag(from: PointF, to: PointF) {
+    private fun drag(from: PointF, to: PointF, end: Int = MotionEvent.ACTION_UP) {
         val started = SystemClock.uptimeMillis()
         send(started, MotionEvent.ACTION_DOWN, from)
         SystemClock.sleep(ViewConfiguration.getLongPressTimeout() + 850L)
@@ -326,7 +530,7 @@ class KeyboardSmokeTest {
             send(started, MotionEvent.ACTION_MOVE, PointF(from.x + (to.x - from.x) * step / 10, from.y + (to.y - from.y) * step / 10))
             SystemClock.sleep(16)
         }
-        send(started, MotionEvent.ACTION_UP, to)
+        send(started, end, to)
         instrumentation.waitForIdleSync()
     }
 

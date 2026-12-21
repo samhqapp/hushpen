@@ -511,6 +511,7 @@ internal fun RowScope.KeyCell(
     weight: Float = 1f,
     state: String? = null,
     hidden: Boolean = false,
+    enabled: Boolean = true,
     onHold: (() -> Unit)? = null,
     onTap: () -> Unit,
     track: suspend AwaitPointerEventScope.(KeyTouch, PointerId) -> Unit,
@@ -539,6 +540,10 @@ internal fun RowScope.KeyCell(
                 contentDescription = description
                 role = Role.Button
                 if (state != null) stateDescription = state
+                if (!enabled) {
+                    disabled()
+                    return@clearAndSetSemantics
+                }
                 onClick {
                     board.flush()
                     tap()
@@ -731,12 +736,13 @@ private fun RowScope.MicKey(board: Board, model: KeyboardViewModel, state: Keybo
         weight = MIC_WEIGHT,
         state = voiceState(state),
         hidden = hidden,
-        onTap = model::toggle,
+        enabled = listening || canStart(state.phase),
+        onTap = if (listening) model::finish else model::toggle,
         track = { _, id ->
             if (phase == "listening") {
                 board.flush()
                 board.feedback.key()
-                if (awaitTap(id) && phase == "listening") model.toggle()
+                if (awaitTap(id)) model.finish()
             } else if (canStart(phase)) {
                 talk(board, model, mode, id)
             } else {
@@ -1079,9 +1085,16 @@ private fun VoiceSlot(
                 stateDescription = voiceState(state)
                 liveRegion = LiveRegionMode.Polite
                 role = Role.Button
-                onClick(label = if (state.phase == "listening") "Finish" else "Talk") {
-                    model.toggle()
-                    true
+                if (state.phase == "listening") {
+                    onClick(label = "Finish") {
+                        model.finish()
+                        true
+                    }
+                } else if (canStart(state.phase)) {
+                    onClick(label = "Talk") {
+                        model.toggle()
+                        true
+                    }
                 }
             }
             .pointerInput(model, board) {
@@ -1110,7 +1123,7 @@ private fun VoiceSlot(
                 Spacer(Modifier.width(7.dp))
                 PillButton("Finish", R.drawable.ms_check, Color.White, FlowFill) {
                     board.feedback.key()
-                    model.toggle()
+                    model.finish()
                 }
             }
             "transcribing", "cleaning", "inserting" -> FlowPill(Modifier.padding(horizontal = 26.dp)) {

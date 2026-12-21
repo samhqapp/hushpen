@@ -157,8 +157,7 @@ private const val RECENT = -1
 @Composable
 private fun ColumnScope.EmojiPanel(board: Board, model: KeyboardViewModel, learns: Boolean, letters: () -> Unit) {
     val style = board.style
-    val saved by model.recentEmoji.collectAsState()
-    val recent = if (learns) saved else emptyList()
+    val recent = if (learns) model.recentEmoji.collectAsState().value else emptyList()
     var tab by remember(learns) { mutableStateOf(if (recent.isEmpty()) 0 else RECENT) }
     val category = EmojiCategories.getOrNull(tab)
     val shown = category?.items ?: recent

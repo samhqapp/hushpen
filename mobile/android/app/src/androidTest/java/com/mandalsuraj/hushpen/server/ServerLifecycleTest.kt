@@ -11,6 +11,7 @@ import com.mandalsuraj.hushpen.core.HostUnloadRule
 import java.net.InetSocketAddress
 import java.net.Socket
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -28,6 +29,10 @@ class ServerLifecycleTest {
                 server.foreground(true)
                 server.start(HostUnloadRule.KeepLoaded)
                 await { server.state.value.running }
+                assertTrue("The repository must see the serving host.", repository.speechSource().serving)
+                repository.speechSource().contention?.let { reason ->
+                    assertEquals(reason, runCatching { runBlocking { repository.loadSelectedModel() } }.exceptionOrNull()?.message)
+                }
                 val port = requireNotNull(server.state.value.port)
                 Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 2_000) }
                 activity.moveToState(Lifecycle.State.CREATED)

@@ -5,7 +5,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
@@ -18,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -95,6 +96,7 @@ internal class ToolDrag {
     var strip: LayoutCoordinates? = null
     var viewport: LayoutCoordinates? = null
     private val places = mutableMapOf<ToolbarItem, LayoutCoordinates>()
+    private var owner: PointerId? = null
 
     val over: Boolean get() = item != null && bounds(strip).contains(at)
 
@@ -106,17 +108,28 @@ internal class ToolDrag {
         places.remove(item)
     }
 
-    fun begin(item: ToolbarItem, fromBar: Boolean, at: Offset) {
+    fun begin(pointer: PointerId, item: ToolbarItem, fromBar: Boolean, at: Offset): Boolean {
+        if (owner != null) return false
+        owner = pointer
         this.fromBar = fromBar
         this.at = at
         this.item = item
+        return true
     }
 
-    fun move(to: Offset) {
+    fun move(pointer: PointerId, to: Offset) {
+        if (owner == pointer) at = to
+    }
+
+    fun release(pointer: PointerId, to: Offset): PinDrop? {
+        if (owner != pointer) return null
         at = to
+        return drop()
     }
 
-    fun end() {
+    fun end(pointer: PointerId) {
+        if (owner != pointer) return
+        owner = null
         item = null
     }
 
@@ -250,25 +263,23 @@ private suspend fun AwaitPointerEventScope.dragTool(
     fun inRoot(position: Offset) = place()?.takeIf { it.isAttached }?.localToRoot(position)
     val start = inRoot(down.position) ?: return null
     val id: PointerId = down.id
-    board.flush()
-    board.feedback.longPress()
-    drag.begin(item, fromBar, start)
+    if (!drag.begin(id, item, fromBar, start)) return null
     try {
+        board.flush()
+        board.feedback.longPress()
         while (true) {
             val change = awaitPointerEvent().changes.firstOrNull { it.id == id } ?: return null
             val cancelled = change.isConsumed
             change.consume()
             val position = inRoot(change.position) ?: return null
             if (change.pressed) {
-                drag.move(position)
+                drag.move(id, position)
             } else {
-                if (cancelled) return null
-                drag.move(position)
-                return drag.drop()
+                return if (cancelled) null else drag.release(id, position)
             }
         }
     } finally {
-        drag.end()
+        drag.end(id)
     }
 }
 
@@ -287,18 +298,21 @@ internal fun Modifier.dropTarget(drag: ToolDrag, pins: List<ToolbarItem>, style:
         }
     }
 
+internal fun BoxScope.ghostPlace(drag: ToolDrag): Modifier = Modifier
+    .align(AbsoluteAlignment.TopLeft)
+    .absoluteOffset {
+        val half = 24.dp.toPx()
+        val local = drag.local(drag.root)
+        IntOffset((local.x - half).roundToInt(), (local.y - half * 1.6f).coerceAtLeast(0f).roundToInt())
+    }
+
 @Composable
-internal fun DragLayer(drag: ToolDrag, board: Board) {
+internal fun BoxScope.DragLayer(drag: ToolDrag, board: Board) {
     val item = drag.item ?: return
     val style = board.style
     val removing by remember(drag) { derivedStateOf { drag.fromBar && !drag.over } }
     Box(
-        Modifier
-            .offset {
-                val half = 24.dp.toPx()
-                val local = drag.local(drag.root)
-                IntOffset((local.x - half).roundToInt(), (local.y - half * 1.6f).coerceAtLeast(0f).roundToInt())
-            }
+        ghostPlace(drag)
             .size(48.dp)
             .shadow(8.dp, CircleShape)
             .background(if (removing) style.error else style.popup, CircleShape)

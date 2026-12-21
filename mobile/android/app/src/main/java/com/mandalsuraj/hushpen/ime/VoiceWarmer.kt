@@ -15,6 +15,7 @@ data class SpeechSource(
     val online: String? = null,
 ) {
     val remote: Boolean get() = desktop != null || online != null
+    val contention: String? get() = if (serving && !remote) "The speech model is serving a desktop." else null
 }
 
 sealed interface SpeechRoute {
@@ -33,13 +34,14 @@ internal class VoiceWarmer(
     private var current: SpeechSource? = null
     private var voice = Voice.Cold
 
-    fun warm(source: SpeechSource, blocked: String?, loaded: String?) {
+    fun warm(source: SpeechSource, refusal: String?) {
+        val blocked = refusal ?: source.contention
         if (blocked == null && source == current && (voice == Voice.Loading || voice == Voice.Ready)) return
         val previous = job
         clear()
         if (blocked != null) return show(Voice.Unavailable, blocked)
         current = source
-        if (source.remote || loaded == source.model) return show(Voice.Ready)
+        if (source.remote) return show(Voice.Ready)
         val token = generation
         show(Voice.Loading)
         job = scope.launch {
@@ -58,10 +60,9 @@ internal class VoiceWarmer(
         }
     }
 
-    fun loaded(model: String?) {
+    fun invalidate(loaded: String?) {
         val source = current ?: return
-        if (source.remote) return
-        if (model == source.model) show(Voice.Ready) else if (voice == Voice.Ready) clear()
+        if (!source.remote && voice == Voice.Ready && loaded != source.model) clear()
     }
 
     fun clear() {

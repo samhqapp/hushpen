@@ -44,6 +44,13 @@ import com.mandalsuraj.hushpen.ime.clipboard.ClipboardHub
 import com.mandalsuraj.hushpen.ui.HushpenTheme
 import java.io.File
 
+internal const val WORD_LOOKBACK = 64
+
+internal fun lastWordPoints(before: String): Int {
+    val word = before.trimEnd().dropLastWhile { !it.isWhitespace() }
+    return before.codePointCount(word.length, before.length)
+}
+
 class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner, KeyboardEditor {
     private val life = LifecycleRegistry(this)
     private val saved = SavedStateRegistryController.create(this)
@@ -224,10 +231,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         val connection = currentInputConnection ?: return
         val before = connection.getTextBeforeCursor(WORD_LOOKBACK, 0)?.toString()
         if (before.isNullOrEmpty() || !connection.getSelectedText(0).isNullOrEmpty()) return backspace()
-        var start = before.length
-        while (start > 0 && before[start - 1].isWhitespace()) start--
-        while (start > 0 && !before[start - 1].isWhitespace()) start--
-        connection.deleteSurroundingText((before.length - start).coerceAtLeast(1), 0)
+        connection.deleteSurroundingTextInCodePoints(lastWordPoints(before), 0)
         model.setUndo(false)
     }
 
@@ -358,7 +362,6 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
 
     private companion object {
         const val DOUBLE_SPACE_MS = 600L
-        const val WORD_LOOKBACK = 64
     }
 
     override fun onDestroy() {

@@ -4,6 +4,7 @@ import android.content.SharedPreferences
 import android.os.VibrationEffect
 import android.text.InputType
 import android.view.inputmethod.EditorInfo
+import com.mandalsuraj.hushpen.core.DictationEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -94,6 +95,27 @@ class KeyboardPrefsTest {
         assertTrue(KeyboardViewModel.unavailable("Read aloud is not available yet."))
         assertTrue(KeyboardViewModel.unavailable("Voice unavailable"))
         assertFalse(KeyboardViewModel.unavailable("The voice model failed to load."))
+    }
+
+    @Test fun deletingAWordKeepsEmojiWhole() {
+        val long = "🌍" + "a".repeat(63)
+        val seen = long.takeLast(WORD_LOOKBACK)
+        assertTrue(seen.first().isLowSurrogate())
+        assertEquals(long.codePointCount(0, long.length), lastWordPoints(seen))
+        assertEquals(5, lastWordPoints("hello word "))
+        assertEquals(2, lastWordPoints("hi 🌍🎉"))
+        assertEquals(3, lastWordPoints("   "))
+    }
+
+    @Test fun finishOnlyStopsListeningAndBusyWorkRefusesANewStart() {
+        val busy = listOf("transcribing", "cleaning", "inserting")
+        val starts = listOf(DictationEvent.Toggle, DictationEvent.HoldDown)
+        assertTrue(KeyboardViewModel.accepts(DictationEvent.HomeToggle, "listening"))
+        (busy + listOf("idle", "done", "failed", "cancelled")).forEach { assertFalse(it, KeyboardViewModel.accepts(DictationEvent.HomeToggle, it)) }
+        busy.forEach { phase -> starts.forEach { assertFalse(phase, KeyboardViewModel.accepts(it, phase)) } }
+        listOf("idle", "listening", "done", "failed", "cancelled").forEach { assertTrue(it, KeyboardViewModel.accepts(DictationEvent.Toggle, it)) }
+        busy.forEach { assertTrue(it, KeyboardViewModel.accepts(DictationEvent.HoldUp, it)) }
+        busy.forEach { assertTrue(it, KeyboardViewModel.accepts(DictationEvent.Cancel, it)) }
     }
 
     @Test fun soundIsOnUntilSomeoneTurnsItOff() {

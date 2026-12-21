@@ -112,6 +112,8 @@ public class AndroidVersionTest {
             IllegalArgumentException error =
                 assertThrows(manifest, IllegalArgumentException.class, () -> AndroidVersion.resolve(null, () -> manifest));
             assertTrue(error.getMessage(), error.getMessage().contains("Cargo.toml"));
+            assertTrue(error.getMessage(), error.getMessage().contains("MAJOR.MINOR.PATCH"));
+            assertTrue(error.getMessage(), error.getMessage().contains("major 0-499, other numbers 0-99"));
         }
     }
 

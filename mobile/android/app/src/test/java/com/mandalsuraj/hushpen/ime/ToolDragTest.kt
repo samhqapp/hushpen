@@ -1,11 +1,16 @@
 package com.mandalsuraj.hushpen.ime
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerId
 import com.mandalsuraj.hushpen.ime.ToolbarItem.Clipboard
 import com.mandalsuraj.hushpen.ime.ToolbarItem.Edit
 import com.mandalsuraj.hushpen.ime.ToolbarItem.Emoji
 import com.mandalsuraj.hushpen.ime.ToolbarItem.Language
 import com.mandalsuraj.hushpen.ime.ToolbarItem.Undo
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ToolDragTest {
@@ -47,6 +52,25 @@ class ToolDragTest {
         assertEquals(listOf(Edit, Clipboard, Undo, Language), drop(110f, slots = mirrored, rtl = true).apply(pins, Edit))
         assertEquals(listOf(Clipboard, Edit, Undo, Language), drop(90f, slots = mirrored, rtl = true).apply(pins, Edit))
         assertEquals(listOf(Clipboard, Undo, Language, Edit), drop(5f, slots = mirrored, rtl = true).apply(pins, Edit))
+    }
+
+    @Test fun onlyTheFirstFingerControlsTheDrag() {
+        val drag = ToolDrag()
+        val first = PointerId(1)
+        val second = PointerId(2)
+        assertTrue(drag.begin(first, Undo, fromBar = true, at = Offset(5f, 5f)))
+        assertFalse(drag.begin(second, Edit, fromBar = false, at = Offset(90f, 90f)))
+        drag.move(second, Offset(50f, 50f))
+        assertNull(drag.release(second, Offset(60f, 60f)))
+        drag.end(second)
+        assertEquals(Undo, drag.item)
+        assertEquals(Offset(5f, 5f), drag.at)
+        assertTrue(drag.fromBar)
+        drag.move(first, Offset(7f, 7f))
+        assertEquals(listOf(Clipboard, Language), drag.release(first, Offset(8f, 8f))?.apply(pins, Undo))
+        drag.end(first)
+        assertNull(drag.item)
+        assertTrue(drag.begin(second, Edit, fromBar = false, at = Offset.Zero))
     }
 
     @Test fun markerSitsAtTheEdgeWhereTheToolLands() {

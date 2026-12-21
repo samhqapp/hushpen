@@ -113,7 +113,9 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     private val local: LocalCleanup by localHolder
     private val hostHolder = lazy { Host(engine, Build.MODEL.take(32).ifBlank { "Android phone" }, system) }
     val host: Host by hostHolder
-    private val controllerHolder = lazy { ServerController(context.applicationContext, host) }
+    private val mutableServer = MutableStateFlow(ServerState())
+    override val serverState: StateFlow<ServerState> = mutableServer
+    private val controllerHolder = lazy { ServerController(context.applicationContext, host, mutableServer) }
     val serverController: ServerController by controllerHolder
     private val remoteHolder = lazy { RemoteClient(dataDir.absolutePath) }
     private val remoteClient: RemoteClient by remoteHolder
@@ -123,8 +125,6 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     private val onlineStore = OnlineStore(context.getSharedPreferences("online", Context.MODE_PRIVATE))
     private val scanner by lazy { StorageScanner(context.filesDir, context.cacheDir, dataDir) }
     private val cleaning = AtomicInteger()
-    private val idle = MutableStateFlow(ServerState())
-    override val serverState: StateFlow<ServerState> = idle
     private val mutableModels = MutableStateFlow<List<Model>>(emptyList())
     override val models: StateFlow<List<Model>> = mutableModels
     private val mutableSelected = MutableStateFlow(preferences.getString("speechModel", "").orEmpty())
@@ -343,7 +343,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         speech.withLock {
             currentCoroutineContext().ensureActive()
             if (!localSpeech()) return@withLock SpeechRoute.Remote
-            check(!serverState.value.running) { "The speech model is serving a desktop." }
+            speechSource().contention?.let { error(it) }
             val model = mutableSelected.value
             loadSpeech(model)
             SpeechRoute.Local(model)

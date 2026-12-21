@@ -22,7 +22,9 @@ public record AndroidVersion(String name, int code) {
         if (override != null && !override.isBlank()) return parse(override, "HUSHPEN_BUILD_VERSION");
         TomlParseResult toml = Toml.parse(cargoToml.get());
         if (toml.hasErrors()) {
-            throw new IllegalArgumentException("Cargo.toml is not valid TOML: " + toml.errors().get(0));
+            throw new IllegalArgumentException(
+                "Cargo.toml is not valid TOML: " + toml.errors().get(0)
+                    + ". Expected workspace.package.version as " + ALLOWED + ".");
         }
         Object version;
         try {

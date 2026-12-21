@@ -112,10 +112,10 @@ class KeyboardViewModel(
 
     init {
         viewModelScope.launch { repository.speechSources.collect { if (wanted) warm() } }
-        viewModelScope.launch { repository.loadedSpeech.collect { warmer.loaded(it) } }
+        viewModelScope.launch { repository.loadedSpeech.collect { warmer.invalidate(it) } }
         viewModelScope.launch {
             for ((owner, event) in events) {
-                if (owner !== machine) continue
+                if (owner !== machine || !accepts(event, owner.snapshot(now()).state)) continue
                 try {
                     for (effect in owner.handle(event, now())) {
                         if (owner !== machine) break
@@ -187,16 +187,13 @@ class KeyboardViewModel(
         release = null
         wanted = true
         if (state.value.phase in BusyPhases) return
-        val source = repository.speechSource()
-        val loaded = repository.loadedSpeech.value
-        warmer.loaded(loaded)
-        warmer.warm(source, blocked(source), loaded.takeIf { releasing?.isActive != true })
+        warmer.invalidate(repository.loadedSpeech.value)
+        warmer.warm(repository.speechSource(), refusal())
     }
 
-    private fun blocked(source: SpeechSource): String? = when {
+    private fun refusal(): String? = when {
         !state.value.canDictate -> "Dictation is off in password fields."
         context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED -> "Allow the microphone in Hushpen first."
-        source.serving && !source.remote -> "The speech model is serving a desktop."
         else -> null
     }
 
@@ -295,6 +292,7 @@ class KeyboardViewModel(
     }
 
     fun toggle() = dictate(DictationEvent.Toggle)
+    fun finish() = send(DictationEvent.HomeToggle)
     fun holdDown() = dictate(DictationEvent.HoldDown)
     fun holdUp() = send(DictationEvent.HoldUp)
     fun cancel() = send(DictationEvent.Cancel)
@@ -565,6 +563,12 @@ class KeyboardViewModel(
     companion object {
         internal fun unavailable(message: String) = message.contains("not available", ignoreCase = true) ||
             message.contains("unavailable", ignoreCase = true)
+
+        internal fun accepts(event: DictationEvent, phase: String): Boolean = when (event) {
+            DictationEvent.HomeToggle -> phase == "listening"
+            DictationEvent.Toggle, DictationEvent.HoldDown -> phase == "listening" || phase !in BusyPhases
+            else -> true
+        }
 
         private const val DOUBLE_TAP_MS = 350L
         private val BusyPhases = setOf("listening", "transcribing", "cleaning", "inserting")

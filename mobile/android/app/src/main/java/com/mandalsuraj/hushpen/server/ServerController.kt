@@ -22,11 +22,10 @@ interface ServerApplication {
 
 data class ServerState(val running: Boolean = false, val port: Int? = null, val notice: String? = null)
 
-class ServerController(context: Context, private val host: Host) : AutoCloseable {
+class ServerController(context: Context, private val host: Host, private val mutableState: MutableStateFlow<ServerState>) : AutoCloseable {
     private val context = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
-    private val mutableState = MutableStateFlow(ServerState())
     val state: StateFlow<ServerState> = mutableState.asStateFlow()
     @Volatile private var requestedRule: HostUnloadRule = HostUnloadRule.KeepLoaded
     @Volatile private var activityOpen = true
