@@ -180,7 +180,7 @@ class KeyboardSmokeTest {
         ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
             fun openSettings() {
                 click("Keyboard settings")
-                waitFor("the keyboard settings screen") { find("Size and layout")?.isVisibleToUser == true }
+                waitFor("the keyboard settings screen") { find("Size and layout", AccessibilityWindowInfo.TYPE_APPLICATION)?.isVisibleToUser == true }
                 waitFor("a hidden keyboard") { instrumentation.uiAutomation.windows.none { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } }
             }
             openSettings()
@@ -271,7 +271,16 @@ class KeyboardSmokeTest {
         enableKeyboard()
         fun quiet(prefs: KeyboardPrefs) = prefs.copy(autoStart = false, livePreview = false, cue = false)
         fun mode(mode: MicMode, test: () -> Unit) = withPrefs({ quiet(it).copy(micMode = mode) }) {
-            ActivityScenario.launch(ImeTestActivity::class.java).use { test() }
+            ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
+                waitFor("a focused editor") {
+                    var focused = false
+                    scenario.onActivity { focused = it.editor.hasWindowFocus() && it.getSystemService(InputMethodManager::class.java).isActive(it.editor) }
+                    focused
+                }
+                click("h")
+                expectText(scenario, "h")
+                test()
+            }
         }
         fun cancel() {
             click("Cancel")
@@ -309,6 +318,7 @@ class KeyboardSmokeTest {
 
     private fun phase(): String {
         fun search(node: AccessibilityNodeInfo): String? {
+            if (!node.refresh()) return null
             node.text?.toString()?.takeIf { it.startsWith("Dictation: ") }?.let { return it.removePrefix("Dictation: ") }
             return (0 until node.childCount).firstNotNullOfOrNull { index -> node.getChild(index)?.let(::search) }
         }
@@ -535,7 +545,12 @@ class KeyboardSmokeTest {
     }
 
     private fun center(node: AccessibilityNodeInfo): PointF {
-        val bounds = Rect().also(node::getBoundsInScreen)
+        var bounds = Rect()
+        waitFor("a key that stopped moving") {
+            node.refresh()
+            val next = Rect().also(node::getBoundsInScreen)
+            (next == bounds).also { bounds = next }
+        }
         return PointF(bounds.exactCenterX(), bounds.exactCenterY())
     }
 
@@ -585,7 +600,7 @@ class KeyboardSmokeTest {
         return checkNotNull(result)
     }
 
-    private fun find(label: String): AccessibilityNodeInfo? {
+    private fun find(label: String, type: Int = AccessibilityWindowInfo.TYPE_INPUT_METHOD): AccessibilityNodeInfo? {
         var remaining = 500
         fun search(node: AccessibilityNodeInfo, depth: Int): AccessibilityNodeInfo? {
             if (remaining-- <= 0 || depth > 40 || !node.refresh()) return null
@@ -596,8 +611,8 @@ class KeyboardSmokeTest {
             }
             return null
         }
-        return instrumentation.uiAutomation.windows.firstNotNullOfOrNull { window -> window.root?.let { search(it, 0) } }
-            ?: instrumentation.uiAutomation.rootInActiveWindow?.let { search(it, 0) }
+        return instrumentation.uiAutomation.windows.filter { it.type == type }
+            .firstNotNullOfOrNull { window -> window.root?.let { search(it, 0) } }
     }
 
     private fun expectText(scenario: ActivityScenario<ImeTestActivity>, expected: String) {

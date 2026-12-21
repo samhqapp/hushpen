@@ -26,7 +26,6 @@ class ServerLifecycleTest {
         val server = repository.serverController
         ActivityScenario.launch(MainActivity::class.java).use { activity ->
             try {
-                server.foreground(true)
                 server.start(HostUnloadRule.KeepLoaded)
                 await { server.state.value.running }
                 assertTrue("The repository must see the serving host.", repository.speechSource().serving)
@@ -43,7 +42,6 @@ class ServerLifecycleTest {
                 server.updateRule(HostUnloadRule.WhileServerModeOpen)
                 await { !server.state.value.running }
                 activity.moveToState(Lifecycle.State.RESUMED)
-                server.foreground(true)
                 server.start(HostUnloadRule.WhileServerModeOpen)
                 await { server.state.value.running }
                 activity.moveToState(Lifecycle.State.CREATED)

@@ -40,7 +40,7 @@ class ScreenSmokeTest {
             assertTrue("Home must stay below the system bars.", keyboard.boundsInWindow.top >= systemTop)
         }
         compose.onNodeWithText("Settings").performScrollTo().performClick()
-        compose.onNodeWithText("Uses a downloaded cleanup model. Choose one in Models.").assertIsDisplayed()
+        compose.onNodeWithText("Uses a downloaded cleanup model. Choose one in Models.").performScrollTo().assertIsDisplayed()
         val haptics = compose.onNodeWithText("Live text").performScrollTo()
         val before = haptics.fetchSemanticsNode().config[SemanticsProperties.ToggleableState]
         haptics.performClick()
@@ -97,6 +97,9 @@ class ScreenSmokeTest {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         ActivityScenario.launch<MainActivity>(intent).use {
             compose.waitUntil(5_000) { compose.onAllNodesWithText("Size and layout").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription("Back").performClick()
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("Size and layout").fetchSemanticsNodes().isEmpty() }
+            compose.onNodeWithText("Hushpen").assertIsDisplayed()
         }
     }
 
@@ -113,9 +116,9 @@ class ScreenSmokeTest {
         compose.onNodeWithContentDescription("Back").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Open-source licenses").fetchSemanticsNodes().isNotEmpty() }
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
-        compose.onNodeWithText("Hushpen").assertIsDisplayed()
+        compose.onNodeWithText("Hushpen").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Settings").performScrollTo().performClick()
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
-        compose.onNodeWithText("Hushpen").assertIsDisplayed()
+        compose.onNodeWithText("Hushpen").performScrollTo().assertIsDisplayed()
     }
 }

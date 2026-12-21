@@ -74,7 +74,9 @@ class MainActivity : ComponentActivity() {
                 val nav = rememberNavController()
                 val entry by nav.currentBackStackEntryAsState()
                 val current = entry?.destination?.route?.let { route -> Screen.entries.firstOrNull { it.name == route } }
-                LaunchedEffect(pending) {
+                val ready = entry != null
+                LaunchedEffect(pending, ready) {
+                    if (!ready) return@LaunchedEffect
                     pending?.let(nav::open)
                     pending = null
                 }

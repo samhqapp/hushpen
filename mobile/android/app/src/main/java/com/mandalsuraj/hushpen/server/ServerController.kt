@@ -109,8 +109,8 @@ class ServerController(context: Context, private val host: Host, private val mut
         activityOpen = open
         scope.launch {
             mutex.withLock {
-                host.setForeground(open)
-                if (!open && requestedRule == HostUnloadRule.WhileServerModeOpen) {
+                host.setForeground(activityOpen)
+                if (!activityOpen && requestedRule == HostUnloadRule.WhileServerModeOpen) {
                     service?.stopSelf()
                     stopServing()
                 }

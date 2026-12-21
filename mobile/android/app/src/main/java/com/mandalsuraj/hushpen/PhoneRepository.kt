@@ -115,7 +115,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     val host: Host by hostHolder
     private val mutableServer = MutableStateFlow(ServerState())
     override val serverState: StateFlow<ServerState> = mutableServer
-    private val controllerHolder = lazy { ServerController(context.applicationContext, host, mutableServer) }
+    private val controllerHolder = lazy { ServerController(context.applicationContext, host, mutableServer).also { it.foreground(activityVisible) } }
     val serverController: ServerController by controllerHolder
     private val remoteHolder = lazy { RemoteClient(dataDir.absolutePath) }
     private val remoteClient: RemoteClient by remoteHolder
@@ -280,8 +280,8 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             nativeSystem.foreground = activityVisible
             editNative.foreground = activityVisible
         }
+        if (controllerHolder.isInitialized()) serverController.foreground(visible)
     }
-
 
     override suspend fun verify(id: String): Boolean = withContext(Dispatchers.IO) {
         initialize()

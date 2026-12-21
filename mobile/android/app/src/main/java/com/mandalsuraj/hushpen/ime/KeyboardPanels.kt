@@ -450,7 +450,7 @@ private fun ClipCard(board: Board, model: KeyboardViewModel, clip: Clip, chosen:
             .clip(TileShape)
             .background(if (pressed) style.keyPressed else style.key)
             .alpha(if (pressed) .7f else 1f)
-            .clearAndSetSemantics {
+            .then(if (chosen) Modifier else Modifier.clearAndSetSemantics {
                 contentDescription = if (clip.image) "Copied image" else clip.preview
                 role = Role.Button
                 onClick(label = "Paste") {
@@ -461,7 +461,7 @@ private fun ClipCard(board: Board, model: KeyboardViewModel, clip: Clip, chosen:
                     choose(true)
                     true
                 }
-            }
+            })
             .pointerInput(clip.id, chosen) {
                 detectTapGestures(
                     onPress = {
