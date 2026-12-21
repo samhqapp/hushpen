@@ -9,9 +9,9 @@ use crate::ui::{self, Kind};
 use crate::{hook, main_window, motion};
 use gpui_kit::{
     Animation, AnimationExt as _, AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity,
-    FontWeight, Global, IntoElement, ParentElement, Pixels, Render, RenderImage, Styled,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, bounce, div, ease_in_out, img, point, px,
-    size,
+    FocusHandle, FontWeight, Global, IntoElement, ParentElement, Pixels, Render, RenderImage,
+    Styled, TitlebarOptions, Window, WindowBounds, WindowOptions, bounce, div, ease_in_out, img,
+    point, px, size,
 };
 use image::{Frame, RgbaImage, imageops};
 use serde_json::json;
@@ -126,6 +126,7 @@ fn placed(about: &Entity<About>, cx: &App) -> Bounds<Pixels> {
 struct AboutWindow {
     about: Entity<About>,
     art: Art,
+    contact_focus: [FocusHandle; 2],
 }
 
 impl AboutWindow {
@@ -144,6 +145,7 @@ impl AboutWindow {
         Self {
             about,
             art: Art::draw(crate::assets::APP_ICON_PNG),
+            contact_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
         }
     }
 }
@@ -240,6 +242,23 @@ impl Render for AboutWindow {
                     .child(panel::update_status(palette, status)),
             )
             .child(buttons)
+            .child(
+                div()
+                    .w_full()
+                    .px(px(space::LG))
+                    .mt(px(space::MD))
+                    .child(ui::group(
+                        hook::id("aboutWindow", "contact"),
+                        palette,
+                        panel::CONTACT_LINKS
+                            .into_iter()
+                            .zip(&self.contact_focus)
+                            .map(|(link, focus)| {
+                                panel::link_row(palette, &self.about, "aboutWindow", link, focus)
+                            })
+                            .collect(),
+                    )),
+            )
             .child(div().flex_1())
             .child(
                 panel::line(

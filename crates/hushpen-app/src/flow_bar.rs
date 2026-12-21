@@ -241,22 +241,31 @@ impl FlowBar {
         let (mut shown, stage) = {
             let controller = self.controller.read(cx);
             // A clean-up of the selection has no session; the pill shows it as a cleanup.
+            // A shortcut reading has no session either; the pill shows it while it is made and
+            // plays.
+            let reading = controller.reading(cx) && controller.state() == State::Idle;
             let pipeline = if controller.tidying() {
                 State::Cleaning
+            } else if reading {
+                State::Transcribing
             } else {
                 controller.state()
             };
-            let stage = if controller.ai_phase() == Some(Phase::Preparing) {
+            let stage = if reading {
+                Stage::Speaking
+            } else if controller.ai_phase() == Some(Phase::Preparing) {
                 Stage::Preparing
             } else if pipeline == State::Cleaning {
                 Stage::Cleaning
             } else {
                 Stage::Transcribing
             };
+            let learn = controller.learn_offer();
             (
                 state_for(
                     &mut self.display,
                     Input {
+                        learn: learn.as_ref().map(|(word, added)| (word.as_str(), *added)),
                         pipeline,
                         failure: controller.failure_code(),
                         copied: controller.copied_only(),
@@ -320,7 +329,13 @@ impl FlowBar {
         } else {
             self.work = None;
         }
-        if !matches!(state, BarState::Undo | BarState::Cancelled) && !state.is_failure() {
+        let reading = state == BarState::Transcribing && stage == Stage::Speaking;
+        if !matches!(
+            state,
+            BarState::Undo | BarState::Cancelled | BarState::Learn | BarState::Learned
+        ) && !state.is_failure()
+            && !reading
+        {
             self.hover = false;
         }
         let still = !(self.animate && !cx.reduce_motion());
@@ -343,6 +358,7 @@ impl FlowBar {
             let work = self.work.filter(|_| state == BarState::Transcribing);
             let mut target = Props {
                 state,
+                progress: self.controller.read(cx).work_progress(),
                 message: shown.message,
                 open_history: shown.open_history,
                 stage: work.map_or(Stage::Transcribing, |work| work.stage),
@@ -530,6 +546,15 @@ impl FlowBar {
         self.send(AppEvent::Esc, cx);
     }
 
+    /// Stop on the reading pill: the shortcut reading stops, as with Esc.
+    pub fn stop_reading(&mut self, cx: &mut Context<Self>) {
+        hook::record_event("flowbar", "stop reading");
+        self.hover = false;
+        self.controller
+            .update(cx, |controller, cx| controller.stop_reading(cx));
+        cx.notify();
+    }
+
     fn send(&mut self, event: AppEvent, cx: &mut Context<Self>) {
         let result = self
             .controller
@@ -594,6 +619,23 @@ impl FlowBar {
         hook::record_event("flowbar", "undo cleanup");
         self.controller
             .update(cx, |controller, cx| controller.undo_cleanup(cx))
+    }
+
+    /// Add on the pill that asks to learn a fixed word, or Undo once it was added. A refusal
+    /// shows on the bar like a refused start.
+    pub fn press_learn(&mut self, undo: bool, cx: &mut Context<Self>) {
+        hook::record_event("flowbar", if undo { "learn undo" } else { "learn add" });
+        let pressed = self.controller.update(cx, |controller, cx| {
+            if undo {
+                controller.undo_added(cx)
+            } else {
+                controller.add_offered(cx)
+            }
+        });
+        if let Err(reason) = pressed {
+            self.display.refuse(reason, (self.clock)());
+        }
+        cx.notify();
     }
 
     /// `hookctl state` section `overlay`.
@@ -690,19 +732,23 @@ fn sleeps(bar_gone: bool, pressed: bool, window_in_use: bool) -> bool {
 fn wake_on_pipeline_change(cx: &mut App, controller: &Entity<Controller>) -> UnboundedReceiver<()> {
     let (wake, woken) = unbounded();
     cx.set_global(Waker(wake.clone()));
-    let key = |controller: &Controller| {
+    // A shortcut reading has no pipeline state of its own, so it is part of the key: without it
+    // a sleeping loop never shows the reading pill.
+    let key = |controller: &Controller, cx: &App| {
         (
             controller.state(),
+            controller.reading(cx),
             controller.flash().map(|flash| flash.seq),
             controller.failure_code(),
             controller.copied_only(),
             controller.undo_offered(),
             controller.recover_offered(),
+            controller.learn_offer(),
         )
     };
-    let mut seen = key(controller.read(cx));
+    let mut seen = key(controller.read(cx), cx);
     cx.observe(controller, move |controller, cx| {
-        let now = key(controller.read(cx));
+        let now = key(controller.read(cx), cx);
         if now != seen {
             seen = now;
             let _ = wake.unbounded_send(());

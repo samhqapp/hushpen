@@ -1,6 +1,6 @@
 [package]
 name = "hushpen-speech"
-description = "Hushpen text to speech: text preparation, speech engines, and the system voice"
+description = "Hushpen text to speech: text preparation and the speech engine seam"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,26 +16,6 @@ hushpen-audio.workspace = true
 hushpen-core.workspace = true
 markdown.workspace = true
 unicode-segmentation.workspace = true
-hound.workspace = true
-
-[target.'cfg(target_os = "windows")'.dependencies]
-windows = { workspace = true, features = [
-    "Foundation", "Media_Core", "Media_SpeechSynthesis", "Storage_Streams", "Win32_System_WinRT",
-] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-block2.workspace = true
-objc2.workspace = true
-objc2-avf-audio = { workspace = true, features = [
-    "std", "block2", "AVSpeechSynthesis", "AVAudioBuffer", "AVAudioFormat", "AVAudioTypes",
-] }
-objc2-foundation.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-
-# macOS delivers system voice audio on the main queue, which the default test harness does not
-# run.
-[[test]]
-name = "system_voice"
-harness = false

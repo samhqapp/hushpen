@@ -3,7 +3,9 @@
 <plist version="1.0">
 <dict>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Hushpen records your voice to turn it into text on this Mac. The audio stays on this Mac.</string>
+  <string>Hushpen records your voice for transcription on this Mac or a device you choose.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Hushpen connects to devices you choose for speech recognition and text cleanup.</string>
   <key>LSUIElement</key>
   <false/>
   <key>NSHighResolutionCapable</key>

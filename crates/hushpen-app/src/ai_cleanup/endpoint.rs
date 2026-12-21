@@ -10,11 +10,10 @@ use hushpen_core::llm_prompt::{
     COMMAND_SYSTEM, Profile, Target, Tuned, cleanup_prompt, command_user,
 };
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
-/// How often a waiting step looks at the cancel token.
-const POLL: Duration = Duration::from_millis(50);
 /// The transport enforces the timeout itself. This is the margin after which the step stops
 /// waiting for a transport that did not.
 const GRACE: Duration = Duration::from_millis(500);
@@ -23,6 +22,8 @@ pub struct EndpointCleaner {
     transport: Arc<dyn Transport>,
     config: Config,
     profile: Tuned,
+    /// The last request got an HTTP 4xx that a retry would get again (not 408 or 429).
+    refused: AtomicBool,
 }
 
 impl EndpointCleaner {
@@ -32,7 +33,13 @@ impl EndpointCleaner {
             transport,
             config,
             profile: Tuned::built_in(Profile::General),
+            refused: AtomicBool::new(false),
         }
+    }
+
+    /// True when the last request was refused for good: the same request fails again.
+    pub fn refused(&self) -> bool {
+        self.refused.load(Ordering::Acquire)
     }
 
     pub fn with_profile(self, profile: Tuned) -> Self {
@@ -62,6 +69,10 @@ impl EndpointCleaner {
 }
 
 impl Cleaner for EndpointCleaner {
+    fn set_profile(&mut self, profile: Tuned) {
+        self.profile = profile;
+    }
+
     fn prepare(&self, _: &CancelToken, _: &Progress) -> Result<(), String> {
         Ok(())
     }
@@ -109,6 +120,14 @@ impl EndpointCleaner {
         token: &CancelToken,
     ) -> Attempt {
         let (sender, receiver) = channel();
+        let sender = Arc::new(sender);
+        // A crashed transport must still disconnect the receiver.
+        let wake = Arc::downgrade(&sender);
+        token.on_cancel(move || {
+            if let Some(sender) = wake.upgrade() {
+                let _ = sender.send(None);
+            }
+        });
         let transport = Arc::clone(&self.transport);
         let config = Config {
             timeout,
@@ -118,27 +137,34 @@ impl EndpointCleaner {
         let spawned = std::thread::Builder::new()
             .name("endpoint-cleanup".into())
             .spawn(move || {
-                let _ = sender.send(transport.complete(&config, &system, &user, tokens));
+                let _ = sender.send(Some(transport.complete(&config, &system, &user, tokens)));
             });
         if spawned.is_err() {
             return Attempt::Failed(ENDPOINT_FAILED.to_owned());
         }
-        loop {
-            match receiver.recv_timeout(POLL) {
-                Ok(Ok(reply)) => return Attempt::Done(reply),
-                Ok(Err(failure)) if failure.kind == Kind::Timeout => return Attempt::TimedOut,
-                Ok(Err(failure)) => return Attempt::Failed(failure.code().to_owned()),
-                Err(RecvTimeoutError::Disconnected) => {
-                    return Attempt::Failed(ENDPOINT_FAILED.to_owned());
+        let result = if timeout.is_zero() {
+            receiver.recv().map_err(|_| RecvTimeoutError::Disconnected)
+        } else {
+            receiver.recv_timeout((timeout + GRACE).saturating_sub(began.elapsed()))
+        };
+        let refused = matches!(&result, Ok(Some(Err(failure)))
+            if matches!(failure.kind, Kind::Status(status) if (400..500).contains(&status) && status != 408 && status != 429));
+        self.refused.store(refused, Ordering::Release);
+        match result {
+            Ok(None) => Attempt::Cancelled,
+            Ok(Some(Ok(text))) => {
+                // Online endpoints give no separate server clock.
+                let wall_ms = super::elapsed_ms(began);
+                Attempt::Remote {
+                    text,
+                    compute_ms: wall_ms,
+                    wall_ms,
                 }
-                Err(RecvTimeoutError::Timeout) => {}
             }
-            if token.is_cancelled() {
-                return Attempt::Cancelled;
-            }
-            if began.elapsed() >= timeout + GRACE {
-                return Attempt::TimedOut;
-            }
+            Ok(Some(Err(failure))) if failure.kind == Kind::Timeout => Attempt::TimedOut,
+            Ok(Some(Err(failure))) => Attempt::Failed(failure.code().to_owned()),
+            Err(RecvTimeoutError::Disconnected) => Attempt::Failed(ENDPOINT_FAILED.to_owned()),
+            Err(RecvTimeoutError::Timeout) => Attempt::TimedOut,
         }
     }
 }
@@ -216,7 +242,9 @@ mod tests {
             Duration::from_millis(6_000),
             &CancelToken::default(),
         );
-        assert_eq!(attempt, Attempt::Done("Hello.".into()));
+        assert!(
+            matches!(attempt, Attempt::Remote {text, compute_ms, wall_ms} if text == "Hello." && compute_ms == wall_ms)
+        );
         let seen = transport.seen.lock().unwrap();
         let (config, system, user, tokens) = &seen[0];
         assert_eq!(config.model, "stub-model");
@@ -270,7 +298,7 @@ mod tests {
             Duration::from_secs(6),
             &CancelToken::default(),
         );
-        assert_eq!(attempt, Attempt::Done("EDITED TEXT".into()));
+        assert!(matches!(attempt, Attempt::Remote {text, ..} if text == "EDITED TEXT"));
         let seen = transport.seen.lock().unwrap();
         let (config, system, user, tokens) = &seen[0];
         assert_eq!(config.timeout, Duration::from_secs(6));
@@ -309,6 +337,33 @@ mod tests {
     }
 
     #[test]
+    fn only_a_client_error_that_repeats_marks_the_request_refused() {
+        for (status, refused) in [
+            (400, true),
+            (404, true),
+            (408, false),
+            (429, false),
+            (500, false),
+        ] {
+            let transport = Scripted::new(Err(failure(Kind::Status(status))), Duration::ZERO);
+            let cleaner = cleaner(&transport);
+            cleaner.clean("text", &[], Duration::from_secs(6), &CancelToken::default());
+            assert_eq!(cleaner.refused(), refused, "{status}");
+        }
+    }
+
+    #[test]
+    fn an_indefinite_wait_accepts_an_answer_after_the_grace_period() {
+        let transport = Scripted::new(Ok("late".into()), GRACE + Duration::from_millis(150));
+        let attempt =
+            cleaner(&transport).clean("text", &[], Duration::ZERO, &CancelToken::default());
+        assert!(
+            matches!(attempt, Attempt::Remote { ref text, .. } if text == "late"),
+            "{attempt:?}"
+        );
+    }
+
+    #[test]
     fn a_transport_that_ignores_its_timeout_is_given_up_on() {
         let transport = Scripted::new(Ok("late".into()), Duration::from_secs(3));
         let began = Instant::now();
@@ -328,8 +383,9 @@ mod tests {
         let token = CancelToken::default();
         token.cancel();
         let began = Instant::now();
-        let attempt = cleaner(&transport).clean("text", &[], Duration::from_secs(6), &token);
+        let attempt = cleaner(&transport).clean("text", &[], Duration::ZERO, &token);
         assert_eq!(attempt, Attempt::Cancelled);
-        assert!(began.elapsed() < Duration::from_secs(1));
+        // The transport answers after 3 s; anything well under that proves cancel woke the wait.
+        assert!(began.elapsed() < Duration::from_millis(500));
     }
 }

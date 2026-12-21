@@ -23,6 +23,10 @@ struct Shown {
 
 fn shown(cx: &mut TestAppContext) -> Shown {
     let rig = rig(cx);
+    show_rig(cx, rig)
+}
+
+fn show_rig(cx: &mut TestAppContext, rig: Rig) -> Shown {
     cx.update(gpui_kit::init);
     cx.update(theme::install);
     let (handle, shell) = cx.update(|cx| {
@@ -314,7 +318,15 @@ fn typing_filters_to_the_matching_rows_under_their_headings(cx: &mut TestAppCont
 
 #[gpui_kit::test]
 fn the_output_mute_switch_and_idle_pickers_write_the_selected_values(cx: &mut TestAppContext) {
-    let shown = shown(cx);
+    let ai = super::tests::ai_rig(cx);
+    let shown = show_rig(cx, ai.rig);
+    let models = shown
+        .rig
+        .settings
+        .read_with(cx, |me, _| me.ai.as_ref().unwrap().models.clone());
+    shown
+        .shell
+        .update(cx, |shell, cx| shell.attach_models(models, cx));
     search(cx, &shown, "music");
     assert!(has(cx, &shown, "settings.audio.muteWhileDictating"));
     assert!(!has(cx, &shown, "settings.engine.idlePolicy"));
@@ -326,6 +338,9 @@ fn the_output_mute_switch_and_idle_pickers_write_the_selected_values(cx: &mut Te
     assert_eq!(value(&shown.rig, "audio.muteWhileDictating"), json!(false));
 
     search(cx, &shown, "memory");
+    assert!(!has(cx, &shown, "settings.engine.idlePolicy"));
+    click(cx, &shown, "settings.models.open");
+    assert!(has(cx, &shown, "settings.cleanup.aiModel"));
     let page_out = hushpen_core::os::Os::current()
         .capabilities(false, false)
         .page_out;
@@ -584,6 +599,36 @@ fn the_length_picker_offers_the_range_of_the_store(cx: &mut TestAppContext) {
     assert_eq!(
         label(cx, &shown, "settings.audio.maxMinutes").as_deref(),
         Some("Maximum length: 30 minutes")
+    );
+}
+
+#[gpui_kit::test]
+fn the_length_picker_reopens_on_never_and_can_switch_to_four_hours(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.settings.update(cx, |me, cx| me.set_max_minutes(0, cx));
+    let shown = show_rig(cx, rig);
+    search(cx, &shown, "maximum");
+    assert_eq!(
+        label(cx, &shown, "settings.audio.maxMinutes").as_deref(),
+        Some("Maximum length: Never")
+    );
+    cx.update_window(shown.handle, |_, window, cx| {
+        window.click("settings.audio.maxMinutes", cx)
+    })
+    .unwrap();
+    frame(cx, &shown);
+    assert!(has(cx, &shown, "settings.audio.maxMinutes.option.120"));
+    assert!(has(cx, &shown, "settings.audio.maxMinutes.option.180"));
+    assert!(has(cx, &shown, "settings.audio.maxMinutes.option.0"));
+    cx.update_window(shown.handle, |_, window, cx| {
+        window.click("settings.audio.maxMinutes.option.240", cx)
+    })
+    .unwrap();
+    frame(cx, &shown);
+    assert_eq!(value(&shown.rig, "dictation.maxMinutes"), json!(240));
+    assert_eq!(
+        label(cx, &shown, "settings.audio.maxMinutes").as_deref(),
+        Some("Maximum length: 4 hours")
     );
 }
 

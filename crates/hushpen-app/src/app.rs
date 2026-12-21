@@ -20,7 +20,7 @@ use crate::mic::{self, CpalBackend, Mic};
 use crate::models::{self, Models};
 use crate::native::native_handle;
 use crate::onboarding::{Onboarding, Parts as OnboardingParts, SystemGuide};
-use crate::read_aloud::{Parts as ReadParts, ReadAloud};
+use crate::read_aloud::{Parts as ReadParts, ReadAloud, ReadFailed};
 use crate::settings::{AiParts, Parts as SettingsParts, Settings};
 use crate::shell::Shell;
 use crate::shortcuts::Shortcuts;
@@ -30,7 +30,6 @@ use crate::tray::{self, Surfaces};
 use crate::tts_host::{TtsHost, VoiceModel};
 use crate::updater::{self, FeedChecker, Parts as UpdaterParts, SystemInstaller, Updater};
 use crate::views::View;
-use crate::voices::{Parts as VoiceParts, VoiceLibrary};
 use crate::window_chrome::{
     HEIGHT_KEY, clamp_height, main_window_options, remember_height, size_limits,
 };
@@ -254,6 +253,14 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                 })
                 .ok();
             if let Some(devices) = &devices {
+                let engine = Rc::clone(&engine);
+                let llm = Rc::clone(&llm);
+                let settings_storage = Rc::clone(&storage);
+                cx.subscribe(devices, move |_, _: &crate::devices::SettingsChanged, _| {
+                    let values = settings_storage.settings.values();
+                    engine.follow_settings(&values);
+                    llm.apply_settings(&values);
+                }).detach();
                 crate::net::devices::attach(devices, Rc::clone(&storage), cx);
                 shell.update(cx, |shell, cx| shell.attach_devices(devices.clone(), cx));
             }
@@ -278,6 +285,9 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                     cx,
                 )
             });
+            if let Some(dictionary) = &dictionary {
+                crate::dictionary::follow_learned(dictionary, &controller, cx);
+            }
             let import = cx.new(|cx| {
                 Import::new(
                     ImportParts {
@@ -293,27 +303,11 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
             });
             let read_aloud = handle
                 .update(cx, |_, window, cx| {
-                    let library = cx.new(|cx| {
-                        VoiceLibrary::new(
-                            VoiceParts {
-                                storage: Rc::clone(&dictation_storage),
-                                mic: Some(mic.clone()),
-                                spawn: models::thread_spawner(),
-                                silent: false,
-                            },
-                            window,
-                            cx,
-                        )
-                    });
                     cx.new(|cx| {
                         ReadAloud::new(
                             ReadParts {
                                 storage: Rc::clone(&dictation_storage),
-                                system: Arc::from(hushpen_speech::system_engine()),
                                 kokoro: voice_models.engine(VoiceModel::Kokoro),
-                                turbo: voice_models.engine(VoiceModel::ChatterboxTurbo),
-                                nano: voice_models.engine(VoiceModel::ChatterboxNano),
-                                library: Some(library),
                                 spawn: models::thread_spawner(),
                                 silent: false,
                             },
@@ -326,6 +320,16 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
             if let Some(read) = &read_aloud {
                 let speaker = crate::read_aloud::speaker(read);
                 controller.update(cx, |controller, _| controller.attach_speaker(speaker));
+                let changed = controller.clone();
+                cx.observe(read, move |_, cx| {
+                    changed.update(cx, |controller, cx| controller.speaker_changed(cx))
+                })
+                .detach();
+                let failed = controller.clone();
+                cx.subscribe(read, move |_, event: &ReadFailed, cx| {
+                    failed.update(cx, |controller, cx| controller.read_failed(&event.0, cx))
+                })
+                .detach();
             }
             let files = cx.new(|cx| {
                 Files::new(
@@ -414,6 +418,9 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                 })
             };
             settings_view.update(cx, |settings, cx| settings.attach_tuning(tuning.clone(), cx));
+            if let Some(read) = &read_aloud {
+                settings_view.update(cx, |settings, cx| settings.attach_read_aloud(read.clone(), cx));
+            }
             {
                 let dictating = controller.clone();
                 let importing = import.clone();
@@ -682,7 +689,7 @@ fn follow_activation(cx: &mut App, onboarding: Entity<Onboarding>, settings: Ent
     .detach();
 }
 
-/// The settings store has no change events. Apply cleanup and voice settings once a second;
+/// Devices saves also update speech and cleanup immediately. Poll for other settings changes;
 /// unchanged settings never reload a model or start an unused voice worker.
 fn follow_worker_settings(
     cx: &mut App,

@@ -1,11 +1,10 @@
 //! The History view: one group with the search box and a row for each transcript, or the detail
 //! of one transcript.
 
-use super::{History, ROW_HEIGHT};
+use super::transcript::{Preview, Trigger};
+use super::{Answer, History, ROW_HEIGHT, STRIP_HEIGHT, Strip};
 
-use crate::hook;
-
-use crate::read_aloud::EngineKind;
+use crate::{hook, motion};
 
 use crate::theme::{self, Palette, size, space};
 
@@ -18,14 +17,16 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::input::InputState;
 
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Entity, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Role, StatefulInteractiveElement, Styled, Window, div, px,
-    transparent_black,
+    AnyElement, App, ClickEvent, Div, Entity, FocusHandle, FontFeatures, InteractiveElement,
+    IntoElement, KeyDownEvent, ParentElement, RenderOnce, Role, StatefulInteractiveElement, Styled,
+    Window, div, px, svg,
 };
 
 use hushpen_core::export::Format;
 
 use hushpen_store::history::Row;
+
+use hushpen_store::suggestion::Kind as SuggestionKind;
 
 const EMPTY_TEXT: &str = "No transcripts yet. Dictate something and it shows here.";
 
@@ -36,11 +37,7 @@ pub fn title(row: &Row) -> String {
     if row.status == "cancelled" {
         return "Not transcribed".to_owned();
     }
-    let text = [&row.final_text, &row.rule_text, &row.raw_text]
-        .into_iter()
-        .flatten()
-        .find(|text| !text.trim().is_empty());
-    if let Some(text) = text {
+    if let Some(text) = title_text(row) {
         let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
         return match line.char_indices().nth(TITLE_CHARS) {
             Some((end, _)) => format!("{}\u{2026}", &line[..end]),
@@ -56,6 +53,14 @@ pub fn title(row: &Row) -> String {
         ("failed", None) => "Transcription failed".to_owned(),
         _ => "No text".to_owned(),
     }
+}
+
+fn title_text(row: &Row) -> Option<&str> {
+    [&row.final_text, &row.rule_text, &row.raw_text]
+        .into_iter()
+        .flatten()
+        .find(|text| !text.trim().is_empty())
+        .map(String::as_str)
 }
 
 /// How the run ended, in words. The error code stays in the row, the log, and the export.
@@ -84,25 +89,82 @@ pub fn when_at(created_at: i64, offset_seconds: i64) -> String {
     stamp[..16].replace('T', " ")
 }
 
+pub fn when_short(created_at: i64) -> String {
+    let now = hushpen_store::history::now_ms();
+    let offset = hushpen_platform::local_time::utc_offset_seconds(created_at.div_euclid(1000));
+    // Compare local dates even if daylight saving changed since the recording.
+    let current = hushpen_platform::local_time::utc_offset_seconds(now.div_euclid(1000));
+    when_short_at(created_at, now + (current - offset) * 1000, offset)
+}
+
+pub(super) fn when_short_at(created_at: i64, now_ms: i64, offset_seconds: i64) -> String {
+    let stamp = when_at(created_at, offset_seconds);
+    let day = |ms: i64| (ms.div_euclid(1000) + offset_seconds).div_euclid(86_400);
+    if day(created_at) == day(now_ms) {
+        format!("Today {}", &stamp[11..])
+    } else {
+        stamp
+    }
+}
+
 pub fn seconds(duration_ms: i64) -> String {
     format!("{:.1} s", duration_ms as f64 / 1000.0)
 }
 
-pub fn meta(row: &Row) -> String {
-    let mut parts = vec![when(row.created_at)];
+pub(super) fn clip_duration(duration_ms: i64) -> String {
+    if duration_ms < 60_000 {
+        return seconds(duration_ms);
+    }
+    let total_s = (duration_ms + 500) / 1000;
+    format!("{}m {:02}s", total_s / 60, total_s % 60)
+}
+
+pub(super) fn elapsed_seconds(ms: i64) -> String {
+    if (1..50).contains(&ms) {
+        "<0.1 s".to_owned()
+    } else {
+        seconds(ms)
+    }
+}
+
+pub(super) fn source(row: &Row) -> Option<String> {
     if is_import(row) {
-        parts.push(FILE_SOURCE.to_owned());
-        parts.extend(row.source_name.clone());
+        Some(FILE_SOURCE.into())
     } else if is_read(row) {
-        parts.push(READ_SOURCE.to_owned());
+        Some(READ_SOURCE.into())
+    } else {
+        row.target_app
+            .as_deref()
+            .map(hushpen_platform::app_name::display_name)
+    }
+}
+
+pub(super) struct ListMeta {
+    pub parts: Vec<String>,
+    wait: Option<usize>,
+}
+
+pub(super) fn list_meta_parts(row: &Row) -> ListMeta {
+    let mut parts = vec![when_short(row.created_at)];
+    parts.extend(source(row));
+    if is_read(row) {
         parts.extend(row.model_id.as_deref().map(engine_name));
+    }
+    if is_import(row) || is_read(row) {
         parts.extend(row.source_name.clone());
-    } else if let Some(app) = &row.target_app {
-        parts.push(hushpen_platform::app_name::display_name(app));
     }
     if row.duration_ms > 0 {
-        parts.push(seconds(row.duration_ms));
+        parts.push(clip_duration(row.duration_ms));
     }
+    let wait = super::timing::wait_label(row).map(|label| {
+        parts.push(label);
+        parts.len() - 1
+    });
+    append_outcome(row, &mut parts);
+    ListMeta { parts, wait }
+}
+
+pub(super) fn append_outcome(row: &Row, parts: &mut Vec<String>) {
     // A read is always spoken to the end; the source word says what it was.
     if !is_read(row) {
         parts.push(outcome(row));
@@ -110,7 +172,41 @@ pub fn meta(row: &Row) -> String {
     if row.audio_removed_at.is_some() {
         parts.push(AUDIO_REMOVED.to_owned());
     }
-    parts.join(" \u{b7} ")
+}
+
+pub fn meta(row: &Row) -> String {
+    list_meta_parts(row).parts.join(" | ")
+}
+
+pub(super) fn meta_line(palette: Palette, parts: Vec<String>, wait: Option<(usize, &Row)>) -> Div {
+    let mut line = ui::secondary(palette)
+        .flex()
+        .items_center()
+        .gap(px(space::XS + 2.0))
+        .font_features(FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])))
+        .overflow_hidden()
+        .whitespace_nowrap();
+    for (index, part) in parts.into_iter().enumerate() {
+        if index > 0 {
+            let color = palette.label_tertiary;
+            line = line.child(
+                div()
+                    .flex_none()
+                    .w(px(1.0))
+                    .h(px(10.0))
+                    .rounded(px(0.5))
+                    .bg(theme::faded(color, 0.3))
+                    .py(px(2.0))
+                    .child(div().size_full().bg(theme::faded(color, 0.7))),
+            );
+        }
+        if let Some((_, row)) = wait.filter(|(at, _)| *at == index) {
+            line = line.child(super::timing::wait_segment(palette, row, part));
+        } else {
+            line = line.child(div().min_w_0().truncate().child(part));
+        }
+    }
+    line
 }
 
 pub const AUDIO_REMOVED: &str = "Audio removed";
@@ -129,9 +225,16 @@ pub(super) fn is_read(row: &Row) -> bool {
     row.kind == "read"
 }
 
-/// The name Read aloud gives the engine of a read, such as Chatterbox Turbo.
+/// The name of the engine of a read. Reads made before Kokoro was the only engine keep theirs.
 pub(super) fn engine_name(key: &str) -> String {
-    EngineKind::from_key(key).map_or_else(|| key.to_owned(), |engine| engine.label().to_owned())
+    match key {
+        "kokoro" => "Kokoro",
+        "system" => "System voice",
+        "chatterbox-turbo" => "Chatterbox Turbo",
+        "chatterbox-nano" => "Chatterbox Nano",
+        other => other,
+    }
+    .to_owned()
 }
 
 /// What the detail view says in place of the player, or `None` when the audio plays.
@@ -157,19 +260,47 @@ pub fn audio_note(row: &Row, available: bool) -> Option<String> {
     })
 }
 
-pub fn render(history: &Entity<History>, cx: &mut App) -> impl IntoElement + use<> {
-    let detail = history.read(cx).detail().cloned();
-    match detail {
-        Some(row) => super::detail::detail_view(history, row, cx).into_any_element(),
-        None => list_view(history, cx).into_any_element(),
+pub fn render(history: &Entity<History>, _: &mut App) -> impl IntoElement + use<> {
+    View {
+        history: history.clone(),
+        covered: ui::is_covered(),
+    }
+}
+
+#[derive(IntoElement)]
+struct View {
+    history: Entity<History>,
+    covered: bool,
+}
+
+impl RenderOnce for View {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let history = &self.history;
+        let detail = history.read(cx).detail().cloned();
+        let key = detail.as_ref().map_or("list", |row| row.id.as_str());
+        let preview = window.use_keyed_state(
+            hook::id(
+                "history.transcript",
+                if self.covered { "covered" } else { key },
+            ),
+            cx,
+            |_, _| Preview::default(),
+        );
+        ui::covered(self.covered, || match detail {
+            Some(row) => super::detail::detail_view(history, &preview, row, cx).into_any_element(),
+            None => list_view(history, &preview, cx).into_any_element(),
+        })
     }
 }
 
 struct Snapshot {
-    /// The drawn rows, with the index of the first, and how many rows lie above and below.
+    /// The drawn rows, with the index of the first, and the height of the rows above and below.
     rows: Vec<Row>,
     first: usize,
-    below: usize,
+    above: f32,
+    below: f32,
+    /// For each drawn row, its open suggestions.
+    strips: Vec<Vec<Strip>>,
     row_focus: Vec<FocusHandle>,
     query: String,
     total: i64,
@@ -202,7 +333,11 @@ fn list_group(palette: Palette, rows: Vec<(AnyElement, bool)>) -> AnyElement {
     frame.into_any_element()
 }
 
-fn list_view(history: &Entity<History>, cx: &mut App) -> impl IntoElement + use<> {
+fn list_view(
+    history: &Entity<History>,
+    preview: &Entity<Preview>,
+    cx: &mut App,
+) -> impl IntoElement + use<> {
     if history.read(cx).page_due() {
         let history = history.clone();
         cx.defer(move |cx| history.update(cx, |history, cx| history.load_more(cx)));
@@ -215,7 +350,12 @@ fn list_view(history: &Entity<History>, cx: &mut App) -> impl IntoElement + use<
             Snapshot {
                 rows: view.rows()[drawn.clone()].to_vec(),
                 first: drawn.start,
-                below: view.rows().len() - drawn.end,
+                above: view.rows_height(0..drawn.start),
+                below: view.rows_height(drawn.end..view.rows().len()),
+                strips: view.rows()[drawn.clone()]
+                    .iter()
+                    .map(|row| view.strips(&row.id).to_vec())
+                    .collect(),
                 row_focus: view.row_focus[drawn].to_vec(),
                 query: view.query().to_owned(),
                 total: view.total(),
@@ -287,34 +427,52 @@ fn list_view(history: &Entity<History>, cx: &mut App) -> impl IntoElement + use<
             true,
         ));
     }
-    if snap.first > 0 {
+    if snap.above > 0.0 {
         rows.push((
-            div()
-                .flex_none()
-                .h(px(snap.first as f32 * ROW_HEIGHT))
-                .into_any_element(),
+            div().flex_none().h(px(snap.above)).into_any_element(),
             false,
         ));
     }
-    for (offset, ((row, focus), selected)) in snap
+    for (offset, (((row, focus), selected), strips)) in snap
         .rows
         .into_iter()
         .zip(snap.row_focus)
         .zip(snap.selected)
+        .zip(snap.strips)
         .enumerate()
     {
         let mode = snap.selecting.then_some(selected);
+        let entry = entry_row(
+            palette,
+            (history, preview),
+            snap.first + offset,
+            row,
+            focus,
+            mode,
+            cx,
+        );
         rows.push((
-            entry_row(palette, history, snap.first + offset, row, focus, mode),
+            if strips.is_empty() {
+                entry
+            } else {
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .child(entry)
+                    .children(
+                        strips
+                            .into_iter()
+                            .map(|strip| strip_row(palette, history, strip)),
+                    )
+                    .into_any_element()
+            },
             false,
         ));
     }
-    if snap.below > 0 {
+    if snap.below > 0.0 {
         rows.push((
-            div()
-                .flex_none()
-                .h(px(snap.below as f32 * ROW_HEIGHT))
-                .into_any_element(),
+            div().flex_none().h(px(snap.below)).into_any_element(),
             false,
         ));
     }
@@ -342,6 +500,60 @@ fn list_view(history: &Entity<History>, cx: &mut App) -> impl IntoElement + use<
         ));
     }
     list_group(palette, rows)
+}
+
+/// A suggestion under its row: "Zorvonto → Zorvanta" with Add, Never, and ✕. A hint for a
+/// real word, made while AI cleanup was off, asks "cloud → Claude?" and Add fixes only this row.
+fn strip_row(palette: Palette, history: &Entity<History>, strip: Strip) -> AnyElement {
+    let Strip { suggestion, focus } = strip;
+    let id = suggestion.id;
+    let text = match suggestion.kind {
+        SuggestionKind::Hint => format!("{} \u{2192} {}?", suggestion.heard, suggestion.write),
+        _ => format!("{} \u{2192} {}", suggestion.heard, suggestion.write),
+    };
+    let press = |answer: Answer| {
+        let history = history.clone();
+        move |_: &mut Window, cx: &mut App| {
+            history.update(cx, |history, cx| history.answer_suggestion(id, answer, cx));
+        }
+    };
+    let [add_focus, never_focus, hide_focus] = &focus;
+    ui::row(palette)
+        .id(hook::id("history.suggestion", &id.to_string()))
+        .test_support()
+        .role(Role::Group)
+        .aria_label(text.clone())
+        .h(px(STRIP_HEIGHT))
+        .child(ui::icon(palette, IconName::BookA))
+        .child(ui::title(palette).flex_1().min_w_0().child(text))
+        .child(ui::button(
+            palette,
+            hook::id("history.suggestion.add", &id.to_string()),
+            "Add",
+            Kind::Default,
+            Some(add_focus),
+            true,
+            press(Answer::Add),
+        ))
+        .child(ui::button(
+            palette,
+            hook::id("history.suggestion.never", &id.to_string()),
+            "Never",
+            Kind::Plain,
+            Some(never_focus),
+            true,
+            press(Answer::Never),
+        ))
+        .child(ui::icon_button(
+            palette,
+            hook::id("history.suggestion.hide", &id.to_string()),
+            IconName::X,
+            "Hide".to_owned(),
+            "Hide until reprocessed",
+            hide_focus,
+            press(Answer::Hide),
+        ))
+        .into_any_element()
 }
 
 /// A notice row of the History view, under the id `history.<name>`.
@@ -571,11 +783,12 @@ pub(super) fn banner(
 
 fn entry_row(
     palette: Palette,
-    history: &Entity<History>,
+    (history, preview): (&Entity<History>, &Entity<Preview>),
     index: usize,
-    row: Row,
+    mut row: Row,
     focus: FocusHandle,
     selection: Option<bool>,
+    cx: &App,
 ) -> AnyElement {
     let id = row.id.clone();
     let selecting = selection.is_some();
@@ -618,7 +831,14 @@ fn entry_row(
         }
     };
     let headline = title(&row);
-    let detail = meta(&row);
+    let row_id = row.id.clone();
+    let ListMeta { parts, wait } = list_meta_parts(&row);
+    let detail_label = parts.join(" | ");
+    let detail = meta_line(palette, parts, wait.map(|at| (at, &row)))
+        .id(hook::indexed("history", "meta", index))
+        .test_support()
+        .aria_label(detail_label)
+        .w_full();
     let label = match selection {
         Some(true) => format!("{headline}, selected"),
         _ => headline.clone(),
@@ -631,7 +851,35 @@ fn entry_row(
         (None, _) if is_read(&row) => IconName::Volume2,
         (None, _) => IconName::Clock,
     };
-    let mut element = div()
+    let original = (!selecting && row.status != "cancelled")
+        .then(|| {
+            [&mut row.final_text, &mut row.rule_text, &mut row.raw_text]
+                .into_iter()
+                .find(|value| value.as_ref().is_some_and(|text| !text.trim().is_empty()))
+                .and_then(Option::take)
+                .map(gpui_kit::SharedString::from)
+        })
+        .flatten();
+    let hovered = history.read(cx).hovered_row.as_ref() == Some(&row.id);
+    let place = hook::id("history.hover", &row.id);
+    let history = history.clone();
+    let row_id_for_hover = row_id.clone();
+    let on_hover = {
+        let history = history.clone();
+        move |inside: &bool, _: &mut Window, cx: &mut App| {
+            history.update(cx, |history, cx| {
+                if *inside {
+                    history.hovered_row = Some(row_id_for_hover.clone());
+                } else if history.hovered_row.as_ref() == Some(&row_id_for_hover) {
+                    history.hovered_row = None;
+                } else {
+                    return;
+                }
+                cx.notify();
+            });
+        }
+    };
+    let element = div()
         .id(hook::indexed("history", "row", index))
         .test_support()
         .track_focus(&focus)
@@ -643,24 +891,51 @@ fn entry_row(
         .flex()
         .items_center()
         .gap(px(ui::ROW_GAP))
-        .px(px(size::ROW_PADDING - size::FOCUS_RING))
-        .border_2()
-        .border_color(transparent_black())
+        .px(px(size::ROW_PADDING))
         .cursor_pointer()
-        .hover(move |style| style.bg(palette.hover()))
-        .focus_visible(move |style| style.border_color(palette.accent))
+        .on_hover(on_hover)
+        .active(move |style| style.bg(palette.selection))
+        .focus_visible(move |style| style.bg(palette.hover()))
         .on_click(on_click)
         .on_key_down(on_key);
-    if selection == Some(true) {
-        element = element.bg(palette.selection);
+    let id = hook::indexed("history", "name", index);
+    let text = if let Some(full) = original {
+        ui::text_column().child(Trigger {
+            preview: preview.clone(),
+            history,
+            key: row_id.into(),
+            id,
+            palette,
+            shortened: headline.ends_with('\u{2026}') && full.chars().nth(TITLE_CHARS).is_some(),
+            display: headline.into(),
+            full,
+            element: ui::title(palette),
+            interactive: false,
+            suppressed: ui::is_covered(),
+        })
+    } else {
+        ui::named_lines(palette, id, headline, None)
     }
-    let text = ui::named_lines(
-        palette,
-        hook::indexed("history", "name", index),
-        headline,
-        Some((hook::indexed("history", "meta", index), detail)),
-    );
-    // The line sits outside the focus ring, so it spans the group like every other line.
+    .child(detail);
+    let element = element.child(ui::icon(palette, glyph)).child(text);
+    let content = motion::moving(place, f32::from(hovered), motion::FAST, move |at| {
+        let fill = if selection == Some(true) {
+            palette.selection
+        } else {
+            theme::faded(palette.hover(), at)
+        };
+        element.bg(fill).children((!selecting).then(|| {
+            div().flex_none().size(px(14.0)).child(
+                svg()
+                    .path(IconName::ChevronRight.path())
+                    .size(px(14.0))
+                    .left(px(3.0 * (at - 1.0)))
+                    .text_color(palette.label_secondary)
+                    .opacity(0.65 * at),
+            )
+        }))
+    });
+    // The line sits outside the focus fill, so it spans the group like every other line.
     div()
         .h(px(ROW_HEIGHT))
         .w_full()
@@ -668,6 +943,6 @@ fn entry_row(
         .flex()
         .flex_col()
         .child(ui::line(palette))
-        .child(element.child(ui::icon(palette, glyph)).child(text))
+        .child(content)
         .into_any_element()
 }

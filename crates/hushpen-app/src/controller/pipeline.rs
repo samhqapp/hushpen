@@ -14,7 +14,7 @@ use gpui_kit::Context;
 use hushpen_core::catalog::SPEECH_UNIFIED;
 use hushpen_core::dictation::{AppEvent, Cue, Mode, RowStatus, State};
 use hushpen_core::error::{CAPTURE_FAILED, ENGINE_CRASHED, ENGINE_NO_SPEECH, LLM_UNAVAILABLE};
-use hushpen_core::llm_prompt::PromptFamily;
+use hushpen_core::llm_prompt::{Profile, PromptFamily};
 use hushpen_core::onboarding::KeyGate;
 use hushpen_core::remote::{ModelKind, THIS_COMPUTER};
 use hushpen_core::{cleanup, dictionary};
@@ -34,8 +34,6 @@ const AI_ENABLED_SETTING: &str = "cleanup.llm.enabled";
 /// Clean each eager part while the user talks (D-64).
 const AI_EAGER_SETTING: &str = "cleanup.llm.eager";
 
-const AI_PROVIDER_SETTING: &str = "cleanup.llm.provider";
-
 const AI_MODEL_SETTING: &str = "cleanup.llm.modelId";
 
 const AI_TIMEOUT_SETTING: &str = "cleanup.llm.timeoutMs";
@@ -49,6 +47,9 @@ const AI_TIME_PER_WORD: Duration = Duration::from_millis(40);
 
 /// The model step's limit: the setting covers a short dictation, and longer text gets more.
 pub(super) fn model_timeout(base: Duration, text: &str) -> Duration {
+    if base.is_zero() {
+        return Duration::ZERO;
+    }
     let words = u32::try_from(text.split_whitespace().count()).unwrap_or(u32::MAX);
     base.saturating_add(AI_TIME_PER_WORD.saturating_mul(words))
 }
@@ -82,10 +83,26 @@ impl Controller {
     }
 
     pub(super) fn ai_uses_endpoint(&self) -> bool {
-        self.storage
-            .settings
-            .get(AI_PROVIDER_SETTING)
-            .is_some_and(|provider| provider.as_str() == Some("endpoint"))
+        ai_cleanup::uses_endpoint(&self.storage)
+    }
+
+    pub(super) fn cleanup_cleaner(
+        &self,
+        app: Option<&str>,
+    ) -> Option<Box<dyn ai_cleanup::Cleaner>> {
+        let source = self.ai.as_ref()?;
+        let mut cleaner = source()?;
+        if ai_cleanup::selected_profile(&self.storage) == Profile::Auto {
+            let profile = match (app, &self.insert) {
+                (Some(label), _) => Profile::Auto.resolve(label),
+                (None, super::InsertSupport::Ready(inserter)) => {
+                    Profile::Auto.resolve(&inserter.target().label)
+                }
+                _ => Profile::General,
+            };
+            cleaner.set_profile(ai_cleanup::profile_of(&self.storage, profile));
+        }
+        Some(cleaner)
     }
 
     /// How long the model step may take: the endpoint has its own limit, because a network
@@ -117,10 +134,11 @@ impl Controller {
                 .and_then(|eager| Some((eager.finish(&raw)?, eager)));
             run.pending.raw = raw;
             run.pending.rule = rule.clone();
+            lock(&run.found).cleanup_at = Some(std::time::Instant::now());
             (Arc::clone(&run.found), eager)
         };
         let store = |last: &LastAi, record: ai_cleanup::Record| {
-            lock(&found).ai = Some(record.clone());
+            lock(&found).cleaned(&record);
             *last.lock().unwrap_or_else(|p| p.into_inner()) = Some((session, record));
         };
         if !self.ai_wanted() || rule.trim().is_empty() {
@@ -134,7 +152,8 @@ impl Controller {
             });
             return;
         }
-        let cleaner = self.ai.as_ref().and_then(|source| source());
+        let app = self.runs.get(&session).and_then(|run| run.draft.as_ref());
+        let cleaner = self.cleanup_cleaner(app.map(|draft| draft.target.label.as_str()));
         let timeout = if self.ai_uses_endpoint() {
             self.ai_timeout()
         } else {
@@ -142,7 +161,7 @@ impl Controller {
         };
         let token = Arc::new(CancelToken::default());
         self.run_of(session).ai_cancel = Some(Arc::clone(&token));
-        let progress = Arc::clone(&self.ai_progress);
+        let progress = self.start_cleanup_progress(session);
         let last = Arc::clone(&self.last_ai);
         let mine = Arc::clone(&found);
         let events = self.events.clone();
@@ -164,6 +183,7 @@ impl Controller {
                 return;
             };
             let text = record.text.clone().unwrap_or_else(|| rule.clone());
+            lock(&mine).cleaned(&record);
             if let Some(notice) = cleaner.as_ref().and_then(|cleaner| cleaner.notice()) {
                 lock(&mine).remote_notice = Some(notice);
             }
@@ -182,7 +202,6 @@ impl Controller {
                     record.ms
                 ),
             );
-            lock(&mine).ai = Some(record.clone());
             {
                 // A step that finished after its session ended must not hide a newer one.
                 let mut slot = last.lock().unwrap_or_else(|p| p.into_inner());
@@ -202,6 +221,7 @@ impl Controller {
                     code: LLM_UNAVAILABLE.to_owned(),
                     text: None,
                     ms: 0,
+                    timing: Default::default(),
                 },
             );
             queue.push_back(AppEvent::Cleaned {
@@ -249,7 +269,7 @@ impl Controller {
     }
 
     /// [`Self::rule_cleanup`] with the settings and dictionary of now, for another thread.
-    fn rules(&self) -> impl Fn(&str) -> String + Send + Sync + 'static {
+    pub(super) fn rules(&self) -> impl Fn(&str) -> String + Send + Sync + 'static {
         let flag = |key: &str| {
             self.storage
                 .settings
@@ -284,7 +304,7 @@ impl Controller {
         if !on || !self.ai_wanted() {
             return None;
         }
-        let cleaner = self.ai.as_ref().and_then(|source| source())?;
+        let cleaner = self.cleanup_cleaner(None)?;
         let rules = self.rules();
         let entries = self.dictionary();
         let (base, endpoint) = (self.ai_timeout(), self.ai_uses_endpoint());
@@ -448,7 +468,17 @@ impl Controller {
             .as_ref()
             .filter(|_| models.usable().is_some())
             .cloned();
-        let route = self.storage.settings.remote().route(ModelKind::Speech);
+        let settings = self.storage.settings.remote();
+        let route = settings.route(ModelKind::Speech);
+        // HTTP takes a finished WAV. Starting a live job here would upload the same
+        // recording again on a failed request when the batch fallback runs below.
+        if route
+            .ids()
+            .first()
+            .is_some_and(|id| settings.endpoints.iter().any(|e| e.id == *id))
+        {
+            return;
+        }
         let events = self.events.clone();
         let language = self.language();
         let spec = TranscribeSpec {
@@ -641,6 +671,8 @@ impl Controller {
     }
 
     pub(super) fn transcribe(&mut self, session: u64, model: &str, queue: &mut VecDeque<AppEvent>) {
+        let started = std::time::Instant::now();
+        let cleanup = self.ai_wanted() || self.run_of(session).command;
         let (live, model, language) = match self.run_of(session).live.take() {
             Some(live) => (Some(live.job), live.model, live.language),
             None => (None, model.to_owned(), self.language()),
@@ -655,6 +687,7 @@ impl Controller {
         run.pending.language_requested = Some(language.clone());
         run.prompt = prompt.clone();
         let token = Arc::clone(run.cancel.get_or_insert_with(Default::default));
+        let _ = token.speech.set(super::runs::Speech::new(started, cleanup));
         let stopping = run.stopping.take();
         let found = Arc::clone(&run.found);
         hook::record_event(
@@ -692,6 +725,7 @@ impl Controller {
                 ));
                 return;
             }
+            lock(&found).flushed_at = Some(std::time::Instant::now());
             let whole = |spec, token| {
                 if !routing.settings.enabled {
                     return engine(spec, token);
@@ -721,11 +755,13 @@ impl Controller {
                 Some(outcome) => outcome,
                 None => whole(spec, token),
             };
+            lock(&found).speech_at = Some(std::time::Instant::now());
             let event = match outcome {
                 JobOutcome::Done(done) => {
                     {
                         let mut found = lock(&found);
                         found.segments = history::segments_of(&done);
+                        found.decode_ms = Some(done.decode_ms);
                         if done.language != "und" {
                             found.language = Some(done.language);
                         }
@@ -778,6 +814,7 @@ impl Controller {
         status: RowStatus,
         text: Option<String>,
         code: Option<&'static str>,
+        cx: &mut Context<Self>,
     ) {
         let run = self.run_of(session);
         run.ended = true;
@@ -800,14 +837,18 @@ impl Controller {
             }
         } else {
             let saved = self.history_revision;
-            self.record_history(session, status, &text, code);
+            self.record_history(session, status, &text, code, cx);
             if status == RowStatus::Done
                 && !command
                 && self.history_revision != saved
                 && let Some(row_id) = self.last_row.clone()
             {
                 let ai_text = self.ai_text_of(session);
-                self.offer_undo(session, row_id, ai_text.as_deref());
+                self.offer_undo(session, row_id.clone(), ai_text.as_deref());
+                if let Some(pasted) = &text {
+                    self.hint_real_words(&row_id, pasted);
+                    self.watch_paste(session, row_id, pasted);
+                }
             }
         }
         // An undo offer now owns its receipt. History keeps no copy of the original field.
@@ -851,6 +892,7 @@ impl Controller {
             cx.notify();
         }
         self.watch_undo(cx);
+        self.watch_learn(cx);
         if self.machine.state() != State::Idle || self.machine.holds() {
             let _ = self.dispatch(AppEvent::Tick, cx);
         }
@@ -863,6 +905,7 @@ impl Controller {
             && !self.machine.holds()
             && self.undo.is_none()
             && self.shown_ai.is_none()
+            && !self.learning()
     }
 
     /// Hook events for the state change, and the Esc grab that follows the session.
@@ -886,7 +929,13 @@ impl Controller {
         ) {
             self.selection = None;
         }
-        let take_escape = state.takes_escape();
+        self.sync_escape();
+    }
+
+    /// Esc belongs to Hushpen while a session runs or a shortcut reading plays, and to the
+    /// focused app otherwise.
+    pub(super) fn sync_escape(&mut self) {
+        let take_escape = self.machine.state().takes_escape() || self.reading;
         if take_escape != self.esc_taken {
             self.esc_taken = take_escape;
             if let Some(session_active) = &self.session_active {
@@ -950,6 +999,7 @@ mod tests {
 
     #[test]
     fn the_model_limit_grows_with_the_dictated_words() {
+        assert_eq!(model_timeout(Duration::ZERO, "one two"), Duration::ZERO);
         let base = Duration::from_secs(3);
         assert_eq!(model_timeout(base, ""), base);
         assert_eq!(

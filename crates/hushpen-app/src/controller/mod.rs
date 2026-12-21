@@ -57,6 +57,9 @@ mod insert;
 mod keys;
 #[cfg(test)]
 mod keys_tests;
+mod learn;
+#[cfg(test)]
+pub(crate) mod learn_tests;
 mod live;
 #[cfg(test)]
 mod overlap_tests;
@@ -69,7 +72,7 @@ pub use speak::Speaker;
 #[cfg(test)]
 mod recover_tests;
 #[cfg(test)]
-mod speak_tests;
+pub(crate) mod speak_tests;
 #[cfg(test)]
 pub(crate) mod testkit;
 #[cfg(test)]
@@ -128,11 +131,29 @@ type Queued = (AppEvent, Option<u64>);
 /// first calls it at once.
 #[derive(Default)]
 pub struct CancelToken {
+    speech: OnceLock<runs::Speech>,
     cancelled: AtomicBool,
     on_cancel: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl CancelToken {
+    pub(crate) fn speech_progress(self: &Arc<Self>) -> Option<hushpen_engine::ProgressSink> {
+        self.speech.get()?;
+        let token = Arc::clone(self);
+        Some(Arc::new(move |event| {
+            if let Some(speech) = token.speech.get() {
+                speech.report(event.fraction);
+            }
+        }))
+    }
+
+    pub(crate) fn remote_speech_done(&self, sent: Instant) {
+        if let Some(speech) = self.speech.get() {
+            // A live request starts before Stop. Exclude time spent recording.
+            let _ = speech.remote_wall.set(sent.max(speech.started).elapsed());
+        }
+    }
+
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
         let hook = self
@@ -188,7 +209,7 @@ impl Engine {
         Self {
             live_client: Some(client.clone()),
             run: Arc::new(move |spec, token| {
-                let job = client.transcribe(spec);
+                let job = client.transcribe_with_progress(spec, token.speech_progress());
                 let id = job.id();
                 let cancel = client.clone();
                 token.on_cancel(move || cancel.cancel(id));
@@ -334,6 +355,11 @@ pub struct Controller {
     undo: Option<undo::Standby>,
     /// An undo whose paste `pasting_last` waits for.
     undoing: Option<undo::Undoing>,
+    /// The field of the newest paste, read for a fixed word.
+    watching: Option<learn::Watching>,
+    /// The fixed word the flow bar asks about.
+    asking: Option<learn::Asking>,
+    dictionary_revision: u64,
     /// The text Command Mode edits, while its session listens: in memory only, never logged
     /// or saved.
     selection: Option<String>,
@@ -347,6 +373,8 @@ pub struct Controller {
     speaker: Option<Speaker>,
     /// The selection read of the read-aloud shortcut that is waiting.
     speaking: Option<u64>,
+    /// The shortcut started the reading that plays, so the flow bar shows it.
+    reading: bool,
     spoken: UnboundedSender<command::SelectionRead>,
     /// The clean-up-selection run that waits for its read or its cleanup.
     tidying: Option<tidy::Tidying>,
@@ -520,6 +548,9 @@ impl Controller {
             paste_target: None,
             undo: None,
             undoing: None,
+            watching: None,
+            asking: None,
+            dictionary_revision: 0,
             selection: None,
             selecting: None,
             selection_seq: 0,
@@ -527,6 +558,7 @@ impl Controller {
             selections,
             speaker: None,
             speaking: None,
+            reading: false,
             spoken,
             tidying: None,
             tidied,
@@ -743,9 +775,11 @@ impl Controller {
     pub fn blocker(&self, cx: &gpui_kit::App) -> Option<Blocker> {
         let remote = self.storage.settings.remote();
         if remote.enabled
-            && remote.devices.iter().any(|device| {
+            && (remote.endpoints.iter().any(|endpoint| {
+                endpoint.serves.speech && remote.routes.speech.contains(&endpoint.id)
+            }) || remote.devices.iter().any(|device| {
                 device.device.serves.speech && remote.routes.speech.contains(&device.device.id)
-            })
+            }))
         {
             return None;
         }
@@ -851,6 +885,13 @@ impl Controller {
                 changed = true;
                 continue;
             }
+            // A running session keeps Esc; with none, Esc stops the shortcut reading.
+            if event == AppEvent::Esc && self.reading && !self.machine.state().takes_escape() {
+                self.stop_reading(cx);
+                hook::record_event("read", "esc stop");
+                changed = true;
+                continue;
+            }
             if event == AppEvent::CleanSelection {
                 self.clean_selection_pressed(cx);
                 changed = true;
@@ -935,7 +976,7 @@ impl Controller {
                 status,
                 text,
                 code,
-            } => self.save_row(session, status, text, code),
+            } => self.save_row(session, status, text, code, cx),
             Effect::UpdatePasteLast { text } => {
                 if self.gate != KeyGate::Practice {
                     self.last_text = Some(text);
@@ -978,6 +1019,7 @@ impl Controller {
             "prompt": self.last_prompt,
             "ai": self.ai_json(),
             "undo": self.undo_json(),
+            "learn": self.learn_json(),
         })
     }
 }
@@ -1003,8 +1045,7 @@ fn config_from(storage: &Storage) -> Config {
     let minutes = storage
         .settings
         .get(MAX_MINUTES_SETTING)
-        .and_then(|value| value.as_u64())
-        .filter(|minutes| *minutes > 0);
+        .and_then(|value| value.as_u64());
     let enabled = storage.settings.get(ENABLED_SETTING);
     let built_in = storage
         .settings

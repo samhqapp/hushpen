@@ -100,12 +100,16 @@ fn open(cx: &mut TestAppContext, transport: Option<Arc<dyn Transport>>) -> Rig {
     };
     settings.update(cx, |settings, cx| {
         settings.attach_endpoint(form.clone(), cx);
-        // The window shows the top of the list; the search brings Cleanup there.
-        settings.set_query("cleanup".into(), cx);
     });
+    let devices = cx
+        .update_window(handle, |_, window, cx| {
+            cx.new(|cx| crate::devices::Devices::new(storage.clone(), window, cx))
+        })
+        .unwrap();
     shell.update(cx, |shell, cx| {
         shell.attach_settings(settings.clone(), cx);
-        shell.select(View::Settings, cx);
+        shell.attach_devices(devices, cx);
+        shell.select(View::Devices, cx);
     });
     let rig = Rig {
         handle,

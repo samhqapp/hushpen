@@ -1,7 +1,7 @@
 //! Playback of a saved WAV on the default output device, with pause, seek, and a position.
 //!
-//! The file is decoded into memory when the player opens, so seeking is instant and the output
-//! callback only reads memory. The output stream opens on a thread of its own at the first
+//! Long History recordings decode ahead on a worker. The output callback only reads memory.
+//! The output stream opens on a thread of its own at the first
 //! `play`, because opening one takes up to a second on PulseAudio and the window must not wait
 //! for it. The stream closes when the player is dropped.
 
@@ -12,6 +12,8 @@ use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
+
+mod recording;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlaybackError(pub String);
@@ -29,42 +31,155 @@ impl std::error::Error for PlaybackError {}
 struct Track {
     /// Mono samples at `rate`.
     samples: Vec<f32>,
+    window: Option<recording::Window>,
     rate: u32,
     /// The next sample to play, in `samples`, with a fraction.
     position: f64,
     playing: bool,
+    /// Output frames left of the fade-out that `pause` started; zero when none runs.
+    fading: u32,
     /// The sample rate of the output device. Zero until the output has opened.
     out_rate: u32,
+    /// The filter from `rate` to `out_rate`, made at the first fill that needs it.
+    filter: Option<Interpolator>,
     error: Option<String>,
 }
 
+/// How long `pause` fades the sound out: a cut in the middle of a wave clicks.
+const FADE_MS: u32 = 8;
+
+/// Input samples on each side of the point the interpolator plays: 32 is 1.3 ms at 24 kHz.
+const TAPS: usize = 32;
+/// Rows of the filter table between two input samples. A point between two rows mixes them.
+const PHASES: usize = 128;
+
+/// A windowed-sinc low-pass sampled at `PHASES + 1` points between two input samples, for a
+/// rate change that adds no sound of its own. Linear interpolation mirrors the top of the band
+/// above it: from 24 kHz Kokoro speech to a 48 kHz device, the 6-12 kHz of every "s" and "t"
+/// came back at 12-18 kHz only 5 dB quieter, a sharp crackle on top of the voice.
+struct Interpolator {
+    out_rate: u32,
+    /// Row `p` holds the `2 * TAPS` weights of the inputs `index + 1 - TAPS ..= index + TAPS`
+    /// for the point `index + p / PHASES`.
+    table: Vec<f32>,
+}
+
+impl Interpolator {
+    fn new(rate: u32, out_rate: u32) -> Self {
+        use std::f64::consts::PI;
+        // The cutoff in cycles per input sample: under the lower of the two Nyquist rates, with
+        // room for the filter to fall before it.
+        let cutoff = 0.45 * (f64::from(out_rate) / f64::from(rate)).min(1.0);
+        let mut table = Vec::with_capacity((PHASES + 1) * 2 * TAPS);
+        for phase in 0..=PHASES {
+            let fraction = phase as f64 / PHASES as f64;
+            let row: Vec<f64> = (0..2 * TAPS)
+                .map(|tap| {
+                    // The distance from the point to this input, in input samples.
+                    let t = tap as f64 + 1.0 - TAPS as f64 - fraction;
+                    let x = 2.0 * cutoff * t;
+                    let sinc = if x == 0.0 {
+                        1.0
+                    } else {
+                        (PI * x).sin() / (PI * x)
+                    };
+                    let w = t / TAPS as f64;
+                    sinc * (0.42 + 0.5 * (PI * w).cos() + 0.08 * (2.0 * PI * w).cos())
+                })
+                .collect();
+            // Each row sums to 1, so a steady level plays at the same level.
+            let sum: f64 = row.iter().sum();
+            table.extend(row.iter().map(|weight| (weight / sum) as f32));
+        }
+        Self { out_rate, table }
+    }
+
+    /// The sound at `position`. An input outside `samples` counts as the nearest one inside
+    /// it: the next piece of streamed speech or the next decoded block is not there yet.
+    fn at(&self, samples: &[f32], position: f64) -> f32 {
+        let index = position as usize;
+        let phase = position.fract() * PHASES as f64;
+        let row = (phase as usize).min(PHASES - 1);
+        let mix = (phase - row as f64) as f32;
+        let (low, high) = (
+            &self.table[row * 2 * TAPS..(row + 1) * 2 * TAPS],
+            &self.table[(row + 1) * 2 * TAPS..(row + 2) * 2 * TAPS],
+        );
+        let last = samples.len() - 1;
+        let first = index as isize + 1 - TAPS as isize;
+        let mut value = 0.0;
+        for tap in 0..2 * TAPS {
+            let input = samples[(first + tap as isize).clamp(0, last as isize) as usize];
+            value += input * (low[tap] + (high[tap] - low[tap]) * mix);
+        }
+        value
+    }
+}
+
 impl Track {
-    /// Writes the next frames of the track, or silence while it is paused or ended. Linear
-    /// interpolation turns the file rate into the device rate.
+    /// Writes the next frames of the track, or silence while it is paused or ended. A
+    /// band-limited filter turns the file rate into the device rate (see [`Interpolator`]).
     fn fill(&mut self, out: &mut [f32], channels: usize) {
         let step = f64::from(self.rate) / f64::from(self.out_rate.max(1));
-        let length = self.samples.len();
+        if self.rate != self.out_rate
+            && self
+                .filter
+                .as_ref()
+                .is_none_or(|filter| filter.out_rate != self.out_rate)
+        {
+            self.filter = Some(Interpolator::new(self.rate, self.out_rate.max(1)));
+        }
+        let length = self
+            .window
+            .as_ref()
+            .map_or(self.samples.len(), |w| w.length);
+        let start = self.window.as_ref().map_or(0, |w| w.start);
         for frame in out.chunks_mut(channels.max(1)) {
             let mut value = 0.0;
             if self.playing {
                 let index = self.position as usize;
                 if index >= length {
                     self.playing = false;
+                    self.fading = 0;
                     self.position = length as f64;
-                } else {
-                    let current = self.samples[index];
-                    let next = self.samples.get(index + 1).copied().unwrap_or(current);
-                    let fraction = (self.position - index as f64) as f32;
-                    value = current + (next - current) * fraction;
+                } else if index >= start && index - start < self.samples.len() {
+                    let at = self.position - start as f64;
+                    value = match &self.filter {
+                        Some(filter) if self.rate != self.out_rate => filter.at(&self.samples, at),
+                        _ => self.samples[at as usize],
+                    };
                     self.position += step;
+                }
+                if self.fading > 0 {
+                    value *= self.fading as f32 / self.fade_frames() as f32;
+                    self.fading -= 1;
+                    self.playing = self.fading > 0;
                 }
             }
             frame.fill(value);
+        }
+        if self.playing
+            && let Some(window) = &self.window
+        {
+            window.request(self.position as usize, self.samples.len());
         }
     }
 
     fn position_ms(&self) -> u64 {
         (self.position / f64::from(self.rate) * 1000.0) as u64
+    }
+
+    fn fade_frames(&self) -> u32 {
+        (self.out_rate * FADE_MS / 1000).max(1)
+    }
+
+    /// Stops the sound: over [`FADE_MS`] while the output plays it, at once otherwise.
+    fn pause(&mut self) {
+        if self.playing && self.out_rate > 0 && self.fading == 0 {
+            self.fading = self.fade_frames();
+        } else if self.fading == 0 {
+            self.playing = false;
+        }
     }
 }
 
@@ -99,10 +214,13 @@ impl Player {
         let duration_ms = (samples.len() as u64 * 1000) / u64::from(rate);
         let track = Arc::new(Mutex::new(Track {
             samples,
+            window: None,
             rate,
             position: 0.0,
             playing: false,
+            fading: 0,
             out_rate: 0,
+            filter: None,
             error: None,
         }));
         Ok(Self {
@@ -146,8 +264,10 @@ impl Player {
         lock(&self.track).position_ms().min(self.duration_ms)
     }
 
+    /// False from `pause` on, while its fade-out still sounds.
     pub fn is_playing(&self) -> bool {
-        lock(&self.track).playing
+        let track = lock(&self.track);
+        track.playing && track.fading == 0
     }
 
     /// Why the output could not open or stopped, once it has.
@@ -159,11 +279,20 @@ impl Player {
     pub fn play(&mut self) {
         {
             let mut track = lock(&self.track);
-            if track.position as usize >= track.samples.len() {
+            if track.position as usize
+                >= track
+                    .window
+                    .as_ref()
+                    .map_or(track.samples.len(), |w| w.length)
+            {
                 track.position = 0.0;
+            }
+            if let Some(window) = &track.window {
+                window.request(track.position as usize, track.samples.len());
             }
             track.error = None;
             track.playing = true;
+            track.fading = 0;
         }
         if !self.started && !self.silent {
             self.started = true;
@@ -187,15 +316,19 @@ impl Player {
         self.duration_ms = (track.samples.len() as u64 * 1000) / u64::from(track.rate);
     }
 
+    /// Stops the sound with a short fade-out, so it ends without a click.
     pub fn pause(&mut self) {
-        lock(&self.track).playing = false;
+        lock(&self.track).pause();
     }
 
     /// Moves to `ms`, keeping playing or paused as it is.
     pub fn seek_ms(&mut self, ms: u64) {
         let mut track = lock(&self.track);
         let ms = ms.min(self.duration_ms);
-        track.position = ms as f64 / 1000.0 * f64::from(track.rate);
+        track.position = ms as f64 * f64::from(track.rate) / 1000.0;
+        if let Some(window) = &track.window {
+            window.request(track.position as usize, track.samples.len());
+        }
     }
 
     fn fail(&self, message: String) {
@@ -207,7 +340,8 @@ impl Player {
 
 impl Drop for Player {
     fn drop(&mut self) {
-        // The thread ends when its queue closes, which drops the stream.
+        // The thread ends when its queue closes, which drops the stream after the fade-out.
+        self.pause();
         self.requests = None;
     }
 }
@@ -215,6 +349,12 @@ impl Drop for Player {
 fn decode(path: &Path) -> Result<(Vec<f32>, u32), PlaybackError> {
     let fail =
         |error: &dyn fmt::Display| PlaybackError(format!("could not read the audio: {error}"));
+    if path.extension().is_some_and(|ext| ext == "m4a") {
+        let mut reader = crate::decode::FileDecoder::open(path).map_err(|e| fail(&e))?;
+        let mut mono = Vec::new();
+        while reader.read(&mut mono).map_err(|e| fail(&e))? {}
+        return Ok((mono, crate::session::spec().sample_rate));
+    }
     let mut reader = hound::WavReader::open(path).map_err(|error| fail(&error))?;
     let spec = reader.spec();
     let channels = usize::from(spec.channels.max(1));
@@ -236,6 +376,9 @@ fn decode(path: &Path) -> Result<(Vec<f32>, u32), PlaybackError> {
         }
         _ => return Err(PlaybackError("the audio format is not supported".into())),
     };
+    if channels == 1 {
+        return Ok((interleaved, spec.sample_rate));
+    }
     let mono = interleaved
         .chunks(channels)
         .map(|frame| frame.iter().sum::<f32>() / channels as f32)
@@ -285,6 +428,10 @@ fn run(queue: &Receiver<()>, track: &Arc<Mutex<Track>>) {
         }
     };
     while queue.recv().is_ok() {}
+    // A dropped player fades out first; a few device buffers cover the fade.
+    if lock(track).fading > 0 {
+        thread::sleep(std::time::Duration::from_millis(u64::from(FADE_MS) * 6));
+    }
     drop(stream);
 }
 
@@ -366,10 +513,13 @@ mod tests {
     fn track(samples: Vec<f32>, rate: u32, out_rate: u32) -> Track {
         Track {
             samples,
+            window: None,
             rate,
             position: 0.0,
             playing: true,
+            fading: 0,
             out_rate,
+            filter: None,
             error: None,
         }
     }
@@ -391,6 +541,84 @@ mod tests {
     }
 
     #[test]
+    fn history_seeks_both_directions_and_refills_without_retaining_the_whole_clip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("long.wav");
+        write_ramp(&path, 16_000, 1, 16_000 * 65);
+        let mut player = Player::recording(&path).unwrap().silenced();
+        player.play();
+        for ms in [0, 2432, 62123, 443, 64999] {
+            player.seek_ms(ms);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            loop {
+                let mut track = lock(&player.track);
+                assert_eq!(track.error, None);
+                let at = track.position as usize;
+                assert_eq!(at as u64, ms * 16);
+                let start = track.window.as_ref().unwrap().start;
+                if (start..start + track.samples.len()).contains(&at) {
+                    assert!(track.samples.len() < 6 * 16_000);
+                    track.out_rate = track.rate;
+                    let mut sample = [0.0];
+                    track.fill(&mut sample, 1);
+                    assert!(
+                        (sample[0] - (at % 100) as f32 * 100.0 / 32768.0).abs() < 0.001,
+                        "at {ms} ms, sample {at}, start {start}, got {}",
+                        sample[0]
+                    );
+                    break;
+                }
+                drop(track);
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "seek timed out at {ms}"
+                );
+                thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn archived_aac_seeks_and_supplies_real_samples() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sample.wav");
+        let archive = dir.path().join("sample.m4a");
+        write_ramp(&path, 16_000, 1, 16_000 * 12);
+        assert!(
+            std::process::Command::new("/usr/bin/afconvert")
+                .args(["-f", "m4af", "-d", "aac", "-b", "48000"])
+                .arg(&path)
+                .arg(&archive)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut player = Player::recording(&archive).unwrap().silenced();
+        player.play();
+        for ms in [9600, 1200, 5100] {
+            player.seek_ms(ms);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            loop {
+                let mut track = lock(&player.track);
+                assert_eq!(track.error, None);
+                let mut samples = [0.0; 1024];
+                track.out_rate = track.rate;
+                track.fill(&mut samples, 1);
+                if samples.iter().any(|v| v.abs() > 0.01) {
+                    break;
+                }
+                drop(track);
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "missing audio at {ms} ms"
+                );
+                thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+    }
+
+    #[test]
     fn the_position_advances_with_the_frames_that_are_played() {
         let mut track = track(vec![0.5; 16_000], 16_000, 16_000);
         let mut out = vec![0.0; 8_000];
@@ -408,12 +636,71 @@ mod tests {
         assert!(out.chunks(2).all(|frame| frame[0] == frame[1]));
     }
 
+    fn tone(hz: f64, rate: u32, at: usize) -> f32 {
+        (0.5 * (std::f64::consts::TAU * hz * at as f64 / f64::from(rate)).sin()) as f32
+    }
+
+    /// The power of `out` at `hz`, from one bin of a Fourier transform.
+    fn power(out: &[f32], rate: u32, hz: f64) -> f64 {
+        let (mut re, mut im) = (0.0, 0.0);
+        for (at, sample) in out.iter().enumerate() {
+            let angle = std::f64::consts::TAU * hz * at as f64 / f64::from(rate);
+            re += f64::from(*sample) * angle.cos();
+            im += f64::from(*sample) * angle.sin();
+        }
+        re * re + im * im
+    }
+
     #[test]
-    fn interpolation_runs_between_two_samples() {
-        let mut track = track(vec![0.0, 1.0, 1.0], 1, 2);
-        let mut out = vec![0.0; 2];
+    fn a_rate_change_adds_no_mirror_sound_above_the_voice() {
+        // 10 kHz is the top of an "s" in 24 kHz Kokoro speech. Linear interpolation to a 48 kHz
+        // device also played it at 14 kHz, only 6 dB quieter: the sharp crackle on the voice.
+        let samples = (0..24_000).map(|at| tone(10_000.0, 24_000, at)).collect();
+        let mut track = track(samples, 24_000, 48_000);
+        let mut out = vec![0.0; 46_000];
         track.fill(&mut out, 1);
-        assert_eq!(out, vec![0.0, 0.5]);
+        let out = &out[1_000..45_000];
+        let (voice, mirror) = (power(out, 48_000, 10_000.0), power(out, 48_000, 14_000.0));
+        let db = 10.0 * (mirror / voice).log10();
+        assert!(
+            db < -60.0,
+            "the mirror at 14 kHz is {db:.1} dB under the tone"
+        );
+    }
+
+    #[test]
+    fn speech_appended_while_it_plays_joins_without_a_jump() {
+        // 0.1 s pieces of a 200 Hz tone at 24 kHz, each appended when under 50 ms is left, as
+        // Read aloud appends the next sentence.
+        let piece = |from: usize| -> Vec<f32> {
+            (from..from + 2_400)
+                .map(|at| tone(200.0, 24_000, at))
+                .collect()
+        };
+        let mut player = Player::from_samples(24_000, piece(0)).unwrap();
+        player.silent = true;
+        {
+            let mut track = lock(&player.track);
+            track.out_rate = 48_000;
+            track.playing = true;
+        }
+        let (mut out, mut appended) = (Vec::new(), 2_400);
+        while out.len() < 44_000 {
+            let mut block = [0.0; 480];
+            lock(&player.track).fill(&mut block, 1);
+            out.extend(block);
+            if appended as f64 - lock(&player.track).position < 1_200.0 {
+                player.append(&piece(appended));
+                appended += 2_400;
+            }
+        }
+        for (at, sample) in out.iter().enumerate().skip(TAPS * 2) {
+            let expected = tone(200.0, 48_000, at);
+            assert!(
+                (sample - expected).abs() < 1e-3,
+                "{sample} at {at}, expected {expected}"
+            );
+        }
     }
 
     #[test]
@@ -425,6 +712,25 @@ mod tests {
         track.fill(&mut out, 1);
         assert!(out.iter().all(|sample| *sample == 0.0));
         assert_eq!(track.position_ms(), 250);
+    }
+
+    #[test]
+    fn pause_fades_out_over_eight_ms_then_is_silent() {
+        let mut track = track(vec![1.0; 16_000], 16_000, 16_000);
+        track.pause();
+        assert!(track.playing, "the fade still sounds");
+        let mut out = vec![0.0; 400];
+        track.fill(&mut out, 1);
+        let fade = 16_000 * FADE_MS as usize / 1000;
+        assert_eq!(out[0], 1.0);
+        assert!(out.windows(2).take(fade).all(|pair| pair[1] < pair[0]));
+        assert!(out[fade - 1] > 0.0 && out[fade - 1] < 0.01);
+        assert!(out[fade..].iter().all(|sample| *sample == 0.0));
+        assert!(!track.playing);
+
+        let mut idle = super::tests::track(vec![1.0; 100], 16_000, 0);
+        idle.pause();
+        assert!(!idle.playing, "with no output open, the stop is at once");
     }
 
     #[test]

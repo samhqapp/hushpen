@@ -162,6 +162,8 @@ Before a major or minor release is complete, run:
 ssh oci2 'cd /mnt/sdb/data/hushpen/repo && bash packaging/linux/install-on-test-host.sh'
 ```
 
+The host needs the read-only key `~/.ssh/samhq-telemetry-rs_deploy` and GitHub's
+host key in `~/.ssh/known_hosts`; the script passes both to the container.
 The script builds and verifies the arm64 AppImage and host archive in that
 container. It installs the AppImage under `install/`, the host under
 `install/host`, and the user service file. SSH setup uses the host through

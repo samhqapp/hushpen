@@ -179,7 +179,10 @@ impl Join {
             .unwrap_or(self.segments.len());
         let old = words(&self.segments[first..]);
         let new = words(found);
-        let old_keys: Vec<String> = old.iter().map(|w| key(&self.segments[first..], w)).collect();
+        let old_keys: Vec<String> = old
+            .iter()
+            .map(|w| key(&self.segments[first..], w))
+            .collect();
         let new_keys: Vec<String> = new.iter().map(|w| key(found, w)).collect();
         let near = |i: usize, j: usize| {
             !old_keys[i].is_empty()
@@ -207,8 +210,12 @@ impl Join {
             None => {
                 let middle = ms(window.keep_from);
                 (
-                    old.iter().position(|w| w.mid_ms >= middle).unwrap_or(old.len()),
-                    new.iter().position(|w| w.mid_ms >= middle).unwrap_or(new.len()),
+                    old.iter()
+                        .position(|w| w.mid_ms >= middle)
+                        .unwrap_or(old.len()),
+                    new.iter()
+                        .position(|w| w.mid_ms >= middle)
+                        .unwrap_or(new.len()),
                 )
             }
         };
@@ -525,7 +532,10 @@ mod tests {
     #[test]
     fn with_no_shared_words_the_overlap_is_split_at_its_middle() {
         let (text, _) = join(
-            vec![seg(111_000, 113_000, " alpha"), seg(117_000, 119_000, " beta")],
+            vec![
+                seg(111_000, 113_000, " alpha"),
+                seg(117_000, 119_000, " beta"),
+            ],
             vec![seg(1_000, 3_000, " gamma"), seg(7_000, 9_000, " delta")],
         );
         assert_eq!(text, " alpha delta");

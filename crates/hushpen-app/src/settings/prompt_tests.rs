@@ -14,7 +14,8 @@ use gpui_kit::{
     WindowOptions, px, size,
 };
 use hushpen_core::llm_prompt::{
-    Profile, PromptFamily, S1_MINI_SYSTEM, Styling, TRANSCRIPT_TAGS, Target, Tuned, cleanup_prompt,
+    PROMPT_MAX_CHARS, Profile, PromptFamily, S1_MINI_SYSTEM, Styling, TRANSCRIPT_TAGS, Target,
+    Tuned, cleanup_prompt,
 };
 use hushpen_store::data_dir::DataDir;
 use serde_json::{Value, json};
@@ -99,7 +100,7 @@ fn open(cx: &mut TestAppContext) -> Rig {
             },
             cx,
         );
-        // The window shows the top of the list; the search brings the two rows there.
+        // Bring the profile settings to the top of the list.
         me.set_query("profile".into(), cx);
     });
     shell.update(cx, |shell, cx| {
@@ -166,16 +167,27 @@ fn type_prompt(cx: &mut TestAppContext, rig: &Rig, text: &str) {
 }
 
 #[gpui_kit::test]
-fn the_profile_starts_on_general_and_a_pick_is_saved(cx: &mut TestAppContext) {
+fn the_profile_starts_on_general_and_an_explicit_pick_is_saved(cx: &mut TestAppContext) {
     let rig = open(cx);
     assert_eq!(
         label(cx, &rig, "settings.cleanup.profile").as_deref(),
         Some("Profile: General")
     );
     assert_eq!(profile_state(cx, &rig)["edited"], false);
+    assert_eq!(
+        label(cx, &rig, "settings.cleanup.card.general.active").as_deref(),
+        Some("In use")
+    );
+    assert!(!present(cx, &rig, "settings.cleanup.card.email.use"));
 
-    click(cx, &rig, "settings.cleanup.profile");
-    click(cx, &rig, "settings.cleanup.profile.option.email");
+    click(cx, &rig, "settings.cleanup.card.email.toggle");
+    assert!(present(cx, &rig, "settings.cleanup.card.email.preview"));
+    assert_eq!(ai_cleanup::selected_profile(&rig.storage), Profile::General);
+    assert_eq!(
+        label(cx, &rig, "settings.cleanup.card.email.use").as_deref(),
+        Some("Use profile")
+    );
+    click(cx, &rig, "settings.cleanup.card.email.use");
 
     assert_eq!(
         rig.storage.settings.get(PROFILE_SETTING),
@@ -185,10 +197,174 @@ fn the_profile_starts_on_general_and_a_pick_is_saved(cx: &mut TestAppContext) {
         label(cx, &rig, "settings.cleanup.profile").as_deref(),
         Some("Profile: Email")
     );
+    assert!(!present(cx, &rig, "settings.cleanup.card.general.active"));
+    assert!(present(cx, &rig, "settings.cleanup.card.email.active"));
     assert_eq!(
         ai_cleanup::profile(&rig.storage),
         Tuned::built_in(Profile::Email)
     );
+}
+
+#[gpui_kit::test]
+fn comparison_keeps_the_last_two_previews_and_does_not_change_selection(cx: &mut TestAppContext) {
+    let rig = open(cx);
+    click(cx, &rig, "settings.cleanup.card.message.toggle");
+    click(cx, &rig, "settings.cleanup.card.general.toggle");
+    click(cx, &rig, "settings.cleanup.card.auto.toggle");
+    assert!(!present(cx, &rig, "settings.cleanup.card.message.preview"));
+    assert!(!present(cx, &rig, "settings.cleanup.card.message.use"));
+    assert!(present(cx, &rig, "settings.cleanup.card.general.preview"));
+    assert!(present(cx, &rig, "settings.cleanup.card.auto.preview"));
+    assert_eq!(ai_cleanup::selected_profile(&rig.storage), Profile::General);
+    click(cx, &rig, "settings.cleanup.card.auto.use");
+    assert!(present(cx, &rig, "settings.cleanup.card.auto.preview"));
+    click(cx, &rig, "settings.cleanup.card.auto.toggle");
+    assert!(present(cx, &rig, "settings.cleanup.card.general.preview"));
+    assert!(!present(cx, &rig, "settings.cleanup.card.auto.preview"));
+}
+
+#[gpui_kit::test]
+fn a_custom_profile_can_be_created_edited_selected_and_removed(cx: &mut TestAppContext) {
+    let rig = open(cx);
+    set(&rig, "cleanup.llm.modelId", json!("qwen3.5-2b"));
+    set(
+        &rig,
+        PROFILE_EDITS_SETTING,
+        json!({"general.prompt":"Keep my original words."}),
+    );
+    click(cx, &rig, "settings.cleanup.card.add");
+    cx.update_window(rig.handle, |_, window, cx| {
+        rig.settings.update(cx, |me, cx| {
+            me.type_profile_name("Meeting notes", window, cx)
+        })
+    })
+    .unwrap();
+    frame(cx, &rig);
+    click(cx, &rig, "settings.cleanup.card.create");
+    assert_eq!(ai_cleanup::selected_profile(&rig.storage), Profile::General);
+    assert_eq!(
+        ai_cleanup::profile_of(&rig.storage, Profile::Custom(1)).prompt,
+        Profile::General.prompt()
+    );
+    assert!(present(cx, &rig, "settings.cleanup.card.custom-1.preview"));
+    click(cx, &rig, "settings.cleanup.card.custom-1.edit");
+    type_prompt(cx, &rig, "Group action items.");
+    click(cx, &rig, "settings.cleanup.prompt.done");
+    click(cx, &rig, "settings.cleanup.card.custom-1.use");
+    assert_eq!(
+        ai_cleanup::profile(&rig.storage).prompt,
+        "Group action items."
+    );
+    click(cx, &rig, "settings.cleanup.card.custom-1.remove");
+    assert_eq!(
+        ai_cleanup::selected_profile(&rig.storage),
+        Profile::Custom(1)
+    );
+    click(cx, &rig, "settings.cleanup.card.custom-1.remove");
+    assert!(!present(cx, &rig, "settings.cleanup.card.custom-1.toggle"));
+    assert_eq!(ai_cleanup::selected_profile(&rig.storage), Profile::General);
+    assert_eq!(
+        ai_cleanup::profile(&rig.storage).prompt,
+        "Keep my original words."
+    );
+}
+
+#[gpui_kit::test]
+fn inactive_profiles_can_be_previewed_edited_and_used(cx: &mut TestAppContext) {
+    let rig = open(cx);
+    set(&rig, "cleanup.llm.modelId", json!("qwen3.5-2b"));
+    for profile in Profile::ALL {
+        set(&rig, PROFILE_SETTING, json!(profile.key()));
+        assert_eq!(ai_cleanup::selected_profile(&rig.storage), profile);
+    }
+    frame(cx, &rig);
+    assert!(!present(cx, &rig, "settings.cleanup.card.auto.preview"));
+    assert!(!present(cx, &rig, "settings.cleanup.card.auto.use"));
+    click(cx, &rig, "settings.cleanup.card.auto.toggle");
+    assert_eq!(ai_cleanup::selected_profile(&rig.storage), Profile::Writing);
+    click(cx, &rig, "settings.cleanup.card.auto.use");
+    assert_eq!(
+        rig.storage.settings.get(PROFILE_SETTING),
+        Some(json!("auto"))
+    );
+    assert!(present(cx, &rig, "settings.cleanup.card.auto.preview"));
+    assert!(!present(cx, &rig, "settings.cleanup.card.auto.use"));
+    assert!(!present(cx, &rig, "settings.cleanup.card.general.preview"));
+    click(cx, &rig, "settings.cleanup.card.general.toggle");
+    assert!(
+        label(cx, &rig, "settings.cleanup.card.general.preview")
+            .unwrap()
+            .starts_with("You clean up dictated text")
+    );
+    click(cx, &rig, "settings.cleanup.card.general.edit");
+    assert_eq!(profile_state(cx, &rig)["sheet"]["profile"], "general");
+    type_prompt(cx, &rig, "Keep my words.");
+    click(cx, &rig, "settings.cleanup.prompt.done");
+    assert_eq!(profile_state(cx, &rig)["key"], "auto");
+    assert_eq!(
+        label(cx, &rig, "settings.cleanup.card.general.preview").as_deref(),
+        Some("Keep my words.")
+    );
+    click(cx, &rig, "settings.cleanup.card.general.toggle");
+    assert!(!present(cx, &rig, "settings.cleanup.card.general.preview"));
+    assert!(!present(cx, &rig, "settings.cleanup.card.general.use"));
+    click(cx, &rig, "settings.cleanup.card.general.toggle");
+    click(cx, &rig, "settings.cleanup.card.general.use");
+    assert_eq!(ai_cleanup::profile(&rig.storage).prompt, "Keep my words.");
+    assert_eq!(
+        label(cx, &rig, "settings.cleanup.profile").as_deref(),
+        Some("Profile: General")
+    );
+}
+
+#[gpui_kit::test]
+fn an_oversized_paste_keeps_the_last_saved_prompt(cx: &mut TestAppContext) {
+    let rig = open(cx);
+    set(&rig, "cleanup.llm.provider", json!("endpoint"));
+    frame(cx, &rig);
+    click(cx, &rig, "settings.cleanup.prompt");
+    let saved = "Keep terms. ".repeat(400);
+    type_prompt(cx, &rig, &saved);
+    assert_eq!(ai_cleanup::profile(&rig.storage).prompt, saved);
+    type_prompt(cx, &rig, &"x".repeat(PROMPT_MAX_CHARS + 1));
+    assert!(present(cx, &rig, "settings.cleanup.prompt.notice"));
+    assert_eq!(ai_cleanup::profile(&rig.storage).prompt, saved);
+}
+
+#[gpui_kit::test]
+fn online_cleanup_previews_endpoint_instructions_even_with_s1_selected(cx: &mut TestAppContext) {
+    let rig = open(cx);
+    set(&rig, "cleanup.llm.modelId", json!("s1-mini"));
+    set(
+        &rig,
+        PROFILE_EDITS_SETTING,
+        json!({"general.prompt": "Keep terms."}),
+    );
+    let mut remote = rig.storage.settings.remote();
+    remote.enabled = true;
+    remote.routes.cleanup = vec![hushpen_core::remote::ONLINE.into()];
+    rig.storage.settings.set_remote(&remote).unwrap();
+    rig.settings.read_with(cx, |me, _| {
+        assert!(!me.uses_cleanup_model());
+        assert!(!me.local_cleanup_allowed());
+    });
+    remote
+        .routes
+        .cleanup
+        .push(hushpen_core::remote::THIS_COMPUTER.into());
+    rig.storage.settings.set_remote(&remote).unwrap();
+    rig.settings.read_with(cx, |me, _| {
+        assert!(me.uses_cleanup_model());
+        assert!(me.local_cleanup_allowed());
+        assert_eq!(me.cleanup_target(), Target::Endpoint);
+    });
+    frame(cx, &rig);
+    click(cx, &rig, "settings.cleanup.prompt");
+    let state = profile_state(cx, &rig);
+    assert_eq!(state["target"], "endpoint");
+    assert_eq!(state["sheet"]["text"], "Keep terms.");
+    assert_eq!(state["sheet"]["editable"], true);
+    assert!(!present(cx, &rig, "settings.cleanup.prompt.styling"));
 }
 
 #[gpui_kit::test]
@@ -311,4 +487,33 @@ fn the_endpoint_sheet_names_the_tag_rule_it_sends(cx: &mut TestAppContext) {
         Some(TRANSCRIPT_TAGS)
     );
     assert!(!present(cx, &rig, "settings.cleanup.prompt.examples"));
+}
+
+#[gpui_kit::test]
+fn the_profile_cards_work_from_the_keyboard_and_snap_open_with_reduced_motion(
+    cx: &mut TestAppContext,
+) {
+    let rig = open(cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    // The click only gives the card focus here; the keys below do the work.
+    click(cx, &rig, "settings.cleanup.card.email.toggle");
+    assert!(present(cx, &rig, "settings.cleanup.card.email.preview"));
+    press(cx, &rig, "space");
+    assert!(
+        !present(cx, &rig, "settings.cleanup.card.email.preview"),
+        "Space folds the focused card in one frame"
+    );
+    press(cx, &rig, "enter");
+    assert!(
+        present(cx, &rig, "settings.cleanup.card.email.preview"),
+        "Enter opens it again"
+    );
+    // Tab goes to View…, then Use profile; Enter there picks the profile.
+    press(cx, &rig, "tab");
+    press(cx, &rig, "tab");
+    press(cx, &rig, "enter");
+    assert_eq!(
+        rig.storage.settings.get(PROFILE_SETTING),
+        Some(json!("email"))
+    );
 }

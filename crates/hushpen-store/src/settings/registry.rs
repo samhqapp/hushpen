@@ -1,6 +1,7 @@
 //! The settings registry: every key, its default, and its validation rule.
 
 use crate::data_dir::Os;
+use hushpen_core::llm_prompt::Profile;
 use hushpen_core::shortcut::{Combo, Slot};
 use serde_json::{Map, Value, json};
 use std::ops::RangeInclusive;
@@ -13,8 +14,10 @@ pub(super) enum Kind {
     OptionalText(usize),
     /// `auto` or a language code that whisper knows.
     Language,
+    CleanupProfile,
     Choice(&'static [&'static str]),
     Int(i64, i64),
+    ZeroOrInt(i64, i64),
     Float(f64, f64),
     /// The string `auto` or an integer in range.
     AutoOrInt(i64, i64),
@@ -27,6 +30,7 @@ pub(super) enum Kind {
     /// `null` or an object with numeric `x` and `y`.
     Position,
     RemoteDevices,
+    RemoteEndpoints,
     RemoteRoutes,
 }
 
@@ -45,7 +49,9 @@ impl Spec {
     /// The smallest and the largest number a numeric key takes.
     pub fn range(&self) -> Option<RangeInclusive<f64>> {
         match self.kind {
-            Kind::Int(min, max) | Kind::AutoOrInt(min, max) => Some(min as f64..=max as f64),
+            Kind::Int(min, max) | Kind::AutoOrInt(min, max) | Kind::ZeroOrInt(min, max) => {
+                Some(min as f64..=max as f64)
+            }
             Kind::Float(min, max) => Some(min..=max),
             _ => None,
         }
@@ -67,11 +73,16 @@ impl Spec {
                 .as_str()
                 .filter(|s| hushpen_core::language::is_setting_value(s))
                 .map(|_| value.clone()),
+            Kind::CleanupProfile => value
+                .as_str()
+                .and_then(Profile::parse)
+                .map(|_| value.clone()),
             Kind::Choice(options) => value
                 .as_str()
                 .filter(|s| options.contains(s))
                 .map(|_| value.clone()),
-            Kind::Int(min, max) => value
+            Kind::ZeroOrInt(_, _) if value.as_i64() == Some(0) => Some(value.clone()),
+            Kind::Int(min, max) | Kind::ZeroOrInt(min, max) => value
                 .as_i64()
                 .filter(|n| (min..=max).contains(&n))
                 .map(|_| value.clone()),
@@ -103,6 +114,7 @@ impl Spec {
                 _ => None,
             },
             Kind::RemoteDevices => super::remote::sanitize_devices(value),
+            Kind::RemoteEndpoints => super::remote::sanitize_endpoints(value),
             Kind::RemoteRoutes => super::remote::sanitize_routes(value),
         }
     }
@@ -166,6 +178,7 @@ pub(super) static REGISTRY: &[Spec] = &[
     spec!("remote.enabled", Kind::Bool, |_| json!(false)),
     spec!("remote.noLocalModels", Kind::Bool, |_| json!(false)),
     spec!("remote.devices", Kind::RemoteDevices, |_| json!([])),
+    spec!("remote.endpoints", Kind::RemoteEndpoints, |_| json!([])),
     spec!("remote.routes", Kind::RemoteRoutes, |_| json!({
         "speech": [hushpen_core::remote::THIS_COMPUTER],
         "cleanup": [hushpen_core::remote::THIS_COMPUTER],
@@ -197,7 +210,11 @@ pub(super) static REGISTRY: &[Spec] = &[
         Kind::TextList(5),
         |_| json!([])
     ),
-    spec!("dictation.maxMinutes", Kind::Int(2, 60), |_| json!(6)),
+    spec!(
+        "dictation.maxMinutes",
+        Kind::ZeroOrInt(2, hushpen_core::dictation::MAX_TIMED_MINUTES as i64),
+        |_| json!(6)
+    ),
     spec!("audio.inputDeviceId", Kind::Text(256), |_| json!("default")),
     spec!("audio.inputGain", Kind::Float(1.0, 2.0), |_| json!(1.5)),
     spec!(
@@ -230,7 +247,7 @@ pub(super) static REGISTRY: &[Spec] = &[
     }),
     spec!(
         "cleanup.llm.endpointTimeoutMs",
-        Kind::Int(500, 120_000),
+        Kind::ZeroOrInt(500, 600_000),
         |_| { json!(6000) }
     ),
     spec!("cleanup.llm.endpointPreset", Kind::Text(64), |_| json!(
@@ -272,13 +289,11 @@ pub(super) static REGISTRY: &[Spec] = &[
         Kind::AutoOrInt(0, 120),
         |_| json!("auto")
     ),
-    spec!(
-        "cleanup.profile",
-        Kind::Choice(&["general", "message", "email", "notes"]),
-        |_| json!("general")
-    ),
-    // The user's changes to the built-in profiles, as "<profile>.<field>": the prompt and the
-    // three S1-mini controls. A missing field is the built-in value.
+    spec!("cleanup.profile", Kind::CleanupProfile, |_| json!(
+        "general"
+    )),
+    // Custom profile names and prompt/control overrides use "<profile>.<field>".
+    // Missing prompt or control fields use the factory values.
     spec!("cleanup.profileEdits", Kind::TextMap, |_| json!({})),
     // The word packs that are on, by id. All are off until the user turns one on.
     spec!("dictionary.packs", Kind::BoolMap, |_| json!({})),
@@ -300,44 +315,25 @@ pub(super) static REGISTRY: &[Spec] = &[
     ),
     spec!("files.language", Kind::Language, |_| json!("auto")),
     spec!("files.translate", Kind::Bool, |_| json!(false)),
-    spec!(
-        "readAloud.engine",
-        Kind::Choice(&["system", "kokoro", "chatterbox-turbo", "chatterbox-nano"]),
-        |_| json!("system")
-    ),
-    spec!(
-        "readAloud.voice.system",
-        Kind::OptionalText(256),
-        |_| json!("")
-    ),
+    // The Kokoro voice, by id. Empty is the model's default voice.
     spec!(
         "readAloud.voice.kokoro",
         Kind::OptionalText(256),
         |_| json!("")
     ),
-    // The Kokoro voice blended into the chosen one, by id. Empty is no mix.
+    // The voices blended into the chosen one, with their weights: `am_adam:50+bf_emma:25`.
+    // Empty is no blend.
     spec!(
-        "readAloud.voice.kokoroMix",
-        Kind::OptionalText(64),
-        |_| json!("")
-    ),
-    // The share of the blended voice, in percent.
-    spec!(
-        "readAloud.voice.kokoroMixPercent",
-        Kind::Int(10, 90),
-        |_| json!(50)
-    ),
-    // One choice for both Chatterbox models, which read with the same voices. Empty is the
-    // default voice of the voice library.
-    spec!(
-        "readAloud.voice.chatterbox",
+        "readAloud.voice.kokoroBlend",
         Kind::OptionalText(256),
         |_| json!("")
     ),
-    // The voice library's default voice, by id. Empty is the voice that comes with the model.
-    spec!("readAloud.defaultVoice", Kind::OptionalText(64), |_| json!(
-        ""
-    )),
+    // The weight of the chosen voice in a blend.
+    spec!(
+        "readAloud.voice.kokoroWeight",
+        Kind::Int(5, 100),
+        |_| json!(50)
+    ),
     spec!("readAloud.speed", Kind::Float(0.5, 2.0), |_| json!(1.0)),
     spec!("readAloud.format", Kind::Choice(&["wav"]), |_| json!("wav")),
     // Linux workers carry Vulkan (D-65); a computer without a usable GPU still runs on the CPU.
@@ -373,6 +369,9 @@ pub(super) static REGISTRY: &[Spec] = &[
     spec!(internal "overlay.customPos", Kind::Position, |_| Value::Null),
     spec!(internal "ui.lastView", Kind::Choice(VIEWS), |_| json!("home")),
     spec!(internal "ui.lastSettingsPage", Kind::Choice(SETTINGS_PAGES), |_| json!("general")),
+    spec!(internal "ui.modelsInUseExpanded", Kind::Bool, |_| json!(false)),
+    spec!(internal "ui.cleanupProfileCards", Kind::BoolMap, |_| json!({})),
+    spec!(internal "ui.keepOnlineDevice", Kind::Bool, |_| json!(false)),
     spec!(internal "ui.windowHeight", Kind::Int(600, 4000), |_| json!(600)),
     spec!(internal "ui.aboutWindowPos", Kind::Position, |_| Value::Null),
 ];
@@ -396,6 +395,7 @@ const SETTINGS_PAGES: &[&str] = &[
     "dictation",
     "shortcuts",
     "audio",
+    "readAloud",
     "cleanup",
     "permissions",
     "advanced",
@@ -501,9 +501,20 @@ mod tests {
     }
 
     #[test]
+    fn dictation_length_accepts_never_and_up_to_four_hours() {
+        let length = find("dictation.maxMinutes").unwrap();
+        for minutes in [0, 2, 7, 60, 120, 180, 240] {
+            assert_eq!(length.sanitize(&json!(minutes)), Some(json!(minutes)));
+        }
+        for minutes in [-1, 1, 241] {
+            assert_eq!(length.sanitize(&json!(minutes)), None);
+        }
+    }
+
+    #[test]
     fn numeric_keys_report_their_range() {
         let range = |key| find(key).unwrap().range();
-        assert_eq!(range("dictation.maxMinutes"), Some(2.0..=60.0));
+        assert_eq!(range("dictation.maxMinutes"), Some(2.0..=240.0));
         assert_eq!(range("audio.cueVolume"), Some(0.0..=1.0));
         assert_eq!(range("audio.inputGain"), Some(1.0..=2.0));
         assert_eq!(range("audio.enhance.lowCutHz"), Some(0.0..=200.0));
@@ -523,26 +534,16 @@ mod tests {
         assert_eq!(sanitize("files.mode", json!("import")), None);
         assert_eq!(sanitize("files.language", json!("es")), Some(json!("es")));
         assert_eq!(sanitize("files.language", json!("xx")), None);
-        assert_eq!(sanitize("readAloud.engine", json!("piper")), None);
-        assert_eq!(
-            sanitize("readAloud.engine", json!("chatterbox-nano")),
-            Some(json!("chatterbox-nano"))
-        );
-        assert_eq!(
-            sanitize("readAloud.defaultVoice", json!("")),
-            Some(json!(""))
+        assert!(
+            find("readAloud.engine").is_none(),
+            "Kokoro is the only engine"
         );
         assert_eq!(sanitize("readAloud.speed", json!(2.5)), None);
         assert_eq!(sanitize("readAloud.speed", json!(0.5)), Some(json!(0.5)));
         assert_eq!(sanitize("readAloud.format", json!("mp3")), None);
-        assert_eq!(
-            sanitize("readAloud.voice.kokoroMixPercent", json!(95)),
-            None
-        );
-        assert_eq!(
-            sanitize("readAloud.voice.kokoroMixPercent", json!(30)),
-            Some(json!(30))
-        );
+        let weight = "readAloud.voice.kokoroWeight";
+        assert_eq!(sanitize(weight, json!(0)), None);
+        assert_eq!(sanitize(weight, json!(30)), Some(json!(30)));
     }
 
     #[test]
@@ -560,6 +561,15 @@ mod tests {
         assert!(spec.internal);
         assert_eq!(spec.sanitize(&json!("audio")), Some(json!("audio")));
         assert_eq!(spec.sanitize(&json!("engine")), None);
+    }
+
+    #[test]
+    fn models_in_use_is_internal_and_starts_collapsed() {
+        let spec = find("ui.modelsInUseExpanded").unwrap();
+        assert!(spec.internal);
+        for os in [Os::Mac, Os::Linux, Os::Windows] {
+            assert_eq!(spec.default_value(os), json!(false));
+        }
     }
 
     #[test]

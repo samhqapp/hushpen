@@ -1,14 +1,14 @@
 //! The few-colors rule, enforced on the view code: the accent token reaches the screen only
 //! through the default button (and the link-style plain button), a switch that is on, a slider,
-//! the focus ring, the recorder that waits for keys, and a drop target under a drag; the status
-//! tokens reach it only through a status word.
+//! and the specific affordances listed below. Status tokens mark status words and the listed
+//! status icons. No control draws a focus ring: keyboard focus is a fill (D-32), so the accent
+//! never shows focus.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Where a token may be used: a file under `src`, the function that holds the use, the token.
-/// A use inside `focus_visible(..)` is a focus ring and is allowed anywhere.
-const ALLOWED: [(&str, &str, &str); 29] = [
+const ALLOWED: [(&str, &str, &str); 36] = [
     // The drop zone outlines in it while files are dragged over the window, as a drop target.
     ("import/panel.rs", "drop_zone", "accent"),
     // The default button fills with it; the plain button is a link and takes it for text.
@@ -16,8 +16,6 @@ const ALLOWED: [(&str, &str, &str); 29] = [
     // The track of a switch that is on, and the filled part of a slider.
     ("ui/controls.rs", "switch", "accent"),
     ("ui/controls.rs", "slider", "accent"),
-    // The recorder that waits for keys has the focus ring while it waits.
-    ("shortcuts/panel.rs", "shortcut_row", "accent"),
     // Status words: Ready, Failed. The warning token also colors the attention icon.
     ("ui/rows.rs", "notice_row", "error"),
     ("dictation/panel.rs", "status_tone", "success"),
@@ -49,6 +47,14 @@ const ALLOWED: [(&str, &str, &str); 29] = [
     // The same words for online cleanup: Ready, or Not set up.
     ("devices/panel.rs", "online_reading", "success"),
     ("devices/panel.rs", "online_reading", "error"),
+    // Ready for This computer, and Ready or Not set up for an endpoint.
+    ("devices/panel.rs", "route_row", "success"),
+    ("devices/panel.rs", "this_computer_row", "success"),
+    ("devices/endpoint.rs", "reading", "success"),
+    ("devices/endpoint.rs", "reading", "error"),
+    // The Devices drag preview outline and the highlight of a valid drop target.
+    ("devices/panel.rs", "render", "accent"),
+    ("devices/panel.rs", "route_section", "accent"),
     ("devices/add.rs", "steps", "error"),
     // Progress and data: the file stack on the drop card, a file's progress ring, the Home
     // activity map, and the blue accuracy dots of a model row.
@@ -59,6 +65,9 @@ const ALLOWED: [(&str, &str, &str); 29] = [
     // The "Show all" link of Home's Recent list, and the check a copied row shows for a moment.
     ("home.rs", "recent_list", "accent"),
     ("home.rs", "recent_row", "success"),
+    // The active Cleanup profile's check and the hovered History timing label.
+    ("settings/panel/cleanup.rs", "prompt", "accent"),
+    ("history/timing.rs", "wait_segment", "accent"),
 ];
 
 const TOKENS: [&str; 4] = ["accent", "success", "warning", "error"];
@@ -134,10 +143,7 @@ fn the_accent_and_status_colors_reach_the_screen_only_through_the_allowed_parts(
     assert!(found.len() > 15, "the scan found only {} uses", found.len());
     let stray: Vec<String> = found
         .iter()
-        .filter(|(file, function, token, line)| {
-            let focus_ring = *token == "accent" && line.contains("focus_visible(");
-            !focus_ring && !allowed(file, function, token)
-        })
+        .filter(|(file, function, token, _)| !allowed(file, function, token))
         .map(|(file, function, token, line)| {
             format!("{file} {function}: palette.{token} in `{}`", line.trim())
         })
@@ -147,6 +153,45 @@ fn the_accent_and_status_colors_reach_the_screen_only_through_the_allowed_parts(
         "a color token is used outside its allowed parts:\n{}",
         stray.join("\n")
     );
+}
+
+/// Whether a source line styles keyboard focus with a stroke, which D-32 forbids.
+fn draws_a_focus_ring(line: &str) -> bool {
+    let focus = ["focus_visible(", ".focus(", "in_focus("];
+    focus.iter().any(|style| line.contains(style))
+        && (line.contains("border") || line.contains("outline"))
+}
+
+#[test]
+fn a_focus_ring_is_caught() {
+    assert!(draws_a_focus_ring(
+        ".focus_visible(move |style| style.border_color(ring))"
+    ));
+    assert!(!draws_a_focus_ring(
+        ".focus_visible(move |style| style.bg(palette.focus()))"
+    ));
+}
+
+#[test]
+fn no_control_draws_a_focus_ring() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    sources(&root, &mut files);
+    for file in files {
+        if file.ends_with("token_use.rs") {
+            continue;
+        }
+        let text = fs::read_to_string(&file).expect("read a source file");
+        for line in text.lines() {
+            assert!(
+                !draws_a_focus_ring(line),
+                "{} draws a focus ring in `{}`; show focus with a fill such as \
+                 palette.focus() or palette.hover() (D-32)",
+                file.display(),
+                line.trim()
+            );
+        }
+    }
 }
 
 #[test]

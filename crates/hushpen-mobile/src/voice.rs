@@ -93,9 +93,7 @@ impl Speaker {
     }
 
     pub fn models(&self) -> Vec<VoiceModel> {
-        catalog::embedded()
-            .voice
-            .iter()
+        voice_models()
             .map(|entry| VoiceModel {
                 id: entry.id.clone(),
                 name: entry.name.clone(),
@@ -338,9 +336,19 @@ impl Speaker {
     }
 }
 
+fn voice_models() -> impl Iterator<Item = &'static ModelEntry> {
+    static MOBILE: std::sync::OnceLock<Vec<ModelEntry>> = std::sync::OnceLock::new();
+    let extra = MOBILE.get_or_init(|| {
+        catalog::Catalog::parse(include_str!("voices.json"))
+            .map(|catalog| catalog.voice)
+            .unwrap_or_default()
+    });
+    catalog::embedded().voice.iter().chain(extra)
+}
+
 fn entry(id: &str) -> Result<&'static ModelEntry, MobileError> {
-    catalog::embedded()
-        .voice(id)
+    voice_models()
+        .find(|model| model.id == id)
         .ok_or_else(|| MobileError::invalid("this voice is not available"))
 }
 

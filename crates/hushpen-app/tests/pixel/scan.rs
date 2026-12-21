@@ -96,6 +96,8 @@ fn color_owners(nodes: &[Node]) -> Vec<(String, Rect)> {
             || node.id == "home.map"
             // A running Transcribe file draws its progress ring in the accent.
             || node.id.starts_with("import.progress.")
+            // The accent check of the Cleanup profile in use.
+            || (node.id.starts_with("settings.cleanup.card.") && node.id.ends_with(".active"))
             || node.id.contains("status")
             || node.id.contains(".state.");
         if allowed {
@@ -297,7 +299,7 @@ fn reason(line: Line, nodes: &[Node]) -> Option<&'static str> {
         .filter(|node| node.focused)
         .any(|node| node.rect.inflated(BLEED).has(line.from + 1.0, line.at))
     {
-        return Some("the focus ring");
+        return Some("the edge of a focus fill");
     }
     // The app icon draws its own tile edge and rim.
     let (x, y) = if line.horizontal {
@@ -349,6 +351,17 @@ fn reason(line: Line, nodes: &[Node]) -> Option<&'static str> {
         {
             return Some("the page under the scrim of a sheet");
         }
+    }
+    // The Cleanup profile list draws one rounded outline around its stacked card frames.
+    if !line.horizontal
+        && visible().any(|node| {
+            node.id.starts_with("settings.cleanup.card.")
+                && node.id.ends_with(".frame")
+                && ((line.at - node.rect.x).abs() <= TOLERANCE + 1.0
+                    || (line.at - node.rect.right()).abs() <= TOLERANCE + 1.0)
+        })
+    {
+        return Some("outline of the profile list");
     }
     for group in visible().filter(|node| node.is("Group")) {
         let rect = group.rect;
@@ -437,13 +450,12 @@ const ROW_MAX: f32 = 36.0 + 11.0 * 1.3 + 1.0;
 const TITLE_MAX: f32 = 13.0 * 1.3 + 1.0;
 const SECONDARY_MAX: f32 = 11.0 * 1.3 + 1.0;
 /// Rows that hold more than a line by design: the text areas of Read aloud and of the cleanup
-/// prompt, the lines to read for Find best settings and for Add Voice, and the pairing code and number.
-const TALL_ROWS: [&str; 7] = [
+/// prompt, the lines to read for Find best settings, and the pairing code and number.
+const TALL_ROWS: [&str; 6] = [
     "read.text",
     "home.transcript",
     "settings.cleanup.prompt.text",
     "enhance.reading",
-    "voices.reading",
     "devices.add.code.row",
     "devices.add.number.row",
 ];

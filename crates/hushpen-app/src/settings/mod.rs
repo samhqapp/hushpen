@@ -14,6 +14,7 @@ pub mod search;
 use crate::enhance::Tuning;
 use crate::hook;
 use crate::mic::Mic;
+use crate::read_aloud::ReadAloud;
 use crate::storage::Storage;
 use crate::updater::Updater;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -28,7 +29,9 @@ pub(crate) use ai::AiStatus;
 pub use data_folder::MoveState;
 use login::LoginCache;
 pub use login::LoginToggle;
-pub(crate) use panel::{render, search_field};
+pub(crate) use panel::{model_controls, render, search_field};
+
+impl gpui_kit::EventEmitter<crate::views::View> for Settings {}
 pub(crate) use prompt::render as prompt_sheet;
 
 /// Focus slots in [`Settings::control_focus`], shared with the panel.
@@ -84,17 +87,19 @@ pub enum SettingsPage {
     Dictation,
     Shortcuts,
     Audio,
+    ReadAloud,
     Cleanup,
     Permissions,
     Advanced,
 }
 
 impl SettingsPage {
-    pub const ALL: [SettingsPage; 7] = [
+    pub const ALL: [SettingsPage; 8] = [
         SettingsPage::General,
         SettingsPage::Dictation,
         SettingsPage::Shortcuts,
         SettingsPage::Audio,
+        SettingsPage::ReadAloud,
         SettingsPage::Cleanup,
         SettingsPage::Permissions,
         SettingsPage::Advanced,
@@ -106,6 +111,7 @@ impl SettingsPage {
             SettingsPage::Dictation => "Dictation",
             SettingsPage::Shortcuts => "Shortcuts",
             SettingsPage::Audio => "Audio",
+            SettingsPage::ReadAloud => "Read aloud",
             SettingsPage::Cleanup => "Cleanup",
             SettingsPage::Permissions => "Permissions",
             SettingsPage::Advanced => "Advanced",
@@ -118,6 +124,7 @@ impl SettingsPage {
             SettingsPage::Dictation => "dictation",
             SettingsPage::Shortcuts => "shortcuts",
             SettingsPage::Audio => "audio",
+            SettingsPage::ReadAloud => "readAloud",
             SettingsPage::Cleanup => "cleanup",
             SettingsPage::Permissions => "permissions",
             SettingsPage::Advanced => "advanced",
@@ -135,6 +142,7 @@ impl SettingsPage {
             SettingsPage::Dictation => IconName::AudioWaveform,
             SettingsPage::Shortcuts => IconName::Keyboard,
             SettingsPage::Audio => IconName::Volume2,
+            SettingsPage::ReadAloud => IconName::AudioLines,
             SettingsPage::Cleanup => IconName::Type,
             SettingsPage::Permissions => IconName::ShieldCheck,
             SettingsPage::Advanced => IconName::SlidersHorizontal,
@@ -151,19 +159,21 @@ pub enum Section {
     Recording,
     Shortcuts,
     Audio,
+    ReadAloud,
     Cleanup,
     Engine,
     Storage,
 }
 
 impl Section {
-    pub const ALL: [Section; 9] = [
+    pub const ALL: [Section; 10] = [
         Section::General,
         Section::FlowBar,
         Section::Updates,
         Section::Recording,
         Section::Shortcuts,
         Section::Audio,
+        Section::ReadAloud,
         Section::Cleanup,
         Section::Engine,
         Section::Storage,
@@ -177,6 +187,7 @@ impl Section {
             Section::Recording => "Recording",
             Section::Shortcuts => "Shortcuts",
             Section::Audio => "Audio",
+            Section::ReadAloud => "Read aloud",
             Section::Cleanup => "Cleanup",
             Section::Engine => "Engine",
             Section::Storage => "Storage",
@@ -191,6 +202,7 @@ impl Section {
             Section::Recording => "recording",
             Section::Shortcuts => "shortcuts",
             Section::Audio => "audio",
+            Section::ReadAloud => "readAloud",
             Section::Cleanup => "cleanup",
             Section::Engine => "engine",
             Section::Storage => "storage",
@@ -203,6 +215,7 @@ impl Section {
             Section::Recording => SettingsPage::Dictation,
             Section::Shortcuts => SettingsPage::Shortcuts,
             Section::Audio => SettingsPage::Audio,
+            Section::ReadAloud => SettingsPage::ReadAloud,
             Section::Cleanup => SettingsPage::Cleanup,
             Section::Engine | Section::Storage => SettingsPage::Advanced,
         }
@@ -212,9 +225,11 @@ impl Section {
     pub fn footer(self) -> Option<&'static str> {
         match self {
             Section::Shortcuts => Some("Click a shortcut, then press the keys. Esc cancels."),
-            Section::Cleanup => Some(
-                "AI cleanup stays off until you turn it on. An endpoint is a server you choose, such as Ollama.",
+            Section::ReadAloud => Some(
+                "The read-aloud shortcut and Manual > Read aloud use this voice. Kokoro runs on \
+                 this computer.",
             ),
+            Section::Cleanup => None,
             Section::Engine => Some("GPU and thread changes reload the speech model."),
             Section::FlowBar => {
                 Some("Dragging the bar overrides the position until you pick again.")
@@ -254,6 +269,8 @@ pub struct Settings {
     pub(crate) updater: Option<Entity<Updater>>,
     /// The audio enhance sheet, which the Audio enhance row opens.
     pub(crate) tuning: Option<Entity<Tuning>>,
+    /// The Kokoro voice, its blend, and the speed, which the Read aloud page sets.
+    pub(crate) read_aloud: Option<Entity<ReadAloud>>,
     /// The prompt sheet, which the Prompt row of Cleanup opens.
     pub(crate) prompt: prompt::PromptSheet,
     in_flight: Option<InFlight>,
@@ -295,6 +312,11 @@ impl Settings {
             .get(LAST_PAGE)
             .and_then(|value| value.as_str().and_then(SettingsPage::from_key))
             .unwrap_or(SettingsPage::General);
+        let prompt = prompt::PromptSheet::new(
+            crate::ai_cleanup::profiles(&storage).map(|tuned| tuned.profile),
+            cx,
+        );
+        let profile_count = prompt.card_focus.len();
         let mut me = Self {
             page,
             reveal: None,
@@ -312,7 +334,7 @@ impl Settings {
             control_focus: (0..slots::COUNT)
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
-            option_focus: (0..slots::OPTIONS)
+            option_focus: (0..slots::OPTIONS.max(profile_count))
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
             query: String::new(),
@@ -323,7 +345,8 @@ impl Settings {
             endpoint: None,
             updater: None,
             tuning: None,
-            prompt: prompt::PromptSheet::new(cx),
+            read_aloud: None,
+            prompt,
             in_flight: None,
         };
         me.refresh_login(cx);
@@ -370,6 +393,12 @@ impl Settings {
     pub fn attach_tuning(&mut self, tuning: Entity<Tuning>, cx: &mut Context<Self>) {
         cx.observe(&tuning, |_, _, cx| cx.notify()).detach();
         self.tuning = Some(tuning);
+    }
+
+    /// Connects the Read aloud page to the voice the Manual view reads with.
+    pub fn attach_read_aloud(&mut self, read: Entity<ReadAloud>, cx: &mut Context<Self>) {
+        cx.observe(&read, |_, _, cx| cx.notify()).detach();
+        self.read_aloud = Some(read);
     }
 
     /// Tells Settings how to see a running transcription.
@@ -471,6 +500,18 @@ impl Settings {
             return;
         };
         self.search_for("", window, cx);
+        if let Some(view) = row.destination() {
+            if view == crate::views::View::Models
+                && let Some(ai) = &self.ai
+            {
+                ai.models.update(cx, |models, cx| {
+                    models.pick_device(hushpen_core::remote::THIS_COMPUTER, cx);
+                    models.clear_search(window, cx);
+                });
+            }
+            cx.emit(view);
+            return;
+        }
         self.open_page(meta.section.page(), cx);
         self.reveal = Some(row);
         cx.notify();

@@ -11,7 +11,7 @@ use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Entity, FocusHandle, InteractiveElement, IntoElement as _,
-    ParentElement, Role, StatefulInteractiveElement, Styled, Window, div, px, transparent_black,
+    ParentElement, Role, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use hushpen_core::shortcut::Slot;
 
@@ -202,15 +202,14 @@ fn shortcut_row(palette: Palette, shortcuts: &Entity<Shortcuts>, row: Row) -> An
         .justify_center()
         .w(px(size::FIELD_WIDTH))
         .h(px(size::BUTTON_HEIGHT))
-        .px(px(size::BUTTON_PADDING - size::FOCUS_RING))
+        .px(px(size::BUTTON_PADDING))
         .rounded(px(radius::BUTTON))
-        .border_2()
-        .border_color(if row.recording {
-            palette.accent
+        // While it waits for keys the recorder keeps the focus fill (D-32: no rings).
+        .bg(if row.recording {
+            palette.focus()
         } else {
-            transparent_black().into()
+            palette.control
         })
-        .bg(palette.control)
         .text_token(BUTTON)
         .text_color(if !row.enabled || !row.on {
             palette.label_tertiary
@@ -235,7 +234,7 @@ fn shortcut_row(palette: Palette, shortcuts: &Entity<Shortcuts>, row: Row) -> An
             .track_focus(&row.focus)
             .cursor_pointer()
             .hover(move |style| style.bg(palette.selection))
-            .focus_visible(move |style| style.border_color(palette.accent))
+            .focus_visible(move |style| style.bg(palette.focus()))
             .on_click(on_click);
     }
     let slot = row.slot;

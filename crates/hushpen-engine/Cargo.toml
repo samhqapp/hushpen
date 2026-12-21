@@ -27,6 +27,7 @@ hushpen-core.workspace = true
 hushpen-remote.workspace = true
 hushpen-store.workspace = true
 hound.workspace = true
+notify = { version = "=7.0.0", default-features = false, features = ["macos_kqueue"] }
 serde_json.workspace = true
 sys-locale.workspace = true
 whisper-rs.workspace = true

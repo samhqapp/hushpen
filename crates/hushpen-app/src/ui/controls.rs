@@ -11,9 +11,10 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{Sizable, Size};
 use gpui_kit::gpui::accesskit::Toggled;
 use gpui_kit::{
-    App, Bounds, ClickEvent, Div, Entity, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Role,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, px, relative, svg,
+    App, Bounds, ClickEvent, Div, Entity, FocusHandle, Focusable as _, InteractiveElement,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Window, div, px, relative,
+    svg,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -83,11 +84,10 @@ fn push_button<F: Fn(&mut Window, &mut App) + 'static>(
         (Kind::Plain, true) => (palette.control, palette.label, palette.selection),
         (_, false) => (palette.control, palette.label_tertiary, palette.control),
     };
-    // The ring is inside the 22 px so the button never shifts. On the accent fill it is the
-    // text color, because an accent ring would not show.
-    let ring = match kind {
-        Kind::Default => palette.on_accent,
-        Kind::Plain => palette.accent,
+    // Keyboard focus is a fill, never a ring (D-32): a deeper accent, or the focus fill.
+    let focused = match kind {
+        Kind::Default => theme::faded(palette.accent, 0.7),
+        Kind::Plain => palette.focus(),
     };
     let mut element = div()
         .id(id)
@@ -100,17 +100,15 @@ fn push_button<F: Fn(&mut Window, &mut App) + 'static>(
         .justify_center()
         .whitespace_nowrap()
         .h(px(size::BUTTON_HEIGHT))
-        .px(px(size::BUTTON_PADDING - size::FOCUS_RING))
+        .px(px(size::BUTTON_PADDING))
         .rounded(px(radius::BUTTON))
-        .border_2()
-        .border_color(gpui_kit::transparent_black())
         .bg(fill)
         .text_token(BUTTON)
         .text_color(text);
     if let Some(focus) = focus {
         element = element
             .track_focus(focus)
-            .focus_visible(move |style| style.border_color(ring));
+            .focus_visible(move |style| style.bg(focused));
     }
     if enabled {
         // A button inside a clickable row (a Transcribe file) must not click the row too.
@@ -127,7 +125,7 @@ fn push_button<F: Fn(&mut Window, &mut App) + 'static>(
         // The chevron sits optically inside the padding, so the label keeps its place.
         element = element
             .gap(px(2.0))
-            .pl(px(size::BUTTON_PADDING - size::FOCUS_RING - 4.0))
+            .pl(px(size::BUTTON_PADDING - 4.0))
             .child(
                 svg()
                     .path(icon.path())
@@ -274,7 +272,7 @@ const SWAP_ICON_FROM: f32 = 0.25;
 /// The hover group of an icon button, so its icon can change color with the 22 px square.
 const ICON_GROUP: &str = "icon-button";
 
-/// The 22 px square of an icon button, with its ring, hover fill, tooltip, and click.
+/// The 22 px square of an icon button, with its focus and hover fills, tooltip, and click.
 fn icon_frame<F: Fn(&mut Window, &mut App) + 'static>(
     palette: Palette,
     id: SharedString,
@@ -296,9 +294,7 @@ fn icon_frame<F: Fn(&mut Window, &mut App) + 'static>(
         .items_center()
         .justify_center()
         .size(px(size::BUTTON_HEIGHT))
-        .rounded(px(radius::BUTTON))
-        .border_2()
-        .border_color(gpui_kit::transparent_black());
+        .rounded(px(radius::BUTTON));
     let element = super::tooltip(element, tooltip);
     if enabled {
         let on_click = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -307,7 +303,7 @@ fn icon_frame<F: Fn(&mut Window, &mut App) + 'static>(
         };
         element
             .track_focus(focus)
-            .focus_visible(move |style| style.border_color(palette.accent))
+            .focus_visible(move |style| style.bg(palette.focus()))
             .cursor_pointer()
             .hover(move |style| style.bg(palette.selection))
             .on_click(on_click)
@@ -316,14 +312,14 @@ fn icon_frame<F: Fn(&mut Window, &mut App) + 'static>(
     }
 }
 
-/// The ring of a switch or a slider and its gap sit this far outside the track. The control is
+/// The focus fill of a switch or a slider reaches this far outside the track. The control is
 /// drawn this far right of its place, so its track ends on the same line as the buttons in the
 /// rows around it.
-const RING_OUTSET: f32 = size::FOCUS_RING + space::XXS;
+const FOCUS_OUTSET: f32 = space::XS;
 
-/// A switch with its label for the accessibility tree. The whole control, ring included, is the
-/// element with `id`. The track is the accent while it is on. A change slides the knob across
-/// and blends the track into its new fill.
+/// A switch with its label for the accessibility tree. The whole control, focus fill included,
+/// is the element with `id`. The track is the accent while it is on. A change slides the knob
+/// across and blends the track into its new fill.
 pub fn switch<F: Fn(&mut Window, &mut App) + 'static>(
     palette: Palette,
     id: SharedString,
@@ -381,12 +377,10 @@ pub fn switch<F: Fn(&mut Window, &mut App) + 'static>(
             .flex_none()
             .flex()
             .items_center()
-            .p(px(space::XXS))
+            .p(px(FOCUS_OUTSET))
             .relative()
-            .left(px(RING_OUTSET))
+            .left(px(FOCUS_OUTSET))
             .rounded(px(radius::FULL))
-            .border_2()
-            .border_color(gpui_kit::transparent_black())
             .opacity(if enabled { 1.0 } else { 0.5 })
             .child(track);
         if enabled {
@@ -395,7 +389,7 @@ pub fn switch<F: Fn(&mut Window, &mut App) + 'static>(
             element = element
                 .track_focus(&focus)
                 .cursor_pointer()
-                .focus_visible(move |style| style.border_color(palette.accent))
+                .focus_visible(move |style| style.bg(palette.focus()))
                 .on_click(on_click);
         }
         element
@@ -493,14 +487,12 @@ pub(super) fn slider<F: Fn(f32, &mut App) + 'static>(
         .aria_max_numeric_value(1.0)
         .track_focus(focus)
         .flex_none()
-        .p(px(space::XXS))
+        .p(px(FOCUS_OUTSET))
         .relative()
-        .left(px(RING_OUTSET))
+        .left(px(FOCUS_OUTSET))
         .rounded(px(radius::BUTTON))
-        .border_2()
-        .border_color(gpui_kit::transparent_black())
         .cursor_pointer()
-        .focus_visible(move |style| style.border_color(palette.accent))
+        .focus_visible(move |style| style.bg(palette.focus()))
         .on_mouse_down(MouseButton::Left, {
             let (set, at) = (Rc::clone(&set), Rc::clone(&at));
             move |event: &MouseDownEvent, _: &mut Window, cx: &mut App| {
@@ -569,7 +561,7 @@ pub fn segmented<F: Fn(&'static str, &mut Window, &mut App) + 'static>(
                     .justify_center()
                     .w(px(width))
                     .h_full()
-                    .rounded(px(radius::BUTTON - size::FOCUS_RING))
+                    .rounded(px(radius::BUTTON - space::XXS))
                     .text_token(BUTTON)
                     .text_color(palette.label)
                     .child(text);
@@ -591,11 +583,12 @@ pub fn segmented<F: Fn(&'static str, &mut Window, &mut App) + 'static>(
         let pill = sliding.then(|| {
             div()
                 .absolute()
-                .top_0()
-                .bottom_0()
-                .left(px(fill * width))
+                // Absolute places start at the outer edge, so the pill steps in by the padding.
+                .top(px(space::XXS))
+                .bottom(px(space::XXS))
+                .left(px(space::XXS + fill * width))
                 .w(px(width))
-                .rounded(px(radius::BUTTON - size::FOCUS_RING))
+                .rounded(px(radius::BUTTON - space::XXS))
                 .bg(palette.segment)
         });
         div()
@@ -608,11 +601,10 @@ pub fn segmented<F: Fn(&'static str, &mut Window, &mut App) + 'static>(
             .flex_none()
             .flex()
             .h(px(size::BUTTON_HEIGHT))
+            .p(px(space::XXS))
             .rounded(px(radius::BUTTON))
-            .border_2()
-            .border_color(gpui_kit::transparent_black())
             .bg(palette.control)
-            .focus_visible(move |style| style.border_color(palette.accent))
+            .focus_visible(move |style| style.bg(palette.focus()))
             .on_key_down(
                 move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
                     let next = match event.keystroke.key.as_str() {
@@ -640,7 +632,7 @@ pub(super) fn menu_button<F: Fn(&mut Window, &mut App) + 'static>(
     enabled: bool,
     focus: &FocusHandle,
     toggle: F,
-) -> impl IntoElement + use<F> {
+) -> impl IntoElement + Styled + use<F> {
     hook::mark_disabled(&id, !enabled);
     let mut element = div()
         .id(id)
@@ -653,10 +645,8 @@ pub(super) fn menu_button<F: Fn(&mut Window, &mut App) + 'static>(
         .gap(px(space::XS))
         .max_w(px(size::POP_UP_MAX_WIDTH))
         .h(px(size::BUTTON_HEIGHT))
-        .px(px(size::BUTTON_PADDING - size::FOCUS_RING))
+        .px(px(size::BUTTON_PADDING))
         .rounded(px(radius::BUTTON))
-        .border_2()
-        .border_color(gpui_kit::transparent_black())
         .bg(palette.control)
         .text_token(BUTTON)
         .text_color(if enabled {
@@ -675,35 +665,72 @@ pub(super) fn menu_button<F: Fn(&mut Window, &mut App) + 'static>(
             .track_focus(focus)
             .cursor_pointer()
             .hover(move |style| style.bg(palette.selection))
-            .focus_visible(move |style| style.border_color(palette.accent))
+            .focus_visible(move |style| style.bg(palette.focus()))
             .on_click(on_click);
     }
     element
 }
 
-/// A text field on the control fill, as high as a push button so one row of both aligns. Its
-/// stroke shows only under keyboard focus, as the ring. The small kit padding (2 px) leaves the
-/// 13 px text 18 px inside the 22 px. A field with text ends with a clear button (×), which
+/// A text field on the control fill, as high as a push button so one row of both aligns. It has
+/// no stroke; while it has the focus it takes the focus fill. The small kit padding (2 px) leaves
+/// the 13 px text 18 px inside the 22 px. A field with text ends with a clear button (×), which
 /// empties it and keeps the focus.
 pub fn field(
     palette: Palette,
     id: SharedString,
     label: &'static str,
     state: &Entity<InputState>,
-) -> Input {
+) -> Field {
     // Input's own `h` method sets a height that only a multi-line field reads, so the
     // single-line height goes in through the style, where it wins over the size default.
     let mut height = gpui_kit::StyleRefinement::default();
     height.size.height = Some(px(size::BUTTON_HEIGHT).into());
-    Input::new(state)
+    let input = Input::new(state)
         .id(id)
         .aria_label(label)
         .with_size(Size::Small)
         .refine_style(&height)
         .cleanable(true)
-        .bg(palette.control)
         .rounded(px(radius::BUTTON))
-        .border_color(gpui_kit::transparent_black())
+        .border_color(gpui_kit::transparent_black());
+    Field {
+        input,
+        state: state.clone(),
+        palette,
+    }
+}
+
+/// A [`field`]: the kit input, filled by whether it has the focus when it is drawn, since the
+/// kit only offers a focus border.
+#[derive(IntoElement)]
+pub struct Field {
+    input: Input,
+    state: Entity<InputState>,
+    palette: Palette,
+}
+
+impl Field {
+    pub fn prefix(mut self, prefix: impl IntoElement) -> Self {
+        self.input = self.input.prefix(prefix);
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.input = self.input.disabled(disabled);
+        self
+    }
+}
+
+impl RenderOnce for Field {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let focused = self.state.read(cx).focus_handle(cx).is_focused(window);
+        let palette = self.palette;
+        self.input.bg(if focused {
+            palette.focus()
+        } else {
+            palette.control
+        })
+    }
 }
 
 /// A [`field`] that leads with the search glyph: the search of a view and of a long menu.
@@ -712,7 +739,7 @@ pub fn search_field(
     id: SharedString,
     label: &'static str,
     state: &Entity<InputState>,
-) -> Input {
+) -> Field {
     field(palette, id, label, state).prefix(glyph(palette, IconName::Search))
 }
 

@@ -3,7 +3,7 @@
 //! has a stable hook id: `settings.<section>.<name>`.
 
 mod audio;
-mod cleanup;
+pub(super) mod cleanup;
 mod endpoint;
 mod engine;
 mod flow_bar;
@@ -29,8 +29,8 @@ use std::rc::Rc;
 
 /// What a row builder reads: the colors, the view, and the focus handles of its controls.
 pub(super) struct Page {
-    palette: Palette,
-    settings: Entity<Settings>,
+    pub(super) palette: Palette,
+    pub(super) settings: Entity<Settings>,
     shortcuts: Option<Entity<Shortcuts>>,
     focus: Vec<FocusHandle>,
     options: Vec<FocusHandle>,
@@ -137,6 +137,31 @@ fn settings_id(name: &str) -> SharedString {
     hook::id("settings", name)
 }
 
+/// The rows of the Read aloud page, drawn by Read aloud itself so the Manual view shows the
+/// same voice. Preview carries the last error of a read.
+fn read_aloud_rows(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
+    const SCOPE: &str = "settings.readAloud";
+    let Some(read) = page.settings.read(cx).read_aloud.clone() else {
+        return Vec::new();
+    };
+    let palette = page.palette;
+    match row {
+        RowId::Voice => crate::read_aloud::panel::voice_rows(palette, &read, SCOPE, cx),
+        RowId::ReadSpeed => vec![crate::read_aloud::panel::speed_row(
+            palette, &read, SCOPE, cx,
+        )],
+        _ => {
+            let mut rows = vec![crate::read_aloud::panel::preview_row(
+                palette, &read, SCOPE, cx,
+            )];
+            rows.extend(crate::read_aloud::panel::notice_rows(
+                palette, &read, SCOPE, cx,
+            ));
+            rows
+        }
+    }
+}
+
 /// The lines a row draws: none when it does not apply, such as the endpoint fields while AI
 /// cleanup runs on this computer.
 fn rows_of(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
@@ -156,6 +181,7 @@ fn rows_of(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
             let mic = page.settings.read(cx).mic.clone();
             crate::mic::panel::rows(&mic, cx)
         }
+        RowId::Voice | RowId::ReadSpeed | RowId::ReadPreview => read_aloud_rows(row, page, cx),
         RowId::InputGain => vec![audio::input_gain(page, cx)],
         RowId::Enhance => vec![audio::enhance(page, cx)],
         RowId::MuteOutput => vec![audio::mute_output(page, cx)],
@@ -193,6 +219,57 @@ fn rows_of(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
     }
 }
 
+pub(crate) fn model_controls(
+    settings: &Entity<Settings>,
+    view: crate::views::View,
+    memory_already_visible: bool,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    let me = settings.read(cx);
+    let palette = theme::palette(cx);
+    let page = Page {
+        palette,
+        settings: settings.clone(),
+        shortcuts: None,
+        focus: me.control_focus.clone(),
+        options: me.option_focus.clone(),
+    };
+    let notice = me.notice.clone();
+    let mut rows: Vec<_> = ROWS
+        .iter()
+        .filter(|meta| meta.id.destination() == Some(view))
+        .filter(|meta| {
+            !memory_already_visible || !matches!(meta.id, RowId::IdlePolicy | RowId::IdleMinutes)
+        })
+        .flat_map(|meta| rows_of(meta.id, &page, cx))
+        .collect();
+    if !rows.is_empty()
+        && let Some(message) = notice
+    {
+        rows.push(ui::notice_row(
+            palette,
+            settings_id("source.notice"),
+            message,
+            Notice::Alert,
+            None,
+        ));
+    }
+    let title = if view == crate::views::View::Models {
+        "Local models"
+    } else {
+        "Cleanup source"
+    };
+    (!rows.is_empty()).then(|| {
+        ui::titled_section(
+            palette,
+            settings_id("source.heading"),
+            title,
+            ui::group(settings_id("source.group"), palette, rows),
+            None,
+        )
+    })
+}
+
 pub fn render(
     settings: &Entity<Settings>,
     shortcuts: Option<&Entity<Shortcuts>>,
@@ -221,13 +298,26 @@ pub fn render(
         (me.page, me.reveal)
     };
     let mut sections = Vec::new();
+    if searching {
+        for view in [crate::views::View::Models, crate::views::View::Devices] {
+            if let Some(&row) = visible.iter().find(|row| row.destination() == Some(view)) {
+                let settings = settings.clone();
+                sections.push(page_link(
+                    palette,
+                    settings_id(&format!("{}.open", view.key())),
+                    view.title(),
+                    move |window, cx| settings.update(cx, |me, cx| me.open_hit(row, window, cx)),
+                ));
+            }
+        }
+    }
     for section in Section::ALL {
         if !searching && section.page() != shown_page {
             continue;
         }
         let mut rows = Vec::new();
         for meta in ROWS.iter().filter(|meta| meta.section == section) {
-            if visible.contains(&meta.id) {
+            if visible.contains(&meta.id) && meta.id.destination().is_none() {
                 let mut lines = rows_of(meta.id, &page, cx);
                 if reveal == Some(meta.id) && !lines.is_empty() {
                     let first = lines.remove(0);
@@ -296,7 +386,7 @@ pub fn render(
                             .child(page_link(
                                 palette,
                                 settings_id("permissions.open"),
-                                SettingsPage::Permissions,
+                                SettingsPage::Permissions.title(),
                                 {
                                     let settings = settings.clone();
                                     move |window, cx| {
@@ -386,13 +476,15 @@ fn section_of(
 fn open_link(page: &Page, section: Section, visible: &[RowId]) -> Option<AnyElement> {
     let row = ROWS
         .iter()
-        .find(|meta| meta.section == section && visible.contains(&meta.id))?
+        .find(|meta| {
+            meta.section == section && meta.id.destination().is_none() && visible.contains(&meta.id)
+        })?
         .id;
     let settings = page.settings.clone();
     Some(page_link(
         page.palette,
         settings_id(&format!("{}.open", section.key())),
-        section.page(),
+        section.page().title(),
         move |window, cx| settings.update(cx, |me, cx| me.open_hit(row, window, cx)),
     ))
 }
@@ -401,10 +493,10 @@ fn open_link(page: &Page, section: Section, visible: &[RowId]) -> Option<AnyElem
 fn page_link(
     palette: Palette,
     id: gpui_kit::SharedString,
-    to: SettingsPage,
+    to: &'static str,
     open: impl Fn(&mut gpui_kit::Window, &mut App) + 'static,
 ) -> AnyElement {
-    let text = format!("Show in {}", to.title());
+    let text = format!("Show in {to}");
     div()
         .id(id)
         .test_support()

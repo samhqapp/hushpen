@@ -61,6 +61,7 @@ pub enum ModelsRequest {
     Share,
     ShareSet {
         on: bool,
+        #[serde(serialize_with = "serialize_share_networks")]
         networks: Networks,
     },
     /// A new key for `name`; the reply carries it once in `new_key`.
@@ -72,25 +73,77 @@ pub enum ModelsRequest {
     },
 }
 
-/// The networks a shared server answers on. `all` binds every address, but a public peer is
-/// still refused.
+/// The networks a shared server answers on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Networks {
     pub home: bool,
     pub tailscale: bool,
-    pub all: bool,
+}
+
+impl Networks {
+    pub fn any(self) -> bool {
+        self.home || self.tailscale
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct WireNetworks {
+    #[serde(flatten)]
+    networks: Networks,
+    #[serde(default)]
+    all: bool,
+}
+
+fn serialize_share_networks<S: serde::Serializer>(
+    networks: &Networks,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    // Older peers require this field. Never ask a host to bind all addresses.
+    WireNetworks {
+        networks: *networks,
+        all: false,
+    }
+    .serialize(serializer)
 }
 
 /// What the Share sheet shows: the switch, the networks, the addresses to give out, and the
 /// names of the people with a key. Keys themselves never leave the host after `new_key`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "WireShareStatus")]
 pub struct ShareStatus {
     pub on: bool,
+    #[serde(serialize_with = "serialize_share_networks")]
     pub networks: Networks,
+    /// An older host reports a wildcard listener. Turn it off before offering links or keys.
+    #[serde(skip)]
+    pub legacy_all: bool,
     pub urls: Vec<String>,
     pub people: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct WireShareStatus {
+    on: bool,
+    networks: WireNetworks,
+    urls: Vec<String>,
+    people: Vec<String>,
+    new_key: Option<String>,
+}
+
+impl From<WireShareStatus> for ShareStatus {
+    fn from(status: WireShareStatus) -> Self {
+        Self {
+            on: status.on,
+            networks: status.networks.networks,
+            legacy_all: status.networks.all,
+            urls: status.urls,
+            people: status.people,
+            new_key: status.new_key,
+        }
+    }
 }
 
 /// The device a host runs its speech and cleanup models on.
@@ -183,6 +236,40 @@ pub enum ModelsReply {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn share_wire_detects_legacy_wildcard_and_only_sends_safe_selections() {
+        let legacy = r#"{"type":"share","share":{"on":true,"networks":{"home":false,"tailscale":true,"all":true},"urls":[],"people":[]}}"#;
+        let ModelsReply::Share { share } = serde_json::from_str(legacy).unwrap() else {
+            panic!("a share reply");
+        };
+        assert!(share.legacy_all);
+        assert_eq!(
+            share.networks,
+            Networks {
+                home: false,
+                tailscale: true
+            }
+        );
+
+        let request = ModelsRequest::ShareSet {
+            on: false,
+            networks: share.networks,
+        };
+        let request_json = serde_json::to_value(&request).unwrap();
+        assert_eq!(request_json["networks"]["all"], false);
+        assert_eq!(
+            serde_json::from_value::<ModelsRequest>(request_json).unwrap(),
+            request
+        );
+
+        let reply_json = serde_json::to_value(ModelsReply::Share { share }).unwrap();
+        assert_eq!(reply_json["share"]["networks"]["all"], false);
+        let ModelsReply::Share { share } = serde_json::from_value(reply_json).unwrap() else {
+            panic!("a share reply");
+        };
+        assert!(!share.legacy_all);
+    }
 
     #[test]
     fn requests_and_replies_round_trip_as_tagged_json() {

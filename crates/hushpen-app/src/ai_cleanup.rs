@@ -15,10 +15,13 @@ use hushpen_core::cleanup::guard;
 use hushpen_core::cleanup::outcome::Outcome;
 use hushpen_core::cleanup::pieces::pieces;
 use hushpen_core::error::{LLM_GUARD_REJECTED, LLM_UNAVAILABLE};
-use hushpen_core::llm_prompt::{Profile, PromptFamily, Target, Tuned, cleanup_prompt};
+use hushpen_core::llm_prompt::{
+    Profile, PromptFamily, Target, Tuned, cleanup_prompt, finish_cleanup,
+};
 use hushpen_core::online::Service;
 use hushpen_core::remote::ONLINE;
 use hushpen_engine::{LlmClient, LlmLoaded, LlmOutcome, LlmSpec, LlmState, LlmWork};
+use serde_json::{Map, Value};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
@@ -27,6 +30,7 @@ use std::time::{Duration, Instant};
 pub const PROFILE_SETTING: &str = "cleanup.profile";
 /// The user's changes to the profiles: `<profile>.<field>` to the new value.
 pub const PROFILE_EDITS_SETTING: &str = "cleanup.profileEdits";
+const LAST_CUSTOM_ID_FIELD: &str = "lastCustomId";
 
 const MIN_TOKENS: usize = 32;
 const MAX_TOKENS: usize = 1024;
@@ -51,20 +55,37 @@ impl Phase {
 
 /// The phase of the running step, shared with the thread that runs it.
 #[derive(Default)]
-pub struct Progress(AtomicU8);
+pub struct Progress {
+    phase: AtomicU8,
+    piece: std::sync::Mutex<Option<(usize, usize, Instant)>>,
+}
 
 impl Progress {
+    pub(crate) fn piece(&self, index: usize, count: usize) {
+        *self.piece.lock().unwrap_or_else(|p| p.into_inner()) =
+            Some((index, count, Instant::now()));
+    }
+
+    pub(crate) fn fraction(&self) -> f32 {
+        let Some((index, count, start)) = *self.piece.lock().unwrap_or_else(|p| p.into_inner())
+        else {
+            return 0.0;
+        };
+        let seconds = start.elapsed().as_secs_f32();
+        (index as f32 + 0.94 * seconds / (seconds + 1.0)) / count as f32
+    }
+
     pub fn set(&self, phase: Option<Phase>) {
         let value = match phase {
             None => 0,
             Some(Phase::Preparing) => 1,
             Some(Phase::Cleaning) => 2,
         };
-        self.0.store(value, Ordering::SeqCst);
+        self.phase.store(value, Ordering::SeqCst);
     }
 
     pub fn get(&self) -> Option<Phase> {
-        match self.0.load(Ordering::SeqCst) {
+        match self.phase.load(Ordering::SeqCst) {
             1 => Some(Phase::Preparing),
             2 => Some(Phase::Cleaning),
             _ => None,
@@ -75,6 +96,11 @@ impl Progress {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Attempt {
     Done(String),
+    Remote {
+        text: String,
+        compute_ms: u64,
+        wall_ms: u64,
+    },
     TimedOut,
     Cancelled,
     /// The error code of the failure.
@@ -83,6 +109,9 @@ pub enum Attempt {
 
 /// What runs the model. The real one is [`HostCleaner`]; tests pass a fake.
 pub trait Cleaner: Send + Sync {
+    /// Auto resolves the destination once, before any pieces go to a worker.
+    fn set_profile(&mut self, _profile: Tuned) {}
+
     fn notice(&self) -> Option<String> {
         None
     }
@@ -113,6 +142,24 @@ pub struct Record {
     /// The model's text, only when it was used.
     pub text: Option<String>,
     pub ms: u64,
+    pub timing: Timing,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Timing {
+    pub compute_ms: Option<u64>,
+    pub network_ms: Option<u64>,
+}
+
+impl Timing {
+    pub(crate) fn add(&mut self, other: Self) {
+        if let Some(ms) = other.compute_ms {
+            self.compute_ms = Some(self.compute_ms.unwrap_or_default().saturating_add(ms));
+        }
+        if let Some(ms) = other.network_ms {
+            self.network_ms = Some(self.network_ms.unwrap_or_default().saturating_add(ms));
+        }
+    }
 }
 
 impl Record {
@@ -122,6 +169,7 @@ impl Record {
             code: Outcome::Off.code(None),
             text: None,
             ms: 0,
+            timing: Timing::default(),
         }
     }
 
@@ -131,6 +179,7 @@ impl Record {
             code: outcome.code(failure),
             text: None,
             ms: elapsed_ms(began),
+            timing: Timing::default(),
         }
     }
 }
@@ -159,15 +208,15 @@ pub fn run(
     let mut used = 0;
     let mut first_failure: Option<Record> = None;
     let mut stopped = false;
-    for (piece, gap) in parts {
+    let mut timing = Timing::default();
+    let count = parts.len();
+    for (index, (piece, gap)) in parts.into_iter().enumerate() {
         let mut piece_text = piece.to_owned();
         if !stopped {
-            let piece_keep: Vec<String> = keep
-                .iter()
-                .filter(|phrase| hushpen_core::dictionary::contains_phrase(piece, phrase))
-                .cloned()
-                .collect();
+            progress.piece(index, count);
+            let piece_keep = hushpen_core::dictionary::keep_in(piece, keep);
             let record = run_piece(cleaner, piece, &piece_keep, timeout, token, progress)?;
+            timing.add(record.timing);
             match record.text {
                 Some(cleaned) => {
                     used += 1;
@@ -184,6 +233,7 @@ pub fn run(
     }
     Some(match first_failure {
         Some(record) if used == 0 => Record {
+            timing,
             ms: elapsed_ms(began),
             ..record
         },
@@ -191,6 +241,7 @@ pub fn run(
             outcome: Outcome::Used,
             code: Outcome::Used.code(None),
             text: Some(text.trim_end().to_owned()),
+            timing,
             ms: elapsed_ms(began),
         },
     })
@@ -278,15 +329,36 @@ fn step(
             Some(&code),
             began,
         )),
-        Attempt::Done(text) => Some(match check(&text) {
-            Ok(text) => Record {
-                outcome: Outcome::Used,
-                code: Outcome::Used.code(None),
-                text: Some(text),
-                ms: elapsed_ms(began),
-            },
-            Err(_) => Record::failed(Outcome::GuardRejected, Some(LLM_GUARD_REJECTED), began),
-        }),
+        Attempt::Done(text) => Some(checked(text, elapsed_ms(began), None, check)),
+        Attempt::Remote {
+            text,
+            compute_ms,
+            wall_ms,
+        } => Some(checked(text, compute_ms, Some(wall_ms), check)),
+    }
+}
+
+fn checked(
+    text: String,
+    compute_ms: u64,
+    remote_wall: Option<u64>,
+    check: impl FnOnce(&str) -> Result<String, guard::Rejection>,
+) -> Record {
+    let text = check(&text).ok();
+    let outcome = if text.is_some() {
+        Outcome::Used
+    } else {
+        Outcome::GuardRejected
+    };
+    Record {
+        outcome,
+        code: outcome.code(text.is_none().then_some(LLM_GUARD_REJECTED)),
+        text,
+        ms: remote_wall.unwrap_or(compute_ms),
+        timing: Timing {
+            compute_ms: Some(compute_ms),
+            network_ms: remote_wall.map(|wall| wall.saturating_sub(compute_ms)),
+        },
     }
 }
 
@@ -310,46 +382,180 @@ fn edit_max_tokens(selection: &str) -> u32 {
         .min(MAX_TOKENS as u32)
 }
 
-/// The chosen profile with the user's changes.
-pub fn profile(storage: &Storage) -> Tuned {
-    let chosen = storage
+fn stored_profile(storage: &Storage) -> Profile {
+    storage
         .settings
         .get(PROFILE_SETTING)
         .and_then(|value| value.as_str().and_then(Profile::parse))
-        .unwrap_or(Profile::General);
-    profile_of(storage, chosen)
+        .unwrap_or(Profile::General)
+}
+
+pub fn selected_profile(storage: &Storage) -> Profile {
+    let profile = stored_profile(storage);
+    if matches!(profile, Profile::Custom(_)) {
+        return existing_profile(&profile_edits(storage), profile);
+    }
+    profile
+}
+
+/// The chosen profile with the user's changes.
+pub fn profile(storage: &Storage) -> Tuned {
+    profile_of(storage, stored_profile(storage))
 }
 
 /// `profile` with the user's changes.
 pub fn profile_of(storage: &Storage, profile: Profile) -> Tuned {
-    let edits = storage.settings.get(PROFILE_EDITS_SETTING);
+    let edits = profile_edits(storage);
+    profile_with(&edits, existing_profile(&edits, profile))
+}
+
+pub fn profile_label(storage: &Storage, profile: Profile) -> String {
+    if matches!(profile, Profile::Custom(_)) {
+        return label_with(&profile_edits(storage), profile);
+    }
+    profile.label().to_owned()
+}
+
+pub fn profiles(storage: &Storage) -> impl Iterator<Item = Tuned> + use<> {
+    profiles_with_labels(storage).map(|(tuned, _)| tuned)
+}
+
+/// Take one settings snapshot for the whole list of previews and their labels.
+pub fn profiles_with_labels(storage: &Storage) -> impl Iterator<Item = (Tuned, String)> + use<> {
+    let edits = profile_edits(storage);
+    let mut custom: Vec<_> = custom_profiles(&edits).map(|(id, _)| id).collect();
+    custom.sort_unstable();
+    Profile::ALL
+        .into_iter()
+        .chain(custom.into_iter().map(Profile::Custom))
+        .map(move |profile| (profile_with(&edits, profile), label_with(&edits, profile)))
+}
+
+fn label_with(edits: &Map<String, Value>, profile: Profile) -> String {
+    match profile {
+        Profile::Custom(_) => custom_name(edits, profile).unwrap_or(Profile::General.label()),
+        _ => profile.label(),
+    }
+    .to_owned()
+}
+
+fn profile_with(edits: &Map<String, Value>, profile: Profile) -> Tuned {
     Tuned::from_edits(profile, |key| {
-        edits
-            .as_ref()
-            .and_then(|edits| edits.get(key))
-            .and_then(|value| value.as_str().map(str::to_owned))
+        edits.get(key).and_then(Value::as_str).map(str::to_owned)
     })
 }
 
+fn profile_edits(storage: &Storage) -> Map<String, Value> {
+    match storage.settings.get(PROFILE_EDITS_SETTING) {
+        Some(Value::Object(edits)) => edits,
+        _ => Map::new(),
+    }
+}
+
+fn existing_profile(edits: &Map<String, Value>, profile: Profile) -> Profile {
+    if matches!(profile, Profile::Custom(_)) && custom_name(edits, profile).is_none() {
+        Profile::General
+    } else {
+        profile
+    }
+}
+
+fn valid_custom_name(name: &str) -> bool {
+    !name.trim().is_empty()
+        && name.trim().chars().count() <= 40
+        && !name
+            .chars()
+            .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+}
+
+fn custom_name(edits: &Map<String, Value>, profile: Profile) -> Option<&str> {
+    edits
+        .get(&format!("{}.name", profile.key()))
+        .and_then(Value::as_str)
+        .filter(|name| valid_custom_name(name))
+}
+
+fn custom_profiles(edits: &Map<String, Value>) -> impl Iterator<Item = (u32, &str)> {
+    edits.iter().filter_map(|(key, value)| {
+        let Profile::Custom(id) = Profile::parse(key.strip_suffix(".name")?)? else {
+            return None;
+        };
+        let name = value.as_str().filter(|name| valid_custom_name(name))?;
+        Some((id, name))
+    })
+}
+
+/// The new profile and its updated settings map, ready to save.
+pub fn add_profile(storage: &Storage, name: &str) -> Result<(Profile, Value), String> {
+    if !valid_custom_name(name) {
+        return Err(
+            "Enter a name of 1 to 40 characters without line breaks or control characters.".into(),
+        );
+    }
+    let name = name.trim();
+    let mut edits = profile_edits(storage);
+    let lower = name.to_lowercase();
+    if Profile::ALL
+        .into_iter()
+        .any(|p| p.label().to_lowercase() == lower)
+        || custom_profiles(&edits).any(|(_, name)| name.to_lowercase() == lower)
+    {
+        return Err("A cleanup profile already has that name.".into());
+    }
+    // Keep the last assigned ID so adding a profile cannot revive a deleted selection.
+    let last_assigned = edits
+        .get(LAST_CUSTOM_ID_FIELD)
+        .and_then(Value::as_str)
+        .and_then(|id| id.parse::<u32>().ok());
+    let id = edits
+        .keys()
+        .filter_map(|key| match Profile::parse(key.split_once('.')?.0)? {
+            Profile::Custom(id) => Some(id),
+            _ => None,
+        })
+        .chain(last_assigned)
+        .max()
+        .unwrap_or_default()
+        .checked_add(1)
+        .ok_or("No cleanup profile IDs remain.")?;
+    let profile = Profile::Custom(id);
+    edits.insert(
+        format!("{}.name", profile.key()),
+        Value::String(name.to_owned()),
+    );
+    edits.insert(LAST_CUSTOM_ID_FIELD.into(), Value::String(id.to_string()));
+    Ok((profile, Value::Object(edits)))
+}
+
+/// The settings map with this custom profile's name and edits removed.
+pub fn remove_profile(storage: &Storage, profile: Profile) -> Result<Value, String> {
+    if !matches!(profile, Profile::Custom(_)) {
+        return Err("Built-in cleanup profiles cannot be deleted.".into());
+    }
+    let mut edits = profile_edits(storage);
+    if custom_name(&edits, profile).is_none() {
+        return Err("That cleanup profile no longer exists.".into());
+    }
+    let prefix = format!("{}.", profile.key());
+    edits.retain(|key, _| !key.starts_with(&prefix));
+    Ok(Value::Object(edits))
+}
+
 /// The stored changes with `tuned` in place of what they hold for its profile. A field with the
-/// built-in value is dropped, so a reset profile leaves nothing behind.
-pub fn edits_with(storage: &Storage, tuned: &Tuned) -> serde_json::Value {
-    let mut edits = storage
-        .settings
-        .get(PROFILE_EDITS_SETTING)
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default();
+/// factory value is dropped, so resetting a profile keeps just its name.
+pub fn edits_with(storage: &Storage, tuned: &Tuned) -> Value {
+    let mut edits = profile_edits(storage);
     for (key, value) in tuned.edits() {
         match value {
             Some(value) => {
-                edits.insert(key, serde_json::Value::String(value));
+                edits.insert(key, Value::String(value));
             }
             None => {
                 edits.remove(&key);
             }
         }
     }
-    serde_json::Value::Object(edits)
+    Value::Object(edits)
 }
 
 /// The prompt family of a local cleanup model, by its catalog id or file name.
@@ -360,6 +566,22 @@ pub fn family_of(model: &str) -> PromptFamily {
         format!("{model}.gguf")
     };
     PromptFamily::from_model_name(&name).unwrap_or(PromptFamily::Qwen35)
+}
+
+/// The first configured destination determines which controls and timeouts apply.
+pub fn uses_endpoint(storage: &Storage) -> bool {
+    let remote = storage.settings.remote();
+    if remote.routes_online_cleanup() {
+        return remote
+            .routes
+            .cleanup
+            .first()
+            .is_some_and(|id| remote.cleanup_endpoint(id));
+    }
+    storage
+        .settings
+        .get("cleanup.llm.provider")
+        .is_some_and(|provider| provider.as_str() == Some("endpoint"))
 }
 
 /// The cleaner for the provider that the settings name, read at the start of each dictation so
@@ -375,9 +597,7 @@ pub fn cleaner_for(
         .get("cleanup.llm.provider")
         .is_some_and(|provider| provider.as_str() == Some("endpoint"));
     let remote = storage.settings.remote();
-    // Online cleanup in the route makes the route decide, whatever Settings > Cleanup names.
-    let online = remote.routes.cleanup.iter().any(|id| id == ONLINE);
-    if remote.enabled && (online || !endpoint) {
+    if remote.routes_online_cleanup() || (remote.enabled && !endpoint) {
         return RoutedCleaner::of(storage, host, transport)
             .map(|cleaner| Box::new(cleaner) as Box<dyn Cleaner>);
     }
@@ -399,6 +619,7 @@ pub struct HostCleaner {
 }
 
 struct RoutedCleaner {
+    transport: Arc<dyn Transport>,
     routing: crate::remote_jobs::Routing,
     /// This computer, started only when a cleanup falls back to it.
     host: LlmHost,
@@ -446,16 +667,21 @@ impl RoutedCleaner {
         .with_profile(profile.clone());
         Some(Self {
             routing: crate::remote_jobs::Routing::from_storage(storage),
+            transport: Arc::clone(transport),
             host: host.clone(),
             online,
             online_model,
             speeds: crate::online_models::path(&storage.data),
-            spec: LlmSpec::new(
-                storage
-                    .data
-                    .llm_models_dir()
-                    .join(format!("{}.gguf", entry.id)),
-            ),
+            spec: LlmSpec {
+                // Older hosts still take their GPU setting from the client.
+                gpu: true,
+                ..LlmSpec::new(
+                    storage
+                        .data
+                        .llm_models_dir()
+                        .join(format!("{}.gguf", entry.id)),
+                )
+            },
             profile,
             notice: std::sync::Mutex::default(),
         })
@@ -465,15 +691,13 @@ impl RoutedCleaner {
     /// first, and given up to [`LOCAL_START`] to load its model.
     fn local(&self, token: &CancelToken) -> Option<HostCleaner> {
         let (client, spec) = self.host.ensure_started()?;
-        let deadline = Instant::now() + LOCAL_START;
-        while !token.is_cancelled() && Instant::now() < deadline {
-            let status = client.status();
-            if status.model.is_some() || matches!(status.state, LlmState::Ready | LlmState::Stopped)
-            {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
+        let wake = client.clone();
+        token.on_cancel(move || wake.wake_waiters());
+        client.wait_for(LOCAL_START, |status| {
+            token.is_cancelled()
+                || status.model.is_some()
+                || matches!(status.state, LlmState::Ready | LlmState::Stopped)
+        });
         Some(HostCleaner {
             client,
             spec,
@@ -486,15 +710,15 @@ impl RoutedCleaner {
         work: LlmWork,
         timeout: Duration,
         token: &CancelToken,
-        online: impl FnOnce() -> Attempt,
+        online: impl Fn(&EndpointCleaner) -> Attempt,
     ) -> Attempt {
         use hushpen_core::remote::ModelKind;
         use hushpen_engine::{EngineLog, Link, RemoteSpec, Timing};
-        let mut online = Some(online);
-        let result = self.routing.run_with_online(
+        let result = self.routing.run_with_endpoints(
             ModelKind::Cleanup,
             token,
             |device, stream| {
+                let control = stream.control();
                 let client = LlmClient::start_link(
                     Link::Remote(
                         RemoteSpec::new(stream, hushpen_remote::WorkerKind::Cleanup)
@@ -509,11 +733,18 @@ impl RoutedCleaner {
                     profile: self.profile.clone(),
                 };
                 let loading = client.load_model(self.spec.clone());
-                let loaded =
-                    crate::remote_jobs::wait_load(token, |wait| loading.wait_timeout(wait));
+                let cancel = client.clone();
+                let loaded = crate::remote_jobs::wait_load(
+                    token,
+                    move || {
+                        cancel.abort_load();
+                        let _ = control.shutdown();
+                    },
+                    |wait| loading.wait_timeout(wait),
+                );
                 let attempt = match loaded {
                     Some(Ok(_)) if !token.is_cancelled() => {
-                        match cleaner.work(work.clone(), timeout, token) {
+                        match cleaner.work(work.clone(), timeout, token, true) {
                             Attempt::Failed(code) => Err(format!("could not clean up: {code}")),
                             Attempt::TimedOut => Err("timed out during cleanup.".into()),
                             done => Ok(done),
@@ -525,14 +756,25 @@ impl RoutedCleaner {
                 client.shutdown();
                 attempt
             },
-            Some(|| {
+            |id| {
                 let started = Instant::now();
-                let attempt = online.take().map_or(Attempt::Cancelled, |job| job());
-                match attempt {
+                let custom;
+                let cleaner = if id == ONLINE {
+                    &self.online
+                } else {
+                    let config = self.routing.endpoint_config(id, ModelKind::Cleanup)?;
+                    custom = EndpointCleaner::new(Arc::clone(&self.transport), config)
+                        .with_profile(self.profile.clone());
+                    &custom
+                };
+                match online(cleaner) {
+                    Attempt::Failed(code) if cleaner.refused() => {
+                        Err(format!("{}{code}", crate::remote_jobs::REFUSED))
+                    }
                     Attempt::Failed(code) => Err(format!("could not clean up: {code}")),
                     Attempt::TimedOut => Err("timed out during cleanup.".into()),
                     done => {
-                        if matches!(done, Attempt::Done(_)) {
+                        if id == ONLINE && matches!(done, Attempt::Remote { .. }) {
                             let ms =
                                 u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
                             crate::online_models::note_speed(&self.speeds, &self.online_model, ms);
@@ -540,13 +782,13 @@ impl RoutedCleaner {
                         Ok(done)
                     }
                 }
-            }),
+            },
             || {
                 let Some(local) = self.local(token) else {
                     return Attempt::Failed(LLM_UNAVAILABLE.into());
                 };
                 match local.prepare(token, &Progress::default()) {
-                    Ok(()) => local.work(work.clone(), timeout, token),
+                    Ok(()) => local.work(work.clone(), timeout, token, false),
                     Err(code) => Attempt::Failed(code),
                 }
             },
@@ -563,6 +805,11 @@ impl RoutedCleaner {
 }
 
 impl Cleaner for RoutedCleaner {
+    fn set_profile(&mut self, profile: Tuned) {
+        self.online.set_profile(profile.clone());
+        self.profile = profile;
+    }
+
     fn notice(&self) -> Option<String> {
         self.notice
             .lock()
@@ -594,7 +841,7 @@ impl Cleaner for RoutedCleaner {
             },
             timeout,
             token,
-            || self.online.clean(text, keep, timeout, token),
+            |cleaner| cleaner.clean(text, keep, timeout, token),
         )
     }
     fn edit(
@@ -612,7 +859,7 @@ impl Cleaner for RoutedCleaner {
             },
             timeout,
             token,
-            || self.online.edit(instruction, selection, timeout, token),
+            |cleaner| cleaner.edit(instruction, selection, timeout, token),
         )
     }
 }
@@ -658,6 +905,10 @@ impl HostCleaner {
 }
 
 impl Cleaner for HostCleaner {
+    fn set_profile(&mut self, profile: Tuned) {
+        self.profile = profile;
+    }
+
     fn prepare(&self, token: &CancelToken, _progress: &Progress) -> Result<(), String> {
         if token.is_cancelled() {
             return Ok(());
@@ -684,7 +935,7 @@ impl Cleaner for HostCleaner {
         timeout: Duration,
         token: &CancelToken,
     ) -> Attempt {
-        self.work(self.cleanup_work(text, keep), timeout, token)
+        self.work(self.cleanup_work(text, keep), timeout, token, false)
     }
 
     fn edit(
@@ -702,23 +953,48 @@ impl Cleaner for HostCleaner {
             },
             timeout,
             token,
+            false,
         )
     }
 }
 
 impl HostCleaner {
-    fn work(&self, work: LlmWork, timeout: Duration, token: &CancelToken) -> Attempt {
+    fn work(&self, work: LlmWork, timeout: Duration, token: &CancelToken, remote: bool) -> Attempt {
+        let started = Instant::now();
+        let cleanup = match &work {
+            LlmWork::Cleanup { system, user, .. } => Some((system.clone(), user.clone())),
+            LlmWork::Command { .. } => None,
+        };
+        let finish = |text: String| match &cleanup {
+            Some((system, user)) => finish_cleanup(system, user, text),
+            None => text,
+        };
         let handle = self.client.run(work);
         let id = handle.id();
-        let client = self.client.clone();
-        token.on_cancel(move || client.cancel(id));
-        match handle.wait_timeout(timeout) {
-            Some(LlmOutcome::Done(done)) => Attempt::Done(done.text),
+        // on_cancel holds one hook: a second hook on this token while we wait would leave the
+        // untimed wait below with no way to wake on cancel.
+        token.on_cancel(handle.cancel_hook());
+        let outcome = if timeout.is_zero() {
+            let outcome = handle.wait();
+            if token.is_cancelled() {
+                return Attempt::Cancelled;
+            }
+            Some(outcome)
+        } else {
+            handle.wait_timeout(timeout)
+        };
+        match outcome {
+            Some(LlmOutcome::Done(done)) if remote => Attempt::Remote {
+                text: finish(done.text),
+                compute_ms: done.stats.ms,
+                wall_ms: elapsed_ms(started),
+            },
+            Some(LlmOutcome::Done(done)) => Attempt::Done(finish(done.text)),
             Some(LlmOutcome::Cancelled) => Attempt::Cancelled,
             Some(LlmOutcome::Failed(failure)) => Attempt::Failed(failure.code),
             None => {
                 // The old text stays now; the worker settles the cancel on its own time.
-                handle.cancel();
+                self.client.cancel(id);
                 if token.is_cancelled() {
                     Attempt::Cancelled
                 } else {
@@ -971,6 +1247,7 @@ mod tests {
             &(Arc::new(crate::net::endpoint::UreqTransport) as Arc<dyn Transport>),
         )
         .expect("a remote route needs no local file");
+        assert!(cleaner.spec.gpu);
         assert_eq!(
             cleaner.clean("hello", &[], TIMEOUT, &CancelToken::default()),
             Attempt::Failed(LLM_UNAVAILABLE.into())
@@ -1088,6 +1365,35 @@ mod tests {
         );
     }
 
+    #[test]
+    fn cancellation_wakes_startup_and_indefinite_cleanup() {
+        let (client, cleaner) = idle_cleaner("s1-mini", Tuned::built_in(Profile::General));
+        let token = CancelToken::default();
+        let wake = client.clone();
+        token.on_cancel(move || wake.wake_waiters());
+        let (started, waiting) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let waiter = scope.spawn(|| {
+                client.wait_for(Duration::from_secs(1), |_| {
+                    started.send(()).unwrap();
+                    token.is_cancelled()
+                })
+            });
+            waiting.recv().unwrap();
+            let start = Instant::now();
+            token.cancel();
+            assert!(waiter.join().unwrap());
+            assert!(start.elapsed() < Duration::from_millis(45));
+        });
+        let start = Instant::now();
+        assert_eq!(
+            cleaner.clean("text", &[], Duration::ZERO, &token),
+            Attempt::Cancelled
+        );
+        assert!(start.elapsed() < Duration::from_millis(45));
+        client.shutdown();
+    }
+
     fn idle_cleaner(model: &str, profile: Tuned) -> (LlmClient, HostCleaner) {
         use hushpen_engine::{EngineLog, Timing};
         let client = LlmClient::start(sleeping_worker(), Timing::llm(), EngineLog::discard());
@@ -1191,6 +1497,94 @@ mod tests {
         assert_eq!(family_of("qwen3.5-2b"), PromptFamily::Qwen35);
     }
 
+    #[test]
+    fn custom_profiles_keep_their_name_and_edits_until_deleted() {
+        use serde_json::json;
+        let tmp = tempfile::tempdir().unwrap();
+        let data = hushpen_store::data_dir::DataDir::open(tmp.path().join("data")).unwrap();
+        let storage = crate::storage::open(data).unwrap();
+        assert!(
+            storage
+                .settings
+                .set(PROFILE_SETTING, json!("custom-01"))
+                .is_err()
+        );
+        storage
+            .settings
+            .set(
+                PROFILE_EDITS_SETTING,
+                json!({"general.prompt": "Edited General."}),
+            )
+            .unwrap();
+
+        let (custom, edits) = add_profile(&storage, " Client notes ").unwrap();
+        assert_eq!(custom, Profile::Custom(1));
+        assert_eq!(profile_of(&storage, custom).profile, Profile::General);
+        storage.settings.set(PROFILE_EDITS_SETTING, edits).unwrap();
+        storage
+            .settings
+            .set(PROFILE_SETTING, json!(custom.key()))
+            .unwrap();
+        assert_eq!(selected_profile(&storage), custom);
+        assert_eq!(profile_label(&storage, custom), "Client notes");
+        assert_eq!(profile(&storage), Tuned::built_in(custom));
+        for name in [
+            " ",
+            "CLIENT NOTES",
+            "GENERAL",
+            "Bad\nname",
+            &"語".repeat(41),
+        ] {
+            assert!(add_profile(&storage, name).is_err(), "{name:?}");
+        }
+
+        let mut tuned = profile(&storage);
+        tuned.prompt = "Format my client notes.".into();
+        tuned.controls.styling = hushpen_core::llm_prompt::Styling::Casual;
+        let mut edits = edits_with(&storage, &tuned);
+        edits["custom-10.name"] = json!("Other notes");
+        edits["custom-2.name"] = json!("More notes");
+        storage.settings.set(PROFILE_EDITS_SETTING, edits).unwrap();
+        assert_eq!(profile(&storage), tuned);
+        assert_eq!(
+            profiles_with_labels(&storage)
+                .skip(Profile::ALL.len())
+                .map(|(tuned, label)| (tuned.profile, label))
+                .collect::<Vec<_>>(),
+            [
+                (custom, "Client notes".into()),
+                (Profile::Custom(2), "More notes".into()),
+                (Profile::Custom(10), "Other notes".into()),
+            ]
+        );
+        let reset = edits_with(&storage, &Tuned::built_in(custom));
+        assert_eq!(reset["custom-1.name"], "Client notes");
+        assert!(reset.get("custom-1.prompt").is_none());
+        assert!(reset.get("custom-1.styling").is_none());
+
+        assert!(remove_profile(&storage, Profile::General).is_err());
+        let edits = remove_profile(&storage, custom).unwrap();
+        assert!(
+            !edits
+                .as_object()
+                .unwrap()
+                .keys()
+                .any(|key| key.starts_with("custom-1."))
+        );
+        assert_eq!(edits["custom-10.name"], "Other notes");
+        storage.settings.set(PROFILE_EDITS_SETTING, edits).unwrap();
+        assert_eq!(selected_profile(&storage), Profile::General);
+        assert_eq!(profile(&storage).prompt, "Edited General.");
+
+        let (higher, edits) = add_profile(&storage, " New notes ").unwrap();
+        assert_eq!(higher, Profile::Custom(11));
+        storage.settings.set(PROFILE_EDITS_SETTING, edits).unwrap();
+        let edits = remove_profile(&storage, higher).unwrap();
+        storage.settings.set(PROFILE_EDITS_SETTING, edits).unwrap();
+        let (next, _) = add_profile(&storage, "New notes").unwrap();
+        assert_eq!(next, Profile::Custom(12));
+    }
+
     /// A model with S1-mini's limit in words: prompt and answer share `context` words, so a long
     /// prompt gets only the first words of its answer, as the 10 minute dictation did.
     struct Limited {
@@ -1277,6 +1671,20 @@ mod tests {
             &Progress::default(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn remote_pieces_count_compute_even_when_the_guard_rejects_the_answer() {
+        let fake = Fake::answering(Attempt::Remote {
+            text: String::new(),
+            compute_ms: 20,
+            wall_ms: 27,
+        });
+        let record = go_with(&fake, &ten_minutes());
+        let count = fake.seen.lock().unwrap().len() as u64;
+        assert!(count > 1);
+        assert_eq!(record.timing.compute_ms, Some(count * 20));
+        assert_eq!(record.timing.network_ms, Some(count * 7));
     }
 
     #[test]

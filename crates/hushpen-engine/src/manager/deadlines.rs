@@ -97,8 +97,17 @@ impl Manager {
     pub(super) fn next_wakeup(&self) -> Option<Instant> {
         let mut next: Option<Instant> = None;
         let mut consider = |at: Instant| next = Some(next.map_or(at, |next| next.min(at)));
-        if self.remote_upload.is_some() {
-            consider(Instant::now() + std::time::Duration::from_millis(25));
+        if let Some(upload) = &self.remote_upload {
+            consider(upload.deadline);
+            if upload.more {
+                consider(Instant::now());
+            } else if upload.watcher.is_none() {
+                // Preserve live streaming on filesystems without native notifications.
+                consider(Instant::now() + std::time::Duration::from_millis(25));
+            } else {
+                // Backup for a watcher that lags or misses events (see server::WATCH_BACKUP).
+                consider(Instant::now() + crate::server::WATCH_BACKUP);
+            }
         }
         match &self.running {
             None => {

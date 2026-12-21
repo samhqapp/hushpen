@@ -1,9 +1,10 @@
 //! A live edit addresses one accessibility element. No key is sent to the front app.
 
 use super::guard::{self, MacProbe, attribute};
-use crate::insert::{LiveError, LiveSpan, Target};
+use crate::insert::{FieldWatch, LiveError, LiveSpan, Target};
 use core_foundation::array::CFArray;
 use core_foundation::base::{CFRange, CFType, CFTypeID, CFTypeRef, TCFType};
+use core_foundation::boolean::CFBoolean;
 use core_foundation::string::{CFString, CFStringRef};
 use hushpen_core::insert::guard::check;
 use std::ffi::c_void;
@@ -19,6 +20,7 @@ const NO_VALUE: i32 = -25212;
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     fn AXUIElementGetPid(element: CFTypeRef, pid: *mut i32) -> i32;
+    fn AXUIElementCreateApplication(pid: i32) -> CFTypeRef;
     fn AXValueGetTypeID() -> CFTypeID;
     fn AXValueCreate(kind: u32, value: *const c_void) -> CFTypeRef;
     fn AXValueGetValue(value: CFTypeRef, kind: u32, output: *mut c_void) -> u8;
@@ -105,10 +107,71 @@ fn editable_focus(target: &Target) -> Option<CFType> {
         return None;
     }
     let field = focused(target)?;
-    match guard::read_attribute(&field, "AXSubrole") {
-        Ok(value) if value.downcast::<CFString>()? != "AXSecureTextField" => Some(field),
-        Err(ATTRIBUTE_UNSUPPORTED | NO_VALUE) => Some(field),
-        _ => None,
+    let subrole = guard::read_attribute(&field, "AXSubrole")
+        .map(|value| value.downcast::<CFString>().map(|role| role.to_string()));
+    plain_field(subrole).then_some(field)
+}
+
+/// Whether a field with this AXSubrole may be read or written: never a secure (password) field,
+/// and a field without a subrole is a plain one.
+fn plain_field(subrole: Result<Option<String>, i32>) -> bool {
+    match subrole {
+        Ok(Some(role)) => role != "AXSecureTextField",
+        Ok(None) => false,
+        Err(code) => matches!(code, ATTRIBUTE_UNSUPPORTED | NO_VALUE),
+    }
+}
+
+struct Watched {
+    target: Target,
+    field: CFType,
+}
+
+// SAFETY: as for Span, the only CF object kept is an AXUIElement, and the watch has one owner.
+unsafe impl Send for Watched {}
+
+/// Starts reading the focused field after a paste. A field whose AXValue cannot be read, as in
+/// some Electron apps, gives `None`, so the watch ends quietly before it starts.
+pub(super) fn watch(target: &Target) -> Option<Box<dyn FieldWatch>> {
+    let readable = || {
+        let field = editable_focus(target)?;
+        text(&field, "AXValue").map(|_| field)
+    };
+    // A freshly started Electron or Chromium app keeps its web text out of the AX tree until a
+    // client asks for it; ask once, then read again.
+    let field = readable().or_else(|| {
+        expose_web_text(i32::try_from(target.window?).ok()?);
+        readable()
+    })?;
+    Some(Box::new(Watched {
+        target: target.clone(),
+        field,
+    }))
+}
+
+/// Sets AXManualAccessibility on the app, the switch Electron reads to build its AX tree (Chromium
+/// builds it on the first full AX client either way). Other apps ignore the unknown attribute.
+fn expose_web_text(pid: i32) {
+    // SAFETY: "Create" returns a +1 reference that the wrapper owns.
+    let raw = unsafe { AXUIElementCreateApplication(pid) };
+    if raw.is_null() {
+        return;
+    }
+    let app = unsafe { CFType::wrap_under_create_rule(raw) };
+    guard::with_timeout(&app, guard::AX_TIMEOUT_SECONDS);
+    set(
+        &app,
+        "AXManualAccessibility",
+        CFBoolean::true_value().as_CFTypeRef(),
+    );
+}
+
+impl FieldWatch for Watched {
+    fn read(&self) -> Option<String> {
+        if editable_focus(&self.target).as_ref() != Some(&self.field) {
+            return None;
+        }
+        text(&self.field, "AXValue")
     }
 }
 
@@ -299,6 +362,16 @@ impl LiveSpan for Span {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn secure_fields_are_never_read_or_written() {
+        assert!(!plain_field(Ok(Some("AXSecureTextField".into()))));
+        assert!(!plain_field(Ok(None)), "a subrole that is not text");
+        assert!(!plain_field(Err(CANNOT_COMPLETE)), "the app did not answer");
+        assert!(plain_field(Ok(Some("AXSearchField".into()))));
+        assert!(plain_field(Err(ATTRIBUTE_UNSUPPORTED)));
+        assert!(plain_field(Err(NO_VALUE)));
+    }
 
     #[test]
     fn caret_offsets_include_only_complete_unicode_scalars() {

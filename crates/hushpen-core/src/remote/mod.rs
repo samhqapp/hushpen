@@ -62,11 +62,6 @@ impl Fallback {
     }
 }
 
-/// Devices that need no probe: this computer, and online cleanup, which a call tests.
-fn always_ready(id: &str) -> bool {
-    id == THIS_COMPUTER || id == ONLINE
-}
-
 /// Try overlay addresses before the SSH hostname and the host's offered address.
 pub fn ssh_pair_hosts(hostname: Option<&str>, tailscale: &str, offered_host: &str) -> Vec<String> {
     let mut hosts = Vec::new();
@@ -124,42 +119,68 @@ impl Serves {
     }
 }
 
-/// The local device can only be removed through the local-model switch.
+/// Devices in the order they should be tried. An empty route refuses jobs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Route {
     ids: Vec<String>,
+    endpoints: BTreeSet<String>,
 }
 
 impl Route {
     pub fn new(ids: Vec<String>, no_local_models: bool) -> Self {
         let mut seen = BTreeSet::new();
-        let mut ids: Vec<_> = ids
+        let ids = ids
             .into_iter()
-            .filter(|id| !id.is_empty() && id != THIS_COMPUTER && seen.insert(id.clone()))
+            .filter(|id| !id.is_empty() && (!no_local_models || id != THIS_COMPUTER))
+            .filter(|id| seen.insert(id.clone()))
             .collect();
-        if !no_local_models {
-            ids.push(THIS_COMPUTER.to_owned());
+        Self {
+            ids,
+            endpoints: BTreeSet::new(),
         }
-        Self { ids }
+    }
+
+    pub fn with_endpoints(mut self, ids: impl Iterator<Item = String>) -> Self {
+        self.endpoints.extend(ids);
+        self
+    }
+
+    pub fn remaining(&self, attempted: &BTreeSet<String>) -> Self {
+        let mut route = self.clone();
+        route.ids.retain(|id| !attempted.contains(id));
+        route
+    }
+
+    fn always_ready(&self, id: &str) -> bool {
+        id == THIS_COMPUTER || id == ONLINE || self.endpoints.contains(id)
     }
 
     pub fn ids(&self) -> &[String] {
         &self.ids
     }
 
-    pub fn move_device(&mut self, id: &str, up: bool) -> bool {
-        if id == THIS_COMPUTER {
+    pub fn remove(&mut self, id: &str) -> bool {
+        let len = self.ids.len();
+        self.ids.retain(|item| item != id);
+        self.ids.len() != len
+    }
+
+    pub fn insert_at(&mut self, id: String, index: usize) -> bool {
+        if id.is_empty() || self.ids.contains(&id) {
             return false;
         }
+        self.ids.insert(index.min(self.ids.len()), id);
+        true
+    }
+
+    pub fn move_device(&mut self, id: &str, up: bool) -> bool {
         let Some(index) = self.ids.iter().position(|item| item == id) else {
             return false;
         };
         let target = if up {
             index.checked_sub(1)
         } else {
-            index
-                .checked_add(1)
-                .filter(|index| self.ids.get(*index).is_some_and(|id| id != THIS_COMPUTER))
+            (index + 1 < self.ids.len()).then_some(index + 1)
         };
         if let Some(target) = target {
             self.ids.swap(index, target);
@@ -168,21 +189,12 @@ impl Route {
         false
     }
 
-    /// Puts `id` at `index`, as a drag does. An index past the other devices puts it last
-    /// among them, so this computer stays last.
+    /// Puts `id` at `index`, clamping drops past the end to the last row.
     pub fn move_to(&mut self, id: &str, index: usize) -> bool {
-        if id == THIS_COMPUTER {
-            return false;
-        }
         let Some(from) = self.ids.iter().position(|item| item == id) else {
             return false;
         };
-        let movable = self
-            .ids
-            .iter()
-            .filter(|item| *item != THIS_COMPUTER)
-            .count();
-        let to = index.min(movable - 1);
+        let to = index.min(self.ids.len() - 1);
         if to == from {
             return false;
         }
@@ -205,7 +217,7 @@ pub enum Refusal {
 
 impl Refusal {
     pub fn message(self) -> &'static str {
-        "No device is ready. Models are disabled on this computer."
+        "No device in the route is ready. Check Devices or add This computer to the list."
     }
 }
 
@@ -213,7 +225,9 @@ pub fn pick(route: &Route, health: &BTreeMap<String, Health>, now: u64) -> Choic
     route
         .ids
         .iter()
-        .find(|id| always_ready(id) || health.get(*id).is_some_and(|health| health.ready(now)))
+        .find(|id| {
+            route.always_ready(id) || health.get(*id).is_some_and(|health| health.ready(now))
+        })
         .map(|id| Choice::Device(id.clone()))
         .unwrap_or(Choice::Refuse(Refusal::NoReadyDevice))
 }
@@ -225,7 +239,7 @@ pub fn next_probe<'a>(
     now: u64,
 ) -> Option<&'a str> {
     for id in route.ids() {
-        if always_ready(id) || health.get(id).is_some_and(|health| health.ready(now)) {
+        if route.always_ready(id) || health.get(id).is_some_and(|health| health.ready(now)) {
             return None;
         }
         if health.get(id).is_none_or(|health| health.probe_due(now)) {

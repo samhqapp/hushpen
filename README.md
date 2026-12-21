@@ -17,7 +17,8 @@
 <p align="center">
   <a href="https://github.com/samhqapp/hushpen/releases/latest"><b>Download</b></a> &nbsp;·&nbsp;
   <a href="https://hushpen.samhq.app/">Website</a> &nbsp;·&nbsp;
-  <a href="https://github.com/samhqapp/hushpen/issues">Report a problem</a>
+  <a href="https://forum.samhq.app/">Report a problem</a> ·
+  <a href="mailto:support@samhq.app">Email support</a>
 </p>
 
 <p align="center">

@@ -8,12 +8,17 @@
 # Builds the debug app (features test-automation and update-test-feed; the debug app is never shipped), hookctl, and the hushpen-asr, hushpen-llm, and hushpen-tts workers for the harness platform (linux/arm64 unless HUSHPEN_PLATFORM says otherwise) in the hushpen-build
 # container and copies them to $HUSHPEN_ROOT/harness-bin, the folder every slot mounts as /app.
 # `cargo xtask tts-runtime` puts the pinned sherpa-onnx and ONNX Runtime libraries there too, which
-# the voice worker opens (Chatterbox needs libonnxruntime.so). The repo mounts read-only. Heavy (4 CPUs): counts as 2 busy slots.
+# the voice worker opens (sherpa-onnx needs libonnxruntime.so). The repo mounts read-only. Heavy (4 CPUs): counts as 2 busy slots.
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 docker image inspect "$HARNESS_IMAGE" >/dev/null 2>&1 || die "no image $HARNESS_IMAGE; run harness-image"
 mkdir -p "$HARNESS_BIN" "$HARNESS_TARGET" "$HUSHPEN_ROOT/tmp-linux" \
   "$HUSHPEN_ROOT/cargo-home-linux/registry" "$HUSHPEN_ROOT/cargo-home-linux/git"
+# The container has no key for samhq-telemetry-rs, so this machine fetches the crates first.
+# Under CI's sudo there is no cargo here; ci.yml has already fetched them.
+if command -v cargo >/dev/null; then
+  (cd "$HUSHPEN_REPO" && CARGO_HOME="$HUSHPEN_ROOT/cargo-home-linux" cargo fetch --locked) || die "cargo fetch failed"
+fi
 docker rm -f hushpen-build >/dev/null 2>&1
 docker run --rm --platform "$HARNESS_PLATFORM" --name hushpen-build --cpus 4 --memory 6g \
   -v "$HUSHPEN_REPO:/src:ro" \

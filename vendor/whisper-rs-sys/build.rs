@@ -106,23 +106,18 @@ fn main() {
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let whisper_root = out.join("whisper.cpp");
 
-    std::fs::create_dir_all(&whisper_root).unwrap();
-    // Refresh the build copy when the vendored source changes, not just on a clean build.
-    fs_extra::dir::copy(
-        "./whisper.cpp",
-        &out,
-        &fs_extra::dir::CopyOptions {
-            overwrite: true,
-            ..Default::default()
-        },
-    )
-    .unwrap_or_else(|e| {
-        panic!(
-            "Failed to copy whisper sources into {}: {}",
-            whisper_root.display(),
-            e
-        )
-    });
+    // Keep mtimes for unchanged headers so CMake can reuse CUDA objects on retry.
+    let sources = fs_extra::dir::get_dir_content("whisper.cpp").expect("list whisper sources");
+    for directory in sources.directories {
+        std::fs::create_dir_all(out.join(directory)).expect("create whisper build directory");
+    }
+    for source in sources.files {
+        let dest = out.join(&source);
+        let contents = std::fs::read(&source).unwrap_or_else(|e| panic!("read {source}: {e}"));
+        if !std::fs::read(&dest).is_ok_and(|old| old == contents) {
+            std::fs::copy(&source, dest).unwrap_or_else(|e| panic!("copy {source}: {e}"));
+        }
+    }
 
     if env::var("WHISPER_DONT_GENERATE_BINDINGS").is_ok() {
         let _: u64 = std::fs::copy("src/bindings.rs", out.join("bindings.rs"))

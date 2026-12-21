@@ -35,6 +35,7 @@
     copied: { text: 'Copied', name: 'Copied' },
     cancelled: { L: 'xmark', R: 'recover', text: 'Cancelled', name: 'Cancelled, with Recover' },
     error: { L: 'err', R: 'hist', text: 'No speech heard', name: 'Nothing heard' },
+    reading: { wave: 'listen', w: 118, name: 'Reading aloud' },
   };
   const size = S => {
     if (S.w) return [S.w, S.h || 28];

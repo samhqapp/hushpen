@@ -64,7 +64,7 @@ pub const SECTIONS: &[Section] = &[
     Section {
         id: "onnxruntime",
         title: "ONNX Runtime",
-        note: "Model runtime the hushpen-tts voice worker loads for sherpa-onnx and for the Chatterbox voices (Microsoft, https://github.com/microsoft/onnxruntime, version 1.28.2). MIT license. The third-party notices of the library follow its own license.",
+        note: "Model runtime the hushpen-tts voice worker loads for sherpa-onnx (Microsoft, https://github.com/microsoft/onnxruntime, version 1.28.2). MIT license. The third-party notices of the library follow its own license.",
         texts: &[
             "packaging/licenses/manual/mit-onnxruntime.txt",
             "packaging/licenses/manual/onnxruntime-notices.txt",
@@ -151,14 +151,26 @@ pub const SECTIONS: &[Section] = &[
     Section {
         id: "kokoro-model",
         title: "Kokoro voice model",
-        note: "The voice model Hushpen downloads on request for Read aloud: Kokoro 82M, int8 build (by hexgrad, from https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0). Apache License 2.0.",
+        note: "The voice model Hushpen downloads on request for Read aloud: Kokoro 82M by hexgrad: the int8/float16 weights from https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX, the voices and tokens from https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0. Apache License 2.0.",
         texts: &[APACHE],
     },
     Section {
-        id: "chatterbox-models",
-        title: "Chatterbox voice models",
-        note: "The voice models Hushpen downloads on request for Read aloud: Chatterbox Turbo and Chatterbox Nano by Resemble AI (https://github.com/resemble-ai/chatterbox), as ONNX builds with 4-bit weights from https://huggingface.co/ResembleAI/chatterbox-turbo-ONNX and https://huggingface.co/Masterx/chatterbox-nano-ONNX, with the default voice clip from https://huggingface.co/onnx-community/chatterbox-ONNX. MIT license.",
-        texts: &["packaging/licenses/manual/mit-chatterbox.txt"],
+        id: "misaki",
+        title: "misaki",
+        note: "English text-to-phoneme rules the hushpen-tts voice worker ports to Rust, and the American and British pronunciation lexicons it bundles (us_gold, us_silver, gb_gold, gb_silver): misaki 0.9.4 by hexgrad, https://github.com/hexgrad/misaki. Apache License 2.0.",
+        texts: &[APACHE],
+    },
+    Section {
+        id: "pos-tagger",
+        title: "Part-of-speech tagger",
+        note: "The word-class tagger that picks how Read aloud says words such as read, live, and record, built into the hushpen-tts worker. Hushpen trained its weights on public-domain Project Gutenberg books tagged by spaCy en_core_web_sm 3.8.0 (ExplosionAI GmbH, https://github.com/explosion/spacy-models), MIT license.",
+        texts: &["packaging/licenses/manual/mit-spacy-en-core-web-sm.txt"],
+    },
+    Section {
+        id: "g2p-model",
+        title: "Unknown-word pronunciation model",
+        note: "The model that gives Read aloud the sounds of words no word list has, such as names, built into the hushpen-tts worker. Hushpen trained it on two word lists: misaki's US gold and silver lexicons by hexgrad (https://github.com/hexgrad/misaki), Apache License 2.0, and the Carnegie Mellon Pronouncing Dictionary (https://github.com/cmusphinx/cmudict), whose license follows.",
+        texts: &[APACHE, "packaging/licenses/manual/bsd-cmudict.txt"],
     },
 ];
 
@@ -283,7 +295,8 @@ mod tests {
     fn section_ids_are_unique() {
         let ids: BTreeSet<_> = SECTIONS.iter().map(|s| s.id).collect();
         assert_eq!(ids.len(), SECTIONS.len());
-        assert_eq!(SECTIONS.len(), 20);
+        assert_eq!(SECTIONS.len(), 22);
+        assert!(ids.contains("g2p-model"));
         assert!(ids.contains("permissionflow"));
     }
 

@@ -3,10 +3,11 @@
 
 use super::History;
 use super::panel::{
-    audio_note, banner, engine_name, format_buttons, is_import, is_read, meta, notice_row, outcome,
-    seconds, when,
+    append_outcome, audio_note, banner, clip_duration, elapsed_seconds, engine_name,
+    format_buttons, is_import, is_read, meta_line, notice_row, outcome, source, when,
 };
 use super::playback::{self, KEY_STEP_MS, PlaybackInfo};
+use super::transcript::{Preview, Trigger};
 use crate::controller::ReprocessState;
 use crate::hook;
 use crate::theme::{self, BUTTON, Palette, StyledType, radius, size, space};
@@ -16,12 +17,47 @@ use gpui_kit::assets::IconName;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Entity, FocusHandle, InteractiveElement, IntoElement,
     KeyDownEvent, ParentElement, Pixels, Role, StatefulInteractiveElement, Styled, Window, div, px,
-    transparent_black,
 };
 use hushpen_core::{catalog, language};
 use hushpen_store::history::Row;
 use std::cell::Cell;
 use std::rc::Rc;
+
+pub(super) fn detail_header_parts(row: &Row) -> Vec<String> {
+    let mut parts = vec![when(row.created_at)];
+    parts.extend(source(row));
+    append_outcome(row, &mut parts);
+    parts
+}
+
+pub(super) fn timing_rows(row: &Row) -> Vec<(&'static str, &'static str, String)> {
+    let mut rows = Vec::new();
+    if row.duration_ms > 0 {
+        let label = if is_read(row) || is_import(row) {
+            "Clip duration"
+        } else {
+            "You spoke"
+        };
+        rows.push(("duration", label, clip_duration(row.duration_ms)));
+    }
+    let total = row.process_ms.filter(|&ms| ms > 0);
+    let budget = super::timing::wait_budget(total, super::timing::stages(row).map(|s| s.ms));
+    for stage in super::timing::stages(row) {
+        let mut value = elapsed_seconds(stage.ms);
+        if let Some(ms) = budget {
+            value.push_str(&format!(" ({}% of wait)", stage.percent(ms)));
+        }
+        rows.push((stage.key, stage.label, value));
+    }
+    if let Some(ms) = total {
+        rows.push((
+            "processing",
+            "Total wait",
+            format!("{} after you stopped speaking", elapsed_seconds(ms)),
+        ));
+    }
+    rows
+}
 
 /// The name the Models view gives a speech model, or the id when the catalog lacks it.
 fn model_name(id: &str) -> String {
@@ -60,6 +96,7 @@ struct Icon {
 /// in the order they are drawn.
 pub(super) fn detail_view(
     history: &Entity<History>,
+    preview: &Entity<Preview>,
     row: Row,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
@@ -262,7 +299,11 @@ pub(super) fn detail_view(
                 Some(&back_focus),
                 back,
             ))
-            .child(ui::secondary(palette).flex_1().min_w_0().child(meta(&row)))
+            .child(
+                meta_line(palette, detail_header_parts(&row), None)
+                    .flex_1()
+                    .min_w_0(),
+            )
             .child(buttons(copy_buttons))
             .into_any_element(),
         ui::row(palette)
@@ -322,7 +363,6 @@ pub(super) fn detail_view(
             ("engine", "Engine", row.model_id.as_deref().map(engine_name)),
             ("voice", "Voice", row.source_name.clone()),
             ("language", "Language", language),
-            ("duration", "Duration", Some(seconds(row.duration_ms))),
             ("when", "When", Some(when(row.created_at))),
         ]
     } else {
@@ -338,7 +378,6 @@ pub(super) fn detail_view(
                     .as_deref()
                     .map(hushpen_platform::app_name::display_name),
             ),
-            ("duration", "Duration", Some(seconds(row.duration_ms))),
             ("model", "Model", row.model_id.as_deref().map(model_name)),
             ("language", "Language", language),
             ("status", "Result", Some(status)),
@@ -346,7 +385,6 @@ pub(super) fn detail_view(
         ]
     };
     for (key, label, value) in fields {
-        // The AI row appears only when there is AI text.
         if key == "llm" && value.is_none() {
             continue;
         }
@@ -360,7 +398,19 @@ pub(super) fn detail_view(
         } else {
             None
         };
-        rows.push(field(palette, key, label, value, trailing));
+        rows.push(if matches!(key, "raw" | "rule" | "llm" | "final") {
+            transcript_field(
+                palette,
+                (history, preview),
+                &row.id,
+                key,
+                label,
+                value,
+                trailing,
+            )
+        } else {
+            field(palette, key, label, value, trailing)
+        });
     }
     if is_import(&row) {
         rows.push(field(
@@ -376,8 +426,10 @@ pub(super) fn detail_view(
                 clock(segment.start_ms),
                 clock(segment.end_ms)
             );
-            rows.push(field(
+            rows.push(transcript_field(
                 palette,
+                (history, preview),
+                &row.id,
                 &format!("segment.{index}"),
                 &label,
                 Some(segment.text.clone()),
@@ -385,7 +437,74 @@ pub(super) fn detail_view(
             ));
         }
     }
-    ui::group(hook::id("history", "detail"), palette, rows).into_any_element()
+    let facts = ui::group(hook::id("history", "detail"), palette, rows);
+    let timing = timing_rows(&row);
+    if timing.is_empty() {
+        return facts.into_any_element();
+    }
+    let fields = timing
+        .into_iter()
+        .map(|(key, label, value)| field(palette, key, label, Some(value), None))
+        .collect();
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .gap(px(space::LG))
+        .child(facts)
+        .child(ui::titled_section(
+            palette,
+            hook::id("history", "timing.heading"),
+            "Timing",
+            ui::group(hook::id("history", "timing"), palette, fields),
+            None,
+        ))
+        .into_any_element()
+}
+
+fn transcript_field(
+    palette: Palette,
+    (history, preview): (&Entity<History>, &Entity<Preview>),
+    row_id: &str,
+    key: &str,
+    label: &str,
+    value: Option<String>,
+    trailing: Option<AnyElement>,
+) -> AnyElement {
+    let value = match value {
+        Some(text) if !text.is_empty() => text,
+        other => return field(palette, key, label, other, trailing),
+    };
+    let full: gpui_kit::SharedString = value.into();
+    ui::row(palette)
+        .id(hook::id("history", &format!("detail.{key}.row")))
+        .test_support()
+        .gap(px(space::LG))
+        .child(
+            div()
+                .flex_none()
+                .whitespace_nowrap()
+                .child(label.to_owned()),
+        )
+        .child(Trigger {
+            preview: preview.clone(),
+            history: history.clone(),
+            key: hook::id(row_id, key),
+            id: hook::id("history", &format!("detail.{key}")),
+            palette,
+            shortened: false,
+            display: full.clone(),
+            full,
+            element: div()
+                .min_w_0()
+                .truncate()
+                .text_right()
+                .text_color(palette.label_secondary),
+            interactive: true,
+            suppressed: ui::is_covered(),
+        })
+        .children(trailing)
+        .into_any_element()
 }
 
 /// What the export controls of the detail view need from the view.
@@ -494,14 +613,12 @@ fn player_row(palette: Palette, history: &Entity<History>, id: &str, player: Pla
                 .flex_1()
                 .min_w_0()
                 .h(px(size::BUTTON_HEIGHT))
-                .px(px(size::FOCUS_RING))
+                .px(px(space::XS))
                 .flex()
                 .items_center()
                 .rounded(px(radius::BUTTON))
-                .border_2()
-                .border_color(transparent_black())
                 .cursor_pointer()
-                .focus_visible(move |style| style.border_color(palette.accent))
+                .focus_visible(move |style| style.bg(palette.focus()))
                 .on_click(seek_to)
                 .on_key_down(seek_by_key)
                 .child(track),

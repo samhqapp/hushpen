@@ -81,8 +81,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
             // Absolute: the packager runs the sign script from inside the work folder.
             "--out" => {
                 options.out = Some(
-                    std::path::absolute(value("--out")?)
-                        .map_err(|e| format!("bad --out: {e}"))?,
+                    std::path::absolute(value("--out")?).map_err(|e| format!("bad --out: {e}"))?,
                 )
             }
             "--skip-build" => options.skip_build = true,

@@ -109,6 +109,21 @@ pub trait Inserter: Send + Sync {
     fn undo(&self, _target: &Target) -> Result<(), UndoError> {
         Err(UndoError::Unavailable)
     }
+
+    /// Starts reading the focused field of `target` after a paste, to learn a word the user
+    /// fixes there. `None` for a secure field, another app in front, or a field whose text
+    /// cannot be read. Call it off the main thread.
+    // shortcut: only macOS reads the field (AXValue); Linux and Windows learn nothing until
+    // AT-SPI and UI Automation text reads are added for them.
+    fn watch(&self, _target: &Target) -> Option<Box<dyn FieldWatch>> {
+        None
+    }
+}
+
+/// The field a paste went into, read again while it keeps the focus. The text stays in memory.
+pub trait FieldWatch: Send {
+    /// The field text now, or `None` once the focus moved or the text cannot be read.
+    fn read(&self) -> Option<String>;
 }
 
 /// The checks before an undo key: the same window still has the focus, and it is no terminal.

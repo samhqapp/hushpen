@@ -147,10 +147,13 @@ mod mac {
             #[unsafe(method(handleReopen:reply:))]
             fn handle_reopen(&self, _event: &AnyObject, _reply: &AnyObject) {
                 let app = NSApplication::sharedApplication(self.mtm());
-                let visible = app.windows().iter().any(|window| window.isVisible());
                 if let Some(delegate) = app.delegate() {
-                    let _: Bool = unsafe {
-                        msg_send![&*delegate, applicationShouldHandleReopen: &*app, hasVisibleWindows: Bool::new(visible)]
+                    // GPUI runs the reopen callback only when told no window is visible. The flow
+                    // bar panels are always visible, so a true here drops the reopen and the hidden
+                    // main window never comes back. `main_window::reopened` decides on its own.
+                    // GPUI's method returns void; reading a BOOL panics in debug builds.
+                    let _: () = unsafe {
+                        msg_send![&*delegate, applicationShouldHandleReopen: &*app, hasVisibleWindows: Bool::NO]
                     };
                 }
             }

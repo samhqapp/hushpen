@@ -14,7 +14,7 @@ use crate::session::SessionWriter;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -114,7 +114,7 @@ pub struct Capture {
     pub(crate) feeding: Arc<AtomicBool>,
     started: Instant,
     /// Milliseconds after `started` of the newest microphone delivery the worker wrote, plus 1.
-    mic_seen: Arc<AtomicU64>,
+    mic_seen: Seen,
     /// The boost of the microphone, as the bits of an `f32`.
     gain: Arc<AtomicU32>,
     /// The enhance of the microphone, as [`Enhance::to_bits`].
@@ -157,7 +157,7 @@ impl Capture {
             std::fs::create_dir_all(parent)?;
         }
         let writer = SessionWriter::create(&path)?;
-        let mic_seen = Arc::new(AtomicU64::new(0));
+        let mic_seen = Seen::default();
         let seen = Arc::clone(&mic_seen);
         let gain = Arc::new(AtomicU32::new(1.0_f32.to_bits()));
         let boost = Arc::clone(&gain);
@@ -223,12 +223,14 @@ impl Capture {
     /// held when the user stopped is in the file instead of being replaced by padding.
     fn drain_tail(&self) {
         let asked_ms = self.started.elapsed().as_millis() as u64;
-        let give_up = Instant::now() + TAIL_DRAIN_MAX;
-        while self.mic_seen.load(Ordering::SeqCst) <= asked_ms && Instant::now() < give_up {
-            thread::sleep(Duration::from_millis(5));
-        }
+        let (seen, delivered) = &*self.mic_seen;
+        let seen = seen.lock().unwrap_or_else(|p| p.into_inner());
+        let _ = delivered.wait_timeout_while(seen, TAIL_DRAIN_MAX, |seen| *seen <= asked_ms);
     }
 }
+
+/// The newest microphone delivery in milliseconds after the start, plus 1, and its wakeup.
+type Seen = Arc<(Mutex<u64>, Condvar)>;
 
 impl Drop for Capture {
     fn drop(&mut self) {
@@ -260,7 +262,7 @@ struct Worker {
     started: Instant,
     /// 16 kHz samples in the file so far.
     written: u64,
-    mic_seen: Arc<AtomicU64>,
+    mic_seen: Seen,
     gain: Arc<AtomicU32>,
     enhance: Arc<AtomicU64>,
     enhancer: Enhancer,
@@ -289,7 +291,7 @@ impl Worker {
             paced,
             started,
             written: 0,
-            mic_seen: Arc::new(AtomicU64::new(0)),
+            mic_seen: Seen::default(),
             gain: Arc::new(AtomicU32::new(1.0_f32.to_bits())),
             enhance: Arc::new(AtomicU64::new(Enhance::OFF.to_bits())),
             enhancer: Enhancer::new(),
@@ -319,7 +321,10 @@ impl Worker {
                     self.ingest(source, rate, channels, &data);
                     if source == Source::Mic {
                         let ms = at.saturating_duration_since(self.started).as_millis() as u64;
-                        self.mic_seen.fetch_max(ms + 1, Ordering::SeqCst);
+                        let (seen, delivered) = &*self.mic_seen;
+                        let mut seen = seen.lock().unwrap_or_else(|p| p.into_inner());
+                        *seen = (*seen).max(ms + 1);
+                        delivered.notify_all();
                     }
                 }
                 Ok(Msg::FeedStart) => {
@@ -422,8 +427,14 @@ impl Worker {
         let written_ms = self.written * 1000 / u64::from(TARGET_RATE);
         let gap_ms = elapsed_ms.saturating_sub(written_ms + chunk_ms);
         if gap_ms > min_gap_ms {
-            let silence = vec![0.0; (gap_ms * u64::from(TARGET_RATE) / 1000) as usize];
-            self.write(&silence);
+            // A sleep or device stall can leave hours to pad.
+            const SILENCE: [f32; 4096] = [0.0; 4096];
+            let mut remaining = gap_ms * u64::from(TARGET_RATE) / 1000;
+            while remaining > 0 && !self.failed {
+                let count = remaining.min(SILENCE.len() as u64);
+                self.write(&SILENCE[..count as usize]);
+                remaining -= count;
+            }
         }
     }
 
@@ -731,6 +742,24 @@ mod tests {
         assert!(
             samples.iter().any(|s| s.abs() > 5_000),
             "the 100 ms the host still held is a tone in the file, not silence"
+        );
+    }
+
+    /// The stop wakes on the late delivery itself; a 5 ms sleep loop used to add up to 5 ms.
+    #[test]
+    fn the_tail_drain_wakes_on_the_delivery_not_on_a_timer() {
+        let dir = tempfile::tempdir().unwrap();
+        let capture =
+            capture_with_slow_host(&dir.path().join("a.wav"), Some(Duration::from_millis(60)));
+        capture.drain_tail();
+        let woke = Instant::now();
+        let seen_ms = *capture.mic_seen.0.lock().unwrap();
+        // `seen_ms` is the delivery time rounded down, plus 1.
+        let delivered = capture.started + Duration::from_millis(seen_ms - 1);
+        let late = woke.saturating_duration_since(delivered);
+        assert!(
+            late < Duration::from_millis(5),
+            "woke {late:?} after the delivery"
         );
     }
 

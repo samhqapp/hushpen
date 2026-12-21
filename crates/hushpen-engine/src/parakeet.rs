@@ -3,11 +3,8 @@
 //! Parakeet always detects its language among its 25. It takes no prompt and has no translate
 //! task. Its C segment spans the whole input, so the transcript is made of its timed words.
 //!
-//! parakeet.cpp checks the abort callback between decoder steps and after the encoder, but its
-//! scheduled encoder graph never gets the callback. One encoder run over a 120 s window takes
-//! about 5 s on an M4 Pro CPU and cannot be stopped. So only the speech the detector finds is
-//! decoded, in spans of at most [`MAX_SPAN`] that end at pauses: one span runs well under a
-//! second on that CPU, which bounds a cancel.
+//! The CPU encoder checks cancellation between graph nodes. GPU work already submitted
+//! can still run to completion, so speech is split at pauses into spans up to [`MAX_SPAN`].
 
 use std::ffi::{CStr, CString, c_void};
 use std::ops::Range;

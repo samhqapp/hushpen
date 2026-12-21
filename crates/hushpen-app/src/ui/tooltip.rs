@@ -18,6 +18,10 @@ thread_local! {
     static COVERED: Cell<bool> = const { Cell::new(false) };
 }
 
+pub(crate) fn is_covered() -> bool {
+    COVERED.get()
+}
+
 /// Runs `build` with the tooltips of what it builds turned off while `covered`. Only builders
 /// that run inside `build` see it, so a view that renders later on its own keeps its tooltips.
 pub fn covered<R>(covered: bool, build: impl FnOnce() -> R) -> R {
@@ -35,6 +39,20 @@ pub fn tooltip<E: StatefulInteractiveElement>(element: E, text: impl Into<Shared
     }
     let text = text.into();
     element.tooltip(move |window, cx| show(text.clone(), window, cx))
+}
+
+/// A custom card with the same sheet suppression and entrance as a text tooltip.
+pub fn tooltip_card<E: StatefulInteractiveElement, V: Render>(
+    element: E,
+    build: impl Fn() -> V + 'static,
+) -> E {
+    if COVERED.get() {
+        return element;
+    }
+    element.tooltip(move |_, cx| {
+        let card = cx.new(|_| build()).into();
+        cx.new(|_| Arrival(card)).into()
+    })
 }
 
 /// Like [`tooltip`], for an element that cuts `text` to one line: the tooltip shows only while

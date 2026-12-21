@@ -17,6 +17,8 @@ const CHECKPOINT_SAMPLES: u64 = TARGET_RATE as u64;
 pub const ORPHAN_MAX_AGE_MS: u64 = 24 * 60 * 60 * 1000;
 
 const BYTES_PER_SAMPLE: u64 = 2;
+// The RIFF size includes 36 bytes of the PCM header. Never wrap it on an untimed capture.
+const MAX_SAMPLES: u64 = (u32::MAX as u64 - 36) / BYTES_PER_SAMPLE;
 
 pub fn spec() -> WavSpec {
     WavSpec {
@@ -29,6 +31,8 @@ pub fn spec() -> WavSpec {
 
 pub struct SessionWriter {
     writer: WavWriter<BufWriter<File>>,
+    #[cfg(windows)]
+    checkpoint: File,
     samples: u64,
     since_checkpoint: u64,
 }
@@ -40,17 +44,26 @@ impl SessionWriter {
             .create_new(true)
             .open(path)
             .map_err(hound::Error::IoError)?;
+        #[cfg(windows)]
+        let checkpoint = file.try_clone()?;
         let mut writer = WavWriter::new(BufWriter::new(file), spec())?;
         // The header is valid from the first moment, even before any audio.
         writer.flush()?;
         Ok(Self {
             writer,
+            #[cfg(windows)]
+            checkpoint,
             samples: 0,
             since_checkpoint: 0,
         })
     }
 
     pub fn write(&mut self, samples: &[f32]) -> Result<(), hound::Error> {
+        if samples.len() as u64 > MAX_SAMPLES - self.samples {
+            return Err(hound::Error::FormatError(
+                "recording reached the WAV size limit",
+            ));
+        }
         for sample in samples {
             let value = (sample.clamp(-1.0, 1.0) * 32767.0).round() as i16;
             self.writer.write_sample(value)?;
@@ -60,6 +73,9 @@ impl SessionWriter {
         if self.since_checkpoint >= CHECKPOINT_SAMPLES {
             self.since_checkpoint = 0;
             self.writer.flush()?;
+            // Windows can defer directory change notifications while the WAV is cached.
+            #[cfg(windows)]
+            self.checkpoint.sync_data()?;
         }
         Ok(())
     }
@@ -330,6 +346,23 @@ mod tests {
         assert_eq!(samples.len(), 8_002);
         assert!(samples[..8_000].iter().all(|&value| value == 0.5));
         assert_eq!(samples[8_000..], [-0.5, 0.25]);
+    }
+
+    #[test]
+    fn the_wav_size_limit_rejects_a_chunk_before_damaging_the_recording() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("limit.wav");
+        let mut writer = SessionWriter::create(&path).unwrap();
+        writer.write(&[0.5]).unwrap();
+        // Simulate the counter near 4 GiB without producing a multi-gigabyte fixture.
+        writer.samples = MAX_SAMPLES - 1;
+        writer.write(&[-0.5]).unwrap();
+        assert!(writer.write(&[0.0]).is_err());
+        writer.finalize().unwrap();
+        let mut reader = SessionReader::open(&path).unwrap();
+        let mut chunk = Vec::new();
+        assert_eq!(reader.read_chunk(&mut chunk).unwrap(), 2);
+        assert_eq!(chunk, [0.5, -0.5]);
     }
 
     #[test]

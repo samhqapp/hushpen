@@ -1,5 +1,5 @@
-//! The opt-in OpenAI-compatible endpoint: which URLs are accepted, the two presets, and the JSON
-//! of the two requests the app sends. No IO here; `hushpen-app/src/net/endpoint.rs` sends them.
+//! Endpoint URL validation, presets, and cleanup request and reply formats.
+//! No IO here; `hushpen-app/src/net/endpoint.rs` sends the requests.
 
 use crate::llm_prompt::clean_output;
 use serde_json::{Value, json};
@@ -101,12 +101,20 @@ pub struct Target {
 }
 
 impl Target {
+    pub fn is_anthropic(&self) -> bool {
+        self.host == "api.anthropic.com"
+    }
+
     pub fn models_url(&self) -> String {
         format!("{}/models", self.base)
     }
 
     pub fn chat_url(&self) -> String {
-        format!("{}/chat/completions", self.base)
+        if self.is_anthropic() {
+            format!("{}/messages", self.base)
+        } else {
+            format!("{}/chat/completions", self.base)
+        }
     }
 }
 
@@ -245,13 +253,40 @@ pub fn reply_text(body: &str) -> Option<String> {
     if choice.get("finish_reason").and_then(Value::as_str) == Some("length") {
         return None;
     }
-    let content = choice.get("message")?.get("content")?.as_str()?;
+    Some(unwrap_transcript(
+        choice.get("message")?.get("content")?.as_str()?,
+    ))
+}
+
+/// Anthropic's Messages API uses a top-level system prompt.
+pub fn messages_body(model: &str, system: &str, user: &str, max_tokens: u32) -> String {
+    json!({
+        "model": model,
+        "max_tokens": max_tokens,
+        "system": system,
+        "messages": [{"role": "user", "content": user}],
+    })
+    .to_string()
+}
+
+/// Reject incomplete replies here as we do for chat completions.
+pub fn messages_reply_text(body: &str) -> Option<String> {
+    let reply: Value = serde_json::from_str(body).ok()?;
+    if reply.get("stop_reason").and_then(Value::as_str) == Some("max_tokens") {
+        return None;
+    }
+    Some(unwrap_transcript(
+        reply.pointer("/content/0/text")?.as_str()?,
+    ))
+}
+
+fn unwrap_transcript(content: &str) -> String {
     let cleaned = clean_output(content);
     let inner = cleaned
         .strip_prefix("<transcript>")
         .map(|rest| rest.strip_suffix("</transcript>").unwrap_or(rest))
         .unwrap_or(&cleaned);
-    Some(inner.trim().replace("&lt;", "<").replace("&gt;", ">"))
+    inner.trim().replace("&lt;", "<").replace("&gt;", ">")
 }
 
 #[cfg(test)]

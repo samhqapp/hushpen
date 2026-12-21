@@ -1,5 +1,5 @@
 //! The macOS menu bar: Hushpen (About, Settings, Hide, Quit), Edit (Undo, Cut, Copy, Paste,
-//! Select All), and Window (Close Window). Other systems have no application menu bar, so
+//! Select All), Window (Close Window), and Help (Forum, email). Other systems have no menu bar, so
 //! [`install`] does nothing there.
 
 use crate::actions::{CloseWindow, HideHushpen, QuitHushpen, ShowAbout, ShowSettings};
@@ -8,6 +8,8 @@ use crate::main_window;
 use gpui_kit::KeyBinding;
 use gpui_kit::component::input::{Copy, Cut, Paste, SelectAll, Undo};
 use gpui_kit::{App, Menu, MenuItem, OsAction};
+
+gpui_kit::actions!(hushpen, [AskOnForum, EmailSupport]);
 
 pub fn menus() -> Vec<Menu> {
     vec![
@@ -29,6 +31,10 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
         ]),
         Menu::new("Window").items([MenuItem::action("Close Window", CloseWindow)]),
+        Menu::new("Help").items([
+            MenuItem::action("Ask on the forum", AskOnForum),
+            MenuItem::action("Email support", EmailSupport),
+        ]),
     ]
 }
 
@@ -56,15 +62,25 @@ pub fn install(cx: &mut App) {
             KeyBinding::new("cmd-w", CloseWindow, None),
         ]);
         cx.on_action(|_: &CloseWindow, cx| close_window(cx));
+        cx.on_action(|_: &AskOnForum, _| open_help_link(hushpen_core::links::FORUM_URL));
+        cx.on_action(|_: &EmailSupport, _| open_help_link(hushpen_core::links::SUPPORT_URL));
         cx.set_menus(menus());
     }
     #[cfg(not(target_os = "macos"))]
     let _ = cx;
 }
 
+#[cfg(target_os = "macos")]
+fn open_help_link(url: &str) {
+    if let Err(error) = hushpen_platform::permissions::open_url(url) {
+        log::warn!("Could not open {url}: {error}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
     use gpui_kit::AppContext as _;
 
     fn titles(menu: &Menu) -> Vec<String> {
@@ -94,8 +110,17 @@ mod tests {
         assert_eq!(titles(&menus[2]), ["Close Window"]);
     }
 
+    #[test]
+    fn the_help_menu_has_forum_and_email_actions() {
+        let menus = menus();
+        assert_eq!(menus[3].name, "Help");
+        assert_eq!(titles(&menus[3]), ["Ask on the forum", "Email support"]);
+    }
+
+    #[cfg(target_os = "macos")]
     struct Blank;
 
+    #[cfg(target_os = "macos")]
     impl gpui_kit::Render for Blank {
         fn render(
             &mut self,
@@ -106,6 +131,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     fn open(cx: &mut gpui_kit::TestAppContext) -> gpui_kit::AnyWindowHandle {
         cx.update(|cx| {
             gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |_, cx| {

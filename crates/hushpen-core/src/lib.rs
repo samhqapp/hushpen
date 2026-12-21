@@ -2,6 +2,7 @@
 
 pub mod cancel;
 pub mod catalog;
+#[cfg(feature = "mobile-voices")]
 pub mod chatterbox;
 pub mod cleanup;
 pub mod dictation;
@@ -14,6 +15,7 @@ pub mod idle;
 pub mod insert;
 pub mod kokoro;
 pub mod language;
+pub mod learn;
 pub mod links;
 pub mod llm_prompt;
 pub mod llm_protocol;

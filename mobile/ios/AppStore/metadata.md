@@ -139,7 +139,7 @@ Answer: Data Not Collected. Tracking: No.
 
 Sign-in required: No. Demo account: none needed.
 
-Contact: Suraj Mandal, `surajmandalcell@gmail.com`.
+Contact: Suraj Mandal, `support@samhq.app`.
 
 Notes (4000):
 
@@ -183,4 +183,4 @@ Beta app description: `Private dictation for iPhone and iPad. Add the Hushpen ke
 
 What to test: `Download a speech model, enable the keyboard with Full Access, dictate into Notes and Messages, and try Server Mode with a paired computer. Report problems at hushpen.samhq.app/support.`
 
-Feedback email: `surajmandalcell@gmail.com`
+Feedback email: `support@samhq.app`

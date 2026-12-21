@@ -133,7 +133,7 @@ impl Settings {
             self.set("cleanup.llm.enabled", json!(false), cx);
             return;
         }
-        if self.ai_provider() == "endpoint" {
+        if !self.uses_cleanup_model() {
             self.set("cleanup.llm.enabled", json!(true), cx);
             return;
         }
@@ -158,8 +158,33 @@ impl Settings {
         cx.notify();
     }
 
+    /// A route can use an endpoint first and still need a model on a backup device.
+    pub(super) fn uses_cleanup_model(&self) -> bool {
+        let remote = self.storage.settings.remote();
+        if remote.routes_online_cleanup() {
+            return remote
+                .routes
+                .cleanup
+                .iter()
+                .any(|id| !remote.cleanup_endpoint(id))
+                || self.local_cleanup_allowed();
+        }
+        self.ai_provider() == "local"
+    }
+
+    pub(super) fn local_cleanup_allowed(&self) -> bool {
+        let remote = self.storage.settings.remote();
+        self.ai_provider() == "local"
+            && (remote.local_allowed_for(hushpen_core::remote::ModelKind::Cleanup)
+                || (remote.local_models_allowed()
+                    && self.stored_str("cleanup.fallback") == "local"))
+    }
+
     /// Starts the download of the chosen cleanup model unless it is there or on its way.
     pub fn download_ai_model(&mut self, cx: &mut Context<Self>) {
+        if !self.local_cleanup_allowed() {
+            return;
+        }
         let (Some(model), Some(ai)) = (self.ai_model(), self.ai.as_ref()) else {
             return;
         };

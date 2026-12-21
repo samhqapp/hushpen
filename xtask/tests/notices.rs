@@ -32,7 +32,7 @@ const SECTIONS: [(&str, &str); 17] = [
     ("silero-vad", "Silero VAD"),
     ("llm-models", "LLM models"),
     ("kokoro-model", "Kokoro voice model"),
-    ("chatterbox-models", "Chatterbox voice models"),
+    ("misaki", "misaki"),
 ];
 
 #[test]
@@ -62,8 +62,6 @@ fn the_notices_carry_the_license_texts_the_sections_name() {
         "S1-mini by Superwhisper",
         "Qwen3.5 2B",
         "Kokoro 82M",
-        "Chatterbox Turbo",
-        "Resemble AI",
         "Mark Borgerding",
         "NVIDIA Parakeet TDT 0.6B v3",
         "Creative Commons Attribution 4.0 International",
@@ -74,6 +72,10 @@ fn the_notices_carry_the_license_texts_the_sections_name() {
     assert!(
         !html.contains("replaced by the full list"),
         "the placeholder page is still in place"
+    );
+    assert!(
+        !html.contains("github.com/samhqapp/samhq-telemetry-rs"),
+        "readers cannot open the samhq-telemetry-rs link; keep the indiecrumb case in about.hbs"
     );
 }
 

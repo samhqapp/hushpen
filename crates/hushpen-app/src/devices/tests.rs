@@ -1,6 +1,6 @@
 use super::*;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{TestAppContext, WindowOptions};
+use gpui_kit::{Role, TestAppContext, WindowOptions};
 use hushpen_core::remote::{DeviceKind, PairFailure, Serves, THIS_COMPUTER};
 use std::sync::Arc;
 
@@ -42,7 +42,7 @@ fn phone(id: &str, os: Os) -> RemoteDevice {
                 cleanup: true,
             },
         },
-        address: "phone.local:7342".into(),
+        address: "phone.invalid:7342".into(),
         static_public_key: [1; 32],
         transport: Transport::Lan,
         unload_rule: if os == Os::Ios {
@@ -73,8 +73,8 @@ fn switches_routes_and_forgetting_persist_without_changing_off_defaults(cx: &mut
             .move_device(ModelKind::Speech, THIS_COMPUTER, true, cx)
             .unwrap();
         assert_eq!(
-            state.settings.routes.speech.last().map(String::as_str),
-            Some(THIS_COMPUTER)
+            state.settings.routes.speech,
+            ["android", THIS_COMPUTER, "ios"]
         );
         state.set_enabled(true, cx).unwrap();
         state.set_no_local(true, cx).unwrap();
@@ -90,8 +90,39 @@ fn switches_routes_and_forgetting_persist_without_changing_off_defaults(cx: &mut
         state.forget("android", cx).unwrap();
     });
     let saved = storage.settings.remote();
-    assert_eq!(saved.routes.speech, ["ios", THIS_COMPUTER]);
-    assert_eq!(saved.routes.cleanup, ["ios", THIS_COMPUTER]);
+    assert_eq!(saved.routes.speech, ["ios"]);
+    assert_eq!(saved.routes.cleanup, ["ios"]);
+}
+
+#[gpui_kit::test]
+fn route_edits_keep_pairings_and_the_other_route(cx: &mut TestAppContext) {
+    let (_dir, storage, devices) = rig(cx);
+    devices.update(cx, |state, cx| {
+        state.add_paired(phone("ios", Os::Ios), cx).unwrap();
+        state
+            .remove_from_route(ModelKind::Speech, "ios", cx)
+            .unwrap();
+        let saved = storage.settings.remote();
+        assert_eq!(saved.devices, [phone("ios", Os::Ios)]);
+        assert_eq!(saved.routes.speech, [THIS_COMPUTER]);
+        assert_eq!(saved.routes.cleanup, ["ios", THIS_COMPUTER]);
+        state
+            .add_to_route(ModelKind::Speech, "ios", None, cx)
+            .unwrap();
+        state
+            .add_to_route(ModelKind::Cleanup, ONLINE, Some(0), cx)
+            .unwrap();
+        state
+            .remove_from_route(ModelKind::Cleanup, ONLINE, cx)
+            .unwrap();
+        assert!(!state.has_online());
+        state
+            .add_to_route(ModelKind::Cleanup, ONLINE, Some(1), cx)
+            .unwrap();
+    });
+    let saved = storage.settings.remote();
+    assert_eq!(saved.routes.speech, [THIS_COMPUTER, "ios"]);
+    assert_eq!(saved.routes.cleanup, ["ios", ONLINE, THIS_COMPUTER]);
 }
 
 #[gpui_kit::test]
@@ -308,6 +339,32 @@ fn details(cx: &mut TestAppContext, view: &Screen, id: &str) {
 }
 
 #[gpui_kit::test]
+fn existing_host_failure_wraps_and_marks_pairing(cx: &mut TestAppContext) {
+    use crate::device_ssh::Step;
+    let view = screen(cx, &[]);
+    view.devices.update(cx, |state, cx| {
+        state.select_method(AddMethod::Remote, cx);
+        state.set_progress(
+            vec![
+                Step::Connecting.label().into(),
+                Step::Pairing.label().into(),
+            ],
+            cx,
+        );
+        state.failed("The model host could not pair. ".repeat(8), cx);
+    });
+    frame(cx, &view);
+    assert!(present(cx, &view, "devices.add.step.5.status"));
+    assert!(!present(cx, &view, "devices.add.step.1"));
+    cx.update_window(view.handle, |_, window, _| {
+        let notice = window.find("devices.sheet.notice").bounds();
+        let step = window.find("devices.add.step.0").bounds();
+        assert!(notice.size.height > step.size.height, "Wrap long failures");
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn enter_on_the_initial_sheet_focus_never_approves_pairing(cx: &mut TestAppContext) {
     let view = screen(cx, &[]);
     view.devices.update(cx, |state, cx| {
@@ -426,12 +483,8 @@ fn the_arrows_move_a_device_in_one_route_and_stop_at_the_ends(cx: &mut TestAppCo
     let start = routes();
     assert_eq!(start.0, "ios,android,this-computer");
     click(cx, &view, "devices.speech.ios.up");
-    click(cx, &view, "devices.speech.this-computer.up");
-    assert_eq!(
-        routes(),
-        start,
-        "the first device and This computer stay put"
-    );
+    click(cx, &view, "devices.speech.this-computer.down");
+    assert_eq!(routes(), start);
     click(cx, &view, "devices.speech.android.up");
     assert_eq!(
         routes(),
@@ -439,7 +492,20 @@ fn the_arrows_move_a_device_in_one_route_and_stop_at_the_ends(cx: &mut TestAppCo
         "only the speech route changes"
     );
     click(cx, &view, "devices.speech.ios.down");
-    assert_eq!(routes().0, "android,ios,this-computer");
+    assert_eq!(routes().0, "android,this-computer,ios");
+    click(cx, &view, "devices.speech.this-computer.up");
+    assert_eq!(routes().0, "this-computer,android,ios");
+    cx.update_window(view.handle, |_, window, _| {
+        assert_eq!(
+            window.find("devices.speech.this-computer.status").label(),
+            Some("Ready")
+        );
+        assert_eq!(
+            window.find("devices.cleanup.this-computer.status").label(),
+            Some("Fallback")
+        );
+    })
+    .unwrap();
 }
 
 fn drag(cx: &mut TestAppContext, view: &Screen, from: &'static str, to: &'static str) {
@@ -448,10 +514,314 @@ fn drag(cx: &mut TestAppContext, view: &Screen, from: &'static str, to: &'static
     frame(cx, view);
 }
 
+fn right_click(cx: &mut TestAppContext, view: &Screen, id: &'static str) {
+    cx.update_window(view.handle, |_, window, cx| window.right_click(id, cx))
+        .unwrap();
+    frame(cx, view);
+}
+
+fn hover_device(cx: &mut TestAppContext, view: &Screen) {
+    cx.update_window(view.handle, |_, window, cx| {
+        window.hover("devices.device.oc2", cx)
+    })
+    .unwrap();
+    frame(cx, view);
+}
+
+pub(super) fn fixture_reply(
+    request: hushpen_core::remote::manage::ModelsRequest,
+) -> Result<hushpen_core::remote::manage::ModelsReply, String> {
+    use hushpen_core::remote::manage::{ModelsReply, ModelsRequest, Networks, ShareStatus};
+    let new_key = match request {
+        ModelsRequest::Share => None,
+        ModelsRequest::ShareAdd { name } if name == "Desk" => Some("fixture-key".to_owned()),
+        _ => return Err("No fixture for this request".into()),
+    };
+    Ok(ModelsReply::Share {
+        share: ShareStatus {
+            on: true,
+            legacy_all: false,
+            networks: Networks {
+                home: true,
+                tailscale: false,
+            },
+            urls: vec!["https://192.168.1.24:47322/hushpen-tls/example/v1".into()],
+            people: vec![],
+            new_key,
+        },
+    })
+}
+
 #[gpui_kit::test]
-fn a_dragged_row_moves_as_it_passes_the_middle_of_another_and_local_stays_last(
-    cx: &mut TestAppContext,
-) {
+fn share_opens_on_the_managed_server_row(cx: &mut TestAppContext) {
+    let view = screen(cx, &[]);
+    view.devices.update(cx, |state, cx| {
+        let mut server = phone("desk", Os::Linux);
+        server.device.kind = DeviceKind::Server;
+        state.add_paired(server, cx).unwrap();
+    });
+    frame(cx, &view);
+    click(cx, &view, "devices.device.desk.share");
+    view.devices.update(cx, |state, _| {
+        assert!(matches!(&state.sheet, Some(Sheet::Share(id)) if id == "desk"));
+    });
+    assert!(present(cx, &view, "devices.share.home"));
+    assert!(present(cx, &view, "devices.share.tailscale"));
+    assert!(!present(cx, &view, "devices.share.all"));
+    assert!(present(cx, &view, "devices.share.name.help"));
+    cx.update_window(view.handle, |_, window, cx| {
+        view.devices
+            .read(cx)
+            .share_name
+            .clone()
+            .update(cx, |input, cx| input.set_value("Desk", window, cx))
+    })
+    .unwrap();
+    frame(cx, &view);
+    click(cx, &view, "devices.share.add");
+    assert!(present(cx, &view, "devices.share.key.copy"));
+    view.devices.update(cx, |state, cx| {
+        assert_eq!(state.share.new_key.as_ref().unwrap().0, "Desk");
+        state.share.status.as_mut().unwrap().urls = vec!["http://192.168.1.24:47322/v1".into()];
+        state.share.new_key = None;
+        cx.notify();
+    });
+    frame(cx, &view);
+    assert!(present(cx, &view, "devices.share.urls.update"));
+    assert!(!present(cx, &view, "devices.share.add"));
+}
+
+#[gpui_kit::test]
+fn short_hosts_leave_more_room_for_the_model(cx: &mut TestAppContext) {
+    let view = screen(cx, &[("oc2", Os::Android)]);
+    cx.update_window(view.handle, |_, window, _| {
+        let short = window.find("devices.speech.oc2.model").bounds();
+        let local = window.find("devices.speech.this-computer.model").bounds();
+        assert!(short.size.width > gpui_kit::px(112.0));
+        assert!(short.size.width > local.size.width);
+        assert_eq!(short.right(), local.right());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn hover_swaps_status_for_add_without_moving_the_row(cx: &mut TestAppContext) {
+    let view = screen(cx, &[("oc2", Os::Android)]);
+    view.devices.update(cx, |state, cx| {
+        state
+            .remove_from_route(ModelKind::Speech, "oc2", cx)
+            .unwrap()
+    });
+    frame(cx, &view);
+    let bounds = |cx: &mut TestAppContext, id: &'static str| {
+        cx.update_window(view.handle, |_, window, _| {
+            (
+                window.find(id).bounds(),
+                window.find("devices.device.oc2.info").bounds(),
+            )
+        })
+        .unwrap()
+    };
+    let (status, info) = bounds(cx, "devices.device.oc2.status");
+    hover_device(cx, &view);
+    let (add, after) = bounds(cx, "devices.device.oc2.add");
+    assert_eq!(
+        add.size.width,
+        gpui_kit::px(crate::theme::size::DEVICE_STATUS_WIDTH)
+    );
+    assert_eq!(add.size.width, status.size.width);
+    assert_eq!(add.origin.x, status.origin.x);
+    assert_eq!(info, after);
+    click(cx, &view, "devices.device.oc2.add");
+    assert_eq!(
+        view.storage.settings.remote().routes.speech,
+        [THIS_COMPUTER, "oc2"]
+    );
+    assert!(present(cx, &view, "devices.device.oc2.status"));
+}
+
+#[gpui_kit::test]
+fn local_membership_can_be_restored_by_hover_menu_or_drag(cx: &mut TestAppContext) {
+    let view = screen(cx, &[]);
+    let row = "devices.device.this-computer";
+    assert!(present(cx, &view, row));
+    right_click(cx, &view, "devices.speech.this-computer");
+    assert!(!present(cx, &view, "devices.context.details"));
+    click(cx, &view, "devices.context.removeSpeech");
+    let saved = view.storage.settings.remote();
+    assert!(!saved.local_allowed_for(ModelKind::Speech));
+    assert!(saved.local_allowed_for(ModelKind::Cleanup));
+    assert!(present(cx, &view, "devices.speech.empty"));
+    cx.update_window(view.handle, |_, window, cx| window.hover(row, cx))
+        .unwrap();
+    frame(cx, &view);
+    click(cx, &view, "devices.device.this-computer.add");
+    assert!(present(cx, &view, "devices.speech.this-computer"));
+    right_click(cx, &view, row);
+    assert!(!present(cx, &view, "devices.context.forget"));
+    click(cx, &view, "devices.context.removeSpeech");
+    drag(cx, &view, row, "devices.speech.empty");
+    assert_eq!(
+        view.storage.settings.remote().routes.speech,
+        [THIS_COMPUTER]
+    );
+    right_click(cx, &view, row);
+    click(cx, &view, "devices.context.removeSpeech");
+    right_click(cx, &view, row);
+    click(cx, &view, "devices.context.addSpeech");
+    assert_eq!(
+        view.storage.settings.remote().routes.speech,
+        [THIS_COMPUTER]
+    );
+}
+
+#[gpui_kit::test]
+fn local_device_menu_recovers_only_empty_routes(cx: &mut TestAppContext) {
+    let view = screen(cx, &[("oc2", Os::Android)]);
+    let row = "devices.device.this-computer";
+    right_click(cx, &view, "devices.speech.oc2");
+    click(cx, &view, "devices.context.removeSpeech");
+    right_click(cx, &view, row);
+    click(cx, &view, "devices.context.disableLocal");
+    view.devices.update(cx, |state, cx| {
+        assert!(
+            state
+                .add_to_route(ModelKind::Speech, THIS_COMPUTER, None, cx)
+                .is_err()
+        );
+    });
+    assert!(view.storage.settings.remote().routes.speech.is_empty());
+    right_click(cx, &view, row);
+    assert!(!present(cx, &view, "devices.context.addSpeech"));
+    click(cx, &view, "devices.context.allowLocal");
+    let saved = view.storage.settings.remote();
+    assert_eq!(saved.routes.speech, [THIS_COMPUTER]);
+    assert_eq!(saved.routes.cleanup, ["oc2"]);
+}
+
+#[gpui_kit::test]
+fn device_drop_inserts_before_a_row_and_appends_to_an_empty_route(cx: &mut TestAppContext) {
+    let view = screen(cx, &[("oc2", Os::Android)]);
+    view.devices.update(cx, |state, cx| {
+        for kind in [ModelKind::Speech, ModelKind::Cleanup] {
+            state.remove_from_route(kind, "oc2", cx).unwrap();
+        }
+    });
+    frame(cx, &view);
+    drag(
+        cx,
+        &view,
+        "devices.device.oc2",
+        "devices.speech.this-computer",
+    );
+    assert_eq!(
+        view.storage.settings.remote().routes.speech,
+        ["oc2", THIS_COMPUTER]
+    );
+    view.devices
+        .update(cx, |state, cx| state.set_no_local(true, cx).unwrap());
+    frame(cx, &view);
+    drag(cx, &view, "devices.device.oc2", "devices.cleanup.empty");
+    assert_eq!(view.storage.settings.remote().routes.cleanup, ["oc2"]);
+}
+
+#[gpui_kit::test]
+fn row_context_menus_remove_and_restore_a_paired_device(cx: &mut TestAppContext) {
+    let view = screen(cx, &[("oc2", Os::Android)]);
+    right_click(cx, &view, "devices.speech.oc2");
+    cx.update_window(view.handle, |_, window, _| {
+        let host = window.find("devices.context.host");
+        assert_eq!(host.role(), Some(Role::Group));
+        assert_eq!(host.focused(), Some(true));
+    })
+    .unwrap();
+    click(cx, &view, "devices.context.removeSpeech");
+    assert!(!present(cx, &view, "devices.speech.oc2"));
+    assert!(present(cx, &view, "devices.device.oc2"));
+    right_click(cx, &view, "devices.device.oc2");
+    click(cx, &view, "devices.context.addSpeech");
+    assert!(present(cx, &view, "devices.speech.oc2"));
+    right_click(cx, &view, "devices.device.oc2");
+    cx.update_window(view.handle, |_, window, cx| window.press("escape", cx))
+        .unwrap();
+    frame(cx, &view);
+    assert!(!present(cx, &view, "devices.context"));
+    right_click(cx, &view, "devices.speech.oc2");
+    click(cx, &view, "devices.context.top");
+    assert_eq!(
+        view.storage.settings.remote().routes.speech,
+        ["oc2", THIS_COMPUTER]
+    );
+    right_click(cx, &view, "devices.device.oc2");
+    click(cx, &view, "devices.enabled");
+    assert!(!present(cx, &view, "devices.context"));
+    assert!(view.storage.settings.remote().enabled);
+    right_click(cx, &view, "devices.device.oc2");
+    click(cx, &view, "devices.context.forget");
+    assert!(present(cx, &view, "devices.forget.ask"));
+    assert_eq!(view.storage.settings.remote().devices.len(), 1);
+}
+
+#[gpui_kit::test]
+fn online_stays_available_for_cleanup_only_until_forgotten(cx: &mut TestAppContext) {
+    let view = screen(cx, &[]);
+    view.devices.update(cx, |state, cx| {
+        state
+            .add_to_route(ModelKind::Cleanup, ONLINE, Some(0), cx)
+            .unwrap();
+    });
+    frame(cx, &view);
+    right_click(cx, &view, "devices.cleanup.online");
+    click(cx, &view, "devices.context.removeCleanup");
+    assert!(present(cx, &view, "devices.device.online"));
+    let reopened =
+        hushpen_store::settings::SettingsStore::open(&view.storage.data.config_dir()).unwrap();
+    assert_eq!(reopened.get(KEEP_ONLINE), Some(json!(true)));
+    drag(
+        cx,
+        &view,
+        "devices.device.online",
+        "devices.speech.this-computer",
+    );
+    assert_eq!(
+        view.storage.settings.remote().routes.speech,
+        [THIS_COMPUTER]
+    );
+    drag(
+        cx,
+        &view,
+        "devices.device.online",
+        "devices.cleanup.this-computer",
+    );
+    assert_eq!(
+        view.storage.settings.remote().routes.cleanup,
+        [ONLINE, THIS_COMPUTER]
+    );
+    right_click(cx, &view, "devices.device.online");
+    assert!(!present(cx, &view, "devices.context.addSpeech"));
+    click(cx, &view, "devices.context.forget");
+    assert!(!present(cx, &view, "devices.device.online"));
+    assert!(!present(cx, &view, "devices.cleanup.online"));
+}
+
+#[gpui_kit::test]
+fn add_menu_can_restore_both_routes(cx: &mut TestAppContext) {
+    let view = screen(cx, &[("oc2", Os::Android)]);
+    view.devices.update(cx, |state, cx| {
+        for kind in [ModelKind::Speech, ModelKind::Cleanup] {
+            state.remove_from_route(kind, "oc2", cx).unwrap();
+        }
+    });
+    frame(cx, &view);
+    hover_device(cx, &view);
+    click(cx, &view, "devices.device.oc2.add");
+    click(cx, &view, "devices.addRoute.both");
+    assert!(present(cx, &view, "devices.speech.oc2"));
+    assert!(present(cx, &view, "devices.cleanup.oc2"));
+}
+
+#[gpui_kit::test]
+fn a_dragged_row_can_move_this_computer_to_the_top(cx: &mut TestAppContext) {
     let view = screen(cx, &[("android", Os::Android), ("ios", Os::Ios)]);
     let routes = || {
         let saved = view.storage.settings.remote().routes;
@@ -468,26 +838,22 @@ fn a_dragged_row_moves_as_it_passes_the_middle_of_another_and_local_stays_last(
     assert_eq!(
         routes(),
         ("android,ios,this-computer".into(), start.1.clone()),
-        "only the speech route changes, and nothing goes under This computer"
+        "only the speech route changes"
     );
     drag(
         cx,
         &view,
-        "devices.speech.this-computer",
+        "devices.speech.this-computer.grip",
         "devices.speech.android",
     );
-    assert_eq!(
-        routes().0,
-        "android,ios,this-computer",
-        "This computer has no grip and does not move"
-    );
+    assert_eq!(routes().0, "this-computer,android,ios");
     drag(
         cx,
         &view,
         "devices.speech.ios.grip",
         "devices.heading.speech",
     );
-    assert_eq!(routes().0, "ios,android,this-computer");
+    assert_eq!(routes().0, "ios,this-computer,android");
     assert!(!cx.update(|cx| cx.has_active_drag()), "the drag ends");
 }
 
@@ -628,6 +994,104 @@ fn route_rows_name_the_model_each_device_runs(cx: &mut TestAppContext) {
         Some("Apple Intelligence")
     );
     assert_eq!(model("devices.cleanup.this-computer.model"), local_cleanup);
+}
+
+fn cleanup_screen(cx: &mut TestAppContext) -> Screen {
+    use gpui_kit::{px, size};
+    let view = screen(cx, &[]);
+    cx.simulate_window_resize(
+        view.handle,
+        size(px(crate::theme::space::WINDOW_WIDTH), px(1200.0)),
+    );
+    frame(cx, &view);
+    view
+}
+
+#[gpui_kit::test]
+fn cleanup_timeout_no_limit_saves_zero(cx: &mut TestAppContext) {
+    let view = cleanup_screen(cx);
+    click(cx, &view, "devices.wait");
+    click(cx, &view, "devices.wait.0");
+    assert_eq!(view.storage.settings.get(WAIT_SETTING), Some(json!(0)));
+    cx.update_window(view.handle, |_, window, _| {
+        assert_eq!(
+            window.find("devices.wait").label(),
+            Some("Cleanup timeout: No limit")
+        );
+    })
+    .unwrap();
+    click(cx, &view, "devices.wait");
+    click(cx, &view, "devices.wait.custom");
+    assert_eq!(
+        view.devices
+            .read_with(cx, |state, cx| state.wait_input.read(cx).value()),
+        "15"
+    );
+}
+
+#[gpui_kit::test]
+fn custom_cleanup_timeout_returns_to_a_preset(cx: &mut TestAppContext) {
+    let view = cleanup_screen(cx);
+    click(cx, &view, "devices.wait");
+    click(cx, &view, "devices.wait.custom");
+    assert!(present(cx, &view, "devices.wait.customInput"));
+    cx.simulate_keystrokes(view.handle, "4 5");
+    frame(cx, &view);
+    assert_eq!(view.storage.settings.get(WAIT_SETTING), Some(json!(45_000)));
+    click(cx, &view, "devices.wait");
+    click(cx, &view, "devices.wait.10000");
+    assert!(!present(cx, &view, "devices.wait.customInput"));
+    assert_eq!(view.storage.settings.get(WAIT_SETTING), Some(json!(10_000)));
+}
+
+#[gpui_kit::test]
+fn invalid_cleanup_timeout_restores_saved_seconds(cx: &mut TestAppContext) {
+    let view = cleanup_screen(cx);
+    // GPUI only dispatches blur events in the active test window.
+    cx.update_window(view.handle, |_, window, _| window.activate_window())
+        .unwrap();
+    frame(cx, &view);
+    click(cx, &view, "devices.wait");
+    click(cx, &view, "devices.wait.custom");
+    for text in [" 1.5 ", "0", "9999", ""] {
+        cx.update_window(view.handle, |_, window, cx| {
+            let input = view.devices.read(cx).wait_input.clone();
+            input.update(cx, |input, cx| input.replace_all(text, window, cx));
+        })
+        .unwrap();
+        frame(cx, &view);
+        assert_eq!(view.storage.settings.get(WAIT_SETTING), Some(json!(1500)));
+    }
+    click(cx, &view, "devices.wait");
+    assert_eq!(
+        view.devices
+            .read_with(cx, |state, cx| state.wait_input.read(cx).value()),
+        "1.5"
+    );
+}
+
+#[gpui_kit::test]
+fn disabling_local_models_hides_the_local_cleanup_options(cx: &mut TestAppContext) {
+    let view = cleanup_screen(cx);
+    right_click(cx, &view, "devices.cleanup.this-computer");
+    click(cx, &view, "devices.context.removeCleanup");
+    assert!(!present(cx, &view, "devices.unload"));
+    view.devices.update(cx, |state, cx| {
+        state.set_setting("cleanup.fallback", serde_json::json!("local"), cx);
+    });
+    assert!(present(cx, &view, "devices.unload"));
+    click(cx, &view, "devices.noLocal");
+    assert!(!present(cx, &view, "devices.unload"));
+    cx.update_window(view.handle, |_, window, _| {
+        assert_eq!(
+            window.find("devices.fallback").label(),
+            Some("If cleanup fails: Try the next device")
+        );
+    })
+    .unwrap();
+    click(cx, &view, "devices.fallback");
+    assert!(present(cx, &view, "devices.fallback.next"));
+    assert!(!present(cx, &view, "devices.fallback.local"));
 }
 
 #[gpui_kit::test]
@@ -827,6 +1291,149 @@ fn type_online(
 fn saved(view: &Screen) -> (serde_json::Map<String, serde_json::Value>, String) {
     let secrets = std::fs::read_to_string(view.storage.secrets.path()).unwrap_or_default();
     (view.storage.settings.values(), secrets)
+}
+
+#[gpui_kit::test]
+fn endpoint_sheet_saves_edits_and_removes_both_routes(cx: &mut TestAppContext) {
+    let view = screen(cx, &[]);
+    let models = attach_online(&view, cx);
+    click(cx, &view, "devices.add-endpoint");
+    click(cx, &view, "devices.endpoint.fetch");
+    assert!(present(cx, &view, "devices.sheet.notice"));
+    type_online(
+        cx,
+        &view,
+        |s| s.endpoint.as_ref().unwrap().key.clone(),
+        "test-key",
+    );
+    click(cx, &view, "devices.endpoint.fetch");
+    let provider = hushpen_core::online::EndpointProvider::ChatGpt;
+    assert_eq!(
+        models.asked(),
+        [(provider.base_url().into(), Some("test-key".into()))]
+    );
+    click(cx, &view, "devices.endpoint.save");
+    let remote = view.storage.settings.remote();
+    let endpoint = &remote.endpoints[0];
+    let id = &endpoint.id;
+    assert_eq!(remote.routes.speech, [id.as_str(), THIS_COMPUTER]);
+    assert_eq!(remote.routes.cleanup, [id.as_str(), THIS_COMPUTER]);
+    assert_eq!(
+        view.storage.secrets.endpoint_key(id).as_deref(),
+        Some("test-key")
+    );
+    let edit = |cx: &mut TestAppContext| {
+        cx.update_window(view.handle, |_, window, cx| {
+            window.click(crate::hook::id("devices", &format!("device.{id}.info")), cx);
+        })
+        .unwrap();
+        frame(cx, &view);
+    };
+    edit(cx);
+    click(cx, &view, "devices.endpoint.provider");
+    click(cx, &view, "devices.endpoint.provider.claude");
+    click(cx, &view, "devices.endpoint.speech.enabled");
+    assert!(present(cx, &view, "devices.endpoint.roles.help"));
+    click(cx, &view, "devices.endpoint.save");
+    assert!(
+        present(cx, &view, "devices.sheet.notice"),
+        "the previous key cannot follow a provider change"
+    );
+    type_online(
+        cx,
+        &view,
+        |s| s.endpoint.as_ref().unwrap().key.clone(),
+        "claude-key",
+    );
+    click(cx, &view, "devices.endpoint.save");
+    let edited = view.storage.settings.remote();
+    assert_eq!(edited.endpoints[0].name, "Claude");
+    assert!(!edited.endpoints[0].serves.speech);
+    assert_eq!(edited.routes.speech, [THIS_COMPUTER]);
+    assert_eq!(edited.routes.cleanup, remote.routes.cleanup);
+    view.devices.update(cx, |state, cx| {
+        state.remove_from_route(ModelKind::Cleanup, id, cx).unwrap()
+    });
+    frame(cx, &view);
+    for target in [
+        "devices.speech.this-computer",
+        "devices.cleanup.this-computer",
+    ] {
+        cx.update_window(view.handle, |_, window, cx| {
+            window.drag_to(
+                crate::hook::id("devices", &format!("device.{id}")),
+                target,
+                cx,
+            );
+        })
+        .unwrap();
+        frame(cx, &view);
+    }
+    assert_eq!(view.storage.settings.remote().routes, edited.routes);
+    edit(cx);
+    click(cx, &view, "devices.endpoint.remove");
+    let removed = view.storage.settings.remote();
+    assert!(removed.endpoints.is_empty());
+    assert_eq!(removed.routes.cleanup, [THIS_COMPUTER]);
+    assert!(view.storage.secrets.endpoint_key(id).is_none());
+}
+
+#[gpui_kit::test]
+fn endpoint_model_buttons_align_and_search_accepts_unlisted_ids(cx: &mut TestAppContext) {
+    let view = screen(cx, &[]);
+    click(cx, &view, "devices.add-endpoint");
+    let speech = "devices.endpoint.speech";
+    let cleanup = "devices.endpoint.cleanup";
+    cx.update_window(view.handle, |_, window, _| {
+        let speech = window.find(speech).bounds();
+        let cleanup = window.find(cleanup).bounds();
+        assert_eq!(
+            speech.size.width,
+            gpui_kit::px(crate::theme::size::FIELD_WIDTH)
+        );
+        assert_eq!(speech.size.width, cleanup.size.width);
+        assert_eq!(speech.left(), cleanup.left());
+    })
+    .unwrap();
+    for (button, search, custom) in [
+        (
+            speech,
+            "devices.endpoint.speech.list.search",
+            "devices.endpoint.speech.list.custom",
+        ),
+        (
+            cleanup,
+            "devices.endpoint.cleanup.list.search",
+            "devices.endpoint.cleanup.list.custom",
+        ),
+    ] {
+        click(cx, &view, button);
+        cx.update_window(view.handle, |_, window, cx| {
+            assert_eq!(window.find(search).focused(), Some(true));
+            window.input("vendor/My-Model:1", cx);
+        })
+        .unwrap();
+        frame(cx, &view);
+        assert!(present(cx, &view, custom));
+        if button == speech {
+            click(cx, &view, custom);
+        } else {
+            cx.update_window(view.handle, |_, window, cx| window.press("enter", cx))
+                .unwrap();
+            frame(cx, &view);
+        }
+        assert!(!present(cx, &view, search));
+        cx.update_window(view.handle, |_, window, _| {
+            assert!(
+                window
+                    .find(button)
+                    .label()
+                    .unwrap()
+                    .ends_with("vendor/My-Model:1")
+            );
+        })
+        .unwrap();
+    }
 }
 
 #[gpui_kit::test]

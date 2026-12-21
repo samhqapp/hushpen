@@ -179,6 +179,15 @@ pub mod chrome {
     }
 }
 
+pub mod history_timing {
+    pub const SPEECH: u32 = 0x38BDF8FF;
+    pub const CLEANUP: u32 = 0xA78BFAFF;
+    pub const NETWORK: u32 = 0xFBBF24FF;
+    pub const BAR_HEIGHT: f32 = 6.0;
+    pub const DOT: f32 = 7.0;
+    pub const CARD_WIDTH: f32 = 340.0;
+}
+
 /// Corner radii in logical pixels.
 pub mod radius {
     tokens!(TABLE: f32 {
@@ -233,7 +242,6 @@ pub mod size {
     /// The one center line of the window chrome, from the window top: the window controls, the
     /// app name in the sidebar, and the view title all center on it.
     pub const CHROME_CENTER: f32 = 26.0;
-    pub const FOCUS_RING: f32 = 2.0;
     /// A small glyph at the end of a row or inside a button.
     pub const GLYPH: f32 = 12.0;
     /// The track of a switch.
@@ -302,9 +310,7 @@ pub mod size {
     /// The progress bar of a file in the Manual queue, and the percent and time left after it.
     pub const QUEUE_PROGRESS_WIDTH: f32 = 120.0;
     pub const QUEUE_STATUS_WIDTH: f32 = 96.0;
-    /// The columns of a Devices row: the model, the latency of the last answer, and the status
-    /// word, wide enough for `Parakeet v3 Q4`, `1200 ms`, and `Server mode off`.
-    pub const DEVICE_MODEL_WIDTH: f32 = 112.0;
+    /// Fixed columns for `1200 ms` and `Server mode off`. Host and model share the rest.
     pub const DEVICE_LATENCY_WIDTH: f32 = 56.0;
     pub const DEVICE_STATUS_WIDTH: f32 = 100.0;
     /// The QR code a phone scans to pair, about this many pixels on a side.
@@ -570,6 +576,12 @@ impl Palette {
     pub fn hover(&self) -> Rgba {
         faded(self.selection, 0.6)
     }
+
+    /// The fill of a control under keyboard focus: twice the control fill, a step above hover.
+    /// No control draws a focus ring (D-32).
+    pub fn focus(&self) -> Rgba {
+        faded(self.control, 2.0)
+    }
 }
 
 /// What the app knows about the appearance.
@@ -675,14 +687,15 @@ fn apply(cx: &mut App) {
         theme.font_family = FONT_FAMILY.into();
         theme.radius = px(radius::BUTTON);
         theme.radius_lg = px(radius::GROUP);
-        // A focused field keeps a thin accent border and no glow around it.
+        // No focus ring or border on any kit control (fields, text areas, sliders): the caret
+        // or the house focus fill shows focus (D-32).
         theme.focus_ring = false;
         theme.colors.background = palette.content.into();
         theme.colors.foreground = palette.label.into();
         theme.colors.muted_foreground = palette.label_secondary.into();
         theme.colors.border = palette.separator.into();
         theme.colors.input = palette.separator.into();
-        theme.colors.ring = palette.accent.into();
+        theme.colors.ring = gpui_kit::transparent_black();
         theme.colors.popover = palette.menu.into();
         theme.colors.popover_foreground = palette.label.into();
         theme.colors.sidebar = palette.sidebar.into();
@@ -947,7 +960,6 @@ mod tests {
             size_of("traffic-light-minimize", "size"),
             size::TRAFFIC_LIGHT
         );
-        assert_eq!(size_of("focus-ring", "size"), size::FOCUS_RING);
         assert_eq!(size_of("menu", "padding"), size::MENU_PADDING);
         assert_eq!(size_of("menu", "minWidth"), size::MENU_MIN_WIDTH);
         assert_eq!(size_of("menu", "maxWidth"), size::MENU_MAX_WIDTH);
@@ -978,10 +990,6 @@ mod tests {
         assert_eq!(
             component("sidebar-row-selected", "backgroundColor"),
             "{colors.dark-selection}"
-        );
-        assert_eq!(
-            component("focus-ring", "borderColor"),
-            "{colors.dark-accent}"
         );
     }
 
@@ -1093,6 +1101,9 @@ mod tests {
             "520",
             "208",
             "panel:",
+            // No control draws a focus ring; focus is a fill (D-32).
+            "focus-ring",
+            "focus ring",
             "rounded.panel",
         ] {
             assert!(!design.contains(old), "DESIGN.md still has {old}");

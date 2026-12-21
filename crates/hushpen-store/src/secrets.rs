@@ -5,7 +5,7 @@
 //! [`atomic::write_private`]), and a wider mode found at open is tightened and logged.
 
 use crate::{Error, Result, atomic};
-use hushpen_core::endpoint::key_is_valid;
+use hushpen_core::endpoint::{check_url, key_is_valid};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 use std::fs;
@@ -65,6 +65,56 @@ impl Secrets {
             .and_then(Value::as_str)
             .filter(|key| !key.is_empty())
             .map(str::to_owned)
+    }
+
+    pub fn endpoint_key(&self, id: &str) -> Option<String> {
+        let state = self.lock();
+        let key = state
+            .get(&format!("endpointKey.{id}"))?
+            .get("key")?
+            .as_str()?;
+        key_is_valid(key).then(|| key.to_owned())
+    }
+
+    /// Check the destination before sending a saved key, even if settings.json was edited.
+    pub fn endpoint_key_for(&self, id: &str, url: &str) -> Option<String> {
+        let target = check_url(url).ok()?;
+        let state = self.lock();
+        let entry = state.get(&format!("endpointKey.{id}"))?;
+        if entry.get("url").is_some_and(|saved| saved != &target.base) {
+            return None;
+        }
+        let key = entry.get("key")?.as_str()?;
+        key_is_valid(key).then(|| key.to_owned())
+    }
+
+    pub fn set_endpoint_key(&self, id: &str, key: &str) -> Result<()> {
+        self.save_endpoint_key(id, key, None)
+    }
+
+    pub fn set_endpoint_key_for(&self, id: &str, key: &str, url: &str) -> Result<()> {
+        let target = check_url(url).map_err(|_| Error::InvalidSetting("endpointUrl".into()))?;
+        self.save_endpoint_key(id, key, Some(target.base))
+    }
+
+    fn save_endpoint_key(&self, id: &str, key: &str, url: Option<String>) -> Result<()> {
+        let key = key.trim();
+        if id.trim().is_empty()
+            || id.len() > 128
+            || id.chars().any(char::is_control)
+            || !key_is_valid(key)
+        {
+            return Err(Error::InvalidSetting("endpointKey".into()));
+        }
+        let mut entry = serde_json::json!({"key": key});
+        if let Some(url) = url {
+            entry["url"] = Value::String(url);
+        }
+        self.set_field(&format!("endpointKey.{id}"), Some(entry))
+    }
+
+    pub fn remove_endpoint_key(&self, id: &str) -> Result<()> {
+        self.set_field(&format!("endpointKey.{id}"), None)
     }
 
     /// Whether a key is stored. The hook and the views show this, never the key.

@@ -1,15 +1,34 @@
 //! The byte stream between a supervisor and its worker.
 
 use crate::ChildSpec;
+use hushpen_core::dictation::{PAIRED_CAPTURE_TIMEOUT, PAIRED_WAV_BYTES};
 use hushpen_core::protocol::{FrameKind, MAX_FRAME, Request, write_frame, write_json};
 use hushpen_core::remote::UnloadRule;
 use hushpen_remote::{
     RemoteControl, RemoteStream, RemoteWriter, WorkerKind, select_worker_with_rule,
 };
+use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStderr, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Instant;
+
+// Register before the first read so a write racing EOF always leaves a wakeup.
+pub(crate) fn watch_audio(
+    path: &Path,
+    wake: impl Fn() + Send + 'static,
+) -> io::Result<RecommendedWatcher> {
+    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        if !matches!(event, Ok(event) if event.kind.is_access()) {
+            wake();
+        }
+    })
+    .map_err(io::Error::other)?;
+    watcher
+        .watch(path, RecursiveMode::NonRecursive)
+        .map_err(io::Error::other)?;
+    Ok(watcher)
+}
 
 // One authenticated speech connection serves one recording.
 pub(crate) struct LiveUpload {
@@ -17,7 +36,9 @@ pub(crate) struct LiveUpload {
     pub closed: bool,
     reader: hushpen_audio::session::SessionReader,
     sent: u64,
-    deadline: Instant,
+    pub deadline: Instant,
+    pub watcher: Option<RecommendedWatcher>,
+    pub more: bool,
 }
 
 impl LiveUpload {
@@ -27,7 +48,9 @@ impl LiveUpload {
             closed,
             reader: hushpen_audio::session::SessionReader::open(path)?,
             sent: 0,
-            deadline: Instant::now() + Duration::from_secs(61 * 60),
+            deadline: Instant::now() + PAIRED_CAPTURE_TIMEOUT,
+            watcher: None,
+            more: false,
         })
     }
 
@@ -40,20 +63,22 @@ impl LiveUpload {
             ));
         }
         let mut bytes = [0; 8192];
+        self.more = false;
         for _ in 0..8 {
             let count = self.reader.read_pcm(&mut bytes)?;
             if count == 0 {
                 return Ok(self.closed);
             }
             self.sent += count as u64;
-            if self.sent > 256 * 1024 * 1024 {
+            if self.sent > PAIRED_WAV_BYTES {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    "remote audio exceeds 256 MiB",
+                    "live audio exceeded its transfer limit",
                 ));
             }
             write_frame(output, FrameKind::Binary, &bytes[..count]).map_err(io::Error::other)?;
         }
+        self.more = true;
         Ok(false)
     }
 }
@@ -212,10 +237,14 @@ pub(crate) fn write_speech(writer: &mut impl Write, request: &Request) -> io::Re
         }
         let mut file = std::fs::File::open(path)?;
         let len = file.metadata()?.len();
-        if len == 0 || len > 256 * 1024 * 1024 {
+        let limit = match request {
+            Request::Transcribe { .. } => PAIRED_WAV_BYTES,
+            _ => 256 * 1024 * 1024,
+        };
+        if len == 0 || len > limit {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "remote audio exceeds 256 MiB",
+                "invalid remote audio length",
             ));
         }
         write_json(
@@ -246,6 +275,22 @@ pub(crate) fn write_speech(writer: &mut impl Write, request: &Request) -> io::Re
 mod tests {
     use super::*;
     use hushpen_core::protocol::read_frame;
+
+    #[test]
+    fn a_write_wakes_the_upload_without_a_timer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("audio.wav");
+        let mut writer = hushpen_audio::session::SessionWriter::create(&path).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _watch = watch_audio(&path, move || {
+            let _ = tx.send(());
+        })
+        .unwrap();
+        writer.write(&[0.25; 16000]).unwrap();
+        // Under WATCH_BACKUP (250 ms), so passing proves the watcher, not the backup timer.
+        rx.recv_timeout(std::time::Duration::from_millis(200))
+            .unwrap();
+    }
 
     #[test]
     fn remote_audio_crosses_in_chunks_before_the_unchanged_request() {
@@ -296,6 +341,24 @@ mod tests {
                 "type": "remote_live_start", "job": 7, "language": "en", "prompt": "private words",
             })
         );
+    }
+
+    #[test]
+    fn paired_capture_fits_four_hours_and_rejects_the_first_oversized_frame() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("live.wav");
+        let mut writer = hushpen_audio::session::SessionWriter::create(&path).unwrap();
+        writer.write(&[0.5]).unwrap();
+        writer.finalize().unwrap();
+        let mut upload = LiveUpload::open(1, &path, true).unwrap();
+        assert!(upload.deadline > Instant::now() + std::time::Duration::from_secs(4 * 3600));
+        upload.sent = 4 * 3600 * 16_000 * 2;
+        assert!(upload.pump(&mut Vec::new()).unwrap());
+        let mut upload = LiveUpload::open(2, &path, true).unwrap();
+        upload.sent = PAIRED_WAV_BYTES;
+        let mut output = Vec::new();
+        assert!(upload.pump(&mut output).is_err());
+        assert!(output.is_empty());
     }
 
     #[test]

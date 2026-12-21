@@ -1,27 +1,31 @@
 //! `hushpen-tts`: the entry point of the worker.
 //!
 //! No arguments serves the frame protocol on stdin and stdout. `--smoke <model folder>` speaks
-//! a fixed text with the Kokoro or Chatterbox model in the folder, prints the timings and the
+//! a fixed text with the Kokoro model in the folder, prints the timings and the
 //! real-time factor (synthesis time over audio time, under 1 is faster than real time), and
 //! exits; it opens no data folder and no socket.
 
-use crate::backend::{Backend, CancelFlag, LoadError, LoadSpec, Session, TtsEngine};
-use crate::chatterbox::{self, ChatterboxBackend};
+use crate::backend::{Backend, CancelFlag, LoadSpec, TtsEngine};
+#[cfg(feature = "mobile-voices")]
+use crate::backend::{LoadError, Session};
+#[cfg(feature = "mobile-voices")]
+use crate::chatterbox::ChatterboxBackend;
 use crate::kokoro::SherpaBackend;
-use crate::runtime;
 use crate::server::{ServerConfig, serve};
-use hushpen_core::kokoro::{DEFAULT_VOICE, find_voice};
+use crate::{onnx, runtime};
+use hushpen_core::kokoro::{DEFAULT_VOICE, VoiceMix, find_voice};
 use hushpen_core::threads::auto_threads;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Instant;
 
-/// Prints the versions of the sherpa-onnx and ONNX Runtime libraries the worker opens, one a
-/// line, so a package check can prove the bundled libraries load, without a model.
+/// Prints the versions of the sherpa-onnx library the worker opens and of the ONNX Runtime
+/// library it links, one a line, so a package check can prove the bundled libraries load,
+/// without a model.
 fn check_runtime() -> ExitCode {
     let sherpa = SherpaBackend::new(runtime::library_path()).api();
-    let onnx = ChatterboxBackend::new(runtime::onnxruntime_path()).runtime_version();
+    let onnx = onnx::version(&runtime::onnxruntime_path());
     match (sherpa, onnx) {
         (Ok(api), Ok(onnx)) => {
             println!("sherpa-onnx {}", api.version());
@@ -35,12 +39,14 @@ fn check_runtime() -> ExitCode {
     }
 }
 
+#[cfg(feature = "mobile-voices")]
 /// Every engine of the worker. A load goes to the engine the request names.
 pub struct Engines {
     kokoro: SherpaBackend,
     chatterbox: ChatterboxBackend,
 }
 
+#[cfg(feature = "mobile-voices")]
 impl Engines {
     pub fn new() -> Self {
         Self {
@@ -50,12 +56,14 @@ impl Engines {
     }
 }
 
+#[cfg(feature = "mobile-voices")]
 impl Default for Engines {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(feature = "mobile-voices")]
 impl Backend for Engines {
     fn load(&self, spec: &LoadSpec) -> Result<Box<dyn Session>, LoadError> {
         match spec.engine {
@@ -87,7 +95,7 @@ pub fn worker_main(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let backend = Engines::new();
+    let backend = SherpaBackend::new(runtime::library_path());
     match smoke {
         None => {
             let config = ServerConfig {
@@ -104,7 +112,7 @@ pub fn worker_main(args: &[String]) -> ExitCode {
 struct Smoke {
     dir: PathBuf,
     threads: Option<usize>,
-    /// A Kokoro voice id or a Chatterbox clip; `None` is the model's default voice.
+    /// A Kokoro voice id or blend id; `None` is the model's default voice.
     voice: Option<String>,
     text: String,
     runs: usize,
@@ -112,7 +120,7 @@ struct Smoke {
 }
 
 const USAGE: &str = "usage: hushpen-tts [--version] [--check-runtime] \
-[--smoke <model folder> [--threads N] [--voice ID or CLIP.wav] [--text TEXT] [--runs N] \
+[--smoke <model folder> [--threads N] [--voice ID] [--text TEXT] [--runs N] \
 [--out FILE.wav]]";
 
 fn parse_args(args: &[String]) -> Result<Option<Smoke>, String> {
@@ -152,7 +160,7 @@ fn number(text: &str, arg: &str) -> Result<usize, String> {
         .ok_or_else(|| format!("{arg} needs a number above 0"))
 }
 
-fn run_smoke(backend: &Engines, smoke: &Smoke) -> ExitCode {
+fn run_smoke(backend: &SherpaBackend, smoke: &Smoke) -> ExitCode {
     match smoke_runs(backend, smoke) {
         Ok(()) => ExitCode::SUCCESS,
         Err(problem) => {
@@ -162,34 +170,20 @@ fn run_smoke(backend: &Engines, smoke: &Smoke) -> ExitCode {
     }
 }
 
-fn smoke_runs(backend: &Engines, smoke: &Smoke) -> Result<(), String> {
-    let engine = if chatterbox::is_model_dir(&smoke.dir) {
-        TtsEngine::Chatterbox
-    } else {
-        TtsEngine::Kokoro
-    };
-    let voice = match engine {
-        TtsEngine::Kokoro => {
-            let id = smoke.voice.as_deref().unwrap_or(DEFAULT_VOICE);
-            find_voice(id).ok_or_else(|| format!("unknown voice '{id}'"))?;
-            Some(id)
-        }
-        TtsEngine::Chatterbox => smoke.voice.as_deref(),
-    };
+fn smoke_runs(backend: &SherpaBackend, smoke: &Smoke) -> Result<(), String> {
+    let id = smoke.voice.as_deref().unwrap_or(DEFAULT_VOICE);
+    if find_voice(id).is_none() && VoiceMix::parse(id).is_none() {
+        return Err(format!("unknown voice '{id}'"));
+    }
+    let voice = Some(id);
     let cpus = std::thread::available_parallelism().map_or(2, usize::from);
     let spec = LoadSpec {
         dir: smoke.dir.clone(),
-        engine,
+        engine: TtsEngine::Kokoro,
         threads: smoke.threads.unwrap_or_else(|| auto_threads(cpus)),
         idle: None,
     };
-    match engine {
-        TtsEngine::Kokoro => println!("runtime: sherpa-onnx {}", backend.kokoro.api()?.version()),
-        TtsEngine::Chatterbox => println!(
-            "runtime: onnxruntime {}",
-            backend.chatterbox.runtime_version()?
-        ),
-    }
+    println!("runtime: sherpa-onnx {}", backend.api()?.version());
     let loading = Instant::now();
     let mut session = backend.load(&spec).map_err(|failure| failure.detail)?;
     println!("threads: {}", spec.threads);

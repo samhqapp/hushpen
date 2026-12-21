@@ -6,6 +6,18 @@ use super::Section::{
 };
 use RowId::*;
 
+impl RowId {
+    pub(super) fn destination(self) -> Option<crate::views::View> {
+        use crate::views::View;
+        match self {
+            AiModel | IdlePolicy | IdleMinutes => Some(View::Models),
+            AiSource | EndpointPreset | EndpointUrl | EndpointModel | EndpointKey
+            | EndpointTest => Some(View::Devices),
+            _ => None,
+        }
+    }
+}
+
 /// One row of the Settings list. A row may draw more than one line, such as the options of an
 /// open picker or a notice that belongs to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +38,9 @@ pub enum RowId {
     Sounds,
     CueVolume,
     MaxLength,
+    Voice,
+    ReadSpeed,
+    ReadPreview,
     Rules,
     SpokenPunctuation,
     AiCleanup,
@@ -189,6 +204,8 @@ pub static ROWS: &[RowMeta] = &[
             "limit",
             "length",
             "minutes",
+            "hours",
+            "never",
             "duration",
             "recording",
         ],
@@ -330,6 +347,58 @@ pub static ROWS: &[RowMeta] = &[
         &["cue", "volume", "loud", "beep", "sound"],
     ),
     RowMeta::new(
+        Voice,
+        super::Section::ReadAloud,
+        "readAloud.voice",
+        "Voice",
+        &[
+            "read aloud",
+            "speak",
+            "speech",
+            "tts",
+            "text to speech",
+            "kokoro",
+            "voice",
+            "blend",
+            "mix",
+            "weight",
+            "accent",
+            "american",
+            "british",
+        ],
+    ),
+    RowMeta::new(
+        ReadSpeed,
+        super::Section::ReadAloud,
+        "readAloud.speed",
+        "Speed",
+        &[
+            "read aloud",
+            "speak",
+            "speech",
+            "tts",
+            "fast",
+            "slow",
+            "rate",
+        ],
+    ),
+    RowMeta::new(
+        ReadPreview,
+        super::Section::ReadAloud,
+        "readAloud.preview",
+        "Preview",
+        &[
+            "read aloud",
+            "speak",
+            "speech",
+            "tts",
+            "listen",
+            "hear",
+            "test",
+            "sample",
+        ],
+    ),
+    RowMeta::new(
         Rules,
         Cleanup,
         "cleanup.rules",
@@ -363,8 +432,7 @@ pub static ROWS: &[RowMeta] = &[
         "cleanup.aiModel",
         "AI model",
         &["llm", "download", "qwen", "s1-mini", "superwhisper"],
-    )
-    .under(AiSource),
+    ),
     RowMeta::new(
         EndpointPreset,
         Cleanup,
@@ -420,7 +488,7 @@ pub static ROWS: &[RowMeta] = &[
         "Profile",
         &[
             "profile", "prompt", "style", "tone", "formal", "casual", "message", "email", "notes",
-            "list",
+            "list", "auto", "research", "writing",
         ],
     ),
     RowMeta::new(
@@ -432,6 +500,9 @@ pub static ROWS: &[RowMeta] = &[
             "prompt",
             "profile",
             "system prompt",
+            "auto",
+            "research",
+            "writing",
             "instructions",
             "control line",
             "s1-mini",
@@ -559,7 +630,17 @@ mod tests {
                 .all(|key| key.starts_with("shortcut."))
         );
         assert_eq!(keys("hotkey").len(), 7);
-        assert_eq!(keys("speak"), ["shortcut.readAloud", "engine.idlePolicy"]);
+        assert_eq!(
+            keys("speak"),
+            [
+                "shortcut.readAloud",
+                "readAloud.voice",
+                "readAloud.speed",
+                "readAloud.preview",
+                "engine.idlePolicy"
+            ]
+        );
+        assert_eq!(keys("blend"), ["readAloud.voice"]);
         for alias in ["mute", "silence", "music", "pause"] {
             assert_eq!(keys(alias), ["audio.muteWhileDictating"]);
         }

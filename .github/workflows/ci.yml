@@ -29,12 +29,32 @@ env:
   GGML_NATIVE: "OFF"
 
 jobs:
+  native-engine:
+    if: inputs.suite == 'engine' || inputs.suite == 'full'
+    runs-on: ubuntu-24.04
+    permissions:
+      statuses: read
+    steps:
+      - name: Require the full native suite with private recordings and Metal
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/status" \
+            --jq '.statuses[] | select(.context == "engine/native") | .state')
+          if [ "$state" != success ]; then
+            echo "::error::Run scripts/native-engine.sh on this commit with the Mac test fixtures before dispatching CI."
+            exit 1
+          fi
+
   gate:
     if: (inputs.suite == 'gate' || inputs.suite == 'full') && inputs.targets != 'windows-x64'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/crate-key
+        with:
+          key: ${{ secrets.SAMHQ_TELEMETRY_RS_KEY }}
       - name: Install the pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
@@ -62,6 +82,9 @@ jobs:
       RUST_TEST_THREADS: "4"
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/crate-key
+        with:
+          key: ${{ secrets.SAMHQ_TELEMETRY_RS_KEY }}
       - uses: ilammy/msvc-dev-cmd@v1
       - name: Install the pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
@@ -114,6 +137,9 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/crate-key
+        with:
+          key: ${{ secrets.SAMHQ_TELEMETRY_RS_KEY }}
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
       - name: Configure libclang on Windows
@@ -192,19 +218,24 @@ jobs:
       - name: Engine smoke (CPU, 2 threads)
         if: inputs.suite == 'engine' || inputs.suite == 'full'
         env:
+          HUSHPEN_BIN: ${{ github.workspace }}/target/release/hushpen${{ runner.os == 'Windows' && '.exe' || '' }}
           HUSHPEN_TEST_MODEL: ${{ github.workspace }}/models/ggml-tiny.en.bin
           HUSHPEN_TEST_PARAKEET_MODEL: ${{ github.workspace }}/models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin
         run: |
-          echo "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f  models/ggml-tiny.en.bin" | shasum -a 256 -c -
-          echo "8b205b8b39c6535e153de6fb11c51db46125d45c4f16ba496fe41a0fe71b885e  models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin" | shasum -a 256 -c -
+          sha=(shasum -a 256)
+          if [ "$RUNNER_OS" = Windows ]; then sha=(sha256sum); fi
+          echo "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f  models/ggml-tiny.en.bin" | "${sha[@]}" -c -
+          echo "8b205b8b39c6535e153de6fb11c51db46125d45c4f16ba496fe41a0fe71b885e  models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin" | "${sha[@]}" -c -
           # The import tests, the Spanish translate test, and the Parakeet-to-Whisper switch read
           # fixtures and the base models from the owner's test-assets folders, which a runner does
           # not have. On the arm64 runners one Parakeet encoder span on the CPU, which cannot be
           # stopped, takes far over the one second the cancel test allows (2.5 s on Linux, minutes
           # on the macOS VM), so that timing runs on x64 and on the owner's Mac.
+          # The native release suite runs Unified with the private WAVs and times Metal on a real GPU.
           slow=()
           if [ "${{ matrix.target }}" != linux-x64 ]; then slow=(--skip parakeet::parakeet_stops_a_long_cpu_job_within_one_second); fi
-          cargo test --release -p hushpen-engine --features heavy --test it --locked -- --test-threads=1 --nocapture --skip import:: --skip a_spanish_clip_translates_to_english --skip parakeet::parakeet_dictation_and_files_work_through_the_child "${slow[@]}"
+          if [ "$RUNNER_OS" = macOS ]; then slow+=(--skip parakeet::parakeet_stops_a_long_gpu_job_within_one_second); fi
+          cargo test --release -p hushpen-engine --features heavy --test it --locked -- --test-threads=1 --nocapture --skip unified::a_one_minute_window_keeps_its_words --skip import:: --skip a_spanish_clip_translates_to_english --skip parakeet::parakeet_dictation_and_files_work_through_the_child "${slow[@]}"
       - name: Engine smoke (Metal, best effort)
         if: (inputs.suite == 'engine' || inputs.suite == 'full') && matrix.target == 'macos-arm64'
         continue-on-error: true
@@ -230,7 +261,9 @@ jobs:
       - name: LLM smoke (CPU, 2 threads)
         if: inputs.suite == 'engine' || inputs.suite == 'full'
         run: |
-          echo "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517  models/Qwen3.5-0.8B-Q4_K_M.gguf" | shasum -a 256 -c -
+          sha=(shasum -a 256)
+          if [ "$RUNNER_OS" = Windows ]; then sha=(sha256sum); fi
+          echo "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517  models/Qwen3.5-0.8B-Q4_K_M.gguf" | "${sha[@]}" -c -
           ./target/release/hushpen-llm --smoke models/Qwen3.5-0.8B-Q4_K_M.gguf --threads 2 --plumbing
       - name: LLM smoke (Metal, best effort)
         if: (inputs.suite == 'engine' || inputs.suite == 'full') && matrix.target == 'macos-arm64'
@@ -256,6 +289,9 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/crate-key
+        with:
+          key: ${{ secrets.SAMHQ_TELEMETRY_RS_KEY }}
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
       - name: Configure libclang on Windows
@@ -278,7 +314,8 @@ jobs:
             libfontconfig-dev libfreetype-dev libwayland-dev libxkbcommon-dev \
             libxkbcommon-x11-dev libx11-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev \
             libxi-dev libxrandr-dev libasound2-dev libvulkan-dev libdbus-1-dev \
-            rpm cpio squashfs-tools file desktop-file-utils binutils glslc spirv-headers
+            rpm cpio squashfs-tools file desktop-file-utils binutils
+          bash packaging/linux/vulkan-sdk.sh
       - name: Cache the packager binaries
         id: tools
         uses: actions/cache@v4
@@ -384,8 +421,15 @@ jobs:
       HUSHPEN_TEST_ASSETS: /home/runner/work/_temp/assets
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/crate-key
+        with:
+          key: ${{ secrets.SAMHQ_TELEMETRY_RS_KEY }}
       - name: Free disk space for the debug build and the image
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Install the pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Fetch the crates for the harness container, which has no key
+        run: CARGO_HOME="$HUSHPEN_ROOT/cargo-home-linux" cargo fetch --locked
       - name: Fetch the Base Q5 model and the speech clip
         run: |
           mkdir -p "$HUSHPEN_TEST_ASSETS/models/whisper" "$HUSHPEN_TEST_ASSETS/fixtures"
@@ -439,10 +483,15 @@ jobs:
       HUSHPEN_UPDATE_TEST: /home/runner/work/_temp/update-test
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/crate-key
+        with:
+          key: ${{ secrets.SAMHQ_TELEMETRY_RS_KEY }}
       - name: Free disk space for the builds and the image
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - name: Install the pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
+      - name: Fetch the crates for the harness container, which has no key
+        run: CARGO_HOME="$HUSHPEN_ROOT/cargo-home-linux" cargo fetch --locked
       - uses: Swatinem/rust-cache@v2
         with:
           key: updater-x64
@@ -453,7 +502,8 @@ jobs:
             libfontconfig-dev libfreetype-dev libwayland-dev libxkbcommon-dev \
             libxkbcommon-x11-dev libx11-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev \
             libxi-dev libxrandr-dev libasound2-dev libvulkan-dev libdbus-1-dev \
-            rpm cpio squashfs-tools file desktop-file-utils binutils glslc spirv-headers
+            rpm cpio squashfs-tools file desktop-file-utils binutils
+          bash packaging/linux/vulkan-sdk.sh
       - name: Cache the packager binaries
         id: tools
         uses: actions/cache@v4
@@ -476,12 +526,12 @@ jobs:
           ls -l "$RUNNER_TEMP/rc1" "$RUNNER_TEMP/rc2"
       - name: Sign the feeds with a fresh test key
         run: harness/update-fixtures.sh "$RUNNER_TEMP/rc1" "$RUNNER_TEMP/rc2" "$HUSHPEN_UPDATE_TEST"
-      - name: Fetch the tiny.en model and the speech clip
+      - name: Fetch the self-update suite's base-q5_1 model and speech clip
         run: |
           mkdir -p "$HUSHPEN_TEST_ASSETS/models/whisper" "$HUSHPEN_TEST_ASSETS/fixtures"
-          curl -fsSL --retry 3 -o "$HUSHPEN_TEST_ASSETS/models/whisper/ggml-tiny.en.bin" \
-            https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin
-          echo "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f  $HUSHPEN_TEST_ASSETS/models/whisper/ggml-tiny.en.bin" | sha256sum -c -
+          curl -fsSL --retry 3 -o "$HUSHPEN_TEST_ASSETS/models/whisper/ggml-base-q5_1.bin" \
+            https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin
+          echo "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898  $HUSHPEN_TEST_ASSETS/models/whisper/ggml-base-q5_1.bin" | sha256sum -c -
           cp crates/hushpen-engine/tests/fixtures/speech-short.wav "$HUSHPEN_TEST_ASSETS/fixtures/"
       - name: Build the harness image
         run: docker build --platform linux/amd64 -t hushpen-val:noble -f harness/Dockerfile harness

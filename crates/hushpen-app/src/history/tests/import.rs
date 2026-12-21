@@ -49,7 +49,7 @@ fn the_list_row_says_import_and_names_the_file(cx: &mut TestAppContext) {
         .find(|row| row["id"] == "I")
         .unwrap();
     let meta = import["meta"].as_str().unwrap();
-    assert!(meta.contains("File \u{b7} interview.mp3"), "{meta}");
+    assert!(meta.contains("File | interview.mp3"), "{meta}");
     assert!(meta.contains("interview.mp3"), "{meta}");
     let dictation = rows
         .as_array()

@@ -1,5 +1,5 @@
-//! The app side of the `hushpen-tts` child: [`TtsClient`] speaks text with a voice model
-//! (Kokoro or Chatterbox) on the worker. A job streams its audio as [`Reply::Progress`] and ends in one outcome,
+//! The app side of the `hushpen-tts` child: [`TtsClient`] speaks text with the Kokoro voice
+//! model on the worker. A job streams its audio as [`Reply::Progress`] and ends in one outcome,
 //! whatever the child does. The supervision itself is shared with the LLM worker (see `worker`).
 //!
 //! [`Reply::Progress`]: crate::worker::Reply::Progress
@@ -42,8 +42,8 @@ impl TtsSpec {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TtsWork {
     pub text: String,
-    /// A Kokoro voice id such as `af_heart` or the path of a Chatterbox voice clip, `None` for
-    /// the default voice.
+    /// A Kokoro voice id such as `af_heart`, or a blend such as `af_heart:70+am_adam:30`;
+    /// `None` for the default voice.
     pub voice: Option<String>,
     pub speed: f32,
 }

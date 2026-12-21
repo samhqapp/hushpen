@@ -12,7 +12,9 @@ mod background;
 mod guard;
 mod live;
 
-use super::{Inserter, LiveSpan, SystemClock, Target, UndoError, mono_ms, plan, undo_guard};
+use super::{
+    FieldWatch, Inserter, LiveSpan, SystemClock, Target, UndoError, mono_ms, plan, undo_guard,
+};
 use crate::keyboard_layout::{self, LayoutCache};
 use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation};
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
@@ -480,6 +482,13 @@ impl Inserter for MacInserter {
             return None;
         }
         live::begin(target)
+    }
+
+    fn watch(&self, target: &Target) -> Option<Box<dyn FieldWatch>> {
+        if target.window.is_none() || target.own || guard::MacProbe.secure_event_input() {
+            return None;
+        }
+        live::watch(target)
     }
 
     fn insert(

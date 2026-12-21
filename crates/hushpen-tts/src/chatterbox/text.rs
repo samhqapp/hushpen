@@ -3,7 +3,32 @@
 //! piece, and the model never reads so much at once that it loses its place.
 
 use crate::numbers;
-use crate::phonemes::fold;
+
+pub(crate) fn fold(c: char) -> char {
+    match c {
+        '\u{2018}' | '\u{2019}' | '\u{02bc}' => '\'',
+        '\u{2013}' => '—',
+        '\u{2212}' => '-',
+        '\u{00a0}' => ' ',
+        'à'..='å' => 'a',
+        'À'..='Å' => 'A',
+        'ç' => 'c',
+        'Ç' => 'C',
+        'è'..='ë' => 'e',
+        'È'..='Ë' => 'E',
+        'ì'..='ï' => 'i',
+        'Ì'..='Ï' => 'I',
+        'ñ' => 'n',
+        'Ñ' => 'N',
+        'ò'..='ö' => 'o',
+        'Ò'..='Ö' => 'O',
+        'ù'..='ü' => 'u',
+        'Ù'..='Ü' => 'U',
+        'ý' | 'ÿ' => 'y',
+        'Ý' => 'Y',
+        other => other,
+    }
+}
 
 /// The tags Turbo reads as a sound, such as `[laugh]`, not as words.
 const TAGS: [&str; 19] = [

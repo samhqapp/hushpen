@@ -133,6 +133,8 @@ pub(super) fn remove(data: &DataDir, entry: &ModelEntry) -> std::io::Result<()> 
         model_files::remove(&path)?;
     }
     if entry.kind == ModelKind::Voice {
+        // The worker's loadable copy of the weights goes with them.
+        model_files::remove(&folder(data, entry).join(hushpen_core::kokoro::RUN_MODEL_FILE))?;
         // Only an empty folder goes; anything the user put there stays.
         let _ = std::fs::remove_dir(folder(data, entry));
     }

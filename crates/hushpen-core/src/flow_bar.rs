@@ -34,6 +34,10 @@ pub enum BarState {
     Blocked,
     /// A dictation was cancelled and Recover can still bring it back.
     Cancelled,
+    /// The user fixed a word of the paste: "Add “Zorvanta”?" with an Add button.
+    Learn,
+    /// The fixed word was just added to the Dictionary, with an Undo button.
+    Learned,
 }
 
 impl BarState {
@@ -47,6 +51,8 @@ impl BarState {
             BarState::Error => "error",
             BarState::Blocked => "blocked",
             BarState::Cancelled => "cancelled",
+            BarState::Learn => "learn",
+            BarState::Learned => "learned",
         }
     }
 
@@ -78,6 +84,8 @@ pub struct Input<'a> {
     pub copied: bool,
     pub undo: bool,
     pub recover: bool,
+    /// A fixed word on offer for the Dictionary, and whether it was just added.
+    pub learn: Option<(&'a str, bool)>,
     pub flash: Option<(u64, &'a str)>,
     pub row: Option<&'a str>,
 }
@@ -108,9 +116,12 @@ pub fn state_for(display: &mut Display, input: Input<'_>, now_ms: u64) -> Shown 
         display.refusal = Some(message.to_owned());
         display.update(BarState::Blocked, now_ms);
     }
-    let state = with_recover(
-        with_undo(display.update(derived, now_ms), input.undo),
-        input.recover,
+    let state = with_learn(
+        with_recover(
+            with_undo(display.update(derived, now_ms), input.undo),
+            input.recover,
+        ),
+        input.learn.map(|(_, added)| added),
     );
     if !state.is_failure() {
         display.refusal = None;
@@ -118,6 +129,10 @@ pub fn state_for(display: &mut Display, input: Input<'_>, now_ms: u64) -> Shown 
     let message = match state {
         BarState::Result | BarState::Undo => result_text(input.copied).to_owned(),
         BarState::Cancelled => CANCELLED_TEXT.to_owned(),
+        BarState::Learn | BarState::Learned => learn_text(
+            input.learn.map_or("", |(word, _)| word),
+            state == BarState::Learned,
+        ),
         BarState::Error | BarState::Blocked => display
             .refusal
             .clone()
@@ -175,6 +190,26 @@ pub fn with_recover(shown: BarState, offered: bool) -> BarState {
     match shown {
         BarState::Idle if offered => BarState::Cancelled,
         other => other,
+    }
+}
+
+/// The bar asks to add a fixed word, then offers Undo, in place of the idle pill only: a new
+/// dictation, an undo or recover offer, or a failure is news and wins. `added` is `None` with
+/// nothing on offer.
+pub fn with_learn(shown: BarState, added: Option<bool>) -> BarState {
+    match (shown, added) {
+        (BarState::Idle, Some(false)) => BarState::Learn,
+        (BarState::Idle, Some(true)) => BarState::Learned,
+        (other, _) => other,
+    }
+}
+
+/// "Add “Zorvanta”?", then "Added “Zorvanta”".
+pub fn learn_text(word: &str, added: bool) -> String {
+    if added {
+        format!("Added “{word}”")
+    } else {
+        format!("Add “{word}”?")
     }
 }
 
@@ -384,9 +419,46 @@ mod tests {
             copied: false,
             undo: false,
             recover: false,
+            learn: None,
             flash: None,
             row: None,
         }
+    }
+
+    #[test]
+    fn a_learn_offer_replaces_only_the_idle_pill() {
+        let mut display = Display::default();
+        let asked = Input {
+            learn: Some(("Zorvanta", false)),
+            ..input(State::Idle)
+        };
+        let shown = state_for(&mut display, asked, 0);
+        assert_eq!(
+            (shown.state, shown.message.as_str()),
+            (BarState::Learn, "Add “Zorvanta”?")
+        );
+        let added = Input {
+            learn: Some(("Zorvanta", true)),
+            ..input(State::Idle)
+        };
+        let shown = state_for(&mut display, added, 0);
+        assert_eq!(
+            (shown.state, shown.message.as_str()),
+            (BarState::Learned, "Added “Zorvanta”")
+        );
+        for state in [
+            BarState::Listening,
+            BarState::Transcribing,
+            BarState::Result,
+            BarState::Undo,
+            BarState::Cancelled,
+            BarState::Error,
+        ] {
+            assert_eq!(with_learn(state, Some(false)), state);
+        }
+        assert_eq!(with_learn(BarState::Idle, None), BarState::Idle);
+        assert_eq!(BarState::Learn.key(), "learn");
+        assert!(!BarState::Learned.is_failure());
     }
 
     #[test]

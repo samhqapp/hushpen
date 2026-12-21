@@ -2,6 +2,31 @@ use super::*;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext as _, Bounds, Pixels, TestAppContext, WindowBounds, WindowOptions};
 
+#[test]
+fn progress_sweeps_across_the_wave_from_the_left() {
+    let fills = |progress| std::array::from_fn(|i| bar_fill(i, WAVE_BARS, progress));
+    for progress in [None, Some(-0.1), Some(0.0)] {
+        assert_eq!(fills(progress), [0.0; WAVE_BARS]);
+    }
+    assert_eq!(
+        fills(Some(0.5)),
+        [1.0, 1.0, 1.0, 1.0, 1.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0]
+    );
+    for progress in [1.0, 1.1] {
+        assert_eq!(fills(Some(progress)), [1.0; WAVE_BARS]);
+    }
+}
+
+#[test]
+fn only_filled_bars_gain_blue_and_opacity() {
+    let primary = Hsla::from(rgb(color::TEXT_PRIMARY));
+    let blue = Hsla::from(rgb(crate::theme::dark::ACCENT >> 8));
+    assert_eq!(bar_tone(0.0, 0.3), primary.opacity(0.3));
+    assert_eq!(bar_tone(1.0, 0.3), blue);
+    assert_eq!(bar_tone(0.5, 0.3).a, 0.825);
+    assert_eq!(bar_tone(0.5, 0.9).a, 0.9);
+}
+
 /// A look with a line of `width` points.
 fn line(state: BarState, message: &str, width: f32) -> Props {
     Props {
@@ -325,6 +350,41 @@ fn the_processing_wave_stands_where_the_listening_wave_stood(cx: &mut TestAppCon
     let processed = Drawn::open(cx, transcribing).edges(cx, "wave").unwrap();
     assert_eq!(listened.0, processed.0);
     assert_eq!(listened.1, processed.1);
+}
+
+#[gpui_kit::test]
+fn the_reading_pill_under_the_pointer_shows_stop_where_finish_stands(cx: &mut TestAppContext) {
+    let mut listening = Props::new(BarState::Listening);
+    listening.levels = vec![0.6; WAVE_BARS];
+    let listened = Drawn::open(cx, listening);
+    let (finish, listened_wave) = (
+        listened.edges(cx, "finish").unwrap(),
+        listened.edges(cx, "wave").unwrap(),
+    );
+    let mut reading = Props::new(BarState::Transcribing);
+    reading.stage = Stage::Speaking;
+    reading.still = true;
+    assert_eq!(
+        Drawn::open(cx, reading.clone()).edges(cx, "stop-reading"),
+        None
+    );
+
+    reading.hover = true;
+    let hovered = Drawn::open(cx, reading);
+    assert_eq!(hovered.edges(cx, "stop-reading"), Some(finish));
+    assert_eq!(
+        hovered.edges(cx, "wave"),
+        Some(listened_wave),
+        "the wave stays"
+    );
+    let stop = cx
+        .update_window(hovered.window, |_, window, _| {
+            window.try_find("flowbar.stop-reading")
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(stop.role(), Some(Role::Button));
+    assert_eq!(stop.label(), Some("Stop reading"));
 }
 
 #[test]

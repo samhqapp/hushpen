@@ -5,6 +5,7 @@
 #include "ggml-cpp.h"
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
+#include "hushpen-abort.h"
 
 #include <atomic>
 #include <algorithm>
@@ -185,7 +186,9 @@ static bool ggml_graph_compute_helper(
       ggml_backend_sched_t   sched,
         struct ggml_cgraph * graph,
                        int   n_threads,
-                      bool   sched_reset = true) {
+                      bool   sched_reset = true,
+       ggml_abort_callback   abort_callback = nullptr,
+                      void * abort_data = nullptr) {
     for (int i = 0; i < ggml_backend_sched_get_n_backends(sched); ++i) {
         ggml_backend_t backend = ggml_backend_sched_get_backend(sched, i);
         ggml_backend_dev_t dev = ggml_backend_get_device(backend);
@@ -197,7 +200,7 @@ static bool ggml_graph_compute_helper(
         }
     }
 
-    const bool t = (ggml_backend_sched_graph_compute(sched, graph) == GGML_STATUS_SUCCESS);
+    const bool t = hushpen_compute(sched, graph, abort_callback, abort_data);
 
     if (!t || sched_reset) {
         ggml_backend_sched_reset(sched);
@@ -2074,7 +2077,7 @@ static bool parakeet_encode_internal(
         ggml_backend_tensor_set(rel_pos_t, pos.data(), 0, pos.size() * sizeof(float));
     }
 
-    if (!ggml_graph_compute_helper(sched, gf, n_threads)) {
+    if (!ggml_graph_compute_helper(sched, gf, n_threads, true, abort_callback, abort_callback_data)) {
         return false;
     }
 

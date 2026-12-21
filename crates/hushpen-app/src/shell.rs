@@ -27,7 +27,6 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, ExternalPaths, FocusHandle,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
     Point, Render, Role, ScrollHandle, StatefulInteractiveElement, Styled, Window, div, px, svg,
-    transparent_black,
 };
 use serde_json::json;
 use std::rc::Rc;
@@ -155,6 +154,10 @@ impl Shell {
 
     /// Shows the Settings view and repaints when it changes.
     pub fn attach_settings(&mut self, settings: Entity<Settings>, cx: &mut Context<Self>) {
+        cx.subscribe(&settings, |shell, _, view: &View, cx| {
+            shell.select(*view, cx)
+        })
+        .detach();
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
         let scroll = self.content_scroll.clone();
         settings.update(cx, |settings, _| settings.use_scroll(scroll));
@@ -252,10 +255,6 @@ impl Shell {
                 ReadRequest::Saved => shell.history_changed(cx),
             })
             .detach();
-            // The voice library sheet draws over the window.
-            if let Some(library) = read.read(cx).library().cloned() {
-                cx.observe(&library, |_, _, cx| cx.notify()).detach();
-            }
         }
         self.files = Some(files);
         cx.notify();
@@ -414,11 +413,8 @@ impl Shell {
                 dictionary.update(cx, |dictionary, cx| dictionary.dismiss_preview(cx));
             }
             if let Some(read) = self.read_aloud(cx) {
-                if let Some(library) = read.read(cx).library().cloned() {
-                    library.update(cx, |library, cx| library.dismiss(cx));
-                }
                 // A voice model may have downloaded in Models since Read aloud last looked.
-                if view == View::Manual {
+                if matches!(view, View::Manual | View::Settings) {
                     read.update(cx, |read, cx| read.refresh(cx));
                 }
             }
@@ -722,7 +718,6 @@ fn nav_row(
     focus: &FocusHandle,
 ) -> impl StatefulInteractiveElement + Styled + IntoElement + use<> {
     {
-        // The 2 px border is always there so the focus ring never shifts the row.
         let item = div()
             .id(id)
             .test_support()
@@ -735,14 +730,19 @@ fn nav_row(
             .w_full()
             .h(px(size::NAV_ITEM_HEIGHT))
             .flex_none()
-            .px(px(size::NAV_ITEM_PADDING - size::FOCUS_RING))
+            .px(px(size::NAV_ITEM_PADDING))
             .rounded(px(radius::SELECTION))
-            .border_2()
-            .border_color(transparent_black())
             .cursor_pointer()
             .text_token(BODY)
             .text_color(palette.label)
-            .focus_visible(move |style| style.border_color(palette.accent));
+            // Keyboard focus is a fill a step above the row's own (D-32).
+            .focus_visible(move |style| {
+                style.bg(if active {
+                    palette.focus()
+                } else {
+                    palette.hover()
+                })
+            });
         let item = if active {
             item.bg(palette.selection)
         } else {
@@ -939,7 +939,7 @@ impl Shell {
                 None => placeholder(view, palette).into_any_element(),
             },
             (_, Some(models), _, _, View::Models) => {
-                models::panel::render(models, cx).into_any_element()
+                models::panel::render(models, self.settings.as_ref(), cx).into_any_element()
             }
             (_, _, _, Some(history), View::History) => {
                 history::panel::render(history, cx).into_any_element()
@@ -952,7 +952,19 @@ impl Shell {
                 None => placeholder(view, palette).into_any_element(),
             },
             (_, _, _, _, View::Devices) => match &self.devices {
-                Some(devices) => crate::devices::panel::render(devices, cx).into_any_element(),
+                Some(devices) => div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::XXL))
+                    .w_full()
+                    .child(crate::devices::panel::render(devices, cx))
+                    .children(self.settings.as_ref().and_then(|settings| {
+                        if devices.read(cx).settings.routes_online_cleanup() {
+                            return None;
+                        }
+                        settings::model_controls(settings, View::Devices, false, cx)
+                    }))
+                    .into_any_element(),
                 None => placeholder(view, palette).into_any_element(),
             },
             (_, _, _, _, View::Settings) => {
@@ -1045,12 +1057,24 @@ impl Render for Shell {
             .role(Role::Group)
             .aria_label("Hushpen")
             .track_focus(&self.shell_focus)
+            .capture_key_down(|event: &KeyDownEvent, _, cx| {
+                let key = &event.keystroke;
+                if cfg!(target_os = "macos")
+                    && key.key == "w"
+                    && key.modifiers.platform
+                    && !key.modifiers.shift
+                    && !key.modifiers.alt
+                    && !key.modifiers.control
+                    && !key.modifiers.function
+                {
+                    cx.stop_propagation();
+                    crate::main_window::step_aside(cx);
+                }
+            })
             .on_key_down(cx.listener(Self::find_key))
             // Cmd+W that lands in this window closes it. AppKit's main window (what the global
             // handler checks) can be another window or none while this one has the keys.
-            .on_action(|_: &crate::actions::CloseWindow, _, cx| {
-                crate::main_window::step_aside(cx)
-            })
+            .on_action(|_: &crate::actions::CloseWindow, _, cx| crate::main_window::step_aside(cx))
             .flex()
             .size_full()
             .overflow_hidden()
@@ -1147,15 +1171,6 @@ impl Render for Shell {
                         dictionary::panel::preview_sheet(dictionary, window, cx)
                     })
                     .or_else(|| {
-                        let library = self
-                            .read_aloud(cx)
-                            .filter(|_| self.active == View::Manual)?
-                            .read(cx)
-                            .library()
-                            .cloned()?;
-                        crate::voices::sheet::render(&library, window, cx)
-                    })
-                    .or_else(|| {
                         let devices = self
                             .devices
                             .as_ref()
@@ -1164,11 +1179,16 @@ impl Render for Shell {
                     });
                 // The content of a newly picked view fades in and rises into place; the sidebar
                 // and the title bar stay still.
-                // A new Settings page arrives the same way.
+                // Settings pages and History details arrive the same way.
                 let page = (self.active == View::Settings).then(|| self.settings_page(cx));
+                let history_detail = self.active == View::History
+                    && self
+                        .history
+                        .as_ref()
+                        .is_some_and(|history| history.read(cx).detail().is_some());
                 let arrival = motion::change(
                     hook::id("content", "view"),
-                    (self.active, page),
+                    (self.active, page, history_detail),
                     motion::BASE,
                     window,
                     cx,
@@ -1490,7 +1510,7 @@ mod tests {
         click(cx, handle, "sidebar.settings");
         click(cx, handle, "sidebar.settings.audio");
         press(cx, handle, "down");
-        assert!(focused(cx, handle, "sidebar.settings.cleanup"));
+        assert!(focused(cx, handle, "sidebar.settings.readAloud"));
         press(cx, handle, "up");
         assert!(focused(cx, handle, "sidebar.settings.audio"));
 

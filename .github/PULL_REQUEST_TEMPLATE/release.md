@@ -5,6 +5,7 @@ Major: breaking change or new paid tier. Minor: features. Patch: fixes only.
 
 - [ ] `Cargo.toml` `[workspace.package] version` is X.Y.Z (update build X*1000000 + Y*1000 + Z)
 - [ ] `CHANGELOG.md` has the X.Y.Z entry
+- [ ] Run `bash scripts/native-engine.sh` with the test assets and Unified fixtures from `crates/hushpen-engine/tests/it/unified.rs` on Apple silicon before dispatching full CI
 
 ## After the merge
 

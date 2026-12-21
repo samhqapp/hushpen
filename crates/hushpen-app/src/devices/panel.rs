@@ -3,7 +3,7 @@
 //! and takes no input while models on other devices are off.
 
 use super::{AddMethod, Picker, online, sheet};
-use super::{Devices, focus};
+use super::{Devices, WAIT_SETTING, focus, wait_seconds};
 use crate::theme::{self, Palette, size, space};
 use crate::ui::{self, Kind, Notice};
 use crate::{hook, motion};
@@ -11,11 +11,13 @@ use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, FontFeatures, InteractiveElement,
-    IntoElement, ParentElement, Pixels, Point, Render, Rgba, Role, SharedString,
-    StatefulInteractiveElement, Styled, Window, canvas, div, px, svg,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, Rgba, Role,
+    SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, px, svg,
 };
 use hushpen_core::online::Service;
-use hushpen_core::remote::{DeviceKind, Fallback, ModelKind, ONLINE, Route, Status, THIS_COMPUTER};
+use hushpen_core::remote::{
+    DeviceKind, Fallback, ModelKind, ONLINE, Route, Serves, Status, THIS_COMPUTER,
+};
 use hushpen_store::settings::{RemoteDevice, Transport};
 use serde_json::{Value, json};
 use std::cell::Cell;
@@ -32,6 +34,140 @@ const DRAGGED_OPACITY: f32 = 0.5;
 struct RouteDrag {
     kind: ModelKind,
     id: String,
+}
+
+#[derive(Clone)]
+struct DeviceDrag {
+    id: String,
+    serves: Serves,
+    icon: IconName,
+    name: String,
+}
+
+impl DeviceDrag {
+    fn accepts(&self, kind: ModelKind, ids: &[String]) -> bool {
+        self.serves.contains(kind) && !ids.contains(&self.id)
+    }
+}
+
+struct DragPreview {
+    palette: Palette,
+    icon: IconName,
+    name: String,
+    offset: Point<Pixels>,
+}
+
+impl Render for DragPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let palette = self.palette;
+        // GPUI anchors the drag at the original row's left edge, even for a wide row.
+        let card = div()
+            .relative()
+            .left(self.offset.x + px(space::SM))
+            .top(self.offset.y + px(space::SM))
+            .flex()
+            .items_center()
+            .gap(px(space::SM))
+            .px(px(space::MD))
+            .py(px(space::SM))
+            .rounded(px(theme::radius::GROUP))
+            .border_1()
+            .border_color(palette.accent)
+            .bg(Rgba {
+                a: 1.0,
+                ..palette.menu
+            })
+            .shadow(vec![gpui_kit::BoxShadow {
+                color: palette.shadow.into(),
+                offset: gpui_kit::point(px(0.0), px(space::XS)),
+                blur_radius: px(space::MD),
+                spread_radius: px(0.0),
+                inset: false,
+            }])
+            .child(ui::icon(palette, self.icon))
+            .child(
+                ui::value(palette)
+                    .max_w(px(220.0))
+                    .truncate()
+                    .child(self.name.clone()),
+            );
+        div().child(card)
+    }
+}
+
+#[derive(Clone)]
+enum Target {
+    RouteRow { kind: ModelKind, id: String },
+    DeviceRow { id: String },
+}
+
+pub(super) struct ContextMenu {
+    target: Target,
+    position: Point<Pixels>,
+}
+
+impl Devices {
+    pub(super) fn serves(&self, id: &str) -> Serves {
+        if id == THIS_COMPUTER {
+            return Serves {
+                speech: !self.settings.no_local_models,
+                cleanup: !self.settings.no_local_models,
+            };
+        }
+        if let Some(device) = self.device(id) {
+            return device.device.serves;
+        }
+        if let Some(endpoint) = self.settings.endpoints.iter().find(|e| e.id == id) {
+            return endpoint.serves;
+        }
+        Serves {
+            speech: false,
+            cleanup: id == ONLINE,
+        }
+    }
+
+    fn route_ids(&self, kind: ModelKind) -> &[String] {
+        match kind {
+            ModelKind::Speech => &self.settings.routes.speech,
+            ModelKind::Cleanup => &self.settings.routes.cleanup,
+        }
+    }
+}
+
+fn drop_device(
+    devices: &Entity<Devices>,
+    kind: ModelKind,
+    index: Option<usize>,
+) -> impl Fn(&DeviceDrag, &mut Window, &mut App) + use<> {
+    let devices = devices.clone();
+    move |drag, _, cx| {
+        devices.update(cx, |state, cx| {
+            if state.settings.enabled && drag.accepts(kind, state.route_ids(kind)) {
+                let _ = state.add_to_route(kind, &drag.id, index, cx);
+            }
+        });
+        cx.stop_propagation();
+    }
+}
+
+fn right_click(
+    devices: &Entity<Devices>,
+    target: Target,
+) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + use<> {
+    let devices = devices.clone();
+    move |event, window, cx| {
+        cx.stop_propagation();
+        devices.update(cx, |state, cx| {
+            state.menu = None;
+            state.add_route_menu = None;
+            state.context_menu = Some(ContextMenu {
+                target: target.clone(),
+                position: event.position,
+            });
+            window.focus(&state.focus.get("context", cx), cx);
+            cx.notify();
+        });
+    }
 }
 
 /// A drag draws nothing at the pointer: the rows reorder under it as it moves.
@@ -92,6 +228,12 @@ pub fn render(devices: &Entity<Devices>, cx: &mut App) -> impl IntoElement {
         .child(cleanup_options(palette, devices, state, cx));
     page.child(general)
         .child(dimmed(hook::id("devices", "dim"), live, below))
+        .children(
+            state
+                .context_menu
+                .as_ref()
+                .and_then(|menu| context_menu(palette, devices, state, menu, cx)),
+        )
 }
 
 /// `element` faded while `live` is off, easing to its new look as the switch turns.
@@ -188,7 +330,7 @@ fn route_section(
         rows.push(ui::notice_row(
             palette,
             hook::id("devices", &format!("{key}.empty")),
-            "No device runs this. Add one, or allow models on this computer.".into(),
+            "No device runs this. Drag a device from Your devices here, or hover one and click + Add.".into(),
             Notice::Info,
             None,
         ));
@@ -199,18 +341,31 @@ fn route_section(
             "Hushpen uses the first device in each list that answers.".to_owned(),
         )
     });
+    let mut group = ui::group(hook::id("devices", &format!("route.{key}")), palette, rows);
+    if state.settings.enabled {
+        let ids = ids.clone();
+        group = group
+            .drag_over::<DeviceDrag>(move |style, drag, _, _| {
+                if drag.accepts(kind, &ids) {
+                    style.border_color(palette.accent).bg(palette.selection)
+                } else {
+                    style
+                }
+            })
+            .on_drop::<DeviceDrag>(drop_device(devices, kind, None));
+    }
     ui::titled_section(
         palette,
         hook::id("devices", &format!("heading.{key}")),
         title,
-        ui::group(hook::id("devices", &format!("route.{key}")), palette, rows),
+        group,
         footer,
     )
 }
 
 /// A device in a route: a grip, its kind, name, model, latency, and status, then Move up and
 /// Move down. A drag of the row moves the device as the pointer passes the middle of another
-/// row. This computer stays last, so it has no grip and its arrows are off.
+/// row.
 #[expect(clippy::too_many_arguments, reason = "the parts of one row")]
 fn route_row(
     palette: Palette,
@@ -223,27 +378,53 @@ fn route_row(
     cx: &App,
 ) -> Option<AnyElement> {
     let online = id == ONLINE;
-    let device = if id == THIS_COMPUTER || online {
+    let endpoint = state.settings.endpoints.iter().find(|e| e.id == id);
+    let device = if id == THIS_COMPUTER || online || endpoint.is_some() {
         None
     } else {
         Some(state.device(id)?)
     };
-    let (name, icon) = match device {
-        None if online => (online_name(state), IconName::Cloud),
-        None => ("This computer".to_owned(), IconName::Laptop),
-        Some(device) => (device.device.name.clone(), kind_icon(device.device.kind)),
+    let (name, icon) = if let Some(e) = endpoint {
+        (e.name.clone(), IconName::Cloud)
+    } else {
+        match device {
+            None if online => (online_name(state), IconName::Cloud),
+            None => ("This computer".to_owned(), IconName::Laptop),
+            Some(device) => (device.device.name.clone(), kind_icon(device.device.kind)),
+        }
     };
-    let model = if online {
+    let model = if let Some(e) = endpoint {
+        match kind {
+            ModelKind::Speech => &e.speech_model,
+            ModelKind::Cleanup => &e.cleanup_model,
+        }
+        .clone()
+        .unwrap_or_default()
+    } else if online {
         state.online_model_name()
     } else {
         state.model(kind, device).unwrap_or_default()
     };
     let row = format!("{key}.{id}");
-    let mut reading = reading(palette, state, id);
-    if online {
-        reading = online_reading(palette, state);
-    }
-    let (live, movable) = (state.settings.enabled, device.is_some() || online);
+    let reading = if let Some(e) = endpoint {
+        super::endpoint::reading(palette, state, e)
+    } else if online {
+        online_reading(palette, state)
+    } else if id == THIS_COMPUTER {
+        let first = route.ids().first().is_some_and(|first| first == id);
+        Reading {
+            word: if first { "Ready" } else { "Fallback" },
+            tone: if first {
+                palette.success
+            } else {
+                palette.label_secondary
+            },
+            latency: None,
+        }
+    } else {
+        reading(palette, state, id)
+    };
+    let (live, movable) = (state.settings.enabled, route.ids().len() > 1);
     let arrows = [(true, "up", "Move up"), (false, "down", "Move down")].map(|(up, way, tip)| {
         let can_move = state.settings.enabled && route.clone().move_device(id, up);
         let control = format!("{row}.{way}");
@@ -297,11 +478,15 @@ fn route_row(
         .test_support()
         .child(grip)
         .child(ui::icon(palette, icon))
-        .child(ui::named_lines(
-            palette,
-            hook::id("devices", &format!("{row}.title")),
-            name.clone(),
-            None,
+        .child(ui::tooltip_if_cut(
+            ui::title(palette)
+                .id(hook::id("devices", &format!("{row}.title")))
+                .test_support()
+                .aria_label(name.clone())
+                .min_w_0()
+                .truncate()
+                .child(name.clone()),
+            name,
         ))
         .children(online.then(|| online_badge(palette, &row)))
         .child(model_cell(palette, &row, model))
@@ -331,6 +516,19 @@ fn route_row(
         element = element.opacity(DRAGGED_OPACITY);
     }
     if live {
+        let index = route.ids().iter().position(|item| item == id);
+        element = element
+            .on_mouse_down(
+                MouseButton::Right,
+                right_click(
+                    devices,
+                    Target::RouteRow {
+                        kind,
+                        id: id.to_owned(),
+                    },
+                ),
+            )
+            .on_drop::<DeviceDrag>(drop_device(devices, kind, index));
         let (target, over) = (devices.clone(), id.to_owned());
         // Every row of every route hears each move of a drag, so a row acts only on a drag of its
         // own route that is over it.
@@ -382,7 +580,8 @@ fn model_cell(palette: Palette, row: &str, model: String) -> impl IntoElement {
         .id(hook::id("devices", &format!("{row}.model")))
         .test_support()
         .aria_label(model.clone())
-        .w(px(size::DEVICE_MODEL_WIDTH))
+        .flex_1()
+        .min_w_0()
         .text_right()
         .truncate()
         .child(model.clone());
@@ -416,32 +615,39 @@ fn device_section(
             hook::id("devices", "heading.devices"),
             "Your devices",
         ))
-        .child(ui::button(
-            palette,
-            hook::id("devices", "add"),
-            "Add Device…",
-            Kind::Plain,
-            Some(&state.focus.get(focus::ADD, cx)),
-            live,
-            add,
-        ));
-    let mut rows: Vec<AnyElement> = state
-        .settings
-        .devices
-        .iter()
-        .map(|device| device_row(palette, devices, state, device, cx))
-        .collect();
-    if state.has_online() {
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(space::SM))
+                .child(super::endpoint::add_button(palette, devices, cx))
+                .child(ui::button(
+                    palette,
+                    hook::id("devices", "add"),
+                    "Add Device…",
+                    Kind::Plain,
+                    Some(&state.focus.get(focus::ADD, cx)),
+                    live,
+                    add,
+                )),
+        );
+    let mut rows = vec![this_computer_row(palette, devices, state, cx)];
+    rows.extend(
+        state
+            .settings
+            .devices
+            .iter()
+            .map(|device| device_row(palette, devices, state, device, cx)),
+    );
+    rows.extend(
+        state
+            .settings
+            .endpoints
+            .iter()
+            .map(|e| super::endpoint::row(palette, devices, e, cx)),
+    );
+    if state.has_online() || state.setting(super::KEEP_ONLINE) == Some(json!(true)) {
         rows.push(online_row(palette, devices, state, cx));
-    }
-    if rows.is_empty() {
-        rows.push(ui::notice_row(
-            palette,
-            hook::id("devices", "empty"),
-            "No devices yet. Add a phone or a server.".into(),
-            Notice::Info,
-            None,
-        ));
     }
     div()
         .flex()
@@ -451,6 +657,64 @@ fn device_section(
         .child(header)
         .child(ui::group(hook::id("devices", "list"), palette, rows))
         .into_any_element()
+}
+
+fn this_computer_row(
+    palette: Palette,
+    devices: &Entity<Devices>,
+    state: &Devices,
+    cx: &App,
+) -> AnyElement {
+    let off = state.settings.no_local_models;
+    let subtitle = if off {
+        "Local models off"
+    } else if cfg!(target_os = "macos") {
+        "This Mac"
+    } else {
+        "This computer"
+    };
+    let reading = Reading {
+        word: if off { "Off" } else { "Ready" },
+        tone: if off {
+            palette.label_secondary
+        } else {
+            palette.success
+        },
+        latency: None,
+    };
+    let row = "device.this-computer";
+    let element = ui::row(palette)
+        .id(hook::id("devices", row))
+        .test_support()
+        .child(ui::icon(palette, IconName::Laptop))
+        .child(ui::named_lines(
+            palette,
+            hook::id("devices", "device.this-computer.title"),
+            "This computer".to_owned(),
+            Some((
+                hook::id("devices", "device.this-computer.route"),
+                subtitle.into(),
+            )),
+        ))
+        .child(latency_cell(palette, row, None))
+        .child(device_status(
+            palette,
+            devices,
+            state,
+            THIS_COMPUTER,
+            &reading,
+            cx,
+        ))
+        .child(div().flex_none().w(px(size::BUTTON_HEIGHT)));
+    device_actions(
+        element,
+        devices,
+        state,
+        THIS_COMPUTER.into(),
+        palette,
+        IconName::Laptop,
+        "This computer".into(),
+    )
 }
 
 fn device_row(
@@ -464,6 +728,7 @@ fn device_row(
     let row = format!("device.{id}");
     let control = format!("{row}.info");
     let reading = reading(palette, state, &id);
+    let row_id = id.clone();
     let open = {
         let (devices, control) = (devices.clone(), control.clone());
         move |window: &mut Window, cx: &mut App| {
@@ -473,7 +738,7 @@ fn device_row(
             })
         }
     };
-    ui::row(palette)
+    let element = ui::row(palette)
         .id(hook::id("devices", &row))
         .test_support()
         .child(ui::icon(palette, kind_icon(device.device.kind)))
@@ -488,8 +753,28 @@ fn device_row(
                 )
             }),
         ))
+        .children((device.device.kind == DeviceKind::Server).then(|| {
+            let key = format!("{row}.share");
+            let (devices, id) = (devices.clone(), row_id.clone());
+            ui::button(
+                palette,
+                hook::id("devices", &key),
+                "Share…",
+                Kind::Plain,
+                Some(&state.focus.get(&key, cx)),
+                state.settings.enabled && !state.busy,
+                move |window, cx| {
+                    devices.update(cx, |state, cx| {
+                        state.focus.opened_by(&key);
+                        state.open_share(&id, window, cx);
+                    })
+                },
+            )
+        }))
         .child(latency_cell(palette, &row, reading.latency))
-        .child(status_cell(palette, &row, &reading).w(px(size::DEVICE_STATUS_WIDTH)))
+        .child(device_status(
+            palette, devices, state, &row_id, &reading, cx,
+        ))
         .child(ui::icon_button_enabled(
             palette,
             hook::id("devices", &control),
@@ -499,8 +784,345 @@ fn device_row(
             &state.focus.get(&control, cx),
             state.settings.enabled,
             open,
-        ))
+        ));
+    device_actions(
+        element,
+        devices,
+        state,
+        row_id,
+        palette,
+        kind_icon(device.device.kind),
+        device.device.name.clone(),
+    )
+}
+
+pub(super) fn device_actions(
+    element: impl StatefulInteractiveElement + IntoElement + Styled,
+    devices: &Entity<Devices>,
+    state: &Devices,
+    id: String,
+    palette: Palette,
+    icon: IconName,
+    name: String,
+) -> AnyElement {
+    if !state.settings.enabled {
+        return element.into_any_element();
+    }
+    let target = devices.clone();
+    let serves = state.serves(&id);
+    let element = element.on_mouse_down(
+        MouseButton::Right,
+        right_click(devices, Target::DeviceRow { id: id.clone() }),
+    );
+    if !serves.speech && !serves.cleanup {
+        return element.into_any_element();
+    }
+    element
+        .cursor_grab()
+        .on_drag(
+            DeviceDrag {
+                id: id.clone(),
+                serves,
+                name,
+                icon,
+            },
+            move |drag, offset, _, cx| {
+                cx.new(|_| DragPreview {
+                    palette,
+                    icon: drag.icon,
+                    name: drag.name.clone(),
+                    offset,
+                })
+            },
+        )
+        .on_hover(move |inside, _, cx| {
+            target.update(cx, |state, cx| {
+                if *inside {
+                    state.hovered_device = Some(id.clone());
+                } else if state.hovered_device.as_ref() == Some(&id) {
+                    state.hovered_device = None;
+                }
+                cx.notify();
+            });
+        })
         .into_any_element()
+}
+
+pub(super) fn device_status(
+    palette: Palette,
+    devices: &Entity<Devices>,
+    state: &Devices,
+    id: &str,
+    reading: &Reading,
+    cx: &App,
+) -> AnyElement {
+    let row = format!("device.{id}");
+    let open = state.add_route_menu.as_deref() == Some(id);
+    let serves = state.serves(id);
+    let missing_speech =
+        serves.speech && !state.settings.routes.speech.iter().any(|item| item == id);
+    let missing_cleanup =
+        serves.cleanup && !state.settings.routes.cleanup.iter().any(|item| item == id);
+    let width = px(size::DEVICE_STATUS_WIDTH);
+    if !state.settings.enabled
+        || (!open && state.hovered_device.as_deref() != Some(id))
+        || !(missing_speech || missing_cleanup)
+    {
+        return status_cell(palette, &row, reading)
+            .w(width)
+            .into_any_element();
+    }
+    let key = format!("{row}.add");
+    let focus = state.focus.get(&key, cx);
+    let button = div()
+        .id(hook::id("devices", &key))
+        .test_support()
+        .track_focus(&focus)
+        .role(Role::Button)
+        .aria_label("+ Add")
+        .flex_none()
+        .w(width)
+        .flex()
+        .justify_end()
+        .items_center()
+        .cursor_pointer()
+        .on_click({
+            let (devices, id, focus) = (devices.clone(), id.to_owned(), focus.clone());
+            move |_, window, cx| {
+                cx.stop_propagation();
+                devices.update(cx, |state, cx| {
+                    if missing_speech && missing_cleanup {
+                        state.menu = None;
+                        state.context_menu = None;
+                        state.add_route_menu = (!open).then(|| id.clone());
+                        window.focus(&focus, cx);
+                        cx.notify();
+                    } else {
+                        let kind = if missing_speech {
+                            ModelKind::Speech
+                        } else {
+                            ModelKind::Cleanup
+                        };
+                        let _ = state.add_to_route(kind, &id, None, cx);
+                    }
+                });
+            }
+        })
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .h(px(size::BUTTON_HEIGHT))
+                .px(px(size::BUTTON_PADDING))
+                .rounded(px(theme::radius::BUTTON))
+                .bg(palette.control)
+                .hover(move |style| style.bg(palette.selection))
+                .child("+ Add"),
+        );
+    if !open {
+        return button.into_any_element();
+    }
+    row_menu(
+        devices,
+        state,
+        id,
+        "addRoute",
+        cx,
+        &[
+            Action::Add(ModelKind::Speech),
+            Action::Add(ModelKind::Cleanup),
+            Action::Both,
+        ],
+    )
+    .under(palette, hook::id("devices", &key), button, &focus)
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Top(ModelKind),
+    Up(ModelKind),
+    Down(ModelKind),
+    Add(ModelKind),
+    Remove(ModelKind),
+    Both,
+    SetNoLocal(bool),
+    Details,
+    Share,
+    Forget,
+    Separator,
+}
+
+impl Action {
+    fn run(self, state: &mut Devices, id: &str, window: &mut Window, cx: &mut Context<Devices>) {
+        match self {
+            Self::Top(kind) => {
+                let _ = state.move_device_to(kind, id, 0, cx);
+            }
+            Self::Up(kind) | Self::Down(kind) => {
+                let _ = state.move_device(kind, id, matches!(self, Self::Up(_)), cx);
+            }
+            Self::Add(kind) => {
+                let _ = state.add_to_route(kind, id, None, cx);
+            }
+            Self::Remove(kind) => {
+                let _ = state.remove_from_route(kind, id, cx);
+            }
+            Self::SetNoLocal(disabled) => {
+                let _ = state.set_no_local(disabled, cx);
+            }
+            Self::Both => {
+                let mut next = state.settings.clone();
+                for ids in [&mut next.routes.speech, &mut next.routes.cleanup] {
+                    let mut route = Route::new(ids.clone(), next.no_local_models);
+                    route.insert_at(id.to_owned(), route.ids().len());
+                    *ids = route.ids().to_vec();
+                }
+                let _ = state.save(next, cx);
+            }
+            Self::Forget if id == ONLINE => {
+                let _ = state.remove_online(cx);
+            }
+            Self::Details | Self::Forget | Self::Share => {
+                state.focus.opened_by(&format!("device.{id}.info"));
+                if id == ONLINE {
+                    state.select_method(AddMethod::Online, cx);
+                } else if let Some(ep) = state
+                    .settings
+                    .endpoints
+                    .iter()
+                    .find(|e| e.id == id)
+                    .cloned()
+                {
+                    state.open_endpoint(Some(&ep), window, cx);
+                } else if matches!(self, Self::Share) {
+                    state.open_share(id, window, cx);
+                } else {
+                    state.open_detail(id, window, cx);
+                    state.forgetting = matches!(self, Self::Forget);
+                }
+            }
+            Self::Separator => {}
+        }
+    }
+}
+
+fn row_menu(
+    devices: &Entity<Devices>,
+    state: &Devices,
+    id: &str,
+    prefix: &str,
+    cx: &App,
+    actions: &[Action],
+) -> ui::Menu {
+    let target = devices.clone();
+    let mut menu = ui::Menu::new(hook::id("devices", prefix), move |cx| {
+        target.update(cx, |state, cx| {
+            state.add_route_menu = None;
+            state.context_menu = None;
+            cx.notify();
+        });
+    });
+    for &action in actions {
+        let (key, label) = match action {
+            Action::Top(_) => ("top", "Move to top"),
+            Action::Up(_) => ("up", "Move up"),
+            Action::Down(_) => ("down", "Move down"),
+            Action::Add(ModelKind::Speech) => ("addSpeech", "Add to Speech to Text"),
+            Action::Add(ModelKind::Cleanup) => ("addCleanup", "Add to Text cleanup"),
+            Action::Remove(ModelKind::Speech) => ("removeSpeech", "Remove from Speech to Text"),
+            Action::Remove(ModelKind::Cleanup) => ("removeCleanup", "Remove from Text cleanup"),
+            Action::Both => ("both", "Add to both"),
+            Action::SetNoLocal(true) => ("disableLocal", "Disable models on this computer"),
+            Action::SetNoLocal(false) => ("allowLocal", "Allow models on this computer"),
+            Action::Details => ("details", "Details…"),
+            Action::Share => ("share", "Share…"),
+            Action::Forget => ("forget", "Forget…"),
+            Action::Separator => {
+                menu = menu.separator();
+                continue;
+            }
+        };
+        let key = format!("{prefix}.{key}");
+        let (devices, id) = (devices.clone(), id.to_owned());
+        menu = menu.option(
+            hook::id("devices", &key),
+            label,
+            None,
+            false,
+            &state.focus.get(&key, cx),
+            move |window, cx| {
+                devices.update(cx, |state, cx| action.run(state, &id, window, cx));
+            },
+        );
+    }
+    menu
+}
+
+fn context_menu(
+    palette: Palette,
+    devices: &Entity<Devices>,
+    state: &Devices,
+    menu: &ContextMenu,
+    cx: &App,
+) -> Option<AnyElement> {
+    let mut actions = Vec::new();
+    let id = match &menu.target {
+        Target::RouteRow { kind, id } => {
+            let route = Route::new(
+                state.route_ids(*kind).to_vec(),
+                state.settings.no_local_models,
+            );
+            let index = route.ids().iter().position(|item| item == id)?;
+            if index > 0 {
+                actions.extend([Action::Top(*kind), Action::Up(*kind)]);
+            }
+            if index + 1 < route.ids().len() {
+                actions.push(Action::Down(*kind));
+            }
+            if !actions.is_empty() {
+                actions.push(Action::Separator);
+            }
+            actions.push(Action::Remove(*kind));
+            if id != THIS_COMPUTER {
+                actions.push(Action::Details);
+            }
+            id
+        }
+        Target::DeviceRow { id } => {
+            for kind in [ModelKind::Speech, ModelKind::Cleanup] {
+                if state.serves(id).contains(kind) {
+                    actions.push(if state.route_ids(kind).contains(id) {
+                        Action::Remove(kind)
+                    } else {
+                        Action::Add(kind)
+                    });
+                }
+            }
+            if !actions.is_empty() {
+                actions.push(Action::Separator);
+            }
+            if id == THIS_COMPUTER {
+                actions.push(Action::SetNoLocal(!state.settings.no_local_models));
+            } else {
+                actions.push(Action::Details);
+                if state
+                    .device(id)
+                    .is_some_and(|d| d.device.kind == DeviceKind::Server)
+                {
+                    actions.push(Action::Share);
+                }
+                actions.push(Action::Forget);
+            }
+            id
+        }
+    };
+    (!actions.is_empty()).then(|| {
+        row_menu(devices, state, id, "context", cx, &actions).at(
+            palette,
+            menu.position,
+            &state.focus.get("context", cx),
+        )
+    })
 }
 
 pub(super) fn kind_icon(kind: DeviceKind) -> IconName {
@@ -520,13 +1142,6 @@ pub(super) struct Reading {
 }
 
 pub(super) fn reading(palette: Palette, state: &Devices, id: &str) -> Reading {
-    if id == THIS_COMPUTER {
-        return Reading {
-            word: "Fallback",
-            tone: palette.label_secondary,
-            latency: None,
-        };
-    }
     // The last answer stays until the next probe replaces it (Devices probes again every
     // REPROBE while the page shows), so a row never falls back to "Checking".
     let health = state.health.get(id).cloned().unwrap_or_default();
@@ -632,7 +1247,7 @@ fn online_row(
             })
         }
     };
-    ui::row(palette)
+    let element = ui::row(palette)
         .id(hook::id("devices", row))
         .test_support()
         .child(ui::icon(palette, IconName::Cloud))
@@ -646,7 +1261,7 @@ fn online_row(
             )),
         ))
         .child(latency_cell(palette, row, reading.latency))
-        .child(status_cell(palette, row, &reading).w(px(size::DEVICE_STATUS_WIDTH)))
+        .child(device_status(palette, devices, state, ONLINE, &reading, cx))
         .child(ui::icon_button_enabled(
             palette,
             hook::id("devices", &control),
@@ -656,12 +1271,20 @@ fn online_row(
             &state.focus.get(&control, cx),
             state.settings.enabled,
             open,
-        ))
-        .into_any_element()
+        ));
+    device_actions(
+        element,
+        devices,
+        state,
+        ONLINE.to_owned(),
+        palette,
+        IconName::Cloud,
+        name,
+    )
 }
 
 /// The wait times a server or online cleanup can get, in ms.
-const WAITS: [u64; 4] = [3_000, 6_000, 10_000, 20_000];
+const WAITS: [u64; 6] = [6_000, 10_000, 20_000, 30_000, 60_000, 0];
 /// When this computer's cleanup model leaves memory: Auto follows Settings > Engine.
 const UNLOADS: [(&str, &str); 6] = [
     ("auto", "Like other models"),
@@ -688,24 +1311,29 @@ fn cleanup_options(
     state: &Devices,
     cx: &App,
 ) -> AnyElement {
-    let wait = state
-        .setting("cleanup.llm.endpointTimeoutMs")
-        .and_then(|value| value.as_u64())
-        .unwrap_or(6_000);
+    let wait = state.storage.settings.millis(WAIT_SETTING).as_millis() as u64;
+    let custom = state.wait_custom_open || !WAITS.contains(&wait);
+    let local = state.settings.local_models_allowed();
     let rule = Fallback::parse(
         state
             .setting("cleanup.fallback")
             .as_ref()
             .and_then(Value::as_str),
     );
-    let unload = match state.setting("cleanup.llm.unloadMinutes") {
-        Some(Value::Number(count)) => count.to_string(),
-        _ => "auto".to_owned(),
+    let rule = if !local && rule == Fallback::ThisComputer {
+        Fallback::Next
+    } else {
+        rule
     };
     let choose = |key: &'static str, value: Value| {
         let devices = devices.clone();
         move |_: &mut Window, cx: &mut App| {
-            devices.update(cx, |state, cx| state.set_setting(key, value.clone(), cx))
+            devices.update(cx, |state, cx| {
+                if key == WAIT_SETTING {
+                    state.wait_custom_open = false;
+                }
+                state.set_setting(key, value.clone(), cx);
+            })
         }
     };
     let menu = |picker: Picker,
@@ -728,26 +1356,99 @@ fn cleanup_options(
             )
         })
     };
-    let seconds = |ms: u64| format!("{} s", ms / 1000);
-    let mut waits = WAITS.to_vec();
-    if !waits.contains(&wait) {
-        waits.push(wait);
-        waits.sort_unstable();
-    }
+    let seconds = |ms: u64| match ms {
+        0 => "No limit".to_owned(),
+        _ => format!("{} s", ms / 1000),
+    };
     let wait_menu = menu(
         Picker::Wait,
         "wait.list",
-        waits
-            .iter()
-            .map(|&ms| (format!("wait.{ms}"), seconds(ms), ms == wait, json!(ms)))
+        WAITS
+            .into_iter()
+            .map(|ms| {
+                (
+                    format!("wait.{ms}"),
+                    seconds(ms),
+                    !custom && ms == wait,
+                    json!(ms),
+                )
+            })
             .collect(),
-        "cleanup.llm.endpointTimeoutMs",
-    );
+        WAIT_SETTING,
+    )
+    .map(|menu| {
+        let devices = devices.clone();
+        menu.option(
+            hook::id("devices", "wait.custom"),
+            "Custom",
+            None,
+            custom,
+            &state.focus.get("wait.custom", cx),
+            move |window, cx| {
+                let field = devices.update(cx, |state, cx| {
+                    state.wait_custom_open = true;
+                    cx.notify();
+                    state.wait_input.clone()
+                });
+                // The menu returns focus to its button after the choice callback.
+                window.defer(cx, move |window, cx| {
+                    field.update(cx, |input, cx| {
+                        input.set_value(wait_seconds(wait), window, cx);
+                        input.focus(window, cx);
+                        input.select_all(window, cx);
+                    });
+                })
+            },
+        )
+    });
+    let toggle_wait = sheet::toggle(devices, Picker::Wait);
+    let wait_focus = state.focus.get("wait", cx);
+    let controls = div()
+        .flex()
+        .items_center()
+        .gap(px(space::XS))
+        .children(custom.then(|| {
+            div()
+                .w(px(72.0))
+                .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
+                .child(
+                    ui::field(
+                        palette,
+                        hook::id("devices", "wait.customInput"),
+                        "Cleanup timeout in seconds",
+                        &state.wait_input,
+                    )
+                    .disabled(!state.settings.enabled),
+                )
+        }))
+        .child(ui::pop_up(
+            palette,
+            ui::PopUp {
+                id: hook::id("devices", "wait"),
+                label: "Cleanup timeout",
+                current: if custom {
+                    "Custom".to_owned()
+                } else {
+                    seconds(wait)
+                },
+                enabled: state.settings.enabled,
+                focus: &wait_focus,
+                menu: wait_menu,
+            },
+            {
+                let focus = wait_focus.clone();
+                move |window, cx| {
+                    window.focus(&focus, cx);
+                    toggle_wait(cx);
+                }
+            },
+        ));
     let fallback_menu = menu(
         Picker::Fallback,
         "fallback.list",
         Fallback::ALL
             .iter()
+            .filter(|&&each| local || each != Fallback::ThisComputer)
             .map(|&each| {
                 let label = fallback_label(each).to_owned();
                 (
@@ -760,60 +1461,38 @@ fn cleanup_options(
             .collect(),
         "cleanup.fallback",
     );
-    let unload_label = UNLOADS.iter().find(|(key, _)| *key == unload).map_or_else(
-        || format!("After {unload} min idle"),
-        |(_, label)| (*label).to_owned(),
-    );
-    let unload_menu = menu(
-        Picker::Unload,
-        "unload.list",
-        UNLOADS
-            .iter()
-            .map(|&(key, label)| {
-                let value = key
-                    .parse::<u64>()
-                    .map_or(json!("auto"), |count| json!(count));
-                (
-                    format!("unload.{key}"),
-                    label.to_owned(),
-                    key == unload,
-                    value,
-                )
-            })
-            .collect(),
-        "cleanup.llm.unloadMinutes",
-    );
-    let memory = state.local_cleanup_mb().map_or_else(
-        || "When this computer's cleanup model leaves memory".to_owned(),
-        |mb| format!("This computer uses about {mb} MB for cleanup while it is loaded"),
-    );
-    let mut rows = vec![
-        ui::menu_row(
-            palette,
-            "How long a server or online cleanup has to answer",
-            ui::PopUp {
-                id: hook::id("devices", "wait"),
-                label: "Wait for an answer",
-                current: seconds(wait),
-                enabled: state.settings.enabled,
-                focus: &state.focus.get("wait", cx),
-                menu: wait_menu,
-            },
-            sheet::toggle(devices, Picker::Wait),
-        ),
-        ui::menu_row(
-            palette,
-            "When a server or online cleanup does not answer",
-            ui::PopUp {
-                id: hook::id("devices", "fallback"),
-                label: "If it fails",
-                current: fallback_label(rule).to_owned(),
-                enabled: state.settings.enabled,
-                focus: &state.focus.get("fallback", cx),
-                menu: fallback_menu,
-            },
-            sheet::toggle(devices, Picker::Fallback),
-        ),
+    let unload_row = || {
+        let unload = match state.setting("cleanup.llm.unloadMinutes") {
+            Some(Value::Number(count)) => count.to_string(),
+            _ => "auto".to_owned(),
+        };
+        let unload_label = UNLOADS.iter().find(|(key, _)| *key == unload).map_or_else(
+            || format!("After {unload} min idle"),
+            |(_, label)| (*label).to_owned(),
+        );
+        let unload_menu = menu(
+            Picker::Unload,
+            "unload.list",
+            UNLOADS
+                .iter()
+                .map(|&(key, label)| {
+                    let value = key
+                        .parse::<u64>()
+                        .map_or(json!("auto"), |count| json!(count));
+                    (
+                        format!("unload.{key}"),
+                        label.to_owned(),
+                        key == unload,
+                        value,
+                    )
+                })
+                .collect(),
+            "cleanup.llm.unloadMinutes",
+        );
+        let memory = state.local_cleanup_mb().map_or_else(
+            || "When this computer's cleanup model leaves memory".to_owned(),
+            |mb| format!("This computer uses about {mb} MB for cleanup while it is loaded"),
+        );
         ui::menu_row(
             palette,
             &memory,
@@ -826,8 +1505,33 @@ fn cleanup_options(
                 menu: unload_menu,
             },
             sheet::toggle(devices, Picker::Unload),
+        )
+    };
+    let mut rows = vec![
+        ui::labeled_row(
+            palette,
+            hook::id("devices", "wait.row"),
+            "Cleanup timeout",
+            Some("How long to wait for server or online cleanup before giving up".to_owned()),
+            controls,
+        ),
+        ui::menu_row(
+            palette,
+            "Retries up to 3 times first, then falls back",
+            ui::PopUp {
+                id: hook::id("devices", "fallback"),
+                label: "If cleanup fails",
+                current: fallback_label(rule).to_owned(),
+                enabled: state.settings.enabled,
+                focus: &state.focus.get("fallback", cx),
+                menu: fallback_menu,
+            },
+            sheet::toggle(devices, Picker::Fallback),
         ),
     ];
+    if state.settings.local_allowed_for(ModelKind::Cleanup) || rule == Fallback::ThisComputer {
+        rows.push(unload_row());
+    }
     if state.has_online() {
         rows.push(ui::notice_row(
             palette,

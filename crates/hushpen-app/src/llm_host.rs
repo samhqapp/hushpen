@@ -192,7 +192,10 @@ pub fn wanted_load(
     models_dir: &Path,
     cpus: usize,
 ) -> Option<LlmSpec> {
-    if !crate::remote_jobs::local_models_allowed(settings) {
+    if !crate::remote_jobs::local_allowed_for(settings, hushpen_core::remote::ModelKind::Cleanup)
+        && !(settings.get("cleanup.fallback").and_then(Value::as_str) == Some("local")
+            && crate::remote_jobs::local_models_allowed(settings))
+    {
         return None;
     }
     let on = settings
@@ -280,6 +283,13 @@ mod tests {
         stamped_model(dir.path(), "m");
         let mut values = on("m");
         values.insert("remote.enabled".into(), json!(true));
+        values.insert(
+            "remote.routes".into(),
+            json!({"speech":["this-computer"],"cleanup":["online"]}),
+        );
+        assert_eq!(wanted_load(&values, dir.path(), 4), None);
+        values.insert("cleanup.fallback".into(), json!("local"));
+        assert!(wanted_load(&values, dir.path(), 4).is_some());
         values.insert("remote.noLocalModels".into(), json!(true));
         assert_eq!(wanted_load(&values, dir.path(), 4), None);
         values.insert("remote.enabled".into(), json!(false));
@@ -381,6 +391,19 @@ mod tests {
         host.apply_settings(&on("m"));
         let client = host.client().expect("the worker starts");
         assert!(client.wait_for(Duration::from_secs(5), |s| s.pid.is_some()));
+        let mut remote_only = on("m");
+        remote_only.insert("remote.enabled".into(), json!(true));
+        remote_only.insert(
+            "remote.routes".into(),
+            json!({"speech":["this-computer"],"cleanup":["online"]}),
+        );
+        host.apply_settings(&remote_only);
+        assert!(
+            host.ensure_started().is_none(),
+            "removing local cleanup stops the worker and clears deferred loads"
+        );
+        host.apply_settings(&on("m"));
+        assert!(host.client().is_some());
         host.apply_settings(&settings(json!({"cleanup.llm.enabled": false})));
         assert!(host.client().is_none());
         host.shutdown();

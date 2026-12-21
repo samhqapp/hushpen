@@ -2,6 +2,7 @@
 
 mod add;
 mod detail;
+mod endpoint;
 mod focus;
 pub mod memory;
 mod online;
@@ -13,7 +14,7 @@ pub mod sheet;
 use crate::net::endpoint::{Config, Transport as Net};
 use crate::online_models;
 use crate::storage::Storage;
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, Task, Window};
 use hushpen_core::online::{Cache, Service};
 use hushpen_core::os::Os;
@@ -31,6 +32,17 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// How often the open page probes the paired devices again: the time a Ready answer holds.
 const REPROBE: Duration = Duration::from_secs(30);
+
+const WAIT_SETTING: &str = "cleanup.llm.endpointTimeoutMs";
+const KEEP_ONLINE: &str = "ui.keepOnlineDevice";
+
+fn wait_seconds(ms: u64) -> String {
+    if ms == 0 {
+        "15".to_owned()
+    } else {
+        (ms as f64 / 1000.0).to_string()
+    }
+}
 
 #[derive(Clone)]
 pub enum Request {
@@ -70,6 +82,7 @@ pub enum AddMethod {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Sheet {
+    Endpoint(Option<String>),
     Add(AddMethod),
     Detail(String),
     Share(String),
@@ -78,6 +91,8 @@ pub enum Sheet {
 /// A pop-up button of the sheets whose menu is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Picker {
+    Provider,
+    EndpointModel(ModelKind),
     Rule,
     IdleTime,
     /// The service of online cleanup: OpenRouter or Custom.
@@ -95,6 +110,7 @@ pub enum Picker {
 }
 
 pub struct Devices {
+    endpoint: Option<endpoint::Draft>,
     storage: Rc<Storage>,
     pub settings: RemoteSettings,
     pub health: BTreeMap<String, Health>,
@@ -117,11 +133,16 @@ pub struct Devices {
     pub forgetting: bool,
     /// The route row that the last drag picked up. It counts only while a drag runs.
     pub dragging: Option<(ModelKind, String)>,
+    hovered_device: Option<String>,
+    add_route_menu: Option<String>,
+    context_menu: Option<panel::ContextMenu>,
     pub focus: focus::Focus,
     /// The host name or address of Remote's Another machine.
     pub host: Entity<InputState>,
     /// Filters the machines of Remote. Never saved.
     pub search: Entity<InputState>,
+    wait_custom_open: bool,
+    wait_input: Entity<InputState>,
     pub name: Entity<InputState>,
     /// The Devices page shows, so it keeps probing.
     visible: bool,
@@ -149,9 +170,23 @@ pub struct Devices {
 
 impl EventEmitter<Request> for Devices {}
 
+pub(crate) struct SettingsChanged;
+impl EventEmitter<SettingsChanged> for Devices {}
+
 impl Devices {
     pub fn new(storage: Rc<Storage>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let wait = storage.settings.millis(WAIT_SETTING).as_millis() as u64;
+        let wait_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("sec")
+                .default_value(wait_seconds(wait))
+        });
+        cx.subscribe_in(&wait_input, window, Self::edit_wait)
+            .detach();
         Self {
+            endpoint: None,
+            wait_custom_open: false,
+            wait_input,
             online: online_models::read(&online_models::path(&storage.data)),
             settings: storage.settings.remote(),
             storage,
@@ -171,6 +206,9 @@ impl Devices {
             menu: None,
             forgetting: false,
             dragging: None,
+            hovered_device: None,
+            add_route_menu: None,
+            context_menu: None,
             focus: focus::Focus::default(),
             host: cx.new(|cx| InputState::new(window, cx).placeholder("build-box.lan")),
             search: cx.new(|cx| InputState::new(window, cx).placeholder("Search")),
@@ -178,7 +216,7 @@ impl Devices {
             reprobe: None,
             memory: memory::Memory::default(),
             share: share::Share::default(),
-            share_name: Self::input(window, cx, "Name", false),
+            share_name: Self::input(window, cx, "Person or device name", false),
             name: cx.new(|cx| InputState::new(window, cx).placeholder("Device name")),
             transport: None,
             window: window.window_handle(),
@@ -188,6 +226,41 @@ impl Devices {
             online_key: Self::input(window, cx, "API key", true),
             online_model_input: Self::input(window, cx, "Model name", false),
             fetching: false,
+        }
+    }
+
+    fn edit_wait(
+        &mut self,
+        input: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(
+            event,
+            InputEvent::Change | InputEvent::PressEnter { .. } | InputEvent::Blur
+        ) {
+            return;
+        }
+        let saved = self.storage.settings.millis(WAIT_SETTING).as_millis() as u64;
+        let ms = input
+            .read(cx)
+            .value()
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .map(|secs| (secs * 1000.0).round() as u64)
+            .filter(|ms| (500..=600_000).contains(ms));
+        if let Some(ms) = ms {
+            // A typed preset must not hide the field halfway through an edit.
+            self.wait_custom_open = true;
+            if saved != ms {
+                self.set_setting(WAIT_SETTING, json!(ms), cx);
+            }
+        } else if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+            input.update(cx, |input, cx| {
+                input.set_value(wait_seconds(saved), window, cx)
+            });
         }
     }
 
@@ -223,6 +296,9 @@ impl Devices {
             .set(key, value)
             .err()
             .map(|error| format!("The setting could not be saved: {error}"));
+        if self.notice.is_none() {
+            cx.emit(SettingsChanged);
+        }
         cx.notify();
     }
 
@@ -449,10 +525,25 @@ impl Devices {
         self.save(next, cx)
     }
 
+    // Online has no pairing record. Removing it from a route keeps the device listed
+    // across restarts, while Forget and the setup sheet's Remove hide it.
+    fn keep_online_device(&mut self, keep: bool, cx: &mut Context<Self>) -> Result<(), String> {
+        self.storage
+            .settings
+            .set_internal(KEEP_ONLINE, json!(keep))
+            .map_err(|error| {
+                let message = format!("Could not save devices: {error}");
+                self.notice = Some(message.clone());
+                cx.notify();
+                message
+            })?;
+        cx.notify();
+        Ok(())
+    }
+
     pub fn remove_online(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
-        let mut next = self.settings.clone();
-        next.routes.cleanup.retain(|id| id != ONLINE);
-        self.save(next, cx)
+        self.keep_online_device(false, cx)?;
+        self.edit_route(ModelKind::Cleanup, cx, |route| route.remove(ONLINE))
     }
 
     fn save(&mut self, next: RemoteSettings, cx: &mut Context<Self>) -> Result<(), String> {
@@ -464,11 +555,15 @@ impl Devices {
         })?;
         self.settings = self.storage.settings.remote();
         self.notice = None;
+        cx.emit(SettingsChanged);
         cx.notify();
         Ok(())
     }
 
     pub fn set_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) -> Result<(), String> {
+        if !enabled {
+            self.clear_row_menus();
+        }
         let mut next = self.settings.clone();
         next.enabled = enabled;
         self.save(next, cx)
@@ -476,8 +571,42 @@ impl Devices {
 
     pub fn set_no_local(&mut self, disabled: bool, cx: &mut Context<Self>) -> Result<(), String> {
         let mut next = self.settings.clone();
+        if next.no_local_models && !disabled {
+            for ids in [&mut next.routes.speech, &mut next.routes.cleanup] {
+                if ids.is_empty() {
+                    ids.push(THIS_COMPUTER.into());
+                }
+            }
+        }
         next.no_local_models = disabled;
         self.save(next, cx)
+    }
+
+    pub fn remove_from_route(
+        &mut self,
+        kind: ModelKind,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if id == ONLINE && kind == ModelKind::Cleanup && self.has_online() {
+            self.keep_online_device(true, cx)?;
+        }
+        self.edit_route(kind, cx, |route| route.remove(id))
+    }
+
+    pub fn add_to_route(
+        &mut self,
+        kind: ModelKind,
+        id: &str,
+        at: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if !self.serves(id).contains(kind) {
+            return Err("This device cannot run that model.".into());
+        }
+        self.edit_route(kind, cx, |route| {
+            route.insert_at(id.to_owned(), at.unwrap_or(route.ids().len()))
+        })
     }
 
     pub fn move_device(
@@ -487,7 +616,7 @@ impl Devices {
         up: bool,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        self.reorder(kind, cx, |route| route.move_device(id, up))
+        self.edit_route(kind, cx, |route| route.move_device(id, up))
     }
 
     /// Puts `id` at `index` of the route of `kind`, as a drag does.
@@ -498,7 +627,7 @@ impl Devices {
         index: usize,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        self.reorder(kind, cx, |route| route.move_to(id, index))
+        self.edit_route(kind, cx, |route| route.move_to(id, index))
     }
 
     /// Moves the dragged device `id` next to `over` in the route of `kind`: before it while the
@@ -529,7 +658,7 @@ impl Devices {
         self.move_device_to(kind, id, index, cx)
     }
 
-    fn reorder(
+    fn edit_route(
         &mut self,
         kind: ModelKind,
         cx: &mut Context<Self>,
@@ -580,8 +709,15 @@ impl Devices {
         })
     }
 
+    fn clear_row_menus(&mut self) {
+        self.add_route_menu = None;
+        self.context_menu = None;
+        self.hovered_device = None;
+    }
+
     /// The page left the screen: no more probes until it opens again.
     pub fn hidden(&mut self) {
+        self.clear_row_menus();
         self.visible = false;
         self.reprobe = None;
     }
@@ -623,8 +759,10 @@ impl Devices {
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.share = Default::default();
         cx.emit(Request::CancelOffer);
         self.sheet = None;
+        self.endpoint = None;
         self.load_online(cx);
         self.pairing.apply(PairEvent::Cancel, now());
         self.qr.clear();
@@ -648,6 +786,7 @@ impl Devices {
     }
 
     pub fn open_detail(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.share = Default::default();
         if let Some(device) = self.device(id) {
             let name = device.device.name.clone();
             self.name
@@ -937,7 +1076,16 @@ impl Devices {
             .collect::<serde_json::Map<_, _>>();
         let models = |kind, ids: &[String]| {
             ids.iter()
-                .map(|id| (id.clone(), json!(self.model(kind, self.device(id)))))
+                .map(|id| {
+                    let model = match self.settings.endpoints.iter().find(|e| e.id == *id) {
+                        Some(e) => match kind {
+                            ModelKind::Speech => e.speech_model.clone(),
+                            ModelKind::Cleanup => e.cleanup_model.clone(),
+                        },
+                        None => self.model(kind, self.device(id)),
+                    };
+                    (id.clone(), json!(model))
+                })
                 .collect::<serde_json::Map<_, _>>()
         };
         let routes = &self.settings.routes;
@@ -945,7 +1093,7 @@ impl Devices {
             "devices":self.settings.devices.iter().map(RemoteDevice::to_json).collect::<Vec<_>>(),
             "routes":{"speech":routes.speech,"cleanup":routes.cleanup},
             "models":{"speech":models(ModelKind::Speech,&routes.speech),"cleanup":models(ModelKind::Cleanup,&routes.cleanup)},
-            "sheet":match &self.sheet {None=>"closed",Some(Sheet::Add(_))=>"add",Some(Sheet::Detail(_))=>"detail",Some(Sheet::Share(_))=>"share"},
+            "sheet":match &self.sheet {None=>"closed",Some(Sheet::Endpoint(_))=>"endpoint",Some(Sheet::Add(_))=>"add",Some(Sheet::Detail(_))=>"detail",Some(Sheet::Share(_))=>"share"},
             "busy":self.busy,"notice":self.notice,"progress":self.progress,"health":health,
             "discovered":self.discovered.iter().map(|found| json!({"id":found.device.id,"name":found.device.name})).collect::<Vec<_>>(),
             "hosts":self.hosts.iter().map(|host| host.name.as_str()).collect::<Vec<_>>(),

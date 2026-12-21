@@ -1,6 +1,6 @@
 #!/bin/bash
 # File import end to end: VAL-IMP-001 to 008 and 010, VAL-CROSS-003 and 004, the Manual view (a
-# window drop, Copy, Export, Retry, Translate, and a Read aloud WAV with espeak-ng), a real XDND
+# window drop, Copy, Export, Retry, Translate, and Read aloud asking for the Kokoro model), a real XDND
 # drop from slot/drag-source.py (skipped when the drag source cannot run), and the thread
 # count of the X11 flow bar watcher over 20 hide and show cycles (a hp4 scrutiny item folded into
 # this feature). VAL-IMP-009 is the heavy cargo test on the Mac.
@@ -429,18 +429,13 @@ $HC action read-text '{"text":"The quick brown fox jumps over the lazy dog."}' >
 wait_until 10 sh -c "[ \"\$($HC state | jq -r '.read.loading')\" = false ]"
 sleep 0.3
 shot files-read-aloud
-[ "$(read_state .unavailable)" = null ] || failures+="the system voice is unavailable: $(read_state .unavailable); "
-rm -f "$OUT/read.wav"
-$HC paths "$OUT/read.wav" >/dev/null
-$HC action read-export >/dev/null
-wait_until 60 test -s "$OUT/read.wav" || failures+="Export Audio wrote no WAV: $(read_state .error); "
-[ "$(head -c 4 "$OUT/read.wav")" = RIFF ] || failures+="the export is not a WAV; "
-wav_bytes=$(stat -c %s "$OUT/read.wav" 2>/dev/null || echo 0)
-$HC action read-engine '{"engine":"kokoro"}' >/dev/null
-wait_until 10 sh -c "[ \"\$($HC state | jq -r '.read.loading')\" = false ]"
+# Kokoro is the only voice, and this suite does not download its model.
 kokoro=$(read_state .needs_model)
-$HC action read-engine '{"engine":"system"}' >/dev/null
-check_failures "Manual view" "the drop queued and finished the WAV; Copy, an SRT export, Show in History, and Retry worked; translate is on offer for base-q5_1 and off for Parakeet; Read aloud wrote a $wav_bytes byte WAV with espeak-ng; Kokoro needs its model: $kokoro" "$failures"
+[ "$kokoro" = true ] || failures+="Read aloud does not ask for the Kokoro model: $kokoro; "
+rm -f "$OUT/read.wav"
+$HC action read-export >/dev/null 2>&1 && failures+="Export Audio ran without the Kokoro model; "
+[ -s "$OUT/read.wav" ] && failures+="Export Audio wrote a WAV without the Kokoro model; "
+check_failures "Manual view" "the drop queued and finished the WAV; Copy, an SRT export, Show in History, and Retry worked; translate is on offer for base-q5_1 and off for Parakeet; Read aloud asks for the Kokoro model ($kokoro) and refuses Export Audio without it" "$failures"
 
 echo "== a real XDND drop: a WAV from a GTK drag source lands in the queue, a .txt opens Read aloud"
 failures=""

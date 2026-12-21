@@ -127,6 +127,25 @@ fn add_by_keyboard(cx: &mut TestAppContext, rig: &Rig, phrase: &str, heard: &str
 }
 
 #[gpui_kit::test]
+fn a_copied_edit_is_only_saved_after_review(cx: &mut TestAppContext) {
+    let rig = open(cx);
+    let row = hushpen_store::history::Row {
+        id: "dictation".into(),
+        kind: "dictation".into(),
+        status: "completed".into(),
+        final_text: Some("Please invite Shreya today.".into()),
+        ..Default::default()
+    };
+    hushpen_store::history::save(&rig.storage.database, &row, &[]).unwrap();
+    crate::controller::testkit::put_on_clipboard(cx, "Please invite Shriya today.");
+    click(cx, &rig, "dictionary.learn");
+    assert_eq!(form(cx, &rig), ("Shriya".into(), "Shreya".into()));
+    assert!(rows(&rig).is_empty());
+    click(cx, &rig, "dictionary.submit");
+    assert_eq!(rows(&rig), vec![("Shriya".into(), Some("Shreya".into()))]);
+}
+
+#[gpui_kit::test]
 fn an_empty_dictionary_shows_an_empty_state_and_the_add_form(cx: &mut TestAppContext) {
     let rig = open(cx);
     for id in [

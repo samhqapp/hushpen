@@ -30,9 +30,7 @@ use hushpen_app::shell::Shell;
 use hushpen_app::shortcuts::{KeyControl, Shortcuts};
 use hushpen_app::storage::{self, Storage};
 use hushpen_app::theme::{Appearance, space};
-use hushpen_app::tts_host::built_in_voice;
 use hushpen_app::updater::{Checker, Parts as UpdaterParts, SystemInstaller, Updater, wall_clock};
-use hushpen_app::voices::{Parts as VoiceParts, VoiceLibrary};
 use hushpen_core::error::ENGINE_BAD_AUDIO;
 use hushpen_core::onboarding::{Session, Step};
 use hushpen_core::os::Os;
@@ -52,7 +50,6 @@ use hushpen_speech::{Pcm, SpeechEngine, SpeechError, Voice, VoiceQuality};
 use hushpen_store::data_dir::DataDir;
 use hushpen_store::history::{self, Row};
 use hushpen_store::settings::{RemoteDevice, RemoteSettings, Routes, Transport};
-use hushpen_store::voices::Library;
 use image::RgbaImage;
 use serde_json::json;
 use std::cell::RefCell;
@@ -135,6 +132,8 @@ pub enum Scene {
     HistoryRead,
     /// The detail of a read aloud, with Read aloud again in the place of Reprocess.
     HistoryReadDetail,
+    /// The newest row with two learned-word suggestions stacked under it.
+    HistoryLearn,
     Dictionary,
     Files(FilesShot),
     /// The speech models, with the default one and Whisper Base downloaded.
@@ -147,6 +146,8 @@ pub enum Scene {
     ModelsSearch,
     /// A Models query no model matches.
     ModelsNoMatch,
+    /// Models with S1-mini downloaded: "Ready" sits in the AI model row, with no row of its own.
+    ModelsCleanupReady,
     /// The Home language pop-up, which has a hundred options, so it has a search field.
     Menu(MenuShot),
     About,
@@ -172,10 +173,10 @@ pub enum Scene {
     PromptS1,
     /// The Dictionary preview sheet of the Tech terms pack.
     DictionaryPreview,
-    /// The Manage Voices sheet on its list: the built-in voice and a cloned default voice.
-    Voices,
-    /// The Manage Voices sheet on Add Voice, before a take.
-    VoicesAdd,
+    /// About with Check for Updates reached by Tab: the keyboard focus fill on a button.
+    FocusButton,
+    /// Settings General with Launch at login reached by Tab: the focus fill around a switch.
+    FocusSwitch,
     /// Devices with two phones and two servers in the two routes.
     Devices,
     /// Devices scrolled to the end: the paired devices under Add Device.
@@ -292,12 +293,14 @@ pub enum FilesShot {
     Queue,
     /// Read aloud with text in the text area, opened in the mode the user last picked.
     ReadAloud,
-    /// Read aloud on Chatterbox Turbo with a cloned default voice and the voice library row.
-    ReadChatterbox,
-    /// Read aloud on Kokoro with Heart blended with 30% of Adam: the Mix with and Mix rows.
+    /// Read aloud with Heart at 70 blended with Adam at 30: the weight, Blend with, and Add
+    /// Voice rows.
     ReadKokoroMix,
-    /// The open Mix with pop-up: nineteen voices, so it has a search field.
+    /// The open Blend with pop-up: US then British voices, best grade first, with a search field
+    /// and its token hint.
     ReadKokoroMixMenu,
+    /// The Blend with pop-up searched for `@female >=c+`: female voices of C+ and better.
+    ReadKokoroMenuFiltered,
 }
 
 impl FilesShot {
@@ -306,25 +309,27 @@ impl FilesShot {
         FilesShot::DragOver,
         FilesShot::Queue,
         FilesShot::ReadAloud,
-        FilesShot::ReadChatterbox,
         FilesShot::ReadKokoroMix,
         FilesShot::ReadKokoroMixMenu,
+        FilesShot::ReadKokoroMenuFiltered,
     ];
 
     fn reads_aloud(self) -> bool {
         matches!(
             self,
             FilesShot::ReadAloud
-                | FilesShot::ReadChatterbox
                 | FilesShot::ReadKokoroMix
                 | FilesShot::ReadKokoroMixMenu
+                | FilesShot::ReadKokoroMenuFiltered
         )
     }
 
     fn on_kokoro(self) -> bool {
         matches!(
             self,
-            FilesShot::ReadKokoroMix | FilesShot::ReadKokoroMixMenu
+            FilesShot::ReadKokoroMix
+                | FilesShot::ReadKokoroMixMenu
+                | FilesShot::ReadKokoroMenuFiltered
         )
     }
 
@@ -334,19 +339,20 @@ impl FilesShot {
             FilesShot::DragOver => "files-drag-over",
             FilesShot::Queue => "files-queue",
             FilesShot::ReadAloud => "files-read-aloud",
-            FilesShot::ReadChatterbox => "files-read-aloud-chatterbox",
             FilesShot::ReadKokoroMix => "files-read-aloud-kokoro-mix",
             FilesShot::ReadKokoroMixMenu => "files-read-aloud-kokoro-mix-menu",
+            FilesShot::ReadKokoroMenuFiltered => "files-read-aloud-kokoro-menu-filtered",
         }
     }
 }
 
 impl SettingsShot {
-    pub const ALL: [SettingsShot; 12] = [
+    pub const ALL: [SettingsShot; 13] = [
         SettingsShot::Page(SettingsPage::General),
         SettingsShot::Page(SettingsPage::Dictation),
         SettingsShot::Page(SettingsPage::Shortcuts),
         SettingsShot::Page(SettingsPage::Audio),
+        SettingsShot::Page(SettingsPage::ReadAloud),
         SettingsShot::Page(SettingsPage::Cleanup),
         SettingsShot::Page(SettingsPage::Permissions),
         SettingsShot::Page(SettingsPage::Advanced),
@@ -384,6 +390,7 @@ impl Scene {
             Scene::HistorySelect => "history-select".into(),
             Scene::HistoryClear => "history-clear".into(),
             Scene::HistoryRead => "history-read".into(),
+            Scene::HistoryLearn => "history-learn".into(),
             Scene::HistoryReadDetail => "history-read-detail".into(),
             Scene::Dictionary => "dictionary".into(),
             Scene::Files(shot) => shot.name().into(),
@@ -392,6 +399,7 @@ impl Scene {
             Scene::ModelsDetails => "models-details".into(),
             Scene::ModelsSearch => "models-search".into(),
             Scene::ModelsNoMatch => "models-search-empty".into(),
+            Scene::ModelsCleanupReady => "models-cleanup-ready".into(),
             Scene::Menu(shot) => format!("menu-{}", shot.key()),
             Scene::About => "about".into(),
             Scene::AboutBottom => "about-bottom".into(),
@@ -399,14 +407,14 @@ impl Scene {
             Scene::Settings(shot) => format!("settings-{}", shot.key()),
             Scene::EndpointFailure => "settings-cleanup-endpoint-failure".into(),
             Scene::ShortcutRecorder => "shortcut-recorder".into(),
+            Scene::FocusButton => "focus-button".into(),
+            Scene::FocusSwitch => "focus-switch".into(),
             Scene::EnhanceTune => "settings-enhance".into(),
             Scene::EnhanceFind => "settings-enhance-find".into(),
             Scene::CleanupProfile => "settings-cleanup-profile".into(),
             Scene::PromptQwen => "settings-prompt-qwen".into(),
             Scene::PromptS1 => "settings-prompt-s1-mini".into(),
             Scene::DictionaryPreview => "dictionary-pack-preview".into(),
-            Scene::Voices => "voices".into(),
-            Scene::VoicesAdd => "voices-add".into(),
             Scene::Devices => "devices".into(),
             Scene::DevicesBottom => "devices-bottom".into(),
             Scene::DevicesAdd(shot) => shot.key().into(),
@@ -435,6 +443,7 @@ impl Scene {
             Scene::HistorySelect,
             Scene::HistoryClear,
             Scene::HistoryRead,
+            Scene::HistoryLearn,
             Scene::HistoryReadDetail,
             Scene::Dictionary,
             Scene::Models,
@@ -442,6 +451,7 @@ impl Scene {
             Scene::ModelsDetails,
             Scene::ModelsSearch,
             Scene::ModelsNoMatch,
+            Scene::ModelsCleanupReady,
             Scene::About,
             Scene::AboutBottom,
             Scene::AboutChecked,
@@ -451,14 +461,14 @@ impl Scene {
         scenes.extend(SettingsShot::ALL.into_iter().map(Scene::Settings));
         scenes.push(Scene::EndpointFailure);
         scenes.push(Scene::ShortcutRecorder);
+        scenes.push(Scene::FocusButton);
+        scenes.push(Scene::FocusSwitch);
         scenes.push(Scene::EnhanceTune);
         scenes.push(Scene::EnhanceFind);
         scenes.push(Scene::CleanupProfile);
         scenes.push(Scene::PromptQwen);
         scenes.push(Scene::PromptS1);
         scenes.push(Scene::DictionaryPreview);
-        scenes.push(Scene::Voices);
-        scenes.push(Scene::VoicesAdd);
         scenes.extend(Self::devices());
         scenes
     }
@@ -472,6 +482,7 @@ impl Scene {
                 | Scene::DevicesDetail
                 | Scene::DevicesKeep
                 | Scene::DevicesShare
+                | Scene::EndpointFailure
         )
     }
 
@@ -506,6 +517,10 @@ impl Scene {
                 | Scene::Onboarding(_)
                 | Scene::Capabilities(_)
                 | Scene::PermissionsChanged
+                // The memory rows moved to Models; the search shows only a link to them.
+                | Scene::Settings(
+                    SettingsShot::Memory | SettingsShot::MemoryKeep | SettingsShot::MemoryUnload
+                )
         )
     }
 
@@ -519,8 +534,6 @@ impl Scene {
                 | Scene::PromptQwen
                 | Scene::PromptS1
                 | Scene::DictionaryPreview
-                | Scene::Voices
-                | Scene::VoicesAdd
                 | Scene::DevicesAdd(_)
                 | Scene::DevicesDetail
                 | Scene::DevicesKeep
@@ -571,6 +584,7 @@ fn seed_devices(storage: &Storage) {
         cleanup: false,
     };
     let remote = RemoteSettings {
+        endpoints: vec![],
         enabled: true,
         no_local_models: false,
         devices: vec![
@@ -978,44 +992,37 @@ fn seed_read(storage: &Storage) {
         kind: "read".into(),
         status: "completed".into(),
         duration_ms: 9_400,
-        model_id: Some("chatterbox-turbo".into()),
+        model_id: Some("kokoro".into()),
         language_requested: Some("en".into()),
         final_text: Some(READ_TEXT.into()),
         insert_outcome: Some("none".into()),
-        source_name: Some("Anna".into()),
+        source_name: Some("Heart".into()),
         audio_path: Some(relative),
         ..Row::default()
     };
     history::save(&storage.database, &row, &[]).expect("save a read aloud");
 }
 
-/// When the cloned voice was added: 2026-05-01 10:20 UTC.
-const VOICE_ADDED_AT: u64 = 1_777_630_800_000;
-
-/// Read aloud on Chatterbox Turbo, with one cloned voice that is the default voice.
-fn seed_chatterbox(storage: &Storage) {
-    let anna = Library::new(storage.data.voices_dir())
-        .add("Anna", 8_000, VOICE_ADDED_AT, |path| {
-            std::fs::write(path, b"clip")
-        })
-        .expect("add a cloned voice");
-    let settings = &storage.settings;
-    settings
-        .set("readAloud.engine", json!("chatterbox-turbo"))
-        .expect("store the engine");
-    settings
-        .set("readAloud.defaultVoice", json!(anna.id))
-        .expect("store the default voice");
+/// A made-up name the user fixed, and a real word that only AI cleanup may change.
+fn seed_suggestions(storage: &Storage) {
+    use hushpen_store::suggestion::{self, Kind};
+    for (heard, write, kind) in [
+        ("pria", "Priya", Kind::Word),
+        ("launch", "lunch", Kind::Real),
+    ] {
+        suggestion::add(&storage.database, "row-0", heard, write, kind)
+            .expect("save a suggestion")
+            .expect("a new suggestion");
+    }
 }
 
-/// Read aloud on Kokoro: Heart with 30% of Adam.
+/// Read aloud on Kokoro: Heart at 70 blended with Adam at 30.
 fn seed_kokoro_mix(storage: &Storage) {
     let settings = &storage.settings;
     for (key, value) in [
-        ("readAloud.engine", json!("kokoro")),
         ("readAloud.voice.kokoro", json!("af_heart")),
-        ("readAloud.voice.kokoroMix", json!("am_adam")),
-        ("readAloud.voice.kokoroMixPercent", json!(30)),
+        ("readAloud.voice.kokoroWeight", json!(70)),
+        ("readAloud.voice.kokoroBlend", json!("am_adam:30")),
     ] {
         settings.set(key, value).expect("store a Kokoro setting");
     }
@@ -1055,48 +1062,6 @@ fn length_report() -> ImportProgress {
 /// The text the Read aloud scene types.
 const READ_TEXT: &str = "Hushpen reads this text aloud with the voice you pick. Long texts are \
                          read in parts, and the first part plays while the rest is made.";
-
-/// A speech engine with a fixed list of voices, so the voice menus read the same everywhere.
-struct FixedVoices;
-
-impl SpeechEngine for FixedVoices {
-    fn voices(&self) -> Result<Vec<Voice>, SpeechError> {
-        let voice = |id: &str, name: &str, language: &str, quality| Voice {
-            id: id.into(),
-            name: name.into(),
-            language: language.into(),
-            quality,
-        };
-        Ok(vec![
-            voice("samantha", "Samantha", "en-US", VoiceQuality::Enhanced),
-            voice("daniel", "Daniel", "en-GB", VoiceQuality::Default),
-            voice("anna", "Anna", "de-DE", VoiceQuality::Default),
-        ])
-    }
-
-    fn speak(&self, _: &str, _: Option<&str>, _: f32) -> Result<Pcm, SpeechError> {
-        Err(SpeechError::failed("the scenes play no sound"))
-    }
-}
-
-/// Chatterbox as the app lists it: the voice of the model, then each voice of the library.
-struct ChatterboxVoices(std::path::PathBuf);
-
-impl SpeechEngine for ChatterboxVoices {
-    fn voices(&self) -> Result<Vec<Voice>, SpeechError> {
-        let cloned = Library::new(&self.0).list().into_iter().map(|entry| Voice {
-            id: entry.id,
-            name: entry.name,
-            language: "en".into(),
-            quality: VoiceQuality::Default,
-        });
-        Ok(std::iter::once(built_in_voice()).chain(cloned).collect())
-    }
-
-    fn speak(&self, _: &str, _: Option<&str>, _: f32) -> Result<Pcm, SpeechError> {
-        Err(SpeechError::failed("the scenes play no sound"))
-    }
-}
 
 /// Kokoro as the app lists it: the English voices of the model.
 struct KokoroVoices;
@@ -1187,8 +1152,12 @@ fn seed_models(storage: &Storage) {
 }
 
 fn seed_speech(storage: &Storage, entry: &hushpen_core::catalog::ModelEntry) {
-    let dir = storage.data.whisper_models_dir();
-    std::fs::create_dir_all(&dir).expect("create the models folder");
+    seed_files(&storage.data.whisper_models_dir(), entry);
+}
+
+/// The files of `entry` in `dir` at their full size with a stamp, so the model reads as ready.
+fn seed_files(dir: &std::path::Path, entry: &hushpen_core::catalog::ModelEntry) {
+    std::fs::create_dir_all(dir).expect("create the models folder");
     for file in &entry.files {
         let path = dir.join(&file.file);
         std::fs::File::create(&path)
@@ -1260,6 +1229,27 @@ fn type_search(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, q
     cx.run_until_parked();
 }
 
+/// Presses Tab until `id` has the focus, so the control shows keyboard focus.
+fn tab_to(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, id: &str) {
+    let id = SharedString::from(id.to_owned());
+    for _ in 0..40 {
+        cx.update_window(handle, |_, window, cx| window.press("tab", cx))
+            .expect("press Tab");
+        cx.run_until_parked();
+        let reached = cx
+            .update_window(handle, |_, window, _| {
+                window
+                    .try_find(id.clone())
+                    .is_some_and(|found| focused(&found))
+            })
+            .expect("look for the focus");
+        if reached {
+            return;
+        }
+    }
+    panic!("Tab never reached {id}");
+}
+
 /// Clicks `id`, scrolling the page first like the mouse wheel does.
 fn click_scrolled(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, id: &str) {
     scroll_by(cx, handle, 5_000.0);
@@ -1329,6 +1319,10 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
             seed_history(&storage);
             seed_read(&storage);
         }
+        Scene::HistoryLearn => {
+            seed_history(&storage);
+            seed_suggestions(&storage);
+        }
         Scene::Dictionary => seed_dictionary(&storage),
         Scene::ShortcutRecorder => {
             let settings = &storage.settings;
@@ -1347,25 +1341,21 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                     .set("files.mode", json!("readAloud"))
                     .expect("store the mode");
             }
-            if shot == FilesShot::ReadChatterbox {
-                seed_chatterbox(&storage);
-            }
             if shot.on_kokoro() {
                 seed_kokoro_mix(&storage);
             }
-        }
-        Scene::Voices | Scene::VoicesAdd => {
-            storage
-                .settings
-                .set("files.mode", json!("readAloud"))
-                .expect("store the mode");
-            seed_chatterbox(&storage);
         }
         Scene::Models
         | Scene::ModelsBottom
         | Scene::ModelsDetails
         | Scene::ModelsSearch
         | Scene::ModelsNoMatch => seed_models(&storage),
+        Scene::ModelsCleanupReady => {
+            seed_models(&storage);
+            let catalog = hushpen_core::catalog::embedded();
+            let cleanup = catalog.llm("s1-mini").expect("S1-mini in the catalog");
+            seed_files(&storage.data.llm_models_dir(), cleanup);
+        }
         Scene::ModelsDevice => {
             seed_models(&storage);
             seed_devices(&storage);
@@ -1397,6 +1387,9 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                     .settings
                     .set("engine.idlePolicy", json!(policy))
                     .expect("store the idle policy");
+            }
+            if shot == SettingsShot::Page(SettingsPage::ReadAloud) {
+                seed_kokoro_mix(&storage);
             }
         }
         Scene::CleanupProfile => {
@@ -1579,7 +1572,10 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                         settings.attach_tuning(tuning, cx);
                         if matches!(
                             scene,
-                            Scene::CleanupProfile | Scene::PromptQwen | Scene::PromptS1
+                            Scene::CleanupProfile
+                                | Scene::PromptQwen
+                                | Scene::PromptS1
+                                | Scene::ModelsCleanupReady
                         ) {
                             settings.attach_ai(
                                 hushpen_app::settings::AiParts {
@@ -1620,8 +1616,31 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                         History::new(Rc::clone(&storage), controller.clone(), window, cx)
                     });
                     let dictionary = cx.new(|cx| Dictionary::new(Rc::clone(&storage), window, cx));
-                    let manual =
-                        matches!(scene, Scene::Files(_) | Scene::Voices | Scene::VoicesAdd);
+                    let manual = matches!(scene, Scene::Files(_));
+                    let reads = manual
+                        || matches!(
+                            scene,
+                            Scene::Settings(SettingsShot::Page(SettingsPage::ReadAloud))
+                        );
+                    let read = reads.then(|| {
+                        cx.new(|cx| {
+                            ReadAloud::new(
+                                ReadParts {
+                                    storage: Rc::clone(&storage),
+                                    kokoro: Arc::new(KokoroVoices),
+                                    spawn: models::thread_spawner(),
+                                    silent: true,
+                                },
+                                window,
+                                cx,
+                            )
+                        })
+                    });
+                    if let Some(read) = &read {
+                        settings.update(cx, |settings, cx| {
+                            settings.attach_read_aloud(read.clone(), cx)
+                        });
+                    }
                     let files = manual.then(|| {
                         let import = cx.new(|cx| {
                             Import::new(
@@ -1652,39 +1671,7 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                                 .collect();
                             import.update(cx, |import, cx| import.add_paths(paths, cx));
                         }
-                        let voices: Arc<dyn SpeechEngine> = Arc::new(FixedVoices);
-                        let kokoro: Arc<dyn SpeechEngine> = Arc::new(KokoroVoices);
-                        let chatterbox: Arc<dyn SpeechEngine> =
-                            Arc::new(ChatterboxVoices(storage.data.voices_dir()));
-                        let library = cx.new(|cx| {
-                            VoiceLibrary::new(
-                                VoiceParts {
-                                    storage: Rc::clone(&storage),
-                                    mic: Some(mic.clone()),
-                                    spawn: models::thread_spawner(),
-                                    silent: true,
-                                },
-                                window,
-                                cx,
-                            )
-                        });
-                        let read = cx.new(|cx| {
-                            ReadAloud::new(
-                                ReadParts {
-                                    storage: Rc::clone(&storage),
-                                    system: voices,
-                                    kokoro,
-                                    turbo: Arc::clone(&chatterbox),
-                                    nano: chatterbox,
-                                    library: Some(library),
-                                    spawn: models::thread_spawner(),
-                                    silent: true,
-                                },
-                                window,
-                                cx,
-                            )
-                        });
-                        cx.new(|cx| Files::new(Rc::clone(&storage), import, Some(read), cx))
+                        cx.new(|cx| Files::new(Rc::clone(&storage), import, read.clone(), cx))
                     });
                     if scene.on_devices() {
                         let devices = cx.new(|cx| Devices::new(Rc::clone(&storage), window, cx));
@@ -1805,14 +1792,14 @@ fn stage_share(cx: &mut HeadlessAppContext, devices: &Entity<Devices>) {
     devices.update(cx, |devices, cx| {
         devices.share.status = Some(ShareStatus {
             on: true,
+            legacy_all: false,
             networks: Networks {
                 home: true,
                 tailscale: true,
-                all: false,
             },
             urls: vec![
-                "http://192.168.1.24:47322/v1".into(),
-                "http://100.101.2.3:47322/v1".into(),
+                "https://192.168.1.24:47322/hushpen-tls/example/v1".into(),
+                "https://100.101.2.3:47322/hushpen-tls/example/v1".into(),
             ],
             people: vec!["Brother".into(), "Priya".into()],
             new_key: None,
@@ -1866,7 +1853,7 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             click(cx, handle, "sidebar.history");
             click(cx, handle, "history.clear");
         }
-        Scene::HistoryRead => click(cx, handle, "sidebar.history"),
+        Scene::HistoryRead | Scene::HistoryLearn => click(cx, handle, "sidebar.history"),
         Scene::HistoryReadDetail => {
             click(cx, handle, "sidebar.history");
             click(cx, handle, "history.row.0");
@@ -1892,9 +1879,9 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
         }
         Scene::Files(
             shot @ (FilesShot::ReadAloud
-            | FilesShot::ReadChatterbox
             | FilesShot::ReadKokoroMix
-            | FilesShot::ReadKokoroMixMenu),
+            | FilesShot::ReadKokoroMixMenu
+            | FilesShot::ReadKokoroMenuFiltered),
         ) => {
             click(cx, handle, "files.mode.readAloud");
             click(cx, handle, "read.text");
@@ -1905,8 +1892,17 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             })
             .expect("type the text");
             cx.run_until_parked();
-            if shot == FilesShot::ReadKokoroMixMenu {
-                click(cx, handle, "read.mix");
+            if matches!(
+                shot,
+                FilesShot::ReadKokoroMixMenu | FilesShot::ReadKokoroMenuFiltered
+            ) {
+                click(cx, handle, "read.blend.0");
+            }
+            if shot == FilesShot::ReadKokoroMenuFiltered {
+                // The menu focuses its search field as it opens.
+                cx.update_window(handle, |_, window, cx| window.input("@female >=c+", cx))
+                    .expect("type the search");
+                cx.run_until_parked();
             }
         }
         Scene::Files(FilesShot::Queue) => {
@@ -1932,7 +1928,7 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             // The queue sits under the drop zone and the options.
             scroll_by(cx, handle, -5_000.0);
         }
-        Scene::Models => click(cx, handle, "sidebar.models"),
+        Scene::Models | Scene::ModelsCleanupReady => click(cx, handle, "sidebar.models"),
         Scene::ModelsBottom => {
             click(cx, handle, "sidebar.models");
             scroll_by(cx, handle, -5_000.0);
@@ -1984,6 +1980,15 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             click(cx, handle, "sidebar.about");
             click(cx, handle, "about.checkForUpdates");
         }
+        Scene::FocusButton => {
+            click(cx, handle, "sidebar.about");
+            tab_to(cx, handle, "about.checkForUpdates");
+        }
+        Scene::FocusSwitch => {
+            click(cx, handle, "sidebar.settings");
+            click(cx, handle, "sidebar.settings.general");
+            tab_to(cx, handle, "settings.general.launchAtLogin");
+        }
         Scene::Settings(shot) => {
             click(cx, handle, "sidebar.settings");
             match shot {
@@ -2027,15 +2032,6 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             click(cx, handle, "sidebar.dictionary");
             click(cx, handle, "dictionary.pack.tech-terms.preview");
         }
-        Scene::Voices => {
-            click(cx, handle, "files.mode.readAloud");
-            click(cx, handle, "read.manage");
-        }
-        Scene::VoicesAdd => {
-            click(cx, handle, "files.mode.readAloud");
-            click(cx, handle, "read.manage");
-            click(cx, handle, "voices.add");
-        }
         Scene::Devices => click(cx, handle, "sidebar.devices"),
         Scene::DevicesBottom => {
             click(cx, handle, "sidebar.devices");
@@ -2059,9 +2055,8 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             click(cx, handle, "models.device");
         }
         Scene::EndpointFailure => {
-            click(cx, handle, "sidebar.settings");
-            // The search keeps the endpoint form on one screen, with the failure under it.
-            type_search(cx, handle, "endpoint");
+            // The endpoint form lives under the servers on Devices.
+            click(cx, handle, "sidebar.devices");
             for step in [
                 "settings.cleanup.provider",
                 "settings.cleanup.provider.option.endpoint",

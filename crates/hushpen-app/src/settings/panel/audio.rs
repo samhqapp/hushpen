@@ -9,7 +9,7 @@ use crate::ui::{self, Kind};
 use gpui_kit::{AnyElement, App, ParentElement as _, Styled as _, Window, div, px};
 
 /// The lengths offered for a dictation, in minutes, inside the range the store accepts.
-const MINUTE_CHOICES: [i64; 7] = [2, 4, 6, 10, 15, 30, 60];
+const MINUTE_CHOICES: [i64; 10] = [2, 4, 6, 10, 15, 30, 60, 120, 180, 240];
 
 /// The boost slider runs from 100% at the left end to 200% at the right.
 pub fn input_gain(page: &Page, cx: &mut App) -> AnyElement {
@@ -155,7 +155,7 @@ pub fn max_length(page: &Page, cx: &mut App) -> AnyElement {
         .settings
         .read(cx)
         .stored_f64("dictation.maxMinutes")
-        .map_or(0, |minutes| minutes as i64);
+        .map_or(6, |minutes| minutes as i64);
     let range = hushpen_store::settings::range("dictation.maxMinutes");
     let mut minutes: Vec<i64> = MINUTE_CHOICES
         .into_iter()
@@ -168,6 +168,7 @@ pub fn max_length(page: &Page, cx: &mut App) -> AnyElement {
         .collect();
     minutes.sort_unstable();
     minutes.dedup();
+    minutes.push(0);
     let menu = page.picker_open("audio.maxMinutes", cx).then(|| {
         let choices = minutes
             .into_iter()
@@ -187,7 +188,11 @@ pub fn max_length(page: &Page, cx: &mut App) -> AnyElement {
     page.menu(
         "audio.maxMinutes",
         "Maximum length",
-        "A dictation stops by itself after this time.",
+        if stored == 0 {
+            "Dictation continues until you stop it."
+        } else {
+            "A dictation stops by itself after this time."
+        },
         minutes_label(stored),
         slots::MAX_MINUTES,
         menu,
@@ -195,5 +200,10 @@ pub fn max_length(page: &Page, cx: &mut App) -> AnyElement {
 }
 
 fn minutes_label(minutes: i64) -> String {
-    format!("{minutes} minutes")
+    match minutes {
+        0 => "Never".into(),
+        60 => "1 hour".into(),
+        120 | 180 | 240 => format!("{} hours", minutes / 60),
+        _ => format!("{minutes} minutes"),
+    }
 }

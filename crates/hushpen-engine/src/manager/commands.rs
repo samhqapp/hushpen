@@ -10,11 +10,21 @@ use std::time::Instant;
 
 impl Manager {
     pub(super) fn command(&mut self, command: Cmd) {
-        if self.stopped {
-            // Only a paired link stops while its client lives; its connection is gone for good.
+        if self.parked && matches!(command, Cmd::Load { .. }) {
+            self.parked = false;
+            if self.stopped {
+                self.stopped = false;
+                self.start_child();
+            }
+        }
+        if self.stopped || self.parked {
             let failure = Failure::new(
                 hushpen_core::error::ENGINE_UNAVAILABLE,
-                "the paired device closed the connection",
+                if self.parked {
+                    "local speech is disabled"
+                } else {
+                    "the paired device closed the connection"
+                },
             );
             match command {
                 Cmd::Load { reply, .. } => {
@@ -129,7 +139,8 @@ impl Manager {
                 self.held_back = None;
                 self.down("device changed", super::Restart::Now);
             }
-            Cmd::Restart | Cmd::Shutdown => {}
+            Cmd::Park if matches!(self.spec, crate::Link::Child(_)) => self.parked = true,
+            Cmd::Park | Cmd::Restart | Cmd::Shutdown => {}
         }
     }
 
@@ -186,7 +197,20 @@ impl Manager {
                 crate::link::LiveUpload::open(job, &spec.wav_path, *finished)
             };
             match upload {
-                Ok(upload) => self.remote_upload = Some(upload),
+                Ok(mut upload) => {
+                    if !finished {
+                        let sender = self.sender.clone();
+                        upload.watcher = crate::link::watch_audio(&spec.wav_path, move || {
+                            let _ = sender.send(super::Msg::AudioReady);
+                        })
+                        .inspect_err(|error| {
+                            let text = format!("live audio is sent every 25 ms: {error}");
+                            self.log.write(Level::Warn, "NO_FILE_WATCH", &text);
+                        })
+                        .ok();
+                    }
+                    self.remote_upload = Some(upload);
+                }
                 Err(error) => {
                     let _ = reply.send(JobOutcome::Failed(Failure::new(
                         hushpen_core::error::ENGINE_UNAVAILABLE,

@@ -289,7 +289,7 @@ impl Controller {
         let timeout = self.ai_timeout();
         let token = Arc::new(CancelToken::default());
         self.run_of(session).ai_cancel = Some(Arc::clone(&token));
-        let progress = Arc::clone(&self.ai_progress);
+        let progress = self.start_cleanup_progress(session);
         let last = Arc::clone(&self.last_ai);
         let events = self.events.clone();
         let spawned = (self.spawn)(Box::new(move || {
@@ -303,6 +303,7 @@ impl Controller {
             ) else {
                 return;
             };
+            super::runs::lock(&found).cleaned(&record);
             log::info!(
                 "AI_EDIT session={session} outcome={} code={} ms={}",
                 record.outcome.key(),
@@ -325,7 +326,6 @@ impl Controller {
                     code: edit_failure_code(&record.code),
                 },
             };
-            super::runs::lock(&found).ai = Some(record.clone());
             {
                 let mut slot = last.lock().unwrap_or_else(|p| p.into_inner());
                 if slot.as_ref().is_none_or(|(owner, _)| *owner <= session) {

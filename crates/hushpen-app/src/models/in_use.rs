@@ -14,16 +14,18 @@ use crate::ui;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
-    ParentElement, Role, StatefulInteractiveElement, Styled, div, px, svg,
+    AnyElement, App, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    Role, StatefulInteractiveElement, Styled, div, px, svg,
 };
 use hushpen_core::idle::{IdleAction, Policy};
 use hushpen_core::remote::ModelKind;
 use hushpen_core::remote::manage::{HostStatus, MemoryState, ModelsReply, ModelsRequest};
 use hushpen_core::remote::{self, Choice, THIS_COMPUTER, UnloadRule};
-use hushpen_store::settings::RemoteDevice;
+use hushpen_store::settings::{RemoteDevice, SettingsStore};
 use serde_json::json;
 use std::time::{Duration, Instant};
+
+const EXPANDED: &str = "ui.modelsInUseExpanded";
 
 /// How often the memory of the loaded model is read while the view shows.
 pub(super) const SAMPLE: Duration = Duration::from_secs(5);
@@ -114,6 +116,11 @@ impl Memory {
         }
     }
 
+    fn loaded_text(&self) -> String {
+        self.text()
+            .map_or_else(|| "Loaded".to_owned(), |text| format!("Loaded · {text}"))
+    }
+
     fn text(&self) -> Option<String> {
         (self.count > 0).then(|| {
             format!(
@@ -134,24 +141,30 @@ pub(super) struct InUse {
     /// The last answer of the server that would run the shortcut.
     host: Option<(String, HostStatus)>,
     asked: Option<Instant>,
+    probed: bool,
+    /// A server answered a status request, with a status or an error. Until then Memory reads
+    /// "Checking…", not "Not available".
+    status_answered: bool,
     /// When the view last drew; the samples run only while it shows.
     pub(super) drawn: std::cell::Cell<Option<Instant>>,
     /// Keep loaded or Unload, then − and +.
     pub(super) focus: [FocusHandle; 3],
-    /// The group starts folded to its heading; the samples run only while it is open.
+    /// The samples run only while the group is open.
     pub(super) expanded: bool,
     grace: Grace<RemoteDevice>,
 }
 
 impl InUse {
-    pub(super) fn new(cx: &mut App) -> Self {
+    pub(super) fn new(settings: &SettingsStore, cx: &mut App) -> Self {
         Self {
             local: Memory::default(),
             server: Memory::default(),
             host: None,
             asked: None,
+            probed: false,
+            status_answered: false,
             drawn: std::cell::Cell::new(None),
-            expanded: false,
+            expanded: settings.get(EXPANDED) == Some(json!(true)),
             grace: Grace::default(),
             focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
         }
@@ -161,6 +174,7 @@ impl InUse {
 /// Where the shortcut runs if you press it now.
 enum Target {
     Local,
+    Endpoint(hushpen_store::settings::RemoteEndpoint),
     Server(RemoteDevice),
     Nothing,
 }
@@ -172,6 +186,11 @@ impl Models {
         let health = self.storage.remote.snapshot();
         match remote::pick(&route, &health, monotonic_ms()) {
             Choice::Device(id) if id == THIS_COMPUTER => Target::Local,
+            Choice::Device(id)
+                if let Some(endpoint) = settings.endpoints.iter().find(|e| e.id == id) =>
+            {
+                Target::Endpoint(endpoint.clone())
+            }
             Choice::Device(id) => settings
                 .devices
                 .into_iter()
@@ -183,6 +202,10 @@ impl Models {
 
     /// What the group names: the [`target`](Self::target), or while none is ready the server
     /// that was, until [`MISSES`] probes in a row miss it. The flag says it answered last time.
+    pub(super) fn shows_local_memory_controls(&self) -> bool {
+        self.in_use.expanded && matches!(self.shown_target(), (Target::Local, _))
+    }
+
     fn shown_target(&self) -> (Target, bool) {
         match self.target() {
             Target::Nothing => match self.in_use.grace.held() {
@@ -195,18 +218,37 @@ impl Models {
 
     /// A probe of the speech route finished.
     pub(super) fn in_use_probed(&mut self) {
+        self.in_use.probed = true;
         match self.target() {
-            Target::Local => self.in_use.grace.found(None),
-            Target::Server(device) => self.in_use.grace.found(Some(device)),
+            Target::Local | Target::Endpoint(_) => self.in_use.grace.found(None),
+            Target::Server(device) => {
+                if self.in_use.expanded {
+                    self.call(&device.device.id, ModelsRequest::Status, |reply| {
+                        RemoteStep::HostStatus(Box::new(reply.and_then(|reply| match reply {
+                            ModelsReply::Status { status } => Ok(status),
+                            _ => Err("The server sent an answer this app does not know.".into()),
+                        })))
+                    });
+                }
+                self.in_use.grace.found(Some(device));
+            }
             Target::Nothing => self.in_use.grace.missed(),
         }
     }
 
     /// Opens or folds the group. Opening samples at once, so the rows fill without a wait.
     pub fn toggle_in_use(&mut self, cx: &mut Context<Self>) {
-        self.in_use.expanded = !self.in_use.expanded;
-        hook::record_event("models", &format!("inUse expanded {}", self.in_use.expanded));
-        if self.in_use.expanded {
+        let expanded = !self.in_use.expanded;
+        self.in_use.expanded = expanded;
+        if let Err(error) = self
+            .storage
+            .settings
+            .set_internal(EXPANDED, json!(expanded))
+        {
+            log::warn!("MODELS_IN_USE could not save {EXPANDED}: {error}");
+        }
+        hook::record_event("models", &format!("inUse expanded {expanded}"));
+        if expanded {
             self.in_use.drawn.set(Some(Instant::now()));
             self.sample_in_use(cx);
         }
@@ -241,20 +283,16 @@ impl Models {
         if due && settings.enabled && !settings.devices.is_empty() {
             self.in_use.asked = Some(Instant::now());
             self.probe_servers();
-            if let Target::Server(device) = self.target() {
-                let id = device.device.id.clone();
-                self.call(&id, ModelsRequest::Status, |reply| {
-                    RemoteStep::HostStatus(reply.and_then(|reply| match reply {
-                        ModelsReply::Status { status } => Ok(status),
-                        _ => Err("The server sent an answer this app does not know.".into()),
-                    }))
-                });
-            }
         }
         cx.notify();
     }
 
     pub(super) fn host_status(&mut self, device: String, status: Result<HostStatus, String>) {
+        if !matches!(self.shown_target(), (Target::Server(current), _) if current.device.id == device)
+        {
+            return;
+        }
+        self.in_use.status_answered = true;
         match status {
             Ok(status) => {
                 let key = format!("{device} {:?}", status.speech.file);
@@ -350,16 +388,47 @@ fn fact_with(
 
 /// The In use group. It shows for every pick of the device menu: what the shortcut runs does
 /// not depend on whose list you browse.
-pub(super) fn group(palette: Palette, models: &Entity<Models>, cx: &App) -> AnyElement {
+#[derive(IntoElement)]
+pub(super) struct Disclosure(pub Palette, pub Entity<Models>);
+
+impl gpui_kit::RenderOnce for Disclosure {
+    fn render(self, window: &mut gpui_kit::Window, cx: &mut App) -> impl IntoElement {
+        let in_use = &self.1.read(cx).in_use;
+        let expanded = in_use.expanded;
+        // The view just came into sight: sample now, not at the next tick up to SAMPLE away.
+        if expanded
+            && in_use
+                .drawn
+                .get()
+                .is_none_or(|at| at.elapsed() >= SAMPLE * 2)
+        {
+            in_use.drawn.set(Some(Instant::now()));
+            let models = self.1.clone();
+            window.defer(cx, move |_, cx| {
+                models.update(cx, |models, cx| models.sample_in_use(cx));
+            });
+        }
+        let at = crate::motion::toward(
+            "models.inUse.disclosure",
+            f32::from(expanded),
+            crate::motion::BASE,
+            window,
+            cx,
+        );
+        group(self.0, &self.1, at, cx)
+    }
+}
+
+fn group(palette: Palette, models: &Entity<Models>, at: f32, cx: &App) -> AnyElement {
     let state = models.read(cx);
     let expanded = state.in_use.expanded;
     let section = div()
         .flex()
         .flex_col()
-        .gap(px(space::XS + space::XXS))
+        .gap(px((space::XS + space::XXS) * at))
         .w_full()
-        .child(heading(palette, models, expanded));
-    if !expanded {
+        .child(heading(palette, models, expanded, at));
+    if at == 0.0 {
         return section.into_any_element();
     }
     state.in_use.drawn.set(Some(Instant::now()));
@@ -368,6 +437,12 @@ pub(super) fn group(palette: Palette, models: &Entity<Models>, cx: &App) -> AnyE
     // and go; a row with nothing to say reads "Not available".
     let rows = match state.shown_target() {
         (Target::Local, _) => local_rows(palette, models, state, &values),
+        (Target::Endpoint(endpoint), _) => vec![
+            fact(palette, "model", "Model", endpoint.speech_model),
+            fact(palette, "runsOn", "Runs on", Some(endpoint.name)),
+            fact(palette, "memory", "Memory", None),
+            fact(palette, "rule", "Stays in memory", None),
+        ],
         (Target::Server(device), answered) => server_rows(palette, state, &device, answered),
         (Target::Nothing, _) => vec![
             fact(palette, "model", "Model", None),
@@ -375,44 +450,84 @@ pub(super) fn group(palette: Palette, models: &Entity<Models>, cx: &App) -> AnyE
                 palette,
                 "runsOn",
                 "Runs on",
-                Some(remote::Refusal::NoReadyDevice.message().to_owned()),
+                Some({
+                    let settings = state.storage.settings.remote();
+                    let route = settings.route(ModelKind::Speech);
+                    let checking = !state.in_use.probed
+                        && settings.enabled
+                        && settings
+                            .devices
+                            .iter()
+                            .any(|d| route.ids().contains(&d.device.id))
+                        && state
+                            .in_use
+                            .asked
+                            .is_none_or(|at| at.elapsed() < SAMPLE * 2);
+                    if checking {
+                        "Checking devices…".to_owned()
+                    } else {
+                        remote::Refusal::NoReadyDevice.message().to_owned()
+                    }
+                }),
             ),
             fact(palette, "memory", "Memory", None),
             fact(palette, "rule", "Stays in memory", None),
         ],
     };
+    let content = ui::section(
+        palette,
+        ui::group(hook::id("models", "list.inUse"), palette, rows),
+        Some((
+            hook::id("models", "help.inUse"),
+            "The model your shortcut runs if you press it now.".to_owned(),
+        )),
+    );
+    if at == 1.0 {
+        return section.child(content).into_any_element();
+    }
+    // Four fixed rows, three separators, two borders and one help line.
+    let help = crate::theme::SECONDARY;
+    let height = 4.0 * size::ROW_MIN_HEIGHT
+        + 5.0 * space::HAIRLINE
+        + space::XS
+        + help.size * help.line_height;
     section
-        .child(ui::section(
-            palette,
-            ui::group(hook::id("models", "list.inUse"), palette, rows),
-            Some((
-                hook::id("models", "help.inUse"),
-                "The model your shortcut runs if you press it now.".to_owned(),
-            )),
-        ))
+        .child(
+            div()
+                .h(px(height * at))
+                .overflow_hidden()
+                .opacity(at)
+                .child(content),
+        )
         .into_any_element()
 }
 
 /// The "In use" heading with a chevron; a click opens or folds the group.
-fn heading(palette: Palette, models: &Entity<Models>, expanded: bool) -> impl IntoElement {
+fn heading(palette: Palette, models: &Entity<Models>, expanded: bool, at: f32) -> impl IntoElement {
     let models = models.clone();
-    let chevron = if expanded {
-        IconName::ChevronDown
-    } else {
-        IconName::ChevronRight
-    };
     div()
         .id(hook::id("models", "toggle.inUse"))
         .test_support()
         .role(Role::Button)
-        .aria_label(if expanded { "Fold In use" } else { "Open In use" })
+        .aria_label(if expanded {
+            "Fold In use"
+        } else {
+            "Open In use"
+        })
         .flex()
         .items_center()
         .cursor_pointer()
-        .child(ui::heading(palette, hook::id("models", "heading.inUse"), "In use"))
+        .child(ui::heading(
+            palette,
+            hook::id("models", "heading.inUse"),
+            "In use",
+        ))
         .child(
             svg()
-                .path(chevron.path())
+                .path(IconName::ChevronRight.path())
+                .with_transformation(gpui_kit::Transformation::rotate(gpui_kit::radians(
+                    at * std::f32::consts::FRAC_PI_2,
+                )))
                 .size(px(size::NAV_ICON * 0.7))
                 .text_color(palette.label_tertiary),
         )
@@ -631,7 +746,7 @@ fn server_rows(
         server
     };
     let memory = match host.map(|status| status.speech.state) {
-        Some(MemoryState::Loaded) => state.in_use.server.text(),
+        Some(MemoryState::Loaded) => Some(state.in_use.server.loaded_text()),
         Some(MemoryState::Loading) => Some("Loading".to_owned()),
         Some(MemoryState::NotLoaded) => {
             Some("Not loaded. It loads when you press the shortcut.".to_owned())
@@ -639,7 +754,8 @@ fn server_rows(
         Some(MemoryState::Failed) => host
             .and_then(|status| status.speech.detail.clone())
             .or_else(|| Some("The load failed".to_owned())),
-        None => None,
+        None if state.in_use.status_answered => None,
+        None => Some("Checking…".to_owned()),
     };
     let rule = match device.unload_rule {
         UnloadRule::KeepLoaded => "Always loaded (Load before you speak)".to_owned(),
@@ -678,10 +794,18 @@ mod tests {
         grace.missed();
         assert_eq!(grace.held(), Some(("lin1", false)), "one miss: still named");
         grace.found(Some("lin1"));
-        assert_eq!(grace.held(), Some(("lin1", true)), "an answer clears the miss");
+        assert_eq!(
+            grace.held(),
+            Some(("lin1", true)),
+            "an answer clears the miss"
+        );
         grace.missed();
         grace.missed();
-        assert_eq!(grace.held(), None, "two misses in a row: no device is ready");
+        assert_eq!(
+            grace.held(),
+            None,
+            "two misses in a row: no device is ready"
+        );
         grace.found(None);
         grace.missed();
         assert_eq!(grace.held(), None, "this computer leaves no server to keep");
@@ -690,7 +814,9 @@ mod tests {
     #[test]
     fn memory_keeps_the_lowest_highest_and_average_of_one_load() {
         let mut memory = Memory::default();
+        assert_eq!(memory.loaded_text(), "Loaded");
         memory.record("1 nano", 300);
+        assert!(memory.loaded_text().starts_with("Loaded · "));
         memory.record("1 nano", 100);
         memory.record("1 nano", 200);
         assert_eq!(

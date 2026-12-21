@@ -38,6 +38,7 @@ icon_assets!(
         Settings,
         Info,
         X,
+        Close,
         Minus,
         Plus,
         Mic,
@@ -188,6 +189,7 @@ mod tests {
             "icons/house.svg",
             "icons/clock.svg",
             "icons/x.svg",
+            "icons/close.svg",
             "icons/chevron-down.svg",
         ] {
             assert!(AppAssets.load(icon).unwrap().is_some(), "{icon}");

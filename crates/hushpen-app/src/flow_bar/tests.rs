@@ -819,6 +819,34 @@ fn the_transcribing_pill_says_when_the_ai_model_is_loading(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn the_still_wave_tracks_transcription_and_cleanup_until_idle(cx: &mut TestAppContext) {
+    let (rig, _) = setup(cx);
+    ai_answers(cx, &rig, Attempt::Done(CORRECTED.into()), Ok(()));
+    let bar = bar_on(cx, rig);
+    send_at(cx, &bar.rig, 1_000, AppEvent::HoldDown).unwrap();
+    send_at(cx, &bar.rig, 3_000, AppEvent::HoldUp).unwrap();
+    assert_eq!(bar.state(cx), BarState::Transcribing);
+    let props = bar.props(cx);
+    assert!(props.still);
+    assert!((0.0..0.75).contains(&props.progress.unwrap()));
+
+    let decode = bar.rig.work.borrow_mut().pop_front().unwrap();
+    decode();
+    cx.run_until_parked();
+    bar.tick(cx);
+    let props = bar.props(cx);
+    assert_eq!(props.stage, Stage::Cleaning);
+    assert!((0.75..=1.0).contains(&props.progress.unwrap()));
+
+    settle(cx, &bar.rig);
+    bar.tick(cx);
+    assert_eq!(bar.props(cx).progress, None);
+    bar.at(10_000 + UNDO_WINDOW_MS + RESULT_FLASH_MS);
+    assert_eq!(bar.state(cx), BarState::Idle);
+    assert_eq!(bar.props(cx).progress, None);
+}
+
+#[gpui_kit::test]
 fn the_processing_wave_runs_on_its_own_clock_and_stands_still_with_reduce_motion(
     cx: &mut TestAppContext,
 ) {
@@ -1234,4 +1262,57 @@ fn the_loop_sleeps_only_while_nothing_can_show() {
     assert!(!sleeps(false, false, false), "a shown bar ticks");
     assert!(!sleeps(true, true, false), "a press ticks");
     assert!(!sleeps(true, false, true), "a window in use ticks");
+}
+
+#[gpui_kit::test]
+fn a_fixed_word_asks_on_the_idle_pill_and_add_then_undo_answer_it(cx: &mut TestAppContext) {
+    use crate::controller::learn_tests::{fix_and_leave, pasted_rig};
+    let (rig, inserter, text) = pasted_rig(cx);
+    let bar = bar_on(cx, rig);
+    fix_and_leave(cx, &bar.rig, &inserter, &text);
+    bar.tick(cx);
+    bar.now.set(10_000 + RESULT_FLASH_MS + 100);
+
+    assert_eq!(bar.state(cx), BarState::Learn);
+    assert_eq!(bar.props(cx).message, "Add \u{201c}Zorvanta\u{201d}?");
+
+    bar.bar.update(cx, |bar, cx| bar.press_learn(false, cx));
+    assert_eq!(bar.state(cx), BarState::Learned);
+    assert_eq!(bar.props(cx).message, "Added \u{201c}Zorvanta\u{201d}");
+    assert_eq!(
+        hushpen_store::dictionary::list(&bar.rig.storage.database)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    bar.bar.update(cx, |bar, cx| bar.press_learn(true, cx));
+    assert_eq!(bar.state(cx), BarState::Idle);
+    assert!(
+        hushpen_store::dictionary::list(&bar.rig.storage.database)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[gpui_kit::test]
+fn a_shortcut_reading_wakes_the_sleeping_loop_when_it_starts_and_ends(cx: &mut TestAppContext) {
+    use crate::controller::speak_tests::{SELECTION, press, setup};
+    let (rig, _, player) = setup(cx, Some(SELECTION));
+    let mut woken = cx.update(|cx| wake_on_pipeline_change(cx, &rig.controller));
+
+    press(cx, &rig, 1_000).unwrap();
+    assert!(
+        woken.try_recv().is_ok(),
+        "the reading pill needs the loop awake"
+    );
+
+    while woken.try_recv().is_ok() {}
+    player.playing.set(false);
+    rig.controller
+        .update(cx, |controller, cx| controller.speaker_changed(cx));
+    assert!(
+        woken.try_recv().is_ok(),
+        "the pill leaves once the reading ends"
+    );
 }

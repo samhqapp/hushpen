@@ -28,6 +28,82 @@ fn audio_of(rig: &Rig, row: &Row) -> std::path::PathBuf {
 }
 
 #[gpui_kit::test]
+fn remote_timings_and_progress_follow_one_run(cx: &mut TestAppContext) {
+    use crate::ai_cleanup::Attempt;
+    use std::time::Duration;
+    let rig = rig(cx, &["base"], "base");
+    super::ai_tests::ai_answers(
+        cx,
+        &rig,
+        Attempt::Remote {
+            text: "The quick brown fox.".into(),
+            compute_ms: 70,
+            wall_ms: 94,
+        },
+        Ok(()),
+    );
+    say(&rig, outcome_text("the quick brown fox", "en"));
+    let progress = |cx: &mut TestAppContext| rig.controller.read_with(cx, |c, _| c.work_progress());
+    assert_eq!(progress(cx), None);
+    send_at(cx, &rig, 1_000, AppEvent::HoldDown).unwrap();
+    send_at(cx, &rig, 3_000, AppEvent::HoldUp).unwrap();
+    let token = rig.controller.read_with(cx, |c, _| {
+        c.runs[&c.machine.session()].cancel.clone().unwrap()
+    });
+    let speech = token.speech.get().unwrap();
+    speech.remote_wall.set(Duration::from_millis(28)).unwrap();
+    let estimate = progress(cx).unwrap();
+    assert!((0.0..=0.675).contains(&estimate));
+    let report = token.speech_progress().unwrap();
+    for fraction in [0.95, 0.2, 1.0] {
+        report(hushpen_engine::ImportProgress {
+            fraction,
+            audio_ms: None,
+        });
+        assert_eq!(progress(cx), Some(0.75 * fraction.max(0.95)));
+    }
+    let decode = rig.work.borrow_mut().pop_front().unwrap();
+    decode();
+    cx.run_until_parked();
+    assert_eq!(machine_state(cx, &rig), State::Cleaning);
+    assert!((0.75..0.9875).contains(&progress(cx).unwrap()));
+    rig.controller.read_with(cx, |c, _| {
+        c.runs[&c.machine.session()]
+            .cleanup_progress
+            .as_ref()
+            .unwrap()
+            .piece(1, 2);
+    });
+    assert!((0.875..1.0).contains(&progress(cx).unwrap()));
+    settle(cx, &rig);
+    assert_eq!(progress(cx), None);
+    let row = only_row(&rig);
+    assert_eq!(row.transcribe_ms, Some(10));
+    assert_eq!(row.cleanup_ms, Some(70));
+    assert_eq!(row.network_ms, Some(42));
+    assert!(row.process_ms.is_some());
+}
+
+#[test]
+fn speech_estimate_scales_with_duration_and_stays_below_completion() {
+    use super::runs::Speech;
+    use std::time::{Duration, Instant};
+    let speech = Speech::new(Instant::now() - Duration::from_secs(10), false);
+    assert!(speech.fraction(120_000) < speech.fraction(1_000));
+    assert!((0.0..0.9).contains(&speech.fraction(1_000)));
+    speech.report(1.0);
+    assert_eq!(speech.fraction(120_000), 1.0);
+}
+
+#[test]
+fn remote_overhead_saturates_before_adding_the_next_stage() {
+    use super::history::network_ms;
+    assert_eq!(network_ms(Some(5), Some(10), Some(8)), Some(8));
+    assert_eq!(network_ms(None, Some(10), Some(0)), Some(0));
+    assert_eq!(network_ms(Some(15), Some(10), None), Some(5));
+}
+
+#[gpui_kit::test]
 fn a_pasted_dictation_makes_one_complete_row_with_its_audio(cx: &mut TestAppContext) {
     let rig = rig(cx, &["base"], "base");
     let inserter = FakeInserter::pasted_into("Target-gtk.py", Chord::CtrlV);
@@ -44,6 +120,38 @@ fn a_pasted_dictation_makes_one_complete_row_with_its_audio(cx: &mut TestAppCont
     assert_eq!(row.insert_outcome.as_deref(), Some("pasted"));
     assert_eq!(row.target_app.as_deref(), Some("Target-gtk.py"));
     assert_eq!(row.duration_ms, 1_000);
+    assert_eq!(row.transcribe_ms, Some(10));
+    assert_eq!(row.cleanup_ms, None);
+    assert_eq!(row.network_ms, None);
+    assert!(row.process_ms.is_some());
+    // Every step after Stop, in order, each no earlier than the one before.
+    let stages = row.stages.as_deref().unwrap();
+    let mut steps: Vec<(&str, u64)> = stages
+        .split(' ')
+        .map(|pair| pair.split_once('=').unwrap())
+        .map(|(name, ms)| (name, ms.parse().unwrap()))
+        .collect();
+    let names: Vec<&str> = steps.iter().map(|step| step.0).collect();
+    assert_eq!(
+        names,
+        [
+            "flushed",
+            "speech",
+            "cleanup_start",
+            "cleanup_end",
+            "insert_start",
+            "field",
+            "insert_end"
+        ],
+        "{stages}"
+    );
+    // The fake paste reports its receipt on its own clock, 90 ms after the insert start.
+    assert_eq!(steps[5].1, steps[4].1 + 90, "{stages}");
+    steps.remove(5);
+    assert!(
+        steps.windows(2).all(|pair| pair[0].1 <= pair[1].1),
+        "{stages}"
+    );
     assert_eq!(row.model_id.as_deref(), Some("base"));
     assert_eq!(row.language_requested.as_deref(), Some("auto"));
     assert_eq!(row.language_detected.as_deref(), Some("en"));
@@ -255,6 +363,12 @@ fn reprocess_recovers_a_failed_row_in_place_with_the_current_model(cx: &mut Test
     assert_eq!(row.raw_text.as_deref(), Some("the lighthouse keeper"));
     assert_eq!(row.final_text.as_deref(), Some("the lighthouse keeper"));
     assert_eq!(row.created_at, failed.created_at);
+    assert!(row.process_ms.is_some());
+    assert!(row.transcribe_ms.is_some());
+    assert_eq!(
+        history::daily_totals(&rig.storage.database).unwrap()[0].dictations,
+        1
+    );
     assert_eq!(row.audio_path, failed.audio_path);
     let specs = rig.specs.lock().unwrap();
     assert_eq!(specs.len(), before + 1);
@@ -266,6 +380,31 @@ fn reprocess_recovers_a_failed_row_in_place_with_the_current_model(cx: &mut Test
             .len(),
         1
     );
+}
+
+#[gpui_kit::test]
+fn reprocess_uses_current_cleanup_without_counting_the_clip_twice(cx: &mut TestAppContext) {
+    let rig = rig(cx, &["base"], "base");
+    let failed = failed_row_with_audio(cx, &rig);
+    let corrected = "I think we should meet on Wednesday at 3 PM.";
+    super::ai_tests::ai_answers(
+        cx,
+        &rig,
+        crate::ai_cleanup::Attempt::Done(corrected.into()),
+        Ok(()),
+    );
+    for _ in 0..2 {
+        say(&rig, outcome_text(super::ai_tests::SPOKEN, "en"));
+        reprocess(cx, &rig, &failed.id).unwrap();
+        let row = only_row(&rig);
+        assert_eq!(row.llm_outcome.as_deref(), Some("used"));
+        assert_eq!(row.final_text.as_deref(), Some(corrected));
+        let day = history::daily_totals(&rig.storage.database).unwrap()[0];
+        assert_eq!(
+            (day.dictations, day.words),
+            (1, history::word_count(Some(corrected)))
+        );
+    }
 }
 
 #[gpui_kit::test]

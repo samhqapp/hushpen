@@ -38,8 +38,42 @@ pub fn render(models: &Entity<Models>, window: &mut Window, cx: &mut App) -> Opt
     let row = me.details()?;
     let info = row.entry.info.clone();
     let focus = &me.sheet_focus;
-    let default = row.entry.kind == ModelKind::Speech && me.effective() == row.entry.id;
-    let status = status_text(palette, row.state, default, row.updating);
+    let remote = me.remote().map(|device| device.id.clone());
+    let state = me.remote_state(row).map_or(row.state, |(state, _)| state);
+    let default = row.entry.kind == ModelKind::Speech
+        && me.remote_default().unwrap_or_else(|| me.effective()) == row.entry.id;
+    let status = status_text(palette, state, default, remote.is_none() && row.updating);
+    let delete = matches!(state, super::ModelState::Ready | super::ModelState::Failed).then(|| {
+        let models = models.clone();
+        let id = row.entry.id.clone();
+        ui::button(
+            palette,
+            hook::id("models", "sheet.delete"),
+            if remote.is_some() {
+                "Delete from server"
+            } else {
+                "Delete model"
+            },
+            Kind::Plain,
+            Some(&focus.delete),
+            true,
+            move |window, cx| {
+                models.update(cx, |me, cx| {
+                    if me.remote().map(|device| &device.id) != remote.as_ref() {
+                        return;
+                    }
+                    me.close_details(window, cx);
+                    if let Err(error) = if remote.is_some() {
+                        me.remote_delete(&id, cx)
+                    } else {
+                        me.delete(&id, cx)
+                    } {
+                        me.set_notice("MODEL_DELETE_FAILED", error);
+                    }
+                });
+            },
+        )
+    });
     let facts = vec![
         fact(
             palette,
@@ -131,6 +165,8 @@ pub fn render(models: &Entity<Models>, window: &mut Window, cx: &mut App) -> Opt
         footer: div()
             .flex()
             .justify_end()
+            .gap(px(space::SM))
+            .children(delete)
             .child(ui::button(
                 palette,
                 hook::id("models", "sheet.done"),

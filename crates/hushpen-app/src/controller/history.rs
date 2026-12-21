@@ -3,7 +3,7 @@
 //! changed by the History view.
 
 use super::{Controller, failure_for};
-use crate::hook;
+use crate::{ai_cleanup, hook};
 use futures::channel::oneshot;
 use gpui_kit::Context;
 use hushpen_core::cleanup::outcome::Outcome;
@@ -18,6 +18,8 @@ use hushpen_store::settings::SettingsStore;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+mod archive;
 
 /// What the steps before the save learned, kept until the row is written.
 #[derive(Default)]
@@ -36,6 +38,57 @@ pub enum ReprocessState {
     Running,
     /// The row stays as it was; the text says why.
     Failed(String),
+}
+
+pub(super) fn network_ms(
+    wall: Option<u64>,
+    decode: Option<u64>,
+    cleanup: Option<u64>,
+) -> Option<i64> {
+    let speech = wall
+        .zip(decode)
+        .map(|(wall, decode)| wall.saturating_sub(decode));
+    speech
+        .into_iter()
+        .chain(cleanup)
+        .reduce(u64::saturating_add)
+        .and_then(|ms| i64::try_from(ms).ok())
+}
+
+/// Milliseconds after Stop at which each step of one dictation happened, such as
+/// `flushed=41 speech=212 cleanup_start=213 cleanup_end=480 insert_start=481 field=530
+/// insert_end=533`. `field_ms` is when the app took the text, counted from the insert start.
+pub(super) fn stage_line(
+    stop: std::time::Instant,
+    found: &super::runs::Found,
+    field_ms: Option<u64>,
+) -> String {
+    use std::fmt::Write;
+    let ms = |at: std::time::Instant| at.saturating_duration_since(stop).as_millis() as u64;
+    let field = found
+        .insert_at
+        .zip(field_ms)
+        .map(|(at, field)| at + std::time::Duration::from_millis(field));
+    let mut line = String::new();
+    for (name, at) in [
+        ("flushed", found.flushed_at),
+        ("speech", found.speech_at),
+        ("cleanup_start", found.cleanup_at),
+        ("cleanup_end", found.ready_at),
+        ("insert_start", found.insert_at),
+        ("field", field),
+        ("insert_end", Some(std::time::Instant::now())),
+    ] {
+        if let Some(at) = at {
+            let _ = write!(
+                line,
+                "{}{name}={}",
+                if line.is_empty() { "" } else { " " },
+                ms(at)
+            );
+        }
+    }
+    line
 }
 
 impl Controller {
@@ -73,8 +126,13 @@ impl Controller {
         status: RowStatus,
         text: &Option<String>,
         code: Option<&'static str>,
+        _cx: &mut Context<Self>,
     ) {
         let (insert_outcome, target_app) = self.insert_summary(session, text.is_some());
+        let field_ms = match &*self.last_insert.lock().unwrap_or_else(|p| p.into_inner()) {
+            Some((owner, _, report)) if *owner == session => report.first_receipt_ms,
+            _ => None,
+        };
         let retention = self.retention();
         let run = self.run_of(session);
         let wav = run.wav.clone().filter(|path| path.is_file());
@@ -83,12 +141,22 @@ impl Controller {
         }
         let created_at = history::now_ms();
         let id = history::new_id(u64::try_from(created_at).unwrap_or(0));
-        let (detected, ai, segments) = {
+        let speech = run.cancel.as_ref().and_then(|token| token.speech.get());
+        let (detected, ai, segments, decode_ms, process_ms, stages) = {
             let mut found = super::runs::lock(&run.found);
+            let stages = speech.map(|speech| stage_line(speech.started, &found, field_ms));
+            if let Some(stages) = &stages {
+                log::info!("DICTATION_STAGES session={session} {stages}");
+            }
             (
                 found.language.clone(),
                 found.ai.clone(),
                 std::mem::take(&mut found.segments),
+                found.decode_ms,
+                speech.zip(found.ready_at).map(|(speech, ready)| {
+                    ready.saturating_duration_since(speech.started).as_millis() as i64
+                }),
+                stages,
             )
         };
         let pending = &run.pending;
@@ -105,6 +173,10 @@ impl Controller {
             _ => non_empty(&pending.raw),
         };
         let command = run.command;
+        let speech_wall = speech
+            .and_then(|speech| speech.remote_wall.get())
+            .map(|wall| wall.as_millis() as u64);
+        let cleanup = ai.as_ref().map(|record| record.timing).unwrap_or_default();
         let row = Row {
             id: id.clone(),
             created_at,
@@ -112,6 +184,11 @@ impl Controller {
             status: status_key.to_owned(),
             error_code: code.map(str::to_owned),
             duration_ms: pending.duration_ms,
+            process_ms,
+            transcribe_ms: decode_ms.and_then(|ms| i64::try_from(ms).ok()),
+            cleanup_ms: cleanup.compute_ms.and_then(|ms| i64::try_from(ms).ok()),
+            network_ms: network_ms(speech_wall, decode_ms, cleanup.network_ms),
+            stages,
             model_id: pending.model_id.clone(),
             language_requested: pending.language_requested.clone(),
             language_detected: detected,
@@ -134,7 +211,7 @@ impl Controller {
             target_app,
             audio_path: keep_audio.then(|| format!("audio/{id}.wav")),
             audio_removed_at: dropped_audio.then_some(created_at),
-            ..Row::default()
+            source_name: None,
         };
         if let Err(error) = history::save(&self.storage.database, &row, &segments) {
             log::error!("{HISTORY_WRITE_FAILED} the history row was not saved: {error}");
@@ -159,6 +236,10 @@ impl Controller {
             self.run_of(session).wav = kept;
         }
         self.history_revision += 1;
+        #[cfg(target_os = "macos")]
+        if keep_audio && !command && status == RowStatus::Done && row.duration_ms >= 60_000 {
+            self.compact_recording(session, id.clone(), _cx);
+        }
         self.last_row = Some(id);
         hook::record_event("history", &format!("saved {}", row.status));
     }
@@ -239,17 +320,83 @@ impl Controller {
             return Err(blocker.message);
         }
         let model = self.models.read(cx).effective();
-        let prompt = dictionary::prompt_for_model(&model, &self.dictionary());
-        let spec = TranscribeSpec {
+        let dictionary = self.dictionary();
+        let prompt = dictionary::prompt_for_model(&model, &dictionary);
+        let requested = self.language();
+        let mut spec = TranscribeSpec {
             wav_path: wav,
-            language: dictation_language(&model, &self.language()),
+            language: dictation_language(&model, &requested),
             prompt: prompt.clone(),
         };
         let token = Arc::new(super::CancelToken::default());
         let run = self.runner();
+        let rules = self.rules();
+        let enabled = self.ai_wanted() && row.kind == "dictation";
+        let cleaner = if enabled {
+            self.cleanup_cleaner(Some(row.target_app.as_deref().unwrap_or_default()))
+        } else {
+            None
+        };
+        let endpoint = self.ai_uses_endpoint();
+        let timeout = self.ai_timeout();
+        let started = std::time::Instant::now();
+        let _ = token.speech.set(super::runs::Speech::new(started, enabled));
+        let retry = move || {
+            let _decoded = archive::prepare(&mut spec.wav_path)
+                .map_err(|_| "Could not decode the saved recording.")?;
+            let done = match run(spec, Arc::clone(&token)) {
+                JobOutcome::Done(done) => done,
+                JobOutcome::Failed(error) => return Err(failure_for(&error.code).1),
+                JobOutcome::Cancelled => return Err("Reprocessing was canceled."),
+            };
+            let raw = strip_blank_markers(&done.text);
+            let rule = rules(&raw).trim().to_owned();
+            if rule.is_empty() {
+                return Err(failure_for(ENGINE_NO_SPEECH).1);
+            }
+            let ai = if enabled {
+                let limit = if endpoint {
+                    timeout
+                } else {
+                    super::pipeline::model_timeout(timeout, &rule)
+                };
+                ai_cleanup::run(
+                    cleaner.as_deref(),
+                    &rule,
+                    &dictionary::phrases_in(&rule, &dictionary),
+                    limit,
+                    &token,
+                    &ai_cleanup::Progress::default(),
+                )
+                .ok_or("Reprocessing was canceled.")?
+            } else {
+                ai_cleanup::Record::off()
+            };
+            let wall = token
+                .speech
+                .get()
+                .and_then(|s| s.remote_wall.get())
+                .map(|w| w.as_millis() as u64);
+            Ok(Reprocessed {
+                process_ms: Some(started.elapsed().as_millis().max(1) as i64),
+                transcribe_ms: i64::try_from(done.decode_ms).ok(),
+                network_ms: network_ms(wall, Some(done.decode_ms), ai.timing.network_ms),
+                cleanup_ms: ai.timing.compute_ms.and_then(|ms| i64::try_from(ms).ok()),
+                segments: segments_of(&done),
+                model_id: Some(model),
+                language_requested: Some(requested),
+                language_detected: Some(done.language).filter(|code| code != "und"),
+                prompt,
+                raw_text: raw,
+                final_text: ai.text.clone().unwrap_or_else(|| rule.clone()),
+                rule_text: rule,
+                llm_text: ai.text,
+                llm_outcome: enabled.then(|| ai.outcome.key().to_owned()),
+            })
+        };
         let (reply, answer) = oneshot::channel();
         let spawned = (self.spawn)(Box::new(move || {
-            let _ = reply.send(run(spec, token));
+            let _ = reply.send(retry());
         }));
         if let Err(error) = spawned {
             log::warn!("could not start the reprocess: {error}");
@@ -260,9 +407,9 @@ impl Controller {
         hook::record_event("history", &format!("reprocess started {id}"));
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let outcome = answer.await.ok();
+            let outcome = answer.await.unwrap_or(Err("Reprocessing was canceled."));
             let _ = this.update(cx, |me, cx| {
-                me.reprocessed(&id, model, prompt, outcome, cx);
+                me.reprocessed(&id, outcome, cx);
             });
         })
         .detach();
@@ -272,50 +419,34 @@ impl Controller {
     fn reprocessed(
         &mut self,
         id: &str,
-        model: String,
-        prompt: Option<String>,
-        outcome: Option<JobOutcome>,
+        outcome: Result<Reprocessed, &'static str>,
         cx: &mut Context<Self>,
     ) {
         let failure = |message: &str| ReprocessState::Failed(message.to_owned());
         let state = match outcome {
-            Some(JobOutcome::Done(done)) => {
-                let raw = strip_blank_markers(&done.text);
-                let rule = self.rule_cleanup(&raw);
-                if rule.trim().is_empty() {
-                    failure(failure_for(ENGINE_NO_SPEECH).1)
-                } else {
-                    let segments = segments_of(&done);
-                    let language = Some(done.language).filter(|code| code != "und");
-                    let result = Reprocessed {
-                        model_id: Some(model),
-                        language_detected: language,
-                        prompt,
-                        raw_text: raw,
-                        rule_text: rule.trim().to_owned(),
-                        final_text: rule.trim().to_owned(),
-                        segments,
-                    };
-                    match history::reprocess(&self.storage.database, id, &result) {
-                        Ok(()) => {
-                            self.drop_finished_audio(id);
-                            self.history_revision += 1;
-                            hook::record_event("history", &format!("reprocessed {id}"));
-                            self.reprocess = None;
-                            cx.notify();
-                            return;
-                        }
-                        Err(error) => {
-                            log::error!(
-                                "{HISTORY_WRITE_FAILED} the reprocessed row was not saved: {error}"
-                            );
-                            failure("The new text could not be saved.")
-                        }
+            Ok(result) => match history::reprocess(&self.storage.database, id, &result) {
+                Ok(()) => {
+                    self.drop_finished_audio(id);
+                    // The new text is a new chance: hidden suggestions of the row show again.
+                    if let Err(error) =
+                        hushpen_store::suggestion::reopen(&self.storage.database, id)
+                    {
+                        log::warn!("the suggestions of a reprocessed row stay hidden: {error}");
                     }
+                    self.history_revision += 1;
+                    hook::record_event("history", &format!("reprocessed {id}"));
+                    self.reprocess = None;
+                    cx.notify();
+                    return;
                 }
-            }
-            Some(JobOutcome::Failed(failed)) => failure(failure_for(&failed.code).1),
-            Some(JobOutcome::Cancelled) | None => failure("Reprocessing was canceled."),
+                Err(error) => {
+                    log::error!(
+                        "{HISTORY_WRITE_FAILED} the reprocessed row was not saved: {error}"
+                    );
+                    failure("The new text could not be saved.")
+                }
+            },
+            Err(message) => failure(message),
         };
         hook::record_event("history", &format!("reprocess failed {id}"));
         self.reprocess = Some((id.to_owned(), state));

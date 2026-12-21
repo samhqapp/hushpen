@@ -437,7 +437,7 @@ mod tests {
             let cleaned = clean_text_with(
                 raw.into(),
                 Some(Arc::clone(&system)),
-                options(false, true, profile.key()),
+                options(false, true, &profile.key()),
             )
             .unwrap();
             assert_eq!(

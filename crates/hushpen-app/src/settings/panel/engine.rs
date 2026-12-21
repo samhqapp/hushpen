@@ -55,9 +55,9 @@ pub fn load_before_speak(page: &Page, cx: &mut App) -> AnyElement {
     let on = stored_policy(page, cx) == Policy::Keep;
     let (name, size) = speech_model(page, cx);
     let detail = if on {
-        format!("{name} is ready. Uses about {size} while on.")
+        format!("Keep {name} ready when local speech is enabled. Uses about {size}.")
     } else {
-        format!("Dictation starts at once. Uses about {size} while on.")
+        format!("Keep {name} ready for dictation. Uses about {size} while on.")
     };
     page.toggle(
         "engine.loadBeforeSpeak",

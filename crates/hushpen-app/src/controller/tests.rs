@@ -23,6 +23,19 @@ fn notice_code(cx: &mut TestAppContext, rig: &Rig) -> Option<&'static str> {
 }
 
 #[gpui_kit::test]
+fn never_keeps_the_capture_open_past_four_hours(cx: &mut TestAppContext) {
+    let rig = rig(cx, &["base"], "base");
+    rig.storage
+        .settings
+        .set("dictation.maxMinutes", json!(0))
+        .unwrap();
+    send_at(cx, &rig, 1_000, AppEvent::HomeToggle).unwrap();
+    send_at(cx, &rig, 15_000_000, AppEvent::Tick).unwrap();
+    assert_eq!(machine_state(cx, &rig), State::Listening);
+    send_at(cx, &rig, 15_001_000, AppEvent::Esc).unwrap();
+}
+
+#[gpui_kit::test]
 fn partial_words_only_preview_the_listening_session(cx: &mut TestAppContext) {
     let rig = rig(cx, &["base"], "base");
     let partial = |session, text: &str| AppEvent::PartialText {

@@ -3083,8 +3083,6 @@ dependencies = [
 [[package]]
 name = "gpui-pre-macos"
 version = "0.3.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a43af845b260b09393e923c4f1e1a67a10fcfc847b4815192bbfd02ed9fe725"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -3667,13 +3665,15 @@ checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
 name = "hushpen-app"
-version = "2.6.2"
+version = "2.7.2"
 dependencies = [
+ "base64 0.22.1",
  "embed-resource",
  "futures",
  "gpui-kit",
  "gpui-pre-wgpu",
  "gpui-tray",
+ "hound",
  "hushpen-audio",
  "hushpen-core",
  "hushpen-engine",
@@ -3689,7 +3689,9 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "qrcode",
  "raw-window-handle",
+ "rcgen",
  "rfd",
+ "rustls",
  "sam-permissions",
  "serde_json",
  "sha2 0.11.0",
@@ -3699,7 +3701,7 @@ dependencies = [
 
 [[package]]
 name = "hushpen-audio"
-version = "2.6.2"
+version = "2.7.2"
 dependencies = [
  "cpal",
  "hound",
@@ -3715,16 +3717,17 @@ dependencies = [
 
 [[package]]
 name = "hushpen-core"
-version = "2.6.2"
+version = "2.7.2"
 dependencies = [
  "libc",
  "serde",
  "serde_json",
+ "windows 0.62.2",
 ]
 
 [[package]]
 name = "hushpen-engine"
-version = "2.6.2"
+version = "2.7.2"
 dependencies = [
  "cc",
  "hound",
@@ -3732,6 +3735,7 @@ dependencies = [
  "hushpen-core",
  "hushpen-remote",
  "hushpen-store",
+ "notify",
  "serde_json",
  "sys-locale",
  "tempfile",
@@ -3741,8 +3745,9 @@ dependencies = [
 
 [[package]]
 name = "hushpen-host"
-version = "2.6.2"
+version = "2.7.2"
 dependencies = [
+ "base64 0.22.1",
  "getrandom 0.3.4",
  "hound",
  "hushpen-core",
@@ -3751,7 +3756,10 @@ dependencies = [
  "hushpen-store",
  "if-addrs",
  "log",
+ "mio",
  "qrcode",
+ "rcgen",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.0",
@@ -3760,7 +3768,7 @@ dependencies = [
 
 [[package]]
 name = "hushpen-llm"
-version = "2.6.2"
+version = "2.7.2"
 dependencies = [
  "cc",
  "hushpen-core",
@@ -3771,7 +3779,7 @@ dependencies = [
 
 [[package]]
 name = "hushpen-mobile"
-version = "2.6.2"
+version = "2.7.2"
 dependencies = [
  "hushpen-audio",
  "hushpen-core",
@@ -3792,7 +3800,7 @@ dependencies = [
 
 [[package]]
 name = "hushpen-platform"
-version = "2.6.2"
+version = "2.7.2"
 dependencies = [
  "block2 0.6.2",
  "core-foundation 0.10.1",
@@ -3813,7 +3821,7 @@ dependencies = [
 
 [[package]]
 name = "hushpen-remote"
-version = "2.6.2"
+version = "2.7.2"
 dependencies = [
  "base64 0.22.1",
  "hmac 0.13.0",
@@ -3828,24 +3836,18 @@ dependencies = [
 
 [[package]]
 name = "hushpen-speech"
-version = "2.6.2"
+version = "2.7.2"
 dependencies = [
- "block2 0.6.2",
- "hound",
  "hushpen-audio",
  "hushpen-core",
  "markdown",
- "objc2 0.6.4",
- "objc2-avf-audio",
- "objc2-foundation 0.3.2",
  "tempfile",
  "unicode-segmentation",
- "windows 0.62.2",
 ]
 
 [[package]]
 name = "hushpen-store"
-version = "2.6.2"
+version = "2.7.2"
 dependencies = [
  "directories",
  "hushpen-core",
@@ -3861,7 +3863,7 @@ dependencies = [
 
 [[package]]
 name = "hushpen-testhook"
-version = "2.6.2"
+version = "2.7.2"
 dependencies = [
  "hushpen-store",
  "serde_json",
@@ -3869,12 +3871,14 @@ dependencies = [
 
 [[package]]
 name = "hushpen-tts"
-version = "2.6.2"
+version = "2.7.2"
 dependencies = [
+ "flate2",
  "hound",
  "hushpen-core",
  "libloading 0.8.9",
  "ort",
+ "serde",
  "serde_json",
 ]
 
@@ -4165,7 +4169,7 @@ dependencies = [
 [[package]]
 name = "indiecrumb"
 version = "0.4.2"
-source = "git+https://github.com/samhqapp/indiecrumb-rs?tag=v0.4.2#857971c172de745ac17c37231f0b7561c389a30c"
+source = "git+https://github.com/samhqapp/samhq-telemetry-rs?tag=v0.4.2#857971c172de745ac17c37231f0b7561c389a30c"
 dependencies = [
  "backtrace",
  "getrandom 0.3.4",
@@ -4511,9 +4515,9 @@ dependencies = [
 
 [[package]]
 name = "libloading"
-version = "0.9.0"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "754ca22de805bb5744484a5b151a9e1a8e837d5dc232c2d7d8c2e3492edc8b60"
+checksum = "a1832accd5a4ca2795ace4d05d15c4039be15b62d3b950eff99746a990e3cc10"
 dependencies = [
  "cfg-if",
  "windows-link 0.2.1",
@@ -5400,7 +5404,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13a380031deed8e99db00065c45937da434ca987c034e13b87e4441f9e4090be"
 dependencies = [
  "bitflags 2.13.2",
- "block2 0.6.2",
  "objc2 0.6.4",
  "objc2-foundation 0.3.2",
 ]
@@ -5827,7 +5830,7 @@ version = "2.0.0-rc.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "37c87aa7a90b7ff3e0fe36cccd475df8d67f15f07f4d6c370c4b38464232813c"
 dependencies = [
- "libloading 0.9.0",
+ "libloading 0.9.1",
  "ndarray",
  "ort-sys",
  "smallvec",
@@ -6671,6 +6674,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rcgen"
+version = "0.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75e669e5202259b5314d1ea5397316ad400819437857b90861765f24c4cf80a2"
+dependencies = [
+ "ring",
+ "rustls-pki-types",
+ "time",
+ "yasna",
+]
+
+[[package]]
 name = "read-fonts"
 version = "0.37.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7478,10 +7493,11 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.151"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash 0.2.0",
  "indexmap",
  "itoa",
  "memchr",
@@ -10498,7 +10514,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "2.6.2"
+version = "2.7.2"
 dependencies = [
  "base64 0.22.1",
  "hushpen-core",
@@ -10515,6 +10531,15 @@ name = "y4m"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7a5a4b21e1a62b67a2970e6831bc091d7b87e119e7f9791aef9702e3bef04448"
+
+[[package]]
+name = "yasna"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e17bb3549cc1321ae1296b9cdc2698e2b6cb1992adfa19a8c72e5b7a738f44cd"
+dependencies = [
+ "time",
+]
 
 [[package]]
 name = "yazi"

@@ -81,12 +81,12 @@ struct LoadEntry<S> {
 struct Pending<P: Protocol> {
     job: u64,
     work: P::Work,
-    reply: Sender<Reply<P>>,
+    reply: Arc<Sender<Reply<P>>>,
     deadline: Instant,
 }
 
 struct Inflight<P: Protocol> {
-    reply: Sender<Reply<P>>,
+    reply: Arc<Sender<Reply<P>>>,
     sent: Instant,
     cancel_deadline: Option<Instant>,
     kind: &'static str,

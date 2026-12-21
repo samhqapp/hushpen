@@ -453,7 +453,7 @@ mod tests {
             "unpair".into(),
             id.clone(),
             "--data-dir".into(),
-            "/data".into(),
+            std::env::current_dir().unwrap().display().to_string(),
         ])
         .unwrap();
         assert_eq!(parsed.unpair, Some(id));

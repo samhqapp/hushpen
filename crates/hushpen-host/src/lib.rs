@@ -58,6 +58,7 @@ pub struct Workers {
     /// Per part (speech, cleanup): the shared request that holds the busy flag, and how many
     /// owner's jobs wait for it.
     shared: [Mutex<Shared>; 2],
+    changed: [Condvar; 2],
     owners_waiting: [AtomicUsize; 2],
 }
 
@@ -154,6 +155,7 @@ impl Workers {
             memory_changed: Condvar::new(),
             memory_epoch: Mutex::new(0),
             shared: Default::default(),
+            changed: Default::default(),
             owners_waiting: Default::default(),
         })
     }
@@ -199,19 +201,19 @@ impl Workers {
     /// waits for it; another owner's job in the way refuses at once, as before.
     pub(crate) fn claim(&self, part: Part) -> bool {
         let busy = self.busy(part);
+        let lane = Self::lane(part);
+        let mut shared = lock(&self.shared[lane]);
         if !busy.swap(true, Ordering::AcqRel) {
             return true;
         }
-        let lane = Self::lane(part);
-        let shared = &self.shared[lane];
-        if *lock(shared) == Shared::None {
+        if *shared == Shared::None {
             return false;
         }
         self.owners_waiting[lane].fetch_add(1, Ordering::AcqRel);
         let until = Instant::now() + OWNER_WAIT;
         let mut stopped = Shared::None;
         let claimed = loop {
-            let now = *lock(shared);
+            let now = *shared;
             if now != stopped {
                 match (part, now) {
                     (Part::Speech, Shared::Loading) => self.speech.abort_load(),
@@ -225,12 +227,16 @@ impl Workers {
             if !busy.swap(true, Ordering::AcqRel) {
                 break true;
             }
-            if Instant::now() > until {
+            let Some(left) = until.checked_duration_since(Instant::now()) else {
                 break false;
-            }
-            std::thread::sleep(Duration::from_millis(20));
+            };
+            shared = self.changed[lane]
+                .wait_timeout(shared, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
         };
         self.owners_waiting[lane].fetch_sub(1, Ordering::AcqRel);
+        self.changed[lane].notify_all();
         claimed
     }
 
@@ -239,26 +245,29 @@ impl Workers {
     pub(crate) fn claim_shared(&self, part: Part, wait: Duration) -> bool {
         let lane = Self::lane(part);
         let until = Instant::now() + wait;
+        let mut shared = lock(&self.shared[lane]);
         loop {
+            if self.owners_waiting[lane].load(Ordering::Acquire) == 0
+                && !self.busy(part).swap(true, Ordering::AcqRel)
             {
-                let mut shared = lock(&self.shared[lane]);
-                if self.owners_waiting[lane].load(Ordering::Acquire) == 0
-                    && !self.busy(part).swap(true, Ordering::AcqRel)
-                {
-                    *shared = Shared::Claimed;
-                    return true;
-                }
+                *shared = Shared::Claimed;
+                return true;
             }
-            if Instant::now() > until {
+            let Some(left) = until.checked_duration_since(Instant::now()) else {
                 return false;
-            }
-            std::thread::sleep(Duration::from_millis(50));
+            };
+            shared = self.changed[lane]
+                .wait_timeout(shared, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
         }
     }
 
     /// What the shared request that holds `part` does now.
     pub(crate) fn set_shared(&self, part: Part, now: Shared) {
-        *lock(&self.shared[Self::lane(part)]) = now;
+        let lane = Self::lane(part);
+        *lock(&self.shared[lane]) = now;
+        self.changed[lane].notify_all();
     }
 
     /// True once an owner's job asked for the worker a shared request holds.
@@ -266,9 +275,23 @@ impl Workers {
         self.owners_waiting[Self::lane(part)].load(Ordering::Acquire) > 0
     }
 
-    pub(crate) fn release_shared(&self, part: Part) {
-        self.set_shared(part, Shared::None);
+    /// Waits until `part` is released or `until` passes. [`Workers::release`] wakes it.
+    pub(crate) fn wait_released(&self, part: Part, until: Instant) {
+        let lane = Self::lane(part);
+        let shared = lock(&self.shared[lane]);
+        if self.busy(part).load(Ordering::Acquire)
+            && let Some(left) = until.checked_duration_since(Instant::now())
+        {
+            let _ = self.changed[lane].wait_timeout(shared, left);
+        }
+    }
+
+    pub(crate) fn release(&self, part: Part) {
+        let lane = Self::lane(part);
+        let mut shared = lock(&self.shared[lane]);
+        *shared = Shared::None;
         self.busy(part).store(false, Ordering::Release);
+        self.changed[lane].notify_all();
     }
 
     pub fn unload(&self) {

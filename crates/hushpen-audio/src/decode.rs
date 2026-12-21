@@ -189,6 +189,44 @@ impl FileDecoder {
         Ok(more)
     }
 
+    /// Return the actual packet boundary in output samples so playback can skip the lead-in.
+    pub(crate) fn seek_sample(&mut self, sample: usize, path: &Path) -> Result<usize, DecodeError> {
+        use symphonia::core::formats::{SeekMode, SeekTo};
+        use symphonia::core::units::Time;
+        // The MP4 reader releases the pending media atom at EOF.
+        if self.ended && path.extension().is_some_and(|ext| ext == "m4a") {
+            *self = Self::open(path)?;
+        }
+        let time = Time::try_from_secs_f64(sample as f64 / f64::from(TARGET_RATE))
+            .ok_or_else(|| failed("Invalid seek position."))?;
+        let at = self
+            .format
+            .seek(
+                SeekMode::Accurate,
+                SeekTo::Time {
+                    time,
+                    track_id: Some(self.track_id),
+                },
+            )
+            .map_err(|e| failed(e.to_string()))?;
+        let actual = self
+            .format
+            .tracks()
+            .iter()
+            .find(|t| t.id == self.track_id)
+            .and_then(|track| track.time_base?.calc_time(at.actual_ts))
+            .ok_or_else(|| failed("Missing audio time base."))?;
+        self.decoder.reset();
+        self.resampler = None;
+        self.ended = false;
+        self.produced = 0;
+        self.bad_packets = 0;
+        Ok(
+            ((actual.as_nanos().max(0) * i128::from(TARGET_RATE) + 500_000_000) / 1_000_000_000)
+                as usize,
+        )
+    }
+
     /// The length of the audio from the file's headers, or `None` when they do not say, as in
     /// an MP3 with no Xing header.
     pub fn duration_ms(&self) -> Option<u64> {

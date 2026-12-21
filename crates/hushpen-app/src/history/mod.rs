@@ -11,10 +11,13 @@ mod delete;
 mod detail;
 pub mod export;
 mod list;
+pub use list::{Answer, STRIP_HEIGHT};
 pub mod panel;
 pub mod playback;
 pub(crate) mod save_dialog;
 mod sweep;
+mod timing;
+mod transcript;
 
 use crate::controller::{Controller, ReprocessState, failure_for};
 use crate::hook;
@@ -26,8 +29,10 @@ use gpui_kit::{
     Pixels, ScrollHandle, Window,
 };
 use hushpen_store::history::{self, Cursor, Row};
+use hushpen_store::suggestion::Suggestion;
 use serde_json::{Value, json};
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -83,6 +88,7 @@ pub struct History {
     notice: Option<String>,
     /// Rows are chosen with a click instead of opened.
     selecting: bool,
+    hovered_row: Option<String>,
     selection: Vec<String>,
     /// The format row of the detail view.
     export_menu: bool,
@@ -102,6 +108,15 @@ pub struct History {
     silent_playback: bool,
     pub(crate) focus: Focus,
     pub(crate) row_focus: Vec<FocusHandle>,
+    /// Open suggestions by transcript id, each with the focus of its Add, Never, and ✕.
+    suggestions: HashMap<String, Vec<Strip>>,
+}
+
+/// One open suggestion under a row, as the list draws it.
+#[derive(Clone)]
+pub struct Strip {
+    pub suggestion: Suggestion,
+    pub focus: [FocusHandle; 3],
 }
 
 /// What History asks of the window.
@@ -171,6 +186,7 @@ impl History {
             message: None,
             notice: None,
             selecting: false,
+            hovered_row: None,
             selection: Vec::new(),
             export_menu: false,
             export_busy: false,
@@ -185,6 +201,7 @@ impl History {
             silent_playback: cfg!(test),
             focus,
             row_focus: Vec::new(),
+            suggestions: HashMap::new(),
         };
         view.reload(cx);
         view.start_sweeps(cx);
@@ -277,6 +294,7 @@ impl History {
         }
         self.detail_segments = self.segments_of(Some(&row));
         self.detail = Some(row);
+        self.hovered_row = None;
         self.message = None;
         self.notice = None;
         self.export_menu = false;
@@ -323,10 +341,7 @@ impl History {
         let text = self.row(id).and_then(|row| Self::text_of(&row));
         match text {
             Ok(text) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
-                self.message = None;
-                hook::record_event("history", "copied");
-                cx.notify();
+                self.copy_text(text, "copied", cx);
                 Ok(())
             }
             Err(message) => self.refuse(message, cx),
@@ -344,14 +359,18 @@ impl History {
         let text = self.row(id).and_then(|row| Self::original_of(&row));
         match text {
             Ok(text) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
-                self.message = None;
-                hook::record_event("history", "copied-original");
-                cx.notify();
+                self.copy_text(text, "copied-original", cx);
                 Ok(())
             }
             Err(message) => self.refuse(message, cx),
         }
+    }
+
+    fn copy_text(&mut self, text: String, event: &str, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.message = None;
+        hook::record_event("history", event);
+        cx.notify();
     }
 
     pub(crate) fn original_of(row: &Row) -> Result<String, String> {

@@ -71,6 +71,29 @@ fn restart_delays(log: &Path) -> Vec<u64> {
 }
 
 #[test]
+fn parked_speech_has_no_child_until_a_load_and_can_resume() {
+    let dir = tempfile::tempdir().unwrap();
+    let client =
+        EngineClient::start_parked(deaf_ready_child(dir.path()), fast(), EngineLog::discard());
+    let wait = Duration::from_secs(3);
+    for _ in 0..2 {
+        assert!(client.wait_for(wait, |s| s.state == EngineState::Stopped && s.pid.is_none()));
+        let load = client.load_model(LoadSpec {
+            path: dir.path().join("model.bin"),
+            gpu: false,
+            threads: 1,
+            idle: hushpen_core::idle::Idle::KEEP,
+            keep: false,
+        });
+        assert!(client.wait_for(wait, |s| s.state == EngineState::Loading && s.pid.is_some()));
+        client.park();
+        assert!(matches!(load.wait_timeout(wait), Some(Err(_))));
+    }
+    assert!(client.wait_for(wait, |s| s.state == EngineState::Stopped && s.pid.is_none()));
+    client.shutdown();
+}
+
+#[test]
 fn unload_cancels_a_startup_load_before_ready_and_restart() {
     let dir = tempfile::tempdir().unwrap();
     let ready = dir.path().join("ready.bin");

@@ -27,6 +27,46 @@ impl Controller {
         self.speaker = Some(speaker);
     }
 
+    /// Whether a reading the shortcut started is being made or plays, for the flow bar.
+    pub fn reading(&self, cx: &App) -> bool {
+        self.reading
+            && self
+                .speaker
+                .as_ref()
+                .is_some_and(|speaker| (speaker.playing)(cx))
+    }
+
+    /// The player changed: a reading that ended leaves the flow bar.
+    pub fn speaker_changed(&mut self, cx: &mut Context<Self>) {
+        if self.reading && !self.reading(cx) {
+            self.reading = false;
+            self.sync_escape();
+            cx.notify();
+        }
+    }
+
+    /// Stops the shortcut reading: the shortcut again, Esc, or Stop on the reading pill.
+    pub fn stop_reading(&mut self, cx: &mut Context<Self>) {
+        self.speaking = None;
+        self.reading = false;
+        if let Some(speaker) = self.speaker.clone() {
+            (speaker.stop)(cx);
+        }
+        self.sync_escape();
+        cx.notify();
+    }
+
+    /// A reading failed after it started. One the shortcut started shows the flow bar flash.
+    pub fn read_failed(&mut self, message: &str, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.reading) {
+            return;
+        }
+        self.sync_escape();
+        hook::record_event("read", &format!("shortcut failed {SPEECH_FAILED}"));
+        self.show_flash(SPEECH_FAILED, message.to_owned());
+        cx.notify();
+    }
+
     /// Stops the reading that plays, or reads the selection and plays it.
     pub(super) fn read_aloud_pressed(&mut self, cx: &mut Context<Self>) {
         let Some(speaker) = self.speaker.clone() else {
@@ -34,8 +74,7 @@ impl Controller {
             return;
         };
         if (speaker.playing)(cx) {
-            self.speaking = None;
-            (speaker.stop)(cx);
+            self.stop_reading(cx);
             hook::record_event("read", "shortcut stop");
             return;
         }
@@ -86,7 +125,11 @@ impl Controller {
         };
         match text.filter(|text| !text.trim().is_empty()) {
             Some(text) => match (speaker.speak)(text, cx) {
-                Ok(()) => hook::record_event("read", "shortcut play"),
+                Ok(()) => {
+                    self.reading = true;
+                    self.sync_escape();
+                    hook::record_event("read", "shortcut play");
+                }
                 Err(message) => {
                     hook::record_event("read", &format!("shortcut failed {SPEECH_FAILED}"));
                     self.show_flash(SPEECH_FAILED, message);

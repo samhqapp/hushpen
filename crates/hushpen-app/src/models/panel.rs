@@ -131,7 +131,11 @@ fn section_text(kind: ModelKind) -> (&'static str, &'static str) {
     }
 }
 
-pub fn render(models: &Entity<Models>, cx: &mut App) -> impl IntoElement + use<> {
+pub fn render(
+    models: &Entity<Models>,
+    settings: Option<&Entity<crate::settings::Settings>>,
+    cx: &mut App,
+) -> impl IntoElement + use<> {
     let palette = theme::palette(cx);
     let (sections, notice, query, clear_focus, any_rows, server) = {
         let models = models.read(cx);
@@ -139,7 +143,7 @@ pub fn render(models: &Entity<Models>, cx: &mut App) -> impl IntoElement + use<>
         let default = models
             .remote_default()
             .unwrap_or_else(|| models.effective());
-        let cleanup = models.active_cleanup();
+        let cleanup = remote.is_none().then(|| models.active_cleanup()).flatten();
         let query = models.query().to_owned();
         // Every row stays in its kind's section in catalog order, whatever its state, so a
         // download, a delete or a new default never moves a row.
@@ -175,7 +179,17 @@ pub fn render(models: &Entity<Models>, cx: &mut App) -> impl IntoElement + use<>
     let dimmed = matches!(&server, Some((_, Phase::Loading)));
     // In use comes first, so it stays in one place for every pick of the device menu.
     if query.is_empty() {
-        page = page.child(super::in_use::group(palette, models, cx));
+        page = page.child(super::in_use::Disclosure(palette, models.clone()));
+        if server.is_none()
+            && let Some(settings) = settings
+        {
+            page = page.children(crate::settings::model_controls(
+                settings,
+                crate::views::View::Models,
+                models.read(cx).shows_local_memory_controls(),
+                cx,
+            ));
+        }
     }
     if let Some((name, phase)) = &server {
         page = page.children(server_notice(palette, models, name, phase));
@@ -532,11 +546,16 @@ fn badge(palette: Palette, badge: Badge, place: Place, index: usize) -> AnyEleme
         Badge::Default => ("default", "Default"),
         Badge::New => ("new", "New"),
     };
+    etched_badge(palette, place.id(part, index), word)
+}
+
+/// The etched plate with `word`, also the grade of a voice in the voice picker.
+pub(crate) fn etched_badge(palette: Palette, id: SharedString, word: &'static str) -> AnyElement {
     let dark = palette.appearance.is_dark();
     // The layout box takes the word's width with see-through text; the canvas paints the
     // plate and the text on whole device pixels.
     div()
-        .id(place.id(part, index))
+        .id(id)
         .test_support()
         .role(Role::Status)
         .aria_label(word)

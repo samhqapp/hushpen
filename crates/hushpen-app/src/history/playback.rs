@@ -70,7 +70,15 @@ impl History {
                 .read(cx)
                 .audio_file(&row)
                 .ok_or("The audio of this transcript is not available.")?;
-            let opened = if self.silent_playback {
+            let opened = if row.duration_ms >= 60_000 && row.kind == "dictation" {
+                Player::recording(&file).map(|player| {
+                    if self.silent_playback {
+                        player.silenced()
+                    } else {
+                        player
+                    }
+                })
+            } else if self.silent_playback {
                 Player::silent(&file)
             } else {
                 Player::open(&file)

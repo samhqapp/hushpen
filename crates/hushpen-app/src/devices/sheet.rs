@@ -29,6 +29,7 @@ pub fn render(devices: &Entity<Devices>, window: &mut Window, cx: &mut App) -> O
     let sheet = devices.read(cx).sheet.clone()?;
     let palette = theme::palette(cx);
     let page = match &sheet {
+        Sheet::Endpoint(id) => super::endpoint::render(palette, devices, id.is_some(), cx),
         Sheet::Add(method) => add::render(palette, devices, *method, cx),
         Sheet::Detail(id) => detail::render(palette, devices, id, cx)?,
         Sheet::Share(id) => super::share::render(palette, devices, id, cx)?,

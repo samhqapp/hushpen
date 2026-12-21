@@ -31,7 +31,7 @@ use hushpen_app::settings::SettingsPage;
 use hushpen_app::theme::{self, Appearance, chrome, space};
 use hushpen_app::views::View;
 use hushpen_audio::{CaptureError, EventSink, InputDevice};
-use hushpen_core::flow_bar::{BarState, result_text};
+use hushpen_core::flow_bar::{BarState, learn_text, result_text};
 use hushpen_core::onboarding::Step;
 use hushpen_core::permission::{Access, Preflight};
 use image::RgbaImage;
@@ -298,14 +298,19 @@ fn selected_view(scene: Scene) -> Option<View> {
         Scene::Shell | Scene::History | Scene::HistoryDetail | Scene::HistorySelect => {
             Some(View::History)
         }
-        Scene::HistoryClear | Scene::HistoryRead | Scene::HistoryReadDetail => Some(View::History),
+        Scene::HistoryClear
+        | Scene::HistoryRead
+        | Scene::HistoryReadDetail
+        | Scene::HistoryLearn => Some(View::History),
         Scene::Home | Scene::HomeEmpty => Some(View::Home),
         Scene::Dictionary => Some(View::Dictionary),
         Scene::CleanupProfile => Some(View::Settings),
         Scene::Files(_) => Some(View::Manual),
-        Scene::Models | Scene::ModelsBottom | Scene::ModelsSearch | Scene::ModelsNoMatch => {
-            Some(View::Models)
-        }
+        Scene::Models
+        | Scene::ModelsBottom
+        | Scene::ModelsSearch
+        | Scene::ModelsNoMatch
+        | Scene::ModelsCleanupReady => Some(View::Models),
         Scene::Devices | Scene::DevicesBottom => Some(View::Devices),
         // The scrim dims the whole window, so the shell colors do not hold under a sheet.
         Scene::ModelsDetails
@@ -314,18 +319,19 @@ fn selected_view(scene: Scene) -> Option<View> {
         | Scene::PromptQwen
         | Scene::PromptS1
         | Scene::DictionaryPreview
-        | Scene::Voices
-        | Scene::VoicesAdd
         | Scene::DevicesAdd(_)
         | Scene::DevicesDetail
         | Scene::DevicesKeep
         | Scene::DevicesShare => None,
         // The open menu floats over the list with its own surface.
         Scene::ModelsDevice => None,
-        Scene::About | Scene::AboutBottom | Scene::AboutChecked => Some(View::About),
-        Scene::Settings(_) | Scene::Menu(_) | Scene::EndpointFailure | Scene::ShortcutRecorder => {
+        Scene::About | Scene::AboutBottom | Scene::AboutChecked | Scene::FocusButton => {
+            Some(View::About)
+        }
+        Scene::Settings(_) | Scene::Menu(_) | Scene::ShortcutRecorder | Scene::FocusSwitch => {
             Some(View::Settings)
         }
+        Scene::EndpointFailure => Some(View::Devices),
         Scene::Onboarding(_) | Scene::PermissionsChanged | Scene::Capabilities(_) => None,
     }
 }
@@ -661,6 +667,9 @@ fn flow_bar_states() -> Vec<(&'static str, Props)> {
     };
     let mut still = working(Stage::Transcribing, None, 0);
     still.still = true;
+    // A shortcut reading under the pointer: Stop shows at the right.
+    let mut reading_hover = working(Stage::Speaking, None, 420);
+    reading_hover.hover = true;
     let message = |state: BarState, text: &str, open_history: bool| Props {
         message: text.into(),
         open_history,
@@ -715,6 +724,7 @@ fn flow_bar_states() -> Vec<(&'static str, Props)> {
             working(Stage::Preparing, None, 700),
         ),
         ("flowbar-transcribing-still", still),
+        ("flowbar-reading-hover", reading_hover),
         (
             "flowbar-result",
             message(BarState::Result, result_text(false), false),
@@ -735,6 +745,14 @@ fn flow_bar_states() -> Vec<(&'static str, Props)> {
             message(BarState::Cancelled, CANCELLED_TEXT, false),
         ),
         ("flowbar-cancelled-hover", recover_hover),
+        (
+            "flowbar-learn",
+            message(BarState::Learn, &learn_text("Zorvanta", false), false),
+        ),
+        (
+            "flowbar-learned",
+            message(BarState::Learned, &learn_text("Zorvanta", true), false),
+        ),
         (
             "flowbar-error",
             message(BarState::Error, "No speech heard", true),

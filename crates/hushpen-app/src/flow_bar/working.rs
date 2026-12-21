@@ -12,6 +12,9 @@ pub enum Stage {
     Cleaning,
     /// The cleanup model loads, which can take seconds the first time.
     Preparing,
+    /// The read-aloud shortcut reads the selection: from the first sentence's synthesis to
+    /// the end of the sound.
+    Speaking,
 }
 
 /// One look of the wave.
@@ -90,7 +93,7 @@ fn index(style: Style) -> usize {
 /// The look each stage starts with.
 pub fn base(stage: Stage) -> Style {
     match stage {
-        Stage::Transcribing => Style::Flow,
+        Stage::Transcribing | Stage::Speaking => Style::Flow,
         Stage::Cleaning => Style::Ribbon,
         Stage::Preparing => Style::Breathe,
     }
@@ -100,6 +103,8 @@ pub fn base(stage: Stage) -> Style {
 pub fn long(stage: Stage) -> Style {
     match stage {
         Stage::Transcribing => Style::Ripple,
+        // Speech plays for as long as the text is; the wave keeps moving with it.
+        Stage::Speaking => Style::Flow,
         Stage::Cleaning | Stage::Preparing => Style::Breathe,
     }
 }
@@ -247,6 +252,10 @@ mod tests {
     fn each_stage_starts_with_its_own_look() {
         assert_eq!(mix_at(Stage::Transcribing, None, 100), Mix::of(Style::Flow));
         assert_eq!(mix_at(Stage::Cleaning, None, 1_000), Mix::of(Style::Ribbon));
+        // A reading keeps the flowing beads for as long as it plays.
+        for ms in [100, LONG_WAIT_MS + 30_000] {
+            assert_eq!(mix_at(Stage::Speaking, None, ms), Mix::of(Style::Flow));
+        }
         assert_eq!(
             mix_at(Stage::Preparing, None, 1_000),
             Mix::of(Style::Breathe)

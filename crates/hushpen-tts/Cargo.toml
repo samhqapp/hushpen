@@ -14,12 +14,15 @@ workspace = true
 [features]
 # Integration tests with the real voice model and runtime library (tests/it.rs). Off by default.
 heavy = []
+mobile-voices = ["hushpen-core/mobile-voices"]
 
 [dependencies]
+flate2.workspace = true
 hound.workspace = true
 hushpen-core.workspace = true
 libloading.workspace = true
 ort.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 
 [lib]

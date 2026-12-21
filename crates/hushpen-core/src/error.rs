@@ -79,7 +79,7 @@ pub const UPDATE_DOWNLOAD_FAILED: &str = "UPDATE_DOWNLOAD_FAILED";
 pub const UPDATE_HASH_MISMATCH: &str = "UPDATE_HASH_MISMATCH";
 /// The new version could not be put in place. The old version still runs.
 pub const UPDATE_SWAP_FAILED: &str = "UPDATE_SWAP_FAILED";
-/// No voice can read aloud here, such as Linux without espeak-ng. The detail names the fix.
+/// No voice can read aloud here, such as when the Kokoro model is missing. The detail names the fix.
 pub const SPEECH_UNAVAILABLE: &str = "SPEECH_UNAVAILABLE";
 /// The text to read aloud is over the size limit.
 pub const SPEECH_TEXT_TOO_LONG: &str = "SPEECH_TEXT_TOO_LONG";
@@ -91,9 +91,9 @@ pub const SPEECH_TEXT_UNREADABLE: &str = "SPEECH_TEXT_UNREADABLE";
 pub const SPEECH_VOICE_MISSING: &str = "SPEECH_VOICE_MISSING";
 /// The speech engine failed while it spoke.
 pub const SPEECH_FAILED: &str = "SPEECH_FAILED";
-/// The text is not English, and the voice reads English only.
+#[cfg(feature = "mobile-voices")]
 pub const SPEECH_NOT_ENGLISH: &str = "SPEECH_NOT_ENGLISH";
-/// A voice clip cannot be cloned: it is unreadable, too short, or silent.
+#[cfg(feature = "mobile-voices")]
 pub const SPEECH_VOICE_CLIP: &str = "SPEECH_VOICE_CLIP";
 /// The voice worker is not up, or did not come back in time after a crash.
 pub const TTS_UNAVAILABLE: &str = "TTS_UNAVAILABLE";

@@ -16,6 +16,51 @@ pub struct Entry {
     pub phrase: String,
     /// What the engine hears. `None` makes the entry a prompt word only.
     pub heard_as: Option<String>,
+    /// "Heard as" is a real word, such as "cloud" for "Claude". Such an entry never replaces
+    /// text by itself: only AI cleanup changes the word, when the sentence means it.
+    pub needs_context: bool,
+}
+
+/// The words of `text` without the punctuation around them.
+pub(crate) fn words(text: &str) -> Vec<&str> {
+    text.split_whitespace()
+        .map(|w| {
+            w.trim_matches(['"', '“', '”', '(', ')', ',', '!', '?', ':', ';'])
+                .trim_end_matches('.')
+        })
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+/// Suggest a short replacement only when the surrounding words anchor both copies.
+/// The caller must show both phrases for review before saving.
+pub fn correction(original: &str, edited: &str) -> Option<(String, String)> {
+    if original.len().max(edited.len()) > 65536 {
+        return None;
+    }
+    let (a, b) = (words(original), words(edited));
+    let start = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let end = a[start..]
+        .iter()
+        .rev()
+        .zip(b[start..].iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count();
+    let heard = &a[start..a.len() - end];
+    let write = &b[start..b.len() - end];
+    if start + end < 2
+        || ![heard, write].iter().all(|span| {
+            (1..=4).contains(&span.len())
+                && span.iter().all(|word| {
+                    word.len() <= 80
+                        && word.chars().any(char::is_alphabetic)
+                        && !word.contains(['@', '/', '=', ':'])
+                })
+        })
+    {
+        return None;
+    }
+    Some((write.join(" "), heard.join(" ")))
 }
 
 /// Rough token count: one token for each 4 characters, rounded up.
@@ -186,12 +231,40 @@ pub fn contains_phrase(text: &str, phrase: &str) -> bool {
 
 /// The phrases of `entries` that `text` has, in entry order and with repeats left out. A cleanup
 /// model may be told to keep these words, and its answer is checked for them.
+/// After them come the [`hint`]s of the real-word entries whose "heard as" the text has.
 pub fn phrases_in(text: &str, entries: &[Entry]) -> Vec<String> {
     let mut seen = HashSet::new();
-    entries
+    let words = entries
         .iter()
         .map(|entry| normalize(&entry.phrase))
-        .filter(|phrase| contains_phrase(text, phrase) && seen.insert(folded(phrase)))
+        .filter(|phrase| contains_phrase(text, phrase) && seen.insert(folded(phrase)));
+    let hints = entries.iter().filter_map(|entry| {
+        let heard = normalize(entry.heard_as.as_deref()?);
+        (entry.needs_context && contains_phrase(text, &heard))
+            .then(|| hint(&heard, &normalize(&entry.phrase)))
+    });
+    words.collect::<Vec<_>>().into_iter().chain(hints).collect()
+}
+
+const HINT: char = '\u{1f}';
+
+/// A keep item that is not a word to keep but a hint for AI cleanup: `heard` may be a
+/// mishearing of `write`.
+pub fn hint(heard: &str, write: &str) -> String {
+    format!("{HINT}{heard}{HINT}{write}")
+}
+
+/// The heard and written halves of a [`hint`], or `None` for a word to keep.
+pub fn split_hint(item: &str) -> Option<(&str, &str)> {
+    item.strip_prefix(HINT)?.split_once(HINT)
+}
+
+/// The keep items that apply to `text`, a piece of a longer text: its words and the hints whose
+/// "heard as" it has.
+pub fn keep_in(text: &str, keep: &[String]) -> Vec<String> {
+    keep.iter()
+        .filter(|item| contains_phrase(text, split_hint(item).map_or(item.as_str(), |(h, _)| h)))
+        .cloned()
         .collect()
 }
 
@@ -201,6 +274,7 @@ pub fn phrases_in(text: &str, entries: &[Entry]) -> Vec<String> {
 pub fn apply(text: &str, entries: &[Entry]) -> String {
     let mut patterns: Vec<Pattern> = entries
         .iter()
+        .filter(|entry| !entry.needs_context)
         .filter_map(|entry| {
             let heard = entry.heard_as.as_deref().map(normalize)?;
             (!heard.is_empty()).then(|| Pattern {

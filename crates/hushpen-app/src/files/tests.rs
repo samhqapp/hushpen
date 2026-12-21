@@ -53,11 +53,7 @@ fn open(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
             ReadAloud::new(
                 ReadParts {
                     storage: Rc::clone(&storage),
-                    system: Arc::new(Mute),
                     kokoro: Arc::new(Mute),
-                    turbo: Arc::new(Mute),
-                    nano: Arc::new(Mute),
-                    library: None,
                     spawn: idle,
                     silent: true,
                 },

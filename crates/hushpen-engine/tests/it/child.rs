@@ -118,6 +118,7 @@ pub(super) fn job_lines(log_path: &Path) -> Vec<String> {
         .collect()
 }
 
+#[cfg(unix)]
 fn signal(signal: &str, pid: u32) {
     let status = Command::new("kill")
         .args([signal, &pid.to_string()])
@@ -126,12 +127,60 @@ fn signal(signal: &str, pid: u32) {
     assert!(status.success(), "kill {signal} {pid}");
 }
 
+#[cfg(unix)]
 fn process_is_gone(pid: u32) -> bool {
     !Command::new("kill")
         .args(["-0", &pid.to_string()])
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|status| status.success())
+}
+
+#[cfg(windows)]
+use windows_child::{process_is_gone, signal};
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod windows_child {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> RawHandle;
+        fn TerminateProcess(process: RawHandle, code: u32) -> i32;
+        fn WaitForSingleObject(process: RawHandle, timeout: u32) -> u32;
+    }
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtSuspendProcess(process: RawHandle) -> i32;
+    }
+
+    fn open(pid: u32, access: u32) -> Option<OwnedHandle> {
+        // SAFETY: OpenProcess returns null or a new handle owned by this test.
+        let handle = unsafe { OpenProcess(access, 0, pid) };
+        (!handle.is_null()).then(|| unsafe { OwnedHandle::from_raw_handle(handle) })
+    }
+
+    pub(super) fn signal(signal: &str, pid: u32) {
+        const TERMINATE: u32 = 1;
+        const SUSPEND_RESUME: u32 = 0x800;
+        let child = open(pid, TERMINATE | SUSPEND_RESUME).expect("open speech worker");
+        // SAFETY: the test holds the worker handle throughout both operations.
+        match signal {
+            "-STOP" => assert_eq!(unsafe { NtSuspendProcess(child.as_raw_handle()) }, 0),
+            "-KILL" => assert_ne!(unsafe { TerminateProcess(child.as_raw_handle(), 1) }, 0),
+            _ => panic!("unexpected signal {signal}"),
+        }
+    }
+
+    pub(super) fn process_is_gone(pid: u32) -> bool {
+        const SYNCHRONIZE: u32 = 0x100000;
+        let Some(child) = open(pid, SYNCHRONIZE) else {
+            return std::io::Error::last_os_error().raw_os_error() == Some(87);
+        };
+        // SAFETY: the handle has SYNCHRONIZE access and remains open during the wait.
+        unsafe { WaitForSingleObject(child.as_raw_handle(), 0) == 0 }
+    }
 }
 
 // ---- the raw frame protocol (VAL-ENG-007, VAL-ENG-008) ----
