@@ -92,7 +92,7 @@ Or [download the `.dmg`](https://github.com/samhqapp/hushpen/releases/latest), o
 Then open Hushpen and:
 
 1. Press **Allow** for **Microphone** and **Accessibility**. Allow **Input Monitoring** too if it is off.
-2. Press **Download**. Hushpen starts with Nemotron Unified (939 MB, one time). You can switch to any other model in **Models**.
+2. Press **Download**. Hushpen starts with Cohere Transcribe 2 Nano (504 MB, one time). You can switch to any other model in **Models**.
 3. Click in any app where you can type. Press **Option + Tab**, say something, and press **Option + Tab** again to stop.
 
 You can also hold **Right Option** while you talk, and let go to stop.
@@ -118,7 +118,7 @@ Or download a file from the [latest release](https://github.com/samhqapp/hushpen
 | Debian and Ubuntu | `sudo apt install ./Hushpen-*-linux-x64.deb` |
 | Fedora and openSUSE | `sudo dnf install ./Hushpen-*-linux-x64.rpm` |
 
-Then open Hushpen and press **Download**. Hushpen starts with Nemotron Unified (939 MB, one time), and you can switch to any other model in **Models**. Click in any app, double tap **Right Alt** (or press **Right Alt + Space**), talk, and press **Right Alt** again to stop. You can also hold **Right Alt** while you talk, and let go to stop.
+Then open Hushpen and press **Download**. Hushpen starts with Cohere Transcribe 2 Nano (504 MB, one time), and you can switch to any other model in **Models**. Click in any app, double tap **Right Alt** (or press **Right Alt + Space**), talk, and press **Right Alt** again to stop. You can also hold **Right Alt** while you talk, and let go to stop.
 
 > [!NOTE]
 > On Wayland, the key and the paste do not work. Use an X11 session.
@@ -167,11 +167,12 @@ Home, Models, History, Dictionary, Transcribe, and Settings. Click one to see it
 
 <br>
 
-Hushpen starts with Nemotron Labs Unified ASR 0.6B Q8. You can switch to any other model in the **Models** view.
+Hushpen starts with Cohere Transcribe 2 Nano. You can switch to any other model in the **Models** view.
 
 | Model | Size | Good for |
 | --- | --- | --- |
-| Nemotron Labs Unified ASR 0.6B Q8 | 939 MB | Live text as you talk, in English and 24 other European languages. Hushpen starts with this one. |
+| Cohere Transcribe 2 Nano | 504 MB | Fast dictation in 14 languages, including Japanese, Chinese, Korean and Arabic. Hushpen starts with this one. |
+| Nemotron Labs Unified ASR 0.6B Q8 | 939 MB | Live text as you talk, in English and 24 other European languages. |
 | Parakeet v3 Q4 | 416 MB | The same 25 languages, and faster on long audio files. |
 | Whisper Large v3 Turbo Q5 | 574 MB | Hindi and other languages Parakeet does not know. |
 | Whisper Small Q5 | 190 MB | Translating speech to English. |
