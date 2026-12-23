@@ -189,27 +189,38 @@ pub fn start(data_dir: &Path) -> io::Result<Start> {
         .open(run.join("hushpen.lock"))?;
     let sid = current_sid()?;
     let path = pipe_name(&sid, &fs::canonicalize(data_dir)?);
-    match lock.try_lock() {
-        Ok(()) => Ok(Start::First(Instance {
-            pipe: create_pipe(&path, &sid)?,
-            guard: Guard {
-                path,
-                stop: Arc::new(AtomicBool::new(false)),
-                thread: None,
-                _lock: lock,
-            },
-        })),
-        Err(TryLockError::WouldBlock) => {
-            let deadline = Instant::now() + DEADLINE;
-            loop {
-                match request_show(&path) {
-                    Ok(()) => return Ok(Start::AlreadyRunning),
-                    Err(error) if Instant::now() >= deadline => return Err(error),
-                    Err(_) => std::thread::sleep(Duration::from_millis(25)),
+    let deadline = Instant::now() + DEADLINE;
+    // A copy that quits or was ended lets go of the lock and the pipe one after the other, and
+    // on a busy computer that takes a while. So every round looks at both again.
+    loop {
+        let error = match lock.try_lock() {
+            Ok(()) => match create_pipe(&path, &sid) {
+                Ok(pipe) => {
+                    return Ok(Start::First(Instance {
+                        pipe,
+                        guard: Guard {
+                            path,
+                            stop: Arc::new(AtomicBool::new(false)),
+                            thread: None,
+                            _lock: lock,
+                        },
+                    }));
                 }
-            }
+                Err(error) => {
+                    lock.unlock()?;
+                    error
+                }
+            },
+            Err(TryLockError::WouldBlock) => match request_show(&path) {
+                Ok(()) => return Ok(Start::AlreadyRunning),
+                Err(error) => error,
+            },
+            Err(TryLockError::Error(error)) => return Err(error),
+        };
+        if Instant::now() >= deadline {
+            return Err(error);
         }
-        Err(TryLockError::Error(error)) => Err(error),
+        std::thread::sleep(Duration::from_millis(25));
     }
 }
 
@@ -372,6 +383,30 @@ mod tests {
         drop(guard);
         assert!(started.elapsed() < DEADLINE);
         assert!(matches!(start(dir.path()).unwrap(), Start::First(_)));
+    }
+
+    #[test]
+    fn a_start_waits_for_a_copy_that_is_still_ending() {
+        // The ending copy holds only the pipe, then only the lock.
+        let dir = tempfile::tempdir().unwrap();
+        let sid = current_sid().unwrap();
+        let path = pipe_name(&sid, &fs::canonicalize(dir.path()).unwrap());
+        let pipe = create_pipe(&path, &sid).unwrap();
+        let ending = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(pipe);
+        });
+        assert!(matches!(start(dir.path()).unwrap(), Start::First(_)));
+        ending.join().unwrap();
+
+        let lock = File::create(dir.path().join("run").join("hushpen.lock")).unwrap();
+        lock.try_lock().unwrap();
+        let ending = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(lock);
+        });
+        assert!(matches!(start(dir.path()).unwrap(), Start::First(_)));
+        ending.join().unwrap();
     }
 
     #[test]
