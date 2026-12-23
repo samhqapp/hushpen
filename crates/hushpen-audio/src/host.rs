@@ -61,6 +61,9 @@ mod stream_tests {
             return; // a build machine without a sound device
         };
         let id = device.id().unwrap();
+        if host.device_by_id(&id).is_none() {
+            return; // a Linux build machine names a default device that does not exist
+        }
         let tries = Cell::new(0);
         let (opened, ()) = with_config(&host, device, |_| {
             tries.set(tries.get() + 1);
