@@ -36,16 +36,16 @@
   const tap = e => { const t = e.target.closest('[data-s]'); if (t) { pin = pin === t.dataset.s ? null : t.dataset.s; hl(pin); } };
   for (const n of [key, gH]) { n.addEventListener('pointerover', over); n.addEventListener('pointerleave', () => hl(pin)); n.addEventListener('click', tap); }
 
-  // Gap block: a big MacWhisper multiple, VoiceInk and Buzz under it, and a bracket from Hushpen N to MacWhisper.
-  // Multiples round down, like the perf tiles. Only rivals Hushpen N beats at 30 minutes are listed.
-  const by = id => S.find(s => s.id === id), N = by('n'), MW = by('macwhisper'), RIV = ['voiceink', 'buzz'].map(by), nv = N.v[LAST];
+  // Gap block: a big MacWhisper multiple, VoiceInk and Buzz under it, and a bracket from Hushpen C Nano to MacWhisper.
+  // Multiples round down, like the perf tiles. Only rivals Hushpen C Nano beats at 30 minutes are listed.
+  const by = id => S.find(s => s.id === id), N = by('c'), MW = by('macwhisper'), RIV = ['voiceink', 'buzz'].map(by), nv = N.v[LAST];
   const mx = v => (Math.floor(v * 10 + 1e-9) / 10).toFixed(1) + 'x';
   const HALO = { 'paint-order': 'stroke', stroke: '#fff', 'stroke-width': 6, 'stroke-linejoin': 'round' };
   const br = el('path', { class: 'gap-br', fill: 'none', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, gO);
   const big = el('text', { class: 'gap-big', ...HALO }, gO), sub = el('text', { class: 'gap-sub', ...HALO }, gO);
   sub.textContent = 'faster than MacWhisper';
   const rows = RIV.map(r => { const t = el('text', { class: 'gap-row', ...HALO }, gO), n = el('tspan', { class: 'gap-n' }, t); el('tspan', {}, t).textContent = ' faster than ' + r.name; return { r, t, n }; });
-  const items = S.filter(s => s.v[LAST] != null).map(s => ({ s, t: el('text', { class: 'end' + (ours(s) ? ' us' : '') + (s.id === 'n' ? ' n' : '') }, gO) }));
+  const items = S.filter(s => s.v[LAST] != null).map(s => ({ s, t: el('text', { class: 'end' + (ours(s) ? ' us' : '') + (s.id === 'c' ? ' n' : '') }, gO) }));
 
   // Geometry in real pixels, so text stays crisp; the svg's size comes from CSS (aspect-ratio).
   let W = 0, H = 0, PL, PR, PT, PB, narrow, X, Y;
@@ -75,8 +75,8 @@
       const l = L[s.id], P = s.v.map((v, i) => v == null ? null : [X(i), Y(v)]).filter(Boolean), d = mono(P), e = P[P.length - 1];
       l.ln.setAttribute('d', d); l.gh.setAttribute('d', d); l.hit.setAttribute('d', d); at(l.dot, { cx: e[0], cy: e[1] });
     }
-    // end labels: "Hushpen " drops on a phone except for N; labels are pushed apart so none overlap
-    for (const it of items) it.t.textContent = `${narrow && ours(it.s) && it.s.id !== 'n' ? it.s.name.slice(8) : it.s.name} ${sec(it.s.v[LAST])}`;
+    // end labels: "Hushpen " drops on a phone; labels are pushed apart so none overlap
+    for (const it of items) it.t.textContent = `${narrow && ours(it.s) ? it.s.name.slice(8) : it.s.name} ${sec(it.s.v[LAST])}`;
     const ys = items.map(it => ({ it, y: Y(it.s.v[LAST]) })).sort((a, b) => a.y - b.y), gap = narrow ? 12.5 : 16;
     for (let i = 1; i < ys.length; i++) ys[i].y = Math.max(ys[i].y, ys[i - 1].y + gap);
     for (const q of ys) at(q.it.t, { x: X(LAST) + (narrow ? 14 : 18), y: (q.y + 4).toFixed(1), 'font-size': narrow ? 10.5 : 13 });
@@ -102,7 +102,7 @@
     }
     // end labels sit faint from the start and light up as their line lands
     for (const it of items) it.t.setAttribute('opacity', (.3 + .7 * cl((u - fin(it.s)) / 280) * live).toFixed(3));
-    // once Hushpen N lands, each gap counts up with the race clock and stops when that app lands
+    // once Hushpen C Nano lands, each gap counts up with the race clock and stops when that app lands
     const a = Math.min(live, cl((u - fin(N)) / 220)).toFixed(3), ev = r => cl((u - F0) * SPEED / 1000, nv, r.v[LAST]);
     big.textContent = mx(ev(MW) / nv);
     rows.forEach(r => { r.n.textContent = mx(ev(r.r) / nv); r.t.setAttribute('opacity', a); });
