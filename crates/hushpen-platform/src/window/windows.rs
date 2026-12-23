@@ -11,7 +11,9 @@ use windows::Win32::Graphics::Gdi::{
     MonitorFromPoint,
 };
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::HiDpi::{
+    GetDpiForMonitor, GetDpiForWindow, GetSystemMetricsForDpi, MDT_EFFECTIVE_DPI,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
 use windows::Win32::UI::Shell::{
     DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
@@ -34,6 +36,21 @@ fn hwnd(window: usize) -> Result<HWND, ChromeError> {
     } else {
         Err(ChromeError::new("the Windows window is no longer open"))
     }
+}
+
+/// What the invisible resize frame adds to the width and the height of a window that draws its
+/// own title bar. Asked from the system, because the window itself tells it wrong while it is
+/// minimized or on its way to another scale.
+fn border(dpi: u32) -> (i32, i32) {
+    // SAFETY: These calls read system values and take no pointer.
+    let (x, y, padding) = unsafe {
+        (
+            GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi),
+            GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi),
+            GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi),
+        )
+    };
+    (2 * (x + padding), y + padding)
 }
 
 fn track_sizes(limits: SizeLimits, scale: f32, border: (i32, i32)) -> (POINT, POINT) {
@@ -112,23 +129,14 @@ unsafe extern "system" fn subclass(
     // SAFETY: Windows supplies this callback's message parameters; forward them to the next handler.
     let result = unsafe { DefSubclassProc(handle, message, wparam, lparam) };
     if id == CHROME && message == WM_GETMINMAXINFO && lparam.0 != 0 {
-        let mut outer = RECT::default();
-        let mut client = RECT::default();
         // SAFETY: The live window owns the limits; WM_GETMINMAXINFO supplies a writable MINMAXINFO.
         unsafe {
-            if GetWindowRect(handle, &mut outer).is_ok()
-                && GetClientRect(handle, &mut client).is_ok()
-            {
-                let border = (
-                    (outer.right - outer.left) - (client.right - client.left),
-                    (outer.bottom - outer.top) - (client.bottom - client.top),
-                );
-                let (min, max) = track_sizes(*(data as *const SizeLimits), scale(handle), border);
-                let info = &mut *(lparam.0 as *mut MINMAXINFO);
-                info.ptMinTrackSize = min;
-                info.ptMaxTrackSize = max;
-                info.ptMaxSize = max;
-            }
+            let limits = *(data as *const SizeLimits);
+            let (min, max) = track_sizes(limits, scale(handle), border(GetDpiForWindow(handle)));
+            let info = &mut *(lparam.0 as *mut MINMAXINFO);
+            info.ptMinTrackSize = min;
+            info.ptMaxTrackSize = max;
+            info.ptMaxSize = max;
         }
     }
     if id == CHROME && matches!(message, WM_SETTINGCHANGE | WM_THEMECHANGED) {
@@ -444,6 +452,54 @@ mod tests {
         assert_eq!(scale_for(&frame(1200, 500), 1.0, &two), 1.0);
         assert_eq!(scale_for(&frame(1200, 500), 2.0, &two), 2.0);
         assert_eq!(scale_for(&frame(-900, 0), 1.5, &two), 1.5);
+    }
+
+    #[test]
+    fn a_minimized_window_keeps_its_width_limit() {
+        // SAFETY: STATIC is a system class, and the window ends with this test's thread.
+        let window = unsafe {
+            CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                w!(""),
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                956,
+                608,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .unwrap();
+        let limits = SizeLimits {
+            width: 940,
+            min_height: 600,
+            max_height: 900,
+        };
+        lock(window.0 as usize, limits).unwrap();
+        let widest = || {
+            let mut info = MINMAXINFO::default();
+            // SAFETY: The window is live, and the message fills the writable structure.
+            unsafe {
+                SendMessageW(
+                    window,
+                    WM_GETMINMAXINFO,
+                    None,
+                    Some(LPARAM(&raw mut info as isize)),
+                );
+            }
+            info.ptMaxTrackSize.x
+        };
+        let before = widest();
+        minimize(window.0 as usize).unwrap();
+        // SAFETY: The window is live.
+        assert!(unsafe { IsIconic(window) }.as_bool());
+        assert_eq!(widest(), before);
+        // SAFETY: The window belongs to this thread.
+        unsafe { DestroyWindow(window) }.unwrap();
     }
 
     #[test]
