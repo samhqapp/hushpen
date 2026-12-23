@@ -83,11 +83,22 @@ All programs link the Visual C++ runtime statically (`+crt-static` in
 `.cargo/config.toml`), because Windows does not include it. `package-verify`
 refuses a program that still needs the redistributable.
 
-`vendor/gpui-pre-windows` is the crates.io release with two changes. Its display
-thread sleeps while no window has something to draw; without that a still window
-uses about 3% of one CPU core. And `start_window_move` moves the window; the
-release does nothing there, so a window with its own title bar stays where it
-is. Remove the copy when GPUI does both itself.
+`vendor/gpui-pre-windows` is the crates.io release with these changes, each
+marked `Hushpen patch` in the source:
+
+- The display thread sleeps while no window has something to draw. Without that
+  a still window uses about 3% of one CPU core.
+- `start_window_move` moves the window. The release does nothing there, so a
+  window with its own title bar stays where it is.
+- A pop-up opens without a window frame, which cut 16 pixels off its width.
+- A see-through window asks Windows for no accent color behind it, and its soft
+  layers blend instead of adding up.
+- A GPU comes before a CPU drawing driver, and the log names the one in use.
+- A minimized window keeps drawing after it comes back, at its new size.
+- A reset of the graphics driver no longer locks the app.
+- A window that opens hidden has its place and size from the start.
+
+Remove the copy when GPUI does all of this itself.
 
 Inference defaults to CPU, with `GGML_NATIVE=OFF` and an AVX2/FMA/F16C/BMI2
 baseline. Setup and the app both say so on a processor without AVX2. The `vulkan` feature in the engine and LLM crates is optional and
