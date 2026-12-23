@@ -253,19 +253,62 @@ fn scale_for(frame: &Frame, current: f32, monitors: &[(RECT, f32)]) -> f32 {
     }
 }
 
+/// Whether the window lies at `wanted` and no visible window lies over it.
+fn rests_at(handle: HWND, wanted: &RECT) -> bool {
+    let mut now = RECT::default();
+    // SAFETY: The handle is live and the rectangle is writable.
+    if unsafe { GetWindowRect(handle, &mut now) }.is_err() || now != *wanted {
+        return false;
+    }
+    let mut above = handle;
+    // The order can change while it is read, so the walk has an end.
+    for _ in 0..256 {
+        // SAFETY: GetWindow fails for a window that closed since, which ends the walk.
+        let Ok(next) = (unsafe { GetWindow(above, GW_HWNDPREV) }) else {
+            break;
+        };
+        let mut other = RECT::default();
+        // SAFETY: Both calls check the handle, and the rectangle is writable.
+        let shows =
+            unsafe { IsWindowVisible(next).as_bool() && GetWindowRect(next, &mut other).is_ok() };
+        if shows
+            && other.left < now.right
+            && now.left < other.right
+            && other.top < now.bottom
+            && now.top < other.bottom
+        {
+            return false;
+        }
+        above = next;
+    }
+    true
+}
+
 pub(super) fn place(window: usize, frame: Frame) -> Result<(), ChromeError> {
     let handle = hwnd(window)?;
     let scale = scale_for(&frame, scale(handle), &monitors());
     let pixels = |value: f32| (value * scale).round() as i32;
+    let (left, top) = (pixels(frame.x as f32), pixels(frame.y as f32));
+    let (width, height) = (pixels(frame.width as f32), pixels(frame.height as f32));
+    // The bar asks 20 times a second while it rests, and each call wakes the drawing.
+    let wanted = RECT {
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+    };
+    if rests_at(handle, &wanted) {
+        return Ok(());
+    }
     // SAFETY: The handle is live and the frame only moves/sizes it without activation.
     unsafe {
         SetWindowPos(
             handle,
             Some(HWND_TOPMOST),
-            pixels(frame.x as f32),
-            pixels(frame.y as f32),
-            pixels(frame.width as f32),
-            pixels(frame.height as f32),
+            left,
+            top,
+            width,
+            height,
             SWP_NOACTIVATE,
         )
     }
@@ -401,5 +444,50 @@ mod tests {
         assert_eq!(scale_for(&frame(1200, 500), 1.0, &two), 1.0);
         assert_eq!(scale_for(&frame(1200, 500), 2.0, &two), 2.0);
         assert_eq!(scale_for(&frame(-900, 0), 1.5, &two), 1.5);
+    }
+
+    #[test]
+    fn a_bar_at_rest_is_placed_again_only_when_something_covers_it() {
+        let open = || {
+            // SAFETY: STATIC is a system class, and the window ends with this test's thread.
+            let window = unsafe {
+                CreateWindowExW(
+                    WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                    w!("STATIC"),
+                    w!(""),
+                    WS_POPUP,
+                    0,
+                    0,
+                    1,
+                    1,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            }
+            .unwrap();
+            show(window.0 as usize).unwrap();
+            window
+        };
+        let frame = Frame {
+            x: 40,
+            y: 40,
+            width: 118,
+            height: 31,
+        };
+        let bar = open();
+        place(bar.0 as usize, frame).unwrap();
+        let mut at = RECT::default();
+        // SAFETY: The window is live and the rectangle is writable.
+        unsafe { GetWindowRect(bar, &mut at) }.unwrap();
+        assert!(rests_at(bar, &at));
+        assert!(!rests_at(bar, &RECT { left: 41, ..at }), "a new place");
+
+        let other = open();
+        place(other.0 as usize, frame).unwrap();
+        assert!(!rests_at(bar, &at), "covered");
+        place(bar.0 as usize, frame).unwrap();
+        assert!(rests_at(bar, &at), "on top again");
     }
 }
