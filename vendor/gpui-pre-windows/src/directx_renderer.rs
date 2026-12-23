@@ -254,15 +254,20 @@ impl DirectXRenderer {
     }
 
     pub(crate) fn handle_device_lost(&mut self, directx_devices: &DirectXDevices) -> Result<()> {
+        // Hushpen patch: read before the first try. A failed try drops the composition, and
+        // upstream then made a plain swap chain, which cannot show a transparent window.
+        let disable_direct_composition = self.direct_composition.is_none();
         try_to_recover_from_device_lost(|| {
-            self.handle_device_lost_impl(directx_devices)
+            self.handle_device_lost_impl(directx_devices, disable_direct_composition)
                 .context("DirectXRenderer handling device lost")
         })
     }
 
-    fn handle_device_lost_impl(&mut self, directx_devices: &DirectXDevices) -> Result<()> {
-        let disable_direct_composition = self.direct_composition.is_none();
-
+    fn handle_device_lost_impl(
+        &mut self,
+        directx_devices: &DirectXDevices,
+        disable_direct_composition: bool,
+    ) -> Result<()> {
         unsafe {
             #[cfg(debug_assertions)]
             if let Some(devices) = &self.devices {
@@ -1500,7 +1505,9 @@ fn create_blend_state(device: &ID3D11Device) -> Result<ID3D11BlendState> {
     desc.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
     desc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
     desc.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
-    desc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+    // Hushpen patch: upstream adds the alphas (`D3D11_BLEND_ONE`), so soft layers over each
+    // other in a transparent window came out too solid, with dark edges.
+    desc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
     desc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8;
     unsafe {
         let mut state = None;
@@ -1561,7 +1568,8 @@ fn create_blend_state_for_path_sprite(device: &ID3D11Device) -> Result<ID3D11Ble
     desc.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
     desc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
     desc.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
-    desc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+    // Hushpen patch: as in `create_blend_state`.
+    desc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
     desc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8;
     unsafe {
         let mut state = None;

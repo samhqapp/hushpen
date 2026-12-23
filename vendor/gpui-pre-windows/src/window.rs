@@ -912,11 +912,11 @@ impl PlatformWindow for WindowsWindow {
         // using Dwm APIs for Mica and MicaAlt backdrops.
         // others follow the set_window_composition_attribute approach
         match background_appearance {
-            WindowBackgroundAppearance::Opaque => {
+            // Hushpen patch: upstream asks for accent state 2 on a transparent window. The swap
+            // chain already carries the alpha of each pixel, and that accent painted its own
+            // see-through layer over the whole window rectangle, around the flow bar too.
+            WindowBackgroundAppearance::Opaque | WindowBackgroundAppearance::Transparent => {
                 set_window_composition_attribute(hwnd, None, 0);
-            }
-            WindowBackgroundAppearance::Transparent => {
-                set_window_composition_attribute(hwnd, None, 2);
             }
             WindowBackgroundAppearance::Blurred => {
                 set_window_composition_attribute(hwnd, Some((0, 0, 0, 0)), 4);
