@@ -19,6 +19,35 @@ pub fn desktop_entry() -> String {
     )
 }
 
+/// The AppStream file name inside the AppImage, under `usr/share/metainfo`.
+pub fn metainfo_name() -> String {
+    format!("{BUNDLE_ID}.appdata.xml")
+}
+
+/// AppStream metadata for software centers and the AppImage catalog. The launchable is the
+/// `hushpen.desktop` cargo-packager writes (named after the main binary).
+pub fn metainfo() -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>{BUNDLE_ID}</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-or-later</project_license>
+  <name>{PRODUCT}</name>
+  <summary>Private speech recognition and dictation</summary>
+  <description>
+    <p>{PRODUCT} turns your speech into text. The speech models run on your computer, so your voice never leaves it.</p>
+  </description>
+  <launchable type="desktop-id">hushpen.desktop</launchable>
+  <url type="homepage">{HOMEPAGE}</url>
+  <url type="bugtracker">{HOMEPAGE}/issues</url>
+  <developer_name>{PUBLISHER}</developer_name>
+  <content_rating type="oars-1.1"/>
+</component>
+"#
+    )
+}
+
 /// The rpm has no symlink asset, so `/usr/bin/hushpen` is a one-line launcher
 /// that hands over to the binary next to its sibling worker.
 pub fn launcher_script() -> &'static str {
@@ -131,6 +160,11 @@ pub fn appimage(input: &Common) -> String {
                 quote(&format!("usr/bin/{name}"))
             ))
         })
+        .chain(std::iter::once(format!(
+            "{} = {}",
+            quote_path(&input.work.join(metainfo_name())),
+            quote(&format!("usr/share/metainfo/{}", metainfo_name()))
+        )))
         .collect();
     format!(
         "{}\n[appimage]\nfiles = {{ {} }}\n",
@@ -272,9 +306,24 @@ mod tests {
         };
         let text = appimage(&input);
         assert!(text.contains("[appimage]"));
+        assert!(text.contains(
+            "files = { \"/rt/libonnxruntime.so\" = \"usr/bin/libonnxruntime.so\", \
+             \"/w/io.github.surajmandalcell.hushpen.appdata.xml\" = \
+             \"usr/share/metainfo/io.github.surajmandalcell.hushpen.appdata.xml\" }"
+        ));
+    }
+
+    #[test]
+    fn the_metainfo_names_the_app_and_the_desktop_file_cargo_packager_writes() {
+        let xml = metainfo();
+        assert!(xml.contains("<id>io.github.surajmandalcell.hushpen</id>"));
+        assert!(xml.contains("<launchable type=\"desktop-id\">hushpen.desktop</launchable>"));
         assert!(
-            text.contains("files = { \"/rt/libonnxruntime.so\" = \"usr/bin/libonnxruntime.so\" }")
+            xml.contains(
+                "<url type=\"bugtracker\">https://github.com/samhqapp/hushpen/issues</url>"
+            )
         );
+        assert!(xml.contains("<content_rating type=\"oars-1.1\"/>"));
     }
 
     #[test]

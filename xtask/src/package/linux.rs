@@ -70,8 +70,14 @@ fn packager_run(
     kind: &str,
     render: impl Fn(&config::Common) -> String,
     format: &str,
+    extra: &[(String, String)],
 ) -> Result<PathBuf, String> {
     let work = ctx.work_dir(name)?;
+    // Files the config points at by path, written into the work folder first.
+    for (path, contents) in extra {
+        let to = work.join(path);
+        fs::write(&to, contents).map_err(|e| format!("cannot write {}: {e}", to.display()))?;
+    }
     let resources = ctx.resources(&work, kind)?;
     let icons = icon_paths(ctx);
     let tts_libs = ctx.tts_libs();
@@ -90,7 +96,14 @@ fn packager_run(
 }
 
 fn appimage(ctx: &Ctx) -> Result<PathBuf, String> {
-    let work = packager_run(ctx, "appimage", "appimage", config::appimage, "appimage")?;
+    let work = packager_run(
+        ctx,
+        "appimage",
+        "appimage",
+        config::appimage,
+        "appimage",
+        &[(config::metainfo_name(), config::metainfo())],
+    )?;
     let made = first_file_with_extension(&work, ".AppImage")?;
     let artifact = ctx.artifact(Format::AppImage);
     fs::rename(&made, &artifact).map_err(|e| format!("cannot move the AppImage: {e}"))?;
@@ -98,7 +111,14 @@ fn appimage(ctx: &Ctx) -> Result<PathBuf, String> {
 }
 
 fn deb(ctx: &Ctx, deps: &Deps) -> Result<PathBuf, String> {
-    let work = packager_run(ctx, "deb", "deb", |input| config::deb(input, deps), "deb")?;
+    let work = packager_run(
+        ctx,
+        "deb",
+        "deb",
+        |input| config::deb(input, deps),
+        "deb",
+        &[],
+    )?;
     let made = first_file_with_extension(&work, ".deb")?;
     let artifact = ctx.artifact(Format::Deb);
     relayout_deb(&made, &artifact, &work.join("tree"), &ctx.tts_libs(), deps)?;
