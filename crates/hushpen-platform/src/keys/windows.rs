@@ -51,6 +51,8 @@ struct Listener {
     down: HashMap<KeyId, (Phys, bool)>,
     /// The hook ran since the last check.
     heard: bool,
+    /// The keys of `down` that the last check found up.
+    up: Vec<KeyId>,
 }
 
 /// What the hook does with a key event.
@@ -91,6 +93,13 @@ impl Listener {
         } else {
             Verdict::Pass
         }
+    }
+
+    /// Takes the keys that a check found up, and says whether one of them lost its key-up. That
+    /// needs two checks in a row: a copy or a paste of Hushpen lifts the held keys for a moment.
+    fn lost_key_up(&mut self, up: Vec<KeyId>) -> bool {
+        let before = std::mem::replace(&mut self.up, up);
+        self.up.iter().any(|id| before.contains(id))
     }
 }
 
@@ -201,6 +210,7 @@ fn run(hub: Arc<Hub>, ready: mpsc::SyncSender<Result<u32, Unavailable>>) {
             hub,
             down: HashMap::new(),
             heard: false,
+            up: Vec::new(),
         });
     });
     let mut hook = match install() {
@@ -313,11 +323,14 @@ fn check(hook: &mut HHOOK) {
         slot.borrow_mut()
             .as_mut()
             .map_or((true, false), |listener| {
-                let stuck = listener
+                let up = listener
                     .down
                     .iter()
                     // A press that stopped at Hushpen never shows in the key state.
-                    .any(|((vk, ..), (_, swallowed))| !swallowed && state(*vk) >= 0);
+                    .filter(|((vk, ..), (_, swallowed))| !swallowed && state(*vk) >= 0)
+                    .map(|(id, _)| *id)
+                    .collect();
+                let stuck = listener.lost_key_up(up);
                 (std::mem::take(&mut listener.heard), stuck)
             })
     });
@@ -634,12 +647,10 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_hold_with_right_alt_opens_no_menu_and_its_esc_switches_no_window() {
-        const RIGHT_ALT: KeyId = (0xa5, 0x38, true);
-        const LEFT_ALT: KeyId = (0xa4, 0x38, false);
-        const ESC: KeyId = (0x1b, 1, false);
-        let mut listener = Listener {
+    const RIGHT_ALT: KeyId = (0xa5, 0x38, true);
+
+    fn right_alt_listener() -> Listener {
+        Listener {
             hub: Arc::new(Hub::new(
                 Bindings {
                     hold: Some(Combo::parse("RightAlt", Os::Windows).unwrap()),
@@ -650,7 +661,26 @@ mod tests {
             )),
             down: HashMap::new(),
             heard: false,
-        };
+            up: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_key_lifted_for_one_check_is_still_held() {
+        const RIGHT_SHIFT: KeyId = (0xa1, 0x36, false);
+        let mut listener = right_alt_listener();
+        assert!(!listener.lost_key_up(vec![RIGHT_ALT]), "Hushpen copies");
+        assert!(!listener.lost_key_up(vec![]), "it is down again");
+        assert!(!listener.lost_key_up(vec![RIGHT_ALT]));
+        assert!(!listener.lost_key_up(vec![RIGHT_SHIFT]), "another key");
+        assert!(listener.lost_key_up(vec![RIGHT_SHIFT]), "it stays up");
+    }
+
+    #[test]
+    fn a_hold_with_right_alt_opens_no_menu_and_its_esc_switches_no_window() {
+        const LEFT_ALT: KeyId = (0xa4, 0x38, false);
+        const ESC: KeyId = (0x1b, 1, false);
+        let mut listener = right_alt_listener();
         assert_eq!(listener.press(RIGHT_ALT), Verdict::Pass);
         listener.hub.set_escape(true);
         assert_eq!(listener.press(ESC), Verdict::Stop);
