@@ -215,6 +215,11 @@ impl Engine {
         self.escape = escape;
     }
 
+    /// Whether Esc is the pipeline's now. Ask before [`Engine::press`]: that Esc may end it.
+    pub fn takes_escape(&self) -> bool {
+        self.escape
+    }
+
     /// Swaps the live shortcuts. A hold that is on is let go first, and a key that is already
     /// down starts nothing.
     pub fn set_bindings(&mut self, bindings: Bindings) -> Vec<Output> {
@@ -324,6 +329,18 @@ impl Engine {
         self.swallowed.contains(&key)
     }
 
+    /// Whether Hushpen acts on the keys that are down. The front app then must not take Alt or
+    /// Win for a key pressed alone, which opens a menu. Ask before [`Engine::release`].
+    pub fn acts(&self) -> bool {
+        self.recorder.is_some()
+            || self.hold_on
+            || self.command_on
+            || self.hands_free_armed
+            || self.paste_last_armed
+            || self.read_aloud_armed
+            || self.clean_selection_armed
+    }
+
     /// Whether the keys down now are exactly a live shortcut that has `key` as its main key, or
     /// Space with the hold key for the built-in hands-free.
     fn completes_shortcut(&self, key: Phys) -> bool {
@@ -339,6 +356,22 @@ impl Engine {
             || (key == Phys::Char(' ')
                 && self.hold_on
                 && self.bindings.hands_free == Some(HandsFree::BuiltIn))
+    }
+
+    /// Whether the hold key works as a typing key here: Right Alt is AltGr on most European
+    /// keyboards, and AltGr+Q is "@" on a German one. Shift may be down too.
+    fn hold_types(&self, key: Phys) -> bool {
+        matches!(key, Phys::Char(c) if c != ' ')
+            && self.hold_on
+            && !self.command_on
+            && self.bindings.hold.as_ref().is_some_and(|hold| {
+                hold.main().is_none()
+                    && self.down.iter().all(|phys| {
+                        *phys == key
+                            || matches!(phys, Phys::Modifier(Modifier::Shift, _))
+                            || uses(hold, *phys, &self.claimed)
+                    })
+            })
     }
 
     pub fn press(&mut self, key: Phys) -> Vec<Output> {
@@ -379,6 +412,9 @@ impl Engine {
             && self.bindings.hands_free == Some(HandsFree::BuiltIn)
         {
             out.push(Output::App(AppEvent::HandsFreeToggle));
+        }
+        if self.hold_types(key) {
+            out.push(Output::App(AppEvent::HoldTyped));
         }
         let custom = self.bindings.hands_free.as_ref().and_then(HandsFree::combo);
         press_toggle(

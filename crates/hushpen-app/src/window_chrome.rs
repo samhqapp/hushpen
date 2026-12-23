@@ -7,7 +7,8 @@
 //! draws close and minimize itself (see `window_controls`). With a compositor the Linux window is
 //! transparent too, with rounded corners, a translucent sidebar, and the KDE blur property (see
 //! `apply_look`). Without one it stays opaque and square, because a transparent
-//! window on a bare X server renders black.
+//! window on a bare X server renders black. The Windows window is always opaque: the app draws
+//! the same buttons, and the system draws the round corners, the border, and the shadow.
 
 use crate::native::native_handle;
 use crate::theme::{self, chrome, size as sizes, space};
@@ -333,9 +334,9 @@ pub fn apply_look(window: &mut Window, cx: &mut App) {
 }
 
 /// Follows a compositor that starts or stops while the app runs, with one read a second, and
-/// repaints the main window in its new look. macOS always composites, so nothing runs there.
+/// repaints the main window in its new look. Only Linux can lose its compositor.
 pub fn follow_compositor(cx: &mut App) {
-    if hushpen_core::os::Os::current() == hushpen_core::os::Os::Mac {
+    if hushpen_core::os::Os::current() != hushpen_core::os::Os::Linux {
         return;
     }
     cx.spawn(async move |cx| {

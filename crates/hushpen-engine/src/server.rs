@@ -402,6 +402,8 @@ impl Worker {
                     options,
                     capture_closed,
                 } => {
+                    // The user waits for these words. A long import runs beside other programs.
+                    hushpen_core::threads::run_ahead(true);
                     self.reload_for(&mut held, job);
                     self.transcribe(
                         held.engine.as_deref_mut(),
@@ -412,6 +414,7 @@ impl Worker {
                     );
                 }
                 Work::Import { job, path, options } => {
+                    hushpen_core::threads::run_ahead(false);
                     self.reload_for(&mut held, job);
                     self.import(held.engine.as_deref_mut(), job, &path, &options);
                 }

@@ -16,10 +16,10 @@ use gpui_kit::{
 use hushpen_core::catalog::{ModelInfo, ModelKind};
 
 /// What the folder button says on this system.
-const SHOW_FILES: &str = if matches!(hushpen_core::os::Os::current(), hushpen_core::os::Os::Mac) {
-    "Show in Finder"
-} else {
-    "Show in Files"
+const SHOW_FILES: &str = match hushpen_core::os::Os::current() {
+    hushpen_core::os::Os::Mac => "Show in Finder",
+    hushpen_core::os::Os::Windows => "Show in File Explorer",
+    _ => "Show in Files",
 };
 
 /// The sheet of the open row, or nothing while no details are open. As it opens, the scrim fades

@@ -5,12 +5,13 @@
 mod clipboard;
 
 use super::{Inserter, Target, UndoError, plan, undo_guard};
+use crate::keyboard_layout::OWN_KEYS;
 use clipboard::Board;
 use hushpen_core::insert::flow::{self, ChordError, Request, Step};
-use hushpen_core::insert::{Chord, Overrides, Report, choose_windows};
+use hushpen_core::insert::{Chord, Overrides, Report, choose_windows, is_terminal};
 use std::mem::size_of;
 use std::sync::Mutex;
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::Security::{
     GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TOKEN_MANDATORY_LABEL,
     TOKEN_QUERY, TokenIntegrityLevel,
@@ -27,11 +28,11 @@ use windows::Win32::UI::Accessibility::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-    KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_CONTROL, VK_INSERT, VK_LWIN, VK_MENU, VK_RWIN,
-    VK_SHIFT,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_CONTROL, VK_INSERT,
+    VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId,
+    GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, PostMessageW, WM_SYSCOMMAND,
 };
 use windows::core::PWSTR;
 
@@ -73,14 +74,18 @@ impl Inserter for WindowsInserter {
         if !same_target(target, &focus()) || target.own {
             return None;
         }
-        let field = focused_field(target)?;
+        let field = focused_field()?;
         if field.password {
             return None;
         }
         if let Some(text) = field.text {
             return Some(text);
         }
-        Board::new(target.clone()).copy_selection()
+        // Ctrl+C with nothing selected stops the command that runs in a terminal.
+        if is_terminal(&target.classes) {
+            return None;
+        }
+        Board::new(target.clone()).copy_selection(field.pid)
     }
 
     fn undo(&self, target: &Target) -> Result<(), UndoError> {
@@ -199,6 +204,8 @@ fn target_integrity(target: &Target) -> Result<(), ChordError> {
 }
 
 struct Field {
+    /// The process that draws the field. A web view or a Store app is not the window's process.
+    pid: u32,
     password: bool,
     text: Option<String>,
 }
@@ -226,16 +233,15 @@ impl Drop for Com {
     }
 }
 
-fn focused_field(target: &Target) -> Option<Field> {
+/// The field with the keyboard focus. The callers check that the target window is in front.
+fn focused_field() -> Option<Field> {
     let _com = Com::start()?;
     // SAFETY: COM is initialized on this thread and the returned interfaces do not escape it.
     unsafe {
         let automation: IUIAutomation =
             CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
         let element = automation.GetFocusedElement().ok()?;
-        if u32::try_from(element.CurrentProcessId().ok()?).ok()? != process_id(target)? {
-            return None;
-        }
+        let pid = u32::try_from(element.CurrentProcessId().ok()?).ok()?;
         let password = element.CurrentIsPassword().ok()?.as_bool();
         let text = if password {
             None
@@ -258,25 +264,59 @@ fn focused_field(target: &Target) -> Option<Field> {
                 (!text.is_empty()).then_some(text)
             })()
         };
-        Some(Field { password, text })
+        Some(Field {
+            pid,
+            password,
+            text,
+        })
     }
 }
 
+/// The modifiers that change what a chord does while they are held.
+const MODIFIERS: [VIRTUAL_KEY; 6] = [VK_LSHIFT, VK_RSHIFT, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN];
+
 fn input(key: VIRTUAL_KEY, up: bool) -> INPUT {
+    let mut flags = KEYBD_EVENT_FLAGS(0);
+    if up {
+        flags |= KEYEVENTF_KEYUP;
+    }
+    // Without the flag Windows takes the right Alt key for the left one, and Insert for the 0 of
+    // the number pad.
+    if [VK_RMENU, VK_LWIN, VK_RWIN, VK_INSERT].contains(&key) {
+        flags |= KEYEVENTF_EXTENDEDKEY;
+    }
     INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
                 wVk: key,
-                dwFlags: if up {
-                    KEYEVENTF_KEYUP
-                } else {
-                    KEYBD_EVENT_FLAGS(0)
-                },
+                dwFlags: flags,
+                dwExtraInfo: OWN_KEYS,
                 ..Default::default()
             },
         },
     }
+}
+
+/// The key events of a chord, each with whether the key comes up. The user may hold a modifier:
+/// the Command Mode keys, or the hold key of the next dictation. Those come up for the chord and
+/// go down again, inside the chord's own modifier: an Alt or a Windows key that comes up alone
+/// opens a menu.
+fn chord_events(keys: &[VIRTUAL_KEY], held: &[VIRTUAL_KEY]) -> Vec<(VIRTUAL_KEY, bool)> {
+    let Some((lead, rest)) = keys.split_first() else {
+        return Vec::new();
+    };
+    let mut events = vec![(*lead, false)];
+    if !held.is_empty() {
+        events.extend(held.iter().map(|key| (*key, true)));
+        // On a layout with AltGr the right Alt key takes Ctrl up with it.
+        events.push((*lead, false));
+    }
+    events.extend(rest.iter().map(|key| (*key, false)));
+    events.extend(rest.iter().rev().map(|key| (*key, true)));
+    events.extend(held.iter().map(|key| (*key, false)));
+    events.push((*lead, true));
+    events
 }
 
 fn send_keys(target: &Target, keys: &[VIRTUAL_KEY]) -> Result<(), ChordError> {
@@ -284,21 +324,18 @@ fn send_keys(target: &Target, keys: &[VIRTUAL_KEY]) -> Result<(), ChordError> {
     if !same_target(target, &focus()) {
         return Err(ChordError::Unavailable);
     }
-    let field = focused_field(target).ok_or(ChordError::Unavailable)?;
+    let field = focused_field().ok_or(ChordError::Unavailable)?;
     if field.password {
         return Err(ChordError::NoPermission);
     }
-    // SAFETY: Key-state queries have no side effects and use defined virtual-key codes.
-    if [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN]
-        .iter()
-        .any(|key| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0)
-    {
-        return Err(ChordError::Unavailable);
-    }
-    let events: Vec<_> = keys
-        .iter()
-        .map(|key| input(*key, false))
-        .chain(keys.iter().rev().map(|key| input(*key, true)))
+    let held: Vec<_> = MODIFIERS
+        .into_iter()
+        // SAFETY: Key-state queries have no side effects and use defined virtual-key codes.
+        .filter(|key| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0)
+        .collect();
+    let events: Vec<_> = chord_events(keys, &held)
+        .into_iter()
+        .map(|(key, up)| input(key, up))
         .collect();
     if !same_target(target, &focus()) {
         return Err(ChordError::Unavailable);
@@ -312,6 +349,26 @@ fn send_keys(target: &Target, keys: &[VIRTUAL_KEY]) -> Result<(), ChordError> {
     // SAFETY: The recovery releases only the keys this operation attempted to press.
     let _ = unsafe { SendInput(&released, size_of::<INPUT>() as i32) };
     Err(ChordError::Unavailable)
+}
+
+/// Paste in the classic console's own menu. While a program such as ssh or vim reads the keys
+/// raw, the console hands it every paste key, and only this command still pastes.
+fn console_paste(target: &Target) -> Result<(), ChordError> {
+    const ID_CONSOLE_PASTE: usize = 0xfff1;
+    target_integrity(target)?;
+    let now = focus();
+    let window = now.window.filter(|_| same_target(target, &now));
+    let hwnd = HWND(window.ok_or(ChordError::Unavailable)? as usize as *mut _);
+    // SAFETY: The message carries no pointer, and a window that closed only fails the call.
+    unsafe {
+        PostMessageW(
+            Some(hwnd),
+            WM_SYSCOMMAND,
+            WPARAM(ID_CONSOLE_PASTE),
+            LPARAM(0),
+        )
+    }
+    .map_err(|_| ChordError::Unavailable)
 }
 
 fn chord_keys(chord: Chord) -> &'static [VIRTUAL_KEY] {
@@ -341,6 +398,35 @@ mod tests {
         other.own = true;
         assert!(!same_target(&target, &other));
         assert!(!same_target(&Target::default(), &Target::default()));
+    }
+
+    #[test]
+    fn a_held_modifier_comes_up_inside_the_chord_and_goes_down_again() {
+        let paste = chord_keys(Chord::CtrlV);
+        let v = VIRTUAL_KEY(b'V' as u16);
+        assert_eq!(
+            chord_events(paste, &[]),
+            [
+                (VK_CONTROL, false),
+                (v, false),
+                (v, true),
+                (VK_CONTROL, true)
+            ]
+        );
+        assert_eq!(
+            chord_events(paste, &[VK_RSHIFT, VK_RMENU]),
+            [
+                (VK_CONTROL, false),
+                (VK_RSHIFT, true),
+                (VK_RMENU, true),
+                (VK_CONTROL, false),
+                (v, false),
+                (v, true),
+                (VK_RSHIFT, false),
+                (VK_RMENU, false),
+                (VK_CONTROL, true)
+            ]
+        );
     }
 
     #[test]

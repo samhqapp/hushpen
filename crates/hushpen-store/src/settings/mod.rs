@@ -21,6 +21,7 @@ use std::io;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// 2: the Input boost default went from 100% to 150% and the Sound volume default from 50% to
@@ -81,6 +82,8 @@ pub fn range(key: &str) -> Option<RangeInclusive<f64>> {
 pub struct SettingsStore {
     path: PathBuf,
     state: Mutex<State>,
+    /// The state holds a [`SettingsStore::set_internal_later`] value that the file does not.
+    unsaved: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -141,6 +144,7 @@ impl SettingsStore {
         let store = Self {
             path,
             state: Mutex::new(state),
+            unsaved: AtomicBool::new(false),
         };
         if needs_write {
             store.persist(&store.lock())?;
@@ -170,12 +174,31 @@ impl SettingsStore {
 
     /// Sets a user-facing key. Internal keys are refused.
     pub fn set(&self, key: &str, value: Value) -> Result<()> {
-        self.set_checked(key, value, false)
+        self.set_checked(key, value, false, |next| self.persist(next))
     }
 
     /// Sets an internal key such as `onboarding.step`. Views never call this.
     pub fn set_internal(&self, key: &str, value: Value) -> Result<()> {
-        self.set_checked(key, value, true)
+        self.set_checked(key, value, true, |next| self.persist(next))
+    }
+
+    /// Sets an internal key whose loss costs nothing, such as the page that was open last. A
+    /// save waits for the disk, up to 400 ms on a busy one, and these change in the middle of a
+    /// click, so the file gets them with the next save or [`Self::flush`].
+    pub fn set_internal_later(&self, key: &str, value: Value) -> Result<()> {
+        self.set_checked(key, value, true, |_| {
+            self.unsaved.store(true, Ordering::Relaxed);
+            Ok(())
+        })
+    }
+
+    /// Writes what [`Self::set_internal_later`] left, at quit.
+    pub fn flush(&self) -> Result<()> {
+        let state = self.lock();
+        if self.unsaved.load(Ordering::Relaxed) {
+            self.persist(&state)?;
+        }
+        Ok(())
     }
 
     pub fn unknown(&self) -> Map<String, Value> {
@@ -186,7 +209,13 @@ impl SettingsStore {
         &self.path
     }
 
-    fn set_checked(&self, key: &str, value: Value, internal: bool) -> Result<()> {
+    fn set_checked(
+        &self,
+        key: &str,
+        value: Value,
+        internal: bool,
+        save: impl FnOnce(&State) -> Result<()>,
+    ) -> Result<()> {
         let spec = registry::find(key).ok_or_else(|| Error::UnknownSetting(key.into()))?;
         if spec.internal != internal {
             return Err(Error::InvalidSetting(key.into()));
@@ -204,7 +233,7 @@ impl SettingsStore {
         if key.starts_with("remote.") {
             remote::normalize_routes(&mut next.values);
         }
-        self.persist(&next)?;
+        save(&next)?;
         *state = next;
         Ok(())
     }
@@ -213,7 +242,9 @@ impl SettingsStore {
         let mut text = serde_json::to_string_pretty(&state.to_document())
             .map_err(|e| Error::io("could not encode settings", e.into()))?;
         text.push('\n');
-        atomic::write(&self.path, text.as_bytes())
+        atomic::write(&self.path, text.as_bytes())?;
+        self.unsaved.store(false, Ordering::Relaxed);
+        Ok(())
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {

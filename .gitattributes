@@ -1,3 +1,7 @@
+# Git for Windows checks text out with CRLF by default, which changes the bytes that
+# include_str! and the tests compare. The notices file holds the line ends of its sources.
+* text=auto eol=lf
+assets/THIRD-PARTY-NOTICES.html -text
 # Track large model assets with Git LFS
 *.onnx filter=lfs diff=lfs merge=lfs -text
 # The 3.6 MB unknown-word model is built into the voice worker with include_bytes!, so it stays a

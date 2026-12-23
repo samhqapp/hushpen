@@ -445,15 +445,28 @@ fn schema_2_reads_the_details_and_requires_them() {
 
 #[test]
 fn the_kokoro_voice_is_pinned_file_by_file_with_every_file_the_worker_opens() {
-    let entry = embedded().voice(crate::kokoro::MODEL_ID).unwrap();
+    the_kokoro_pins(
+        "aarch64",
+        "model_q8f16.onnx",
+        86_033_585,
+        "04c658aec1b6008857c2ad10f8c589d4180d0ec427e7e6118ceb487e215c3cd0",
+    );
+    the_kokoro_pins(
+        "x86_64",
+        "model_fp16.onnx",
+        163_234_740,
+        "ba4527a874b42b21e35f468c10d326fdff3c7fc8cac1f85e9eb6c0dfc35c334a",
+    );
+}
+
+fn the_kokoro_pins(processor: &str, weights: &str, bytes: u64, sha256: &str) {
+    let catalog = Catalog::parse_for(EMBEDDED, processor).unwrap();
+    let entry = catalog.voice(crate::kokoro::MODEL_ID).unwrap();
     assert_eq!(entry.kind, ModelKind::Voice);
     let files: Vec<_> = entry.files.iter().map(|f| f.file.as_str()).collect();
     assert_eq!(files, crate::kokoro::FILES);
     let expect = [
-        (
-            86_033_585,
-            "04c658aec1b6008857c2ad10f8c589d4180d0ec427e7e6118ceb487e215c3cd0",
-        ),
+        (bytes, sha256),
         (
             28_200_960,
             "1c5a5b983d3d50d8586d437a51f3faa2da7919ce76a013c081e65671a3447c29",
@@ -465,8 +478,10 @@ fn the_kokoro_voice_is_pinned_file_by_file_with_every_file_the_worker_opens() {
     ];
     // The weights come from onnx-community (D-28); the voices and tokens from
     // sherpa-onnx's export, whose voices are the same floats as hexgrad's.
-    let weights = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/\
-        1939ad2a8e416c0acfeecc08a694d14ef25f2231/onnx/model_q8f16.onnx";
+    let weights = format!(
+        "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/\
+        1939ad2a8e416c0acfeecc08a694d14ef25f2231/onnx/{weights}"
+    );
     let repo = "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0/resolve/";
     assert_eq!(entry.files[0].url, weights);
     for (file, (bytes, sha)) in entry.files.iter().zip(expect) {
@@ -491,7 +506,7 @@ fn the_kokoro_voice_is_pinned_file_by_file_with_every_file_the_worker_opens() {
             file.url
         );
     }
-    assert_eq!(entry.bytes(), 114_235_232);
+    assert_eq!(entry.bytes(), bytes + 28_201_647);
     assert!(entry.info.as_ref().unwrap().ram_peak_bytes < 1_500_000_000);
     assert_eq!(entry.license, "Apache-2.0");
     assert_eq!(entry.languages, Languages::English);
@@ -563,6 +578,34 @@ fn kokoro_replaces_the_first_weights_it_shipped_with() {
         entry.files[1..].iter().all(|file| file.replaces.is_empty()),
         "only the changed file lists an old pin"
     );
+}
+
+/// A data folder can move between computers, and older versions gave every processor one file.
+#[test]
+fn the_kokoro_weights_of_one_processor_update_to_those_of_another() {
+    let weights = |processor: &str| {
+        let catalog = Catalog::parse_for(EMBEDDED, processor).unwrap();
+        catalog.voice(crate::kokoro::MODEL_ID).unwrap().files[0].clone()
+    };
+    for (here, there) in [("x86_64", "aarch64"), ("aarch64", "x86_64")] {
+        let (here, there) = (weights(here), weights(there));
+        let pin = here.old_pin_of_size(there.bytes).unwrap();
+        assert_eq!(pin.sha256, there.sha256);
+    }
+}
+
+#[test]
+fn values_for_another_processor_change_nothing() {
+    let mut entry = old_entry("x", &"a".repeat(64), "f");
+    entry["processors"] = json!({"x86_64": {"name": "Wide"}});
+    let json = json!({"whisper": [entry]}).to_string();
+    let name = |processor| {
+        Catalog::parse_for(&json, processor).unwrap().whisper[0]
+            .name
+            .clone()
+    };
+    assert_eq!(name("x86_64"), "Wide");
+    assert_ne!(name("aarch64"), "Wide");
 }
 
 #[test]

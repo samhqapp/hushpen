@@ -2,27 +2,24 @@
 
 use super::{ChromeError, Frame, Layout, Pointer, ScreenRect, SizeLimits};
 use std::mem::size_of;
-use std::sync::OnceLock;
-use windows::Wdk::System::SystemServices::RtlGetVersion;
 use windows::Win32::Foundation::{
     GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, SetLastError, WIN32_ERROR, WPARAM,
 };
-use windows::Win32::Graphics::Dwm::{
-    DWMSBT_MAINWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
-    DwmSetWindowAttribute,
-};
+use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MonitorFromPoint,
 };
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
-use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::HiDpi::{
+    GetDpiForMonitor, GetDpiForWindow, GetSystemMetricsForDpi, MDT_EFFECTIVE_DPI,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
 use windows::Win32::UI::Shell::{
     DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::w;
+use windows::core::{BOOL, w};
 
 const CHROME: usize = 1;
 const OVERLAY: usize = 2;
@@ -39,6 +36,21 @@ fn hwnd(window: usize) -> Result<HWND, ChromeError> {
     } else {
         Err(ChromeError::new("the Windows window is no longer open"))
     }
+}
+
+/// What the invisible resize frame adds to the width and the height of a window that draws its
+/// own title bar. Asked from the system, because the window itself tells it wrong while it is
+/// minimized or on its way to another scale.
+fn border(dpi: u32) -> (i32, i32) {
+    // SAFETY: These calls read system values and take no pointer.
+    let (x, y, padding) = unsafe {
+        (
+            GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi),
+            GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi),
+            GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi),
+        )
+    };
+    (2 * (x + padding), y + padding)
 }
 
 fn track_sizes(limits: SizeLimits, scale: f32, border: (i32, i32)) -> (POINT, POINT) {
@@ -117,23 +129,14 @@ unsafe extern "system" fn subclass(
     // SAFETY: Windows supplies this callback's message parameters; forward them to the next handler.
     let result = unsafe { DefSubclassProc(handle, message, wparam, lparam) };
     if id == CHROME && message == WM_GETMINMAXINFO && lparam.0 != 0 {
-        let mut outer = RECT::default();
-        let mut client = RECT::default();
         // SAFETY: The live window owns the limits; WM_GETMINMAXINFO supplies a writable MINMAXINFO.
         unsafe {
-            if GetWindowRect(handle, &mut outer).is_ok()
-                && GetClientRect(handle, &mut client).is_ok()
-            {
-                let border = (
-                    (outer.right - outer.left) - (client.right - client.left),
-                    (outer.bottom - outer.top) - (client.bottom - client.top),
-                );
-                let (min, max) = track_sizes(*(data as *const SizeLimits), scale(handle), border);
-                let info = &mut *(lparam.0 as *mut MINMAXINFO);
-                info.ptMinTrackSize = min;
-                info.ptMaxTrackSize = max;
-                info.ptMaxSize = max;
-            }
+            let limits = *(data as *const SizeLimits);
+            let (min, max) = track_sizes(limits, scale(handle), border(GetDpiForWindow(handle)));
+            let info = &mut *(lparam.0 as *mut MINMAXINFO);
+            info.ptMinTrackSize = min;
+            info.ptMaxTrackSize = max;
+            info.ptMaxSize = max;
         }
     }
     if id == CHROME && matches!(message, WM_SETTINGCHANGE | WM_THEMECHANGED) {
@@ -157,22 +160,6 @@ fn set_style(handle: HWND, index: WINDOW_LONG_PTR_INDEX, value: isize) -> Result
         }
     }
     Ok(())
-}
-
-fn supports_mica(build: u32) -> bool {
-    build >= 22621
-}
-
-pub(super) fn mica_supported() -> bool {
-    static SUPPORTED: OnceLock<bool> = OnceLock::new();
-    *SUPPORTED.get_or_init(|| {
-        let mut version = OSVERSIONINFOW {
-            dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: The structure has the documented size and stays writable for the call.
-        unsafe { RtlGetVersion(&mut version).is_ok() && supports_mica(version.dwBuildNumber) }
-    })
 }
 
 fn dark_title_bar(handle: HWND) {
@@ -201,25 +188,6 @@ fn dark_title_bar(handle: HWND) {
     }
 }
 
-pub(super) fn add_sidebar_material(window: usize) -> Result<(), ChromeError> {
-    let handle = hwnd(window)?;
-    dark_title_bar(handle);
-    if !mica_supported() {
-        return Ok(());
-    }
-    let backdrop = DWMSBT_MAINWINDOW.0;
-    // SAFETY: DWM reads the backdrop value synchronously for the live window.
-    unsafe {
-        DwmSetWindowAttribute(
-            handle,
-            DWMWA_SYSTEMBACKDROP_TYPE,
-            (&backdrop as *const i32).cast(),
-            size_of::<i32>() as u32,
-        )
-    }
-    .map_err(|error| fail("set the sidebar material", error))
-}
-
 fn show_as(window: usize, command: SHOW_WINDOW_CMD) -> Result<(), ChromeError> {
     let handle = hwnd(window)?;
     // SAFETY: The handle is live; these show commands do not activate the window.
@@ -245,19 +213,110 @@ fn scale(handle: HWND) -> f32 {
     dpi.max(96) as f32 / 96.0
 }
 
+unsafe extern "system" fn add_monitor(
+    monitor: HMONITOR,
+    _context: HDC,
+    rect: *mut RECT,
+    list: LPARAM,
+) -> BOOL {
+    let (mut dpi, mut dpi_y) = (96, 96);
+    // SAFETY: Windows calls this inside `monitors` with a live rectangle and the list passed there.
+    unsafe {
+        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y);
+        (*(list.0 as *mut Vec<(RECT, f32)>)).push((*rect, dpi.max(96) as f32 / 96.0));
+    }
+    true.into()
+}
+
+/// Every monitor in pixels, with its scale.
+fn monitors() -> Vec<(RECT, f32)> {
+    let mut list = Vec::new();
+    // SAFETY: The callback runs only during this call, while the list is live.
+    let _ = unsafe {
+        EnumDisplayMonitors(
+            None,
+            None,
+            Some(add_monitor),
+            LPARAM(&raw mut list as isize),
+        )
+    };
+    list
+}
+
+/// The scale of the monitor the frame lies on, where the window may not be yet. The frame holds
+/// pixels divided by that scale, so each monitor is asked with its own.
+fn scale_for(frame: &Frame, current: f32, monitors: &[(RECT, f32)]) -> f32 {
+    let x = frame.x as f32 + frame.width as f32 / 2.0;
+    let y = frame.y as f32 + frame.height as f32 / 2.0;
+    let holds = |(rect, scale): &&(RECT, f32)| {
+        (rect.left as f32..rect.right as f32).contains(&(x * scale))
+            && (rect.top as f32..rect.bottom as f32).contains(&(y * scale))
+    };
+    let mut scales = monitors.iter().filter(holds).map(|(_, scale)| *scale);
+    let first = scales.next().unwrap_or(current);
+    if scales.any(|scale| scale == current) {
+        current
+    } else {
+        first
+    }
+}
+
+/// Whether the window lies at `wanted` and no visible window lies over it.
+fn rests_at(handle: HWND, wanted: &RECT) -> bool {
+    let mut now = RECT::default();
+    // SAFETY: The handle is live and the rectangle is writable.
+    if unsafe { GetWindowRect(handle, &mut now) }.is_err() || now != *wanted {
+        return false;
+    }
+    let mut above = handle;
+    // The order can change while it is read, so the walk has an end.
+    for _ in 0..256 {
+        // SAFETY: GetWindow fails for a window that closed since, which ends the walk.
+        let Ok(next) = (unsafe { GetWindow(above, GW_HWNDPREV) }) else {
+            break;
+        };
+        let mut other = RECT::default();
+        // SAFETY: Both calls check the handle, and the rectangle is writable.
+        let shows =
+            unsafe { IsWindowVisible(next).as_bool() && GetWindowRect(next, &mut other).is_ok() };
+        if shows
+            && other.left < now.right
+            && now.left < other.right
+            && other.top < now.bottom
+            && now.top < other.bottom
+        {
+            return false;
+        }
+        above = next;
+    }
+    true
+}
+
 pub(super) fn place(window: usize, frame: Frame) -> Result<(), ChromeError> {
     let handle = hwnd(window)?;
-    let scale = scale(handle);
+    let scale = scale_for(&frame, scale(handle), &monitors());
     let pixels = |value: f32| (value * scale).round() as i32;
+    let (left, top) = (pixels(frame.x as f32), pixels(frame.y as f32));
+    let (width, height) = (pixels(frame.width as f32), pixels(frame.height as f32));
+    // The bar asks 20 times a second while it rests, and each call wakes the drawing.
+    let wanted = RECT {
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+    };
+    if rests_at(handle, &wanted) {
+        return Ok(());
+    }
     // SAFETY: The handle is live and the frame only moves/sizes it without activation.
     unsafe {
         SetWindowPos(
             handle,
             Some(HWND_TOPMOST),
-            pixels(frame.x as f32),
-            pixels(frame.y as f32),
-            pixels(frame.width as f32),
-            pixels(frame.height as f32),
+            left,
+            top,
+            width,
+            height,
             SWP_NOACTIVATE,
         )
     }
@@ -329,7 +388,8 @@ pub(super) fn screens() -> Result<Layout, ChromeError> {
             .map_err(|error| fail("read the monitor scale", error))?;
     }
     let scale = dpi_x.max(96) as f32 / 96.0;
-    let rect = info.rcMonitor;
+    // The work area: the Windows 11 taskbar is taller than the bar's gap to the screen edge.
+    let rect = info.rcWork;
     let screen = ScreenRect {
         x: rect.left as f32 / scale,
         y: rect.top as f32 / scale,
@@ -368,11 +428,122 @@ mod tests {
     }
 
     #[test]
-    fn mica_starts_at_windows_11_22h2() {
-        assert!(!supports_mica(19045));
-        assert!(!supports_mica(22000));
-        assert!(!supports_mica(22620));
-        assert!(supports_mica(22621));
-        assert!(supports_mica(26100));
+    fn the_bar_takes_the_scale_of_the_monitor_it_goes_to() {
+        let rect = |left, top, right, bottom| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let frame = |x, y| Frame {
+            x,
+            y,
+            width: 118,
+            height: 39,
+        };
+        // A 100% screen with a 200% one on its right.
+        let two = [
+            (rect(0, 0, 1920, 1080), 1.0),
+            (rect(1920, 0, 5760, 2160), 2.0),
+        ];
+        assert_eq!(scale_for(&frame(300, 961), 2.0, &two), 1.0);
+        assert_eq!(scale_for(&frame(1861, 961), 1.0, &two), 2.0);
+        // Both screens hold this one with their own scale: the window stays where it is.
+        assert_eq!(scale_for(&frame(1200, 500), 1.0, &two), 1.0);
+        assert_eq!(scale_for(&frame(1200, 500), 2.0, &two), 2.0);
+        assert_eq!(scale_for(&frame(-900, 0), 1.5, &two), 1.5);
+    }
+
+    #[test]
+    fn a_minimized_window_keeps_its_width_limit() {
+        // SAFETY: STATIC is a system class, and the window ends with this test's thread.
+        let window = unsafe {
+            CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                w!(""),
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                956,
+                608,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .unwrap();
+        let limits = SizeLimits {
+            width: 940,
+            min_height: 600,
+            max_height: 900,
+        };
+        lock(window.0 as usize, limits).unwrap();
+        let widest = || {
+            let mut info = MINMAXINFO::default();
+            // SAFETY: The window is live, and the message fills the writable structure.
+            unsafe {
+                SendMessageW(
+                    window,
+                    WM_GETMINMAXINFO,
+                    None,
+                    Some(LPARAM(&raw mut info as isize)),
+                );
+            }
+            info.ptMaxTrackSize.x
+        };
+        let before = widest();
+        minimize(window.0 as usize).unwrap();
+        // SAFETY: The window is live.
+        assert!(unsafe { IsIconic(window) }.as_bool());
+        assert_eq!(widest(), before);
+        // SAFETY: The window belongs to this thread.
+        unsafe { DestroyWindow(window) }.unwrap();
+    }
+
+    #[test]
+    fn a_bar_at_rest_is_placed_again_only_when_something_covers_it() {
+        let open = || {
+            // SAFETY: STATIC is a system class, and the window ends with this test's thread.
+            let window = unsafe {
+                CreateWindowExW(
+                    WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                    w!("STATIC"),
+                    w!(""),
+                    WS_POPUP,
+                    0,
+                    0,
+                    1,
+                    1,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            }
+            .unwrap();
+            show(window.0 as usize).unwrap();
+            window
+        };
+        let frame = Frame {
+            x: 40,
+            y: 40,
+            width: 118,
+            height: 31,
+        };
+        let bar = open();
+        place(bar.0 as usize, frame).unwrap();
+        let mut at = RECT::default();
+        // SAFETY: The window is live and the rectangle is writable.
+        unsafe { GetWindowRect(bar, &mut at) }.unwrap();
+        assert!(rests_at(bar, &at));
+        assert!(!rests_at(bar, &RECT { left: 41, ..at }), "a new place");
+
+        let other = open();
+        place(other.0 as usize, frame).unwrap();
+        assert!(!rests_at(bar, &at), "covered");
+        place(bar.0 as usize, frame).unwrap();
+        assert!(rests_at(bar, &at), "on top again");
     }
 }

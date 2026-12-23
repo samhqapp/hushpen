@@ -59,7 +59,17 @@ impl Hub {
         swallow
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(target_os = "windows")]
+    pub(super) fn takes_escape(&self) -> bool {
+        self.engine().takes_escape()
+    }
+
+    #[cfg(target_os = "windows")]
+    pub(super) fn acts(&self) -> bool {
+        self.engine().acts()
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub(super) fn reset(&self) {
         let outputs = self.engine().reset();
         self.send(outputs);

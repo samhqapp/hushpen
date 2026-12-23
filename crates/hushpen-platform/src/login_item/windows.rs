@@ -3,11 +3,15 @@
 use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
 use windows::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
+    HKEY_CURRENT_USER, REG_ROUTINE_FLAGS, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ,
+    RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
 };
-use windows::core::w;
+use windows::core::{PCWSTR, w};
 
-const RUN: windows::core::PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+/// Where Task Manager and Settings keep the startup apps that the user turned off.
+const APPROVED: PCWSTR =
+    w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run");
 
 #[derive(Debug, Clone)]
 pub struct WindowsLoginItem {
@@ -30,6 +34,44 @@ fn command(exec: &Path) -> std::io::Result<Vec<u16>> {
     .concat())
 }
 
+/// Hushpen's value in one of the current user's keys.
+fn value(key: PCWSTR, kind: REG_ROUTINE_FLAGS) -> Option<Vec<u8>> {
+    let mut size = 0;
+    let mut bytes = Vec::new();
+    // The first pass asks for the size.
+    for pass in 0..2 {
+        let data = (pass == 1).then_some(bytes.as_mut_ptr() as *mut _);
+        // SAFETY: the names are terminated, and `size` is the length of the buffer behind `data`.
+        let read = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                key,
+                w!("Hushpen"),
+                kind,
+                None,
+                data,
+                Some(&mut size),
+            )
+        };
+        read.ok().ok()?;
+        bytes.resize(size as usize, 0u8);
+    }
+    Some(bytes)
+}
+
+/// Whether Windows starts `exec` at login. The entry may name another copy, such as a portable
+/// folder that moved. An odd first byte in `approved` is an "off" from Task Manager or Settings.
+fn starts(exec: &Path, run: &[u8], approved: Option<&[u8]>) -> bool {
+    let units = run.as_chunks().0.iter();
+    let run: Vec<u16> = units.map(|unit| u16::from_le_bytes(*unit)).collect();
+    let same = command(exec).is_ok_and(|ours| {
+        String::from_utf16_lossy(&ours).to_lowercase()
+            == String::from_utf16_lossy(&run).to_lowercase()
+    });
+    let off = approved.is_some_and(|state| state.first().is_some_and(|byte| byte & 1 == 1));
+    same && !off
+}
+
 impl WindowsLoginItem {
     pub fn current() -> std::io::Result<Self> {
         Ok(Self {
@@ -38,23 +80,20 @@ impl WindowsLoginItem {
     }
 
     pub fn is_enabled(&self) -> bool {
-        // SAFETY: the constant names are terminated; a size query needs no data buffer.
-        unsafe {
-            RegGetValueW(
-                HKEY_CURRENT_USER,
-                RUN,
-                w!("Hushpen"),
-                RRF_RT_REG_SZ,
-                None,
-                None,
-                None,
+        value(RUN, RRF_RT_REG_SZ).is_some_and(|run| {
+            starts(
+                &self.exec,
+                &run,
+                value(APPROVED, RRF_RT_REG_BINARY).as_deref(),
             )
-        }
-        .is_ok()
+        })
     }
 
     pub fn set(&self, enabled: bool) -> std::io::Result<()> {
         let result = if enabled {
+            // An "off" from Task Manager would keep winning over the new entry.
+            // SAFETY: the operation deletes only Hushpen's named value in the current user's key.
+            let _ = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, APPROVED, w!("Hushpen")) };
             let value = command(&self.exec)?;
             // SAFETY: value is a terminated UTF-16 string and its byte length matches the buffer.
             unsafe {
@@ -90,5 +129,19 @@ mod tests {
             "\"C:\\Program Files\\Hushpen\\hushpen.exe\" --hidden"
         );
         assert!(command(Path::new("bad\"path")).is_err());
+    }
+
+    #[test]
+    fn login_is_on_only_for_this_copy_and_when_windows_allows_it() {
+        let here = Path::new(r"C:\Tools\Hushpen\hushpen.exe");
+        let entry = |path: &str| -> Vec<u8> {
+            let units = command(Path::new(path)).unwrap();
+            units.iter().flat_map(|unit| unit.to_le_bytes()).collect()
+        };
+        let ours = entry(r"c:\tools\hushpen\Hushpen.exe");
+        assert!(starts(here, &ours, None));
+        assert!(starts(here, &ours, Some(&[2, 0, 0, 0])));
+        assert!(!starts(here, &ours, Some(&[3, 0, 0, 0])));
+        assert!(!starts(here, &entry(r"C:\Old\hushpen.exe"), None));
     }
 }

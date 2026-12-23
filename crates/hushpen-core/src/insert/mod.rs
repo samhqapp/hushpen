@@ -13,5 +13,6 @@ pub mod undo;
 
 pub use method::{
     Chord, Method, Overrides, Selection, choose_mac, choose_windows, choose_x11, is_terminal,
+    is_windows_console,
 };
 pub use report::{Outcome, Report, Restore};

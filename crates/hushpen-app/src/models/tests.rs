@@ -257,6 +257,17 @@ fn rig(
 }
 
 #[gpui_kit::test]
+fn only_a_mac_is_called_a_mac(cx: &mut TestAppContext) {
+    let rig = rig(cx, &[], None, instant());
+    let here = rig
+        .models
+        .read_with(cx, |models, _| models.device_choices().remove(0));
+    let mac = hushpen_core::os::Os::current() == hushpen_core::os::Os::Mac;
+    assert_eq!(here.name.contains("Mac"), mac, "{}", here.name);
+    assert_ne!(here.name, here.detail);
+}
+
+#[gpui_kit::test]
 fn in_use_remembers_each_toggle(cx: &mut TestAppContext) {
     let rig = rig(cx, &[], None, instant());
     let settings = &rig.storage.settings;
@@ -268,6 +279,8 @@ fn in_use_remembers_each_toggle(cx: &mut TestAppContext) {
         );
         let restored = cx.update(|cx| in_use::InUse::new(settings, cx));
         assert_eq!(restored.expanded, expanded);
+        // As at quit.
+        settings.flush().unwrap();
         let reopened =
             hushpen_store::settings::SettingsStore::open(&rig.storage.data.config_dir()).unwrap();
         assert_eq!(

@@ -79,8 +79,29 @@ this target from macOS. The four programs end in `.exe`.
 The MSVC linker embeds the Common Controls 6 dependency for the native window
 subclasses, including test programs. See [manifest dependencies](https://learn.microsoft.com/en-us/cpp/build/reference/manifestdependency-specify-manifest-dependencies).
 
+All programs link the Visual C++ runtime statically (`+crt-static` in
+`.cargo/config.toml`), because Windows does not include it. `package-verify`
+refuses a program that still needs the redistributable.
+
+`vendor/gpui-pre-windows` is the crates.io release with these changes, each
+marked `Hushpen patch` in the source:
+
+- The display thread sleeps while no window has something to draw. Without that
+  a still window uses about 3% of one CPU core.
+- `start_window_move` moves the window. The release does nothing there, so a
+  window with its own title bar stays where it is.
+- A pop-up opens without a window frame, which cut 16 pixels off its width.
+- A see-through window asks Windows for no accent color behind it, and its soft
+  layers blend instead of adding up.
+- A GPU comes before a CPU drawing driver, and the log names the one in use.
+- A minimized window keeps drawing after it comes back, at its new size.
+- A reset of the graphics driver no longer locks the app.
+- A window that opens hidden has its place and size from the start.
+
+Remove the copy when GPUI does all of this itself.
+
 Inference defaults to CPU, with `GGML_NATIVE=OFF` and an AVX2/FMA/F16C/BMI2
-baseline. The `vulkan` feature in the engine and LLM crates is optional and
+baseline. Setup and the app both say so on a processor without AVX2. The `vulkan` feature in the engine and LLM crates is optional and
 off by default. Windows supports Unload; it does not support Page out.
 
 Fetch the pinned Windows speech DLLs with:
@@ -128,6 +149,8 @@ Windows packages are unsigned: there is no Authenticode certificate.
 SmartScreen will warn. Update metadata still uses minisign and SHA-256.
 Setup installs download the verified setup, wait for Hushpen to exit,
 install silently, and relaunch. Portable copies show the release link.
+Setup writes every file under a temporary name first and swaps them at the
+end. If one file cannot be replaced, the old version comes back whole.
 
 The repository also provides a PowerShell installer for the latest release:
 

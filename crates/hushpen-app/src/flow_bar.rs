@@ -233,7 +233,8 @@ impl FlowBar {
     pub fn tick(&mut self, screen: Screen, cx: &mut Context<Self>) -> Option<Bounds<Pixels>> {
         let now = (self.clock)();
         let was_idle = self.props.state == BarState::Idle;
-        if !self.visible {
+        // A bar that shows stays on its screen, but follows it to a new scale or resolution.
+        if !self.visible || screen.origin == self.screen.origin {
             self.screen = screen;
         }
         self.follow_pointer(cx);

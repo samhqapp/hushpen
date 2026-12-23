@@ -3,7 +3,9 @@
 //! The file pins every downloadable model by size and sha256. The app trusts a model file only
 //! when it matches its entry here. Schema 2 adds each model's kind and the details the Models view
 //! shows; a schema 1 file, without them, still parses. A file may list the earlier pins it
-//! `replaces`, so the app updates an old copy instead of calling it damaged.
+//! `replaces`, so the app updates an old copy instead of calling it damaged. An entry may give
+//! other values for one processor under `processors`, by Rust's name for it such as `x86_64`:
+//! Kokoro does, because int8 convolutions are slow there.
 
 use serde_json::Value;
 use std::collections::HashSet;
@@ -258,9 +260,20 @@ pub fn phone_cleanup_memory(id: &str) -> Option<u64> {
 pub const RETIRED_LLM: &[&str] = &["gemma-4-e2b"];
 
 impl Catalog {
+    /// The catalog for the processor this program runs on.
     pub fn parse(json: &str) -> Result<Self, String> {
-        let root: Value = serde_json::from_str(json).map_err(|error| error.to_string())?;
+        Self::parse_for(json, std::env::consts::ARCH)
+    }
+
+    fn parse_for(json: &str, processor: &str) -> Result<Self, String> {
+        let mut root: Value = serde_json::from_str(json).map_err(|error| error.to_string())?;
         let schema = root.get("schema").and_then(Value::as_u64).unwrap_or(1);
+        for kind in ModelKind::ALL {
+            let list = root.get_mut(kind.list()).and_then(Value::as_array_mut);
+            for item in list.into_iter().flatten() {
+                use_values_for(processor, item);
+            }
+        }
         let catalog = Self {
             whisper: parse_list(&root, ModelKind::Speech, schema)?,
             llm: parse_list(&root, ModelKind::Cleanup, schema)?,
@@ -356,6 +369,17 @@ pub fn embedded() -> &'static Catalog {
             voice: Vec::new(),
         })
     })
+}
+
+/// Puts the values `item` gives for `processor` in place of its own.
+fn use_values_for(processor: &str, item: &mut Value) {
+    let values = item
+        .get_mut("processors")
+        .and_then(|processors| processors.get_mut(processor))
+        .map(Value::take);
+    if let (Some(item), Some(Value::Object(values))) = (item.as_object_mut(), values) {
+        item.extend(values);
+    }
 }
 
 /// The list of `kind`. Only the speech list is required, so a catalog from before cleanup or

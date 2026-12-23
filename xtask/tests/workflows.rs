@@ -118,6 +118,19 @@ fn the_dmg_mount_script_refuses_to_run_off_the_ci_runner() {
     assert!(text.contains(r#"[ "${GITHUB_ACTIONS:-}" != "true" ]"#));
 }
 
+/// The voice model once crashed its worker on every x86-64 build, and no suite loaded it there.
+#[test]
+fn ci_yml_runs_all_three_workers_with_a_real_model() {
+    let build = job(&source(workflows_dir().join("ci.yml")), "build");
+    for step in [
+        "cargo test --release -p hushpen-engine --features heavy",
+        "hushpen-llm --smoke",
+        "hushpen-tts --smoke",
+    ] {
+        assert!(build.contains(step), "{step} missing");
+    }
+}
+
 #[test]
 fn ci_yml_has_an_updater_suite_that_checks_the_update_from_a_test_feed() {
     let text = source(workflows_dir().join("ci.yml"));

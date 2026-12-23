@@ -98,7 +98,17 @@ impl PopUp {
 
     fn open(&mut self, bounds: Bounds<Pixels>, cx: &mut App) -> Option<Native> {
         let view = self.view.upgrade()?;
+        // Without a display, GPUI on Windows opens a window that lies on another screen on the
+        // primary one, at its default size.
+        let display_id = cfg!(target_os = "windows")
+            .then(|| cx.displays())
+            .and_then(|all| {
+                all.iter()
+                    .find(|display| display.bounds().contains(&bounds.center()))
+                    .map(|display| display.id())
+            });
         let options = |kind| WindowOptions {
+            display_id,
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: None,
             focus: false,

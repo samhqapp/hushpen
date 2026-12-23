@@ -1,6 +1,6 @@
 use super::{
     AppEvent, Config, Cue, DOUBLE_TAP_MS, Delivery, Effect, MIN_HOLD_MS, Mode, RECOVER_MS,
-    RowStatus, State, WARN_BEFORE_MAX_MS,
+    RowStatus, State, TYPED_HOLD_MS, WARN_BEFORE_MAX_MS,
 };
 use crate::error::ENGINE_NO_SPEECH;
 use crate::transcript::strip_blank_markers;
@@ -178,6 +178,18 @@ impl DictationMachine {
                 }
             },
             AppEvent::HoldArm => Vec::new(),
+            AppEvent::HoldTyped => {
+                self.tap_at = None;
+                self.pressed_at = None;
+                // Later than this the user dictates, and the key was a slip.
+                if self.run.state == State::Listening
+                    && self.run.mode == Mode::Hold
+                    && now.saturating_sub(self.started_at) < TYPED_HOLD_MS
+                {
+                    return self.discard(now);
+                }
+                Vec::new()
+            }
             AppEvent::HoldUp => {
                 if let Some(pressed) = self.pressed_at.take()
                     && self.run.state != State::Listening

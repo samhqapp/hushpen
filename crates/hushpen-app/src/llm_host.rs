@@ -234,7 +234,8 @@ pub fn wanted_load(
         path,
         family: None,
         gpu,
-        threads: cpus.clamp(1, 8),
+        // The threads of a model wait for each other, so one that shares its core stalls them all.
+        threads: hushpen_core::threads::auto_threads(cpus),
         idle: hushpen_core::idle::for_worker(
             settings,
             hushpen_core::idle::Worker::Cleanup,
@@ -350,6 +351,8 @@ mod tests {
         assert_eq!(wanted.threads, 8);
         let default_idle = wanted_load(&on("Qwen3.5-2B-Q4_K_M"), dir.path(), 2).unwrap();
         assert_eq!(default_idle.threads, 2);
+        let four_cores = wanted_load(&on("Qwen3.5-2B-Q4_K_M"), dir.path(), 4).unwrap();
+        assert_eq!(four_cores.threads, 3, "one core stays free for the rest");
     }
 
     #[test]

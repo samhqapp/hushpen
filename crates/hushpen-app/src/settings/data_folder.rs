@@ -33,19 +33,7 @@ impl Settings {
     /// The data folder row: the pick starts here. A running dictation keeps
     /// the button off so the move never copies a half-written recording.
     pub fn change_data_folder(&mut self, cx: &mut Context<Self>) {
-        if self.move_state != MoveState::Idle {
-            return;
-        }
-        if self.mic.read(cx).state() == crate::mic::CaptureState::Listening {
-            self.notice = Some("The microphone is recording. Stop the dictation first.".into());
-            cx.notify();
-            return;
-        }
-        if self.in_flight.as_ref().is_some_and(|busy| busy(cx)) {
-            self.notice = Some(
-                "A transcription is running. Wait for it to finish, then move the folder.".into(),
-            );
-            cx.notify();
+        if self.move_state != MoveState::Idle || self.move_refused(cx) {
             return;
         }
         self.move_state = MoveState::Choosing;
@@ -58,8 +46,24 @@ impl Settings {
         .detach();
     }
 
+    /// Whether a recording or a transcription is running. The notice says so.
+    fn move_refused(&mut self, cx: &mut Context<Self>) -> bool {
+        let reason = if self.mic.read(cx).state() == crate::mic::CaptureState::Listening {
+            "The microphone is recording. Stop the dictation first."
+        } else if self.in_flight.as_ref().is_some_and(|busy| busy(cx)) {
+            "A transcription is running. Wait for it to finish, then move the folder."
+        } else {
+            return false;
+        };
+        self.notice = Some(reason.into());
+        cx.notify();
+        true
+    }
+
     pub(super) fn finish_move(&mut self, picked: Option<PathBuf>, cx: &mut Context<Self>) {
-        let Some(target) = picked else {
+        // A dictation may have started while the folder picker was open.
+        let target = picked.filter(|_| !self.move_refused(cx));
+        let Some(target) = target else {
             self.move_state = MoveState::Idle;
             cx.notify();
             return;

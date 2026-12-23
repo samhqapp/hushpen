@@ -660,6 +660,24 @@ fn a_cancelled_picker_leaves_everything_as_it_was(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_transcription_that_started_during_the_pick_stops_the_move(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let target = rig._tmp.path().join("moved");
+    rig.settings.update(cx, |me, cx| {
+        me.move_state = MoveState::Choosing;
+        me.attach_in_flight(Rc::new(|_| true));
+        me.finish_move(Some(target.clone()), cx);
+    });
+    assert_eq!(read(cx, &rig, |me| me.move_state.clone()), MoveState::Idle);
+    assert!(
+        read(cx, &rig, |me| me.notice.clone())
+            .is_some_and(|notice| notice.contains("transcription"))
+    );
+    assert!(!target.exists());
+    assert_eq!(*rig.restarts.lock().unwrap(), 0);
+}
+
+#[gpui_kit::test]
 fn a_failed_move_shows_the_code_and_changes_nothing(cx: &mut TestAppContext) {
     let rig = rig(cx);
     let target = rig._tmp.path().join("occupied");

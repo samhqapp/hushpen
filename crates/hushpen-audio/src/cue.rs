@@ -214,10 +214,10 @@ fn pause_due(quiet: Duration) -> bool {
 impl Output {
     fn open(host: &cpal::Host) -> Option<Self> {
         let device = host.default_output_device()?;
-        let config = device
-            .default_output_config()
-            .map_err(|error| log::warn!("the output device has no usable format: {error}"))
-            .ok()?;
+        let (device, config) =
+            crate::host::with_config(host, device, |device| device.default_output_config())
+                .map_err(|error| log::warn!("the output device has no usable format: {error}"))
+                .ok()?;
         let playing = Arc::new(Mutex::new(Playing::default()));
         let failed = Arc::new(AtomicBool::new(false));
         let mut stream_config = config.config();
@@ -322,7 +322,9 @@ where
         },
         move |error| {
             log::debug!("cue output stream: {error}");
-            failed.store(true, Ordering::SeqCst);
+            if !crate::host::stream_goes_on(&error) {
+                failed.store(true, Ordering::SeqCst);
+            }
         },
         None,
     )
