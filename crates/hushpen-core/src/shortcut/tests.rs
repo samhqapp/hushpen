@@ -503,6 +503,7 @@ fn the_hold_key_sends_down_and_up_and_ignores_repeats() {
     });
     assert_eq!(app(engine.press(R_ALT)), [AppEvent::HoldDown]);
     assert_eq!(app(engine.press(R_ALT)), []);
+    assert_eq!(app(engine.press(Phys::Char('a'))), [AppEvent::HoldTyped]);
     assert_eq!(app(engine.press(Phys::Char('a'))), []);
     assert_eq!(app(engine.release(Phys::Char('a'))), []);
     assert_eq!(app(engine.release(R_ALT)), [AppEvent::HoldUp]);
@@ -605,6 +606,26 @@ fn the_hold_key_down_keeps_a_chord_from_firing_because_it_belongs_to_the_hold() 
     assert_eq!(app(engine.release(Phys::Char('v'))), []);
     assert_eq!(app(engine.release(L_CTRL)), []);
     assert_eq!(app(engine.release(R_ALT)), [AppEvent::HoldUp]);
+}
+
+#[test]
+fn a_character_typed_with_the_hold_key_is_reported_as_typing() {
+    let mut engine = Engine::new(defaults());
+    // AltGr+Q, "@" on a German keyboard.
+    assert_eq!(app(engine.press(R_ALT)), [AppEvent::HoldArm]);
+    assert_eq!(app(engine.press(Phys::Char('q'))), [AppEvent::HoldTyped]);
+    assert!(!engine.swallows(Phys::Char('q')), "the app gets the key");
+    assert_eq!(app(engine.release(Phys::Char('q'))), []);
+    assert_eq!(app(engine.release(R_ALT)), [AppEvent::HoldUp]);
+    // A key that was down before, and a hold with a main key, type nothing.
+    engine.press(Phys::Char('d'));
+    assert_eq!(app(engine.press(R_ALT)), [AppEvent::HoldDown]);
+    let mut engine = Engine::new(Bindings {
+        hold: Some(combo("F5", LINUX)),
+        ..Bindings::default()
+    });
+    engine.press(Phys::Named(Named::F(5)));
+    assert_eq!(app(engine.press(Phys::Char('q'))), []);
 }
 
 #[test]

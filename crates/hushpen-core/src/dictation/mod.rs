@@ -28,6 +28,8 @@ pub const DOUBLE_TAP_MS: u64 = 500;
 /// How long an armed hold waits for the rest of the Command Mode chord before it starts as a
 /// plain dictation. The start cue and the flow bar follow within this time of the key press.
 pub const ARM_WINDOW_MS: u64 = 120;
+/// A character key this soon after the hold key means the user types with it, as with AltGr.
+pub const TYPED_HOLD_MS: u64 = 1_000;
 /// Longest timed dictation. Zero in the setting means no automatic stop.
 pub const MAX_TIMED_MINUTES: u64 = 240;
 /// Paired devices allow another minute for the microphone tail and upload.
@@ -121,6 +123,9 @@ pub enum AppEvent {
     /// holds the start back for [`ARM_WINDOW_MS`] so the chord starts no session; the machine
     /// itself ignores it.
     HoldArm,
+    /// A character key joined the hold key: that press types (AltGr+Q is "@" on a German
+    /// keyboard), so it is no dictation and no tap.
+    HoldTyped,
     HoldUp,
     /// The Command Mode keys went down. A hold that already runs becomes the command.
     CommandDown,

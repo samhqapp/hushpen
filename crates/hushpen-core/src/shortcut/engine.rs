@@ -341,6 +341,22 @@ impl Engine {
                 && self.bindings.hands_free == Some(HandsFree::BuiltIn))
     }
 
+    /// Whether the hold key works as a typing key here: Right Alt is AltGr on most European
+    /// keyboards, and AltGr+Q is "@" on a German one. Shift may be down too.
+    fn hold_types(&self, key: Phys) -> bool {
+        matches!(key, Phys::Char(c) if c != ' ')
+            && self.hold_on
+            && !self.command_on
+            && self.bindings.hold.as_ref().is_some_and(|hold| {
+                hold.main().is_none()
+                    && self.down.iter().all(|phys| {
+                        *phys == key
+                            || matches!(phys, Phys::Modifier(Modifier::Shift, _))
+                            || uses(hold, *phys, &self.claimed)
+                    })
+            })
+    }
+
     pub fn press(&mut self, key: Phys) -> Vec<Output> {
         let recording = self.recorder.is_some();
         let out = self.press_key(key);
@@ -379,6 +395,9 @@ impl Engine {
             && self.bindings.hands_free == Some(HandsFree::BuiltIn)
         {
             out.push(Output::App(AppEvent::HandsFreeToggle));
+        }
+        if self.hold_types(key) {
+            out.push(Output::App(AppEvent::HoldTyped));
         }
         let custom = self.bindings.hands_free.as_ref().and_then(HandsFree::combo);
         press_toggle(

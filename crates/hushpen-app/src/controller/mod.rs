@@ -850,6 +850,12 @@ impl Controller {
             let _ = self.promote_armed(cx);
             return self.arm_hold(now, cx);
         }
+        if event == AppEvent::HoldTyped
+            && let Some(armed) = self.armed.take()
+        {
+            self.release_unused_capture(armed, cx);
+            return Ok(());
+        }
         // The chord key inside the window takes over the armed hold; anything else means the
         // hold goes on as a plain dictation first.
         let mut adopted = None;
