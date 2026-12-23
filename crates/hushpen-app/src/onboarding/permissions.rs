@@ -5,6 +5,7 @@ use super::{Mode, Onboarding};
 use crate::hook;
 use gpui_kit::{App, Context};
 use hushpen_core::onboarding::{Session, Step};
+use hushpen_core::os::Os;
 use hushpen_core::permission::{self, Access, Action, Check, CheckId, Facts, Permission};
 use std::time::Duration;
 
@@ -316,7 +317,11 @@ impl Onboarding {
             self.guide.follow(pane);
         }
         self.notice = opened.and_then(Result::err).map(|_| {
-            "System Settings could not be opened. Open Privacy and Security yourself.".to_owned()
+            match self.platform {
+                Os::Windows => "Settings could not be opened. Open Privacy & security yourself.",
+                _ => "System Settings could not be opened. Open Privacy and Security yourself.",
+            }
+            .to_owned()
         });
         cx.notify();
     }

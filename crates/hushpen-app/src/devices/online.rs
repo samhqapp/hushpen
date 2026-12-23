@@ -17,8 +17,13 @@ use gpui_kit::{
 use hushpen_core::online::Service;
 
 /// What leaves this computer, and what staying off it saves.
-pub(super) const MEMORY_NOTE: &str = "Running cleanup on a server or online saves memory on this \
-     Mac and can be faster on slower computers.";
+pub(super) const MEMORY_NOTE: &str = if cfg!(target_os = "macos") {
+    "Running cleanup on a server or online saves memory on this Mac and can be faster on slower \
+     computers."
+} else {
+    "Running cleanup on a server or online saves memory on this computer and can be faster on \
+     slower computers."
+};
 
 pub(super) fn privacy_note(service: Service) -> String {
     match service {

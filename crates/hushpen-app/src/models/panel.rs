@@ -3,7 +3,7 @@
 //! ([`super::sheet`]). The model step of onboarding draws the speech rows with the same builder
 //! ([`speech_rows`]).
 
-use super::remote::Phase;
+use super::remote::{Phase, THIS_COMPUTER_NAME};
 use super::{DELETE, INFO, ModelState, Models, PRIMARY, Row, SET_DEFAULT, search};
 use crate::hook;
 use crate::theme::{self, BODY, Palette, SECONDARY, StyledType, size, space};
@@ -284,7 +284,10 @@ fn device_picker(palette: Palette, models: &Entity<Models>, cx: &App) -> AnyElem
     let name = choices
         .iter()
         .find(|choice| choice.id == current)
-        .map_or_else(|| "This Mac".to_owned(), |choice| choice.name.clone());
+        .map_or_else(
+            || THIS_COMPUTER_NAME.to_owned(),
+            |choice| choice.name.clone(),
+        );
     let toggle = {
         let models = models.clone();
         move |_: &mut Window, cx: &mut App| {

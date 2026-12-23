@@ -12,7 +12,6 @@ use gpui_kit::{
     AnyElement, App, Entity, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
     px,
 };
-use hushpen_core::os::Os;
 use hushpen_core::remote::{DeviceKind, UnloadKind, UnloadRule, allowed_rules};
 use hushpen_store::settings::{RemoteDevice, Transport};
 
@@ -105,17 +104,7 @@ fn about(device: &RemoteDevice) -> String {
         Transport::Ssh { tunnel: true, .. } => "through SSH",
         Transport::Ssh { .. } => "added over SSH",
     };
-    format!("{} {kind} · {way}", system(device.device.os))
-}
-
-fn system(os: Os) -> &'static str {
-    match os {
-        Os::Mac => "macOS",
-        Os::Linux => "Linux",
-        Os::Windows => "Windows",
-        Os::Ios => "iOS",
-        Os::Android => "Android",
-    }
+    format!("{} {kind} · {way}", device.device.os.name())
 }
 
 fn rule_label(kind: UnloadKind) -> &'static str {

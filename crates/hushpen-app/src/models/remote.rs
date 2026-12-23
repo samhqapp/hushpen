@@ -8,9 +8,17 @@ use crate::hook;
 use crate::remote_models::Server;
 use gpui_kit::{Context, EventEmitter};
 use hushpen_core::catalog::{ModelEntry, ModelKind};
+use hushpen_core::os::Os;
 use hushpen_core::remote::manage::{HostFile, ModelsReply, ModelsRequest, Part};
 use hushpen_core::remote::{DeviceKind, Status, THIS_COMPUTER};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+/// What the picker calls the computer Hushpen runs on.
+pub(super) const THIS_COMPUTER_NAME: &str = if matches!(Os::current(), Os::Mac) {
+    "This Mac"
+} else {
+    "This computer"
+};
 
 /// The focus handles of the picker: the button, This Mac, the servers, and Add Device.
 pub(crate) const PICKER_SLOTS: usize = 10;
@@ -131,8 +139,12 @@ impl Models {
             });
         std::iter::once(Choice {
             id: THIS_COMPUTER.to_owned(),
-            name: "This Mac".to_owned(),
-            detail: "This computer".to_owned(),
+            name: THIS_COMPUTER_NAME.to_owned(),
+            detail: match Os::current() {
+                Os::Mac => "This computer",
+                os => os.name(),
+            }
+            .to_owned(),
             ready: true,
         })
         .chain(servers)

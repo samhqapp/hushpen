@@ -33,6 +33,17 @@ impl Os {
         }
     }
 
+    /// The name people know the system by.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Mac => "macOS",
+            Self::Linux => "Linux",
+            Self::Windows => "Windows",
+            Self::Ios => "iOS",
+            Self::Android => "Android",
+        }
+    }
+
     pub const fn capabilities(self, x11: bool, compositor: bool) -> Capabilities {
         match self {
             Self::Mac => Capabilities {
