@@ -214,11 +214,14 @@ fn options(
 ) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        titlebar: native_chrome.then(|| TitlebarOptions {
-            title: None,
+        // Linux and Windows get a window title, so window lists and tools that look for the app's
+        // window by name (such as the AppImage catalog test) find "Hushpen". macOS shows none.
+        titlebar: Some(TitlebarOptions {
+            title: (!native_chrome).then(|| "Hushpen".into()),
             appears_transparent: true,
             // The real button frame is read once the window is open (see `app.rs`).
-            traffic_light_position: Some(traffic_light_position(sizes::TRAFFIC_LIGHT)),
+            traffic_light_position: native_chrome
+                .then(|| traffic_light_position(sizes::TRAFFIC_LIGHT)),
         }),
         window_background: background(see_through),
         // GPUI asks Wayland for server decorations unless told otherwise, which adds the desktop
@@ -536,7 +539,6 @@ mod tests {
     #[test]
     fn linux_is_frameless_and_opaque_without_a_compositor() {
         let options = options(bounds(), false, false);
-        assert!(options.titlebar.is_none());
         assert_eq!(options.window_decorations, Some(WindowDecorations::Client));
         assert_eq!(
             options.window_background,
@@ -549,11 +551,21 @@ mod tests {
     #[test]
     fn linux_with_a_compositor_is_frameless_and_transparent() {
         let options = options(bounds(), false, true);
-        assert!(options.titlebar.is_none());
         assert_eq!(
             options.window_background,
             WindowBackgroundAppearance::Transparent
         );
+    }
+
+    #[test]
+    fn linux_and_windows_name_the_window_and_have_no_traffic_lights() {
+        let titlebar = options(bounds(), false, true)
+            .titlebar
+            .expect("a title for the window list");
+        assert_eq!(titlebar.title.as_deref(), Some("Hushpen"));
+        assert_eq!(titlebar.traffic_light_position, None);
+        let mac = options(bounds(), true, true).titlebar.unwrap();
+        assert_eq!(mac.title, None);
     }
 
     #[test]
