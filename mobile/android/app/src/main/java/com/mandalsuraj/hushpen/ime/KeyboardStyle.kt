@@ -39,8 +39,10 @@ internal class KeyboardStyle(
     val error: Color,
     val icon: Color,
     val popup: Color,
-    /** The chosen accent, menu row or emoji category. */
+    /** The chosen accent or menu row, on a popup. */
     val picked: Color,
+    /** The chosen emoji category, on the board. */
+    val tab: Color,
     val field: Color,
     /** The voice key and voice pill until the speech model is ready. */
     val waiting: Color,
@@ -66,6 +68,7 @@ internal class KeyboardStyle(
             icon = Color(0xFF3C3C43),
             popup = Color(0xFFFFFFFF),
             picked = Color(0xFFE4E4E6),
+            tab = Color(0xFFBDBFCA),
             field = Color(0xFFEFF0F5),
             waiting = Color(0xFFC4C5C9),
             onWaiting = Color(0xFF6C6C70),
@@ -88,6 +91,7 @@ internal class KeyboardStyle(
             icon = Color(0xFFD1D1D6),
             popup = Color(0xFF4A4A4B),
             picked = Color(0xFF6E6E71),
+            tab = Color(0xFF464648),
             field = Color(0xFF3B3B3C),
             waiting = Color(0xFF38383A),
             onWaiting = Color(0xFF98989D),

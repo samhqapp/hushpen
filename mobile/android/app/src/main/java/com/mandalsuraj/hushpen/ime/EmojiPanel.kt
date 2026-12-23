@@ -198,15 +198,14 @@ private fun Categories(board: Board, sections: List<EmojiSection>, current: Int,
         val pitch = (maxWidth / (sections.size + 1)).coerceAtLeast(CategoryPitch)
         val step = with(LocalDensity.current) { pitch.roundToPx() }
         LaunchedEffect(current, step) {
-            // The sticker page is the last icon. The chosen icon comes into view when it is outside.
-            val at = if (current < 0) sections.size else current
-            val left = at * step
+            // The sticker page is the first icon and has the number -1. The chosen icon comes into view when it is outside.
+            val left = (current + 1) * step
             if (left < scroll.value) scroll.animateScrollTo((left - step / 2).coerceAtLeast(0))
             else if (left + step > scroll.value + scroll.viewportSize) scroll.animateScrollTo(left + step * 3 / 2 - scroll.viewportSize)
         }
         Row(Modifier.fillMaxSize().edgeFade(scroll, vertical = false).horizontalScroll(scroll)) {
-            sections.forEachIndexed { index, section -> CategoryIcon(board, section.title, section.icon, current == index, pitch) { go(index) } }
             if (sections.isNotEmpty()) CategoryIcon(board, "Stickers", R.drawable.f7_sticker, current < 0, pitch) { emoji.stickers = true }
+            sections.forEachIndexed { index, section -> CategoryIcon(board, section.title, section.icon, current == index, pitch) { go(index) } }
         }
     }
 }
@@ -230,7 +229,7 @@ private fun CategoryIcon(board: Board, title: String, icon: Int, chosen: Boolean
             },
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(30.dp).background(if (chosen) style.picked else Color.Transparent, CircleShape), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(30.dp).background(if (chosen) style.tab else Color.Transparent, CircleShape), contentAlignment = Alignment.Center) {
             val tint = if (chosen) style.label else style.hint
             if (icon == 0) KeyLabel(":)", tint, 16.sp) else Icon(painterResource(icon), contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
         }
