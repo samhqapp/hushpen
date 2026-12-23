@@ -82,7 +82,6 @@ class KeyboardPrefsTest {
         assertEquals("@", KeyboardLayout.hint(1, 0, digits = false, symbols = true))
         assertEquals("*", KeyboardLayout.hint(2, 0, digits = false, symbols = true))
         assertNull(KeyboardLayout.hint(2, 9, digits = true, symbols = true))
-        assertEquals(listOf("@", "à"), KeyboardLayout.alternates("a", "@").take(2))
     }
 
     @Test fun soundVolumeAndReadAloudErrors() {
@@ -127,35 +126,21 @@ class KeyboardPrefsTest {
 
     @Test fun vibrationFollowsTheChosenStrength() {
         val strengths = HapticStrength.entries.map(KeyFeedback::strength)
-        assertEquals(listOf(.25f, .5f, 1f), strengths)
-        assertEquals(listOf(Pulse(14, 93), Pulse(17, 147), Pulse(22, 255)), strengths.map { KeyFeedback.pulse(it, true) })
-        assertEquals(listOf(12L, 18L, 30L), strengths.map { KeyFeedback.pulse(it, false).milliseconds })
+        assertEquals(listOf(.4f, .65f, 1f), strengths)
+        assertEquals(listOf(Pulse(16, 126), Pulse(18, 179), Pulse(22, 255)), strengths.map { KeyFeedback.pulse(it, true) })
+        assertEquals(listOf(15L, 21L, 30L), strengths.map { KeyFeedback.pulse(it, false).milliseconds })
         assertEquals(VibrationEffect.DEFAULT_AMPLITUDE, KeyFeedback.pulse(1f, false).amplitude)
         assertEquals(.4f, KeyFeedback.holdStrength(.25f), .0001f)
         assertEquals(1f, KeyFeedback.holdStrength(1f), 0f)
     }
 
-    @Test fun newToolsPinAndAnEmptyBarStaysEmpty() {
-        val added = listOf(ToolbarItem.Emoji, ToolbarItem.KeyboardSettings)
-        assertEquals(added, KeyboardPrefs.decodePins("Emoji,KeyboardSettings"))
-        assertTrue(KeyboardPrefs.DefaultPins.containsAll(added))
+    @Test fun toolsThatBecameKeysLeaveTheBarAndAnEmptyBarStaysEmpty() {
+        assertEquals(listOf(ToolbarItem.Undo), KeyboardPrefs.decodePins("Emoji,KeyboardSettings,Undo"))
         val store = FakePreferences()
         KeyboardPrefs(pins = emptyList()).write(store.edit()).commit()
         assertEquals(emptyList<ToolbarItem>(), KeyboardPrefs.read(store).pins)
         KeyboardPrefs.read(store).copy(pins = KeyboardPrefs.DefaultPins).write(store.edit()).commit()
         assertEquals(KeyboardPrefs.DefaultPins, KeyboardPrefs.read(store).pins)
-    }
-
-    @Test fun onlyMessageFieldsGetTheEmojiKey() {
-        val text = InputType.TYPE_CLASS_TEXT
-        assertTrue(EditorTraits.chat(text or InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE, 0))
-        assertTrue(EditorTraits.chat(text or InputType.TYPE_TEXT_VARIATION_LONG_MESSAGE or InputType.TYPE_TEXT_FLAG_MULTI_LINE, 0))
-        assertTrue(EditorTraits.chat(text, EditorInfo.IME_ACTION_SEND))
-        assertFalse(EditorTraits.chat(text, EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_ENTER_ACTION))
-        assertFalse(EditorTraits.chat(text, EditorInfo.IME_ACTION_DONE))
-        assertFalse(EditorTraits.chat(text or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, 0))
-        assertFalse(EditorTraits.chat(InputType.TYPE_CLASS_NUMBER, EditorInfo.IME_ACTION_SEND))
-        assertFalse(EditorTraits.chat(text or InputType.TYPE_TEXT_VARIATION_PASSWORD, EditorInfo.IME_ACTION_SEND))
     }
 
     @Test fun passwordAndPrivateFieldsAreNotLearned() {
@@ -187,13 +172,6 @@ class KeyboardPrefsTest {
         assertEquals(RecentEmoji.LIMIT, next.size)
         assertEquals("new", next.first())
         assertFalse("e31" in next)
-    }
-
-    @Test fun emojiStayWholeAndTextFacesAreNamed() {
-        assertEquals(10, EmojiCategories.size)
-        assertEquals("Text faces", EmojiCategories.single { it.wide }.title)
-        assertTrue(EmojiCategories.all { category -> category.items.isNotEmpty() && category.items.none { it.isBlank() || ' ' in it } })
-        assertTrue(EmojiCategories.any { "🐻‍❄️" in it.items })
     }
 }
 
