@@ -31,6 +31,10 @@ fn main() -> ExitCode {
             {
                 return ExitCode::FAILURE;
             }
+            if let Some(reason) = hushpen_platform::start_error::unsupported_cpu() {
+                hushpen_platform::start_error::report(reason);
+                return ExitCode::FAILURE;
+            }
             hushpen_app::app::run(hidden, show_window)
         }
     }

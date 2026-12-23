@@ -39,6 +39,7 @@ use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, Window, WindowOpti
 use hushpen_core::shortcut::Platform;
 use hushpen_core::update::Version;
 use hushpen_platform::keys::GlobalKeys;
+use hushpen_platform::start_error;
 use hushpen_platform::window::{WindowHandle, lock_chrome};
 use hushpen_store::data_dir::DataDir;
 use std::process::ExitCode;
@@ -85,7 +86,7 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
     let data = match DataDir::open(root) {
         Ok(data) => data,
         Err(error) => {
-            eprintln!("hushpen: could not open the data folder: {error}");
+            start_error::report(&format!("could not open the data folder: {error}"));
             return ExitCode::FAILURE;
         }
     };
@@ -93,7 +94,7 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
         Ok(Start::First(instance)) => instance,
         Ok(Start::AlreadyRunning) => return ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("hushpen: could not start: {error}");
+            start_error::report(&format!("could not start: {error}"));
             return ExitCode::FAILURE;
         }
     };
@@ -112,7 +113,9 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
     let storage = match storage::open(data) {
         Ok(storage) => Rc::new(storage),
         Err(error) => {
-            eprintln!("hushpen: could not open the data folder: {error}");
+            log::error!("could not open the data folder: {error}");
+            log::logger().flush();
+            start_error::report(&format!("could not open the data folder: {error}"));
             return ExitCode::FAILURE;
         }
     };
@@ -181,8 +184,17 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
             follow_worker_settings(cx, Rc::clone(&engine), Rc::clone(&llm), Arc::clone(&voice_models), Rc::clone(&storage));
             // Read inside the running app: the platform answer exists only then. A launch
             // behind the front app (`open -g`, a login item) must not activate the app.
+            let start_hidden = hidden
+                || storage
+                    .settings
+                    .get("startup.startHidden")
+                    .and_then(|value| value.as_bool())
+                    .unwrap_or(false);
+            // Windows puts a new window on the screen and in front at once, so a start that
+            // hides it must open it hidden, or it flashes and takes the focus at every login.
+            let opens_hidden = cfg!(target_os = "windows") && start_hidden;
             let launch = Launch::decide(
-                hushpen_platform::window::launched_in_background(),
+                opens_hidden || hushpen_platform::window::launched_in_background(),
                 show_window,
             );
             // Read before the window opens: its options follow the compositor.
@@ -190,7 +202,8 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
             let (handle, shell) = match open_main_window(cx, launch, &storage, None) {
                 Ok(opened) => opened,
                 Err(error) => {
-                    eprintln!("hushpen: could not open the window: {error:#}");
+                    log::error!("could not open the window: {error:#}");
+                    start_error::report(&format!("could not open the window: {error:#}"));
                     cx.quit();
                     return;
                 }
@@ -504,14 +517,7 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
             // with no `--show-window` puts the window away before the first paint; a pending
             // onboarding always shows it. On a background launch the show stays behind the
             // front app: a launch must never activate the app on its own.
-            let start_hidden = storage
-                .settings
-                .get("startup.startHidden")
-                .and_then(|value| value.as_bool())
-                .unwrap_or(false);
-            if (hidden || start_hidden || launch == Launch::Hidden)
-                && !onboarding.read(cx).active()
-            {
+            if (start_hidden || launch == Launch::Hidden) && !onboarding.read(cx).active() {
                 main_window::step_aside(cx);
             } else if launch == Launch::Hidden && onboarding.read(cx).active() {
                 main_window::show_unfocused(cx);
