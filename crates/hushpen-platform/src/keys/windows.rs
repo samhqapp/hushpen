@@ -4,22 +4,27 @@
 
 use super::hub::Hub;
 use super::{Reason, RecordSink, Sink, Unavailable};
+use crate::keyboard_layout::{OWN_KEYS, character};
 use hushpen_core::shortcut::{Bindings, Combo, Conflict, Key, Modifier, Named, Phys, Side};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
-use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::System::Threading::{
+    GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
+};
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyNameTextW, GetKeyboardLayout, HOT_KEY_MODIFIERS, MAPVK_VK_TO_VSC_EX, MOD_ALT,
-    MOD_CONTROL, MOD_SHIFT, MOD_WIN, MapVirtualKeyExW, RegisterHotKey, UnregisterHotKey,
+    GetAsyncKeyState, GetKeyNameTextW, GetKeyboardLayout, HOT_KEY_MODIFIERS, MAPVK_VK_TO_VSC_EX,
+    MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN, MapVirtualKeyExW, RegisterHotKey, UnregisterHotKey,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetMessageW, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED,
-    MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetWindowsHookExW, TranslateMessage,
-    UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    CallNextHookEx, DispatchMessageW, EVENT_SYSTEM_DESKTOPSWITCH, GetMessageW, HHOOK,
+    KBDLLHOOKSTRUCT, LLKHF_EXTENDED, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetTimer,
+    SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL,
+    WINEVENT_OUTOFCONTEXT, WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
 };
 
 pub(super) struct WindowsKeys {
@@ -28,9 +33,17 @@ pub(super) struct WindowsKeys {
     thread: std::thread::JoinHandle<()>,
 }
 
+/// How often the thread looks for a lost hook and for a lost key-up.
+const CHECK_MS: u32 = 5_000;
+/// The scan code of the Ctrl key that Windows adds before AltGr. Nobody pressed it.
+const ALTGR_CTRL: u32 = 0x21d;
+
 struct Listener {
     hub: Arc<Hub>,
-    down: HashMap<(u32, u32, bool), Phys>,
+    /// The keys that are down, each with whether its press stopped at Hushpen.
+    down: HashMap<(u32, u32, bool), (Phys, bool)>,
+    /// The hook ran since the last check.
+    heard: bool,
 }
 
 thread_local! {
@@ -139,22 +152,34 @@ fn run(hub: Arc<Hub>, ready: mpsc::SyncSender<Result<u32, Unavailable>>) {
         *slot.borrow_mut() = Some(Listener {
             hub,
             down: HashMap::new(),
+            heard: false,
         });
     });
-    // SAFETY: the callback is a static function in the current module. A low-level hook runs
-    // on this installing thread, which keeps pumping its message queue below.
-    let hook = unsafe {
-        GetModuleHandleW(None).and_then(|module| {
-            SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), Some(module.into()), 0)
-        })
-    };
-    let hook = match hook {
+    let mut hook = match install() {
         Ok(hook) => hook,
         Err(error) => {
             let _ = ready.send(Err(unavailable(error)));
             LISTENER.with(|slot| *slot.borrow_mut() = None);
             return;
         }
+    };
+    // SAFETY: all three act on this thread only. The event callback is a static function that
+    // runs from the message loop below, and Windows drops the timer with the thread.
+    let desktop = unsafe {
+        // Every key press on the PC waits for this thread, also when the processor is busy.
+        if let Err(error) = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) {
+            log::debug!("the keyboard hook keeps the normal priority: {error}");
+        }
+        SetTimer(None, 0, CHECK_MS, None);
+        SetWinEventHook(
+            EVENT_SYSTEM_DESKTOPSWITCH,
+            EVENT_SYSTEM_DESKTOPSWITCH,
+            None,
+            Some(desktop_switched),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT,
+        )
     };
     // SAFETY: this returns the identifier of the thread that owns the hook and message queue.
     if ready.send(Ok(unsafe { GetCurrentThreadId() })).is_ok() {
@@ -167,6 +192,10 @@ fn run(hub: Arc<Hub>, ready: mpsc::SyncSender<Result<u32, Unavailable>>) {
                 }
                 break;
             }
+            if message.message == WM_TIMER {
+                check(&mut hook);
+                continue;
+            }
             // SAFETY: GetMessage filled this message and these calls dispatch it on its owner.
             unsafe {
                 let _ = TranslateMessage(&message);
@@ -174,17 +203,90 @@ fn run(hub: Arc<Hub>, ready: mpsc::SyncSender<Result<u32, Unavailable>>) {
             }
         }
     }
-    // SAFETY: the hook was installed by this thread and has not been released.
-    if let Err(error) = unsafe { UnhookWindowsHookEx(hook) } {
-        log::warn!("the keyboard hook could not stop: {error}");
+    // SAFETY: both hooks were installed by this thread and have not been released.
+    unsafe {
+        let _ = UnhookWinEvent(desktop);
+        if let Err(error) = UnhookWindowsHookEx(hook) {
+            log::warn!("the keyboard hook could not stop: {error}");
+        }
     }
     LISTENER.with(|slot| {
         if let Some(listener) = slot.borrow_mut().take() {
-            for (_, key) in listener.down {
+            for (key, _) in listener.down.into_values() {
                 listener.hub.release(key);
             }
         }
     });
+}
+
+fn install() -> windows::core::Result<HHOOK> {
+    // SAFETY: the callback is a static function in the current module. A low-level hook runs
+    // on the installing thread, which keeps pumping its message queue.
+    unsafe {
+        let module = GetModuleHandleW(None)?;
+        SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), Some(module.into()), 0)
+    }
+}
+
+/// Lets every key go. A hold that was on ends, and its words are kept.
+fn let_go() {
+    LISTENER.with(|slot| {
+        if let Some(listener) = slot.borrow_mut().as_mut() {
+            listener.down.clear();
+            listener.hub.reset();
+        }
+    });
+}
+
+/// The lock screen and an administrator prompt have their own desktop, and a key let go there
+/// never reaches the hook: the recording would go on.
+unsafe extern "system" fn desktop_switched(
+    _hook: HWINEVENTHOOK,
+    _event: u32,
+    _window: HWND,
+    _object: i32,
+    _child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    if std::panic::catch_unwind(let_go).is_err() {
+        log::error!("the desktop switch callback panicked");
+    }
+}
+
+/// Windows removes a hook that answered late once too often, and does not say so. A key that
+/// was pressed while the hook heard nothing shows it.
+fn check(hook: &mut HHOOK) {
+    // SAFETY: a key-state query has no side effect but to clear the key's "pressed since the
+    // last query" bit, which is why every key is asked.
+    let state = |vk: u32| unsafe { GetAsyncKeyState(vk as i32) };
+    let pressed = (0x08..=0xfe).filter(|vk| state(*vk) & 1 != 0).count() > 0;
+    let (heard, stuck) = LISTENER.with(|slot| {
+        slot.borrow_mut()
+            .as_mut()
+            .map_or((true, false), |listener| {
+                let stuck = listener
+                    .down
+                    .iter()
+                    // A press that stopped at Hushpen never shows in the key state.
+                    .any(|((vk, ..), (_, swallowed))| !swallowed && state(*vk) >= 0);
+                (std::mem::take(&mut listener.heard), stuck)
+            })
+    });
+    if stuck {
+        let_go();
+    }
+    if heard || !pressed {
+        return;
+    }
+    match install() {
+        Ok(new) => {
+            // SAFETY: this thread installed the old hook. The call fails when Windows removed it.
+            let _ = unsafe { UnhookWindowsHookEx(std::mem::replace(hook, new)) };
+            log::debug!("the keyboard hook heard no key and was set again");
+        }
+        Err(error) => log::warn!("the keyboard hook could not be set again: {error}"),
+    }
 }
 
 unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -193,30 +295,30 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
         if matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP) {
             // SAFETY: Windows supplies a KBDLLHOOKSTRUCT for a nonnegative keyboard hook code.
             let event = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
-            if !event.flags.contains(LLKHF_INJECTED) {
+            // Keys from other programs count: a remapping tool sends the key it maps to.
+            if event.dwExtraInfo != OWN_KEYS && event.scanCode != ALTGR_CTRL {
                 let swallowed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     LISTENER.with(|slot| {
                         let mut listener = slot.borrow_mut();
                         let Some(listener) = listener.as_mut() else {
                             return false;
                         };
+                        listener.heard = true;
                         let extended = event.flags.contains(LLKHF_EXTENDED);
                         let id = (event.vkCode, event.scanCode, extended);
                         if matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN) {
-                            let key = *listener.down.entry(id).or_insert_with(|| {
-                                decode(
-                                    event.vkCode,
-                                    event.scanCode,
-                                    extended,
-                                    crate::keyboard_layout::character(event.vkCode),
-                                )
+                            let (key, stops) = listener.down.entry(id).or_insert_with(|| {
+                                let character = character(event.vkCode);
+                                let key = decode(event.vkCode, event.scanCode, extended, character);
+                                (key, false)
                             });
-                            listener.hub.press(key)
+                            *stops = listener.hub.press(*key);
+                            *stops
                         } else {
                             listener
                                 .down
                                 .remove(&id)
-                                .is_some_and(|key| listener.hub.release(key))
+                                .is_some_and(|(key, _)| listener.hub.release(key))
                         }
                     })
                 }));
