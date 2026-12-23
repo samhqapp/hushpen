@@ -1531,7 +1531,11 @@ fn handle_gpu_device_lost(
         text_system.handle_gpu_lost(&directx_devices)?;
     }
     if let Some(all_windows) = all_windows.upgrade() {
-        for window in all_windows.read().iter() {
+        // Hushpen patch: upstream kept the list locked while it waited for the UI thread to
+        // answer. A window that opened or closed at that moment waits for the list, so both
+        // threads stopped for good. A window that closed since only fails its message.
+        let windows = all_windows.read().clone();
+        for window in windows.iter() {
             unsafe {
                 SendMessageW(
                     window.as_raw(),
@@ -1542,7 +1546,7 @@ fn handle_gpu_device_lost(
             }
         }
         std::thread::sleep(std::time::Duration::from_millis(200));
-        for window in all_windows.read().iter() {
+        for window in windows.iter() {
             unsafe {
                 SendMessageW(
                     window.as_raw(),

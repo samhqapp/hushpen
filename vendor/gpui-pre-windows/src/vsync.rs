@@ -116,6 +116,26 @@ fn get_dwm_interval() -> Result<Duration> {
 
 #[inline]
 fn retrieve_duration(counts: u64, ticks_per_second: u64) -> Duration {
-    let ticks_per_microsecond = ticks_per_second / 1_000_000;
-    Duration::from_micros(counts / ticks_per_microsecond)
+    // Hushpen patch: upstream divided the ticks by 1,000,000 first. For a refresh rate, such as
+    // 60 ticks a second, that is 0, and the division by it ended the display thread.
+    if ticks_per_second == 0 {
+        return DEFAULT_VSYNC_INTERVAL;
+    }
+    let micros = u128::from(counts) * 1_000_000 / u128::from(ticks_per_second);
+    Duration::from_micros(micros as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refresh_rate_gives_the_length_of_a_frame() {
+        assert_eq!(retrieve_duration(1, 60), Duration::from_micros(16_666));
+        assert_eq!(
+            retrieve_duration(138_888, 10_000_000),
+            Duration::from_micros(13_888)
+        );
+        assert_eq!(retrieve_duration(1, 0), DEFAULT_VSYNC_INTERVAL);
+    }
 }
