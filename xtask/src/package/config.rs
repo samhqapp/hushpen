@@ -306,11 +306,13 @@ mod tests {
         };
         let text = appimage(&input);
         assert!(text.contains("[appimage]"));
-        assert!(text.contains(
-            "files = { \"/rt/libonnxruntime.so\" = \"usr/bin/libonnxruntime.so\", \
-             \"/w/io.github.surajmandalcell.hushpen.appdata.xml\" = \
-             \"usr/share/metainfo/io.github.surajmandalcell.hushpen.appdata.xml\" }"
-        ));
+        // Built like the config does it: Windows joins paths with a backslash.
+        let metainfo = work.join("io.github.surajmandalcell.hushpen.appdata.xml");
+        assert!(text.contains(&format!(
+            "files = {{ \"/rt/libonnxruntime.so\" = \"usr/bin/libonnxruntime.so\", {} = \
+             \"usr/share/metainfo/io.github.surajmandalcell.hushpen.appdata.xml\" }}",
+            quote_path(&metainfo)
+        )));
     }
 
     #[test]
