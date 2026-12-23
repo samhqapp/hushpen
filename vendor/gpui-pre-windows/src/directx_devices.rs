@@ -14,12 +14,11 @@ use windows::Win32::{
             D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext,
         },
         Dxgi::{
-            CreateDXGIFactory2, DXGI_CREATE_FACTORY_DEBUG, DXGI_CREATE_FACTORY_FLAGS,
-            IDXGIAdapter1, IDXGIFactory6,
+            CreateDXGIFactory2, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_CREATE_FACTORY_DEBUG,
+            DXGI_CREATE_FACTORY_FLAGS, IDXGIAdapter1, IDXGIFactory6,
         },
     },
 };
-use windows::core::Interface;
 
 pub(crate) fn try_to_recover_from_device_lost<T>(mut f: impl FnMut() -> Result<T>) -> Result<T> {
     (0..5)
@@ -112,14 +111,21 @@ fn get_adapter(
     ID3D11DeviceContext,
     D3D_FEATURE_LEVEL,
 )> {
-    for adapter_index in 0.. {
-        let adapter: IDXGIAdapter1 = unsafe { dxgi_factory.EnumAdapters(adapter_index)?.cast()? };
-        if let Ok(desc) = unsafe { adapter.GetDesc1() } {
-            let gpu_name = String::from_utf16_lossy(&desc.Description)
-                .trim_matches(char::from(0))
-                .to_string();
-            log::info!("Using GPU: {}", gpu_name);
-        }
+    // Hushpen patch: upstream took the first adapter that works and named each one it tried.
+    // Windows lists its software renderer too and can put it first, so every real GPU is tried
+    // before it, and the log names the adapter that draws.
+    let mut adapters = Vec::new();
+    while let Ok(adapter) = unsafe { dxgi_factory.EnumAdapters1(adapters.len() as u32) } {
+        let desc = unsafe { adapter.GetDesc1() }.unwrap_or_default();
+        let name = String::from_utf16_lossy(&desc.Description)
+            .trim_matches(char::from(0))
+            .to_string();
+        let software = desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0;
+        adapters.push((software, name, adapter));
+    }
+    adapters.sort_by_key(|(software, ..)| *software);
+
+    for (software, name, adapter) in adapters {
         // Check to see whether the adapter supports Direct3D 11 and create
         // the device if it does.
         let mut context: Option<ID3D11DeviceContext> = None;
@@ -132,11 +138,16 @@ fn get_adapter(
         )
         .log_err()
         {
+            if software {
+                log::warn!("Drawing on the CPU with {name}: no GPU supports Direct3D 11.");
+            } else {
+                log::info!("Drawing on the GPU: {name}");
+            }
             return Ok((adapter, device, context.unwrap(), feature_level));
         }
     }
 
-    unreachable!()
+    anyhow::bail!("No graphics adapter supports Direct3D 10.1 or newer")
 }
 
 #[inline]
