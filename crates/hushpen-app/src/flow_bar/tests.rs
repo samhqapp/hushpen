@@ -195,6 +195,19 @@ fn a_dictation_moves_the_bar_to_the_pointer_and_keeps_it_there(cx: &mut TestAppC
     );
 }
 
+/// At a larger scale the same screen holds fewer points, so the old place can lie outside it.
+#[gpui_kit::test]
+fn a_bar_that_shows_follows_its_screen_to_a_new_scale(cx: &mut TestAppContext) {
+    let bar = bar(cx, &["base"], "base");
+    bar.tick(cx).expect("the idle bar shows");
+    let larger = Screen {
+        origin: SCREEN.origin,
+        size: (853.0, 533.0),
+    };
+    let (x, y, width, height) = rect(bar.tick_on(larger, cx).unwrap());
+    assert_eq!((x + width / 2.0, y + height), (426.5, 501.0));
+}
+
 #[gpui_kit::test]
 fn a_bar_dragged_on_one_screen_keeps_its_spot_on_another(cx: &mut TestAppContext) {
     let bar = bar(cx, &["base"], "base");
