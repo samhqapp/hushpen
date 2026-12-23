@@ -148,11 +148,6 @@ pub fn add_sidebar_material(handle: WindowHandle, width: f64) -> Result<(), Chro
     match handle {
         #[cfg(target_os = "macos")]
         WindowHandle::AppKit(view) => sidebar_appkit::add(view, width),
-        #[cfg(target_os = "windows")]
-        WindowHandle::Win32(window) => {
-            let _ = width;
-            windows::add_sidebar_material(window)
-        }
         _ => {
             let _ = width;
             Ok(())
@@ -161,10 +156,10 @@ pub fn add_sidebar_material(handle: WindowHandle, width: f64) -> Result<(), Chro
 }
 
 /// Whether a compositor draws the screen, so a transparent window shows what is behind it
-/// instead of black. macOS and Wayland always composite; on X11 a compositor owns the
+/// instead of black. macOS, Windows, and Wayland always composite; on X11 a compositor owns the
 /// `_NET_WM_CM_S<screen>` selection.
 pub fn compositor_running() -> bool {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     return true;
     #[cfg(target_os = "linux")]
     {
@@ -176,8 +171,6 @@ pub fn compositor_running() -> bool {
             Session::NoDisplay => false,
         }
     }
-    #[cfg(target_os = "windows")]
-    return windows::mica_supported();
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     return false;
 }
@@ -211,8 +204,6 @@ pub fn sidebar_material(handle: WindowHandle) -> Option<&'static str> {
     match handle {
         #[cfg(target_os = "macos")]
         WindowHandle::AppKit(view) => sidebar_appkit::material(view),
-        #[cfg(target_os = "windows")]
-        WindowHandle::Win32(_) => windows::mica_supported().then_some("mica"),
         _ => None,
     }
 }

@@ -2,21 +2,15 @@
 
 use super::{ChromeError, Frame, Layout, Pointer, ScreenRect, SizeLimits};
 use std::mem::size_of;
-use std::sync::OnceLock;
-use windows::Wdk::System::SystemServices::RtlGetVersion;
 use windows::Win32::Foundation::{
     GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, SetLastError, WIN32_ERROR, WPARAM,
 };
-use windows::Win32::Graphics::Dwm::{
-    DWMSBT_MAINWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
-    DwmSetWindowAttribute,
-};
+use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
     MonitorFromPoint,
 };
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
-use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
 use windows::Win32::UI::Shell::{
@@ -160,22 +154,6 @@ fn set_style(handle: HWND, index: WINDOW_LONG_PTR_INDEX, value: isize) -> Result
     Ok(())
 }
 
-fn supports_mica(build: u32) -> bool {
-    build >= 22621
-}
-
-pub(super) fn mica_supported() -> bool {
-    static SUPPORTED: OnceLock<bool> = OnceLock::new();
-    *SUPPORTED.get_or_init(|| {
-        let mut version = OSVERSIONINFOW {
-            dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: The structure has the documented size and stays writable for the call.
-        unsafe { RtlGetVersion(&mut version).is_ok() && supports_mica(version.dwBuildNumber) }
-    })
-}
-
 fn dark_title_bar(handle: HWND) {
     let mut light: u32 = 1;
     let mut bytes = size_of::<u32>() as u32;
@@ -200,25 +178,6 @@ fn dark_title_bar(handle: HWND) {
             log::debug!("the title bar appearance could not be set: {error}");
         }
     }
-}
-
-pub(super) fn add_sidebar_material(window: usize) -> Result<(), ChromeError> {
-    let handle = hwnd(window)?;
-    dark_title_bar(handle);
-    if !mica_supported() {
-        return Ok(());
-    }
-    let backdrop = DWMSBT_MAINWINDOW.0;
-    // SAFETY: DWM reads the backdrop value synchronously for the live window.
-    unsafe {
-        DwmSetWindowAttribute(
-            handle,
-            DWMWA_SYSTEMBACKDROP_TYPE,
-            (&backdrop as *const i32).cast(),
-            size_of::<i32>() as u32,
-        )
-    }
-    .map_err(|error| fail("set the sidebar material", error))
 }
 
 fn show_as(window: usize, command: SHOW_WINDOW_CMD) -> Result<(), ChromeError> {
@@ -442,14 +401,5 @@ mod tests {
         assert_eq!(scale_for(&frame(1200, 500), 1.0, &two), 1.0);
         assert_eq!(scale_for(&frame(1200, 500), 2.0, &two), 2.0);
         assert_eq!(scale_for(&frame(-900, 0), 1.5, &two), 1.5);
-    }
-
-    #[test]
-    fn mica_starts_at_windows_11_22h2() {
-        assert!(!supports_mica(19045));
-        assert!(!supports_mica(22000));
-        assert!(!supports_mica(22620));
-        assert!(supports_mica(22621));
-        assert!(supports_mica(26100));
     }
 }

@@ -67,7 +67,8 @@ impl Os {
                 metal: false,
                 global_keys: true,
                 paste: true,
-                translucent: compositor,
+                // A see-through window lets the desktop show in the sidebar and at the edges.
+                translucent: false,
                 overlay_translucent: true,
             },
             Self::Ios | Self::Android => Capabilities {
@@ -131,7 +132,7 @@ mod tests {
                 let windows = Os::Windows.capabilities(x11, compositor);
                 assert_eq!(
                     (windows.translucent, windows.overlay_translucent),
-                    (compositor, true)
+                    (false, true)
                 );
             }
         }
