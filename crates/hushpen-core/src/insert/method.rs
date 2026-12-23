@@ -188,11 +188,23 @@ pub fn choose_mac(bundle_id: &str, overrides: &Overrides) -> Method {
     }
 }
 
-/// Windows terminal windows use Ctrl+Shift+V. A setting wins over the table.
+/// Whether the target is the classic Windows console, the window of cmd.exe and powershell.exe
+/// outside Windows Terminal.
+pub fn is_windows_console(classes: &[String]) -> bool {
+    classes
+        .iter()
+        .any(|class| class.eq_ignore_ascii_case("ConsoleWindowClass"))
+}
+
+/// Windows terminal windows use Ctrl+Shift+V. In the classic console and in Git Bash those keys
+/// are off until the user turns them on, and Shift+Insert works. A setting wins over the table.
 pub fn choose_windows(classes: &[String], overrides: &Overrides) -> Method {
     overrides.find(classes).unwrap_or_else(|| {
+        let is_mintty = |class: &String| class.eq_ignore_ascii_case("mintty.exe");
         Method::Paste(
-            if classes
+            if is_windows_console(classes) || classes.iter().any(is_mintty) {
+                Chord::ShiftInsert
+            } else if classes
                 .iter()
                 .any(|class| windows_terminal(&class.to_lowercase()))
             {
@@ -350,11 +362,25 @@ mod tests {
     #[test]
     fn windows_terminals_get_the_terminal_chord_and_never_undo() {
         for terminal in WINDOWS_TERMINALS {
-            let names = classes(&[&terminal.to_uppercase()]);
-            assert!(is_terminal(&names), "{terminal}");
+            assert!(
+                is_terminal(&classes(&[&terminal.to_uppercase()])),
+                "{terminal}"
+            );
+        }
+        for (names, chord) in [
+            (
+                ["WindowsTerminal.exe", "CASCADIA_HOSTING_WINDOW_CLASS"],
+                Chord::CtrlShiftV,
+            ),
+            (["alacritty.exe", "Window Class"], Chord::CtrlShiftV),
+            (["cmd.exe", "ConsoleWindowClass"], Chord::ShiftInsert),
+            (["ssh.exe", "ConsoleWindowClass"], Chord::ShiftInsert),
+            (["mintty.exe", "mintty"], Chord::ShiftInsert),
+        ] {
             assert_eq!(
-                choose_windows(&names, &Overrides::default()),
-                Method::Paste(Chord::CtrlShiftV)
+                choose_windows(&classes(&names), &Overrides::default()),
+                Method::Paste(chord),
+                "{names:?}"
             );
         }
         let names = classes(&["notepad.exe"]);

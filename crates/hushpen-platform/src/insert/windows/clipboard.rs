@@ -1,9 +1,9 @@
 //! A clipboard owner whose delayed Unicode format records a target read.
 
-use super::{Target, chord_keys, focused_field, process_id, same_target, send_keys};
+use super::{Target, chord_keys, console_paste, focused_field, process_id, same_target, send_keys};
 use hushpen_core::insert::flow::{Backend, ChordError, Receipts};
 use hushpen_core::insert::guard::Block;
-use hushpen_core::insert::{Chord, Selection};
+use hushpen_core::insert::{Chord, Selection, is_windows_console};
 use std::cell::RefCell;
 use std::mem::size_of;
 use std::sync::OnceLock;
@@ -290,6 +290,9 @@ impl Backend for Board {
             return Err(ChordError::Unavailable);
         }
         self.state.get_mut().sent_at = Some(super::super::mono_ms());
+        if chord == Chord::ShiftInsert && is_windows_console(&self.target.classes) {
+            return console_paste(&self.target);
+        }
         send_keys(&self.target, chord_keys(chord))
     }
 

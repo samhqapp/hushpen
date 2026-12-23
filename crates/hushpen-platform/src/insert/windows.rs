@@ -11,7 +11,7 @@ use hushpen_core::insert::flow::{self, ChordError, Request, Step};
 use hushpen_core::insert::{Chord, Overrides, Report, choose_windows, is_terminal};
 use std::mem::size_of;
 use std::sync::Mutex;
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::Security::{
     GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TOKEN_MANDATORY_LABEL,
     TOKEN_QUERY, TokenIntegrityLevel,
@@ -32,7 +32,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId,
+    GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, PostMessageW, WM_SYSCOMMAND,
 };
 use windows::core::PWSTR;
 
@@ -280,8 +280,9 @@ fn input(key: VIRTUAL_KEY, up: bool) -> INPUT {
     if up {
         flags |= KEYEVENTF_KEYUP;
     }
-    // Without the flag Windows takes the right Alt key for the left one.
-    if [VK_RMENU, VK_LWIN, VK_RWIN].contains(&key) {
+    // Without the flag Windows takes the right Alt key for the left one, and Insert for the 0 of
+    // the number pad.
+    if [VK_RMENU, VK_LWIN, VK_RWIN, VK_INSERT].contains(&key) {
         flags |= KEYEVENTF_EXTENDEDKEY;
     }
     INPUT {
@@ -348,6 +349,26 @@ fn send_keys(target: &Target, keys: &[VIRTUAL_KEY]) -> Result<(), ChordError> {
     // SAFETY: The recovery releases only the keys this operation attempted to press.
     let _ = unsafe { SendInput(&released, size_of::<INPUT>() as i32) };
     Err(ChordError::Unavailable)
+}
+
+/// Paste in the classic console's own menu. While a program such as ssh or vim reads the keys
+/// raw, the console hands it every paste key, and only this command still pastes.
+fn console_paste(target: &Target) -> Result<(), ChordError> {
+    const ID_CONSOLE_PASTE: usize = 0xfff1;
+    target_integrity(target)?;
+    let now = focus();
+    let window = now.window.filter(|_| same_target(target, &now));
+    let hwnd = HWND(window.ok_or(ChordError::Unavailable)? as usize as *mut _);
+    // SAFETY: The message carries no pointer, and a window that closed only fails the call.
+    unsafe {
+        PostMessageW(
+            Some(hwnd),
+            WM_SYSCOMMAND,
+            WPARAM(ID_CONSOLE_PASTE),
+            LPARAM(0),
+        )
+    }
+    .map_err(|_| ChordError::Unavailable)
 }
 
 fn chord_keys(chord: Chord) -> &'static [VIRTUAL_KEY] {
