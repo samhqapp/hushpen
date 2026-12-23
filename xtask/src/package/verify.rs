@@ -479,6 +479,11 @@ fn verify_zip(
     Ok(problems)
 }
 
+/// The build machine always has these DLLs, so running the program there proves nothing.
+fn needs_visual_cpp(program: &[u8]) -> bool {
+    !crate::release_check::scan_bytes(program, &["VCRUNTIME140", "MSVCP140"]).is_empty()
+}
+
 fn verify_windows_folder(dir: &Path, version: &str, kind: &str) -> Result<Vec<String>, String> {
     let mut problems = Vec::new();
     for binary in BINARIES {
@@ -486,6 +491,15 @@ fn verify_windows_folder(dir: &Path, version: &str, kind: &str) -> Result<Vec<St
         if let Err(error) = crate::release_check::check_binary(&path) {
             problems.push(error);
         }
+        let bytes = fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        need(
+            &mut problems,
+            !needs_visual_cpp(&bytes),
+            format!(
+                "{binary}.exe needs the Visual C++ Redistributable, which Windows does not include: \
+                 build it with +crt-static (.cargo/config.toml)"
+            ),
+        );
         check_version_line(&path, version, &mut problems);
     }
     need(
@@ -558,6 +572,61 @@ fn check_windows_manifest(
     Ok(())
 }
 
+/// Runs setup over the install while one file is locked. The old files must all come back.
+fn verify_failed_update(setup: &Path, install: &Path) -> Result<Vec<String>, String> {
+    let mut problems = Vec::new();
+    let old = install.join("hushpen.exe");
+    fs::write(&old, b"the old version")
+        .map_err(|e| format!("cannot mark {}: {e}", old.display()))?;
+    let mut open = fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_SHARE_READ: others can read the file but not rename it.
+        open.share_mode(1);
+    }
+    let locked = open
+        .open(install.join(NOTICES))
+        .map_err(|e| format!("cannot lock {NOTICES}: {e}"))?;
+    let update = Command::new(setup)
+        .arg("/S")
+        .output()
+        .map_err(|e| format!("cannot run setup over a locked file: {e}"))?;
+    drop(locked);
+    need(
+        &mut problems,
+        !update.status.success(),
+        "Windows setup reported success with a locked file",
+    );
+    need(
+        &mut problems,
+        fs::read(&old).is_ok_and(|bytes| bytes == b"the old version"),
+        "a failed Windows update did not bring the old version back",
+    );
+    let left = fs::read_dir(install)
+        .map_err(|e| format!("cannot list {}: {e}", install.display()))?
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".new") || name.ends_with(".old"))
+        .collect::<Vec<_>>();
+    need(
+        &mut problems,
+        left.is_empty(),
+        format!("a failed Windows update left {}", left.join(", ")),
+    );
+    capture(
+        Command::new(setup).arg("/S"),
+        "Windows setup /S after a failed update",
+    )?;
+    need(
+        &mut problems,
+        fs::read(&old).is_ok_and(|bytes| bytes.starts_with(b"MZ")),
+        "Windows setup did not update after a failed update",
+    );
+    Ok(problems)
+}
+
 fn verify_nsis(artifact: &Path, scratch: &Path, version: &str) -> Result<Vec<String>, String> {
     if Target::host()? != Target::WindowsX64 {
         return Err("Windows setup must be verified on Windows".into());
@@ -586,6 +655,7 @@ fn verify_nsis(artifact: &Path, scratch: &Path, version: &str) -> Result<Vec<Str
         .map_err(|e| format!("cannot resolve setup check folder: {e}"))?;
     capture(Command::new(&setup).arg("/S"), "Windows setup /S")?;
     let result = verify_windows_folder(&install, version, "windows-setup");
+    problems.extend(verify_failed_update(&setup, &install)?);
     let helper = scratch.join("uninstall.exe");
     super::copy(&install.join("uninstall.exe"), &helper)?;
     let mut uninstall = Command::new(&helper);
@@ -921,6 +991,13 @@ mod tests {
         let error = verify_zip(&artifact, &dir, "2.4.0", Target::WindowsX64, &dir).unwrap_err();
         assert!(error.contains("is not a ZIP archive"), "{error}");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_program_that_needs_the_visual_cpp_redistributable_is_found() {
+        assert!(needs_visual_cpp(b"\0KERNEL32.dll\0VCRUNTIME140_1.dll\0"));
+        assert!(needs_visual_cpp(b"\0MSVCP140.dll\0"));
+        assert!(!needs_visual_cpp(b"\0KERNEL32.dll\0bcrypt.dll\0"));
     }
 
     #[test]

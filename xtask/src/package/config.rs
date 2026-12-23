@@ -349,6 +349,16 @@ mod tests {
         assert!(template.contains("InstallDir \"$LOCALAPPDATA\\Programs\\${PRODUCT}\""));
         assert!(!template.contains("RMDir /r"));
         assert!(!template.contains("HKLM"));
+        // NSIS has no $" escape: it kept the dollar signs, and Settings could not uninstall.
+        assert!(!template.contains("$\""));
+        assert!(template.contains("\"UninstallString\" '\"$INSTDIR\\uninstall.exe\"'"));
+        // No file may go straight to its final name: a failed update must leave the old version.
+        for line in template.lines().filter(|line| line.contains("File /a")) {
+            assert!(line.contains(".new\" "), "{line}");
+        }
+        assert!(template.contains("!insertmacro EachFile Undo"));
+        // The value crates/hushpen-platform/src/login_item/windows.rs writes.
+        assert!(template.contains("$0 == '\"$INSTDIR\\hushpen.exe\" --hidden'"));
     }
 
     #[test]
