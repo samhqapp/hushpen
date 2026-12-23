@@ -8,7 +8,9 @@ SetCompressor /SOLID lzma
 
 !define PRODUCT "{{product_name}}"
 !define VERSION "{{version}}"
-!define APPKEY "Software\{{manufacturer}}\${PRODUCT}"
+; A backslash right before two braces makes the packager keep the braces as text. Setups up to
+; 2.7.2 did that: they left this key behind, and their uninstall kept every file but two.
+!define STRAYKEY "Software\{{manufacturer}}"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT}"
 !define RUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"
 
@@ -49,7 +51,7 @@ Function .onInit
   SetShellVarContext current
   SetRegView 64
   ${If} $INSTDIR == "$LOCALAPPDATA\Programs\${PRODUCT}"
-    ReadRegStr $0 HKCU "${APPKEY}" ""
+    ReadRegStr $0 HKCU "${UNINSTKEY}" "InstallLocation"
     ${If} $0 != ""
       StrCpy $INSTDIR $0
     ${EndIf}
@@ -114,6 +116,10 @@ FunctionEnd
   {{/each}}
 !macroend
 
+!macro DeleteFile NAME
+  Delete "$INSTDIR\${NAME}"
+!macroend
+
 !macro DeleteNew NAME
   Delete "$INSTDIR\${NAME}.new"
 !macroend
@@ -166,9 +172,6 @@ Section Install
     SetErrorLevel 1
     Abort
   ${EndIf}
-  {{#each resources_dirs}}
-  CreateDirectory "$INSTDIR\{{this}}"
-  {{/each}}
   !insertmacro EachFile DeleteOld
   ClearErrors
   StrCpy $R9 0
@@ -190,11 +193,11 @@ Section Install
     Abort
   ${EndIf}
   !insertmacro EachFile DeleteOld
+  DeleteRegKey HKCU "${STRAYKEY}"
   ClearErrors
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateDirectory "$SMPROGRAMS\${PRODUCT}"
   CreateShortcut "$SMPROGRAMS\${PRODUCT}\${PRODUCT}.lnk" "$INSTDIR\hushpen.exe"
-  WriteRegStr HKCU "${APPKEY}" "" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayName" "${PRODUCT}"
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINSTKEY}" "Publisher" "{{manufacturer}}"
@@ -218,18 +221,14 @@ Section Uninstall
   !insertmacro CheckApp
   !insertmacro EachFile DeleteOld
   ClearErrors
-  Delete "$INSTDIR\hushpen.exe"
-  {{#each resources}}
-  Delete "$INSTDIR\{{this}}"
-  {{/each}}
-  {{#each binaries}}
-  Delete "$INSTDIR\{{this}}"
-  {{/each}}
+  !insertmacro EachFile DeleteFile
   Delete "$INSTDIR\uninstall.exe"
   ${If} ${Errors}
     SetErrorLevel 1
     Abort
   ${EndIf}
+  ; Windows keeps a folder that a program is in.
+  SetOutPath "$TEMP"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\${PRODUCT}\${PRODUCT}.lnk"
   RMDir "$SMPROGRAMS\${PRODUCT}"
@@ -239,5 +238,4 @@ Section Uninstall
     DeleteRegValue HKCU "${RUNKEY}" "${PRODUCT}"
   ${EndIf}
   DeleteRegKey HKCU "${UNINSTKEY}"
-  DeleteRegKey HKCU "${APPKEY}"
 SectionEnd

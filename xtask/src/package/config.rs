@@ -352,6 +352,8 @@ mod tests {
         // NSIS has no $" escape: it kept the dollar signs, and Settings could not uninstall.
         assert!(!template.contains("$\""));
         assert!(template.contains("\"UninstallString\" '\"$INSTDIR\\uninstall.exe\"'"));
+        // The packager fills in no name after a backslash: uninstall deleted nothing.
+        assert_eq!(template.matches("\\{{").count(), 1, "only STRAYKEY");
         // No file may go straight to its final name: a failed update must leave the old version.
         for line in template.lines().filter(|line| line.contains("File /a")) {
             assert!(line.contains(".new\" "), "{line}");

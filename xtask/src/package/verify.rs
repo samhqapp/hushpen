@@ -676,8 +676,8 @@ fn verify_nsis(artifact: &Path, scratch: &Path, version: &str) -> Result<Vec<Str
     }
     need(
         &mut problems,
-        !install.join("hushpen.exe").exists(),
-        "Windows uninstall left the app executable",
+        !install.exists(),
+        "Windows uninstall left files in its folder",
     );
     let blocked = scratch.join("blocked install");
     fs::write(&blocked, b"blocked installation")
