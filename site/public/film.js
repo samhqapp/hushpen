@@ -54,8 +54,9 @@
     loud();
   });
   vol.addEventListener('input', () => { chosen = true; mute(vol.value === '0'); v.volume = level(); });
-  box.addEventListener('pointerenter', () => {
-    if (chosen || v.paused || touch) return;
+  // A tap also enters: on a touchscreen laptop the sound would come on here, and the click right after would pause it
+  box.addEventListener('pointerenter', e => {
+    if (chosen || v.paused || e.pointerType !== 'mouse') return;
     if (navigator.userActivation?.hasBeenActive) return loud();
     hint = true; show();
   });
