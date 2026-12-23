@@ -1,12 +1,13 @@
-/* The launch film under the headline. Its only control is the sound pill, which shrinks to an icon. */
+/* The launch film under the headline. Its only control is the sound pill, which shrinks to an icon and turns into replay at the end. */
 .film { position: relative; margin-top: 56px; aspect-ratio: 16 / 9; border-radius: 26px; overflow: hidden; background: #fff; box-shadow: 0 0 0 .5px var(--line2); isolation: isolate; animation: in 1s var(--ease) .15s both; }
-.film video { display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.film video { display: block; width: 100%; height: 100%; object-fit: cover; cursor: pointer; }
+.film video:focus-visible { outline: none; opacity: .92; }
 .film-s { position: absolute; right: 16px; bottom: 16px; display: flex; align-items: center; height: 40px; border-radius: 99px; background: rgba(17, 17, 17, .82); color: #fff; }
 .film-s button { display: flex; align-items: center; height: 40px; padding: 0 11px; border: 0; border-radius: 99px; background: none; color: inherit; font: 600 14px/1 var(--sans); cursor: pointer; }
 .film-s button:focus-visible { outline: none; background: rgba(255, 255, 255, .22); }
 .film-s svg { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.film-s .on, .film-s.loud .off { display: none; }
-.film-s.loud .on { display: inline; }
+.film-s .on, .film-s .re, .film-s.loud .off, .film-s.end :is(.sp, .on, .off, input) { display: none; }
+.film-s.loud:not(.end) .on, .film-s.end .re { display: inline; }
 .film-s span, .film-s input { max-width: 0; opacity: 0; overflow: hidden; white-space: nowrap; transition: max-width .45s var(--ease), margin .45s var(--ease), opacity .25s; }
 .film-s:not(.small) span { max-width: 130px; margin: 0 5px 0 8px; opacity: 1; }
 .film-s input { -webkit-appearance: none; appearance: none; width: 88px; height: 40px; margin: 0; background: none; cursor: pointer; }
