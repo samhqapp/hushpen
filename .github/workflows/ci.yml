@@ -269,6 +269,31 @@ jobs:
         if: (inputs.suite == 'engine' || inputs.suite == 'full') && matrix.target == 'macos-arm64'
         continue-on-error: true
         run: ./target/release/hushpen-llm --smoke models/Qwen3.5-0.8B-Q4_K_M.gguf --gpu --plumbing
+      - name: Cache the voice smoke model
+        if: inputs.suite == 'engine' || inputs.suite == 'full'
+        id: voice-cache
+        uses: actions/cache@v4
+        with:
+          path: models/kokoro-82m-int8
+          key: kokoro-82m-int8-${{ hashFiles('assets/models.json') }}
+      # ONNX Runtime picks its code by processor, so a model that loads on one target can crash
+      # the worker on another.
+      - name: Voice smoke (CPU, 2 threads)
+        if: inputs.suite == 'engine' || inputs.suite == 'full'
+        run: |
+          sha=(shasum -a 256)
+          if [ "$RUNNER_OS" = Windows ]; then sha=(sha256sum); fi
+          dir=models/kokoro-82m-int8
+          mkdir -p "$dir"
+          jq -r '.. | objects | select(.id? == "kokoro-82m-int8") | .files[] | [.sha256, .file, .url] | @tsv' \
+            assets/models.json | tr -d '\r' > voice-files.tsv
+          test -s voice-files.tsv
+          while read -r sum file url; do
+            [ -f "$dir/$file" ] || curl -fsSL --retry 3 -o "$dir/$file" "$url"
+            echo "$sum  $dir/$file" | "${sha[@]}" -c -
+          done < voice-files.tsv
+          cargo xtask tts-runtime --dir target/release
+          ./target/release/hushpen-tts --smoke "$dir" --threads 2 --out voice-smoke.wav
 
   # The installers for each target, named as in the mission's release notes, checked one by one
   # by `xtask package-verify`. On macos-15 CI=true lets cargo-packager build the dmg; the dmg
