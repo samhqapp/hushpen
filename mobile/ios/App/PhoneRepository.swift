@@ -8,8 +8,6 @@ struct PhoneSnapshot: Sendable {
     let selectedCleanupModel: String
     let cleanupEnabled: Bool
     let systemAvailable: Bool
-    let pairedClients: [PairedDesktop]
-    let allowedRules: [HostUnloadRule]
     let details: [String: ModelDetails]
 }
 
@@ -22,7 +20,6 @@ private struct PhoneSettings: Codable {
 final class PhoneRepository: @unchecked Sendable {
     let catalog: ModelRepository
     let engine: Engine
-    let host: Host
     let system: SystemCleanup
     let localCleanup: LocalCleanup
     let nativeSystem: NativeSystemLlm
@@ -33,7 +30,7 @@ final class PhoneRepository: @unchecked Sendable {
     private let lock = NSLock()
     private let speech = NSLock()
 
-    init(data: URL, name: String, physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) throws {
+    init(data: URL, physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) throws {
         self.data = data
         settingsURL = data.appendingPathComponent("config/phone.json")
         if FileManager.default.fileExists(atPath: settingsURL.path) {
@@ -58,8 +55,6 @@ final class PhoneRepository: @unchecked Sendable {
         nativeSystem = NativeSystemLlm(enabled: settings.cleanup)
         system = SystemCleanup(system: nativeSystem)
         system.setLocal(local: settings.cleanup ? localCleanup : nil)
-        host = try Host(engine: engine, name: name, system: system)
-        host.setForeground(foreground: false)
         try Self.protectHistory(in: data)
         history = try History(dataDir: data.path)
         try Self.protectHistory(in: data)
@@ -82,12 +77,11 @@ final class PhoneRepository: @unchecked Sendable {
     }
 
     static func open() async throws -> PhoneRepository {
-        let name = await MainActor.run { String(UIDevice.current.name.prefix(32)) }
-        return try await Task.detached {
+        try await Task.detached {
             let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
             let sessions = FileManager.default.temporaryDirectory.appendingPathComponent("dictation", isDirectory: true)
             if FileManager.default.fileExists(atPath: sessions.path) { try FileManager.default.removeItem(at: sessions) }
-            let repository = try PhoneRepository(data: base.appendingPathComponent("hushpen", isDirectory: true), name: name)
+            let repository = try PhoneRepository(data: base.appendingPathComponent("hushpen", isDirectory: true))
             #if DEBUG
             if let source = ProcessInfo.processInfo.environment["HUSHPEN_TEST_MODEL"] {
                 let target = repository.data.appendingPathComponent("models/whisper/ggml-base-q5_1.bin")
@@ -121,7 +115,6 @@ final class PhoneRepository: @unchecked Sendable {
                 models: models, selectedModel: selectedModel,
                 selectedCleanupModel: selectedCleanupModel,
                 cleanupEnabled: nativeSystem.enabled, systemAvailable: system.available(),
-                pairedClients: host.pairedClients(), allowedRules: host.allowedUnloadRules(),
                 details: Dictionary(uniqueKeysWithValues: models.compactMap { model in
                     catalog.details(id: model.id).map { (model.id, $0) }
                 })
@@ -186,7 +179,7 @@ final class PhoneRepository: @unchecked Sendable {
         let task = Task.detached { [self] in
             try speech.withLock {
                 defer {
-                    do { try host.releaseLocalModel() }
+                    do { try engine.unload() }
                     catch { Logger(subsystem: "com.mandalsuraj.hushpen", category: "Dictation").error("Speech model could not unload: \(error.localizedDescription, privacy: .public)") }
                 }
                 try Task.checkCancellation()
@@ -224,23 +217,6 @@ final class PhoneRepository: @unchecked Sendable {
         try JSONEncoder().encode(next).write(to: settingsURL, options: [.atomic, .completeFileProtection])
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: settingsURL.path)
         settings = next
-    }
-
-    func pair(payload: String) async throws -> String {
-        try await Task.detached { [host] in try host.pair(payload: payload) }.value
-    }
-
-    func pair(code: String, address: String) async throws -> String {
-        try await Task.detached { [host] in try host.pairCode(code: code, address: address) }.value
-    }
-
-    func openPairing() async { await Task.detached { [host] in try? host.openPairing() }.value }
-    func closePairing() async { await Task.detached { [host] in host.closePairing() }.value }
-    func pairingState() async -> PairingState { await Task.detached { [host] in host.pairingState() }.value }
-    func answerPairing(number: String, approve: Bool) async { await Task.detached { [host] in host.answerPairing(number: number, approve: approve) }.value }
-
-    func forget(id: String) async throws {
-        try await Task.detached { [host] in try host.forget(publicKey: id) }.value
     }
 }
 

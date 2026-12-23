@@ -1,4 +1,3 @@
-import Darwin
 import XCTest
 
 @MainActor
@@ -232,47 +231,6 @@ final class FlowUITests: XCTestCase {
         }
         element("keyboard.dismiss", in: editor).tap()
         XCTAssertFalse(element("keyboard.dismiss", in: editor).exists)
-    }
-
-    func testServerStopsWhenTheAppLeavesTheForeground() {
-        XCTAssertTrue(phone.wait(for: .runningForeground, timeout: 10))
-        XCTAssertTrue(phone.windows.firstMatch.wait(for: \.frame, toEqual: phone.frame, timeout: 10))
-        phone.tabBars.buttons["Settings"].tap()
-        element("settings.devices", in: phone).tap()
-        phone.switches["devices.server"].switches.firstMatch.tap()
-        element("devices.screen", in: phone).tap()
-        waitForText("Serving", id: "server.state", in: phone, timeout: 20)
-        XCTAssertEqual(element("server.port", in: phone).label, "Port, 7342")
-        XCTAssertTrue(serverAcceptsConnections())
-        attach(phone, name: "Server running")
-        editor.launch()
-        XCTAssertTrue(editor.wait(for: .runningForeground, timeout: 10))
-        XCTAssertTrue(phone.wait(for: .runningBackground, timeout: 10))
-        let closed = NSPredicate { _, _ in !self.serverAcceptsConnections() }
-        expectation(for: closed, evaluatedWith: nil)
-        waitForExpectations(timeout: 10)
-        phone.activate()
-        XCTAssertTrue(phone.wait(for: .runningForeground, timeout: 10))
-        waitForText("Stopped", id: "server.state", in: phone, timeout: 10)
-        XCTAssertEqual(element("server.port", in: phone).label, "Port, None")
-        XCTAssertFalse(serverAcceptsConnections())
-        attach(phone, name: "Server stopped on background")
-    }
-
-    nonisolated private func serverAcceptsConnections() -> Bool {
-        let socket = Darwin.socket(AF_INET, SOCK_STREAM, 0)
-        guard socket >= 0 else { XCTFail("The server probe could not open a socket."); return false }
-        defer { Darwin.close(socket) }
-        var address = sockaddr_in()
-        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = UInt16(7342).bigEndian
-        address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
-        return withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.connect(socket, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
-            }
-        }
     }
 
     private func openEditor() {

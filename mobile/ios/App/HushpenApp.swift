@@ -28,8 +28,6 @@ final class PhoneRuntime {
     let onboarding = OnboardingModel()
     let models: ModelsModel
     let settings: SettingsModel
-    let server: ServerModel
-    let devices: DevicesModel
     let history: HistoryModel
     let dictation: DictationModel
 
@@ -37,8 +35,6 @@ final class PhoneRuntime {
         self.repository = repository
         models = ModelsModel(repository: repository)
         settings = SettingsModel(repository: repository)
-        server = ServerModel(repository: repository)
-        devices = DevicesModel(repository: repository, server: server)
         history = HistoryModel(repository: repository)
         dictation = try DictationModel(repository: repository, store: FlowSessionStore())
         dictation.kept = { [history] in Task { await history.refresh() } }

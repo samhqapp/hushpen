@@ -46,13 +46,12 @@ struct ReadyMark: View {
 /// One line of help or trouble at the top of a list.
 struct NoticeRow: View {
     let text: String
-    var ok = false
 
     var body: some View {
         Label {
             Text(text).font(.subheadline)
         } icon: {
-            Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill").foregroundStyle(ok ? .green : .orange)
+            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
         }
     }
 }
@@ -84,7 +83,6 @@ func sizeLabel(_ bytes: UInt64) -> String {
     return value >= 1e9 ? String(format: "%.1f GB", value / 1e9) : "\(Int((value / 1e6).rounded())) MB"
 }
 
-/// Rust names a paired desktop only by its public key, shown as lowercase hex.
 func speechPurpose(_ model: Model) -> String {
     switch model.name.lowercased() {
     case let name where name.hasPrefix("parakeet"): "English and 24 European languages"

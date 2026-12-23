@@ -52,9 +52,6 @@ targets:
           - CFBundleURLName: com.mandalsuraj.hushpen.dictate
             CFBundleURLSchemes: [hushpen]
         NSMicrophoneUsageDescription: Hushpen records your speech to turn it into text on this phone.
-        NSCameraUsageDescription: Hushpen scans a desktop pairing code.
-        NSLocalNetworkUsageDescription: Hushpen connects to paired computers to serve models on this phone.
-        NSBonjourServices: ['_hushpen._tcp']
         NSSupportsLiveActivities: true
         UIBackgroundModes: [audio]
         UILaunchScreen: {}

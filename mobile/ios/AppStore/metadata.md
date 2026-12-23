@@ -64,9 +64,6 @@ Each model is checked against a fixed checksum after it downloads. Models live o
 CLEAN TEXT
 Hushpen removes filler words, fixes capitals and spacing, and understands spoken punctuation with fast on-device rules. On devices that support it, you can also turn on optional cleanup with Apple's on-device system model, or download a cleanup model (484 MB on devices with 4 GB of memory or more, 1.3 GB on 8 GB or more). Cleanup is off until you turn it on.
 
-USE YOUR IPHONE AS A SPEECH SERVER (OPTIONAL)
-Hushpen is also a free dictation app for Mac, Windows, and Linux. Turn on Server Mode, and your own computer can use the models on your iPhone or iPad over your local network. You pair with a QR code, and the connection is encrypted. Nothing goes through a cloud server. Server Mode works while Hushpen is open, so keep the phone plugged in.
-
 ABOUT FULL ACCESS
 The keyboard asks for Full Access for one reason: to receive the text Hushpen makes and put it in the app you are typing in. The keyboard has no network code. Full Access never sends what you type anywhere.
 
@@ -84,7 +81,6 @@ The first App Store release of Hushpen for iPhone and iPad.
 - A dictation keyboard: tap the microphone, talk, go back, and insert clean text in any app.
 - Speech models run on your device: Parakeet v3 and three Whisper models.
 - A Live Activity and Dynamic Island show that Hushpen is listening.
-- Server Mode and encrypted pairing let your own computer use the models on your iPhone or iPad.
 - The new app icon, and a Settings page with the open-source licenses.
 ```
 
@@ -163,7 +159,7 @@ Permissions:
 - Background audio: lets a recording continue after the user returns to the app they were typing in. A Live Activity shows the state.
 - Internet: only to download the speech model the user picks, from huggingface.co. The file is checked against a fixed SHA-256 checksum.
 
-Optional features that need other hardware (you can skip them): Server Mode and Devices need the free Hushpen desktop app on a Mac, Windows, or Linux computer. Cleanup with the Apple system model needs a device that supports it and is off by default (Settings > Use System Cleanup).
+Optional features that need other hardware (you can skip them): Cleanup with the Apple system model needs a device that supports it and is off by default (Settings > Use System Cleanup).
 
 Encryption: Hushpen uses the Noise protocol (standard ChaCha20-Poly1305, X25519, BLAKE2s) for pairing and Server Mode.
 ```
@@ -181,6 +177,6 @@ captures are in `appstore/raw/`. Icon: `appstore/icon/hushpen-icon-1024.png`
 
 Beta app description: `Private dictation for iPhone and iPad. Add the Hushpen keyboard, tap the microphone, talk, and insert clean text in any app. Speech recognition runs on the device.`
 
-What to test: `Download a speech model, enable the keyboard with Full Access, dictate into Notes and Messages, and try Server Mode with a paired computer. Report problems at hushpen.samhq.app/support.`
+What to test: `Download a speech model, enable the keyboard with Full Access, and dictate into Notes and Messages. Report problems at hushpen.samhq.app/support.`
 
 Feedback email: `support@samhq.app`

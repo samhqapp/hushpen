@@ -1,15 +1,13 @@
 import SwiftUI
 
 enum Route: Hashable {
-    case models, devices, licenses
+    case models, licenses
 }
 
 /// The opening page: this week in numbers, then the latest dictations. Setup shows only while something is missing.
 struct HomeScreen: View {
     let onboarding: OnboardingModel
     let models: ModelsModel
-    let devices: DevicesModel
-    let server: ServerModel
     let history: HistoryModel
     let showStats: () -> Void
     let showHistory: () -> Void
@@ -29,7 +27,7 @@ struct HomeScreen: View {
                     Text("Home").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
                 }
                 .padding(.horizontal, 4).padding(.top, 8)
-                let notices = [models.notice, devices.notice, server.notice, history.notice].filter { !$0.isEmpty }
+                let notices = [models.notice, history.notice].filter { !$0.isEmpty }
                 ForEach(notices, id: \.self) { NoticeRow(text: $0).card() }
                 if !onboarding.setupDone || !(current?.status == .ready) { setup }
                 wordsCard(week)
@@ -71,7 +69,6 @@ struct HomeScreen: View {
         .task {
             onboarding.refresh()
             await models.refresh()
-            await devices.refresh()
             await history.refresh()
         }
     }

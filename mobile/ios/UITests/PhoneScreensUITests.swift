@@ -14,7 +14,6 @@ final class PhoneScreensUITests: XCTestCase {
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         continueAfterFailure = false
         phone.launchEnvironment["HUSHPEN_TEST_HISTORY"] = "demo"
-        phone.launchEnvironment["HUSHPEN_TEST_BATTERY"] = "64,charging"
         if suffix == "large" { phone.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"] }
         phone.launch()
         XCTAssertTrue(element("home.words").waitForExistence(timeout: 30))
@@ -41,21 +40,6 @@ final class PhoneScreensUITests: XCTestCase {
         element("settings.models").tap()
         sleep(2)
         shot("models")
-        phone.navigationBars.buttons.firstMatch.tap()
-        element("settings.devices").tap()
-        XCTAssertTrue(phone.windows.firstMatch.wait(for: \.frame, toEqual: phone.frame, timeout: 10))
-        sleep(1)
-        shot("devices-off")
-        phone.switches["devices.server"].switches.firstMatch.tap()
-        let screen = element("devices.screen")
-        XCTAssertTrue(screen.waitForExistence(timeout: 20))
-        sleep(2)
-        shot("devices")
-        screen.tap()
-        XCTAssertTrue(element("server.state").waitForExistence(timeout: 10))
-        sleep(2)
-        shot("server")
-        element("server.stop").tap()
     }
 
     private func element(_ id: String) -> XCUIElement {

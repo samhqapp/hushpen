@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import UIKit
 import XCTest
 @testable import Hushpen
 
@@ -11,12 +12,11 @@ final class AppTests: XCTestCase {
     override func setUp() async throws {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         repository = try await Task.detached { [folder = folder!] in
-            try PhoneRepository(data: folder, name: "Test iPhone")
+            try PhoneRepository(data: folder)
         }.value
     }
 
     override func tearDown() async throws {
-        repository.host.stop()
         repository.engine.shutdown()
         repository.localCleanup.shutdown()
         try FileManager.default.removeItem(at: folder)
@@ -30,31 +30,17 @@ final class AppTests: XCTestCase {
         XCTAssertFalse(app.loading)
     }
 
-    func testPhoneRepositoryUsesRustCatalogAndIosUnloadRule() async {
+    func testTheDeviceKindIsWhatTheDeviceIs() {
+        XCTAssertEqual(deviceKind, UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")
+    }
+
+    func testPhoneRepositoryUsesRustCatalog() async {
         let state = await repository.snapshot()
         XCTAssertTrue(state.models.contains { $0.id == "small-q5_1" && $0.kind == .speech })
         XCTAssertEqual(state.models.contains { $0.id == "large-v3-turbo-q5_0" }, ProcessInfo.processInfo.physicalMemory >= 6_000_000_000)
         XCTAssertEqual(state.models.filter { $0.kind == .systemCleanup }.count, 1)
-        XCTAssertEqual(state.allowedRules, [.whileServerModeOpen])
         XCTAssertFalse(state.cleanupEnabled)
         XCTAssertFalse(state.systemAvailable)
-        XCTAssertEqual(state.pairedClients, [])
-    }
-
-    func testPairingStartsClosedAndNeedsServerMode() async {
-        let first = await repository.pairingState()
-        await repository.openPairing()
-        let second = await repository.pairingState()
-        XCTAssertEqual(first, .closed)
-        XCTAssertEqual(second, .closed)
-        do {
-            _ = try await repository.pair(code: "1234 5678", address: "")
-            XCTFail("Pairing needs Server mode.")
-        } catch { XCTAssertEqual(phoneError(error), "start Server mode before pairing") }
-        do {
-            _ = try await repository.pair(payload: "hushpen-pair://v1/old-link")
-            XCTFail("A link is not a pairing code.")
-        } catch { XCTAssertFalse(phoneError(error).isEmpty) }
     }
 
     func testFailedModelSelectionPreservesSavedChoice() async {
@@ -74,18 +60,6 @@ final class AppTests: XCTestCase {
         model.foreground = false
         XCTAssertFalse(model.available())
         XCTAssertThrowsError(try model.cleanup(text: "Hello", instructions: "Keep text"))
-    }
-
-    func testServerCannotStartOutsideForegroundApp() async {
-        let model = ServerModel(repository: repository)
-        model.setOpen(true)
-        model.start()
-        XCTAssertFalse(model.running)
-        XCTAssertFalse(model.busy)
-        XCTAssertNil(model.port)
-        await model.refresh()
-        XCTAssertEqual(model.allowedRules, [.whileServerModeOpen])
-        model.setOpen(false)
     }
 
     func testModelsAndSettingsReadSharedState() async {
@@ -196,9 +170,9 @@ final class AppTests: XCTestCase {
         try FileManager.default.createDirectory(at: root.appendingPathComponent("config"), withIntermediateDirectories: true)
         try Data("{\"speechModel\":\"\",\"cleanup\":false}".utf8).write(to: root.appendingPathComponent("config/phone.json"))
         let phone = try await Task.detached {
-            try PhoneRepository(data: root, name: "Old settings", physicalMemory: 6_000_000_000)
+            try PhoneRepository(data: root, physicalMemory: 6_000_000_000)
         }.value
-        defer { phone.host.stop(); phone.engine.shutdown(); phone.localCleanup.shutdown() }
+        defer { phone.engine.shutdown(); phone.localCleanup.shutdown() }
         XCTAssertEqual(phone.selectedCleanupModel, "s1-mini")
         XCTAssertFalse(phone.nativeSystem.enabled)
     }
@@ -209,9 +183,9 @@ final class AppTests: XCTestCase {
             try FileManager.default.createDirectory(at: root.appendingPathComponent("config"), withIntermediateDirectories: true)
             try Data("{\"speechModel\":\"\",\"cleanup\":true,\"cleanupModel\":\"qwen3.5-2b\"}".utf8).write(to: root.appendingPathComponent("config/phone.json"))
             let phone = try await Task.detached {
-                try PhoneRepository(data: root, name: "Memory gate", physicalMemory: memory)
+                try PhoneRepository(data: root, physicalMemory: memory)
             }.value
-            defer { phone.host.stop(); phone.engine.shutdown(); phone.localCleanup.shutdown() }
+            defer { phone.engine.shutdown(); phone.localCleanup.shutdown() }
             let expected = phone.catalog.models().first { $0.kind == .cleanup }?.id ?? ""
             XCTAssertEqual(phone.selectedCleanupModel, expected)
             let state = await phone.snapshot()

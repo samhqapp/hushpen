@@ -5,7 +5,6 @@ struct SettingsScreen: View {
     let model: SettingsModel
     let onboarding: OnboardingModel
     let models: ModelsModel
-    let devices: DevicesModel
     let history: HistoryModel
     @AppStorage("typingSpeed") private var typingSpeed = 40
     @AppStorage("keepHistoryDays") private var keepDays = 0
@@ -47,10 +46,6 @@ struct SettingsScreen: View {
                     Reading(title: "Models", symbol: "shippingbox", value: speechName)
                 }
                 .accessibilityIdentifier("settings.models")
-                NavigationLink(value: Route.devices) {
-                    Reading(title: "Devices", symbol: "laptopcomputer", value: devices.clients.isEmpty ? "" : "\(devices.clients.count)")
-                }
-                .accessibilityIdentifier("settings.devices")
             }
             Section {
                 Toggle(isOn: Binding(get: { model.cleanupEnabled }, set: { enabled in Task { await model.setCleanup(enabled) } })) {
@@ -123,7 +118,7 @@ struct SettingsScreen: View {
         .scrollEdgeFade()
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Settings")
-        .task { onboarding.refresh(); await model.refresh(); await models.refresh(); await devices.refresh() }
+        .task { onboarding.refresh(); await model.refresh(); await models.refresh() }
         .onChange(of: keepDays) { _, days in Task { await history.prune(keepingDays: days) } }
         .confirmationDialog("Clear all history?", isPresented: $clearing, titleVisibility: .visible) {
             Button("Clear History", role: .destructive) { Task { await history.clear() } }

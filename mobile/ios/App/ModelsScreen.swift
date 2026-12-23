@@ -14,7 +14,7 @@ struct ModelsScreen: View {
                 header("Speech to text")
                 if speech.isEmpty { Text("No models are available.").foregroundStyle(.secondary).card() }
                 ForEach(speech, id: \.id) { ModelCard(entry: $0, model: model, settings: settings) }
-                Text("Tap a downloaded model to use it for the keyboard and paired desktops.")
+                Text("Tap a downloaded model to use it for the keyboard.")
                     .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
                 if !cleanup.isEmpty {
                     header("Text cleanup").padding(.top, 14)
