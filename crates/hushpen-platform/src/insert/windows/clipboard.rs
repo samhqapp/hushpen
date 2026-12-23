@@ -15,11 +15,11 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardOwner,
     GetClipboardSequenceNumber, GetOpenClipboardWindow, METAFILEPICT, OpenClipboard,
-    SetClipboardData,
+    RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::{
-    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
+    GMEM_MOVEABLE, GMEM_ZEROINIT, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
 use windows::Win32::System::Ole::{CLIPBOARD_FORMAT, OleDuplicateData};
 use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_CONTROL};
@@ -33,10 +33,22 @@ use windows::core::w;
 
 const UNICODE: u32 = 13;
 
+/// How long another program that holds the clipboard may keep a paste waiting.
+const BUSY_TRIES: u32 = 20;
+/// The user's own copy is worth a longer wait: giving up leaves the dictated text in its place.
+const RESTORE_TRIES: u32 = 200;
+/// When another program read the text first, Windows does not say whether the target read it.
+/// After this long it has.
+const UNSEEN_READ_MS: u64 = 500;
+
 struct Open;
 impl Open {
     fn new(hwnd: HWND) -> Option<Self> {
-        for _ in 0..20 {
+        Self::within(hwnd, BUSY_TRIES)
+    }
+
+    fn within(hwnd: HWND, tries: u32) -> Option<Self> {
+        for _ in 0..tries {
             // SAFETY: The optional window belongs to this thread; opening grants clipboard access only.
             if unsafe { OpenClipboard(Some(hwnd)) }.is_ok() {
                 return Some(Self);
@@ -93,8 +105,10 @@ struct State {
     text: Vec<u16>,
     receipts: Receipts,
     sequence: u32,
-    target_pid: Option<u32>,
-    sent: bool,
+    /// The target's process, and the process of its focused field: a web view (Teams, Outlook)
+    /// or a Store app draws its text fields in another process than its window.
+    target_pids: Vec<u32>,
+    sent_at: Option<u64>,
     rendered: bool,
 }
 
@@ -102,7 +116,9 @@ pub(super) struct Board {
     target: Target,
     hwnd: HWND,
     state: Box<RefCell<State>>,
-    snapshot_ok: bool,
+    /// Whether the write is for a paste, so the earlier clipboard comes back afterwards.
+    paste: bool,
+    saved: Vec<Format>,
 }
 
 impl Board {
@@ -121,7 +137,7 @@ impl Board {
             unsafe { RegisterClassW(&class) != 0 }
         });
         let mut state = Box::new(RefCell::new(State {
-            target_pid: process_id(&target),
+            target_pids: process_id(&target).into_iter().collect(),
             ..Default::default()
         }));
         let hwnd = if registered {
@@ -152,7 +168,8 @@ impl Board {
             target,
             hwnd,
             state,
-            snapshot_ok: true,
+            paste: false,
+            saved: Vec::new(),
         }
     }
 
@@ -166,14 +183,16 @@ impl Board {
         }
     }
 
-    pub(super) fn copy_selection(&mut self) -> Option<String> {
+    /// `field_pid` is the process of the focused text field.
+    pub(super) fn copy_selection(&mut self, field_pid: u32) -> Option<String> {
         if self.hwnd.is_invalid() || !same_target(&self.target, &super::focus()) {
             return None;
         }
-        let snapshot = self.snapshot(Selection::Clipboard);
-        if !self.snapshot_ok {
-            return None;
-        }
+        self.state.get_mut().target_pids.push(field_pid);
+        let snapshot = {
+            let _open = Open::new(self.hwnd)?;
+            save_open()
+        };
         // SAFETY: This query reads the shared clipboard counter without changing its contents.
         let before = unsafe { GetClipboardSequenceNumber() };
         send_keys(&self.target, &[VK_CONTROL, VIRTUAL_KEY(b'C' as u16)]).ok()?;
@@ -189,7 +208,7 @@ impl Board {
                         GetWindowThreadProcessId(owner, Some(&mut owner_pid));
                     }
                 }
-                if Some(owner_pid) != process_id(&self.target) {
+                if !self.state.get_mut().target_pids.contains(&owner_pid) {
                     return None;
                 }
                 break now;
@@ -229,64 +248,42 @@ impl Board {
 }
 
 impl Backend for Board {
-    type Snapshot = Vec<Format>;
+    /// The formats stay in the board: [`Board::write`] saves them.
+    type Snapshot = ();
 
     fn guard(&mut self) -> Option<Block> {
-        if focused_field(&self.target).is_some_and(|field| field.password) {
-            Some(Block::SecureField)
-        } else {
-            None
-        }
+        let field = focused_field()?;
+        self.state.get_mut().target_pids.push(field.pid);
+        field.password.then_some(Block::SecureField)
     }
 
-    fn snapshot(&mut self, _selection: Selection) -> Self::Snapshot {
-        let Some(_open) = Open::new(self.hwnd) else {
-            self.snapshot_ok = false;
-            return Vec::new();
-        };
-        let mut formats = Vec::new();
-        let mut format = 0;
-        // SAFETY: The clipboard is open; each duplicate is independent of the clipboard owner's handle.
-        unsafe {
-            loop {
-                format = EnumClipboardFormats(format);
-                if format == 0 {
-                    break;
-                }
-                if !copyable_format(format) {
-                    continue;
-                }
-                let Ok(handle) = GetClipboardData(format) else {
-                    continue;
-                };
-                let duplicate =
-                    OleDuplicateData(handle, CLIPBOARD_FORMAT(format as u16), GMEM_MOVEABLE);
-                if !duplicate.is_invalid() {
-                    formats.push(Format {
-                        format,
-                        handle: duplicate,
-                    });
-                }
-            }
-        }
-        formats
+    /// Only marks the paste. The write saves the clipboard and replaces it in one go, so a copy
+    /// that another program makes in between cannot get lost.
+    fn snapshot(&mut self, _selection: Selection) {
+        self.paste = true;
     }
 
     fn write(&mut self, _selection: Selection, text: &str) -> Result<(), String> {
-        if self.hwnd.is_invalid() || !self.snapshot_ok {
-            return Err("The clipboard could not be saved.".into());
+        if self.hwnd.is_invalid() {
+            return Err("The clipboard window is missing.".into());
         }
         let _open = Open::new(self.hwnd).ok_or("The clipboard is busy.")?;
+        if self.paste {
+            self.saved = save_open();
+        }
         {
             let state = self.state.get_mut();
             state.text = text.encode_utf16().chain(Some(0)).collect();
             state.receipts = Receipts::default();
             state.rendered = false;
-            state.sent = false;
+            state.sent_at = None;
         }
         // SAFETY: This window owns the open clipboard; its callback supplies the delayed format.
         unsafe {
             EmptyClipboard().map_err(|error| error.to_string())?;
+            if self.paste {
+                keep_out_of_history();
+            }
             // A null handle is the successful delayed-render path; the wrapper treats it as an error.
             let _ = SetClipboardData(UNICODE, None);
             self.state.get_mut().sequence = GetClipboardSequenceNumber();
@@ -295,13 +292,31 @@ impl Backend for Board {
     }
 
     fn send_chord(&mut self, chord: Chord) -> Result<(), ChordError> {
-        self.state.get_mut().sent = true;
+        self.pump();
+        if !self.still_ours(chord.selection()) {
+            // Another program copied meanwhile, and the keys would paste its text.
+            return Err(ChordError::Unavailable);
+        }
+        self.state.get_mut().sent_at = Some(super::super::mono_ms());
         send_keys(&self.target, chord_keys(chord))
     }
 
     fn receipts(&mut self) -> Receipts {
         self.pump();
-        self.state.borrow().receipts
+        let mut state = self.state.borrow_mut();
+        let now = super::super::mono_ms();
+        if state.rendered
+            && state.receipts.first.is_none()
+            && state
+                .sent_at
+                .is_some_and(|sent| now >= sent + UNSEEN_READ_MS)
+        {
+            state.receipts = Receipts {
+                first: Some(now),
+                last: Some(now),
+            };
+        }
+        state.receipts
     }
 
     fn still_ours(&mut self, _selection: Selection) -> bool {
@@ -312,13 +327,13 @@ impl Backend for Board {
         }
     }
 
-    fn restore(&mut self, _selection: Selection, snapshot: Self::Snapshot) {
-        let Some(_open) = Open::new(self.hwnd) else {
+    fn restore(&mut self, _selection: Selection, (): Self::Snapshot) {
+        let Some(_open) = Open::within(self.hwnd, RESTORE_TRIES) else {
             log::warn!("The clipboard was busy during restore");
             return;
         };
         if self.still_ours(Selection::Clipboard) {
-            restore_open(snapshot);
+            restore_open(std::mem::take(&mut self.saved));
         }
     }
 }
@@ -343,6 +358,54 @@ impl Drop for Board {
 
 fn copyable_format(format: u32) -> bool {
     format != 128 && !(0x300..=0x3ff).contains(&format) && u16::try_from(format).is_ok()
+}
+
+/// Copies every format of the clipboard, which the caller holds open.
+fn save_open() -> Vec<Format> {
+    let mut formats = Vec::new();
+    let mut format = 0;
+    // SAFETY: The clipboard is open; each duplicate is independent of the clipboard owner's handle.
+    unsafe {
+        loop {
+            format = EnumClipboardFormats(format);
+            if format == 0 {
+                break;
+            }
+            if !copyable_format(format) {
+                continue;
+            }
+            let Ok(handle) = GetClipboardData(format) else {
+                log::debug!("The clipboard format {format} has no data to save");
+                continue;
+            };
+            let duplicate =
+                OleDuplicateData(handle, CLIPBOARD_FORMAT(format as u16), GMEM_MOVEABLE);
+            if duplicate.is_invalid() {
+                log::warn!("The clipboard format {format} could not be saved");
+            } else {
+                formats.push(Format {
+                    format,
+                    handle: duplicate,
+                });
+            }
+        }
+    }
+    formats
+}
+
+/// Marks the text on the open clipboard as passing through. The clipboard history (Win+V), the
+/// cloud clipboard, and clipboard managers skip it, so dictated text stays on this PC.
+fn keep_out_of_history() {
+    // SAFETY: The caller holds the clipboard open and owns it. The memory goes to Windows only on success.
+    unsafe {
+        let format = RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing"));
+        let Ok(memory) = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, size_of::<u32>()) else {
+            return;
+        };
+        if format == 0 || SetClipboardData(format, Some(HANDLE(memory.0))).is_err() {
+            let _ = GlobalFree(Some(memory));
+        }
+    }
 }
 
 fn restore_open(snapshot: Vec<Format>) {
@@ -410,7 +473,9 @@ unsafe extern "system" fn window_proc(
                     GetWindowThreadProcessId(window, Some(&mut reader));
                 }
                 render(&mut state);
-                if state.rendered && state.sent && Some(reader) == state.target_pid {
+                // A program may open the clipboard with no window, which leaves the reader unknown.
+                let target = reader == 0 || state.target_pids.contains(&reader);
+                if state.rendered && state.sent_at.is_some() && target {
                     let now = super::super::mono_ms();
                     state.receipts.first.get_or_insert(now);
                     state.receipts.last = Some(now);
