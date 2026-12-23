@@ -41,8 +41,8 @@ import com.mandalsuraj.hushpen.MainActivity
 import com.mandalsuraj.hushpen.PhoneApplication
 import com.mandalsuraj.hushpen.ime.clipboard.ClipPolicy
 import com.mandalsuraj.hushpen.ime.clipboard.ClipboardHub
-import com.mandalsuraj.hushpen.ui.HushpenTheme
 import java.io.File
+import kotlin.math.roundToInt
 
 internal const val WORD_LOOKBACK = 64
 
@@ -77,6 +77,19 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
             override fun <T : ViewModel> create(modelClass: Class<T>): T = KeyboardViewModel(applicationContext, repository) as T
         })[KeyboardViewModel::class.java]
         model.editor = this
+        model.clipboard.start()
+    }
+
+    /** As on iOS, the app stays in view on a phone held sideways. */
+    override fun onEvaluateFullscreenMode() = false
+
+    /** The clear space over the board is only for popups. The app keeps its room and its touches there. */
+    override fun onComputeInsets(outInsets: Insets) {
+        super.onComputeInsets(outInsets)
+        if (!isInputViewShown) return
+        val clear = (KeyMetrics.Headroom.value * resources.displayMetrics.density).roundToInt()
+        outInsets.contentTopInsets += clear
+        outInsets.visibleTopInsets += clear
     }
 
     override fun onCreateInputView(): View {
@@ -94,10 +107,10 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
             ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets -> readInsets(insets); insets }
             val actions = KeyboardActions(
                 type = ::type, space = ::space, backspace = ::backspace, deleteWord = ::deleteWord, enter = ::enter,
-                moveCursor = ::moveCursor, switchKeyboard = ::switchKeyboard, showKeyboardPicker = ::showKeyboardPicker,
-                undo = ::undo, openSettings = ::openSettings,
+                moveCursor = ::moveCursor, otherKeyboards = ::otherKeyboards, switchTo = ::switchTo, showKeyboardPicker = ::showKeyboardPicker,
+                undo = ::undo, openSettings = { open(MainActivity.OPEN_KEYBOARD_SETTINGS) }, openApp = { open(Intent.ACTION_MAIN) },
             )
-            setContent { HushpenTheme { HushpenKeyboard(model, enterKey.value, actions, traits.value, systemBars.value, ::tintBars) } }
+            setContent { HushpenKeyboard(model, enterKey.value, actions, traits.value, systemBars.value, ::tintBars) }
         }
     }
 
@@ -155,7 +168,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
     override fun onFinishInputView(finishingInput: Boolean) {
         if (life.currentState.isAtLeast(Lifecycle.State.RESUMED)) life.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
         if (life.currentState.isAtLeast(Lifecycle.State.STARTED)) life.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
-        model.clipboard.stop()
+        model.clipboard.trim()
         model.closeInput()
         receipt = null
         super.onFinishInputView(finishingInput)
@@ -187,7 +200,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         receipt = null
         lastSpace = 0L
         val sent = currentInputConnection?.commitText(text, 1) == true
-        model.typed()
+        model.typed(text)
         return sent
     }
 
@@ -209,7 +222,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
             connection.commitText(" ", 1)
             lastSpace = now
         }
-        model.typed()
+        model.typed(" ")
     }
 
     private fun backspace() {
@@ -257,8 +270,16 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         }
     }
 
-    private fun switchKeyboard() {
-        if (!switchToNextInputMethod(false)) showKeyboardPicker()
+    /** The other keyboards the user turned on. Helpers without keys, such as voice typing, are not in the list. */
+    private fun otherKeyboards(): List<OtherKeyboard> = getSystemService(InputMethodManager::class.java)?.enabledInputMethodList.orEmpty()
+        .filter { other -> other.packageName != packageName && (other.subtypeCount == 0 || (0 until other.subtypeCount).any { !other.getSubtypeAt(it).isAuxiliary }) }
+        .map { OtherKeyboard(it.id, it.loadLabel(packageManager).toString()) }
+
+    private fun switchTo(other: OtherKeyboard) = try {
+        switchInputMethod(other.id)
+    } catch (error: IllegalArgumentException) {
+        Log.w("Hushpen", "The other keyboard is gone.", error)
+        showKeyboardPicker()
     }
 
     private fun showKeyboardPicker() {
@@ -347,15 +368,15 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         model.setUndo(false)
     }
 
-    private fun openSettings() {
+    private fun open(action: String) {
         val intent = Intent(this, MainActivity::class.java)
-            .setAction(MainActivity.OPEN_KEYBOARD_SETTINGS)
+            .setAction(action)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         try {
             startActivity(intent)
         } catch (error: RuntimeException) {
-            Log.w("Hushpen", "Keyboard settings did not open.", error)
-            return model.notice("Keyboard settings did not open.")
+            Log.w("Hushpen", "The app did not open.", error)
+            return model.notice("Hushpen did not open.")
         }
         requestHideSelf(0)
     }

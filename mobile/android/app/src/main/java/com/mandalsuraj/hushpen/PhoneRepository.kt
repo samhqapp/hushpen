@@ -73,6 +73,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 data class DownloadState(val modelId: String? = null, val done: ULong = 0u, val total: ULong = 0u, val verifying: Boolean = false)
 
@@ -123,6 +124,8 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     private val emojiChanges = Mutex()
     private val mutableEmoji = MutableStateFlow(RecentEmoji.decode(preferences.getString("kb.recentEmoji", null)))
     val recentEmoji: StateFlow<List<String>> = mutableEmoji
+    private val mutableTones = MutableStateFlow(RecentEmoji.decodeTones(preferences.getString("kb.emojiTones", null)))
+    val emojiTones: StateFlow<Map<String, String>> = mutableTones
     private val mutableLoaded = MutableStateFlow<String?>(null)
     val loadedSpeech: StateFlow<String?> = mutableLoaded
     private val mutableDictation = MutableStateFlow(DictationPrefs.read(preferences))
@@ -478,6 +481,15 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             val next = change(mutableEmoji.value)
             check(preferences.edit().putString("kb.recentEmoji", RecentEmoji.encode(next)).commit()) { "Could not save recent emoji." }
             mutableEmoji.value = next
+        }
+    }
+
+    /** Remembers the skin tone picked for [emoji], so the panel shows that one from now on. */
+    suspend fun setEmojiTone(emoji: String, toned: String) = withContext(Dispatchers.IO) {
+        emojiChanges.withLock {
+            val next = mutableTones.value + (emoji to toned)
+            check(preferences.edit().putString("kb.emojiTones", JSONObject(next).toString()).commit()) { "Could not save the skin tone." }
+            mutableTones.value = next
         }
     }
 

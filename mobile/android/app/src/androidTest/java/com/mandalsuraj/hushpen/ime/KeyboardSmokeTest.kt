@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.PointF
 import android.graphics.Rect
+import android.os.Build
 import android.os.PersistableBundle
 import android.os.SystemClock
 import android.text.InputType
@@ -79,9 +80,12 @@ class KeyboardSmokeTest {
             click("Backspace")
             click("Symbols")
             click("1")
-            click("Enter")
+            click("Return")
             expectText(scenario, "hi 1\n")
-            click("Letters")
+            click("Backspace")
+            click("Space")
+            expectText(scenario, "hi 1 ")
+            assertTrue("A space after a number brings the letters back.", reveal("g").isVisibleToUser)
             click("Backspace")
             expectText(scenario, "hi 1")
             scenario.onActivity { it.editor.setText("abcdefghij"); it.editor.setSelection(10) }
@@ -157,29 +161,55 @@ class KeyboardSmokeTest {
     }
 
     @Test fun aPasswordFieldNeitherShowsNorSavesRecentEmoji() = withRecentEmoji(listOf("🎉")) {
-        withPrefs({ it.copy(pins = listOf(ToolbarItem.Emoji)) }) {
-            enableKeyboard()
-            ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
-                scenario.onActivity { activity ->
-                    activity.editor.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                    activity.getSystemService(InputMethodManager::class.java).restartInput(activity.editor)
-                }
-                waitFor("a password field") { nodes("Mic").any { it.stateDescription?.toString() == "Off in password fields" } }
-                click("Emoji")
-                click("😀")
-                expectText(scenario, "😀")
-                assertTrue("Recent emoji must stay hidden.", nodes("Recent").isEmpty())
-                assertEquals(listOf("🎉"), app.repository.recentEmoji.value)
-                assertEquals(listOf("🎉"), PhoneRepository(app).recentEmoji.value)
+        enableKeyboard()
+        ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.editor.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                activity.getSystemService(InputMethodManager::class.java).restartInput(activity.editor)
             }
+            waitFor("a password field") { nodes("Voice").any { it.stateDescription?.toString() == "Off in password fields" } }
+            click("Emoji")
+            click("grinning face")
+            expectText(scenario, "😀")
+            assertTrue("Recent emoji must stay hidden.", nodes("Recently Used").isEmpty())
+            assertEquals(listOf("🎉"), app.repository.recentEmoji.value)
+            assertEquals(listOf("🎉"), PhoneRepository(app).recentEmoji.value)
         }
     }
 
-    @Test fun theGearOpensKeyboardSettingsColdAndWarmAndHidesTheKeyboard() = withPrefs({ it.copy(pins = listOf(ToolbarItem.KeyboardSettings)) }) {
+    @Test fun theVoiceKeyIsOneLetterWideAndSpaceKeepsFive() {
+        enableKeyboard()
+        ActivityScenario.launch(ImeTestActivity::class.java).use {
+            reveal("Voice key")
+            fun width(label: String) = Rect().also { nodes(label).first().getBoundsInScreen(it) }.width()
+            val letter = width("g")
+            assertEquals(letter.toFloat(), width("Voice key").toFloat(), 2f)
+            assertEquals(letter * 5f, width("Space").toFloat(), 4f)
+            assertTrue("Return is wider than a letter and narrower than two.", width("Return") in letter + 1 until letter * 2)
+            val row = listOf("Symbols", "Emoji", "Space", "Voice key", "Return").map { center(nodes(it).first()).x }
+            assertEquals("123, emoji, space, voice, return from left to right.", row.sorted(), row)
+        }
+    }
+
+    @Test fun theGearChangesTheKeyboardWhileItStaysOpen() = withPrefs({ it.copy(numberRow = false) }) {
+        enableKeyboard()
+        ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
+            click("Keyboard settings")
+            click("Number Row")
+            waitFor("the saved setting") { app.repository.keyboardPrefs.value.numberRow }
+            click("Keyboard settings")
+            click("7")
+            click("h")
+            expectText(scenario, "7h")
+        }
+    }
+
+    @Test fun allSettingsOpenTheAppColdAndWarmAndHideTheKeyboard() {
         enableKeyboard()
         ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
             fun openSettings() {
                 click("Keyboard settings")
+                click("All Keyboard Settings")
                 waitFor("the keyboard settings screen") { find("Size and layout", AccessibilityWindowInfo.TYPE_APPLICATION)?.isVisibleToUser == true }
                 waitFor("a hidden keyboard") { instrumentation.uiAutomation.windows.none { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } }
             }
@@ -267,6 +297,63 @@ class KeyboardSmokeTest {
         }
     }
 
+    @Test fun everyCopyMadeWhileTheKeyboardIsClosedIsKept() = withPrefs({ it.copy(clipboard = true, pins = listOf(ToolbarItem.Clipboard)) }) {
+        enableKeyboard()
+        val copies = (1..3).map { "closed copy $it ${System.nanoTime()}" }
+        val manager = app.getSystemService(ClipboardManager::class.java)
+        fun mine() = ClipboardStore(app).use { store -> store.page(0, 1_000).filter { it.preview in copies } }
+        try {
+            ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
+                reveal("Clipboard")
+                scenario.onActivity { it.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(it.editor.windowToken, 0) }
+                waitFor("a hidden keyboard") { instrumentation.uiAutomation.windows.none { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } }
+                copies.forEach { copy ->
+                    scenario.onActivity { manager.setPrimaryClip(ClipData.newPlainText("test", copy)) }
+                    SystemClock.sleep(1_000)
+                }
+                assertEquals("Every copy is saved before the keyboard opens again.", copies.toSet(), mine().map { it.preview }.toSet())
+                scenario.onActivity { it.getSystemService(InputMethodManager::class.java).showSoftInput(it.editor, 0) }
+                click("Clipboard")
+                copies.forEach { reveal(it) }
+            }
+        } finally {
+            ClipboardStore(app).use { store -> store.delete(store.page(0, 1_000).filter { it.preview in copies }.map { it.id }) }
+            instrumentation.runOnMainSync { manager.clearPrimaryClip() }
+        }
+    }
+
+    @Test fun aStickerGoesIntoAFieldThatTakesPicturesAndElsewhereToTheClipboard() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        enableKeyboard()
+        val bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.RED) }
+        val file = File(Stickers.folder(app).apply { mkdirs() }, "stk-${"0".repeat(31)}1.png")
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        file.setLastModified(System.currentTimeMillis() + 60_000)
+        val manager = app.getSystemService(ClipboardManager::class.java)
+        try {
+            ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
+                click("Emoji")
+                click("Stickers")
+                click("Sticker")
+                waitFor("the picture in the field") {
+                    var sent: ByteArray? = null
+                    scenario.onActivity { sent = it.picture }
+                    sent?.contentEquals(file.readBytes()) == true
+                }
+                scenario.onActivity { it.otherEditor.requestFocus() }
+                waitFor("the letters of the other field") { nodes("Voice key").isNotEmpty() }
+                click("Emoji")
+                click("Stickers")
+                click("Sticker")
+                waitFor("a notice about the clipboard") { find("Image copied. Paste it in the app") != null }
+                scenario.onActivity { assertTrue(manager.primaryClip?.getItemAt(0)?.uri?.lastPathSegment == file.name) }
+            }
+        } finally {
+            file.delete()
+            instrumentation.runOnMainSync { manager.clearPrimaryClip() }
+        }
+    }
+
     @Test fun everyMicModeStartsAndStopsAsItSays() {
         enableKeyboard()
         fun quiet(prefs: KeyboardPrefs) = prefs.copy(autoStart = false, livePreview = false, cue = false)
@@ -286,29 +373,32 @@ class KeyboardSmokeTest {
             click("Cancel")
             waitFor("an idle mic") { phase() !in setOf("listening", "cancelled") }
         }
-        mode(MicMode.TapOnly) {
-            hold("Mic", 850)
-            reveal("Dictation: listening")
-            cancel()
-        }
-        mode(MicMode.HoldOnly) {
-            touch(reveal("Mic"), 0)
-            SystemClock.sleep(500)
-            assertFalse("A tap must not start hold to talk.", phase() == "listening")
-            press(reveal("Mic")) { reveal("Dictation: listening") }
-            waitFor("a stopped hold") { phase() != "listening" }
-        }
-        mode(MicMode.TapAndHold) {
-            touch(reveal("Mic"), 0)
-            reveal("Dictation: listening")
-            cancel()
-            press(reveal("Mic")) { reveal("Dictation: listening") }
-            waitFor("a stopped hold") { phase() != "listening" }
-        }
-        mode(MicMode.TapAndHold) {
-            press(reveal("Mic")) {
+        // The pill in the bar and the key beside the space bar do the same.
+        for (voice in listOf("Voice", "Voice key")) {
+            mode(MicMode.TapOnly) {
+                hold(voice, 850)
                 reveal("Dictation: listening")
-                click("Finish")
+                cancel()
+            }
+            mode(MicMode.HoldOnly) {
+                touch(reveal(voice), 0)
+                SystemClock.sleep(500)
+                assertFalse("A tap must not start hold to talk.", phase() == "listening")
+                press(reveal(voice)) { reveal("Dictation: listening") }
+                waitFor("a stopped hold") { phase() != "listening" }
+            }
+            mode(MicMode.TapAndHold) {
+                touch(reveal(voice), 0)
+                reveal("Dictation: listening")
+                cancel()
+                press(reveal(voice)) { reveal("Dictation: listening") }
+                waitFor("a stopped hold") { phase() != "listening" }
+            }
+        }
+        mode(MicMode.TapAndHold) {
+            press(reveal("Voice")) {
+                reveal("Dictation: listening")
+                click("Voice key")
                 waitFor("Finish to stop the hold") { phase() != "listening" }
             }
             SystemClock.sleep(500)
@@ -338,47 +428,64 @@ class KeyboardSmokeTest {
         instrumentation.waitForIdleSync()
     }
 
-    @Test fun aMessageFieldTypesEmojiOnTapAndACommaOnHold() = withRecentEmoji(emptyList()) {
+    @Test fun theEmojiKeyTypesFindsAndRemembersEmoji() = withRecentEmoji(emptyList()) {
         enableKeyboard()
         ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
-            scenario.onActivity { activity ->
-                activity.editor.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE
-                activity.getSystemService(InputMethodManager::class.java).restartInput(activity.editor)
-            }
-            waitFor("the emoji key beside the globe") { nodes("Emoji").any { it.isLongClickable } }
-            touch(nodes("Emoji").first { it.isLongClickable }, 850)
-            expectText(scenario, ",")
-            touch(nodes("Emoji").first { it.isLongClickable }, 0)
-            click("😀")
-            click("😀")
-            expectText(scenario, ",😀😀")
+            click("Emoji")
+            touch(reveal("grinning face"), 0)
+            touch(reveal("grinning face"), 0)
+            expectText(scenario, "😀😀")
             waitFor("one saved recent emoji") { app.repository.recentEmoji.value == listOf("😀") }
             assertEquals("A new repository must read it back.", listOf("😀"), PhoneRepository(app).recentEmoji.value)
             click("Backspace")
-            expectText(scenario, ",😀")
+            expectText(scenario, "😀")
+            click("Search Emoji")
+            "pizza".forEach { click("$it") }
+            touch(reveal("pizza"), 0)
+            expectText(scenario, "😀🍕")
+            click("Close the search")
             click("Letters")
             click("h")
-            expectText(scenario, ",😀h")
+            expectText(scenario, "😀🍕h")
         }
     }
 
-    @Test fun toolsPinByDraggingAndUnpinWhenDraggedOff() = withPrefs({ it.copy(pins = emptyList()) }) {
+    @Test fun holdingTheEmojiKeyOffersSettingsAndOtherKeyboards() = withPrefs({ it.copy(oneHanded = OneHanded.Off) }) {
+        enableKeyboard()
+        ActivityScenario.launch(ImeTestActivity::class.java).use {
+            hold("Emoji", 850)
+            reveal("Keyboard at the left")
+            click("Keyboard Settings")
+            assertTrue("The live settings open inside the keyboard.", reveal("Number Row").isVisibleToUser)
+            click("Keyboard settings")
+            hold("Emoji", 850)
+            click("Keyboard at the left")
+            waitFor("the one-handed layout") { app.repository.keyboardPrefs.value.oneHanded == OneHanded.Left }
+            click("Full width keyboard")
+            waitFor("the full width") { app.repository.keyboardPrefs.value.oneHanded == OneHanded.Off }
+        }
+    }
+
+    @Test fun toolsMoveBetweenTheBarAndTheSettingsByFinger() = withPrefs({ it.copy(pins = emptyList()) }) {
         enableKeyboard()
         fun pins() = app.repository.keyboardPrefs.value.pins
         ActivityScenario.launch(ImeTestActivity::class.java).use {
-            click("Tools")
-            val bar = center(reveal("Tools"))
+            click("Keyboard settings")
+            val bar = center(reveal("Keyboard settings")).let { PointF(it.x - 300, it.y) }
             drag(center(reveal("Clipboard")), bar, MotionEvent.ACTION_CANCEL)
             SystemClock.sleep(500)
             assertTrue("A cancelled drag must not pin.", pins().isEmpty())
             drag(center(reveal("Clipboard")), bar)
             waitFor("Clipboard on the bar") { pins() == listOf(ToolbarItem.Clipboard) }
-            click("Back to keys")
-            drag(center(reveal("Clipboard")), center(reveal("g")), MotionEvent.ACTION_CANCEL)
+            drag(center(reveal("Undo")), PointF(center(reveal("Clipboard")).x, bar.y), hold = 0)
+            waitFor("Undo in front, without a hold") { pins() == listOf(ToolbarItem.Undo, ToolbarItem.Clipboard) }
+            click("Keyboard settings")
+            drag(center(reveal("Undo")), center(reveal("g")), MotionEvent.ACTION_CANCEL)
             SystemClock.sleep(500)
-            assertEquals("A cancelled drag must not unpin.", listOf(ToolbarItem.Clipboard), pins())
-            drag(center(reveal("Clipboard")), center(reveal("g")))
-            waitFor("an empty bar") { pins().isEmpty() }
+            assertEquals("A cancelled drag must not unpin.", listOf(ToolbarItem.Undo, ToolbarItem.Clipboard), pins())
+            click("Keyboard settings")
+            drag(center(reveal("Undo")), center(reveal("Sound")), hold = 0)
+            waitFor("a bar without Undo") { pins() == listOf(ToolbarItem.Clipboard) }
         }
     }
 
@@ -393,10 +500,10 @@ class KeyboardSmokeTest {
         }
         ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
             scenario.onActivity { it.editor.setText("Previous text"); it.editor.setSelection(it.editor.text.length) }
-            click("Mic")
+            click("Voice")
             val speechState = reveal("Dictation: listening")
             assertTrue("The listening state must be visible.", speechState.isVisibleToUser)
-            click("Finish")
+            click("Voice")
             var transcript = ""
             // Rust allows 120 seconds to load and 300 seconds to transcribe a cold job.
             waitFor("real speech insertion", 450_000) {
@@ -409,7 +516,7 @@ class KeyboardSmokeTest {
             click("Undo")
             expectText(scenario, "Previous text")
             scenario.onActivity { it.editor.setText("") }
-            hold("Mic", 850)
+            hold("Voice key", 850)
             val holdState = if (speechState.refresh()) speechState else {
                 instrumentation.uiAutomation.windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
                     ?.root?.findAccessibilityNodeInfosByText("Dictation:")?.firstOrNull()
@@ -423,9 +530,9 @@ class KeyboardSmokeTest {
             }
             click("Undo")
             expectText(scenario, "")
-            click("Mic")
+            click("Voice key")
             assertTrue("The second listening state must be visible.", reveal("Dictation: listening").isVisibleToUser)
-            click("Finish")
+            click("Voice key")
             scenario.onActivity { activity -> activity.otherEditor.requestFocus() }
             waitFor("new editor") {
                 var focused = false
@@ -454,8 +561,8 @@ class KeyboardSmokeTest {
             keyboard.openInput(canDictate = true) { error("Permission refusal must not insert text.") }
             keyboard.toggle()
         }
-        waitFor("microphone permission refusal") { keyboard.state.value.phase == "failed" }
-        assertFalse("The permission failure must be visible.", keyboard.state.value.notice.isBlank())
+        assertEquals("idle", keyboard.state.value.phase)
+        assertEquals("The bar offers the app, where the microphone is allowed.", NO_MICROPHONE, keyboard.state.value.notice)
         instrumentation.runOnMainSync {
             keyboard.openInput(canDictate = false) { error("A password field must not receive dictation.") }
             keyboard.toggle()
@@ -532,10 +639,10 @@ class KeyboardSmokeTest {
         instrumentation.waitForIdleSync()
     }
 
-    private fun drag(from: PointF, to: PointF, end: Int = MotionEvent.ACTION_UP) {
+    private fun drag(from: PointF, to: PointF, end: Int = MotionEvent.ACTION_UP, hold: Long = ViewConfiguration.getLongPressTimeout() + 850L) {
         val started = SystemClock.uptimeMillis()
         send(started, MotionEvent.ACTION_DOWN, from)
-        SystemClock.sleep(ViewConfiguration.getLongPressTimeout() + 850L)
+        SystemClock.sleep(hold)
         for (step in 1..10) {
             send(started, MotionEvent.ACTION_MOVE, PointF(from.x + (to.x - from.x) * step / 10, from.y + (to.y - from.y) * step / 10))
             SystemClock.sleep(16)

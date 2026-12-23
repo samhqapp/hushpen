@@ -12,7 +12,7 @@ enum class HapticStrength { Light, Medium, Strong }
 enum class MicMode { TapAndHold, TapOnly, HoldOnly }
 enum class OneHanded { Off, Left, Right }
 enum class KeyLayout { Qwerty, Qwertz, Azerty }
-enum class ToolbarItem { Clipboard, PasteLast, Presets, Language, Undo, ReadAloud, Edit, QuickSettings, KeyboardPicker, Emoji, KeyboardSettings }
+enum class ToolbarItem { Clipboard, Undo, Presets, Language, PasteLast, ReadAloud, Edit, KeyboardPicker }
 
 @Immutable
 data class KeyboardPrefs(
@@ -111,7 +111,7 @@ data class KeyboardPrefs(
         val ClipCountChoices = listOf(50, 100, 200, 500)
         val ClipAgeChoices = listOf(1, 7, 30, 90, 0)
         val GainChoices = listOf(50, 75, 100, 150, 200, 300)
-        val DefaultPins = listOf(ToolbarItem.Clipboard, ToolbarItem.Emoji, ToolbarItem.Undo, ToolbarItem.KeyboardSettings)
+        val DefaultPins = listOf(ToolbarItem.Clipboard, ToolbarItem.Undo, ToolbarItem.Presets, ToolbarItem.Language)
 
         fun encodePins(pins: List<ToolbarItem>) = pins.joinToString(",") { it.name }
 
@@ -176,20 +176,20 @@ interface KeyboardEditor {
 
 /** What the return key shows for the focused editor. [HushpenInputMethod] decides what it does. */
 @Immutable
-data class EnterKey(val description: String, val icon: Int, val label: String? = null, val action: Boolean = false) {
+data class EnterKey(val description: String, val icon: Int, val action: Boolean = false) {
     companion object {
-        val Return = EnterKey("Enter", R.drawable.ms_keyboard_return, "return")
+        val Return = EnterKey("Return", R.drawable.f7_return)
 
         fun of(info: EditorInfo?): EnterKey {
             if (info == null || info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0) return Return
-            info.actionLabel?.toString()?.takeIf { it.isNotBlank() }?.let { return EnterKey(it, R.drawable.ms_keyboard_return, it, action = true) }
+            info.actionLabel?.toString()?.takeIf { it.isNotBlank() }?.let { return EnterKey(it, R.drawable.f7_return, action = true) }
             return when (info.imeOptions and EditorInfo.IME_MASK_ACTION) {
-                EditorInfo.IME_ACTION_GO -> EnterKey("Go", R.drawable.ms_arrow_forward, "go", action = true)
-                EditorInfo.IME_ACTION_SEARCH -> EnterKey("Search", R.drawable.ms_search, "search", action = true)
-                EditorInfo.IME_ACTION_SEND -> EnterKey("Send", R.drawable.ms_send, "send", action = true)
-                EditorInfo.IME_ACTION_NEXT -> EnterKey("Next", R.drawable.ms_keyboard_tab, "next")
-                EditorInfo.IME_ACTION_PREVIOUS -> EnterKey("Previous", R.drawable.ms_keyboard_tab_rtl, "previous")
-                EditorInfo.IME_ACTION_DONE -> EnterKey("Done", R.drawable.ms_check, "done", action = true)
+                EditorInfo.IME_ACTION_GO -> EnterKey("Go", R.drawable.f7_arrow_right, action = true)
+                EditorInfo.IME_ACTION_SEARCH -> EnterKey("Search", R.drawable.f7_search, action = true)
+                EditorInfo.IME_ACTION_SEND -> EnterKey("Send", R.drawable.f7_arrow_up, action = true)
+                EditorInfo.IME_ACTION_NEXT -> EnterKey("Next", R.drawable.f7_chevron_right)
+                EditorInfo.IME_ACTION_PREVIOUS -> EnterKey("Previous", R.drawable.f7_chevron_left)
+                EditorInfo.IME_ACTION_DONE -> EnterKey("Done", R.drawable.f7_checkmark_alt, action = true)
                 else -> Return
             }
         }
@@ -197,13 +197,12 @@ data class EnterKey(val description: String, val icon: Int, val label: String? =
 }
 
 @Immutable
-data class EditorTraits(val chat: Boolean = false, val learns: Boolean = true, val session: Int = 0) {
+data class EditorTraits(val learns: Boolean = true, val session: Int = 0) {
     companion object {
         private val TextPasswords = setOf(
             InputType.TYPE_TEXT_VARIATION_PASSWORD, InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
             InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
         )
-        private val ChatVariations = setOf(InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE, InputType.TYPE_TEXT_VARIATION_LONG_MESSAGE)
 
         fun password(inputType: Int): Boolean {
             val variation = inputType and InputType.TYPE_MASK_VARIATION
@@ -214,21 +213,18 @@ data class EditorTraits(val chat: Boolean = false, val learns: Boolean = true, v
             }
         }
 
-        fun chat(inputType: Int, imeOptions: Int): Boolean {
-            if (inputType and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT || password(inputType)) return false
-            return inputType and InputType.TYPE_MASK_VARIATION in ChatVariations ||
-                (imeOptions and EditorInfo.IME_MASK_ACTION == EditorInfo.IME_ACTION_SEND && imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION == 0)
-        }
-
         fun learns(inputType: Int, imeOptions: Int): Boolean =
             !password(inputType) && imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0
 
-        fun of(info: EditorInfo, session: Int) =
-            EditorTraits(chat(info.inputType, info.imeOptions), learns(info.inputType, info.imeOptions), session)
+        fun of(info: EditorInfo, session: Int) = EditorTraits(learns(info.inputType, info.imeOptions), session)
 
         fun tablet(smallestWidthDp: Int): Boolean = smallestWidthDp >= 600
     }
 }
+
+/** Another keyboard the user has turned on, by the name Android shows for it. */
+@Immutable
+data class OtherKeyboard(val id: String, val name: String)
 
 class KeyboardActions(
     val type: (String) -> Boolean,
@@ -237,8 +233,27 @@ class KeyboardActions(
     val deleteWord: () -> Unit,
     val enter: () -> Unit,
     val moveCursor: (Int) -> Unit,
-    val switchKeyboard: () -> Unit,
+    val otherKeyboards: () -> List<OtherKeyboard>,
+    val switchTo: (OtherKeyboard) -> Unit,
     val showKeyboardPicker: () -> Unit,
     val undo: () -> Unit,
+    /** Both leave the keyboard: every keyboard setting, and Hushpen itself for what only the app can fix. */
     val openSettings: () -> Unit,
-)
+    val openApp: () -> Unit,
+) {
+    /** The same keys, typing into a search field of the keyboard. The editor stays as it is. */
+    fun into(field: () -> String, change: (String) -> Unit, done: () -> Unit) = KeyboardActions(
+        type = { change(field() + it); true },
+        space = { change(field() + " ") },
+        backspace = { change(field().let { text -> text.dropLast(if (text.isNotEmpty() && text.last().isLowSurrogate()) 2 else 1) }) },
+        deleteWord = { change(field().trimEnd().dropLastWhile { !it.isWhitespace() }) },
+        enter = done,
+        moveCursor = {},
+        otherKeyboards = otherKeyboards,
+        switchTo = switchTo,
+        showKeyboardPicker = showKeyboardPicker,
+        undo = undo,
+        openSettings = openSettings,
+        openApp = openApp,
+    )
+}

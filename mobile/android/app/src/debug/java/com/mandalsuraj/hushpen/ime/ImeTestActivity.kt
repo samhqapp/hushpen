@@ -1,5 +1,6 @@
 package com.mandalsuraj.hushpen.ime
 
+import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.view.Window
@@ -18,6 +19,10 @@ class ImeTestActivity : ComponentActivity() {
     var editorAction: Int? = null
         private set
 
+    /** The last picture a keyboard sent to [editor], the only one of the two that takes pictures. */
+    var picture: ByteArray? = null
+        private set
+
     override fun onCreate(savedInstanceState: Bundle?) {
         requestWindowFeature(Window.FEATURE_NO_TITLE)
         super.onCreate(savedInstanceState)
@@ -27,6 +32,13 @@ class ImeTestActivity : ComponentActivity() {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_ENTER_ACTION
             setOnEditorActionListener { _, action, _ -> editorAction = action; true }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                setOnReceiveContentListener(arrayOf("image/*")) { _, sent ->
+                    val uri = sent.clip.getItemAt(0).uri ?: return@setOnReceiveContentListener sent
+                    picture = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    null
+                }
+            }
         }
         otherEditor = EditText(this).apply {
             id = 12342

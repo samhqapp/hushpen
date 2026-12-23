@@ -1,0 +1,114 @@
+package com.mandalsuraj.hushpen.ime
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.Density
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class KeyboardPartsTest {
+    @Test fun aHeldKeyOffersItsAccentsWithTheLetterInItsPlace() {
+        for (key in listOf("e", "E", "a", "$", ".")) {
+            val choices = KeyboardLayout.choices(key)!!
+            assertEquals(key, choices.items[choices.start])
+            assertEquals(choices.items.size, choices.items.distinct().size)
+        }
+        assertNull(KeyboardLayout.choices("b"))
+        val hinted = KeyboardLayout.choices("a", "@")!!
+        assertEquals(listOf("@", "a"), hinted.items.subList(hinted.start, hinted.start + 2))
+        assertEquals(listOf("1", "q"), KeyboardLayout.choices("q", "1")!!.items)
+    }
+
+    @Test fun accentsStayInsideTheKeyboardAndFollowTheFinger() {
+        val board = Rect(0f, 0f, 393f, 300f)
+        for (letter in listOf("a", "e", "o", "s", "l", "n")) {
+            val choices = KeyboardLayout.choices(letter)!!
+            for (left in listOf(4f, 180f, 356f)) {
+                val key = Rect(left, 120f, left + 33f, 163f)
+                val frame = ChoiceFrame(choices, key, board, Density(1f))
+                assertTrue("$letter at $left", frame.left >= 0f && frame.left + frame.width <= board.right && frame.top >= 0f)
+                choices.items.indices.forEach { index ->
+                    assertEquals("$letter at $left", index, frame.at(Offset(frame.left, frame.top) + frame.center(index)))
+                }
+            }
+            val middle = Rect(180f, 120f, 213f, 163f)
+            val frame = ChoiceFrame(choices, middle, board, Density(1f))
+            if (frame.left > 0f && frame.left + frame.width < board.right) {
+                assertEquals("The letter itself sits over its key.", middle.center.x, frame.left + frame.center(choices.start).x, .01f)
+            }
+        }
+    }
+
+    @Test fun theBarSaysWhatTheVoiceDoes() {
+        fun shown(phase: String, notice: String = "", passing: Boolean = true, search: Boolean = false) = strip(KeyboardState(phase = phase, notice = notice), passing, search)
+        assertEquals(Strip.Tools, shown("idle"))
+        assertEquals(Strip.Search, shown("idle", search = true))
+        assertEquals(Strip.Listening, shown("listening", search = true))
+        listOf("transcribing", "cleaning", "inserting").forEach { assertEquals(Strip.Working, shown(it)) }
+        assertEquals(Strip.Cancelled, shown("cancelled"))
+        assertEquals(Strip.Inserted, shown("done"))
+        assertEquals("The tools come back after a while.", Strip.Tools, shown("done", passing = false))
+        assertEquals(Strip.Notice, shown("failed", "ENGINE_NO_SPEECH"))
+        assertEquals("A failure without a text still says so.", Strip.Notice, shown("failed"))
+        assertEquals(Strip.Notice, shown("idle", NO_MICROPHONE))
+        assertEquals(Strip.Tools, shown("idle", "30 seconds left."))
+    }
+
+    @Test fun noticesAreSentencesAndTheAppOpensOnlyWhereItHelps() {
+        assertEquals("No speech heard", barNotice("ENGINE_NO_SPEECH"))
+        assertEquals("Dictation failed", barNotice("SOME_NEW_CODE"))
+        assertNull(barNotice(" "))
+        assertTrue(needsApp("ENGINE_NO_MODEL") && needsApp(NO_MICROPHONE))
+        assertTrue(!needsApp("ENGINE_NO_SPEECH"))
+        assertEquals("Getting ready", voiceState(KeyboardState(voice = Voice.Loading)))
+        assertEquals("Loading the model", voiceState(KeyboardState(phase = "transcribing", voice = Voice.Loading)))
+        assertEquals("Off in password fields", voiceState(KeyboardState(canDictate = false)))
+    }
+
+    @Test fun theSearchTypesIntoItsFieldAndNeverIntoTheApp() {
+        var text = ""
+        var closed = false
+        val editor = KeyboardActions(
+            type = { error("typed into the app") }, space = { error("space in the app") }, backspace = { error("deleted in the app") }, deleteWord = { error("deleted in the app") },
+            enter = { error("sent in the app") }, moveCursor = { error("moved in the app") }, otherKeyboards = { emptyList() }, switchTo = {}, showKeyboardPicker = {}, undo = {}, openSettings = {}, openApp = {},
+        )
+        val search = editor.into({ text }, { text = it }, { closed = true })
+        "red".forEach { search.type(it.toString()) }
+        search.space()
+        search.type("🍎")
+        assertEquals("red 🍎", text)
+        search.backspace()
+        assertEquals("An emoji goes in one press.", "red ", text)
+        search.deleteWord()
+        search.backspace()
+        assertEquals("", text)
+        search.moveCursor(1)
+        search.enter()
+        assertTrue(closed)
+    }
+
+    @Test fun theClipboardSaysWhenItClears() {
+        assertEquals("Clips are deleted after 30 days or when there are more than 200. Pinned ones stay. Copied passwords are never kept.", clipRule(30, 200))
+        assertTrue(clipRule(1, 50).startsWith("Clips are deleted after 1 day or when"))
+        assertTrue(clipRule(0, 500).startsWith("Clips are deleted when there are more than 500."))
+    }
+
+    @Test fun keysGrowWithEachStepOnEveryScreen() {
+        for (screen in KeyScreen.entries) {
+            val rows = (0 until KeyboardPrefs.HeightSteps).map { KeyMetrics.of(it, screen).rowHeight }
+            assertEquals(rows.sorted().distinct(), rows)
+        }
+        val apple = KeyScreen.entries.map { KeyMetrics.of(2, it).rowHeight.value }
+        assertEquals("The middle step is Apple's own height.", listOf(54f, 40f, 64f, 86f), apple)
+    }
+
+    @Test fun eachScreenGetsItsOwnRows() {
+        assertEquals(KeyScreen.Phone, KeyScreen.of(tablet = false, widthDp = 411, heightDp = 914))
+        assertEquals(KeyScreen.Short, KeyScreen.of(tablet = false, widthDp = 914, heightDp = 411))
+        assertEquals(KeyScreen.Tablet, KeyScreen.of(tablet = true, widthDp = 823, heightDp = 1316))
+        assertEquals(KeyScreen.Wide, KeyScreen.of(tablet = true, widthDp = 1316, heightDp = 823))
+        assertTrue("An iPad shows no letter over a pressed key.", KeyScreen.entries.filter { KeyMetrics.of(2, it).callouts } == listOf(KeyScreen.Phone, KeyScreen.Short))
+    }
+}

@@ -2,6 +2,7 @@ package com.mandalsuraj.hushpen.ime
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -17,6 +18,7 @@ import com.mandalsuraj.hushpen.core.DictationEffect
 import com.mandalsuraj.hushpen.core.DictationEvent
 import com.mandalsuraj.hushpen.ime.clipboard.Clip
 import com.mandalsuraj.hushpen.ime.clipboard.ClipboardHub
+import com.mandalsuraj.hushpen.ime.clipboard.ClipboardProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -38,6 +40,8 @@ import java.io.File
 data class KeyboardState(
     val phase: String = "idle",
     val notice: String = "",
+    /** Counts the notices, so the bar shows the same one again when it happens again. */
+    val noticed: Int = 0,
     val shift: Boolean = false,
     val symbols: Boolean = false,
     val canUndo: Boolean = false,
@@ -63,6 +67,7 @@ class KeyboardViewModel(
     val dictation = repository.dictationPrefs
     val languages = repository.speechLanguages
     val recentEmoji = repository.recentEmoji
+    val emojiTones = repository.emojiTones
     private val mutablePartial = MutableStateFlow("")
     val partial = mutablePartial.asStateFlow()
     val clipboard = ClipboardHub(context, viewModelScope) { prefs.value }
@@ -80,6 +85,10 @@ class KeyboardViewModel(
     private var deadline: Job? = null
     private var autoShifted = false
     private var lastShiftTap = 0L
+    private var symbolTyped = false
+    private var searching = false
+    private var shiftAfterSearch = false
+    private var toStickers = false
     private var wanted = false
     private var release: Job? = null
     private var releasing: Job? = null
@@ -130,7 +139,7 @@ class KeyboardViewModel(
                     throw error
                 } catch (error: Exception) {
                     if (owner !== machine) continue
-                    mutableState.value = mutableState.value.copy(notice = error.message ?: "Dictation failed.")
+                    notice(error.message ?: "Dictation failed.")
                     val snapshot = owner.snapshot(now())
                     events.trySend(owner to if (snapshot.state == "transcribing") {
                         DictationEvent.TranscribeFailed(snapshot.session)
@@ -146,7 +155,9 @@ class KeyboardViewModel(
         closeInput()
         insert = deliver
         autoShifted = false
-        mutableState.value = KeyboardState(canDictate = canDictate, canSpeak = state.value.canSpeak, speaking = state.value.speaking)
+        symbolTyped = false
+        searching = false
+        mutableState.value = KeyboardState(canDictate = canDictate, canSpeak = state.value.canSpeak, speaking = state.value.speaking, noticed = state.value.noticed)
     }
 
     fun closeInput() {
@@ -193,7 +204,7 @@ class KeyboardViewModel(
 
     private fun refusal(): String? = when {
         !state.value.canDictate -> "Dictation is off in password fields."
-        context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED -> "Allow the microphone in Hushpen first."
+        context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED -> NO_MICROPHONE
         else -> null
     }
 
@@ -228,6 +239,26 @@ class KeyboardViewModel(
         if (next != prefs.value) repository.setKeyboardPrefs(next)
     }
     fun useEmoji(emoji: String) = settle { repository.useEmoji(emoji) }
+    fun setEmojiTone(emoji: String, toned: String) = settle { repository.setEmojiTone(emoji, toned) }
+    fun loadStickers() = settle { Stickers.load(context) }
+    fun deleteSticker(file: File) = settle { Stickers.delete(context, file) }
+
+    fun sendSticker(file: File) {
+        if (editor?.pasteImage(file, ClipboardProvider.type(file.name)) != true) notice("The sticker could not be sent here.")
+    }
+
+    /** Android's picture picker covers the keyboard, which then comes back with the stickers open. */
+    fun addStickers() {
+        try {
+            context.startActivity(Intent(context, StickerPickerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            toStickers = true
+        } catch (error: RuntimeException) {
+            Log.w("Hushpen", "The picture picker did not open.", error)
+            notice("The picture picker did not open.")
+        }
+    }
+
+    fun backToStickers(): Boolean = toStickers.also { toStickers = false }
     fun setCleanup(enabled: Boolean) = settle { repository.setCleanup(enabled) }
     fun selectPreset(id: String) = settle { repository.selectPreset(id) }
     fun setLanguage(code: String) = settle { repository.setDictationPrefs(dictation.value.withLanguage(code)) }
@@ -314,6 +345,10 @@ class KeyboardViewModel(
     /** Follows the editor's capitalization at the cursor, but never undoes a shift the user set. */
     fun autoShift(on: Boolean) {
         val current = state.value
+        if (searching) {
+            shiftAfterSearch = on
+            return
+        }
         if (current.capsLock) return
         if (!prefs.value.autoCap) {
             if (autoShifted && current.shift) mutableState.value = current.copy(shift = false)
@@ -329,7 +364,17 @@ class KeyboardViewModel(
         }
     }
 
+    /** The emoji search types small letters. The text field gets its own shift back afterwards. */
+    fun searchKeys(on: Boolean) {
+        if (on == searching) return
+        if (on) shiftAfterSearch = autoShifted && state.value.shift
+        searching = on
+        mutableState.value = state.value.copy(shift = false, capsLock = false, symbols = false)
+        if (!on) autoShift(shiftAfterSearch)
+    }
+
     fun symbols() {
+        symbolTyped = false
         mutableState.value = mutableState.value.copy(symbols = !state.value.symbols)
     }
 
@@ -337,9 +382,13 @@ class KeyboardViewModel(
         mutableState.value = mutableState.value.copy(symbols = false)
     }
 
-    fun typed() {
+    /** As on iOS, a space after a number or sign brings the letters back, and an apostrophe does so at once. */
+    fun typed(text: String = "") {
+        val current = state.value
+        val letters = text == "'" || text == " " && symbolTyped
         autoShifted = false
-        mutableState.value = mutableState.value.copy(shift = false, canUndo = false)
+        symbolTyped = current.symbols && text != " "
+        mutableState.value = current.copy(shift = false, canUndo = false, symbols = current.symbols && !letters)
         lastShiftTap = 0L
     }
 
@@ -348,14 +397,16 @@ class KeyboardViewModel(
     }
 
     fun notice(text: String) {
-        mutableState.value = mutableState.value.copy(notice = text)
+        mutableState.value = mutableState.value.copy(notice = text, noticed = state.value.noticed + 1)
     }
 
+    /** Listens at once, also while the model still loads. Only a model that cannot load stops it, with the reason. */
     private fun dictate(event: DictationEvent) {
         if (!inputOpen) return
-        if (!state.value.canDictate) {
-            notice("Dictation is off in password fields.")
-            return
+        refusal()?.let { return notice(it) }
+        if (state.value.voice == Voice.Unavailable && state.value.phase !in BusyPhases) {
+            notice(state.value.voiceNote)
+            return warm()
         }
         send(event)
     }
@@ -380,9 +431,7 @@ class KeyboardViewModel(
             is DictationEffect.StartCapture -> {
                 stopping?.join()
                 if (owner !== machine) return
-                check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    "Allow the microphone in Hushpen first."
-                }
+                check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) { NO_MICROPHONE }
                 val selection = editor?.selectedText().orEmpty()
                 takes[effect.session] = Take(selection.ifEmpty { null })
                 mutablePartial.value = ""

@@ -1,7 +1,6 @@
 package com.mandalsuraj.hushpen.ime
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -34,17 +33,5 @@ class MicrophoneTest {
         assertEquals(1f, Microphone.loudness(pcm(32767, -32767), 4), 0f)
         assertEquals(Microphone.loudness(pcm(3277), 2), Microphone.loudness(pcm(3277, 32767), 3), 0f)
         assertEquals(0f, Microphone.loudness(pcm(5, -5), 4), 0f)
-    }
-
-    @Test fun barsRestInSilenceAndRiseFromTheMiddle() {
-        val bars = LevelBars()
-        repeat(60) { bars.step(0f, 1 / 60f) }
-        bars.heights.forEach { assertEquals(LevelBars.REST, it, .001f) }
-        repeat(3) { bars.step(1f, 1 / 60f) }
-        assertTrue(bars.heights[8] > bars.heights[0])
-        repeat(120) { bars.step(1f, 1 / 60f) }
-        assertEquals(bars.heights[0], bars.heights[17], 0f)
-        assertEquals(1f, bars.heights[8], .01f)
-        assertTrue(bars.heights.all { it in .12f..1f })
     }
 }

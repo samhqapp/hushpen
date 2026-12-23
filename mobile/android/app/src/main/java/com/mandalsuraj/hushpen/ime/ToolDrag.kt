@@ -1,39 +1,54 @@
 package com.mandalsuraj.hushpen.ime
 
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateIntOffsetAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
-import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -44,106 +59,106 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.unit.sp
 import com.mandalsuraj.hushpen.R
+import com.mandalsuraj.hushpen.ui.edgeFade
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-internal data class PinSlot(val item: ToolbarItem, val left: Float, val right: Float) {
-    val center: Float get() = (left + right) / 2
+private val SlotWidth = 44.dp
+private val TrayRow = 56.dp
+private const val TRAY_COLUMNS = 4
+private const val SAVE_MS = 1_000L
+
+/** The bar with [item] in the slot at [index], or without it when the finger is outside the bar. */
+internal fun List<ToolbarItem>.placed(item: ToolbarItem, index: Int?): List<ToolbarItem> {
+    val rest = this - item
+    return if (index == null) rest else rest.toMutableList().apply { add(index.coerceIn(0, rest.size), item) }
 }
 
-internal data class PinDrop(val inside: Boolean, val fromBar: Boolean, val slots: List<PinSlot>, val x: Float, val rtl: Boolean = false) {
-    fun apply(pins: List<ToolbarItem>, item: ToolbarItem): List<ToolbarItem> {
-        if (!inside) return if (fromBar) pins - item else pins
-        val rest = pins - item
-        val shown = shown(rest)
-        val next = next(shown)
-        val index = when {
-            next != null -> rest.indexOf(next.item)
-            shown.isNotEmpty() -> rest.indexOf(shown.last().item) + 1
-            else -> rest.size
-        }
-        return rest.toMutableList().apply { add(index, item) }
-    }
-
-    fun marker(pins: List<ToolbarItem>, item: ToolbarItem): Float {
-        val shown = shown(pins - item)
-        val next = next(shown)
-        return when {
-            next != null -> if (rtl) next.right else next.left
-            shown.isNotEmpty() -> if (rtl) shown.last().left else shown.last().right
-            else -> x
-        }
-    }
-
-    private fun shown(rest: List<ToolbarItem>) = rest.mapNotNull { pin -> slots.firstOrNull { it.item == pin } }
-
-    private fun next(shown: List<PinSlot>) = shown.firstOrNull { if (rtl) it.center < x else it.center > x }
-}
-
+/** Moves tools between the bar and the tray under it. Every place is in the root of the keyboard. */
 @Stable
-internal class ToolDrag {
+internal class ToolDrag(private val scope: CoroutineScope) {
+    /** The tool under the finger, or gliding to its place after the finger lifted. */
     var item by mutableStateOf<ToolbarItem?>(null)
         private set
     var at by mutableStateOf(Offset.Zero)
         private set
-    var fromBar = false
+
+    /** The bar as it will be. It stays after the drop until the saved order has caught up. */
+    var order by mutableStateOf<List<ToolbarItem>?>(null)
         private set
-    var rtl = false
-    var root: LayoutCoordinates? = null
-    var strip: LayoutCoordinates? = null
-    var viewport: LayoutCoordinates? = null
+    var pressed by mutableStateOf<ToolbarItem?>(null)
+
+    /** The quick settings are open: every tool shows at once and a finger drags without a hold. */
+    var editing by mutableStateOf(false)
+    var bar = Rect.Zero
+    var slot = 1f
     private val places = mutableMapOf<ToolbarItem, LayoutCoordinates>()
     private var owner: PointerId? = null
-
-    val over: Boolean get() = item != null && bounds(strip).contains(at)
 
     fun place(item: ToolbarItem, coordinates: LayoutCoordinates) {
         places[item] = coordinates
     }
 
-    fun forget(item: ToolbarItem) {
-        places.remove(item)
+    fun forget(item: ToolbarItem, coordinates: LayoutCoordinates?) {
+        if (places[item] === coordinates) places.remove(item)
     }
 
-    fun begin(pointer: PointerId, item: ToolbarItem, fromBar: Boolean, at: Offset): Boolean {
-        if (owner != null) return false
+    fun find(point: Offset): ToolbarItem? = places.entries.firstOrNull { (_, place) -> bounds(place).contains(point) }?.key
+
+    fun begin(pointer: PointerId, item: ToolbarItem, pins: List<ToolbarItem>, at: Offset): Boolean {
+        if (owner != null || this.item != null) return false
         owner = pointer
-        this.fromBar = fromBar
+        order = pins
         this.at = at
         this.item = item
         return true
     }
 
-    fun move(pointer: PointerId, to: Offset) {
-        if (owner == pointer) at = to
-    }
-
-    fun release(pointer: PointerId, to: Offset): PinDrop? {
-        if (owner != pointer) return null
+    fun move(pointer: PointerId, to: Offset, reach: Float = 0f) {
+        val moved = item ?: return
+        if (owner != pointer) return
         at = to
-        return drop()
+        val inside = bar.inflate(reach).contains(to)
+        order = order.orEmpty().placed(moved, if (inside) ((to.x - bar.left) / slot).toInt() else null)
     }
 
-    fun end(pointer: PointerId) {
+    /** Ends the drag and returns the new bar. The tool glides from the finger to its place. */
+    fun drop(pointer: PointerId): List<ToolbarItem>? {
+        val moved = item ?: return null
+        val pins = order ?: return null
+        if (owner != pointer) return null
+        owner = null
+        val index = pins.indexOf(moved)
+        val target = if (index >= 0) Offset(bar.left + slot * (index + .5f), bar.center.y) else places[moved]?.let(::bounds)?.takeIf { it.width > 0 }?.center
+        scope.launch {
+            if (target != null) {
+                animate(Offset.VectorConverter, at, target, animationSpec = tween(180)) { value, _ -> at = value }
+            }
+            item = null
+        }
+        return pins
+    }
+
+    fun cancel(pointer: PointerId) {
         if (owner != pointer) return
         owner = null
         item = null
+        order = null
     }
 
-    fun drop(): PinDrop {
-        val window = bounds(viewport)
-        val slots = places.map { (item, place) -> bounds(place).let { PinSlot(item, it.left, it.right) } }
-            .filter { it.right > it.left && it.center >= window.left && it.center <= window.right }
-        return PinDrop(over, fromBar, slots, at.x, rtl)
+    fun settled() {
+        if (item == null) order = null
     }
 
-    fun local(origin: LayoutCoordinates?): Offset = at - bounds(origin).topLeft
-
-    private fun bounds(coordinates: LayoutCoordinates?): Rect =
-        if (coordinates == null || !coordinates.isAttached) Rect.Zero else Rect(coordinates.positionInRoot(), coordinates.size.toSize())
+    private fun bounds(place: LayoutCoordinates) = if (place.isAttached) place.boundsInRoot() else Rect.Zero
 }
 
 internal fun ToolbarItem.enabled(state: KeyboardState): Boolean = when (this) {
@@ -154,172 +169,231 @@ internal fun ToolbarItem.enabled(state: KeyboardState): Boolean = when (this) {
 }
 
 internal fun ToolbarItem.active(state: KeyboardState, panel: Panel): Boolean = when (this) {
-    ToolbarItem.Undo -> state.canUndo
-    ToolbarItem.ReadAloud -> state.canSpeak && state.speaking
+    ToolbarItem.ReadAloud -> state.speaking
     ToolbarItem.Clipboard -> panel == Panel.Clipboard
     ToolbarItem.Presets -> panel == Panel.Presets
     ToolbarItem.Language -> panel == Panel.Language
-    ToolbarItem.QuickSettings -> panel == Panel.Quick
-    ToolbarItem.Emoji -> panel == Panel.Emoji
     else -> false
 }
 
-@Composable
-internal fun ToolTouch(
+/**
+ * Taps, holds and drags for every tool, in the bar and in the tray. One listener around both, so a
+ * drag goes on while the tools under it change places. A sideways swipe scrolls the closed bar.
+ */
+internal fun Modifier.toolTouch(
     board: Board,
-    model: KeyboardViewModel,
     drag: ToolDrag,
-    item: ToolbarItem,
-    label: String,
-    fromBar: Boolean,
-    pinned: Boolean,
-    enabled: Boolean,
-    modifier: Modifier,
-    onClick: () -> Unit,
-    content: @Composable BoxScope.(pressed: Boolean) -> Unit,
-) {
-    val active by rememberUpdatedState(enabled)
-    val click by rememberUpdatedState(onClick)
-    val place = remember { arrayOfNulls<LayoutCoordinates>(1) }
-    var pressed by remember { mutableStateOf(false) }
-    if (fromBar) DisposableEffect(drag, item) { onDispose { drag.forget(item) } }
-    Box(
-        modifier
-            .onGloballyPositioned {
-                place[0] = it
-                if (fromBar) drag.place(item, it)
-            }
-            .clearAndSetSemantics {
-                contentDescription = label
-                role = Role.Button
-                if (!fromBar) stateDescription = if (pinned) "Pinned" else "Not pinned"
-                if (enabled) {
-                    onClick {
-                        click()
-                        true
-                    }
-                } else {
-                    disabled()
+    pins: () -> List<ToolbarItem>,
+    enabled: (ToolbarItem) -> Boolean,
+    edit: () -> Unit,
+    run: (ToolbarItem) -> Unit,
+    save: (List<ToolbarItem>) -> Unit,
+): Modifier = pointerInput(board, drag) {
+    awaitEachGesture {
+        val down = awaitFirstDown()
+        val item = drag.find(down.position) ?: return@awaitEachGesture
+        drag.pressed = item
+        try {
+            val start = withTimeoutOrNull(board.prefs.longPressMs.toLong()) { awaitTapOrMove(down.id, down.position, drag.editing) }
+            when {
+                start == ToolStart.Tap -> if (enabled(item)) {
+                    board.flush()
+                    board.feedback.key()
+                    run(item)
                 }
-                customActions = pinActions(model, item, pinned)
-            }
-            .pointerInput(board, model, drag, item, fromBar) {
-                awaitEachGesture {
-                    val down = awaitFirstDown()
-                    down.consume()
-                    pressed = true
-                    try {
-                        val tapped = withTimeoutOrNull(board.prefs.longPressMs.toLong()) { awaitStillTap(down, viewConfiguration.touchSlop) }
-                        if (tapped == true && active) {
-                            board.flush()
-                            board.feedback.key()
-                            click()
-                        } else if (tapped == null) {
-                            val drop = dragTool(board, drag, item, fromBar, down) { place[0] }
-                            if (drop != null) model.update { it.copy(pins = drop.apply(it.pins, item)) }
-                        }
-                    } finally {
-                        pressed = false
-                    }
+                start == ToolStart.Lost || start == ToolStart.Move && !drag.editing -> Unit
+                drag.begin(down.id, item, pins(), down.position) -> {
+                    drag.pressed = null
+                    board.flush()
+                    board.feedback.longPress()
+                    if (!drag.editing) edit()
+                    val done = follow(drag, down.id)
+                    if (done) drag.drop(down.id)?.let(save) else drag.cancel(down.id)
                 }
-            },
-        contentAlignment = Alignment.Center,
-    ) { content(pressed) }
+            }
+        } finally {
+            drag.pressed = null
+            drag.cancel(down.id)
+        }
+    }
 }
 
-private fun pinActions(model: KeyboardViewModel, item: ToolbarItem, pinned: Boolean): List<CustomAccessibilityAction> {
+private enum class ToolStart { Tap, Move, Lost }
+
+/** With [grab] this sees the finger before the panel does, so moving a tool up to the bar does not scroll the panel. */
+private suspend fun AwaitPointerEventScope.awaitTapOrMove(id: PointerId, from: Offset, grab: Boolean): ToolStart {
+    while (true) {
+        val change = awaitPointerEvent(if (grab) PointerEventPass.Initial else PointerEventPass.Main).changes.firstOrNull { it.id == id } ?: return ToolStart.Lost
+        if (change.isConsumed) return ToolStart.Lost
+        if (!change.pressed) {
+            change.consume()
+            return ToolStart.Tap
+        }
+        if ((change.position - from).getDistance() > viewConfiguration.touchSlop) {
+            if (grab) change.consume()
+            return ToolStart.Move
+        }
+    }
+}
+
+/** The first pass comes before any scroll container, so nothing else can take the finger. */
+private suspend fun AwaitPointerEventScope.follow(drag: ToolDrag, id: PointerId): Boolean {
+    var last = drag.pressed
+    while (true) {
+        val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == id } ?: return false
+        val cancelled = change.isConsumed
+        change.consume()
+        drag.move(id, change.position, 8.dp.toPx())
+        last = drag.item ?: last
+        if (!change.pressed) return !cancelled && last != null
+    }
+}
+
+/** The tools of the bar. Closed, they are 44 wide and scroll; with the quick settings open they all fit. */
+@Composable
+internal fun ToolStrip(
+    state: KeyboardState,
+    model: KeyboardViewModel,
+    board: Board,
+    drag: ToolDrag,
+    pins: List<ToolbarItem>,
+    panel: Panel,
+    run: (ToolbarItem) -> Unit,
+    modifier: Modifier,
+) {
+    val shown = drag.order ?: pins
+    val density = LocalDensity.current
+    LaunchedEffect(pins, drag.order, drag.item) {
+        if (drag.order == null || drag.item != null) return@LaunchedEffect
+        // The save takes a moment. If it fails, the old order comes back.
+        if (drag.order != pins) delay(SAVE_MS)
+        drag.settled()
+    }
+    BoxWithConstraints(modifier.onGloballyPositioned { drag.bar = it.boundsInRoot() }) {
+        val slot = if (drag.editing) SlotWidth.coerceAtMost(maxWidth / shown.size.coerceAtLeast(1)) else SlotWidth
+        val tall = maxHeight
+        SideEffect { drag.slot = with(density) { slot.toPx() } }
+        val scroll = rememberScrollState()
+        LaunchedEffect(drag.editing) { if (drag.editing) scroll.scrollTo(0) }
+        Box(Modifier.edgeFade(scroll, vertical = false).horizontalScroll(scroll, enabled = !drag.editing)) {
+            Box(Modifier.size(slot * shown.size, tall)) {
+                shown.forEachIndexed { index, item ->
+                    key(item) { Tool(state, model, board, drag, item, true, panel, IntOffset(index, 0), slot, tall, run) }
+                }
+            }
+        }
+    }
+}
+
+/** Under the bar while the quick settings are open: the tools that are not in the bar. Drag them in or out. */
+@Composable
+internal fun ToolTray(state: KeyboardState, model: KeyboardViewModel, board: Board, drag: ToolDrag, pins: List<ToolbarItem>, run: (ToolbarItem) -> Unit) {
+    val style = board.style
+    val rest = ToolbarItem.entries - (drag.order ?: pins).toSet()
+    // The height follows the saved bar, so nothing moves under a finger that is still dragging.
+    val rows = ((ToolbarItem.entries.size - pins.size + TRAY_COLUMNS - 1) / TRAY_COLUMNS).coerceAtLeast(1)
+    val height by animateFloatAsState(TrayRow.value * rows, spring(stiffness = 500f), label = "tray")
+    Column(
+        Modifier.fillMaxWidth().background(style.controls.item, RoundedCornerShape(22.dp)).padding(horizontal = 6.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        BoxWithConstraints(Modifier.fillMaxWidth().height(height.dp), contentAlignment = Alignment.Center) {
+            val width = maxWidth / TRAY_COLUMNS
+            if (rest.isEmpty()) Text("Drag a tool here to take it out of the bar", color = style.controls.secondary, fontSize = 13.sp)
+            Box(Modifier.matchParentSize()) {
+                rest.forEachIndexed { index, item ->
+                    key(item) { Tool(state, model, board, drag, item, false, Panel.Quick, IntOffset(index % TRAY_COLUMNS, index / TRAY_COLUMNS), width, TrayRow, run) }
+                }
+            }
+        }
+        Text(
+            "Drag tools into the bar or out of it", color = style.controls.secondary, fontSize = 11.sp, lineHeight = 14.sp,
+            modifier = Modifier.padding(top = 2.dp, bottom = 2.dp).alpha(if (rest.isEmpty()) 0f else 1f),
+        )
+    }
+}
+
+@Composable
+private fun Tool(
+    state: KeyboardState,
+    model: KeyboardViewModel,
+    board: Board,
+    drag: ToolDrag,
+    item: ToolbarItem,
+    inBar: Boolean,
+    panel: Panel,
+    cell: IntOffset,
+    width: Dp,
+    height: Dp,
+    run: (ToolbarItem) -> Unit,
+) {
+    val style = board.style
+    val density = LocalDensity.current
+    val enabled = item.enabled(state)
+    val active = inBar && item.active(state, panel)
+    val target = with(density) { IntOffset((width * cell.x).roundToPx(), (height * cell.y).roundToPx()) }
+    val at by animateIntOffsetAsState(target, spring(dampingRatio = .85f, stiffness = 500f), label = "tool")
+    val place = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    DisposableEffect(drag, item) { onDispose { drag.forget(item, place[0]) } }
+    val icon = if (item == ToolbarItem.ReadAloud && state.speaking) R.drawable.f7_stop_fill else item.icon
+    val title = if (item == ToolbarItem.ReadAloud && state.speaking) "Stop Reading" else item.label
+    Column(
+        Modifier
+            .offset { at }
+            .size(width, height)
+            .onGloballyPositioned {
+                place[0] = it
+                drag.place(item, it)
+            }
+            .clearAndSetSemantics {
+                contentDescription = title
+                role = Role.Button
+                stateDescription = if (inBar) "In the bar" else "Not in the bar"
+                if (enabled) onClick { run(item); true } else disabled()
+                customActions = barActions(model, item, inBar)
+            }
+            .graphicsLayer { alpha = if (drag.item == item) 0f else 1f }
+            .padding(horizontal = 1.dp, vertical = if (inBar) 3.dp else 1.dp)
+            .background(if (drag.pressed == item) style.functionPressed else Color.Transparent, RoundedCornerShape(KeyMetrics.Radius)),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(
+            painterResource(icon), contentDescription = null, tint = if (active) style.action else style.icon,
+            modifier = Modifier.size(23.dp).alpha(if (enabled || !inBar) 1f else .3f),
+        )
+        if (!inBar) Text(item.short, color = style.label, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+    }
+}
+
+private fun barActions(model: KeyboardViewModel, item: ToolbarItem, inBar: Boolean): List<CustomAccessibilityAction> {
     fun action(label: String, change: (KeyboardPrefs) -> KeyboardPrefs) = CustomAccessibilityAction(label) {
         model.update(change)
         true
     }
-    if (!pinned) return listOf(action("Pin ${item.label}") { it.togglePin(item) })
+    if (!inBar) return listOf(action("Add to the bar") { it.togglePin(item) })
     return listOf(
-        action("Unpin ${item.label}") { it.togglePin(item) },
-        action("Move ${item.label} earlier") { it.movePin(item, -1) },
-        action("Move ${item.label} later") { it.movePin(item, 1) },
+        action("Remove from the bar") { it.togglePin(item) },
+        action("Move left") { it.movePin(item, -1) },
+        action("Move right") { it.movePin(item, 1) },
     )
 }
 
-private suspend fun AwaitPointerEventScope.awaitStillTap(down: PointerInputChange, slop: Float): Boolean {
-    while (true) {
-        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: return false
-        if (!change.pressed) {
-            val real = !change.isConsumed
-            change.consume()
-            return real
-        }
-        if (change.isConsumed || (change.position - down.position).getDistance() > slop) return false
-    }
-}
-
-private suspend fun AwaitPointerEventScope.dragTool(
-    board: Board,
-    drag: ToolDrag,
-    item: ToolbarItem,
-    fromBar: Boolean,
-    down: PointerInputChange,
-    place: () -> LayoutCoordinates?,
-): PinDrop? {
-    fun inRoot(position: Offset) = place()?.takeIf { it.isAttached }?.localToRoot(position)
-    val start = inRoot(down.position) ?: return null
-    val id: PointerId = down.id
-    if (!drag.begin(id, item, fromBar, start)) return null
-    try {
-        board.flush()
-        board.feedback.longPress()
-        while (true) {
-            val change = awaitPointerEvent().changes.firstOrNull { it.id == id } ?: return null
-            val cancelled = change.isConsumed
-            change.consume()
-            val position = inRoot(change.position) ?: return null
-            if (change.pressed) {
-                drag.move(id, position)
-            } else {
-                return if (cancelled) null else drag.release(id, position)
-            }
-        }
-    } finally {
-        drag.end(id)
-    }
-}
-
-internal fun Modifier.dropTarget(drag: ToolDrag, pins: List<ToolbarItem>, style: KeyboardStyle): Modifier =
-    onGloballyPositioned { drag.strip = it }.drawWithContent {
-        val item = drag.item
-        val over = item != null && drag.over
-        if (over) drawRoundRect(style.function.copy(alpha = .55f), cornerRadius = CornerRadius(size.height / 2))
-        drawContent()
-        if (item != null && over) {
-            val drop = drag.drop()
-            val width = 3.dp.toPx()
-            val height = 28.dp.toPx()
-            val x = (drag.local(drag.strip).x + drop.marker(pins, item) - drop.x - width / 2).coerceIn(0f, (size.width - width).coerceAtLeast(0f))
-            drawRoundRect(style.action, Offset(x, (size.height - height) / 2), Size(width, height), CornerRadius(width / 2))
-        }
-    }
-
-internal fun BoxScope.ghostPlace(drag: ToolDrag): Modifier = Modifier
-    .align(AbsoluteAlignment.TopLeft)
-    .absoluteOffset {
-        val half = 24.dp.toPx()
-        val local = drag.local(drag.root)
-        IntOffset((local.x - half).roundToInt(), (local.y - half * 1.6f).coerceAtLeast(0f).roundToInt())
-    }
-
+/** The tool under the finger, lifted a little so the finger does not cover it. */
 @Composable
-internal fun BoxScope.DragLayer(drag: ToolDrag, board: Board) {
+internal fun DragLayer(drag: ToolDrag, board: Board) {
     val item = drag.item ?: return
     val style = board.style
-    val removing by remember(drag) { derivedStateOf { drag.fromBar && !drag.over } }
+    val lift by animateFloatAsState(1f, tween(120), label = "lift")
     Box(
-        ghostPlace(drag)
+        Modifier
+            .offset {
+                val half = 24.dp.toPx()
+                IntOffset((drag.at.x - half).roundToInt(), (drag.at.y - half * (1f + .5f * lift)).coerceAtLeast(0f).roundToInt())
+            }
             .size(48.dp)
-            .shadow(8.dp, CircleShape)
-            .background(if (removing) style.error else style.popup, CircleShape)
+            .floating(RoundedCornerShape(15.dp), style.popup)
             .clearAndSetSemantics {},
         contentAlignment = Alignment.Center,
-    ) {
-        val painter = if (removing) painterResource(R.drawable.ms_close) else item.painter()
-        Icon(painter, contentDescription = null, tint = if (removing) style.onAction else style.action, modifier = Modifier.size(22.dp))
-    }
+    ) { Icon(painterResource(item.icon), contentDescription = null, tint = style.action, modifier = Modifier.size(25.dp)) }
 }

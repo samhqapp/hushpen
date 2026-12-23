@@ -4,6 +4,21 @@ internal class LetterPage(val rows: List<List<String>>) {
     val upper: List<List<String>> = rows.map { keys -> keys.map(KeyboardLayout::upper) }
 }
 
+/** What a held key offers. [start] sits over the key and is typed when the finger lifts without moving. */
+internal class Choices(val items: List<String>, val start: Int) {
+    /** Long lists use two rows, the first one at the bottom, near the key. */
+    val columns = if (items.size > MAX_COLUMNS) (items.size + 1) / 2 else items.size
+    val rows = (items.size + columns - 1) / columns
+
+    /** The choice in a cell. Past the last item of a short row, the last one stays chosen. */
+    fun at(column: Int, rowFromBottom: Int): Int =
+        (rowFromBottom.coerceIn(0, rows - 1) * columns + column.coerceIn(0, columns - 1)).coerceAtMost(items.lastIndex)
+
+    private companion object {
+        const val MAX_COLUMNS = 11
+    }
+}
+
 internal object KeyboardLayout {
     private val Qwerty = LetterPage(listOf(row("qwertyuiop"), row("asdfghjkl"), row("zxcvbnm")))
     private val Qwertz = LetterPage(listOf(row("qwertzuiop"), row("asdfghjkl"), row("yxcvbnm")))
@@ -28,42 +43,58 @@ internal object KeyboardLayout {
         else -> if (symbols) BottomSymbols.getOrNull(index) else null
     }
 
-    private val LowerAccents = mapOf(
-        "a" to row("àáâäæãåā"),
-        "e" to row("èéêëēėę"),
-        "i" to row("îïíīįì"),
-        "o" to row("ôöòóœøōõ"),
-        "u" to row("ûüùúū"),
-        "c" to row("çćč"),
-        "n" to row("ñń"),
-        "s" to row("ßśš"),
-        "y" to row("ÿ"),
-        "z" to row("žźż"),
-        "l" to row("ł"),
-    )
+    /** Read off Apple's iOS 27 keyboard, left to right, with the letter itself in its place. */
+    private val LowerRows = mapOf(
+        "a" to "aàáâäǎæãåāăą",
+        "c" to "cçćčċ",
+        "d" to "dďð",
+        "e" to "ëéeèêěẽēėę",
+        "g" to "gğġ",
+        "h" to "hħ",
+        "i" to "įıīĩïíìiîǐ",
+        "k" to "ķk",
+        "l" to "ľļłl",
+        "n" to "ňņńñn",
+        "o" to "őōõøœǒöóòoô",
+        "r" to "rř",
+        "s" to "sßşșśš",
+        "t" to "tțťþ",
+        "u" to "ųůűũüúùuûǔū",
+        "w" to "wŵ",
+        "y" to "ÿŷýy",
+        "z" to "zźžż",
+    ).mapValues { (_, keys) -> row(keys) }
 
-    private val Accents: Map<String, List<String>> = LowerAccents +
-        LowerAccents.map { (key, values) -> upper(key) to values.map(::upper) } +
+    private val Rows: Map<String, List<String>> = LowerRows +
+        LowerRows.map { (key, keys) -> upper(key) to keys.map(::upper) } +
         mapOf(
-            "." to row("…"),
-            "-" to row("–—•"),
-            "?" to row("¿"),
-            "!" to row("¡"),
-            "'" to row("’‘`"),
-            "\"" to row("”“„»«"),
-            "/" to row("\\"),
-            "\$" to row("₹€£¥₩¢"),
-            "&" to row("§"),
-            "%" to row("‰"),
-            "0" to row("°"),
-        )
+            "0" to "°0",
+            "-" to "-–—•",
+            "/" to "/\\",
+            "\$" to "₹₽¥€\$¢£₩",
+            "&" to "&§",
+            "\"" to "«»„“”\"",
+            "." to ".…",
+            "?" to "?¿",
+            "!" to "!¡",
+            "'" to "`‘’'",
+            "%" to "%‰",
+        ).mapValues { (_, keys) -> row(keys) }
 
-    fun alternates(key: String, hint: String?): List<String> {
-        val accents = Accents[key] ?: emptyList()
-        return if (hint == null) accents else listOf(hint) + accents
+    /** With a hint on the key, the hint takes the place over the key and the letter moves beside it. */
+    fun choices(key: String, hint: String? = null): Choices? {
+        val row = Rows[key]
+        if (hint == null) return row?.let { Choices(it, it.indexOf(key)) }
+        val items = row ?: listOf(key)
+        val at = items.indexOf(key)
+        return Choices(items.subList(0, at) + hint + items.subList(at, items.size), at)
     }
 
     private fun row(keys: String) = keys.map { it.toString() }
 
-    fun upper(key: String) = if (key == "ß") "ẞ" else key.uppercase()
+    fun upper(key: String) = when (key) {
+        "ß" -> "ẞ"
+        "ı" -> "İ"
+        else -> key.uppercase()
+    }
 }

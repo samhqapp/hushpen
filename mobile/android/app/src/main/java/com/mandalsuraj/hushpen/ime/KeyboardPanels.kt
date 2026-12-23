@@ -6,16 +6,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,7 +26,8 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -35,7 +37,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -45,21 +46,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -68,10 +69,17 @@ import com.mandalsuraj.hushpen.R
 import com.mandalsuraj.hushpen.core.SpeechLanguage
 import com.mandalsuraj.hushpen.ime.clipboard.Clip
 import com.mandalsuraj.hushpen.ime.clipboard.ClipPolicy
+import com.mandalsuraj.hushpen.ui.Chevron
+import com.mandalsuraj.hushpen.ui.IosSegments
+import com.mandalsuraj.hushpen.ui.IosStepper
+import com.mandalsuraj.hushpen.ui.IosSwitch
+import com.mandalsuraj.hushpen.ui.RowLine
+import com.mandalsuraj.hushpen.ui.edgeFade
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 
-private val TileShape = RoundedCornerShape(10.dp)
+private val GroupRadius = 22.dp
+private val ClipShape = RoundedCornerShape(14.dp)
 
 @Composable
 internal fun PanelArea(
@@ -80,208 +88,151 @@ internal fun PanelArea(
     model: KeyboardViewModel,
     prefs: KeyboardPrefs,
     state: KeyboardState,
-    traits: EditorTraits,
     drag: ToolDrag,
+    /** Set when the panel was opened from the quick settings. */
+    back: (() -> Unit)?,
+    show: (Panel) -> Unit,
+    run: (ToolbarItem) -> Unit,
     modifier: Modifier,
-    show: (Panel) -> Unit,
-    run: (ToolbarItem) -> Unit,
 ) {
-    Column(modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+    Column(modifier.fillMaxSize().padding(horizontal = 8.dp)) {
         when (panel) {
-            Panel.Quick -> QuickPanel(board, model, prefs, show)
-            Panel.Clipboard -> ClipboardPanel(board, model, prefs, show)
-            Panel.Presets -> PresetPanel(board, model, show)
-            Panel.Language -> LanguagePanel(board, model, show)
-            Panel.Emoji -> EmojiPanel(board, model, traits.learns) {
-                model.letters()
-                show(Panel.Emoji)
-            }
-            Panel.Tools -> ToolsPanel(board, model, prefs, state, drag, show, run)
-            Panel.None -> Unit
+            Panel.Quick -> QuickPanel(board, model, prefs, state, drag, show, run)
+            Panel.Clipboard -> ClipboardPanel(board, model, prefs, back) { show(Panel.None) }
+            Panel.Presets -> PresetPanel(board, model, back) { show(Panel.None) }
+            Panel.Language -> LanguagePanel(board, model, back) { show(Panel.None) }
+            Panel.Emoji, Panel.None -> Unit
         }
     }
 }
 
 @Composable
-private fun ToolsPanel(
-    board: Board,
-    model: KeyboardViewModel,
-    prefs: KeyboardPrefs,
-    state: KeyboardState,
-    drag: ToolDrag,
-    show: (Panel) -> Unit,
-    run: (ToolbarItem) -> Unit,
-) {
-    val style = board.style
-    PanelHeader(board, "Tools", Panel.Tools, show)
-    LazyVerticalGrid(
-        GridCells.Adaptive(96.dp),
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        items(ToolbarItem.entries, key = { it.name }) { item ->
-            val pinned = item in prefs.pins
-            val enabled = item.enabled(state)
-            val active = item.active(state, Panel.Tools)
-            ToolTouch(
-                board, model, drag, item, item.title(state), fromBar = false, pinned = pinned, enabled = enabled,
-                modifier = Modifier.fillMaxWidth().height(64.dp).clip(TileShape), onClick = { run(item) },
-            ) { pressed ->
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .background(if (pressed) style.keyPressed else if (active) style.function else style.key)
-                        .padding(horizontal = 6.dp)
-                        .alpha(if (drag.item == item) .25f else if (enabled) 1f else .36f),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Icon(item.painter(state), contentDescription = null, tint = style.icon, modifier = Modifier.size(22.dp))
-                    Text(item.title(state), color = style.label, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-                }
-                if (pinned) {
-                    Icon(painterResource(R.drawable.ms_keep), contentDescription = null, tint = style.action, modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(13.dp))
-                }
-            }
-        }
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Text("Hold a tool and drag it to the bar to pin it. Drag it off the bar to unpin it.", color = style.hint, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(6.dp))
+private fun PanelHeader(board: Board, title: String, back: (() -> Unit)?, close: () -> Unit, action: (@Composable RowScope.() -> Unit)? = null) {
+    Box(Modifier.fillMaxWidth().height(40.dp)) {
+        Text(
+            title, color = board.style.label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.Center).padding(horizontal = 92.dp),
+        )
+        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+            if (back != null) RoundAction(board, "Back", R.drawable.f7_chevron_left, onClick = back)
+            Spacer(Modifier.weight(1f))
+            action?.invoke(this)
+            RoundAction(board, "Back to the keys", R.drawable.f7_keyboard, onClick = close)
         }
     }
-}
-
-private const val RECENT = -1
-
-@Composable
-private fun ColumnScope.EmojiPanel(board: Board, model: KeyboardViewModel, learns: Boolean, letters: () -> Unit) {
-    val style = board.style
-    val recent = if (learns) model.recentEmoji.collectAsState().value else emptyList()
-    var tab by remember(learns) { mutableStateOf(if (recent.isEmpty()) 0 else RECENT) }
-    val category = EmojiCategories.getOrNull(tab)
-    val shown = category?.items ?: recent
-    val wide = category?.wide == true
-    if (shown.isEmpty()) {
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Text("Emoji you use show up here.", color = style.hint, fontSize = 13.sp)
-        }
-    } else {
-        LazyVerticalGrid(
-            GridCells.Adaptive(if (wide) 96.dp else 44.dp),
-            Modifier.weight(1f).fillMaxWidth(),
-            state = key(tab) { rememberLazyGridState() },
-            contentPadding = PaddingValues(vertical = 4.dp),
-        ) {
-            items(
-                shown,
-                span = { text ->
-                    val cells = if (wide) (text.length + 11) / 12 else if (text in TextFaces) (text.length + 14) / 5 else 1
-                    GridItemSpan(cells.coerceIn(1, maxLineSpan))
-                },
-            ) { text ->
-                val face = text in TextFaces
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
-                        .actionSemantics(text, true) { insert(board, model, text, learns) }
-                        .clip(TileShape)
-                        .clickable(role = Role.Button) {
-                            board.feedback.key()
-                            insert(board, model, text, learns)
-                        },
-                    contentAlignment = Alignment.Center,
-                ) { KeyLabel(text, style.label, if (face) 14.sp else 26.sp) }
-            }
-        }
-    }
-    Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-        TapKey(board, "Letters", 1.5f, onTap = letters) { KeyLabel("ABC", style.label, board.metrics.wordSize) }
-        Row(Modifier.weight(6f).horizontalScroll(rememberScrollState())) {
-            if (learns) {
-                EmojiTab(board, "Recent", tab == RECENT, { tab = RECENT }) {
-                    Icon(painterResource(R.drawable.ms_replay), contentDescription = null, tint = style.icon, modifier = Modifier.size(20.dp))
-                }
-            }
-            EmojiCategories.forEachIndexed { index, choice ->
-                EmojiTab(board, choice.title, tab == index, { tab = index }) { KeyLabel(choice.icon, style.label, 18.sp) }
-            }
-        }
-        BackspaceKey(board)
-    }
-}
-
-private fun insert(board: Board, model: KeyboardViewModel, text: String, learns: Boolean) {
-    if (board.actions.type(text) && learns) model.useEmoji(text)
 }
 
 @Composable
-private fun EmojiTab(board: Board, title: String, chosen: Boolean, choose: () -> Unit, content: @Composable () -> Unit) {
-    Box(
+private fun Group(board: Board, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(GroupRadius)).background(board.style.controls.item), content = content)
+}
+
+/** A row of a group. The keyboard's window needs its semantics spelled out, or a screen reader cannot press it. */
+@Composable
+private fun PressRow(board: Board, title: String, state: String?, kind: Role, note: String? = null, enabled: Boolean = true, onClick: () -> Unit, end: @Composable RowScope.() -> Unit) {
+    val colors = board.style.controls
+    Row(
         Modifier
-            .size(44.dp)
+            .fillMaxWidth()
+            .heightIn(min = 46.dp)
             .clearAndSetSemantics {
-                contentDescription = title
-                role = Role.Tab
-                selected = chosen
-                onClick {
-                    choose()
-                    true
-                }
+                contentDescription = if (note == null) title else "$title. $note"
+                role = kind
+                if (state != null) stateDescription = state
+                if (enabled) onClick { onClick(); true } else disabled()
             }
-            .clip(TileShape)
-            .background(if (chosen) board.style.function else Color.Transparent)
-            .clickable(role = Role.Tab) {
-                board.feedback.key()
-                choose()
-            },
-        contentAlignment = Alignment.Center,
-    ) { content() }
-}
-
-@Composable
-private fun PanelHeader(board: Board, title: String, back: Panel, show: (Panel) -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, color = board.style.label, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f).padding(start = 6.dp))
-        actions()
-        ToolbarButton(board, painterResource(R.drawable.ms_keyboard), "Back to keys", onClick = { show(back) })
-    }
-}
-
-@Composable
-private fun RowScope.Tile(board: Board, title: String, value: String, active: Boolean = false, weight: Float = 1f, onClick: () -> Unit) {
-    val style = board.style
-    Column(
-        Modifier
-            .weight(weight)
-            .height(46.dp)
-            .actionSemantics("$title, $value", true, onClick)
-            .clip(TileShape)
-            .background(if (active) style.action else style.key)
-            .clickable(role = Role.Button) {
+            .clickable(enabled = enabled) {
                 board.feedback.key()
                 onClick()
             }
-            .padding(horizontal = 12.dp),
-        verticalArrangement = Arrangement.Center,
+            .padding(horizontal = 16.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, color = if (active) style.onAction else style.label, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(value, color = if (active) style.onAction.copy(alpha = .8f) else style.hint, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, color = colors.label, fontSize = 16.sp, lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (note != null) Text(note, color = colors.secondary, fontSize = 12.sp, lineHeight = 15.sp)
+        }
+        end()
     }
 }
 
 @Composable
-private fun TileRow(content: @Composable RowScope.() -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), content = content)
+private fun SwitchRow(board: Board, title: String, on: Boolean, note: String? = null, enabled: Boolean = true, change: (Boolean) -> Unit) =
+    PressRow(board, title, if (on) "On" else "Off", Role.Switch, note, enabled, { change(!on) }) { IosSwitch(on, enabled = enabled) }
+
+@Composable
+private fun ValueRow(board: Board, title: String, value: String, onClick: () -> Unit) = PressRow(board, title, value, Role.Button, onClick = onClick) {
+    Text(value, color = board.style.controls.secondary, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Spacer(Modifier.width(8.dp))
+    Chevron()
 }
 
-private fun onOff(on: Boolean) = if (on) "On" else "Off"
+/** Live settings: each change is saved and shows on the keyboard at once. The tray above holds the tools that are not in the bar. */
+@Composable
+private fun QuickPanel(board: Board, model: KeyboardViewModel, prefs: KeyboardPrefs, state: KeyboardState, drag: ToolDrag, show: (Panel) -> Unit, run: (ToolbarItem) -> Unit) {
+    val cleanup by model.cleanup.collectAsState()
+    val presets by model.presets.collectAsState()
+    val dictation by model.dictation.collectAsState()
+    val languages by model.languages.collectAsState()
+    val context = LocalContext.current
+    val motor = remember(context) { KeyFeedback.motor(context) != null }
+    val scroll = rememberScrollState()
+    val step = { by: Int ->
+        board.feedback.key()
+        model.update { it.resized(by) }
+    }
+    Column(
+        Modifier.fillMaxSize().edgeFade(scroll).verticalScroll(scroll, enabled = drag.item == null).padding(top = 2.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        ToolTray(state, model, board, drag, prefs.pins, run)
+        Group(board) {
+            SwitchRow(board, "Sound", prefs.sound) { on -> model.update { it.copy(sound = on) } }
+            RowLine()
+            SwitchRow(board, "Vibration", prefs.haptics && motor, if (motor) null else "This device has no vibration motor.", motor) { on -> model.update { it.copy(haptics = on) } }
+            RowLine()
+            if (board.metrics.callouts) {
+                SwitchRow(board, "Key Preview", prefs.popups) { on -> model.update { it.copy(popups = on) } }
+                RowLine()
+            }
+            SwitchRow(board, "Number Row", prefs.numberRow) { on -> model.update { it.copy(numberRow = on) } }
+        }
+        Group(board) {
+            ControlRow(board, "Height") {
+                Text("${prefs.heightStep + 1} of ${KeyboardPrefs.HeightSteps}", color = board.style.controls.secondary, fontSize = 16.sp)
+                Spacer(Modifier.width(10.dp))
+                IosStepper("Height", "${prefs.heightStep + 1} of ${KeyboardPrefs.HeightSteps}", prefs.heightStep > 0, prefs.heightStep < KeyboardPrefs.HeightSteps - 1, step)
+            }
+            RowLine()
+            ControlRow(board, "Theme") {
+                IosSegments(KeyboardTheme.entries.map { it to if (it == KeyboardTheme.System) "Auto" else it.name }, prefs.theme, { theme -> board.feedback.key(); model.update { it.copy(theme = theme) } }, Modifier.width(188.dp))
+            }
+            RowLine()
+            ControlRow(board, "One-Handed") {
+                IosSegments(listOf(OneHanded.Left to "Left", OneHanded.Off to "Off", OneHanded.Right to "Right"), prefs.oneHanded, { side -> board.feedback.key(); model.update { it.copy(oneHanded = side) } }, Modifier.width(188.dp))
+            }
+        }
+        Group(board) {
+            SwitchRow(board, "AI Cleanup", cleanup) { model.setCleanup(it) }
+            RowLine()
+            ValueRow(board, "Preset", presets.firstOrNull { it.id == dictation.profile }?.name ?: "General") { show(Panel.Presets) }
+            RowLine()
+            ValueRow(board, "Language", languageName(dictation.language, languages)) { show(Panel.Language) }
+        }
+        Group(board) {
+            PressRow(board, "All Keyboard Settings", null, Role.Button, onClick = board.actions.openSettings) {
+                Icon(painterResource(R.drawable.f7_arrow_up_right), contentDescription = null, tint = board.style.controls.tertiary, modifier = Modifier.size(16.dp))
+            }
+        }
+    }
+}
 
-internal fun micModeLabel(mode: MicMode) = when (mode) {
-    MicMode.TapAndHold -> "Tap or hold"
-    MicMode.TapOnly -> "Tap"
-    MicMode.HoldOnly -> "Hold"
+@Composable
+private fun ControlRow(board: Board, title: String, end: @Composable RowScope.() -> Unit) {
+    Row(Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, color = board.style.controls.label, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 8.dp))
+        end()
+    }
 }
 
 internal inline fun <reified T : Enum<T>> T.next(): T = enumValues<T>().let { it[(ordinal + 1) % it.size] }
@@ -294,142 +245,105 @@ internal fun languageList(languages: List<SpeechLanguage>, recent: List<String>)
     return listOf(SpeechLanguage(DictationPrefs.AUTO, "Auto")) + recents + (languages - recents.toSet())
 }
 
+/** One group of choices with a blue check on the chosen one. */
 @Composable
-private fun QuickPanel(board: Board, model: KeyboardViewModel, prefs: KeyboardPrefs, show: (Panel) -> Unit) {
-    val cleanup by model.cleanup.collectAsState()
-    val presets by model.presets.collectAsState()
-    val dictation by model.dictation.collectAsState()
-    val languages by model.languages.collectAsState()
-    PanelHeader(board, "Quick settings", Panel.Quick, show) {
-        ToolbarButton(board, painterResource(R.drawable.ms_settings), "Keyboard settings", onClick = board.actions.openSettings)
-    }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        TileRow {
-            Tile(board, "Sound", onOff(prefs.sound), prefs.sound) { model.update { it.copy(sound = !it.sound) } }
-            Tile(board, "Vibration", onOff(prefs.haptics), prefs.haptics) { model.update { it.copy(haptics = !it.haptics) } }
-            Tile(board, "Number row", onOff(prefs.numberRow), prefs.numberRow) { model.update { it.copy(numberRow = !it.numberRow) } }
-        }
-        TileRow {
-            Tile(board, "Smaller", "Height", weight = .8f) { model.update { it.resized(-1) } }
-            Tile(board, "Height", "${prefs.heightStep + 1} of ${KeyboardPrefs.HeightSteps}", weight = 1f) { model.update { it.copy(heightStep = (it.heightStep + 1) % KeyboardPrefs.HeightSteps) } }
-            Tile(board, "Bigger", "Height", weight = .8f) { model.update { it.resized(1) } }
-        }
-        TileRow {
-            Tile(board, "One handed", prefs.oneHanded.name, prefs.oneHanded != OneHanded.Off) { model.update { it.copy(oneHanded = it.oneHanded.next()) } }
-            Tile(board, "Mic button", micModeLabel(prefs.micMode)) { model.update { it.copy(micMode = it.micMode.next()) } }
-            Tile(board, "AI cleanup", onOff(cleanup), cleanup) { model.setCleanup(!cleanup) }
-        }
-        TileRow {
-            Tile(board, "Preset", presets.firstOrNull { it.id == dictation.profile }?.name ?: "General") { show(Panel.Presets) }
-            Tile(board, "Language", languageName(dictation.language, languages)) { show(Panel.Language) }
-        }
-        Text("Toolbar", color = board.style.hint, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp, top = 2.dp))
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-            ToolbarItem.entries.forEach { item ->
-                val pinned = item in prefs.pins
-                ToolbarButton(board, item.painter(), if (pinned) "Unpin ${item.label}" else "Pin ${item.label}", tonal = pinned, onClick = { model.update { it.togglePin(item) } })
-            }
-        }
-        Spacer(Modifier.height(4.dp))
-    }
-}
-
-@Composable
-private fun PickRow(board: Board, title: String, chosen: Boolean, onClick: () -> Unit) {
-    val style = board.style
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .height(42.dp)
-            .clearAndSetSemantics {
-                contentDescription = title
-                role = Role.RadioButton
-                stateDescription = if (chosen) "Selected" else "Not selected"
-                onClick {
-                    onClick()
-                    true
+private fun <T> PickList(board: Board, items: List<T>, id: (T) -> String, name: (T) -> String, chosen: String, pick: (T) -> Unit) {
+    val colors = board.style.controls
+    val scroll = rememberLazyListState()
+    LazyColumn(Modifier.fillMaxSize().edgeFade(scroll), scroll, contentPadding = PaddingValues(bottom = 8.dp)) {
+        itemsIndexed(items, key = { _, item -> id(item) }) { index, item ->
+            val top = if (index == 0) GroupRadius else 0.dp
+            val bottom = if (index == items.lastIndex) GroupRadius else 0.dp
+            Column(Modifier.clip(RoundedCornerShape(top, top, bottom, bottom)).background(colors.item)) {
+                if (index > 0) RowLine()
+                PressRow(board, name(item), if (id(item) == chosen) "Selected" else "Not selected", Role.RadioButton, onClick = { pick(item) }) {
+                    Icon(
+                        painterResource(R.drawable.f7_checkmark_alt), contentDescription = null, tint = colors.tint,
+                        modifier = Modifier.size(20.dp).alpha(if (id(item) == chosen) 1f else 0f),
+                    )
                 }
             }
-            .clip(TileShape)
-            .background(if (chosen) style.key else Color.Transparent)
-            .clickable {
-                board.feedback.key()
-                onClick()
-            }
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(title, color = style.label, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        if (chosen) Icon(painterResource(R.drawable.ms_check), contentDescription = null, tint = style.action, modifier = Modifier.size(20.dp))
+        }
     }
 }
 
 @Composable
-private fun PresetPanel(board: Board, model: KeyboardViewModel, show: (Panel) -> Unit) {
+private fun PresetPanel(board: Board, model: KeyboardViewModel, back: (() -> Unit)?, close: () -> Unit) {
     val presets by model.presets.collectAsState()
     val dictation by model.dictation.collectAsState()
     val cleanup by model.cleanup.collectAsState()
-    PanelHeader(board, "Cleanup preset", Panel.Presets, show)
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 6.dp)) {
-        if (!cleanup) {
-            item(key = "cleanup") {
-                TileRow { Tile(board, "AI cleanup is off", "Tap to turn it on") { model.setCleanup(true) } }
-            }
-        }
-        items(presets, key = { it.id }) { preset ->
-            PickRow(board, preset.name, preset.id == dictation.profile) { model.selectPreset(preset.id) }
-        }
+    PanelHeader(board, "Cleanup Preset", back, close)
+    if (!cleanup) {
+        Group(board) { SwitchRow(board, "AI Cleanup", false, "Presets work when this is on.") { model.setCleanup(it) } }
+        Spacer(Modifier.height(10.dp))
     }
+    PickList(board, presets, { it.id }, { it.name }, dictation.profile) { model.selectPreset(it.id) }
 }
 
 @Composable
-private fun LanguagePanel(board: Board, model: KeyboardViewModel, show: (Panel) -> Unit) {
+private fun LanguagePanel(board: Board, model: KeyboardViewModel, back: (() -> Unit)?, close: () -> Unit) {
     val languages by model.languages.collectAsState()
     val dictation by model.dictation.collectAsState()
-    val choices = remember(languages, dictation.recentLanguages) { languageList(languages, dictation.recentLanguages) }
-    PanelHeader(board, "Dictation language", Panel.Language, show)
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 6.dp)) {
-        items(choices, key = { it.code }) { language ->
-            PickRow(board, language.name, language.code == dictation.language) { model.setLanguage(language.code) }
-        }
-    }
+    // Taken once, so the list does not jump when a language moves to the recent ones.
+    val recent = remember { dictation.recentLanguages }
+    val choices = remember(languages, recent) { languageList(languages, recent) }
+    PanelHeader(board, "Dictation Language", back, close)
+    PickList(board, choices, { it.code }, { it.name }, dictation.language) { model.setLanguage(it.code) }
+}
+
+/** The answer to "does it clear by itself", shown under the clips. */
+internal fun clipRule(days: Int, items: Int): String {
+    val age = if (days == 0) "" else if (days == 1) "after 1 day or " else "after $days days or "
+    return "Clips are deleted ${age}when there are more than $items. Pinned ones stay. Copied passwords are never kept."
 }
 
 @Composable
-private fun ClipboardPanel(board: Board, model: KeyboardViewModel, prefs: KeyboardPrefs, show: (Panel) -> Unit) {
+private fun ClipboardPanel(board: Board, model: KeyboardViewModel, prefs: KeyboardPrefs, back: (() -> Unit)?, close: () -> Unit) {
     val hub = model.clipboard
     val clips by hub.items.collectAsState()
+    val broken by hub.broken.collectAsState()
     var chosen by remember { mutableStateOf(-1L) }
     val grid = rememberLazyGridState()
-    LaunchedEffect(hub) { hub.open() }
+    LaunchedEffect(hub, prefs.clipboard) {
+        hub.start()
+        hub.open()
+    }
     LaunchedEffect(grid, hub) {
         snapshotFlow {
             val last = grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
             grid.layoutInfo.totalItemsCount >= ClipPolicy.HOT && last >= grid.layoutInfo.totalItemsCount - 6
         }.distinctUntilChanged().filter { it }.collect { hub.more() }
     }
-    PanelHeader(board, "Clipboard", Panel.Clipboard, show) {
-        if (clips.any { !it.pinned }) ToolbarButton(board, painterResource(R.drawable.ms_delete), "Clear unpinned clips", onClick = hub::clear)
+    PanelHeader(board, "Clipboard", back, close) {
+        if (clips.any { !it.pinned }) RoundAction(board, "Delete every clip that is not pinned", R.drawable.f7_trash, onClick = hub::clear)
     }
-    when {
-        !prefs.clipboard -> TileRow {
-            Tile(board, "Clipboard history is off", "Tap to turn it on") {
-                model.update { it.copy(clipboard = true) }
-                hub.start()
-            }
+    if (!prefs.clipboard) {
+        Group(board) {
+            SwitchRow(board, "Clipboard History", false, "Keeps what you copy on this device.") { model.update { it.copy(clipboard = true) } }
         }
-        clips.isEmpty() -> Text("Text and images you copy while this keyboard is open show up here. Hold a clip to pin it, and it stays until you unpin it.", color = board.style.hint, fontSize = 13.sp, modifier = Modifier.padding(6.dp))
-        else -> LazyVerticalGrid(
-            GridCells.Adaptive(150.dp),
-            Modifier.fillMaxSize(),
-            state = grid,
-            contentPadding = PaddingValues(bottom = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            items(clips, key = { it.id }, contentType = { it.image }) { clip ->
-                ClipCard(board, model, clip, chosen == clip.id) { chosen = if (it) clip.id else -1L }
+        return
+    }
+    LazyVerticalGrid(
+        GridCells.Adaptive(150.dp),
+        Modifier.fillMaxSize().edgeFade(grid),
+        state = grid,
+        contentPadding = PaddingValues(bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(clips, key = { it.id }, contentType = { it.image }) { clip ->
+            ClipCard(board, model, clip, chosen == clip.id) { chosen = if (it) clip.id else -1L }
+        }
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            val first = when {
+                broken -> "The last copy could not be read or saved. "
+                clips.isEmpty() -> "Text and pictures you copy show up here. "
+                else -> "Hold a clip to pin or delete it. "
             }
+            Text(
+                first + clipRule(prefs.clipMaxAgeDays, prefs.clipMaxItems),
+                color = board.style.hint, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            )
         }
     }
 }
@@ -447,12 +361,12 @@ private fun ClipCard(board: Board, model: KeyboardViewModel, clip: Clip, chosen:
         Modifier
             .fillMaxWidth()
             .height(72.dp)
-            .clip(TileShape)
-            .background(if (pressed) style.keyPressed else style.key)
-            .alpha(if (pressed) .7f else 1f)
+            .clip(ClipShape)
+            .background(if (pressed) style.functionPressed else style.key)
             .then(if (chosen) Modifier else Modifier.clearAndSetSemantics {
-                contentDescription = if (clip.image) "Copied image" else clip.preview
+                contentDescription = if (clip.image) "Copied picture" else clip.preview
                 role = Role.Button
+                if (clip.pinned) stateDescription = "Pinned"
                 onClick(label = "Paste") {
                     paste()
                     true
@@ -481,12 +395,12 @@ private fun ClipCard(board: Board, model: KeyboardViewModel, clip: Clip, chosen:
             },
     ) {
         if (chosen) {
-            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                ClipAction(board, painterResource(R.drawable.ms_keep),if (clip.pinned) "Unpin" else "Pin") {
+            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                ClipAction(board, if (clip.pinned) R.drawable.f7_pin_slash_fill else R.drawable.f7_pin_fill, if (clip.pinned) "Unpin" else "Pin") {
                     hub.pin(clip)
                     choose(false)
                 }
-                ClipAction(board, painterResource(R.drawable.ms_delete), "Delete") {
+                ClipAction(board, R.drawable.f7_trash, "Delete") {
                     hub.delete(clip)
                     choose(false)
                 }
@@ -496,30 +410,34 @@ private fun ClipCard(board: Board, model: KeyboardViewModel, clip: Clip, chosen:
                 val image by produceState<ImageBitmap?>(null, clip.id) { value = hub.thumbnail(clip) }
                 image?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
             } else {
-                Text(clip.preview, color = style.label, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp))
+                Text(
+                    clip.preview, color = style.label, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 12.dp, end = if (clip.pinned) 24.dp else 12.dp, top = 9.dp),
+                )
             }
             if (clip.pinned) {
-                Icon(painterResource(R.drawable.ms_keep),contentDescription = null, tint = style.action, modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(13.dp))
+                Icon(painterResource(R.drawable.f7_pin_fill), contentDescription = null, tint = style.action, modifier = Modifier.align(Alignment.TopEnd).padding(7.dp).size(14.dp))
             }
         }
     }
 }
 
 @Composable
-private fun ClipAction(board: Board, painter: Painter, label: String, onClick: () -> Unit) {
-    Row(
+private fun RowScope.ClipAction(board: Board, icon: Int, label: String, onClick: () -> Unit) {
+    val red = label == "Delete"
+    Column(
         Modifier
+            .weight(1f)
+            .fillMaxHeight()
             .actionSemantics(label, true, onClick)
-            .clip(TileShape)
             .clickable {
                 board.feedback.key()
                 onClick()
-            }
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            },
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(painter, contentDescription = null, tint = board.style.icon, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(5.dp))
-        Text(label, color = board.style.label, fontSize = 13.sp)
+        Icon(painterResource(icon), contentDescription = null, tint = if (red) board.style.error else board.style.action, modifier = Modifier.size(22.dp))
+        Text(label, color = if (red) board.style.error else board.style.action, fontSize = 13.sp, modifier = Modifier.padding(top = 3.dp))
     }
 }

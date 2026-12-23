@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Modifier
@@ -12,80 +13,91 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mandalsuraj.hushpen.ui.IosColors
 
-/** The iOS keyboard colors. Approximations to tune against an iPhone screenshot. */
+/** Colors read from Apple's iOS 27 keyboard. Every key has the same fill, letters and functions alike. */
 @Immutable
 internal class KeyboardStyle(
+    val dark: Boolean,
     val board: Color,
+    /** The hairline along the top of the board. */
+    val edge: Color,
     val key: Color,
-    /** The space bar under a finger. Letter keys show the callout instead. */
+    /** A letter under a finger. Its callout shows the letter bigger. */
     val keyPressed: Color,
-    val function: Color,
+    /** Space, delete, return, shift and 123 under a finger. */
     val functionPressed: Color,
-    val shiftOn: Color,
-    val onShiftOn: Color,
+    /** Every key while the space bar works as a trackpad. */
+    val ghost: Color,
     val label: Color,
     val hint: Color,
-    val shadow: Color,
     val action: Color,
-    val actionPressed: Color,
     val onAction: Color,
     val error: Color,
     val icon: Color,
     val popup: Color,
-    val micIdle: Color,
+    /** The chosen accent, menu row or emoji category. */
+    val picked: Color,
+    val field: Color,
+    /** The voice key and voice pill until the speech model is ready. */
+    val waiting: Color,
+    val onWaiting: Color,
     val shimmer: Color,
+    /** Switches, segments and grouped rows inside the keyboard. */
+    val controls: IosColors,
 ) {
     companion object {
         val Light = KeyboardStyle(
-            board = Color(0xFFD1D4DA),
+            dark = false,
+            board = Color(0xFFE2E3E8),
+            edge = Color.Transparent,
             key = Color(0xFFFFFFFF),
-            keyPressed = Color(0xFFABB1BB),
-            function = Color(0xFFABB1BB),
-            functionPressed = Color(0xFFFFFFFF),
-            shiftOn = Color(0xFFFFFFFF),
-            onShiftOn = Color(0xFF000000),
+            keyPressed = Color(0xFFDDDDDD),
+            functionPressed = Color(0xFFC4C5C9),
+            ghost = Color(0xFFF1F2F6),
             label = Color(0xFF000000),
             hint = Color(0x993C3C43),
-            shadow = Color(0xFF898A8D),
             action = Color(0xFF007AFF),
-            actionPressed = Color(0xFF4DA2FF),
             onAction = Color(0xFFFFFFFF),
             error = Color(0xFFFF3B30),
-            icon = Color(0xB3000000),
+            icon = Color(0xFF3C3C43),
             popup = Color(0xFFFFFFFF),
-            micIdle = Color(0xFF6C6C70),
+            picked = Color(0xFFE4E4E6),
+            field = Color(0xFFEFF0F5),
+            waiting = Color(0xFFC4C5C9),
+            onWaiting = Color(0xFF6C6C70),
             shimmer = Color(0xB3FFFFFF),
+            controls = IosColors.Light.copy(page = Color(0xFFE2E3E8)),
         )
         val Dark = KeyboardStyle(
-            board = Color(0xFF2B2B2D),
-            key = Color(0xFF6B6B6E),
-            keyPressed = Color(0xFF464649),
-            function = Color(0xFF464649),
-            functionPressed = Color(0xFF6B6B6E),
-            shiftOn = Color(0xFFD4D4D6),
-            onShiftOn = Color(0xFF000000),
+            dark = true,
+            board = Color(0xFF222223),
+            edge = Color(0xFF38383B),
+            key = Color(0xFF464646),
+            keyPressed = Color(0xFF696969),
+            functionPressed = Color(0xFF838383),
+            ghost = Color(0xFF38383A),
             label = Color(0xFFFFFFFF),
             hint = Color(0x99EBEBF5),
-            shadow = Color(0x73000000),
-            action = Color(0xFF0A84FF),
-            actionPressed = Color(0xFF54A9FF),
+            action = Color(0xFF007AFF),
             onAction = Color(0xFFFFFFFF),
             error = Color(0xFFFF453A),
-            icon = Color(0xB3FFFFFF),
-            popup = Color(0xFF7C7C80),
-            micIdle = Color(0xFFAEAEB2),
+            icon = Color(0xFFD1D1D6),
+            popup = Color(0xFF4A4A4B),
+            picked = Color(0xFF6E6E71),
+            field = Color(0xFF3B3B3C),
+            waiting = Color(0xFF38383A),
+            onWaiting = Color(0xFF98989D),
             shimmer = Color(0x29FFFFFF),
+            controls = IosColors.Dark.copy(
+                page = Color(0xFF222223), item = Color(0xFF363638), fill = Color(0xFF48484B), separator = Color(0xFF4A4A4D),
+                track = Color(0xFF4A4A4D), off = Color(0xFF636366), chosen = Color(0xFF7C7C81),
+            ),
         )
     }
-}
-
-internal fun micTint(state: KeyboardState, style: KeyboardStyle): Color = when {
-    !state.canDictate -> style.micIdle.copy(alpha = .5f)
-    state.voice == Voice.Ready -> style.action
-    else -> style.micIdle
 }
 
 @Composable
@@ -107,33 +119,95 @@ internal fun Modifier.shimmer(on: Boolean, color: Color): Modifier {
     }
 }
 
+/** A phone, a phone on its side, a tablet, and a tablet on its side. Apple has its own rows for each. */
+internal enum class KeyScreen {
+    Phone, Short, Tablet, Wide;
+
+    companion object {
+        fun of(tablet: Boolean, widthDp: Int, heightDp: Int) = when {
+            tablet -> if (widthDp > heightDp) Wide else Tablet
+            heightDp < 480 -> Short
+            else -> Phone
+        }
+    }
+}
+
+/** Sizes read from Apple's keyboards: an iPhone 402 pt wide, and an iPad 834 pt wide in both directions. */
 @Immutable
-internal class KeyMetrics private constructor(step: Int) {
-    val rowHeight = RowHeights[step].dp
-    val barHeight = (46 + step * 2).dp
-    val scale = RowHeights[step] / 54f
-    val lowerSize = (24 * scale).sp
-    val upperSize = (22 * scale).sp
-    val symbolSize = (22 * scale).sp
-    val wordSize = (16 * (1 + (scale - 1) / 2)).sp
-    val hintSize = (10 * (1 + (scale - 1) / 2)).sp
+internal data class KeyMetrics(
+    private val row: Int,
+    /** The row height at which letters have Apple's iPhone size. */
+    private val base: Float,
+    val gap: Dp,
+    val rowGap: Dp,
+    val side: Dp,
+    val barHeight: Dp,
+    /** An iPad shows no bigger letter over a pressed key. */
+    val callouts: Boolean = true,
+) {
+    val rowHeight get() = row.dp
+    private val scale get() = row / base
+    private val half get() = 1 + (scale - 1) / 2
+    val letterSize get() = (25 * scale).sp
+    val symbolSize get() = (22 * scale).sp
+    val wordSize get() = (18 * half).sp
+    val iconSize get() = (22.5f * half).dp
+    val hintSize get() = (10 * half).sp
 
     fun areaHeight(rows: Int) = rowHeight * rows + BottomInset
 
     companion object {
-        private val RowHeights = intArrayOf(48, 54, 60, 66, 72)
-        private val All = Array(RowHeights.size, ::KeyMetrics)
-        fun of(step: Int) = All[step.coerceIn(0, All.lastIndex)]
+        private val Phone = intArrayOf(46, 50, 54, 60, 66)
+        private val Short = intArrayOf(36, 38, 40, 43, 46)
+        private val Tablet = intArrayOf(54, 59, 64, 70, 76)
+        private val Wide = intArrayOf(70, 78, 86, 93, 100)
 
-        val Radius = 11.dp
-        val Gap = 6.dp
-        val RowGap = 8.dp
+        /** The middle step is Apple's own height. */
+        fun of(step: Int, screen: KeyScreen = KeyScreen.Phone): KeyMetrics {
+            val at = step.coerceIn(0, KeyboardPrefs.HeightSteps - 1)
+            return when (screen) {
+                KeyScreen.Phone -> KeyMetrics(Phone[at], 54f, 6.3.dp, 11.dp, 3.85.dp, (42 + at * 2).dp)
+                KeyScreen.Short -> KeyMetrics(Short[at], 54f, 6.3.dp, 7.dp, 3.85.dp, 40.dp)
+                KeyScreen.Tablet -> KeyMetrics(Tablet[at], 62f, 10.dp, 9.dp, 4.dp, 50.dp, callouts = false)
+                KeyScreen.Wide -> KeyMetrics(Wide[at], 74f, 14.dp, 12.dp, 8.dp, 50.dp, callouts = false)
+            }
+        }
+
+        val Radius = 9.dp
         val BottomInset = 2.dp
         val HandleHeight = 14.dp
         val TrackpadStep = 9.dp
         val ResizeStep = 22.dp
-        val PopupSize = 36.sp
-        val AlternateSize = 24.sp
-        const val OneHandedWidth = .82f
+        val BoardRadius = 26.dp
+        val Board = RoundedCornerShape(topStart = BoardRadius, topEnd = BoardRadius)
+
+        /** Clear space over the board for the callouts of the top row. Touches there go to the app behind it. */
+        val Headroom = 20.dp
+
+        // The callout floats above its key. Accents use the same height, with a picked cell inside.
+        val CalloutWidth = 58.dp
+        val CalloutHeight = 67.dp
+        val CalloutGap = 3.dp
+        val CalloutRadius = 16.dp
+        val CalloutSize = 36.sp
+        val AccentCell = 37.5.dp
+        val AccentPadding = 10.dp
+        val AccentRadius = 21.dp
+        val AccentPick = 11.dp
+        val AccentSize = 23.sp
+
+        // The menu over the emoji key.
+        val MenuWidth = 228.dp
+        val MenuRow = 50.dp
+        val MenuPadding = 12.5.dp
+        val MenuInset = 4.7.dp
+        val MenuRadius = 30.dp
+
+        /** Apple gives the keys 320 of 402 points. */
+        const val OneHandedWidth = .796f
+
+        /** From this width the quick settings sit beside the keys, so every change shows at once. */
+        val SideBySide = 600.dp
+        val SidePanel = 330.dp
     }
 }
