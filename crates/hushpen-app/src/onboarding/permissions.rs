@@ -110,7 +110,20 @@ impl Onboarding {
         self.follows.retain(|permission| {
             accessibility_missing && access.get(*permission) != Access::Granted
         });
-        cx.notify();
+        // This runs every second in every window in use, and the whole window draws again on
+        // each notify, so an unchanged read stays silent.
+        let seen: Vec<_> = self
+            .rows(cx)
+            .into_iter()
+            .map(|row| {
+                let hint = row.id.permission().and_then(|each| self.hint(each));
+                (row, hint)
+            })
+            .collect();
+        if seen != self.seen {
+            self.seen = seen;
+            cx.notify();
+        }
     }
 
     /// The user came back to Hushpen, often from System Settings: the rows show the state now.

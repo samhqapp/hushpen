@@ -345,6 +345,29 @@ fn settings_reads_the_same_live_checks_after_onboarding_ends(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn an_unchanged_permission_read_draws_nothing(cx: &mut TestAppContext) {
+    let fixture = mac_with(cx, FakeSystem::all(Access::Granted));
+    fixture.act(cx, |me, cx| me.refresh(cx));
+    cx.run_until_parked();
+    let draws = Rc::new(std::cell::Cell::new(0));
+    let counted = Rc::clone(&draws);
+    let _watch = cx.update(|cx| {
+        cx.observe(&fixture.onboarding, move |_, _| {
+            counted.set(counted.get() + 1)
+        })
+    });
+
+    fixture.act(cx, |me, cx| me.refresh(cx));
+    cx.run_until_parked();
+    assert_eq!(draws.get(), 0, "nothing changed");
+
+    fixture.system.set(Permission::Microphone, Access::Denied);
+    fixture.act(cx, |me, cx| me.refresh(cx));
+    cx.run_until_parked();
+    assert!(draws.get() > 0, "a lost grant shows at once");
+}
+
+#[gpui_kit::test]
 fn an_empty_data_folder_opens_setup_at_permissions_with_the_keys_closed(cx: &mut TestAppContext) {
     let fixture = mac(cx, &["base"], "base");
 
