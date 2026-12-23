@@ -17,7 +17,7 @@ members = [
     "xtask",
 ]
 # Keep upstream crates out of the workspace lint gate.
-exclude = ["vendor/chrono", "vendor/gpui-pre-macos", "vendor/snow", "vendor/whisper-rs-sys"]
+exclude = ["vendor/chrono", "vendor/gpui-pre-macos", "vendor/gpui-pre-windows", "vendor/snow", "vendor/whisper-rs-sys"]
 
 [workspace.package]
 version = "2.7.2"
@@ -146,6 +146,9 @@ chrono = { path = "vendor/chrono" }
 # GPUI 0.3.7 with one change in window.rs: a covered, hidden, or minimized window still
 # draws when its content changes, so it never keeps a blank frame (#137).
 gpui-pre-macos = { path = "vendor/gpui-pre-macos" }
+# GPUI 0.3.7 with one change (search "FRAME_DEMAND"): the vsync thread sleeps while no window
+# needs a frame, where upstream repaints every window 60 times a second forever.
+gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
 # Snow 0.10 still pins dalek 4. Use the fixed dalek until Snow updates its dependency.
 snow = { path = "vendor/snow" }
 # whisper.cpp 1.9.4 with a fixed version reader, bindings for 1.9.4, and GGML_NATIVE=OFF.
