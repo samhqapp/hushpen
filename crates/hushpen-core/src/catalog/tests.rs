@@ -20,28 +20,32 @@ fn phone_models_use_physical_memory_and_keep_the_desktop_catalog() {
             .map(|entry| entry.id.as_str())
             .collect::<Vec<_>>()
     };
-    let baseline = [SPEECH_DEFAULT, "base-q5_1", "small-q5_1"];
-    for memory in [0, 3_999_999_999] {
-        assert_eq!(ids(memory), baseline);
+    let small = [
+        "base-q5_1",
+        "tdt_ctc-110m-q8_0",
+        "small-q5_1",
+        SPEECH_DEFAULT,
+    ];
+    assert_eq!(ids(1_139_999_999), [""; 0]);
+    assert_eq!(ids(1_140_000_000), ["base-q5_1"]);
+    for memory in [0, 2_055_000_000, 2_909_999_999] {
+        assert_eq!(ids(memory), small);
     }
-    for memory in [4_000_000_000, 5_999_999_999] {
-        assert_eq!(ids(memory), [baseline.as_slice(), &[LLM_CLEANUP]].concat());
-    }
-    for memory in [6_000_000_000, 7_999_999_999] {
-        assert_eq!(
-            ids(memory),
-            [baseline.as_slice(), &[SPEECH_TURBO, LLM_CLEANUP]].concat()
-        );
-    }
-    for memory in [8_000_000_000, u64::MAX] {
-        assert_eq!(
-            ids(memory),
-            [
-                baseline.as_slice(),
-                &[SPEECH_TURBO, LLM_CLEANUP, LLM_GENERAL]
-            ]
-            .concat()
-        );
+    assert_eq!(
+        ids(3_465_000_000),
+        [small.as_slice(), &[SPEECH_NANO, SPEECH_TURBO]].concat()
+    );
+    let all = [PHONE_SPEECH.as_slice(), &[LLM_CLEANUP]].concat();
+    assert_eq!(
+        ids(3_999_999_999),
+        [
+            small.as_slice(),
+            &[SPEECH_NANO, SPEECH_TURBO, SPEECH_UNIFIED]
+        ]
+        .concat()
+    );
+    for memory in [4_000_000_000, 5_500_000_000, 8_000_000_000, u64::MAX] {
+        assert_eq!(ids(memory), all);
     }
     for entry in phone_models(u64::MAX) {
         let pinned = match entry.kind {
@@ -52,6 +56,22 @@ fn phone_models_use_physical_memory_and_keep_the_desktop_catalog() {
         assert!(std::ptr::eq(entry, pinned.unwrap()));
     }
     assert_eq!(offered(), [LLM_CLEANUP, LLM_GENERAL]);
+}
+
+#[test]
+fn the_phone_default_follows_one_constant_and_falls_back_on_small_phones() {
+    assert_eq!(PHONE_SPEECH_DEFAULT, "cohere-transcribe-2-nano-q8_0");
+    for memory in [3_465_000_000, 5_500_000_000, u64::MAX] {
+        assert_eq!(phone_speech_default(memory), PHONE_SPEECH_DEFAULT);
+    }
+    for memory in [0, 2_055_000_000, 3_464_999_999] {
+        assert_eq!(phone_speech_default(memory), "parakeet-v3-q4_k");
+    }
+    assert_eq!(phone_speech_default(1_500_000_000), "base-q5_1");
+    assert_eq!(language_codes(Languages::English), ["en"]);
+    assert_eq!(language_codes(Languages::Cohere).len(), 14);
+    assert_eq!(language_codes(Languages::European).len(), 25);
+    assert_eq!(language_codes(Languages::Multilingual).len(), 100);
 }
 
 #[test]

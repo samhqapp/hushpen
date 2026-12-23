@@ -20,9 +20,11 @@ with the same core profiles, prompts, and output checks. Missing models,
 low memory, failures, and timeouts keep the rule-cleaned text.
 Phone apps, keyboard extensions, and release packages are separate builds.
 
-Both apps pass reported physical RAM to the core phone catalog. Parakeet,
-Whisper Base Q5, and Whisper Small Q5 are always offered. Larger speech and
-cleanup models use the shared RAM gates in `hushpen-core/src/catalog.rs`.
+Both apps pass reported physical RAM to the core phone catalog. A speech model
+is offered when that RAM is at least 3 times its catalog peak memory, so a
+6 GB phone, which reports about 5.5 GB, gets every phone speech model. The
+list, the default (`PHONE_SPEECH_DEFAULT`), and the gates are in
+`hushpen-core/src/catalog.rs`. S1-mini cleanup needs 4 GB.
 Downloads reuse `assets/models.json` files and checksums. Local cleanup
 checks current free app memory before loading and unloads after each job.
 The iOS keyboard still loads no model.
@@ -58,6 +60,13 @@ sandbox. Backup is off. Screens use default placeholder controls; their
 state and actions are in `SCREENS.md`.
 One desktop speech session or local dictation owns the speech engine at a
 time. Stop Server mode to release a desktop session before dictating locally.
+
+The keyboard follows the iOS layout and feel. Its options live in Settings and
+in the `phone` preferences as `KeyboardPrefs` (`ime/KeyboardContract.kt`).
+When the keyboard opens it loads the selected speech model on a worker thread,
+unless Server mode is running, the field is a password, or the microphone is
+not allowed. The model stays loaded for the chosen minutes after the keyboard
+closes and is released at once on low memory.
 
 For instrumentation, install the debug APK before staging fixtures with
 `adb shell run-as com.mandalsuraj.hushpen`. Put the spoken WAV at

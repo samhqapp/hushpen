@@ -1,23 +1,40 @@
 //! The phone API shared by the native Android and iOS apps.
 
 mod dictation;
+mod dictionary;
 mod engine;
 mod history;
 mod host;
 mod local_cleanup;
 mod memory;
 mod models;
+mod online;
+mod remote_client;
 mod system_llm;
+mod voice;
 
 pub use dictation::{Dictation, DictationEffect, DictationEvent, DictationSnapshot};
-pub use engine::{Engine, Transcript};
+pub use dictionary::{Dictionary, DictionaryEntry};
+pub use engine::{Engine, LivePartial, Transcript};
 pub use history::{
-    History, HistoryActivity, HistoryCursor, HistoryEntry, HistoryPage, NewHistoryEntry,
+    History, HistoryActivity, HistoryCursor, HistoryEntry, HistoryPage, HistoryTotals,
+    NewHistoryEntry,
 };
 pub use host::{Host, HostUnloadRule, JobActivity};
 pub use local_cleanup::LocalCleanup;
-pub use models::{DownloadProgress, Model, ModelDetails, ModelKind, ModelRepository, ModelStatus};
-pub use system_llm::{CleanupResult, SystemCleanup, SystemLlm, clean_text};
+pub use models::{
+    DownloadProgress, Model, ModelDetails, ModelFacts, ModelKind, ModelRepository, ModelStatus,
+    SpeechLanguage, StoredModel,
+};
+pub use online::{
+    OnlineEndpoint, online_cleanup, online_models, online_rewrite, online_transcribe,
+};
+pub use remote_client::{RemoteClient, RemoteDesktop};
+pub use voice::{Speaker, SpeechSink, VoiceChoice, VoiceModel};
+pub use system_llm::{
+    CleanupOptions, CleanupProfile, CleanupResult, SystemCleanup, SystemLlm, clean_text,
+    clean_text_prompted, clean_text_with, cleanup_profiles, valid_cleanup_prompt,
+};
 
 uniffi::setup_scaffolding!();
 

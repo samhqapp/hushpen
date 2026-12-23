@@ -57,10 +57,28 @@ bindings() {
   cp "$out/bindings/swift/hushpen_mobileFFI.modulemap" "$out/bindings/swift/module.modulemap"
 }
 
+voice_runtime() {
+  local version=2.0.0
+  local pin=578650d0221255566bd7c88bd3a0deeb974b8562a332a6a875b35bd00b7e0f5d
+  local archive=$out/cache/sherpa-onnx-v$version-android.tar.bz2
+  mkdir -p "$out/cache"
+  [[ -f $archive ]] || curl --fail --location --silent --show-error -o "$archive.part" \
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$version/sherpa-onnx-v$version-android.tar.bz2"
+  [[ -f $archive ]] || mv "$archive.part" "$archive"
+  local sum
+  if command -v sha256sum >/dev/null; then sum=$(sha256sum "$archive"); else sum=$(shasum -a 256 "$archive"); fi
+  [[ ${sum%% *} = "$pin" ]] || { rm -f "$archive"; echo "The sherpa-onnx archive does not match its checksum." >&2; exit 1; }
+  local abi
+  for abi in arm64-v8a x86_64; do
+    tar -xjf "$archive" -C "$out/android" "./jniLibs/$abi/libsherpa-onnx-c-api.so" "./jniLibs/$abi/libonnxruntime.so"
+  done
+}
+
 android() {
   android_setup
   cargo ndk -t arm64-v8a -t x86_64 -P 29 --link-libcxx-shared -o "$out/android/jniLibs" \
     build --locked --release -p hushpen-mobile --lib
+  voice_runtime
 }
 
 ios() {

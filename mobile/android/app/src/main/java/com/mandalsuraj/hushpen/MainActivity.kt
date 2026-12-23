@@ -9,134 +9,190 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.dropUnlessResumed
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
-import com.mandalsuraj.hushpen.core.ModelKind
-import com.mandalsuraj.hushpen.screens.DevicesScreen
-import com.mandalsuraj.hushpen.screens.DevicesViewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.mandalsuraj.hushpen.download.DownloadService
+import com.mandalsuraj.hushpen.screens.DictionaryScreen
+import com.mandalsuraj.hushpen.screens.DictionaryViewModel
 import com.mandalsuraj.hushpen.screens.HomeScreen
+import com.mandalsuraj.hushpen.screens.HomeViewModel
+import com.mandalsuraj.hushpen.screens.KeyboardSettingsScreen
+import com.mandalsuraj.hushpen.screens.RepositoryHome
 import com.mandalsuraj.hushpen.screens.ModelsScreen
 import com.mandalsuraj.hushpen.screens.ModelsViewModel
 import com.mandalsuraj.hushpen.screens.OnboardingViewModel
+import com.mandalsuraj.hushpen.screens.OnlineScreen
+import com.mandalsuraj.hushpen.screens.ReadAloudScreen
+import com.mandalsuraj.hushpen.screens.PresetsScreen
+import com.mandalsuraj.hushpen.screens.RemoteScreen
+import com.mandalsuraj.hushpen.screens.HistoryScreen
+import com.mandalsuraj.hushpen.screens.HistoryViewModel
+import com.mandalsuraj.hushpen.screens.RepositoryHistory
+import com.mandalsuraj.hushpen.screens.RepositoryStorage
+import com.mandalsuraj.hushpen.screens.RepositorySummary
+import com.mandalsuraj.hushpen.screens.StorageScreen
+import com.mandalsuraj.hushpen.screens.StorageViewModel
 import com.mandalsuraj.hushpen.screens.Screen
-import com.mandalsuraj.hushpen.screens.NearbyPairing
-import com.mandalsuraj.hushpen.screens.ServerScreen
 import com.mandalsuraj.hushpen.screens.SettingsScreen
 import com.mandalsuraj.hushpen.screens.SettingsViewModel
+import com.mandalsuraj.hushpen.ui.AdaptiveFrame
 import com.mandalsuraj.hushpen.ui.HushpenTheme
+import com.mandalsuraj.hushpen.ui.RailItem
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
-    private val repository get() = (application as PhoneApplication).repository
-    private lateinit var onboarding: OnboardingViewModel
+    private val app get() = application as PhoneApplication
+    private val repository get() = app.repository
+    private var pending by mutableStateOf<Screen?>(null)
+    private val onboarding: OnboardingViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) handle(intent)
         setContent {
             HushpenTheme {
-                val onboardingModel: OnboardingViewModel = viewModel()
-                onboarding = onboardingModel
-                LaunchedEffect(onboardingModel) { refreshPermissions() }
-                val models: ModelsViewModel = viewModel(factory = viewModelFactory { initializer { ModelsViewModel(repository) } })
-                val devices: DevicesViewModel = viewModel(factory = viewModelFactory { initializer { DevicesViewModel(repository) } })
-                val settings: SettingsViewModel = viewModel(factory = viewModelFactory { initializer { SettingsViewModel(repository) } })
-                var screen by rememberSaveable { mutableStateOf(Screen.Home) }
-                var requested by rememberSaveable { mutableStateOf(false) }
-                val server by devices.server.collectAsStateWithLifecycle()
-                LaunchedEffect(server.running, server.notice) { if (server.running || server.notice != null) requested = false }
-                val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refreshPermissions() }
-                val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-                val serve: (Boolean) -> Unit = { on ->
-                    if (on && Build.VERSION.SDK_INT >= 33 &&
-                        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                    ) {
-                        notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    }
-                    requested = on
-                    devices.setServing(on)
+                val nav = rememberNavController()
+                val entry by nav.currentBackStackEntryAsState()
+                val current = entry?.destination?.route?.let { route -> Screen.entries.firstOrNull { it.name == route } }
+                LaunchedEffect(pending) {
+                    pending?.let(nav::open)
+                    pending = null
                 }
-                val home = { screen = Screen.Home }
-                BackHandler(enabled = screen != Screen.Home, onBack = home)
-                when (screen) {
-                    Screen.Home -> HomeScreen(
-                        onboardingModel,
-                        models,
-                        devices,
-                        onMicrophone = { microphone.launch(Manifest.permission.RECORD_AUDIO) },
-                        onKeyboardSettings = { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) },
-                        onKeyboardPicker = { getSystemService(InputMethodManager::class.java).showInputMethodPicker() },
-                        onServing = { on ->
-                            serve(on)
-                            if (on) screen = Screen.Server
-                        },
-                        onOpen = { screen = it },
-                    )
-                    Screen.Models -> ModelsScreen(models, settings, onBack = home)
-                    Screen.Devices -> DevicesScreen(devices, onServing = serve, onBack = home)
-                    Screen.Settings -> SettingsScreen(
-                        settings,
-                        onLicenses = { startActivity(Intent(this, LicensesActivity::class.java)) },
-                        onBack = home,
-                    )
-                    Screen.Server -> {
-                        val catalog by models.models.collectAsStateWithLifecycle()
-                        val selected by models.selectedModel.collectAsStateWithLifecycle()
-                        val selectedCleanup by models.selectedCleanupModel.collectAsStateWithLifecycle()
-                        val rule by devices.unloadRule.collectAsStateWithLifecycle()
-                        val clients by devices.pairedClients.collectAsStateWithLifecycle()
-                        val cleanup by settings.cleanupEnabled.collectAsStateWithLifecycle()
-                        val system by settings.systemAvailable.collectAsStateWithLifecycle()
-                        val speech = catalog.filter { it.kind == ModelKind.SPEECH }
-                        NearbyPairing(devices)
-                        ServerScreen(
-                            server = server,
-                            starting = requested && !server.running && server.notice == null,
-                            rule = rule,
-                            speechModel = (speech.firstOrNull { it.id == selected } ?: speech.firstOrNull { it.recommended })?.name ?: "None",
-                            cleanup = when {
-                                !cleanup -> "Rules"
-                                system -> "System model when open"
-                                else -> catalog.firstOrNull { it.id == selectedCleanup && it.status == com.mandalsuraj.hushpen.core.ModelStatus.READY }?.name ?: "Rules"
-                            },
-                            desktops = clients.map { it.name },
-                            onStop = {
-                                serve(false)
-                                home()
-                            },
-                            onClose = home,
-                        )
-                    }
+                AdaptiveFrame(
+                    rail = Screen.TopLevel.map { screen ->
+                        RailItem(screen.railLabel, screen.railIcon, current?.parent == screen) { nav.open(screen) }
+                    },
+                ) {
+                    Routes(nav)
                 }
             }
         }
     }
 
+    @Composable
+    private fun Routes(nav: NavHostController) {
+        val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refreshSetup() }
+        val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+        val beforeDownload = {
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        val open: (Screen) -> Unit = { nav.open(it) }
+        NavHost(nav, startDestination = Screen.Home.name) {
+            composable(Screen.Home.name) {
+                val models = viewModel { ModelsViewModel(repository, app.downloads) }
+                val home = viewModel { HomeViewModel(RepositoryHome(repository)) }
+                LifecycleResumeEffect(models) {
+                    models.refresh()
+                    home.refresh()
+                    onPauseOrDispose { }
+                }
+                HomeScreen(
+                    onboarding,
+                    home,
+                    models,
+                    onMicrophone = { microphone.launch(Manifest.permission.RECORD_AUDIO) },
+                    onKeyboardSettings = { runCatching { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) } },
+                    onKeyboardPicker = { getSystemService(InputMethodManager::class.java).showInputMethodPicker() },
+                    beforeDownload = beforeDownload,
+                    onOpen = open,
+                )
+            }
+            composable(Screen.Models.name) {
+                val models = viewModel { ModelsViewModel(repository, app.downloads) }
+                val settings = viewModel { SettingsViewModel(repository) }
+                LifecycleResumeEffect(models) {
+                    models.refresh()
+                    onPauseOrDispose { }
+                }
+                ModelsScreen(models, settings, beforeDownload, onBack = nav.back())
+            }
+            composable(Screen.Settings.name) {
+                val settings = viewModel { SettingsViewModel(repository, RepositorySummary(repository)) }
+                LifecycleResumeEffect(settings) {
+                    settings.refresh()
+                    onPauseOrDispose { }
+                }
+                SettingsScreen(
+                    settings,
+                    onOpen = open,
+                    onLicenses = { startActivity(Intent(this@MainActivity, LicensesActivity::class.java)) },
+                    onBack = nav.back(),
+                )
+            }
+            composable(Screen.Dictionary.name) {
+                DictionaryScreen(viewModel { DictionaryViewModel(repository) }, onBack = nav.back())
+            }
+            composable(Screen.Storage.name) {
+                val storage = viewModel { StorageViewModel(RepositoryStorage(repository)) }
+                LifecycleResumeEffect(storage) {
+                    storage.refresh()
+                    onPauseOrDispose { }
+                }
+                StorageScreen(storage, onBack = nav.back())
+            }
+            composable(Screen.History.name) {
+                val history = viewModel { HistoryViewModel(RepositoryHistory(repository)) }
+                LifecycleResumeEffect(history) {
+                    history.refresh()
+                    onPauseOrDispose { }
+                }
+                HistoryScreen(history, onBack = nav.back())
+            }
+            composable(Screen.Keyboard.name) { KeyboardSettingsScreen(repository, onBack = nav.back()) }
+            composable(Screen.Presets.name) { PresetsScreen(repository, onBack = nav.back()) }
+            composable(Screen.Online.name) { OnlineScreen(repository, onBack = nav.back()) }
+            composable(Screen.Remote.name) { RemoteScreen(repository, onBack = nav.back()) }
+            composable(Screen.ReadAloud.name) { ReadAloudScreen(repository, onBack = nav.back()) }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handle(intent)
+    }
+
+    private fun handle(intent: Intent?) {
+        if (intent?.action == DownloadService.OPEN_MODELS) pending = Screen.Models
+    }
+
     override fun onResume() {
         super.onResume()
         repository.setActivityVisible(true)
-        refreshPermissions()
-        lifecycleScope.launch {
+        refreshSetup()
+        lifecycleScope.launch(Dispatchers.Default) {
             try {
                 repository.initialize()
-                repository.refresh()
             } catch (problem: Exception) {
                 android.util.Log.e("Hushpen", "Could not initialize phone models", problem)
             }
         }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) refreshSetup()
     }
 
     override fun onStop() {
@@ -144,13 +200,25 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
-    private fun refreshPermissions() {
-        if (!::onboarding.isInitialized) return
+    private fun refreshSetup() {
         val inputMethods = getSystemService(InputMethodManager::class.java)
         val ownId = ComponentName(this, "com.mandalsuraj.hushpen.ime.HushpenInputMethod")
         val enabled = inputMethods.enabledInputMethodList.any { ComponentName(it.packageName, it.serviceName) == ownId }
         val selected = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
             ?.let(ComponentName::unflattenFromString) == ownId
         onboarding.update(checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED, enabled, selected)
+    }
+}
+
+@Composable
+fun NavHostController.back(): () -> Unit = dropUnlessResumed { if (previousBackStackEntry != null) popBackStack() }
+
+fun NavHostController.open(screen: Screen) {
+    val route = screen.name
+    if (currentDestination?.route == route) return
+    if (popBackStack(route, inclusive = false)) return
+    navigate(route) {
+        launchSingleTop = true
+        if (screen in Screen.TopLevel) popUpTo(graph.findStartDestination().id)
     }
 }

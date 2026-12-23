@@ -1,5 +1,5 @@
-use crate::system_llm::{result, rule_text};
-use crate::{CleanupResult, MobileError, lock};
+use crate::system_llm::{edit_max_tokens, edited, result, rule_text};
+use crate::{CleanupOptions, CleanupResult, MobileError, lock};
 use hushpen_core::catalog::{self, ModelKind};
 use hushpen_core::cleanup::{guard, outcome::Outcome};
 use hushpen_core::idle::Idle;
@@ -77,16 +77,32 @@ impl LocalCleanup {
     }
 
     pub fn available(&self) -> bool {
-        lock(&self.model).as_deref().is_some_and(|id| {
-            self.entry(id).is_ok_and(|entry| self.verified(entry)) && self.has_memory(id)
-        })
+        self.ready()
+            && lock(&self.model)
+                .as_deref()
+                .is_some_and(|id| self.has_memory(id))
+    }
+
+    pub fn ready(&self) -> bool {
+        lock(&self.model)
+            .as_deref()
+            .is_some_and(|id| self.entry(id).is_ok_and(|entry| self.verified(entry)))
     }
 
     pub fn clean(&self, raw: String, profile: String) -> Result<CleanupResult, MobileError> {
         let rule = rule_text(&raw)?;
         let profile = Profile::parse(&profile)
             .ok_or_else(|| MobileError::invalid("unknown cleanup profile"))?;
-        self.run(rule, None, profile)
+        self.run(rule, None, &Tuned::built_in(profile))
+    }
+
+    pub fn clean_with(
+        &self,
+        raw: String,
+        options: CleanupOptions,
+    ) -> Result<CleanupResult, MobileError> {
+        let profile = options.profile()?;
+        self.run(options.rule_text(&raw)?, None, &Tuned::built_in(profile))
     }
 
     pub fn unload(&self) {
@@ -150,22 +166,36 @@ impl LocalCleanup {
         text: String,
         instructions: String,
     ) -> Result<CleanupResult, MobileError> {
-        self.run(text, Some(instructions), Profile::General)
+        self.run(text, Some(instructions), &Tuned::built_in(Profile::General))
     }
 
-    pub(crate) fn clean_rule(
+    pub(crate) fn clean_tuned(
         &self,
         rule: String,
-        profile: Profile,
+        tuned: &Tuned,
     ) -> Result<CleanupResult, MobileError> {
-        self.run(rule, None, profile)
+        self.run(rule, None, tuned)
+    }
+
+    pub(crate) fn rewrite(
+        &self,
+        text: String,
+        instruction: String,
+    ) -> Result<CleanupResult, MobileError> {
+        self.work(text, |family, text| {
+            family.follows_instructions().then(|| LlmWork::Command {
+                instruction,
+                selection: text.to_owned(),
+                max_tokens: edit_max_tokens(text),
+            })
+        })
     }
 
     fn run(
         &self,
         rule: String,
         instructions: Option<String>,
-        profile: Profile,
+        tuned: &Tuned,
     ) -> Result<CleanupResult, MobileError> {
         if rule.len() > 1024 * 1024
             || instructions
@@ -176,6 +206,20 @@ impl LocalCleanup {
                 "cleanup text or instructions exceed 1 MiB",
             ));
         }
+        self.work(rule, |family, rule| {
+            Some(LlmWork::Cleanup {
+                system: job_instructions(family, tuned, instructions),
+                user: rule.to_owned(),
+                max_tokens: 512,
+            })
+        })
+    }
+
+    fn work(
+        &self,
+        rule: String,
+        job: impl FnOnce(PromptFamily, &str) -> Option<LlmWork>,
+    ) -> Result<CleanupResult, MobileError> {
         let Ok(_operation) = self.operation.try_lock() else {
             return Ok(result(rule, Outcome::Unavailable));
         };
@@ -188,6 +232,10 @@ impl LocalCleanup {
         }
         let family = PromptFamily::from_model_name(&entry.files[0].file)
             .ok_or_else(|| MobileError::failed("unknown cleanup model family"))?;
+        let Some(work) = job(family, &rule) else {
+            return Ok(result(rule, Outcome::Unavailable));
+        };
+        let command = matches!(work, LlmWork::Command { .. });
         let spec = LlmSpec {
             family: Some(family.as_str().into()),
             gpu: hushpen_engine::gpu_for_load(),
@@ -212,17 +260,14 @@ impl LocalCleanup {
                 },
             ));
         }
-        let job = self.client.run(LlmWork::Cleanup {
-            system: job_instructions(family, profile, instructions),
-            user: rule.clone(),
-            max_tokens: 512,
-        });
+        let job = self.client.run(work);
         let outcome = job.wait_timeout(Duration::from_secs(30));
         if outcome.is_none() {
             job.cancel();
         }
         self.unload();
         Ok(match outcome {
+            Some(LlmOutcome::Done(done)) if command => edited(rule, &done.text),
             Some(LlmOutcome::Done(done)) => match guard::check(&rule, &done.text) {
                 Ok(text) => result(text, Outcome::Used),
                 Err(_) => result(rule, Outcome::GuardRejected),
@@ -234,10 +279,8 @@ impl LocalCleanup {
     }
 }
 
-fn job_instructions(family: PromptFamily, profile: Profile, supplied: Option<String>) -> String {
-    supplied.unwrap_or_else(|| {
-        cleanup_prompt(Target::Local(family), &Tuned::built_in(profile), &[]).job_system()
-    })
+fn job_instructions(family: PromptFamily, tuned: &Tuned, supplied: Option<String>) -> String {
+    supplied.unwrap_or_else(|| cleanup_prompt(Target::Local(family), tuned, &[]).job_system())
 }
 
 #[cfg(test)]
@@ -247,16 +290,32 @@ mod tests {
     #[test]
     fn local_profiles_use_desktop_prompts_and_hosted_jobs_keep_their_instructions() {
         assert_eq!(
-            job_instructions(PromptFamily::S1Mini, Profile::Email, None),
+            job_instructions(PromptFamily::S1Mini, &Tuned::built_in(Profile::Email), None),
             "[Styling: semi-formal] [Structure: prose] [Context: email]"
         );
         assert_eq!(
-            job_instructions(PromptFamily::Qwen35, Profile::Notes, None),
+            job_instructions(PromptFamily::Qwen35, &Tuned::built_in(Profile::Notes), None),
             Profile::Notes.prompt()
+        );
+        let custom = Tuned {
+            prompt: "Write like a pirate.".into(),
+            ..Tuned::built_in(Profile::Notes)
+        };
+        assert_eq!(
+            job_instructions(PromptFamily::Qwen35, &custom, None),
+            "Write like a pirate."
+        );
+        assert_eq!(
+            job_instructions(PromptFamily::S1Mini, &custom, None),
+            "[Styling: semi-formal] [Structure: lists] [Context: general]"
         );
         for family in [PromptFamily::S1Mini, PromptFamily::Qwen35] {
             assert_eq!(
-                job_instructions(family, Profile::General, Some("Desktop prompt".into())),
+                job_instructions(
+                    family,
+                    &Tuned::built_in(Profile::General),
+                    Some("Desktop prompt".into())
+                ),
                 "Desktop prompt"
             );
         }
@@ -285,6 +344,7 @@ mod tests {
         assert!(local.wait_for_memory("s1-mini"));
         release.join().unwrap();
         assert!(local.has_memory("s1-mini"));
+        assert!(!local.ready());
         assert!(!local.available());
         let output = local
             .clean("um hello there".into(), "general".into())
@@ -294,6 +354,20 @@ mod tests {
             ("Hello there.", "unavailable")
         );
         assert!(local.clean("hello".into(), "unknown".into()).is_err());
+        let output = local
+            .clean_with(
+                "um hello comma there".into(),
+                CleanupOptions {
+                    rules: true,
+                    spoken_punctuation: false,
+                    profile: "email".into(),
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            (output.text.as_str(), output.outcome.as_str()),
+            ("Hello comma there.", "unavailable")
+        );
         local.shutdown();
         assert!(LocalCleanup::new("relative".into(), 6_000_000_000).is_err());
     }

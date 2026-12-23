@@ -6,6 +6,7 @@ import java.io.IOException
 import java.net.URL
 import java.net.URLConnection
 import java.net.URLStreamHandler
+import com.mandalsuraj.hushpen.download.Downloads
 import com.mandalsuraj.hushpen.server.ServerApplication
 import com.mandalsuraj.hushpen.server.ServerController
 
@@ -21,6 +22,7 @@ class PhoneApplication : Application(), ServerApplication {
     }
 
     val repository by lazy { PhoneRepository(this) }
+    val downloads by lazy { Downloads(this) }
     override val serverController: ServerController
         get() = repository.serverController
 }

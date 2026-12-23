@@ -9,6 +9,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.espresso.Espresso.onView
@@ -26,7 +29,7 @@ class ScreenSmokeTest {
 
     @Test fun navigationAndSettingsRemainAvailableWithoutDownloadedModels() {
         if (Build.VERSION.SDK_INT >= 35) {
-            val keyboard = compose.onNodeWithText("Keyboard").assertIsDisplayed().fetchSemanticsNode()
+            val keyboard = compose.onNodeWithText("Try it").assertIsDisplayed().fetchSemanticsNode()
             val systemTop = compose.runOnIdle {
                 checkNotNull(compose.activity.window.decorView.rootWindowInsets).getInsets(WindowInsets.Type.systemBars()).top
             }
@@ -34,7 +37,7 @@ class ScreenSmokeTest {
         }
         compose.onNodeWithText("Settings").performScrollTo().performClick()
         compose.onNodeWithText("Uses a downloaded cleanup model. Choose one in Models.").assertIsDisplayed()
-        val haptics = compose.onNodeWithText("Haptics").performScrollTo()
+        val haptics = compose.onNodeWithText("Live text").performScrollTo()
         val before = haptics.fetchSemanticsNode().config[SemanticsProperties.ToggleableState]
         haptics.performClick()
         compose.waitUntil(5_000) { haptics.fetchSemanticsNode().config[SemanticsProperties.ToggleableState] != before }
@@ -53,14 +56,33 @@ class ScreenSmokeTest {
         }
         pressBack()
         compose.onNodeWithContentDescription("Back").performClick()
-        compose.onNodeWithText("Devices").performScrollTo().performClick()
-        compose.onNodeWithText("No paired desktops.").performScrollTo().assertIsDisplayed()
-        pressBack()
         compose.onNodeWithText("Models").performScrollTo().performClick()
         compose.onNodeWithText("Speech to Text").assertIsDisplayed()
         compose.onNodeWithContentDescription("Refresh").assertIsDisplayed()
         compose.waitUntil(15_000) {
             compose.onAllNodesWithText("Parakeet", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    @Test fun homeHasATestFieldAndTheSetupGuideUntilTheKeyboardIsReady() {
+        compose.onNodeWithTag("home.try").performScrollTo().performTextInput("hello")
+        compose.onNodeWithText("hello").assertIsDisplayed()
+        compose.onNodeWithText("Clear").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("hello").fetchSemanticsNodes().isEmpty() }
+        val setup = compose.onAllNodesWithTag("home.setup").fetchSemanticsNodes().isNotEmpty()
+        val steps = compose.onAllNodesWithText("Switch to Hushpen").fetchSemanticsNodes().isNotEmpty()
+        assertTrue("The guide and its steps show together.", setup == steps)
+    }
+
+    @Test fun backPopsToTheScreenBelowWithoutStackingCopies() {
+        compose.onNodeWithText("Settings").performScrollTo().performClick()
+        compose.onNodeWithText("Dictionary").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Open-source licenses").fetchSemanticsNodes().isNotEmpty() }
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithText("Hushpen").assertIsDisplayed()
+        compose.onNodeWithText("Settings").performScrollTo().performClick()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithText("Hushpen").assertIsDisplayed()
     }
 }
