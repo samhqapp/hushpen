@@ -79,8 +79,16 @@ this target from macOS. The four programs end in `.exe`.
 The MSVC linker embeds the Common Controls 6 dependency for the native window
 subclasses, including test programs. See [manifest dependencies](https://learn.microsoft.com/en-us/cpp/build/reference/manifestdependency-specify-manifest-dependencies).
 
+All programs link the Visual C++ runtime statically (`+crt-static` in
+`.cargo/config.toml`), because Windows does not include it. `package-verify`
+refuses a program that still needs the redistributable.
+
+`vendor/gpui-pre-windows` is the crates.io release with one change: its display
+thread sleeps while no window has something to draw. Without it a still window
+uses about 3% of one CPU core. Remove the copy when GPUI does this itself.
+
 Inference defaults to CPU, with `GGML_NATIVE=OFF` and an AVX2/FMA/F16C/BMI2
-baseline. The `vulkan` feature in the engine and LLM crates is optional and
+baseline. Setup and the app both say so on a processor without AVX2. The `vulkan` feature in the engine and LLM crates is optional and
 off by default. Windows supports Unload; it does not support Page out.
 
 Fetch the pinned Windows speech DLLs with:
@@ -128,6 +136,8 @@ Windows packages are unsigned: there is no Authenticode certificate.
 SmartScreen will warn. Update metadata still uses minisign and SHA-256.
 Setup installs download the verified setup, wait for Hushpen to exit,
 install silently, and relaunch. Portable copies show the release link.
+Setup writes every file under a temporary name first and swaps them at the
+end. If one file cannot be replaced, the old version comes back whole.
 
 The repository also provides a PowerShell installer for the latest release:
 
