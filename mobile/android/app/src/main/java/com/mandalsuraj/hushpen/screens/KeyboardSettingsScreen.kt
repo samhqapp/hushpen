@@ -50,6 +50,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun KeyboardSettingsScreen(repository: PhoneRepository, onBack: () -> Unit) {
     val keys by repository.keyboardPrefs.collectAsStateWithLifecycle()
+    val recentEmoji by repository.recentEmoji.collectAsStateWithLifecycle()
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val saving = remember { Mutex() }
@@ -121,8 +122,28 @@ fun KeyboardSettingsScreen(repository: PhoneRepository, onBack: () -> Unit) {
                     )
                 }
             }
+            choice("Reset toolbar", "Puts back the buttons Hushpen started with", R.drawable.ms_replay) { update { it.copy(pins = KeyboardPrefs.DefaultPins) } }
+            row { shape ->
+                GroupItem(
+                    shape = shape,
+                    headline = "Clear recent emoji",
+                    supporting = if (recentEmoji.isEmpty()) "No recent emoji" else recentEmoji.take(8).joinToString(" "),
+                    icon = R.drawable.ms_mood,
+                    modifier = Modifier.clickable(enabled = recentEmoji.isNotEmpty()) {
+                        scope.launch {
+                            try {
+                                repository.clearRecentEmoji()
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (error: Exception) {
+                                notice = error.message ?: "Recent emoji were not cleared."
+                            }
+                        }
+                    },
+                )
+            }
         }
-        GroupFooter("Pinned buttons sit beside the mic, in this order. You can also pin them from quick settings inside the keyboard.")
+        GroupFooter("Pinned buttons sit beside the mic, in this order. You can also open Tools inside the keyboard, hold a button and drag it to the bar.")
         SectionHeader("Dictation")
         ListGroup {
             choice("Mic button", micLabel(keys.micMode), R.drawable.ms_mic) { update { it.copy(micMode = it.micMode.next()) } }

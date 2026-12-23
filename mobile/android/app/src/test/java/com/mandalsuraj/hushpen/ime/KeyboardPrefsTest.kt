@@ -1,6 +1,10 @@
 package com.mandalsuraj.hushpen.ime
 
 import android.content.SharedPreferences
+import android.os.VibrationEffect
+import android.text.InputType
+import android.view.inputmethod.EditorInfo
+import com.mandalsuraj.hushpen.core.DictationEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -38,7 +42,7 @@ class KeyboardPrefsTest {
 
     @Test fun everyOptionSurvivesSavingAndLoading() {
         val prefs = KeyboardPrefs(
-            sound = true, haptics = false, hapticStrength = HapticStrength.Strong, popups = false, autoCap = false,
+            sound = false, haptics = false, hapticStrength = HapticStrength.Strong, popups = false, autoCap = false,
             doubleSpace = false, capsLock = false, trackpad = false, numberHints = true, theme = KeyboardTheme.Dark,
             micMode = MicMode.HoldOnly, autoStart = true, warmMinutes = 15, trailingSpace = false, heightStep = 4,
             resizeHandle = false, oneHanded = OneHanded.Left, numberRow = true, longPressMs = 500, keyBorders = false,
@@ -84,10 +88,112 @@ class KeyboardPrefsTest {
     @Test fun soundVolumeAndReadAloudErrors() {
         assertEquals(0f, KeyFeedback.soundLevel(0), 0f)
         assertEquals(1f, KeyFeedback.soundLevel(150), 0f)
+        assertEquals(0f, KeyFeedback.soundLevel(-5), 0f)
+        assertEquals(.05f, KeyFeedback.soundLevel(1), 0f)
+        assertEquals(.25f, KeyFeedback.soundLevel(50), .0001f)
         assertTrue(KeyFeedback.soundLevel(40) < .4f)
         assertTrue(KeyboardViewModel.unavailable("Read aloud is not available yet."))
         assertTrue(KeyboardViewModel.unavailable("Voice unavailable"))
         assertFalse(KeyboardViewModel.unavailable("The voice model failed to load."))
+    }
+
+    @Test fun deletingAWordKeepsEmojiWhole() {
+        val long = "🌍" + "a".repeat(63)
+        val seen = long.takeLast(WORD_LOOKBACK)
+        assertTrue(seen.first().isLowSurrogate())
+        assertEquals(long.codePointCount(0, long.length), lastWordPoints(seen))
+        assertEquals(5, lastWordPoints("hello word "))
+        assertEquals(2, lastWordPoints("hi 🌍🎉"))
+        assertEquals(3, lastWordPoints("   "))
+    }
+
+    @Test fun finishOnlyStopsListeningAndBusyWorkRefusesANewStart() {
+        val busy = listOf("transcribing", "cleaning", "inserting")
+        val starts = listOf(DictationEvent.Toggle, DictationEvent.HoldDown)
+        assertTrue(KeyboardViewModel.accepts(DictationEvent.HomeToggle, "listening"))
+        (busy + listOf("idle", "done", "failed", "cancelled")).forEach { assertFalse(it, KeyboardViewModel.accepts(DictationEvent.HomeToggle, it)) }
+        busy.forEach { phase -> starts.forEach { assertFalse(phase, KeyboardViewModel.accepts(it, phase)) } }
+        listOf("idle", "listening", "done", "failed", "cancelled").forEach { assertTrue(it, KeyboardViewModel.accepts(DictationEvent.Toggle, it)) }
+        busy.forEach { assertTrue(it, KeyboardViewModel.accepts(DictationEvent.HoldUp, it)) }
+        busy.forEach { assertTrue(it, KeyboardViewModel.accepts(DictationEvent.Cancel, it)) }
+    }
+
+    @Test fun soundIsOnUntilSomeoneTurnsItOff() {
+        val store = FakePreferences()
+        assertTrue(KeyboardPrefs.read(store).sound)
+        store.edit().putBoolean("kb.sound", false).commit()
+        assertFalse(KeyboardPrefs.read(store).sound)
+    }
+
+    @Test fun vibrationFollowsTheChosenStrength() {
+        val strengths = HapticStrength.entries.map(KeyFeedback::strength)
+        assertEquals(listOf(.25f, .5f, 1f), strengths)
+        assertEquals(listOf(Pulse(14, 93), Pulse(17, 147), Pulse(22, 255)), strengths.map { KeyFeedback.pulse(it, true) })
+        assertEquals(listOf(12L, 18L, 30L), strengths.map { KeyFeedback.pulse(it, false).milliseconds })
+        assertEquals(VibrationEffect.DEFAULT_AMPLITUDE, KeyFeedback.pulse(1f, false).amplitude)
+        assertEquals(.4f, KeyFeedback.holdStrength(.25f), .0001f)
+        assertEquals(1f, KeyFeedback.holdStrength(1f), 0f)
+    }
+
+    @Test fun newToolsPinAndAnEmptyBarStaysEmpty() {
+        val added = listOf(ToolbarItem.Emoji, ToolbarItem.KeyboardSettings)
+        assertEquals(added, KeyboardPrefs.decodePins("Emoji,KeyboardSettings"))
+        assertTrue(KeyboardPrefs.DefaultPins.containsAll(added))
+        val store = FakePreferences()
+        KeyboardPrefs(pins = emptyList()).write(store.edit()).commit()
+        assertEquals(emptyList<ToolbarItem>(), KeyboardPrefs.read(store).pins)
+        KeyboardPrefs.read(store).copy(pins = KeyboardPrefs.DefaultPins).write(store.edit()).commit()
+        assertEquals(KeyboardPrefs.DefaultPins, KeyboardPrefs.read(store).pins)
+    }
+
+    @Test fun onlyMessageFieldsGetTheEmojiKey() {
+        val text = InputType.TYPE_CLASS_TEXT
+        assertTrue(EditorTraits.chat(text or InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE, 0))
+        assertTrue(EditorTraits.chat(text or InputType.TYPE_TEXT_VARIATION_LONG_MESSAGE or InputType.TYPE_TEXT_FLAG_MULTI_LINE, 0))
+        assertTrue(EditorTraits.chat(text, EditorInfo.IME_ACTION_SEND))
+        assertFalse(EditorTraits.chat(text, EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_ENTER_ACTION))
+        assertFalse(EditorTraits.chat(text, EditorInfo.IME_ACTION_DONE))
+        assertFalse(EditorTraits.chat(text or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, 0))
+        assertFalse(EditorTraits.chat(InputType.TYPE_CLASS_NUMBER, EditorInfo.IME_ACTION_SEND))
+        assertFalse(EditorTraits.chat(text or InputType.TYPE_TEXT_VARIATION_PASSWORD, EditorInfo.IME_ACTION_SEND))
+    }
+
+    @Test fun passwordAndPrivateFieldsAreNotLearned() {
+        val text = InputType.TYPE_CLASS_TEXT
+        val secret = listOf(
+            text or InputType.TYPE_TEXT_VARIATION_PASSWORD, text or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+            text or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD, InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD,
+        )
+        secret.forEach {
+            assertTrue(EditorTraits.password(it))
+            assertFalse(EditorTraits.learns(it, 0))
+        }
+        assertFalse(EditorTraits.password(InputType.TYPE_CLASS_PHONE))
+        assertTrue(EditorTraits.learns(text, EditorInfo.IME_ACTION_SEND))
+        assertFalse(EditorTraits.learns(text, EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING))
+    }
+
+    @Test fun tabletsStartAtSixHundred() {
+        assertFalse(EditorTraits.tablet(599))
+        assertTrue(EditorTraits.tablet(600))
+    }
+
+    @Test fun recentEmojiMoveToTheFrontAndStopAtTheLimit() {
+        assertEquals(listOf("😀", "🎉"), RecentEmoji.add(listOf("🎉", "😀"), "😀"))
+        assertEquals(listOf("❤️", "❤"), RecentEmoji.add(listOf("❤"), "❤️"))
+        assertEquals(listOf("😀"), RecentEmoji.add(listOf("😀"), " "))
+        val full = (0 until RecentEmoji.LIMIT).map { "e$it" }
+        val next = RecentEmoji.add(full, "new")
+        assertEquals(RecentEmoji.LIMIT, next.size)
+        assertEquals("new", next.first())
+        assertFalse("e31" in next)
+    }
+
+    @Test fun emojiStayWholeAndTextFacesAreNamed() {
+        assertEquals(10, EmojiCategories.size)
+        assertEquals("Text faces", EmojiCategories.single { it.wide }.title)
+        assertTrue(EmojiCategories.all { category -> category.items.isNotEmpty() && category.items.none { it.isBlank() || ' ' in it } })
+        assertTrue(EmojiCategories.any { "🐻‍❄️" in it.items })
     }
 }
 

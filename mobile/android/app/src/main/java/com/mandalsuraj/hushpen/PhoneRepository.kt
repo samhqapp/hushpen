@@ -50,10 +50,10 @@ import com.mandalsuraj.hushpen.data.HistoryStats
 import com.mandalsuraj.hushpen.data.OnlinePrefs
 import com.mandalsuraj.hushpen.data.StorageItem
 import com.mandalsuraj.hushpen.data.StorageUsage
-import com.mandalsuraj.hushpen.ime.HapticStrength
 import com.mandalsuraj.hushpen.ime.KeyboardPrefs
-import com.mandalsuraj.hushpen.ime.KeyboardTheme
-import com.mandalsuraj.hushpen.ime.MicMode
+import com.mandalsuraj.hushpen.ime.RecentEmoji
+import com.mandalsuraj.hushpen.ime.SpeechRoute
+import com.mandalsuraj.hushpen.ime.SpeechSource
 import com.mandalsuraj.hushpen.screens.DictionaryData
 import com.mandalsuraj.hushpen.screens.ModelsData
 import com.mandalsuraj.hushpen.screens.SettingsData
@@ -65,8 +65,11 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -117,6 +120,11 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     override val hapticsEnabled: StateFlow<Boolean> = mutableHaptics
     private val mutableKeyboard = MutableStateFlow(readKeyboardPrefs())
     override val keyboardPrefs: StateFlow<KeyboardPrefs> = mutableKeyboard
+    private val emojiChanges = Mutex()
+    private val mutableEmoji = MutableStateFlow(RecentEmoji.decode(preferences.getString("kb.recentEmoji", null)))
+    val recentEmoji: StateFlow<List<String>> = mutableEmoji
+    private val mutableLoaded = MutableStateFlow<String?>(null)
+    val loadedSpeech: StateFlow<String?> = mutableLoaded
     private val mutableDictation = MutableStateFlow(DictationPrefs.read(preferences))
     override val dictationPrefs: StateFlow<DictationPrefs> = mutableDictation
     private val mutableLanguages = MutableStateFlow<List<SpeechLanguage>>(emptyList())
@@ -217,7 +225,23 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     }
 
     suspend fun releaseSpeech() = withContext(Dispatchers.IO) {
-        if (engineHolder.isInitialized()) speech.withLock { engine.unload() }
+        if (engineHolder.isInitialized()) speech.withLock { unloadSpeech() }
+    }
+
+    private fun loadSpeech(model: String) {
+        if (mutableLoaded.value != model) mutableLoaded.value = null
+        try {
+            engine.load(model)
+        } catch (problem: Exception) {
+            mutableLoaded.value = null
+            throw problem
+        }
+        mutableLoaded.value = model
+    }
+
+    private fun unloadSpeech() {
+        engine.unload()
+        mutableLoaded.value = null
     }
 
     fun setActivityVisible(visible: Boolean) {
@@ -227,7 +251,6 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             editNative.foreground = activityVisible
         }
     }
-
 
     override suspend fun verify(id: String): Boolean = withContext(Dispatchers.IO) {
         initialize()
@@ -255,7 +278,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             return@withContext
         }
         speech.withLock {
-            if (engineHolder.isInitialized()) engine.unload()
+            if (engineHolder.isInitialized()) unloadSpeech()
             if (!preferences.edit().putString("speechModel", id).commit()) {
                 preferences.edit().putString("speechModel", mutableSelected.value).commit()
                 error("Could not save the speech model.")
@@ -275,9 +298,23 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     private fun localSpeech() = speechDesktop() == null && mutableOnline.value.speechEndpoint() == null
 
-    suspend fun loadSelectedModel() = withContext(Dispatchers.IO) {
+    fun speechSource() = SpeechSource(
+        model = mutableSelected.value,
+        threads = mutableDictation.value.threads,
+        desktop = speechDesktop(),
+        online = mutableOnline.value.speechEndpoint()?.let { "${it.baseUrl} ${it.model}" },
+    )
+
+    suspend fun loadSelectedModel(): SpeechRoute = withContext(Dispatchers.IO) {
         initialize()
-        if (localSpeech()) speech.withLock { engine.load(mutableSelected.value) }
+        if (!localSpeech()) return@withContext SpeechRoute.Remote
+        speech.withLock {
+            currentCoroutineContext().ensureActive()
+            if (!localSpeech()) return@withLock SpeechRoute.Remote
+            val model = mutableSelected.value
+            loadSpeech(model)
+            SpeechRoute.Local(model)
+        }
     }
 
     suspend fun transcribe(wav: File): String = withContext(Dispatchers.IO) {
@@ -296,7 +333,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         }
         speech.withLock {
             currentCoroutineContext().ensureActive()
-            engine.load(model)
+            loadSpeech(model)
             lastModel = model
             currentCoroutineContext().ensureActive()
             engine.transcribeWith(wav.absolutePath, language(), prompt).text
@@ -308,7 +345,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         check(localSpeech()) { "Live preview needs the model on this phone." }
         speech.withLock {
             val model = mutableSelected.value
-            engine.load(model)
+            loadSpeech(model)
             lastModel = model
             var waited = 0
             while (wav.length() < 44 && waited < 1_000) {
@@ -389,7 +426,10 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     override suspend fun setDictationPrefs(prefs: DictationPrefs) = withContext(Dispatchers.IO) {
         initialize()
         val previous = mutableDictation.value
-        if (prefs.threads != previous.threads && engineHolder.isInitialized()) speech.withLock { engine.setThreads(prefs.threads.toUInt()) }
+        if (prefs.threads != previous.threads && engineHolder.isInitialized()) speech.withLock {
+            engine.setThreads(prefs.threads.toUInt())
+            mutableLoaded.value = null
+        }
         check(prefs.write(preferences.edit()).commit()) { "Could not save the dictation settings." }
         mutableDictation.value = prefs
     }
@@ -429,6 +469,18 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         mutableHaptics.value = prefs.haptics
     }
 
+    suspend fun useEmoji(emoji: String) = changeEmoji { RecentEmoji.add(it, emoji) }
+
+    suspend fun clearRecentEmoji() = changeEmoji { emptyList() }
+
+    private suspend fun changeEmoji(change: (List<String>) -> List<String>) = withContext(Dispatchers.IO) {
+        emojiChanges.withLock {
+            val next = change(mutableEmoji.value)
+            check(preferences.edit().putString("kb.recentEmoji", RecentEmoji.encode(next)).commit()) { "Could not save recent emoji." }
+            mutableEmoji.value = next
+        }
+    }
+
     private fun readKeyboardPrefs(): KeyboardPrefs = KeyboardPrefs.read(preferences)
 
     private val historyStore by lazy { History(dataDir.apply { mkdirs() }.absolutePath) }
@@ -440,6 +492,8 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     val online: StateFlow<OnlinePrefs> = mutableOnline
     private val mutableRemote = MutableStateFlow(RemotePrefs.read(preferences))
     val remote: StateFlow<RemotePrefs> = mutableRemote
+    val speechSources: Flow<SpeechSource> =
+        combine(mutableSelected, mutableRemote, mutableOnline, mutableDictation) { _, _, _, _ -> speechSource() }.distinctUntilChanged()
     private val mutableDesktops = MutableStateFlow<List<RemoteDesktop>>(emptyList())
     val desktops: StateFlow<List<RemoteDesktop>> = mutableDesktops
 
@@ -558,7 +612,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             val prompt = dictionary.prompt(model)
             speech.withLock {
                 try {
-                    engine.load(model)
+                    loadSpeech(model)
                     val text = try {
                         engine.importFile(source.absolutePath, language(), prompt).text
                     } catch (problem: Exception) {
@@ -570,7 +624,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
                     }
                     dictionary.apply(text)
                 } finally {
-                    if (model != mutableSelected.value) engine.unload()
+                    if (model != mutableSelected.value) unloadSpeech()
                 }
             }
         } finally {
@@ -619,7 +673,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         }
         if (!speech.tryLock()) return
         try {
-            if (engineHolder.isInitialized()) engine.unload()
+            if (engineHolder.isInitialized()) unloadSpeech()
             catalog.delete(id)
         } finally {
             speech.unlock()

@@ -74,7 +74,9 @@ class MainActivity : ComponentActivity() {
                 val nav = rememberNavController()
                 val entry by nav.currentBackStackEntryAsState()
                 val current = entry?.destination?.route?.let { route -> Screen.entries.firstOrNull { it.name == route } }
-                LaunchedEffect(pending) {
+                val ready = entry != null
+                LaunchedEffect(pending, ready) {
+                    if (!ready) return@LaunchedEffect
                     pending?.let(nav::open)
                     pending = null
                 }
@@ -174,7 +176,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handle(intent: Intent?) {
-        if (intent?.action == DownloadService.OPEN_MODELS) pending = Screen.Models
+        when (intent?.action) {
+            DownloadService.OPEN_MODELS -> pending = Screen.Models
+            OPEN_KEYBOARD_SETTINGS -> pending = Screen.Keyboard
+        }
     }
 
     override fun onResume() {
@@ -207,6 +212,10 @@ class MainActivity : ComponentActivity() {
         val selected = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
             ?.let(ComponentName::unflattenFromString) == ownId
         onboarding.update(checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED, enabled, selected)
+    }
+
+    companion object {
+        const val OPEN_KEYBOARD_SETTINGS = "com.mandalsuraj.hushpen.OPEN_KEYBOARD_SETTINGS"
     }
 }
 

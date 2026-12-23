@@ -5,6 +5,8 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -47,11 +49,15 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -72,7 +78,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -91,25 +99,30 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mandalsuraj.hushpen.R
 import com.mandalsuraj.hushpen.ui.readable
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.roundToInt
 
-internal enum class Panel { None, Quick, Clipboard, Presets, Language }
+internal enum class Panel { None, Quick, Clipboard, Presets, Language, Emoji, Tools }
 
 @Composable
 fun HushpenKeyboard(
     model: KeyboardViewModel,
     enterKey: EnterKey,
     actions: KeyboardActions,
+    traits: EditorTraits = EditorTraits(),
     systemBars: PaddingValues? = null,
     onAppearance: (dark: Boolean) -> Unit = {},
 ) {
@@ -128,9 +141,32 @@ fun HushpenKeyboard(
     val feedback = remember(view) { KeyFeedback(view) }
     val scope = rememberCoroutineScope()
     val board = remember(style, metrics, feedback, actions, scope) { Board(style, metrics, feedback, actions, scope) }
-    var panel by remember { mutableStateOf(Panel.None) }
-    val show = remember { { next: Panel -> panel = if (panel == next) Panel.None else next } }
+    val opened = remember(traits.session) { mutableStateOf(Panel.None) }
+    val panel = opened.value
+    val show = remember(opened) { { next: Panel -> opened.value = if (opened.value == next) Panel.None else next } }
+    val drag = remember { ToolDrag() }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val tablet = EditorTraits.tablet(LocalConfiguration.current.smallestScreenWidthDp)
+    var talking by remember { mutableStateOf(false) }
+    val voiceInBar = !tablet || panel != Panel.None || talking || state.phase in FlowPhases ||
+        state.phase == "done" || state.phase == "failed" || barNotice(state.notice) != null
+    val run: (ToolbarItem) -> Unit = { item ->
+        when (item) {
+            ToolbarItem.Clipboard -> show(Panel.Clipboard)
+            ToolbarItem.Presets -> show(Panel.Presets)
+            ToolbarItem.Language -> show(Panel.Language)
+            ToolbarItem.QuickSettings -> show(Panel.Quick)
+            ToolbarItem.Emoji -> show(Panel.Emoji)
+            ToolbarItem.KeyboardSettings -> actions.openSettings()
+            ToolbarItem.PasteLast -> model.pasteLast()
+            ToolbarItem.Undo -> actions.undo()
+            ToolbarItem.Edit -> model.editSelection()
+            ToolbarItem.KeyboardPicker -> actions.showKeyboardPicker()
+            ToolbarItem.ReadAloud -> model.readAloud()
+        }
+    }
     SideEffect {
+        drag.rtl = rtl
         feedback.prefs = prefs
         board.prefs = prefs
         board.borders = prefs.keyBorders
@@ -147,22 +183,28 @@ fun HushpenKeyboard(
             .fillMaxWidth()
             .background(style.board)
             .then(if (systemBars != null) Modifier.padding(systemBars) else Modifier.navigationBarsPadding())
+            .onGloballyPositioned { drag.root = it }
             .onSizeChanged { board.width = it.width },
     ) {
         Row(Modifier.fillMaxWidth()) {
             if (prefs.oneHanded == OneHanded.Right) SideStrip(board, model, OneHanded.Left)
             Column(Modifier.weight(KeyMetrics.OneHandedWidth)) {
                 if (prefs.resizeHandle) ResizeHandle(board, model)
-                Toolbar(state, prefs, model, board, panel, show)
+                Toolbar(state, prefs, model, board, panel, drag, tablet, voiceInBar, talking, { talking = it }, show, run)
                 if (panel == Panel.None) {
-                    KeyArea(board, model, state.shift, state.capsLock, state.symbols, prefs, enterKey) { panel = Panel.Quick }
+                    KeyArea(
+                        board, model, state.shift, state.capsLock, state.symbols, prefs, enterKey, traits.chat,
+                        mic = state.takeIf { tablet }, micHidden = voiceInBar,
+                        openQuick = { opened.value = Panel.Quick }, openEmoji = { opened.value = Panel.Emoji },
+                    )
                 } else {
-                    PanelArea(panel, board, model, prefs, Modifier.height(metrics.areaHeight(if (prefs.numberRow) 5 else 4)), show)
+                    PanelArea(panel, board, model, prefs, state, traits, drag, Modifier.height(metrics.areaHeight(if (prefs.numberRow) 5 else 4)), show, run)
                 }
             }
             if (prefs.oneHanded == OneHanded.Left) SideStrip(board, model, OneHanded.Right)
         }
         PopupLayer(board)
+        DragLayer(drag, board)
     }
 }
 
@@ -245,6 +287,9 @@ private const val DELETE_REPEAT_MS = 100L
 private const val DELETE_WORD_MS = 180L
 private const val DELETE_WORD_AFTER = 20
 private const val SPACE = " "
+private const val SPACE_WEIGHT = 5f
+private const val EMOJI_WEIGHT = 1f
+private const val MIC_WEIGHT = 1.2f
 private val FlowPhases = setOf("listening", "transcribing", "cleaning", "inserting", "cancelled")
 private val FlowFill = Color(0xFF1F1F1F)
 private val FlowEdge = Color(0xFF353535)
@@ -327,7 +372,11 @@ private fun KeyArea(
     symbols: Boolean,
     prefs: KeyboardPrefs,
     enterKey: EnterKey,
+    chat: Boolean,
+    mic: KeyboardState?,
+    micHidden: Boolean,
     openQuick: () -> Unit,
+    openEmoji: () -> Unit,
 ) {
     val style = board.style
     val metrics = board.metrics
@@ -391,7 +440,9 @@ private fun KeyArea(
         KeyRow {
             SymbolsKey(board, symbols, onTap = { model.symbols() }, onHold = openQuick)
             GlobeKey(board)
-            SpaceKey(board)
+            if (chat) EmojiKey(board, openEmoji)
+            SpaceKey(board, SPACE_WEIGHT - (if (chat) EMOJI_WEIGHT else 0f) - (if (mic != null) MIC_WEIGHT else 0f))
+            if (mic != null) MicKey(board, model, mic, prefs.micMode, micHidden)
             ReturnKey(board, enterKey)
         }
     }
@@ -452,13 +503,15 @@ private fun KeyIcon(icon: Int, tint: Color) {
  * state is read only while drawing, so a press recomposes nothing.
  */
 @Composable
-private fun RowScope.KeyCell(
+internal fun RowScope.KeyCell(
     board: Board,
     description: String,
     fill: Color,
     pressedFill: Color,
     weight: Float = 1f,
     state: String? = null,
+    hidden: Boolean = false,
+    enabled: Boolean = true,
     onHold: (() -> Unit)? = null,
     onTap: () -> Unit,
     track: suspend AwaitPointerEventScope.(KeyTouch, PointerId) -> Unit,
@@ -472,6 +525,10 @@ private fun RowScope.KeyCell(
     val shadow = board.style.shadow
     val flatPressed = board.style.function
     val canHold = onHold != null
+    val scale = remember { Animatable(1f) }
+    LaunchedEffect(scale) {
+        snapshotFlow { pressed }.collectLatest { scale.animateTo(if (it) .94f else 1f, spring(stiffness = Spring.StiffnessHigh)) }
+    }
     Box(
         Modifier
             .weight(weight)
@@ -479,9 +536,14 @@ private fun RowScope.KeyCell(
             .onGloballyPositioned { touch.cell = it.boundsInRoot() }
             // The IME window needs explicit semantics: a plain clickable never got the click.
             .clearAndSetSemantics {
+                if (hidden) return@clearAndSetSemantics
                 contentDescription = description
                 role = Role.Button
                 if (state != null) stateDescription = state
+                if (!enabled) {
+                    disabled()
+                    return@clearAndSetSemantics
+                }
                 onClick {
                     board.flush()
                     tap()
@@ -514,6 +576,10 @@ private fun RowScope.KeyCell(
             Modifier
                 .fillMaxSize()
                 .onGloballyPositioned { touch.key = it.boundsInRoot() }
+                .graphicsLayer {
+                    scaleX = scale.value
+                    scaleY = scale.value
+                }
                 .drawBehind {
                     val radius = CornerRadius(KeyMetrics.Radius.toPx())
                     if (board.borders) {
@@ -556,7 +622,7 @@ private fun RowScope.CharKey(board: Board, text: String, size: TextUnit, hint: S
 
 /** A function key that acts the moment it is touched, as shift and 123 do on iOS. */
 @Composable
-private fun RowScope.TapKey(
+internal fun RowScope.TapKey(
     board: Board,
     description: String,
     weight: Float,
@@ -584,7 +650,7 @@ private fun RowScope.TapKey(
 }
 
 @Composable
-private fun RowScope.BackspaceKey(board: Board) {
+internal fun RowScope.BackspaceKey(board: Board) {
     val style = board.style
     KeyCell(
         board,
@@ -626,14 +692,78 @@ private fun RowScope.GlobeKey(board: Board) {
 }
 
 @Composable
-private fun RowScope.SpaceKey(board: Board) {
+private fun RowScope.EmojiKey(board: Board, open: () -> Unit) {
+    val style = board.style
+    val comma: () -> Unit = { board.actions.type(",") }
+    KeyCell(
+        board,
+        "Emoji",
+        style.function,
+        style.functionPressed,
+        weight = EMOJI_WEIGHT,
+        onHold = comma,
+        onTap = open,
+        track = { _, id ->
+            board.flush()
+            board.feedback.key()
+            when (withTimeoutOrNull(board.prefs.longPressMs.toLong()) { awaitTap(id) }) {
+                true -> open()
+                false -> Unit
+                null -> {
+                    comma()
+                    awaitRelease(id)
+                }
+            }
+        },
+    ) {
+        KeyIcon(R.drawable.ms_mood, style.label)
+        KeyLabel(",", style.hint, board.metrics.hintSize, Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 6.dp))
+    }
+}
+
+@Composable
+private fun RowScope.MicKey(board: Board, model: KeyboardViewModel, state: KeyboardState, micMode: MicMode, hidden: Boolean) {
+    val style = board.style
+    val listening = state.phase == "listening"
+    val loading = state.phase !in FlowPhases && state.canDictate && state.voice == Voice.Loading
+    val phase by rememberUpdatedState(state.phase)
+    val mode by rememberUpdatedState(micMode)
+    KeyCell(
+        board,
+        "Mic",
+        if (listening) style.action else style.function,
+        if (listening) style.actionPressed else style.functionPressed,
+        weight = MIC_WEIGHT,
+        state = voiceState(state),
+        hidden = hidden,
+        enabled = listening || canStart(state.phase),
+        onTap = if (listening) model::finish else model::toggle,
+        track = { _, id ->
+            if (phase == "listening") {
+                board.flush()
+                board.feedback.key()
+                if (awaitTap(id)) model.finish()
+            } else if (canStart(phase)) {
+                talk(board, model, mode, id)
+            } else {
+                awaitRelease(id)
+            }
+        },
+    ) {
+        Box(Modifier.matchParentSize().clip(ChoiceShape).shimmer(loading, style.shimmer))
+        KeyIcon(R.drawable.ms_mic_fill, if (listening) style.onAction else micTint(state, style))
+    }
+}
+
+@Composable
+private fun RowScope.SpaceKey(board: Board, weight: Float) {
     val style = board.style
     KeyCell(
         board,
         "Space",
         style.key,
         style.keyPressed,
-        weight = 5f,
+        weight = weight,
         onTap = {
             board.feedback.space()
             board.actions.space()
@@ -674,6 +804,15 @@ private suspend fun AwaitPointerEventScope.awaitRelease(id: PointerId) {
         val change = awaitPointerEvent().changes.firstOrNull { it.id == id } ?: return
         change.consume()
         if (!change.pressed) return
+    }
+}
+
+private suspend fun AwaitPointerEventScope.awaitTap(id: PointerId): Boolean {
+    while (true) {
+        val change = awaitPointerEvent().changes.firstOrNull { it.id == id } ?: return false
+        val cancelled = change.isConsumed
+        change.consume()
+        if (!change.pressed) return !cancelled
     }
 }
 
@@ -828,41 +967,73 @@ private fun PopupLayer(board: Board) {
 }
 
 @Composable
-private fun Toolbar(state: KeyboardState, prefs: KeyboardPrefs, model: KeyboardViewModel, board: Board, panel: Panel, show: (Panel) -> Unit) {
-    val flow = state.phase in FlowPhases
+private fun Toolbar(
+    state: KeyboardState,
+    prefs: KeyboardPrefs,
+    model: KeyboardViewModel,
+    board: Board,
+    panel: Panel,
+    drag: ToolDrag,
+    tablet: Boolean,
+    voice: Boolean,
+    talking: Boolean,
+    onTalking: (Boolean) -> Unit,
+    show: (Panel) -> Unit,
+    run: (ToolbarItem) -> Unit,
+) {
     Row(
         Modifier
             .fillMaxWidth()
             .height(board.metrics.barHeight)
-            .padding(horizontal = 6.dp),
+            .padding(horizontal = 6.dp)
+            .dropTarget(drag, prefs.pins, board.style),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        VoiceSlot(Modifier.weight(1f), state, prefs.micMode, model, board)
-        if (!flow) {
-            Row(Modifier.widthIn(max = 176.dp).horizontalScroll(rememberScrollState())) {
-                prefs.pins.forEach { item -> PinButton(item, state, model, board, panel, show) }
+        val idle = state.phase !in FlowPhases
+        if (idle) ToolbarButton(board, painterResource(R.drawable.ms_apps), "Tools", tonal = panel == Panel.Tools, onClick = { show(Panel.Tools) })
+        if (voice) VoiceSlot(Modifier.weight(1f), state, prefs.micMode, model, board, talking, onTalking)
+        if (idle) {
+            val room = if (voice) Modifier.widthIn(max = if (tablet) 220.dp else 132.dp) else Modifier.weight(1f)
+            Box(room.onGloballyPositioned { drag.viewport = it }, contentAlignment = Alignment.CenterEnd) {
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    prefs.pins.forEach { item ->
+                        key(item) { PinButton(item, state, model, board, panel, drag) { run(item) } }
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun PinButton(item: ToolbarItem, state: KeyboardState, model: KeyboardViewModel, board: Board, panel: Panel, show: (Panel) -> Unit) {
-    when (item) {
-        ToolbarItem.Clipboard -> ToolbarButton(board, item.painter(), item.label, tonal = panel == Panel.Clipboard, onClick = { show(Panel.Clipboard) })
-        ToolbarItem.Presets -> ToolbarButton(board, item.painter(), item.label, tonal = panel == Panel.Presets, onClick = { show(Panel.Presets) })
-        ToolbarItem.Language -> ToolbarButton(board, item.painter(), item.label, tonal = panel == Panel.Language, onClick = { show(Panel.Language) })
-        ToolbarItem.QuickSettings -> ToolbarButton(board, item.painter(), item.label, tonal = panel == Panel.Quick, onClick = { show(Panel.Quick) })
-        ToolbarItem.PasteLast -> ToolbarButton(board, item.painter(), item.label, onClick = model::pasteLast)
-        ToolbarItem.Undo -> ToolbarButton(board, item.painter(), item.label, enabled = state.canUndo, tonal = state.canUndo, onClick = board.actions.undo)
-        ToolbarItem.Edit -> ToolbarButton(board, item.painter(), item.label, enabled = state.hasSelection && state.canDictate, onClick = model::editSelection)
-        ToolbarItem.KeyboardPicker -> ToolbarButton(board, item.painter(), item.label, onClick = board.actions.showKeyboardPicker)
-        ToolbarItem.ReadAloud -> if (state.canSpeak) {
-            val painter = if (state.speaking) rememberVectorPainter(KeyIcons.Stop) else item.painter()
-            ToolbarButton(board, painter, if (state.speaking) "Stop reading" else item.label, enabled = state.hasSelection || state.speaking, tonal = state.speaking, onClick = model::readAloud)
+private fun PinButton(item: ToolbarItem, state: KeyboardState, model: KeyboardViewModel, board: Board, panel: Panel, drag: ToolDrag, onClick: () -> Unit) {
+    if (item == ToolbarItem.ReadAloud && !state.canSpeak) return
+    val style = board.style
+    val enabled = item.enabled(state)
+    val tonal = item.active(state, panel)
+    ToolTouch(
+        board, model, drag, item, item.title(state), fromBar = true, pinned = true, enabled = enabled,
+        modifier = Modifier.size(44.dp, 40.dp).clip(CircleShape), onClick = onClick,
+    ) { pressed ->
+        Box(
+            Modifier.matchParentSize().background(if (pressed && enabled) style.functionPressed else if (tonal) style.function else Color.Transparent),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                item.painter(state),
+                contentDescription = null,
+                tint = if (tonal) style.label else style.icon,
+                modifier = Modifier.size(22.dp).alpha(if (drag.item == item) .25f else if (enabled) 1f else .36f),
+            )
         }
     }
 }
+
+internal fun ToolbarItem.title(state: KeyboardState) = if (this == ToolbarItem.ReadAloud && state.speaking) "Stop reading" else label
+
+@Composable
+internal fun ToolbarItem.painter(state: KeyboardState): Painter =
+    if (this == ToolbarItem.ReadAloud && state.speaking) rememberVectorPainter(KeyIcons.Stop) else painter()
 
 @Composable
 internal fun ToolbarButton(board: Board, painter: Painter, description: String, onClick: () -> Unit, enabled: Boolean = true, tonal: Boolean = false) {
@@ -893,52 +1064,49 @@ internal fun ToolbarButton(board: Board, painter: Painter, description: String, 
  * this slot, which stays put while the content swaps, so a hold keeps going under the finger.
  */
 @Composable
-private fun VoiceSlot(modifier: Modifier, state: KeyboardState, micMode: MicMode, model: KeyboardViewModel, board: Board) {
-    val canStart by rememberUpdatedState(state.phase !in FlowPhases || state.phase == "cancelled")
+private fun VoiceSlot(
+    modifier: Modifier,
+    state: KeyboardState,
+    micMode: MicMode,
+    model: KeyboardViewModel,
+    board: Board,
+    pressed: Boolean,
+    onPressed: (Boolean) -> Unit,
+) {
+    val phase by rememberUpdatedState(state.phase)
     val mode by rememberUpdatedState(micMode)
-    var pressed by remember { mutableStateOf(false) }
+    val press by rememberUpdatedState(onPressed)
     Box(
         modifier
             .fillMaxHeight()
             .semantics {
                 contentDescription = "Mic"
                 text = AnnotatedString("Dictation: ${state.phase}")
-                stateDescription = phaseName(state.phase)
+                stateDescription = voiceState(state)
                 liveRegion = LiveRegionMode.Polite
                 role = Role.Button
-                onClick(label = if (state.phase == "listening") "Finish" else "Talk") {
-                    model.toggle()
-                    true
+                if (state.phase == "listening") {
+                    onClick(label = "Finish") {
+                        model.finish()
+                        true
+                    }
+                } else if (canStart(state.phase)) {
+                    onClick(label = "Talk") {
+                        model.toggle()
+                        true
+                    }
                 }
             }
             .pointerInput(model, board) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
-                    if (!canStart) return@awaitEachGesture
+                    if (!canStart(phase)) return@awaitEachGesture
                     down.consume()
-                    pressed = true
-                    board.flush()
-                    board.feedback.key()
+                    press(true)
                     try {
-                        when (mode) {
-                            MicMode.TapOnly -> {
-                                awaitRelease(down.id)
-                                model.toggle()
-                            }
-                            // A short wait tells a hold from a brush, and keeps the first word.
-                            MicMode.HoldOnly -> {
-                                if (withTimeoutOrNull(HOLD_ONLY_MS) { awaitRelease(down.id) } == null) holdToTalk(board, model, down.id)
-                            }
-                            MicMode.TapAndHold -> {
-                                if (withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { awaitRelease(down.id) } != null) {
-                                    model.toggle()
-                                } else {
-                                    holdToTalk(board, model, down.id)
-                                }
-                            }
-                        }
+                        talk(board, model, mode, down.id)
                     } finally {
-                        pressed = false
+                        press(false)
                     }
                 }
             },
@@ -955,11 +1123,11 @@ private fun VoiceSlot(modifier: Modifier, state: KeyboardState, micMode: MicMode
                 Spacer(Modifier.width(7.dp))
                 PillButton("Finish", R.drawable.ms_check, Color.White, FlowFill) {
                     board.feedback.key()
-                    model.toggle()
+                    model.finish()
                 }
             }
             "transcribing", "cleaning", "inserting" -> FlowPill(Modifier.padding(horizontal = 26.dp)) {
-                Wave(ripple = true)
+                Wave()
                 if (state.editing) {
                     Spacer(Modifier.width(10.dp))
                     Text("Rewriting", color = FlowLabel, fontSize = 14.sp, fontWeight = FontWeight.Medium)
@@ -988,7 +1156,7 @@ private fun VoiceSlot(modifier: Modifier, state: KeyboardState, micMode: MicMode
 private fun RowScope.Listening(model: KeyboardViewModel) {
     val partial by model.partial.collectAsState()
     if (partial.isBlank()) {
-        Wave(ripple = false)
+        LevelWave(model.level)
     } else {
         Text(
             partial,
@@ -999,6 +1167,23 @@ private fun RowScope.Listening(model: KeyboardViewModel) {
             overflow = TextOverflow.StartEllipsis,
             modifier = Modifier.weight(1f, fill = false).widthIn(min = 122.dp).clearAndSetSemantics {},
         )
+    }
+}
+
+private fun canStart(phase: String) = phase !in FlowPhases || phase == "cancelled"
+
+private suspend fun AwaitPointerEventScope.talk(board: Board, model: KeyboardViewModel, mode: MicMode, id: PointerId) {
+    board.flush()
+    board.feedback.key()
+    if (mode == MicMode.TapOnly) {
+        if (awaitTap(id)) model.toggle()
+        return
+    }
+    val wait = if (mode == MicMode.HoldOnly) HOLD_ONLY_MS else viewConfiguration.longPressTimeoutMillis
+    when (withTimeoutOrNull(wait) { awaitTap(id) }) {
+        true -> if (mode == MicMode.TapAndHold) model.toggle()
+        false -> Unit
+        null -> holdToTalk(board, model, id)
     }
 }
 
@@ -1020,7 +1205,21 @@ private fun phaseName(phase: String) = when (phase) {
     "done" -> "Inserted"
     "cancelled" -> "Cancelled"
     "failed" -> "Failed"
-    else -> "Ready"
+    else -> null
+}
+
+internal fun voiceState(state: KeyboardState): String = phaseName(state.phase) ?: when {
+    !state.canDictate -> "Off in password fields"
+    state.voice == Voice.Ready -> "Ready"
+    state.voice == Voice.Loading -> "Getting ready"
+    state.voice == Voice.Unavailable -> voiceNote(state) ?: "Unavailable"
+    else -> "Not loaded"
+}
+
+private fun voiceNote(state: KeyboardState): String? = when {
+    state.voice != Voice.Unavailable -> null
+    state.voiceNote.matches(Regex("[A-Z_]+")) && state.voiceNote != "ENGINE_NO_MODEL" -> "The speech model did not load"
+    else -> barNotice(state.voiceNote)
 }
 
 /** Rust sends error codes; the bar shows a short sentence. A countdown is stale once listening ends. */
@@ -1037,16 +1236,18 @@ private fun barNotice(raw: String): String? = when {
 @Composable
 private fun VoiceBar(state: KeyboardState, micMode: MicMode, style: KeyboardStyle, pressed: Boolean) {
     val notice = barNotice(state.notice)
+    val loading = state.voice == Voice.Loading && state.canDictate && notice == null && state.phase != "done" && state.phase != "failed"
     val (icon, tint, label) = when {
         state.phase == "done" -> Triple(R.drawable.ms_check, style.action, "Inserted")
         notice != null -> Triple(R.drawable.ms_error, style.error, notice)
         state.phase == "failed" -> Triple(R.drawable.ms_error, style.error, "Dictation failed")
-        !state.canDictate -> Triple(R.drawable.ms_mic_fill, style.label.copy(alpha = .5f), "Dictation is off in password fields")
-        state.hasSelection -> Triple(R.drawable.ms_mic_fill, style.action, "Speak to edit selection")
+        !state.canDictate -> Triple(R.drawable.ms_mic_fill, micTint(state, style), "Dictation is off in password fields")
+        state.hasSelection -> Triple(R.drawable.ms_mic_fill, micTint(state, style), "Speak to edit selection")
+        loading -> Triple(R.drawable.ms_mic_fill, micTint(state, style), "Getting the mic ready")
         else -> Triple(
             R.drawable.ms_mic_fill,
-            style.action,
-            when (micMode) {
+            micTint(state, style),
+            voiceNote(state) ?: when (micMode) {
                 MicMode.TapAndHold -> "Tap or hold to talk"
                 MicMode.TapOnly -> "Tap to talk"
                 MicMode.HoldOnly -> "Hold to talk"
@@ -1060,6 +1261,7 @@ private fun VoiceBar(state: KeyboardState, micMode: MicMode, style: KeyboardStyl
             .height(40.dp)
             .clip(CircleShape)
             .background(if (pressed) style.functionPressed else style.function)
+            .shimmer(loading, style.shimmer)
             .padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
@@ -1127,43 +1329,76 @@ private fun PillButton(description: String, icon: Int, fill: Color, tint: Color,
     }
 }
 
-private const val WAVE_BARS = 18
-private val WaveHeights = floatArrayOf(
-    .42f, .7f, .95f, .6f, .82f, 1f, .66f, .5f, .88f, .58f, .36f, .76f,
-    .92f, .54f, .7f, .44f, .84f, .6f, .94f, .48f, .72f, .38f, .8f, .64f,
-)
-
-/** Listening bars swing on their own beat; the processing ripple runs short bars up and down. */
 @Composable
-private fun Wave(ripple: Boolean) {
-    val period = if (ripple) 1300 else 1800
+private fun Wave() {
+    val period = 1300
     val clock = rememberInfiniteTransition(label = "wave")
     val time by clock.animateFloat(0f, period.toFloat(), infiniteRepeatable(tween(period, easing = LinearEasing)), label = "time")
+    WaveCanvas { index ->
+        val phase = ((time + (index * 137) % 900) % period) / period
+        .28f * (1f + 1.1f * (.5f - .5f * cos(2 * PI * phase).toFloat()))
+    }
+}
+
+@Composable
+private fun LevelWave(level: StateFlow<Float>) {
+    val bars = remember(level) { LevelBars() }
+    var frame by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(level, bars) {
+        var last = withFrameNanos { it }
+        while (true) {
+            withFrameNanos { now ->
+                bars.step(level.value, (now - last) / 1e9f)
+                last = now
+                frame = now
+            }
+        }
+    }
+    WaveCanvas { index -> if (frame >= 0L) bars.heights[index] else 0f }
+}
+
+@Composable
+private fun WaveCanvas(height: (Int) -> Float) {
     Canvas(Modifier.size(width = 122.dp, height = 20.dp)) {
         val bar = 3.dp.toPx()
         val gap = 4.dp.toPx()
-        val count = WAVE_BARS
-        for (index in 0 until count) {
-            val phase = ((time + (index * 137) % 900) % period) / period
-            val height = if (ripple) {
-                size.height * .28f * (1f + 1.1f * (.5f - .5f * cos(2 * PI * phase).toFloat()))
-            } else {
-                val edge = minOf(index, count - 1 - index)
-                val full = when (edge) {
-                    0 -> .7f
-                    1 -> .85f
-                    2 -> .95f
-                    else -> WaveHeights[(index * 5) % WaveHeights.size]
-                }
-                val swing = if (phase < .5f) phase * 2 else 2 - phase * 2
-                size.height * full * (.5f + .5f * swing * swing * (3 - 2 * swing))
-            }
+        for (index in 0 until LevelBars.COUNT) {
+            val tall = size.height * height(index)
             drawRoundRect(
                 color = Color.White.copy(alpha = .9f),
-                topLeft = Offset(index * (bar + gap), (size.height - height) / 2),
-                size = Size(bar, height),
+                topLeft = Offset(index * (bar + gap), (size.height - tall) / 2),
+                size = Size(bar, tall),
                 cornerRadius = CornerRadius(bar / 2),
             )
         }
+    }
+}
+
+internal class LevelBars {
+    val heights = FloatArray(COUNT) { REST }
+    private val history = FloatArray(10)
+    private var smooth = 0f
+    private var elapsed = 0f
+
+    fun step(level: Float, seconds: Float) {
+        val dt = seconds.coerceIn(0f, .05f)
+        smooth += (level - smooth) * (1 - exp(-30 * dt))
+        elapsed += dt
+        while (elapsed >= SHIFT) {
+            elapsed -= SHIFT
+            history.copyInto(history, 1, 0, history.size - 1)
+        }
+        history[0] = smooth
+        for (index in heights.indices) {
+            val distance = abs(index - 8.5f).toInt()
+            val target = (REST + 1.15f * history[distance] * (1 - distance / 16f)).coerceIn(.12f, 1f)
+            heights[index] += (target - heights[index]) * (1 - exp(-22 * dt))
+        }
+    }
+
+    companion object {
+        const val COUNT = 18
+        const val REST = .16f
+        private const val SHIFT = .04f
     }
 }
