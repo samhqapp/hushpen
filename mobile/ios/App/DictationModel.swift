@@ -84,6 +84,8 @@ final class DictationModel {
         // iOS rejects GPU work from the background, so models loaded from now on run on the CPU.
         setBackground(background: !value)
         updateBackgroundTask()
+        // The person went back to their app and speaks there. Loaded any earlier, the model would use the GPU.
+        if !value, state == "listening" { repository.prepareSpeech() }
         if value { handleSignal() }
     }
 
@@ -98,6 +100,7 @@ final class DictationModel {
         repository.engine.cancel()
         jobs.values.forEach { $0.cancel() }
         jobs.removeAll()
+        repository.releaseSpeech()
         microphone.stop()
         microphone.release()
         for file in audio.values { try? FileManager.default.removeItem(at: file) }

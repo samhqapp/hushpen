@@ -115,7 +115,7 @@ final class PhoneRepository: @unchecked Sendable {
                 models: models, selectedModel: selectedModel,
                 selectedCleanupModel: selectedCleanupModel,
                 cleanupEnabled: nativeSystem.enabled, systemAvailable: system.available(),
-                details: Dictionary(uniqueKeysWithValues: models.compactMap { model in
+                details: Swift.Dictionary(uniqueKeysWithValues: models.compactMap { model in // The core has a Dictionary too.
                     catalog.details(id: model.id).map { (model.id, $0) }
                 })
             )
@@ -172,6 +172,22 @@ final class PhoneRepository: @unchecked Sendable {
                 try save(next)
             }
         }
+    }
+
+    /// Loads the speech model while the person still speaks, so the text comes sooner. `transcribe` waits for this and
+    /// then loads again: free when it worked, and the place that reports the error when it did not.
+    func prepareSpeech() {
+        Task.detached { [self] in
+            speech.withLock {
+                do { try engine.load(modelId: selectedModel) }
+                catch { Logger(subsystem: "com.mandalsuraj.hushpen", category: "Dictation").error("Speech model did not load early: \(error.localizedDescription, privacy: .public)") }
+            }
+        }
+    }
+
+    /// Frees a model that was loaded early for a dictation that ended without text.
+    func releaseSpeech() {
+        Task.detached { [self] in speech.withLock { try? engine.unload() } }
     }
 
     func transcribe(wav: URL) async throws -> Transcript {
