@@ -609,7 +609,7 @@ fn save_previews(me: &mut Settings, open: Vec<String>, cx: &mut Context<Settings
     if let Err(error) = me
         .storage
         .settings
-        .set_internal(EXPANDED, Value::Object(cards))
+        .set_internal_later(EXPANDED, Value::Object(cards))
     {
         me.notice = Some(format!("Could not save the profile view. {error}"));
     }

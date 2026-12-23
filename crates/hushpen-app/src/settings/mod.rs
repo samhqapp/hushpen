@@ -487,7 +487,7 @@ impl Settings {
         if let Err(error) = self
             .storage
             .settings
-            .set_internal(LAST_PAGE, json!(page.key()))
+            .set_internal_later(LAST_PAGE, json!(page.key()))
         {
             log::warn!("could not save the settings page: {error}");
         }

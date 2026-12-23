@@ -279,6 +279,8 @@ fn in_use_remembers_each_toggle(cx: &mut TestAppContext) {
         );
         let restored = cx.update(|cx| in_use::InUse::new(settings, cx));
         assert_eq!(restored.expanded, expanded);
+        // As at quit.
+        settings.flush().unwrap();
         let reopened =
             hushpen_store::settings::SettingsStore::open(&rig.storage.data.config_dir()).unwrap();
         assert_eq!(

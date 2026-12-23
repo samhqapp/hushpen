@@ -170,13 +170,16 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
             let quit_llm = Rc::clone(&llm);
             let ai_llm = Rc::clone(&llm);
             let quit_voice_models = Arc::clone(&voice_models);
-            let quit_remote = Arc::clone(&storage.remote);
+            let quit_storage = Rc::clone(&storage);
             cx.on_app_quit(move |_| {
                 hushpen_store::log_file::begin_quit();
+                if let Err(error) = quit_storage.settings.flush() {
+                    log::warn!("the last page could not be saved: {error}");
+                }
                 quit_engine.shutdown();
                 quit_llm.shutdown();
                 quit_voice_models.shutdown();
-                quit_remote.tunnels.close_all();
+                quit_storage.remote.tunnels.close_all();
                 log::logger().flush();
                 async {}
             })

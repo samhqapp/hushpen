@@ -225,6 +225,33 @@ fn set_rejects_unknown_internal_and_invalid_input() {
 }
 
 #[test]
+fn the_last_page_reaches_the_file_with_the_next_save_or_at_quit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = SettingsStore::open(tmp.path()).unwrap();
+    let on_disk = || {
+        SettingsStore::open(tmp.path())
+            .unwrap()
+            .get("ui.lastView")
+            .unwrap()
+    };
+    let start = on_disk();
+
+    store
+        .set_internal_later("ui.lastView", json!("models"))
+        .unwrap();
+    assert_eq!(store.get("ui.lastView"), Some(json!("models")));
+    assert_eq!(on_disk(), start, "a page click must not wait for the disk");
+    store.set("dictation.maxMinutes", json!(9)).unwrap();
+    assert_eq!(on_disk(), json!("models"));
+
+    store
+        .set_internal_later("ui.lastView", json!("files"))
+        .unwrap();
+    store.flush().unwrap();
+    assert_eq!(on_disk(), json!("files"));
+}
+
+#[test]
 fn values_lists_every_known_key_with_its_current_value() {
     let tmp = tempfile::tempdir().unwrap();
     let store = SettingsStore::open(tmp.path()).unwrap();

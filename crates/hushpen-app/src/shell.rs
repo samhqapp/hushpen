@@ -381,7 +381,9 @@ impl Shell {
             self.content_scroll.set_offset(Point::default());
             hook::record_event("view", view.key());
             if let Some(storage) = &self.storage
-                && let Err(error) = storage.settings.set_internal(LAST_VIEW, json!(view.key()))
+                && let Err(error) = storage
+                    .settings
+                    .set_internal_later(LAST_VIEW, json!(view.key()))
             {
                 log::warn!("could not save the last view: {error}");
             }
@@ -1416,6 +1418,8 @@ mod tests {
         assert_eq!(storage.settings.get(LAST_VIEW), Some(json!("files")));
         click(cx, handle, "sidebar.models");
         assert_eq!(storage.settings.get(LAST_VIEW), Some(json!("models")));
+        // As at quit.
+        storage.settings.flush().unwrap();
 
         let (next_handle, next) = open_window(cx);
         attach_storage(cx, &next, storage_at(&root));
