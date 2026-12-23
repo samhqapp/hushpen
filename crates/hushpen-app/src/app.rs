@@ -331,6 +331,7 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                 })
                 .ok();
             if let Some(read) = &read_aloud {
+                read.update(cx, |read, cx| read.follow_models(&models, cx));
                 let speaker = crate::read_aloud::speaker(read);
                 controller.update(cx, |controller, _| controller.attach_speaker(speaker));
                 let changed = controller.clone();
