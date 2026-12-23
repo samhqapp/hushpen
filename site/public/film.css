@@ -1,15 +1,26 @@
-/* The launch film, first on the home page. On a wide window it leaves room below for the headline. */
-.film { position: relative; width: min(100%, max(640px, (100svh - 376px) * 16 / 9)); margin: 12px auto 0; aspect-ratio: 16 / 9; border-radius: 26px; overflow: hidden; background: #fff; box-shadow: 0 0 0 .5px var(--line2); isolation: isolate; animation: in .9s var(--ease) both; }
-.film video { display: block; width: 100%; height: 100%; object-fit: cover; }
-.film + .hero { padding-top: 48px; }
-.film-s { position: absolute; right: 16px; bottom: 16px; display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px 0 13px; border: 0; border-radius: 99px; background: rgba(17, 17, 17, .82); color: #fff; font: 600 14px/1 var(--sans); cursor: pointer; transition: background-color .2s; }
-.film-s:hover { background: #111; }
-.film-s:focus-visible { outline: none; background: var(--acc); }
+/* The launch film under the headline. Its only control is the sound pill, which shrinks to an icon. */
+.film { position: relative; margin-top: 56px; aspect-ratio: 16 / 9; border-radius: 26px; overflow: hidden; background: #fff; box-shadow: 0 0 0 .5px var(--line2); isolation: isolate; animation: in 1s var(--ease) .15s both; }
+.film video { display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.film-s { position: absolute; right: 16px; bottom: 16px; display: flex; align-items: center; height: 40px; border-radius: 99px; background: rgba(17, 17, 17, .82); color: #fff; }
+.film-s button { display: flex; align-items: center; height: 40px; padding: 0 11px; border: 0; border-radius: 99px; background: none; color: inherit; font: 600 14px/1 var(--sans); cursor: pointer; }
+.film-s button:focus-visible { outline: none; background: rgba(255, 255, 255, .22); }
 .film-s svg { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.film-s[hidden] { display: none; }
-@media (max-width: 560px) {
-  .film { margin-top: 6px; border-radius: 14px; }
-  .film + .hero { padding-top: 36px; }
-  .film-s { right: 8px; bottom: 8px; width: 40px; padding: 0; justify-content: center; }
-  .film-s span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.film-s .on, .film-s.loud .off { display: none; }
+.film-s.loud .on { display: inline; }
+.film-s span, .film-s input { max-width: 0; opacity: 0; overflow: hidden; white-space: nowrap; transition: max-width .45s var(--ease), margin .45s var(--ease), opacity .25s; }
+.film-s:not(.small) span { max-width: 130px; margin: 0 5px 0 8px; opacity: 1; }
+.film-s input { -webkit-appearance: none; appearance: none; width: 88px; height: 40px; margin: 0; background: none; cursor: pointer; }
+.film-s input:focus-visible { outline: none; }
+.film-s input::-webkit-slider-runnable-track { height: 4px; border-radius: 9px; background: linear-gradient(90deg, #fff var(--v), rgba(255, 255, 255, .3) var(--v)); }
+.film-s input::-moz-range-track { height: 4px; border-radius: 9px; background: linear-gradient(90deg, #fff var(--v), rgba(255, 255, 255, .3) var(--v)); }
+.film-s input::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%; background: #fff; }
+.film-s input::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: #fff; }
+@media (hover: hover) {
+  .film-s.small:is(:hover, :focus-within) input { max-width: 88px; margin-left: 14px; opacity: 1; }
 }
+@media (hover: none) { .film-s input { display: none; } }
+@media (max-width: 560px) {
+  .film { margin-top: 40px; border-radius: 14px; }
+  .film-s { right: 8px; bottom: 8px; }
+}
+@media (prefers-reduced-motion: reduce) { .film-s span, .film-s input { transition: none; } }

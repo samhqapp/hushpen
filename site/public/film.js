@@ -1,16 +1,54 @@
-// The launch film at the top of the home page: silent and looping, and it rests while off screen. "Play with
-// sound" starts it over with sound and the browser's own controls. At the end it goes back to the silent loop.
+// The launch film under the headline: it loops, rests while off screen, and starts with quiet sound. Browsers refuse
+// sound before the visitor's first click or key, so then it starts silent and the first one turns the sound on.
+// The pill shrinks to an icon; hover shows the volume.
 (() => {
   const box = document.querySelector('[data-film]');
   if (!box) return;
-  const v = box.querySelector('video'), b = box.querySelector('button');
+  const v = box.querySelector('video'), pill = box.querySelector('.film-s'), b = pill.querySelector('button'), label = b.querySelector('span'), vol = pill.querySelector('input');
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let sound = false;
-  const silent = () => { sound = false; v.controls = false; v.muted = v.loop = true; b.hidden = false; if (calm) v.load(); else v.play().catch(() => {}); };
-  const loud = () => { sound = true; b.hidden = true; v.loop = v.muted = false; v.controls = true; v.currentTime = 0; v.play().catch(silent); };
-  b.addEventListener('click', loud);
-  v.addEventListener('click', e => { if (!sound) { e.preventDefault(); loud(); } });
-  v.addEventListener('ended', silent);
+  // iPhones ignore v.volume, so touch screens get a file whose sound is already at a quarter (index.html, same query)
+  const touch = matchMedia('(hover: none)').matches;
+  let seen = false, chosen = false, started = !calm, raf = 0;
+  const show = () => {
+    const on = !v.muted;
+    pill.classList.toggle('loud', on);
+    label.textContent = on ? 'Mute' : 'Play with sound';
+    b.setAttribute('aria-label', label.textContent);
+    vol.style.setProperty('--v', (on ? vol.value : 0) + '%');
+  };
+  const mute = on => { cancelAnimationFrame(raf); v.muted = on; show(); };
+  const level = () => touch ? 1 : vol.value / 100;
+  // Sound comes up over most of a second, so it never jumps at the listener
+  const loud = () => {
+    const t0 = performance.now();
+    v.volume = 0; mute(false);
+    const up = t => { const p = Math.max(0, Math.min(1, (t - t0) / 800)); v.volume = level() * p; if (p < 1) raf = requestAnimationFrame(up); };
+    raf = requestAnimationFrame(up);
+    return v.play();
+  };
+  const run = () => { if (started && seen && !document.hidden) v.play().catch(() => {}); else v.pause(); };
+  const first = e => {
+    if (chosen || pill.contains(e.target) || e.target.closest?.('a, button') || !seen || !started) return;
+    chosen = true; loud().catch(() => mute(true));
+  };
+  // The pill stays wide for its first 4 seconds on screen, once the film runs
+  let wide = 0, pillSeen = false;
+  const shrink = () => { if (pillSeen && started) wide ||= setTimeout(() => pill.classList.add('small'), 4000); };
+  b.addEventListener('click', () => {
+    if (!v.muted) { chosen = true; return mute(true); }
+    if (!chosen) v.currentTime = 0;
+    if (vol.value === '0') vol.value = 25;
+    chosen = started = true; shrink(); loud().catch(() => mute(true));
+  });
+  vol.addEventListener('input', () => { chosen = true; mute(vol.value === '0'); v.volume = level(); });
+  for (const n of ['click', 'keydown']) document.addEventListener(n, first);
+  document.addEventListener('visibilitychange', run);
   if (calm) { v.autoplay = false; v.pause(); }
-  new IntersectionObserver(([e]) => { if (sound || calm) return; if (e.isIntersecting) v.play().catch(() => {}); else v.pause(); }, { threshold: .1 }).observe(v);
+  show();
+  new IntersectionObserver(([e]) => {
+    const was = seen; seen = e.isIntersecting;
+    if (seen && !was && !chosen && started && v.muted) loud().then(() => { chosen = true; }, () => { if (!chosen) { mute(true); run(); } });
+    else run();
+  }, { threshold: .1 }).observe(v);
+  new IntersectionObserver(([e]) => { pillSeen = e.isIntersecting; shrink(); }).observe(pill);
 })();

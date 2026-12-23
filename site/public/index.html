@@ -25,7 +25,6 @@
 <meta name="twitter:image:alt" content="Hushpen: free and open source dictation for Mac, Windows and Linux">
 <link rel="icon" href="assets/favicon.png">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
-<link rel="preload" as="image" href="assets/film-poster.webp" fetchpriority="high">
 <link rel="stylesheet" href="kit.css">
 <link rel="stylesheet" href="site.css">
 <link rel="stylesheet" href="film.css">
@@ -111,15 +110,6 @@
 
 <div class="wrap page">
   <div class="grp" data-g="top">
-  <div class="film" data-film>
-    <video autoplay muted loop playsinline preload="auto" poster="assets/film-poster.webp" width="1920" height="1080" aria-label="The Hushpen film, 46 seconds: you talk, and the words appear in a note, a code editor and a message">
-      <source media="(max-width: 700px)" src="https://api.samhq.app/v1/media/hushpen/launch-video-720p.mp4" type="video/mp4">
-      <source src="https://api.samhq.app/v1/media/hushpen/launch-video.webm" type='video/webm; codecs="av01.0.09M.08, opus"'>
-      <source src="https://api.samhq.app/v1/media/hushpen/launch-video-hevc.mp4" type='video/mp4; codecs="hvc1"'>
-      <source src="https://api.samhq.app/v1/media/hushpen/launch-video-web.mp4" type="video/mp4">
-    </video>
-    <button type="button" class="film-s"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M8.5 3.8 5.3 6.5H2.8v5h2.5l3.2 2.7zM11.6 6.6a3.4 3.4 0 0 1 0 4.8M13.8 4.4a6.5 6.5 0 0 1 0 9.2"/></svg><span>Play with sound</span></button>
-  </div>
   <section class="hero">
     <a class="h-free" href="https://github.com/samhqapp/hushpen" target="_blank" rel="noopener"><b>Free and open source</b><span>AGPL-3.0-or-later. Read the code on GitHub.</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg></a>
     <h1 class="h-t"><em class="hw">Free dictation</em> <span class="g">for Mac, Windows and Linux.</span></h1>
@@ -132,6 +122,16 @@
     <button type="button" class="brew" data-copy="brew install --cask samhqapp/tap/hushpen" aria-label="Copy the Homebrew install command"><span>Or with Homebrew:</span><span class="chip"><code>brew install --cask samhqapp/tap/hushpen</code><span class="k-copy"></span></span></button>
     <p class="release-note" data-release-note hidden></p>
   </section>
+
+  <div class="film" data-film>
+    <video autoplay muted loop playsinline disablepictureinpicture preload="auto" poster="assets/film-poster.webp" width="1920" height="1080" aria-label="The Hushpen film, 46 seconds: you talk, and the words appear in a note, a code editor and a message">
+      <source media="(hover: none)" src="https://api.samhq.app/v1/media/hushpen/launch-video-720p-quiet.mp4" type="video/mp4">
+      <source src="https://api.samhq.app/v1/media/hushpen/launch-video.webm" type='video/webm; codecs="av01.0.09M.08, opus"'>
+      <source src="https://api.samhq.app/v1/media/hushpen/launch-video-hevc.mp4" type='video/mp4; codecs="hvc1"'>
+      <source src="https://api.samhq.app/v1/media/hushpen/launch-video-web.mp4" type="video/mp4">
+    </video>
+    <div class="film-s"><input type="range" min="0" max="100" value="25" aria-label="Volume"><button type="button"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M8.5 3.8 5.3 6.5H2.8v5h2.5l3.2 2.7z"/><path class="on" d="M11.6 6.6a3.4 3.4 0 0 1 0 4.8M13.8 4.4a6.5 6.5 0 0 1 0 9.2"/><path class="off" d="m12 7 4 4m0-4-4 4"/></svg><span>Play with sound</span></button></div>
+  </div>
 
   <div class="ww" data-reveal>
     <div class="strip"><p>Hears</p><div class="k-marq" data-langs></div></div>
