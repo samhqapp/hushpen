@@ -72,7 +72,6 @@ html[data-os^="linux"] .dl-ap { width: 15px; height: 16px; margin-top: -1px; }
 .h-meta a:hover, .bigicon .meta a:hover { color: var(--ink); text-decoration-color: currentColor; }
 
 /* Hero desktop scenes: a 1184 by 700 stage, zoomed to fit (site.js) and cropped at the sides on phones */
-.hv { margin-top: 56px; border-radius: 26px; animation: in 1s var(--ease) .15s both; }
 .desk { --fit: 1184px; position: relative; height: 700px; border-radius: 26px; overflow: hidden; background: #8EC5F2 url(assets/wall-blossom.webp) center / cover no-repeat; box-shadow: 0 0 0 .5px var(--line), 0 40px 90px -50px rgba(20, 40, 90, .55); }
 .desk > .mb { position: relative; z-index: 3; }
 .dk-fb { position: absolute; left: 50%; bottom: 44px; z-index: 6; height: 48px; translate: -50% 0; }
@@ -516,7 +515,6 @@ h2 span { color: var(--ink3); }
   .hero { padding-top: 48px; }
   .bk1, .ghb { --bh: 54px; }
   .h-cta { align-self: stretch; } .h-cta > a { flex: 1 1 auto; justify-content: center; }
-  .hv { margin-top: 40px; }
   .ww { margin-top: 36px; }
   .sh h2, .h2 { font-size: 34px; }
   .t { padding: 20px; border-radius: 22px; }

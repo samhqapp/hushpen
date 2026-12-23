@@ -1,0 +1,15 @@
+/* The launch film, first on the home page. On a wide window it leaves room below for the headline. */
+.film { position: relative; width: min(100%, max(640px, (100svh - 376px) * 16 / 9)); margin: 12px auto 0; aspect-ratio: 16 / 9; border-radius: 26px; overflow: hidden; background: #fff; box-shadow: 0 0 0 .5px var(--line2); isolation: isolate; animation: in .9s var(--ease) both; }
+.film video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.film + .hero { padding-top: 48px; }
+.film-s { position: absolute; right: 16px; bottom: 16px; display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px 0 13px; border: 0; border-radius: 99px; background: rgba(17, 17, 17, .82); color: #fff; font: 600 14px/1 var(--sans); cursor: pointer; transition: background-color .2s; }
+.film-s:hover { background: #111; }
+.film-s:focus-visible { outline: none; background: var(--acc); }
+.film-s svg { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.film-s[hidden] { display: none; }
+@media (max-width: 560px) {
+  .film { margin-top: 6px; border-radius: 14px; }
+  .film + .hero { padding-top: 36px; }
+  .film-s { right: 8px; bottom: 8px; width: 40px; padding: 0; justify-content: center; }
+  .film-s span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
