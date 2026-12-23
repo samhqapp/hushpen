@@ -12,15 +12,21 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.foundation.layout.tappableElement
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -69,7 +75,6 @@ fun HushpenKeyboard(
     enterKey: EnterKey,
     actions: KeyboardActions,
     traits: EditorTraits = EditorTraits(),
-    systemBars: PaddingValues? = null,
     onAppearance: (dark: Boolean) -> Unit = {},
 ) {
     val prefs by model.prefs.collectAsState()
@@ -86,12 +91,12 @@ fun HushpenKeyboard(
             // As on iOS: keys keep their places in every language, and the height setting makes labels bigger, not the text size.
             LocalLayoutDirection provides LayoutDirection.Ltr,
             LocalDensity provides Density(LocalDensity.current.density, fontScale = 1f),
-        ) { Keyboard(model, prefs, style, enterKey, actions, traits, systemBars) }
+        ) { Keyboard(model, prefs, style, enterKey, actions, traits) }
     }
 }
 
 @Composable
-private fun Keyboard(model: KeyboardViewModel, prefs: KeyboardPrefs, style: KeyboardStyle, enterKey: EnterKey, actions: KeyboardActions, traits: EditorTraits, systemBars: PaddingValues?) {
+private fun Keyboard(model: KeyboardViewModel, prefs: KeyboardPrefs, style: KeyboardStyle, enterKey: EnterKey, actions: KeyboardActions, traits: EditorTraits) {
     val state by model.state.collectAsState()
     val screen = LocalConfiguration.current
     val tablet = EditorTraits.tablet(screen.smallestScreenWidthDp)
@@ -107,6 +112,7 @@ private fun Keyboard(model: KeyboardViewModel, prefs: KeyboardPrefs, style: Keyb
 
     /** Shows a panel, or the keys again when it is already open. */
     fun show(next: Panel) {
+        board.menu = null
         fromQuick = panel == Panel.Quick && (next == Panel.Presets || next == Panel.Language)
         panel = if (panel == next) Panel.None else next
         emoji.query = null
@@ -149,6 +155,8 @@ private fun Keyboard(model: KeyboardViewModel, prefs: KeyboardPrefs, style: Keyb
     val pins by rememberUpdatedState(prefs.pins)
     val now by rememberUpdatedState(state)
     val height = metrics.areaHeight(if (prefs.numberRow) 5 else 4)
+    // Android's own row under the keys, with its hide and switch buttons, counts as a tappable element.
+    val systemBars = WindowInsets.navigationBars.union(WindowInsets.tappableElement).union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
     // On a wide screen these sit at the right, under the gear, and the keys stay in view.
     val beside = screen.screenWidthDp.dp >= KeyMetrics.SideBySide && (panel == Panel.Quick || panel == Panel.Presets || panel == Panel.Language)
 
@@ -169,7 +177,7 @@ private fun Keyboard(model: KeyboardViewModel, prefs: KeyboardPrefs, style: Keyb
                     drawRoundRect(style.edge, Offset(-line, line / 2), Size(size.width + line * 2, size.height + radius * 2), CornerRadius(radius), Stroke(line))
                 }
                 .clip(KeyMetrics.Board)
-                .then(if (systemBars != null) Modifier.padding(systemBars) else Modifier.navigationBarsPadding()),
+                .windowInsetsPadding(systemBars),
         ) {
             ResizeHandle(board, model, prefs.resizeHandle)
             Row(Modifier.fillMaxWidth()) {

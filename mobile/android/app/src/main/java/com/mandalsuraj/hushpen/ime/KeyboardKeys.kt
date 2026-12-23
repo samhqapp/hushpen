@@ -307,6 +307,8 @@ internal fun RowScope.KeyCell(
                     return@clearAndSetSemantics
                 }
                 onClick {
+                    // A finger closes the emoji menu on its way to a key; a screen reader goes straight to the key.
+                    board.menu = null
                     board.flush()
                     tap()
                     true

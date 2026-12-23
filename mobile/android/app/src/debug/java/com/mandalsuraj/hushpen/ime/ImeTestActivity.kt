@@ -9,6 +9,9 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.LinearLayout
 import androidx.activity.ComponentActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsAnimationCompat
+import androidx.core.view.WindowInsetsCompat
 import com.mandalsuraj.hushpen.PhoneApplication
 
 class ImeTestActivity : ComponentActivity() {
@@ -23,9 +26,25 @@ class ImeTestActivity : ComponentActivity() {
     var picture: ByteArray? = null
         private set
 
+    private var sliding = false
+
+    /** False while the keyboard slides in: it already reports its final place, but a touch lands on another key. */
+    val keyboardUp get() = !sliding && ViewCompat.getRootWindowInsets(window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+
     override fun onCreate(savedInstanceState: Bundle?) {
         requestWindowFeature(Window.FEATURE_NO_TITLE)
         super.onCreate(savedInstanceState)
+        ViewCompat.setWindowInsetsAnimationCallback(window.decorView, object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+            override fun onPrepare(animation: WindowInsetsAnimationCompat) {
+                sliding = true
+            }
+
+            override fun onProgress(insets: WindowInsetsCompat, running: List<WindowInsetsAnimationCompat>) = insets
+
+            override fun onEnd(animation: WindowInsetsAnimationCompat) {
+                sliding = false
+            }
+        })
         editor = EditText(this).apply {
             id = 12341
             hint = "IME test editor"

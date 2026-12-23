@@ -17,6 +17,7 @@ import android.text.InputType
 import android.view.MotionEvent
 import android.view.InputDevice
 import android.view.ViewConfiguration
+import android.view.WindowInsets
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inputmethod.EditorInfo
@@ -44,7 +45,7 @@ class KeyboardSmokeTest {
 
     @Test fun microphoneWritesARealCaptureWav() {
         enableKeyboard()
-        ActivityScenario.launch(ImeTestActivity::class.java).use {
+        openEditor().use {
             val file = File.createTempFile("microphone-", ".wav", app.cacheDir)
             val microphone = Microphone(app)
             val failure = java.util.concurrent.atomic.AtomicReference<Throwable>()
@@ -70,7 +71,7 @@ class KeyboardSmokeTest {
 
     @Test fun keyboardTypesAndDeletesThroughTheInputConnection() {
         enableKeyboard()
-        ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
+        openEditor().use { scenario ->
             click("h")
             click("i")
             click("Space")
@@ -96,7 +97,7 @@ class KeyboardSmokeTest {
 
     @Test fun keyboardHonorsEditorActionAndDeletesWholeCodePoints() {
         enableKeyboard()
-        ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
+        openEditor().use { scenario ->
             scenario.onActivity { activity ->
                 activity.editor.setSingleLine(true)
                 activity.editor.setText("hello 🌍")
@@ -136,6 +137,15 @@ class KeyboardSmokeTest {
         assertEquals(listOf("a"), RecentEmoji.decode("""["a", 3, null, " ", "a"]"""))
     }
 
+    /** Opens the test page and waits for a keyboard that stands still. */
+    private fun openEditor(): ActivityScenario<ImeTestActivity> = ActivityScenario.launch(ImeTestActivity::class.java).also { scenario ->
+        waitFor("a keyboard that stands still") {
+            var up = false
+            scenario.onActivity { up = it.keyboardUp }
+            up
+        }
+    }
+
     private fun withPrefs(change: (KeyboardPrefs) -> KeyboardPrefs, test: () -> Unit) {
         val saved = app.repository.keyboardPrefs.value
         try {
@@ -162,7 +172,7 @@ class KeyboardSmokeTest {
 
     @Test fun aPasswordFieldNeitherShowsNorSavesRecentEmoji() = withRecentEmoji(listOf("🎉")) {
         enableKeyboard()
-        ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
+        openEditor().use { scenario ->
             scenario.onActivity { activity ->
                 activity.editor.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                 activity.getSystemService(InputMethodManager::class.java).restartInput(activity.editor)
@@ -179,21 +189,30 @@ class KeyboardSmokeTest {
 
     @Test fun theVoiceKeyIsOneLetterWideAndSpaceKeepsFive() {
         enableKeyboard()
-        ActivityScenario.launch(ImeTestActivity::class.java).use {
+        openEditor().use { scenario ->
             reveal("Voice key")
-            fun width(label: String) = Rect().also { nodes(label).first().getBoundsInScreen(it) }.width()
-            val letter = width("g")
-            assertEquals(letter.toFloat(), width("Voice key").toFloat(), 2f)
-            assertEquals(letter * 5f, width("Space").toFloat(), 4f)
-            assertTrue("Return is wider than a letter and narrower than two.", width("Return") in letter + 1 until letter * 2)
+            fun bounds(label: String) = Rect().also { nodes(label).first().getBoundsInScreen(it) }
+            // Android reports narrow keys up to 48 dp wide, so each key is compared with the letters right above it.
+            val voice = bounds("Voice key")
+            val above = bounds("m")
+            assertEquals("The voice key is as wide as the m.", above.left to above.right, voice.left to voice.right)
+            val grown = 12 * app.resources.displayMetrics.density / 2
+            assertEquals("Space starts under the x.", bounds("x").left.toFloat(), bounds("Space").left.toFloat(), grown)
+            assertEquals("Space ends under the n.", bounds("n").right.toFloat(), bounds("Space").right.toFloat(), grown)
+            assertEquals("Return ends under delete.", bounds("Backspace").right, bounds("Return").right)
             val row = listOf("Symbols", "Emoji", "Space", "Voice key", "Return").map { center(nodes(it).first()).x }
             assertEquals("123, emoji, space, voice, return from left to right.", row.sorted(), row)
+            scenario.onActivity { activity ->
+                val screen = activity.windowManager.maximumWindowMetrics
+                val bar = screen.windowInsets.getInsets(WindowInsets.Type.navigationBars()).bottom
+                assertTrue("The keys end above Android's own row.", bounds("Space").bottom <= screen.bounds.bottom - bar)
+            }
         }
     }
 
     @Test fun theGearChangesTheKeyboardWhileItStaysOpen() = withPrefs({ it.copy(numberRow = false) }) {
         enableKeyboard()
-        ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
+        openEditor().use { scenario ->
             click("Keyboard settings")
             click("Number Row")
             waitFor("the saved setting") { app.repository.keyboardPrefs.value.numberRow }
@@ -206,7 +225,7 @@ class KeyboardSmokeTest {
 
     @Test fun allSettingsOpenTheAppColdAndWarmAndHideTheKeyboard() {
         enableKeyboard()
-        ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
+        openEditor().use { scenario ->
             fun openSettings() {
                 click("Keyboard settings")
                 click("All Keyboard Settings")
@@ -221,7 +240,7 @@ class KeyboardSmokeTest {
 
     @Test fun rotationKeepsTheTextThePinsAndTyping() = withPrefs({ it.copy(pins = listOf(ToolbarItem.Clipboard)) }) {
         enableKeyboard()
-        ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
+        openEditor().use { scenario ->
             fun orientation(): Int {
                 var value = 0
                 scenario.onActivity { value = it.resources.configuration.orientation }
@@ -276,7 +295,7 @@ class KeyboardSmokeTest {
         val manager = app.getSystemService(ClipboardManager::class.java)
         fun saved() = ClipboardStore(app).use { store -> store.page(0, 1_000).filter { it.preview == plain || it.preview == secret } }
         try {
-            ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
+            openEditor().use { scenario ->
                 reveal("Clipboard")
                 scenario.onActivity {
                     manager.setPrimaryClip(ClipData.newPlainText("test", secret).apply {
@@ -303,7 +322,7 @@ class KeyboardSmokeTest {
         val manager = app.getSystemService(ClipboardManager::class.java)
         fun mine() = ClipboardStore(app).use { store -> store.page(0, 1_000).filter { it.preview in copies } }
         try {
-            ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
+            openEditor().use { scenario ->
                 reveal("Clipboard")
                 scenario.onActivity { it.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(it.editor.windowToken, 0) }
                 waitFor("a hidden keyboard") { instrumentation.uiAutomation.windows.none { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } }
@@ -331,7 +350,7 @@ class KeyboardSmokeTest {
         file.setLastModified(System.currentTimeMillis() + 60_000)
         val manager = app.getSystemService(ClipboardManager::class.java)
         try {
-            ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
+            openEditor().use { scenario ->
                 click("Emoji")
                 click("Stickers")
                 click("Sticker")
@@ -354,11 +373,18 @@ class KeyboardSmokeTest {
         }
     }
 
+    private fun useSpeechModel() = runBlocking {
+        app.repository.initialize()
+        assertTrue("Missing pinned Whisper Base Q5 model in ${app.filesDir}/hushpen/models/whisper", app.repository.verify("base-q5_1"))
+        app.repository.selectModel("base-q5_1")
+    }
+
     @Test fun everyMicModeStartsAndStopsAsItSays() {
         enableKeyboard()
+        useSpeechModel()
         fun quiet(prefs: KeyboardPrefs) = prefs.copy(autoStart = false, livePreview = false, cue = false)
         fun mode(mode: MicMode, test: () -> Unit) = withPrefs({ quiet(it).copy(micMode = mode) }) {
-            ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
+            openEditor().use { scenario ->
                 waitFor("a focused editor") {
                     var focused = false
                     scenario.onActivity { focused = it.editor.hasWindowFocus() && it.getSystemService(InputMethodManager::class.java).isActive(it.editor) }
@@ -430,7 +456,7 @@ class KeyboardSmokeTest {
 
     @Test fun theEmojiKeyTypesFindsAndRemembersEmoji() = withRecentEmoji(emptyList()) {
         enableKeyboard()
-        ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
+        openEditor().use { scenario ->
             click("Emoji")
             touch(reveal("grinning face"), 0)
             touch(reveal("grinning face"), 0)
@@ -452,7 +478,7 @@ class KeyboardSmokeTest {
 
     @Test fun holdingTheEmojiKeyOffersSettingsAndOtherKeyboards() = withPrefs({ it.copy(oneHanded = OneHanded.Off) }) {
         enableKeyboard()
-        ActivityScenario.launch(ImeTestActivity::class.java).use {
+        openEditor().use {
             hold("Emoji", 850)
             reveal("Keyboard at the left")
             click("Keyboard Settings")
@@ -469,7 +495,7 @@ class KeyboardSmokeTest {
     @Test fun toolsMoveBetweenTheBarAndTheSettingsByFinger() = withPrefs({ it.copy(pins = emptyList()) }) {
         enableKeyboard()
         fun pins() = app.repository.keyboardPrefs.value.pins
-        ActivityScenario.launch(ImeTestActivity::class.java).use {
+        openEditor().use {
             click("Keyboard settings")
             val bar = center(reveal("Keyboard settings")).let { PointF(it.x - 300, it.y) }
             drag(center(reveal("Clipboard")), bar, MotionEvent.ACTION_CANCEL)
@@ -477,15 +503,15 @@ class KeyboardSmokeTest {
             assertTrue("A cancelled drag must not pin.", pins().isEmpty())
             drag(center(reveal("Clipboard")), bar)
             waitFor("Clipboard on the bar") { pins() == listOf(ToolbarItem.Clipboard) }
-            drag(center(reveal("Undo")), PointF(center(reveal("Clipboard")).x, bar.y), hold = 0)
-            waitFor("Undo in front, without a hold") { pins() == listOf(ToolbarItem.Undo, ToolbarItem.Clipboard) }
+            drag(center(reveal("Cleanup Presets")), PointF(center(reveal("Clipboard")).x, bar.y), hold = 0)
+            waitFor("Presets in front, without a hold") { pins() == listOf(ToolbarItem.Presets, ToolbarItem.Clipboard) }
             click("Keyboard settings")
-            drag(center(reveal("Undo")), center(reveal("g")), MotionEvent.ACTION_CANCEL)
+            drag(center(reveal("Cleanup Presets")), center(reveal("g")), MotionEvent.ACTION_CANCEL)
             SystemClock.sleep(500)
-            assertEquals("A cancelled drag must not unpin.", listOf(ToolbarItem.Undo, ToolbarItem.Clipboard), pins())
+            assertEquals("A cancelled drag must not unpin.", listOf(ToolbarItem.Presets, ToolbarItem.Clipboard), pins())
             click("Keyboard settings")
-            drag(center(reveal("Undo")), center(reveal("Sound")), hold = 0)
-            waitFor("a bar without Undo") { pins() == listOf(ToolbarItem.Clipboard) }
+            drag(center(reveal("Cleanup Presets")), center(reveal("Sound")), hold = 0)
+            waitFor("a bar without Presets") { pins() == listOf(ToolbarItem.Clipboard) }
         }
     }
 
@@ -493,12 +519,8 @@ class KeyboardSmokeTest {
         enableKeyboard()
         val wav = File(app.filesDir, "ime-test.wav")
         assertTrue("Missing debug WAV: ${wav.absolutePath}", wav.isFile)
-        runBlocking {
-            app.repository.initialize()
-            assertTrue("Missing pinned Whisper Base Q5 model in ${app.filesDir}/hushpen/models/whisper", app.repository.verify("base-q5_1"))
-            app.repository.selectModel("base-q5_1")
-        }
-        ActivityScenario.launch(ImeTestActivity::class.java).use { scenario ->
+        useSpeechModel()
+        openEditor().use { scenario ->
             scenario.onActivity { it.editor.setText("Previous text"); it.editor.setSelection(it.editor.text.length) }
             click("Voice")
             val speechState = reveal("Dictation: listening")
@@ -692,14 +714,18 @@ class KeyboardSmokeTest {
                 if (node?.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id) != true) {
                     val direction = if ((attempts++ / 8) % 2 == 0) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
                     fun scroll(parent: AccessibilityNodeInfo): Boolean {
+                        // The cached copy can date from before the panel had its height, when nothing could scroll.
+                        parent.refresh()
                         if (parent.isScrollable && parent.performAction(direction)) return true
                         for (index in 0 until parent.childCount) {
                             if (parent.getChild(index)?.let(::scroll) == true) return true
                         }
                         return false
                     }
-                    instrumentation.uiAutomation.windows.filter { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
-                        .forEach { window -> window.root?.let(::scroll) }
+                    val scrolled = instrumentation.uiAutomation.windows.filter { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+                        .any { window -> window.root?.let(::scroll) == true }
+                    // A scroll takes a moment, and the next one would stop it.
+                    if (scrolled) SystemClock.sleep(400)
                 }
                 false
             }
@@ -707,11 +733,14 @@ class KeyboardSmokeTest {
         return checkNotNull(result)
     }
 
-    private fun find(label: String, type: Int = AccessibilityWindowInfo.TYPE_INPUT_METHOD): AccessibilityNodeInfo? {
+    /** The gear "Keyboard settings" and the menu's "Keyboard Settings" differ in one letter, so an exact label comes first. */
+    private fun find(label: String, type: Int = AccessibilityWindowInfo.TYPE_INPUT_METHOD): AccessibilityNodeInfo? = search(label, type, false) ?: search(label, type, true)
+
+    private fun search(label: String, type: Int, ignoreCase: Boolean): AccessibilityNodeInfo? {
         var remaining = 500
         fun search(node: AccessibilityNodeInfo, depth: Int): AccessibilityNodeInfo? {
             if (remaining-- <= 0 || depth > 40 || !node.refresh()) return null
-            if (node.text?.toString().equals(label, ignoreCase = true) || node.contentDescription?.toString().equals(label, ignoreCase = true)) return node
+            if (node.text?.toString().equals(label, ignoreCase) || node.contentDescription?.toString().equals(label, ignoreCase)) return node
             for (index in 0 until node.childCount) {
                 node.getChild(index)?.let { child -> search(child, depth + 1)?.let { return it } }
                 if (remaining <= 0) break
