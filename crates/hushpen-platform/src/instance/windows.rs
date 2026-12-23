@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, ERROR_PIPE_LISTENING, GENERIC_READ,
-    GENERIC_WRITE, GetLastError, HANDLE, HLOCAL, LocalFree,
+    CloseHandle, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, GetLastError,
+    HANDLE, HLOCAL, LocalFree,
 };
 use windows::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -26,8 +26,8 @@ use windows::Win32::Storage::FileSystem::{
     OPEN_EXISTING, PIPE_ACCESS_DUPLEX, ReadFile, WriteFile,
 };
 use windows::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_NOWAIT,
-    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PeekNamedPipe,
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_REJECT_REMOTE_CLIENTS,
+    PIPE_TYPE_BYTE, PIPE_WAIT, PeekNamedPipe,
 };
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::core::{PCWSTR, PWSTR};
@@ -47,21 +47,28 @@ pub struct Instance {
 }
 
 pub struct Guard {
+    path: PathBuf,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     _lock: File,
 }
 
 impl Guard {
+    /// The listener sleeps until a program connects, so the stop connects too.
     pub fn release(&self) {
         self.stop.store(true, Ordering::Release);
+        let _ = connect(&self.path);
     }
 }
 
 impl Drop for Guard {
     fn drop(&mut self) {
-        self.release();
         if let Some(thread) = self.thread.take() {
+            // A connection is refused while the listener is between two clients: try again.
+            while !thread.is_finished() {
+                self.release();
+                std::thread::sleep(Duration::from_millis(5));
+            }
             let _ = thread.join();
         }
     }
@@ -156,7 +163,7 @@ fn create_pipe(path: &Path, sid: &str) -> io::Result<OwnedHandle> {
         let pipe = CreateNamedPipeW(
             PCWSTR(name.as_ptr()),
             PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
-            PIPE_TYPE_BYTE | PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
             1,
             256,
             256,
@@ -186,6 +193,7 @@ pub fn start(data_dir: &Path) -> io::Result<Start> {
         Ok(()) => Ok(Start::First(Instance {
             pipe: create_pipe(&path, &sid)?,
             guard: Guard {
+                path,
                 stop: Arc::new(AtomicBool::new(false)),
                 thread: None,
                 _lock: lock,
@@ -266,11 +274,11 @@ fn write(pipe: HANDLE, bytes: &[u8]) -> io::Result<()> {
     }
 }
 
-fn request_show(path: &Path) -> io::Result<()> {
+fn connect(path: &Path) -> io::Result<OwnedHandle> {
     use std::os::windows::ffi::OsStrExt;
     let path: Vec<_> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     // SAFETY: The name is terminated, no handle is inherited, and the returned handle is owned once.
-    let pipe = unsafe {
+    unsafe {
         let handle = CreateFileW(
             PCWSTR(path.as_ptr()),
             GENERIC_READ.0 | GENERIC_WRITE.0,
@@ -281,8 +289,12 @@ fn request_show(path: &Path) -> io::Result<()> {
             None,
         )
         .map_err(io::Error::other)?;
-        OwnedHandle::from_raw_handle(handle.0)
-    };
+        Ok(OwnedHandle::from_raw_handle(handle.0))
+    }
+}
+
+fn request_show(path: &Path) -> io::Result<()> {
+    let pipe = connect(path)?;
     write(raw(&pipe), REQUEST)?;
     if read_request(raw(&pipe), None)? == REPLY {
         Ok(())
@@ -302,7 +314,7 @@ impl Instance {
             .name("single-instance".into())
             .spawn(move || {
                 while !stop.load(Ordering::Acquire) {
-                    // SAFETY: This thread owns the nonblocking pipe handle until it exits.
+                    // SAFETY: This thread owns the pipe handle until it exits. The call sleeps until a client connects.
                     let connected = unsafe { ConnectNamedPipe(raw(&pipe), None) };
                     let code = connected.as_ref().err().map(|error| error.code());
                     if connected.is_ok() || code == Some(ERROR_PIPE_CONNECTED.to_hresult()) {
@@ -327,11 +339,10 @@ impl Instance {
                     } else if code == Some(ERROR_NO_DATA.to_hresult()) {
                         // SAFETY: A disconnected client leaves the pipe reusable after this reset.
                         let _ = unsafe { DisconnectNamedPipe(raw(&pipe)) };
-                    } else if code != Some(ERROR_PIPE_LISTENING.to_hresult()) {
+                    } else {
                         log::error!("The single-instance pipe failed: {connected:?}");
                         break;
                     }
-                    std::thread::sleep(Duration::from_millis(10));
                 }
             }) {
             Ok(thread) => guard.thread = Some(thread),
@@ -344,6 +355,24 @@ impl Instance {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_second_start_shows_the_first_one_and_the_stop_wakes_the_listener() {
+        let dir = tempfile::tempdir().unwrap();
+        let Start::First(instance) = start(dir.path()).unwrap() else {
+            panic!("the first start owns the folder");
+        };
+        let (show, shown) = std::sync::mpsc::channel();
+        let guard = instance.serve(move || show.send(()).unwrap());
+        for _ in 0..3 {
+            assert!(matches!(start(dir.path()).unwrap(), Start::AlreadyRunning));
+            shown.recv_timeout(DEADLINE).unwrap();
+        }
+        let started = Instant::now();
+        drop(guard);
+        assert!(started.elapsed() < DEADLINE);
+        assert!(matches!(start(dir.path()).unwrap(), Start::First(_)));
+    }
 
     #[test]
     fn pipe_names_separate_users_and_data_roots() {
