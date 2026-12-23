@@ -941,6 +941,22 @@ impl PlatformWindow for WindowsWindow {
         unsafe { ShowWindowAsync(self.0.hwnd, SW_MINIMIZE).ok().log_err() };
     }
 
+    // Hushpen: the trait's default does nothing, so a window with its own title bar could not be
+    // moved. The move is posted: it runs a message loop, and this call comes from an event handler.
+    fn start_window_move(&self) {
+        const DRAG_MOVE: u32 = SC_MOVE | HTCAPTION;
+        unsafe {
+            ReleaseCapture().log_err();
+            PostMessageW(
+                Some(self.0.hwnd),
+                WM_SYSCOMMAND,
+                WPARAM(DRAG_MOVE as usize),
+                LPARAM(0),
+            )
+            .log_err();
+        }
+    }
+
     fn zoom(&self) {
         unsafe {
             if IsWindowVisible(self.0.hwnd).as_bool() {
