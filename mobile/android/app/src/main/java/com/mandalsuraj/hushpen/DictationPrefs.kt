@@ -27,7 +27,6 @@ data class DictationPrefs(
 
     companion object {
         const val AUTO = "auto"
-        val Profiles = listOf("general", "message", "email", "notes")
         val ThreadChoices = listOf(0, 2, 4, 6)
 
         internal fun read(preferences: SharedPreferences): DictationPrefs {

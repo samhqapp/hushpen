@@ -61,6 +61,8 @@ pub struct CleanupProfile {
 pub fn cleanup_profiles() -> Vec<CleanupProfile> {
     Profile::ALL
         .into_iter()
+        // Auto follows the desktop app that gets the text. Nothing on a phone resolves it.
+        .filter(|profile| *profile != Profile::Auto)
         .map(|profile| CleanupProfile {
             key: profile.key().into(),
             label: profile.label().into(),
@@ -397,7 +399,7 @@ mod tests {
             let cleaned = clean_text_with(
                 raw.into(),
                 Some(Arc::clone(&system)),
-                options(false, true, profile.key()),
+                options(false, true, &profile.key()),
             )
             .unwrap();
             assert_eq!(
@@ -481,7 +483,7 @@ mod tests {
         for prompt in [
             "Write like a pirate.".to_owned(),
             "  ".into(),
-            "x".repeat(4001),
+            "x".repeat(llm_prompt::PROMPT_MAX_CHARS + 1),
         ] {
             let cleaned = clean_text_prompted(
                 "um hello".into(),
@@ -502,8 +504,15 @@ mod tests {
         );
         let off = clean_text_prompted("um hello".into(), None, options(), "Anything.".into());
         assert_eq!(off.unwrap().outcome, "off");
-        assert_eq!(cleanup_profiles().len(), 4);
-        assert_eq!(cleanup_profiles()[1].key, "message");
+        assert_eq!(
+            cleanup_profiles()
+                .into_iter()
+                .map(|profile| profile.key)
+                .collect::<Vec<_>>(),
+            [
+                "general", "message", "email", "notes", "prompt", "research", "writing"
+            ]
+        );
         assert!(valid_cleanup_prompt("Fix it.".into()));
         assert!(!valid_cleanup_prompt(" ".into()));
     }
