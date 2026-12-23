@@ -6,12 +6,16 @@
 //! The weights are Kokoro v1.0 from onnx-community, `model_q8f16`: int8 matrix weights with
 //! float16 everywhere else. sherpa-onnx's own all-int8 export lost 6 dB at 1-3 kHz and added
 //! low rumble and DC against the original model; this one is within 2-4 dB flat (D-28).
+//!
+//! x86-64 gets `model_fp16`, float16 throughout. ONNX Runtime runs int8 convolutions slowly
+//! there: a four-core Ryzen 3 2200G took 1.8 s for each second of speech, and takes 0.7 s now.
 
 pub mod search;
 
 /// The catalog id of the model, also its folder in `models/tts/`.
 pub const MODEL_ID: &str = "kokoro-82m-int8";
-/// The pinned weights, which carry no sherpa-onnx metadata.
+/// The pinned weights, which carry no sherpa-onnx metadata. The name is the same for every
+/// processor and every earlier pin, so an update replaces the file in place.
 pub const MODEL_FILE: &str = "model.int8.onnx";
 /// The copy of [`MODEL_FILE`] with sherpa-onnx's metadata added, which the worker writes next
 /// to it and loads.

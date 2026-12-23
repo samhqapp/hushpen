@@ -275,7 +275,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: models/kokoro-82m-int8
-          key: kokoro-82m-int8-${{ hashFiles('assets/models.json') }}
+          key: kokoro-82m-int8-${{ matrix.target }}-${{ hashFiles('assets/models.json') }}
       # ONNX Runtime picks its code by processor, so a model that loads on one target can crash
       # the worker on another.
       - name: Voice smoke (CPU, 2 threads)
@@ -285,7 +285,8 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then sha=(sha256sum); fi
           dir=models/kokoro-82m-int8
           mkdir -p "$dir"
-          jq -r '.. | objects | select(.id? == "kokoro-82m-int8") | .files[] | [.sha256, .file, .url] | @tsv' \
+          jq -r --arg processor "$(uname -m)" '.voice[] | select(.id == "kokoro-82m-int8")
+            | (.processors[$processor] // .).files[] | [.sha256, .file, .url] | @tsv' \
             assets/models.json | tr -d '\r' > voice-files.tsv
           test -s voice-files.tsv
           while read -r sum file url; do
