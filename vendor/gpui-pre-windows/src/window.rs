@@ -581,6 +581,13 @@ impl WindowsWindow {
             }
             unsafe { SetWindowPlacement(hwnd, &placement)? };
         } else {
+            // Hushpen patch: upstream leaves a hidden window at the size and place Windows gave
+            // it, so it jumps when it first shows.
+            let hidden = WINDOWPLACEMENT {
+                showCmd: SW_HIDE.0 as u32,
+                ..placement
+            };
+            unsafe { SetWindowPlacement(hwnd, &hidden)? };
             this.state.initial_placement.set(Some(WindowOpenStatus {
                 placement,
                 state: WindowOpenState::Windowed,

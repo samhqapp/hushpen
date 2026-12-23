@@ -71,6 +71,13 @@ impl Launch {
             (true, false) => Launch::Hidden,
         }
     }
+
+    /// The window opens off the screen, and the end of the start shows it. Windows shows a new
+    /// window as an empty see-through frame, and the app cannot draw into it before the rest of
+    /// the start is done, about 0.15 s later.
+    fn shows_late(self) -> bool {
+        cfg!(target_os = "windows") && self == Launch::Shown
+    }
 }
 
 pub fn run(hidden: bool, show_window: bool) -> ExitCode {
@@ -658,6 +665,9 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                 }
                 updater.update(cx, |updater, cx| updater.start(cx));
             }
+            if launch.shows_late() {
+                main_window::show(cx);
+            }
             serve_show_requests(cx, shown);
         });
     ExitCode::SUCCESS
@@ -875,7 +885,7 @@ fn open_main_window(
         WindowOptions {
             app_id: Some(APP_ID.into()),
             focus: launch == Launch::Shown,
-            show: launch != Launch::Hidden,
+            show: launch != Launch::Hidden && !launch.shows_late(),
             ..main_window_options(saved, cx)
         },
         cx,
