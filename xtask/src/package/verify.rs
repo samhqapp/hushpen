@@ -391,6 +391,26 @@ fn verify_appimage(
         root.join("usr/lib/hushpen").join(NOTICES).is_file(),
         format!("AppImage lacks {NOTICES}"),
     );
+    let metainfo = format!("usr/share/metainfo/{}", super::config::metainfo_name());
+    need(
+        &mut problems,
+        root.join(&metainfo).is_file(),
+        format!("AppImage lacks {metainfo}"),
+    );
+    // The AppImage catalog runs the same check; the tool is optional on a dev host.
+    match Command::new("appstreamcli")
+        .arg("validate-tree")
+        .arg(&root)
+        .output()
+    {
+        Ok(output) if output.status.success() => {}
+        Ok(output) => problems.push(format!(
+            "appstreamcli validate-tree failed: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )),
+        Err(_) => println!("appstreamcli not found, skipping the AppStream check"),
+    }
     let bin = root.join("usr/bin");
     check_vad(&root.join("usr/lib/hushpen"), &mut problems);
     scan_binaries(&bin, &mut problems);
