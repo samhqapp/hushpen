@@ -155,6 +155,6 @@ fun RemoteScreen(repository: PhoneRepository, onBack: () -> Unit) {
                 modifier = Modifier.testTag("remote.pair"),
             ) { Text(if (pairing) "Pairing" else "Pair") }
         }
-        GroupFooter("On the computer, start pairing in Hushpen to see the code and the address. Both devices must be on the same network. This phone never runs as a server.")
+        GroupFooter("On the computer, start pairing in Hushpen to see the code and the address. Both devices must be on the same network.")
     }
 }

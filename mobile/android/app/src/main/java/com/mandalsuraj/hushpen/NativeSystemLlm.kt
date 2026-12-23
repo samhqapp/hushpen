@@ -1,4 +1,4 @@
-package com.mandalsuraj.hushpen.server
+package com.mandalsuraj.hushpen
 
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.prompt.Generation

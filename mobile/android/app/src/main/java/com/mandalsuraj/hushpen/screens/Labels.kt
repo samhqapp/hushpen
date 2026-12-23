@@ -1,7 +1,6 @@
 package com.mandalsuraj.hushpen.screens
 
 import com.mandalsuraj.hushpen.R
-import com.mandalsuraj.hushpen.core.HostUnloadRule
 import com.mandalsuraj.hushpen.core.Model
 import kotlin.math.roundToLong
 
@@ -34,19 +33,6 @@ enum class Screen(val title: String) {
     }
 }
 
-internal fun ruleName(rule: HostUnloadRule): String = when (rule) {
-    HostUnloadRule.KeepLoaded -> "Keep loaded"
-    is HostUnloadRule.AfterIdle -> if (rule.minutes == 1u) "After 1 idle minute" else "After ${rule.minutes} idle minutes"
-    HostUnloadRule.WhenMemoryLow -> "When memory is low"
-    HostUnloadRule.WhileServerModeOpen -> "While Server mode is open"
-}
-
-internal fun ruleChoice(rule: HostUnloadRule): String = when (rule) {
-    is HostUnloadRule.AfterIdle -> "After idle time"
-    else -> ruleName(rule)
-}
-
-/** Rust identifies a paired desktop only by its public key, shown as lowercase hex. */
 internal fun sizeLabel(bytes: ULong): String {
     val value = bytes.toDouble()
     return if (value >= 1e9) String.format("%.1f GB", value / 1e9) else "${(value / 1e6).roundToLong()} MB"

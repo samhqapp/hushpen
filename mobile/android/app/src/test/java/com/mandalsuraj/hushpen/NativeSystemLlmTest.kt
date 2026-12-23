@@ -1,4 +1,4 @@
-package com.mandalsuraj.hushpen.server
+package com.mandalsuraj.hushpen
 
 import com.mandalsuraj.hushpen.core.MobileException
 import org.junit.Assert.assertEquals

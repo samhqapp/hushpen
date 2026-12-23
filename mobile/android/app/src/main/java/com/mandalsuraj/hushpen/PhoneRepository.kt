@@ -2,18 +2,14 @@ package com.mandalsuraj.hushpen
 
 import android.content.Context
 import android.app.ActivityManager
-import android.os.Build
 import com.mandalsuraj.hushpen.core.CleanupOptions
 import com.mandalsuraj.hushpen.core.Dictionary
 import com.mandalsuraj.hushpen.core.DictionaryEntry
 import com.mandalsuraj.hushpen.core.DownloadProgress
 import com.mandalsuraj.hushpen.core.Engine
-import com.mandalsuraj.hushpen.core.Host
 import com.mandalsuraj.hushpen.core.History
-import com.mandalsuraj.hushpen.core.HostUnloadRule
 import com.mandalsuraj.hushpen.core.NewHistoryEntry
 import com.mandalsuraj.hushpen.core.LivePartial
-import com.mandalsuraj.hushpen.core.PairedDesktop
 import com.mandalsuraj.hushpen.core.Model
 import com.mandalsuraj.hushpen.core.ModelFacts
 import com.mandalsuraj.hushpen.core.ModelKind
@@ -58,10 +54,6 @@ import com.mandalsuraj.hushpen.ime.HapticStrength
 import com.mandalsuraj.hushpen.ime.KeyboardPrefs
 import com.mandalsuraj.hushpen.ime.KeyboardTheme
 import com.mandalsuraj.hushpen.ime.MicMode
-import com.mandalsuraj.hushpen.server.NativeSystemLlm
-import com.mandalsuraj.hushpen.server.ServerController
-import com.mandalsuraj.hushpen.server.ServerState
-import com.mandalsuraj.hushpen.screens.DevicesData
 import com.mandalsuraj.hushpen.screens.DictionaryData
 import com.mandalsuraj.hushpen.screens.ModelsData
 import com.mandalsuraj.hushpen.screens.SettingsData
@@ -81,7 +73,7 @@ import kotlinx.coroutines.withContext
 
 data class DownloadState(val modelId: String? = null, val done: ULong = 0u, val total: ULong = 0u, val verifying: Boolean = false)
 
-class PhoneRepository(private val context: Context) : ModelsData, SettingsData, DevicesData, DictionaryData {
+class PhoneRepository(private val context: Context) : ModelsData, SettingsData, DictionaryData {
     private val preferences = context.getSharedPreferences("phone", Context.MODE_PRIVATE)
     private val initialization = Mutex()
     private val speech = Mutex()
@@ -105,10 +97,6 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         }
     }
     private val local: LocalCleanup by localHolder
-    private val hostHolder = lazy { Host(engine, Build.MODEL.take(32).ifBlank { "Android phone" }, system) }
-    val host: Host by hostHolder
-    private val controllerHolder = lazy { ServerController(context.applicationContext, host) }
-    val serverController: ServerController by controllerHolder
     private val remoteHolder = lazy { RemoteClient(dataDir.absolutePath) }
     private val remoteClient: RemoteClient by remoteHolder
     private val speakerHolder = lazy { Speaker(dataDir.absolutePath) }
@@ -117,8 +105,6 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     private val onlineStore = OnlineStore(context.getSharedPreferences("online", Context.MODE_PRIVATE))
     private val scanner by lazy { StorageScanner(context.filesDir, context.cacheDir, dataDir) }
     private val cleaning = AtomicInteger()
-    private val idle = MutableStateFlow(ServerState())
-    override val serverState: StateFlow<ServerState> = idle
     private val mutableModels = MutableStateFlow<List<Model>>(emptyList())
     override val models: StateFlow<List<Model>> = mutableModels
     private val mutableSelected = MutableStateFlow(preferences.getString("speechModel", "").orEmpty())
@@ -143,12 +129,6 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     override val download: StateFlow<DownloadState> = mutableDownload
     private val mutableSystemAvailable = MutableStateFlow(false)
     override val systemAvailable: StateFlow<Boolean> = mutableSystemAvailable
-    private val mutableClients = MutableStateFlow<List<PairedDesktop>>(emptyList())
-    override val pairedClients: StateFlow<List<PairedDesktop>> = mutableClients
-    private val mutableRules = MutableStateFlow<List<HostUnloadRule>>(emptyList())
-    override val allowedRules: StateFlow<List<HostUnloadRule>> = mutableRules
-    private val mutableRule = MutableStateFlow<HostUnloadRule>(readRule())
-    override val unloadRule: StateFlow<HostUnloadRule> = mutableRule
 
     override suspend fun initialize() = withContext(Dispatchers.IO) {
         initialization.withLock {
@@ -192,12 +172,6 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         initialize()
         mutableModels.value = catalog.models()
         mutableSystemAvailable.value = system.available()
-        if (hostHolder.isInitialized()) loadHost()
-    }
-
-    private fun loadHost() {
-        mutableRules.value = host.allowedUnloadRules()
-        mutableClients.value = host.pairedClients()
     }
 
     override suspend fun download(id: String) = withContext(Dispatchers.IO) {
@@ -237,7 +211,6 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     }
 
     internal fun shutdown() {
-        if (hostHolder.isInitialized()) host.stop()
         if (localHolder.isInitialized()) local.shutdown()
         if (engineHolder.isInitialized()) engine.shutdown()
         if (speakerHolder.isInitialized()) speaker.shutdown()
@@ -457,46 +430,6 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     }
 
     private fun readKeyboardPrefs(): KeyboardPrefs = KeyboardPrefs.read(preferences)
-
-    private inline fun <reified T : Enum<T>> enumOr(name: String?, default: T): T =
-        enumValues<T>().firstOrNull { it.name == name } ?: default
-
-    override suspend fun setUnloadRule(rule: HostUnloadRule) = withContext(Dispatchers.IO) {
-        initialize()
-        host.validateUnloadRule(rule)
-        val value = when (rule) {
-            HostUnloadRule.KeepLoaded -> "keep"
-            is HostUnloadRule.AfterIdle -> "idle"
-            HostUnloadRule.WhenMemoryLow -> "memory"
-            HostUnloadRule.WhileServerModeOpen -> "foreground"
-        }
-        check(preferences.edit().putString("unloadRule", value).putInt("idleMinutes", (rule as? HostUnloadRule.AfterIdle)?.minutes?.toInt() ?: 30).commit()) { "Could not save the unload rule." }
-        mutableRule.value = rule
-    }
-
-    override suspend fun pair(payload: String) = withContext(Dispatchers.IO) {
-        initialize()
-        host.pair(payload).also { mutableClients.value = host.pairedClients() }
-    }
-
-    override suspend fun pairCode(code: String, address: String) = withContext(Dispatchers.IO) {
-        initialize()
-        host.pairCode(code, address).also { mutableClients.value = host.pairedClients() }
-    }
-
-    override suspend fun openPairing() = withContext(Dispatchers.IO) { initialize(); host.openPairing() }
-    override suspend fun closePairing() = withContext(Dispatchers.IO) { initialize(); host.closePairing() }
-    override suspend fun pairingState() = withContext(Dispatchers.IO) { initialize(); host.pairingState() }
-    override suspend fun answerPairing(number: String, approve: Boolean) = withContext(Dispatchers.IO) { initialize(); host.answerPairing(number, approve) }
-
-    override suspend fun forget(id: String) = withContext(Dispatchers.IO) {
-        initialize()
-        host.forget(id)
-        mutableClients.value = host.pairedClients()
-    }
-
-    override fun startServing() = Unit
-    override fun stopServing() { if (controllerHolder.isInitialized()) serverController.stop() }
 
     private val historyStore by lazy { History(dataDir.apply { mkdirs() }.absolutePath) }
     @Volatile private var lastModel = ""
@@ -759,12 +692,5 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     private companion object {
         const val Used = "used"
-    }
-
-    private fun readRule(): HostUnloadRule = when (preferences.getString("unloadRule", "keep")) {
-        "idle" -> HostUnloadRule.AfterIdle(preferences.getInt("idleMinutes", 30).toUInt())
-        "memory" -> HostUnloadRule.WhenMemoryLow
-        "foreground" -> HostUnloadRule.WhileServerModeOpen
-        else -> HostUnloadRule.KeepLoaded
     }
 }

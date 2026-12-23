@@ -164,7 +164,6 @@ class KeyboardViewModel(
         release = null
         if (!state.value.canDictate || warming?.isActive == true) return
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
-        if (repository.serverState.value.running) return
         warming = viewModelScope.launch {
             try {
                 stopping?.join()

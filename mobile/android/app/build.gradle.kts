@@ -80,11 +80,6 @@ dependencies {
     implementation(libs.androidx.core)
     implementation(libs.coroutines.android)
     implementation(libs.jna) { artifact { type = "aar"; extension = "aar" } }
-    implementation(libs.camera.core)
-    implementation(libs.camera.camera2)
-    implementation(libs.camera.lifecycle)
-    implementation(libs.camera.view)
-    implementation(libs.mlkit.barcode)
     implementation(libs.mlkit.prompt)
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)

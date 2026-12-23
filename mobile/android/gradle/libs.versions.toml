@@ -6,8 +6,6 @@ activity = "1.12.4"
 lifecycle = "2.10.0"
 coroutines = "1.10.2"
 jna = "5.18.1"
-camera = "1.5.3"
-barcode = "17.3.0"
 prompt = "1.0.0-beta4"
 junit = "4.13.2"
 androidx-test = "1.7.0"
@@ -30,11 +28,6 @@ lifecycle-service = { module = "androidx.lifecycle:lifecycle-service", version.r
 coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
-camera-core = { module = "androidx.camera:camera-core", version.ref = "camera" }
-camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camera" }
-camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camera" }
-camera-view = { module = "androidx.camera:camera-view", version.ref = "camera" }
-mlkit-barcode = { module = "com.google.mlkit:barcode-scanning", version.ref = "barcode" }
 mlkit-prompt = { module = "com.google.mlkit:genai-prompt", version.ref = "prompt" }
 junit = { module = "junit:junit", version.ref = "junit" }
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidx-test" }
