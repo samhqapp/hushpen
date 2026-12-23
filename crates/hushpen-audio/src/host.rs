@@ -1,5 +1,6 @@
 //! Keep the Linux audio server connection alive across device polls and players.
 
+use cpal::traits::{DeviceTrait, HostTrait};
 use std::sync::Arc;
 
 pub(crate) fn default_host() -> Arc<cpal::Host> {
@@ -13,6 +14,71 @@ pub(crate) fn default_host() -> Arc<cpal::Host> {
     #[cfg(not(target_os = "linux"))]
     {
         Arc::new(cpal::default_host())
+    }
+}
+
+/// Reads the format of `device`, and returns the device to open with it.
+///
+/// Windows opens "the default device" on the thread that also reports device changes. When a
+/// device goes away while a stream is open, such as the speakers of a screen that sleeps, cpal
+/// sets that thread's COM mode, and from then on Windows refuses the default device with
+/// "Cannot change thread mode after it is set". The device named by its id still opens.
+pub(crate) fn with_config<C>(
+    host: &cpal::Host,
+    device: cpal::Device,
+    config: impl Fn(&cpal::Device) -> Result<C, cpal::Error>,
+) -> Result<(cpal::Device, C), cpal::Error> {
+    let error = match config(&device) {
+        Ok(found) => return Ok((device, found)),
+        Err(error) => error,
+    };
+    let Some(named) = device.id().ok().and_then(|id| host.device_by_id(&id)) else {
+        return Err(error);
+    };
+    log::info!("opening the audio device by its id: {error}");
+    let found = config(&named)?;
+    Ok((named, found))
+}
+
+/// Whether a stream goes on after `error`: a hiccup on a busy computer, a default device that
+/// moved (the stream moves with it), or a thread without real-time priority.
+pub(crate) fn stream_goes_on(error: &cpal::Error) -> bool {
+    use cpal::ErrorKind::{DeviceChanged, RealtimeDenied, Xrun};
+    matches!(error.kind(), DeviceChanged | Xrun | RealtimeDenied)
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::{stream_goes_on, with_config};
+    use cpal::traits::{DeviceTrait, HostTrait};
+    use cpal::{Error, ErrorKind};
+    use std::cell::Cell;
+
+    #[test]
+    fn a_refused_default_device_opens_by_its_id() {
+        let host = super::default_host();
+        let Some(device) = host.default_output_device() else {
+            return; // a build machine without a sound device
+        };
+        let id = device.id().unwrap();
+        let tries = Cell::new(0);
+        let (opened, ()) = with_config(&host, device, |_| {
+            tries.set(tries.get() + 1);
+            if tries.get() == 1 {
+                Err(Error::new(ErrorKind::Other))
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap();
+        assert_eq!((tries.get(), opened.id().unwrap()), (2, id));
+    }
+
+    #[test]
+    fn a_hiccup_does_not_close_a_stream() {
+        assert!(stream_goes_on(&Error::new(ErrorKind::Xrun)));
+        assert!(stream_goes_on(&Error::new(ErrorKind::DeviceChanged)));
+        assert!(!stream_goes_on(&Error::new(ErrorKind::DeviceNotAvailable)));
     }
 }
 
