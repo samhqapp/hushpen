@@ -104,7 +104,6 @@ impl Drop for Format {
 struct State {
     text: Vec<u16>,
     receipts: Receipts,
-    sequence: u32,
     /// The target's process, and the process of its focused field: a web view (Teams, Outlook)
     /// or a Store app draws its text fields in another process than its window.
     target_pids: Vec<u32>,
@@ -197,30 +196,23 @@ impl Board {
         let before = unsafe { GetClipboardSequenceNumber() };
         send_keys(&self.target, &[VK_CONTROL, VIRTUAL_KEY(b'C' as u16)]).ok()?;
         let deadline = std::time::Instant::now() + Duration::from_millis(700);
-        let copied = loop {
-            // SAFETY: The counter is a value query; a changed value means the target produced clipboard data.
-            let now = unsafe { GetClipboardSequenceNumber() };
-            if now != before {
-                let mut owner_pid = 0;
-                // SAFETY: Ownership is read only; the process output is local and checked before restoring.
-                unsafe {
-                    if let Ok(owner) = GetClipboardOwner() {
-                        GetWindowThreadProcessId(owner, Some(&mut owner_pid));
-                    }
-                }
-                if !self.state.get_mut().target_pids.contains(&owner_pid) {
-                    return None;
-                }
-                break now;
-            }
+        // SAFETY: The counter is a value query; a changed value means the target produced clipboard data.
+        while unsafe { GetClipboardSequenceNumber() } == before {
             if std::time::Instant::now() >= deadline {
                 return None;
             }
             std::thread::sleep(Duration::from_millis(5));
-        };
+        }
+        // The target holds the clipboard open until its copy is complete.
         let _open = Open::new(self.hwnd)?;
-        // SAFETY: The counter is read with exclusive clipboard access before any restore.
-        if unsafe { GetClipboardSequenceNumber() } != copied {
+        let mut owner_pid = 0;
+        // SAFETY: Ownership is read only, with the clipboard open, so it cannot change before the restore.
+        unsafe {
+            if let Ok(owner) = GetClipboardOwner() {
+                GetWindowThreadProcessId(owner, Some(&mut owner_pid));
+            }
+        }
+        if !self.state.get_mut().target_pids.contains(&owner_pid) {
             return None;
         }
         // SAFETY: Clipboard memory remains valid and locked until the copied UTF-16 units are owned.
@@ -241,7 +233,7 @@ impl Board {
             let _ = GlobalUnlock(global);
             (!text.is_empty()).then_some(text)
         })();
-        // The counter is checked while the clipboard is open, so a newer copy cannot be overwritten.
+        // The clipboard is still open, so a newer copy cannot be overwritten.
         restore_open(snapshot);
         text
     }
@@ -286,7 +278,6 @@ impl Backend for Board {
             }
             // A null handle is the successful delayed-render path; the wrapper treats it as an error.
             let _ = SetClipboardData(UNICODE, None);
-            self.state.get_mut().sequence = GetClipboardSequenceNumber();
         }
         Ok(())
     }
@@ -294,7 +285,8 @@ impl Backend for Board {
     fn send_chord(&mut self, chord: Chord) -> Result<(), ChordError> {
         self.pump();
         if !self.still_ours(chord.selection()) {
-            // Another program copied meanwhile, and the keys would paste its text.
+            // The keys would paste the other program's text.
+            log::warn!("Another program copied before the paste");
             return Err(ChordError::Unavailable);
         }
         self.state.get_mut().sent_at = Some(super::super::mono_ms());
@@ -319,12 +311,11 @@ impl Backend for Board {
         state.receipts
     }
 
+    /// Every copy by another program takes the clipboard over. The clipboard's change counter
+    /// says less: Windows also raises it when it closes the clipboard and when it takes our text.
     fn still_ours(&mut self, _selection: Selection) -> bool {
-        // SAFETY: Both calls only read ownership and sequence values.
-        unsafe {
-            GetClipboardOwner().ok() == Some(self.hwnd)
-                && GetClipboardSequenceNumber() == self.state.borrow().sequence
-        }
+        // SAFETY: The call only reads the owner.
+        unsafe { GetClipboardOwner() }.ok() == Some(self.hwnd)
     }
 
     fn restore(&mut self, _selection: Selection, (): Self::Snapshot) {
@@ -443,7 +434,6 @@ fn render(state: &mut State) {
         let _ = GlobalUnlock(memory);
         if SetClipboardData(UNICODE, Some(HANDLE(memory.0))).is_ok() {
             state.rendered = true;
-            state.sequence = GetClipboardSequenceNumber();
         } else {
             let _ = GlobalFree(Some(memory));
         }
@@ -499,6 +489,50 @@ unsafe extern "system" fn window_proc(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Reads the clipboard as a target does.
+    fn read(board: &Board) -> String {
+        let _open = Open::new(board.hwnd).unwrap();
+        // SAFETY: The clipboard is open and its text ends with a zero.
+        unsafe {
+            let global = HGLOBAL(GetClipboardData(UNICODE).unwrap().0);
+            let text = windows::core::PCWSTR(GlobalLock(global).cast::<u16>())
+                .to_string()
+                .unwrap();
+            let _ = GlobalUnlock(global);
+            text
+        }
+    }
+
+    #[test]
+    fn the_text_stays_ours_until_another_program_copies() {
+        // One window plays Hushpen and one plays the other program, on the real clipboard.
+        let mut other = Board::new(Target::default());
+        let before = {
+            let _open = Open::new(other.hwnd).unwrap();
+            save_open()
+        };
+        other.write(Selection::Clipboard, "an old copy").unwrap();
+        assert_eq!(read(&other), "an old copy");
+
+        let mut ours = Board::new(Target::default());
+        ours.snapshot(Selection::Clipboard);
+        ours.write(Selection::Clipboard, "dictated").unwrap();
+        assert!(ours.still_ours(Selection::Clipboard), "after the write");
+        assert_eq!(read(&other), "dictated");
+        assert!(ours.still_ours(Selection::Clipboard), "after a read");
+        ours.restore(Selection::Clipboard, ());
+        assert_eq!(read(&ours), "an old copy");
+
+        ours.write(Selection::Clipboard, "dictated").unwrap();
+        other.write(Selection::Clipboard, "a new copy").unwrap();
+        assert!(!ours.still_ours(Selection::Clipboard));
+        ours.restore(Selection::Clipboard, ());
+        assert_eq!(read(&other), "a new copy");
+
+        let _open = Open::new(other.hwnd).unwrap();
+        restore_open(before);
+    }
 
     #[test]
     fn only_copyable_formats_are_saved() {
