@@ -7,9 +7,11 @@ import android.database.MatrixCursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import com.mandalsuraj.hushpen.ime.Stickers
 import java.io.File
 import java.io.FileNotFoundException
 
+/** Hands one copied picture or sticker to the app it is pasted into. Nothing else in the app's folders has a name it serves. */
 class ClipboardProvider : ContentProvider() {
     override fun onCreate() = true
 
@@ -40,11 +42,12 @@ class ClipboardProvider : ContentProvider() {
 
     private fun file(uri: Uri): File? {
         val name = uri.lastPathSegment?.takeIf(::valid) ?: return null
-        return File(ClipboardStore.folder(context ?: return null), name).takeIf(File::isFile)
+        val app = context ?: return null
+        return File(if (name.startsWith("stk-")) Stickers.folder(app) else ClipboardStore.folder(app), name).takeIf(File::isFile)
     }
 
     companion object {
-        private val Name = Regex("img-[0-9a-f]{32}\\.(png|gif|webp|heic|jpg)")
+        private val Name = Regex("(img|stk)-[0-9a-f]{32}\\.(png|gif|webp|heic|jpg)")
 
         fun valid(name: String) = Name.matches(name)
 

@@ -34,6 +34,9 @@ internal object ClipPolicy {
             .map { it.id }
     }
 
+    /** Android stamps each copy with its time. A copy without a time always counts as new. */
+    fun isNew(copiedMs: Long, seenMs: Long): Boolean = copiedMs == 0L || copiedMs != seenMs
+
     fun hash(text: String): String = hex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray()))
 
     fun hex(bytes: ByteArray): String {

@@ -63,5 +63,14 @@ class ClipPolicyTest {
         assertFalse(ClipboardProvider.valid("clipboard.db"))
         assertFalse(ClipboardProvider.valid("../$name"))
         assertFalse(ClipboardProvider.valid("$name.thumb.jpg"))
+        assertTrue("Stickers go out the same way.", ClipboardProvider.valid(name.replace("img-", "stk-")))
+        assertFalse(ClipboardProvider.valid(name.replace("img-", "stk-").replace(".png", ".tmp")))
+    }
+
+    @Test fun eachCopyCountsOnce() {
+        assertTrue(ClipPolicy.isNew(copiedMs = 5, seenMs = 0))
+        assertFalse("A deleted clip must not come back on the next open.", ClipPolicy.isNew(copiedMs = 5, seenMs = 5))
+        assertTrue(ClipPolicy.isNew(copiedMs = 9, seenMs = 5))
+        assertTrue("A copy without a time is always read.", ClipPolicy.isNew(copiedMs = 0, seenMs = 0))
     }
 }

@@ -34,22 +34,37 @@ class ClipboardHub(
     private val manager: ClipboardManager? = context.getSystemService(ClipboardManager::class.java)
     private val mutableItems = MutableStateFlow<List<Clip>>(emptyList())
     val items: StateFlow<List<Clip>> = mutableItems
+    private val mutableBroken = MutableStateFlow(false)
+
+    /** The last read or save failed, so an empty list does not mean that nothing was copied. */
+    val broken: StateFlow<Boolean> = mutableBroken
     private val thumbs = LruCache<Long, ImageBitmap>(24)
     private val listener = ClipboardManager.OnPrimaryClipChangedListener { capture() }
+    private val saved = context.getSharedPreferences("clipboard", Context.MODE_PRIVATE)
     private var watching = false
     @Volatile private var loaded = 0
     @Volatile private var ended = false
 
+    /**
+     * Listens for as long as the keyboard service lives, open or closed. Android tells the default
+     * keyboard about every copy, but a listener that starts with the keyboard hears only the newest one.
+     * Called again on each open, for a copy made while the service was not running.
+     */
     fun start() {
-        if (watching || !prefs().clipboard) return
+        if (!prefs().clipboard) return
+        if (!watching) manager?.addPrimaryClipChangedListener(listener)
         watching = true
-        manager?.addPrimaryClipChangedListener(listener)
         capture()
     }
 
     fun stop() {
         if (watching) manager?.removePrimaryClipChangedListener(listener)
         watching = false
+        trim()
+    }
+
+    /** Frees the thumbnails and the long tail while the keyboard is closed. */
+    fun trim() {
         thumbs.evictAll()
         if (mutableItems.value.size > ClipPolicy.HOT) {
             mutableItems.value = mutableItems.value.take(ClipPolicy.HOT)
@@ -105,17 +120,22 @@ class ClipboardHub(
 
     fun share(clip: Clip): Uri? = file(clip)?.takeIf(File::isFile)?.let { uri(context, it) }
 
+    /** Saves the current clip. Each copy counts once, so a clip that was deleted from the history does not come back. */
     private fun capture() {
         val settings = prefs()
         if (!settings.clipboard) return
         val clip = try {
             manager?.primaryClip
         } catch (error: RuntimeException) {
+            Log.w("Hushpen", "The clipboard could not be read.", error)
             null
         } ?: return
-        if (clip.itemCount == 0 || sensitive(clip.description)) return
+        val copied = clip.description.timestamp
+        if (!ClipPolicy.isNew(copied, saved.getLong(SEEN, 0)) || clip.itemCount == 0 || sensitive(clip.description)) return
         work {
             save(clip, settings.clipImages)
+            // Only now, so a copy that could not be saved gets another try on the next open.
+            saved.edit().putLong(SEEN, copied).apply()
             sweep()
             reload(maxOf(loaded, ClipPolicy.HOT))
         }
@@ -200,15 +220,19 @@ class ClipboardHub(
 
     private fun work(block: () -> Unit) {
         scope.launch(io) {
-            try {
+            mutableBroken.value = try {
                 block()
+                false
             } catch (error: Exception) {
                 Log.w("Hushpen", "Clipboard work failed.", error)
+                true
             }
         }
     }
 
     companion object {
+        private const val SEEN = "seen"
+
         private fun sensitive(description: ClipDescription): Boolean {
             val extras = description.extras ?: return false
             return extras.getBoolean("android.content.extra.IS_SENSITIVE", false)
