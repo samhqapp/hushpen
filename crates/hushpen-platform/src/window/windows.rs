@@ -12,7 +12,8 @@ use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MonitorFromPoint,
 };
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
@@ -22,7 +23,7 @@ use windows::Win32::UI::Shell::{
     DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::w;
+use windows::core::{BOOL, w};
 
 const CHROME: usize = 1;
 const OVERLAY: usize = 2;
@@ -245,9 +246,57 @@ fn scale(handle: HWND) -> f32 {
     dpi.max(96) as f32 / 96.0
 }
 
+unsafe extern "system" fn add_monitor(
+    monitor: HMONITOR,
+    _context: HDC,
+    rect: *mut RECT,
+    list: LPARAM,
+) -> BOOL {
+    let (mut dpi, mut dpi_y) = (96, 96);
+    // SAFETY: Windows calls this inside `monitors` with a live rectangle and the list passed there.
+    unsafe {
+        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y);
+        (*(list.0 as *mut Vec<(RECT, f32)>)).push((*rect, dpi.max(96) as f32 / 96.0));
+    }
+    true.into()
+}
+
+/// Every monitor in pixels, with its scale.
+fn monitors() -> Vec<(RECT, f32)> {
+    let mut list = Vec::new();
+    // SAFETY: The callback runs only during this call, while the list is live.
+    let _ = unsafe {
+        EnumDisplayMonitors(
+            None,
+            None,
+            Some(add_monitor),
+            LPARAM(&raw mut list as isize),
+        )
+    };
+    list
+}
+
+/// The scale of the monitor the frame lies on, where the window may not be yet. The frame holds
+/// pixels divided by that scale, so each monitor is asked with its own.
+fn scale_for(frame: &Frame, current: f32, monitors: &[(RECT, f32)]) -> f32 {
+    let x = frame.x as f32 + frame.width as f32 / 2.0;
+    let y = frame.y as f32 + frame.height as f32 / 2.0;
+    let holds = |(rect, scale): &&(RECT, f32)| {
+        (rect.left as f32..rect.right as f32).contains(&(x * scale))
+            && (rect.top as f32..rect.bottom as f32).contains(&(y * scale))
+    };
+    let mut scales = monitors.iter().filter(holds).map(|(_, scale)| *scale);
+    let first = scales.next().unwrap_or(current);
+    if scales.any(|scale| scale == current) {
+        current
+    } else {
+        first
+    }
+}
+
 pub(super) fn place(window: usize, frame: Frame) -> Result<(), ChromeError> {
     let handle = hwnd(window)?;
-    let scale = scale(handle);
+    let scale = scale_for(&frame, scale(handle), &monitors());
     let pixels = |value: f32| (value * scale).round() as i32;
     // SAFETY: The handle is live and the frame only moves/sizes it without activation.
     unsafe {
@@ -329,7 +378,8 @@ pub(super) fn screens() -> Result<Layout, ChromeError> {
             .map_err(|error| fail("read the monitor scale", error))?;
     }
     let scale = dpi_x.max(96) as f32 / 96.0;
-    let rect = info.rcMonitor;
+    // The work area: the Windows 11 taskbar is taller than the bar's gap to the screen edge.
+    let rect = info.rcWork;
     let screen = ScreenRect {
         x: rect.left as f32 / scale,
         y: rect.top as f32 / scale,
@@ -365,6 +415,33 @@ mod tests {
                 (width, width, min_height, max_height)
             );
         }
+    }
+
+    #[test]
+    fn the_bar_takes_the_scale_of_the_monitor_it_goes_to() {
+        let rect = |left, top, right, bottom| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let frame = |x, y| Frame {
+            x,
+            y,
+            width: 118,
+            height: 39,
+        };
+        // A 100% screen with a 200% one on its right.
+        let two = [
+            (rect(0, 0, 1920, 1080), 1.0),
+            (rect(1920, 0, 5760, 2160), 2.0),
+        ];
+        assert_eq!(scale_for(&frame(300, 961), 2.0, &two), 1.0);
+        assert_eq!(scale_for(&frame(1861, 961), 1.0, &two), 2.0);
+        // Both screens hold this one with their own scale: the window stays where it is.
+        assert_eq!(scale_for(&frame(1200, 500), 1.0, &two), 1.0);
+        assert_eq!(scale_for(&frame(1200, 500), 2.0, &two), 2.0);
+        assert_eq!(scale_for(&frame(-900, 0), 1.5, &two), 1.5);
     }
 
     #[test]
