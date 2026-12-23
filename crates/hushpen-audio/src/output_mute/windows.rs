@@ -5,7 +5,7 @@ use std::io;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender};
 use windows::Win32::System::Com::{
-    CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+    CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
     CoUninitialize,
 };
 use windows::core::PCWSTR;
@@ -14,8 +14,10 @@ struct Apartment;
 
 impl Apartment {
     fn new() -> io::Result<Self> {
-        // SAFETY: the cue worker uses MTA and each successful initialization is balanced.
-        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
+        // The cue thread also plays through cpal, which keeps it in a single-threaded apartment:
+        // asking for another mode there fails, and the output was never muted.
+        // SAFETY: each successful initialization is balanced.
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
             .ok()
             .map_err(io::Error::other)?;
         Ok(Self)
@@ -84,6 +86,18 @@ pub(super) fn apply(saved: &Restore, restore: bool) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_mute_shares_the_thread_with_the_sound_output() {
+        std::thread::spawn(|| {
+            // cpal sets the thread's COM mode the first time it lists the devices.
+            use cpal::traits::HostTrait;
+            let _ = cpal::default_host().default_output_device();
+            assert!(Apartment::new().is_ok());
+        })
+        .join()
+        .unwrap();
+    }
 
     #[test]
     fn a_different_backend_journal_is_refused_before_com() {
