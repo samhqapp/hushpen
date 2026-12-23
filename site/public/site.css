@@ -26,7 +26,7 @@ html { scroll-behavior: smooth; scroll-padding-top: 84px; }
 .nav nav a:active { transform: scale(.95); transition-duration: .1s; }
 .nav .ind { position: absolute; left: 0; top: 0; height: 34px; border-radius: 10px; background: #fff; box-shadow: 0 0 0 .5px rgba(0, 0, 0, .07), 0 2px 6px -2px rgba(0, 0, 0, .16); opacity: 0; transition: transform .55s var(--spring), width .55s var(--spring), opacity .25s, background-color .3s; }
 .nav.scrolled .ind { background: rgba(0, 0, 0, .06); box-shadow: none; }
-.dlw { display: flex; }
+.dlw { display: flex; gap: 10px; }
 .nav .dl { display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 15px 0 13px; border-radius: 10px; background: #000; color: #fff; font: 600 14px/1 var(--sans); letter-spacing: -.01em; white-space: nowrap; transition: transform .35s var(--spring), background-color .2s; }
 .nav .dl:hover { background: #2C2C2E; }
 .nav .dl:active, .nav .dl.going { transform: scale(.96); transition-duration: .1s; }
