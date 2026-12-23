@@ -42,12 +42,56 @@ const ALTGR_CTRL: u32 = 0x21d;
 /// A key code that no keyboard has and no program uses.
 const NO_KEY: VIRTUAL_KEY = VIRTUAL_KEY(0xe8);
 
+/// A key as the hook reports it: its virtual key, its scan code, and the extended mark.
+type KeyId = (u32, u32, bool);
+
 struct Listener {
     hub: Arc<Hub>,
     /// The keys that are down, each with whether its press stopped at Hushpen.
-    down: HashMap<(u32, u32, bool), (Phys, bool)>,
+    down: HashMap<KeyId, (Phys, bool)>,
     /// The hook ran since the last check.
     heard: bool,
+}
+
+/// What the hook does with a key event.
+#[derive(Debug, PartialEq, Eq)]
+enum Verdict {
+    Pass,
+    /// See [`keep_menus_shut`].
+    PassWithMenusShut,
+    Stop,
+}
+
+impl Listener {
+    fn press(&mut self, id: KeyId) -> Verdict {
+        let (key, stops) = self.down.entry(id).or_insert_with(|| {
+            let (vk, scan, extended) = id;
+            (decode(vk, scan, extended, character(vk)), false)
+        });
+        // Alt+Esc switches windows, so the Esc that cancels a hold must not get through, and
+        // its repeats must not either.
+        *stops |= *key == Phys::Esc && self.hub.takes_escape();
+        *stops |= self.hub.press(*key);
+        if *stops { Verdict::Stop } else { Verdict::Pass }
+    }
+
+    fn release(&mut self, id: KeyId) -> Verdict {
+        let opens_menu = self
+            .down
+            .values()
+            .any(|(key, _)| matches!(key, Phys::Modifier(Modifier::Alt | Modifier::Cmd, _)));
+        let Some((key, stopped)) = self.down.remove(&id) else {
+            return Verdict::Pass;
+        };
+        let ours = opens_menu && matches!(key, Phys::Modifier(..)) && self.hub.acts();
+        if self.hub.release(key) || stopped {
+            Verdict::Stop
+        } else if ours {
+            Verdict::PassWithMenusShut
+        } else {
+            Verdict::Pass
+        }
+    }
 }
 
 thread_local! {
@@ -327,37 +371,22 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
                     LISTENER.with(|slot| {
                         let mut listener = slot.borrow_mut();
                         let Some(listener) = listener.as_mut() else {
-                            return (false, false);
+                            return Verdict::Pass;
                         };
                         listener.heard = true;
                         let extended = event.flags.contains(LLKHF_EXTENDED);
                         let id = (event.vkCode, event.scanCode, extended);
                         if matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN) {
-                            let (key, stops) = listener.down.entry(id).or_insert_with(|| {
-                                let character = character(event.vkCode);
-                                let key = decode(event.vkCode, event.scanCode, extended, character);
-                                (key, false)
-                            });
-                            *stops = listener.hub.press(*key);
-                            (*stops, false)
+                            listener.press(id)
                         } else {
-                            let opens_menu = listener.down.values().any(|(key, _)| {
-                                matches!(key, Phys::Modifier(Modifier::Alt | Modifier::Cmd, _))
-                            });
-                            let Some((key, _)) = listener.down.remove(&id) else {
-                                return (false, false);
-                            };
-                            let shut = opens_menu
-                                && matches!(key, Phys::Modifier(..))
-                                && listener.hub.acts();
-                            (listener.hub.release(key), shut)
+                            listener.release(id)
                         }
                     })
                 }));
                 match handled {
-                    Ok((true, _)) => return LRESULT(1),
-                    Ok((false, true)) => keep_menus_shut(),
-                    Ok((false, false)) => {}
+                    Ok(Verdict::Stop) => return LRESULT(1),
+                    Ok(Verdict::PassWithMenusShut) => keep_menus_shut(),
+                    Ok(Verdict::Pass) => {}
                     Err(_) => log::error!("the keyboard hook callback panicked"),
                 }
             }
@@ -603,6 +632,36 @@ mod tests {
             records.lock().unwrap().last(),
             Some(&Recording::Captured(vec![Key::Right(Modifier::Alt)]))
         );
+    }
+
+    #[test]
+    fn a_hold_with_right_alt_opens_no_menu_and_its_esc_switches_no_window() {
+        const RIGHT_ALT: KeyId = (0xa5, 0x38, true);
+        const LEFT_ALT: KeyId = (0xa4, 0x38, false);
+        const ESC: KeyId = (0x1b, 1, false);
+        let mut listener = Listener {
+            hub: Arc::new(Hub::new(
+                Bindings {
+                    hold: Some(Combo::parse("RightAlt", Os::Windows).unwrap()),
+                    ..Bindings::default()
+                },
+                Arc::new(|_| {}),
+                Arc::new(|_| {}),
+            )),
+            down: HashMap::new(),
+            heard: false,
+        };
+        assert_eq!(listener.press(RIGHT_ALT), Verdict::Pass);
+        listener.hub.set_escape(true);
+        assert_eq!(listener.press(ESC), Verdict::Stop);
+        listener.hub.set_escape(false);
+        assert_eq!(listener.press(ESC), Verdict::Stop, "a repeat of that Esc");
+        assert_eq!(listener.release(ESC), Verdict::Stop);
+        assert_eq!(listener.release(RIGHT_ALT), Verdict::PassWithMenusShut);
+        assert_eq!(listener.press(ESC), Verdict::Pass, "no session runs");
+        assert_eq!(listener.release(ESC), Verdict::Pass);
+        assert_eq!(listener.press(LEFT_ALT), Verdict::Pass);
+        assert_eq!(listener.release(LEFT_ALT), Verdict::Pass, "the user's menu");
     }
 
     #[test]

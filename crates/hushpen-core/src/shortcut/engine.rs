@@ -215,6 +215,11 @@ impl Engine {
         self.escape = escape;
     }
 
+    /// Whether Esc is the pipeline's now. Ask before [`Engine::press`]: that Esc may end it.
+    pub fn takes_escape(&self) -> bool {
+        self.escape
+    }
+
     /// Swaps the live shortcuts. A hold that is on is let go first, and a key that is already
     /// down starts nothing.
     pub fn set_bindings(&mut self, bindings: Bindings) -> Vec<Output> {

@@ -60,6 +60,11 @@ impl Hub {
     }
 
     #[cfg(target_os = "windows")]
+    pub(super) fn takes_escape(&self) -> bool {
+        self.engine().takes_escape()
+    }
+
+    #[cfg(target_os = "windows")]
     pub(super) fn acts(&self) -> bool {
         self.engine().acts()
     }
