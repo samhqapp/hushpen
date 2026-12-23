@@ -29,13 +29,13 @@ pub trait LivePartial: Send + Sync {
 
 #[derive(uniffi::Object)]
 pub struct Engine {
-    pub(crate) data: PathBuf,
-    pub(crate) client: EngineClient,
+    data: PathBuf,
+    client: EngineClient,
     active: Mutex<Option<u64>>,
     live: Mutex<Option<JobHandle>>,
     model: Mutex<Option<String>>,
     threads: AtomicU32,
-    pub(crate) operation: Arc<Mutex<()>>,
+    operation: Mutex<()>,
 }
 
 #[uniffi::export]
@@ -66,7 +66,7 @@ impl Engine {
             live: Mutex::new(None),
             model: Mutex::new(None),
             threads: AtomicU32::new(0),
-            operation: Arc::new(Mutex::new(())),
+            operation: Mutex::new(()),
         }))
     }
 

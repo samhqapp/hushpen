@@ -1,8 +1,6 @@
 use crate::{LocalCleanup, MobileError, lock};
 use hushpen_core::cleanup::{self, guard, outcome::Outcome};
-use hushpen_core::llm_prompt::{
-    self, CLEANUP_SYSTEM, COMMAND_SYSTEM, Controls, Profile, Tuned, valid_prompt,
-};
+use hushpen_core::llm_prompt::{self, COMMAND_SYSTEM, Profile, Tuned, valid_prompt};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
@@ -84,11 +82,6 @@ pub(crate) fn tuned(options: &CleanupOptions, prompt: String) -> Result<Tuned, M
     Ok(tuned)
 }
 
-pub(crate) enum Local {
-    Tuned(Tuned),
-    Instructions,
-}
-
 #[derive(uniffi::Object)]
 pub struct SystemCleanup {
     system: Arc<dyn SystemLlm>,
@@ -134,12 +127,7 @@ impl SystemCleanup {
         prompt: String,
     ) -> Result<CleanupResult, MobileError> {
         let tuned = tuned(&options, prompt)?;
-        self.run(
-            options.rule_text(&raw)?,
-            tuned.prompt.clone(),
-            CLEANUP_TIMEOUT,
-            Local::Tuned(tuned),
-        )
+        self.run(options.rule_text(&raw)?, CLEANUP_TIMEOUT, &tuned)
     }
 
     pub fn rewrite(&self, text: String, instruction: String) -> Result<CleanupResult, MobileError> {
@@ -172,47 +160,24 @@ impl SystemCleanup {
 }
 
 impl SystemCleanup {
-    pub(crate) fn ready_for_model(&self, path: &str) -> bool {
-        self.available()
-            || lock(&self.local)
-                .as_ref()
-                .is_some_and(|local| local.matches_model(path) && local.available())
-    }
-
     fn clean_for(&self, raw: String, timeout: Duration) -> Result<CleanupResult, MobileError> {
-        let rule = rule_text(&raw)?;
         self.run(
-            rule,
-            CLEANUP_SYSTEM.to_owned(),
+            rule_text(&raw)?,
             timeout,
-            Local::Tuned(Tuned::built_in(Profile::General)),
+            &Tuned::built_in(Profile::General),
         )
-    }
-
-    pub(crate) fn clean_with_instructions(
-        &self,
-        text: String,
-        instructions: String,
-    ) -> Result<CleanupResult, MobileError> {
-        self.run(text, instructions, CLEANUP_TIMEOUT, Local::Instructions)
     }
 
     fn run(
         &self,
         rule: String,
-        mut instructions: String,
         timeout: Duration,
-        local_job: Local,
+        tuned: &Tuned,
     ) -> Result<CleanupResult, MobileError> {
-        if rule.len() > 1024 * 1024 || instructions.len() > 1024 * 1024 {
-            return Err(MobileError::invalid(
-                "cleanup text or instructions exceed 1 MiB",
-            ));
+        if rule.len() > 1024 * 1024 {
+            return Err(MobileError::invalid("cleanup text exceeds 1 MiB"));
         }
-        let local_instructions = instructions.clone();
-        if Controls::parse(&instructions).is_some() {
-            instructions = format!("{CLEANUP_SYSTEM}\n{instructions}");
-        }
+        let instructions = tuned.prompt.clone();
         let input = rule.clone();
         let local = lock(&self.local).clone();
         Ok(
@@ -226,12 +191,7 @@ impl SystemCleanup {
                     Err(_) => result(rule, Outcome::GuardRejected),
                 },
                 Ok(None) => match local {
-                    Some(local) => match local_job {
-                        Local::Tuned(tuned) => local.clean_tuned(rule, &tuned)?,
-                        Local::Instructions => {
-                            local.clean_with_instructions(rule, local_instructions)?
-                        }
-                    },
+                    Some(local) => local.run(rule, tuned)?,
                     None => result(rule, Outcome::Unavailable),
                 },
                 Ok(Some(Err(_))) => result(rule, Outcome::Error),
@@ -497,62 +457,6 @@ mod tests {
         }
         assert!(!cleanup.busy.load(Ordering::Acquire));
         assert_eq!(cleanup.clean("hello there".into()).unwrap().outcome, "used");
-    }
-
-    #[test]
-    fn rust_supplies_local_instructions_and_preserves_desktop_instructions_and_text() {
-        struct Recording(Arc<std::sync::Mutex<Vec<(String, String)>>>);
-        impl SystemLlm for Recording {
-            fn available(&self) -> bool {
-                true
-            }
-            fn cleanup(&self, text: String, instructions: String) -> Result<String, MobileError> {
-                crate::lock(&self.0).push((text.clone(), instructions));
-                Ok(text)
-            }
-        }
-        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let system = SystemCleanup::new(Arc::new(Recording(Arc::clone(&seen))));
-        system.clean("um hello there".into()).unwrap();
-        let desktop = "hello full stop";
-        let instructions = hushpen_core::llm_prompt::cleanup_system_keeping(&["Zorvath".into()]);
-        let result = system
-            .clean_with_instructions(desktop.into(), instructions.clone())
-            .unwrap();
-        assert_eq!(result.text, desktop);
-        let controls = Controls::default().line();
-        system
-            .clean_with_instructions(desktop.into(), controls.clone())
-            .unwrap();
-        assert_eq!(
-            *crate::lock(&seen),
-            [
-                ("Hello there.".into(), CLEANUP_SYSTEM.into()),
-                (desktop.into(), instructions),
-                (desktop.into(), format!("{CLEANUP_SYSTEM}\n{controls}")),
-            ]
-        );
-        assert!(
-            system
-                .clean_with_instructions(desktop.into(), "x".repeat(1024 * 1024 + 1))
-                .is_err()
-        );
-        assert_eq!(crate::lock(&seen).len(), 3);
-    }
-
-    #[test]
-    fn hosted_cleanup_keeps_the_desktop_text_when_output_fails_its_guard() {
-        let system = SystemCleanup::new(Arc::new(System(true, Ok("I cannot help.".into()))));
-        let result = system
-            .clean_with_instructions(
-                "hello full stop".into(),
-                "Preserve spoken punctuation".into(),
-            )
-            .unwrap();
-        assert_eq!(
-            (result.text.as_str(), result.outcome.as_str()),
-            ("hello full stop", "guard_rejected")
-        );
     }
 
     #[test]

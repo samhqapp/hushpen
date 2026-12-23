@@ -4,7 +4,6 @@ mod dictation;
 mod dictionary;
 mod engine;
 mod history;
-mod host;
 mod local_cleanup;
 mod memory;
 mod models;
@@ -20,7 +19,6 @@ pub use history::{
     History, HistoryActivity, HistoryCursor, HistoryEntry, HistoryPage, HistoryTotals,
     NewHistoryEntry,
 };
-pub use host::{Host, HostUnloadRule, JobActivity};
 pub use local_cleanup::LocalCleanup;
 pub use models::{
     DownloadProgress, Model, ModelDetails, ModelFacts, ModelKind, ModelRepository, ModelStatus,
@@ -30,11 +28,11 @@ pub use online::{
     OnlineEndpoint, online_cleanup, online_models, online_rewrite, online_transcribe,
 };
 pub use remote_client::{RemoteClient, RemoteDesktop};
-pub use voice::{Speaker, SpeechSink, VoiceChoice, VoiceModel};
 pub use system_llm::{
     CleanupOptions, CleanupProfile, CleanupResult, SystemCleanup, SystemLlm, clean_text,
     clean_text_prompted, clean_text_with, cleanup_profiles, valid_cleanup_prompt,
 };
+pub use voice::{Speaker, SpeechSink, VoiceChoice, VoiceModel};
 
 uniffi::setup_scaffolding!();
 

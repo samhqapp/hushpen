@@ -12,8 +12,8 @@ XCFramework in `ios/HushpenCore.xcframework`. iOS devices use Metal; the iOS
 simulator uses CPU. Android uses CPU, with NEON on arm64. QNN and Core ML
 acceleration remain a later decision.
 
-Call blocking Rust operations from a native worker thread. Both local and
-served cleanup use one `SystemCleanup`. It tries the native `SystemLlm`
+Call blocking Rust operations from a native worker thread. Cleanup
+uses one `SystemCleanup`. It tries the native `SystemLlm`
 callback first, then the selected downloaded model when the system model is
 unavailable. Local cleanup runs the desktop llama.cpp worker on a thread,
 with the same core profiles, prompts, and output checks. Missing models,
@@ -58,24 +58,22 @@ Gradle output and the project cache use `HUSHPEN_ANDROID_BUILD_DIR`. Keep
 models, settings, pairing keys, and session audio in its private Android
 sandbox. Backup is off. Screens use default placeholder controls; their
 state and actions are in `SCREENS.md`.
-One desktop speech session or local dictation owns the speech engine at a
-time. Stop Server mode to release a desktop session before dictating locally.
+The phone never serves models to other devices. It can use a paired computer's
+model: `RemoteClient` in Rust and `RemoteScreen` in the app.
 
 The keyboard follows the iOS layout and feel. Its options live in Settings and
 in the `phone` preferences as `KeyboardPrefs` (`ime/KeyboardContract.kt`).
 When the keyboard opens it loads the selected speech model on a worker thread,
-unless Server mode is running, the field is a password, or the microphone is
-not allowed. The model stays loaded for the chosen minutes after the keyboard
+unless the field is a password or the microphone is not allowed. The model stays loaded for the chosen minutes after the keyboard
 closes and is released at once on low memory.
 
 For instrumentation, install the debug APK before staging fixtures with
 `adb shell run-as com.mandalsuraj.hushpen`. Put the spoken WAV at
-`files/ime-test.wav`, the pinned Whisper Base Q5 file at
-`files/hushpen/models/whisper/ggml-base-q5_1.bin`, and a desktop pairing QR
-image at `files/qr-test.png`. Tests verify the model through Rust. They
-enable and select the IME, drive default keyboard controls, run real speech,
-check undo and input changes, and exercise camera and service lifetimes.
-The WAV hook and server pairing activity exist only in debug builds.
+`files/ime-test.wav` and the pinned Whisper Base Q5 file at
+`files/hushpen/models/whisper/ggml-base-q5_1.bin`. Tests verify the model
+through Rust. They enable and select the IME, drive default keyboard controls,
+run real speech, and check undo and input changes.
+The WAV hook exists only in debug builds.
 
 `PhoneModelsTest` checks the physical-RAM catalog without extra model fixtures.
 Its cleanup, Turbo load, and selection-restart tests require
@@ -84,14 +82,12 @@ pinned files under `files/hushpen/models/llm` or `files/hushpen/models/whisper`.
 Run each measurement separately to keep the process memory peak independent.
 The test reports latency, sampled peak RSS, process high-water RSS, and PSS.
 Qwen measurements require at least 8 GB of reported physical RAM.
-The `android` desktop harness suite checks remote insertion and local fallback;
-see `harness/README.md` for its two stages.
 
 ML Kit Prompt cleanup is off by default. It uses an already available
-system model while the app is in front. A keyboard or foreground service
-cannot remove [ML Kit's background restriction](https://developers.google.com/ml-kit/genai#background_usage).
+system model while the app is in front. A keyboard cannot remove
+[ML Kit's background restriction](https://developers.google.com/ml-kit/genai#background_usage).
 When native cleanup is unavailable, the selected downloaded cleanup model
-can run in the keyboard or foreground service. Otherwise, Rust rules clean the text.
+can run in the keyboard. Otherwise, Rust rules clean the text.
 Android blocks platform SDK HTTP and HTTPS traffic, including ML Kit metric
 uploads. Rust owns approved downloads and paired connections. Android's
 [network policy](https://developer.android.com/privacy-and-security/security-config)
@@ -131,7 +127,7 @@ Keep simulator data on the data drive, on an APFS volume with ownership enabled.
 An APFS sparse disk image stored there can provide ownership without changing
 the main drive's settings. A device set on a volume with ownership disabled
 can fail creation with Cocoa error 513 or EPERM. The app needs microphone
-and Local Network permission; the scanner needs camera permission.
+permission.
 
 For flow UI tests, install the debug app and `HushpenKeyboardTestHost.app`
 from the build products on the same simulator. Copy `speech-short.wav` to
@@ -142,7 +138,7 @@ Grant the isolated simulator's microphone permission with
 `xcrun simctl privacy <simulator-id> grant microphone com.mandalsuraj.hushpen`.
 The tests verify and select the model through Rust, enable the keyboard with
 Full Access through Settings, and drive cold-launch dictation, insertion,
-undo, cancellation, field changes, and foreground Server mode.
+undo, cancellation, and field changes.
 
 ```sh
 xcodebuild test-without-building -project mobile/ios/Hushpen.xcodeproj \
@@ -193,10 +189,6 @@ public enabled-keyboard identifier property. The app reads the extension's
 App Group heartbeat on return and checks active input modes when their
 descriptions identify Hushpen. Full Access is last observed state.
 
-Server mode serves only while the app is in front. It restores brightness and
-the idle timer when it stops. iOS uses native Bonjour registration to avoid
-the restricted entitlement for raw multicast; other platforms keep `mdns-sd`.
-See [Apple's local network rules](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
 Cleanup is off by default and uses the available on-device
 [Foundation Models system model](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel).
 Without Foundation Models, the selected downloaded cleanup model runs in
@@ -209,8 +201,7 @@ for the unsigned archive check and the owner's App Store Connect steps.
 
 Both keyboards use the Rust dictation deadline instead of repeated ticks.
 Android cancels its deadline and releases local capture and speech on hide.
-Memory callbacks feed its server unload rule without a background polling task.
-Local flow cleanup preserves models owned by Server mode.
+A low-memory callback releases the speech model.
 
 iOS opens its audio session only for recording. ActivityKit lifecycle logic
 tracks the active flow and ends at completion, cancellation, failure, or expiry.
@@ -222,7 +213,7 @@ mode; processing uses a finite background task. No silent audio
 keeps the app alive between flows, so a new flow uses the app URL again.
 
 In-process and selected remote workers send no idle pings. Active jobs retain
-their watchdog. Phone listeners wait for socket events and wake once on stop.
+their watchdog.
 Unix encrypted streams use blocking socket waits; Windows retains cancellation
 polling. Authentication, worker selection, uploads, and partial encrypted
 packets keep their time limits. Bonjour waits for events. Other

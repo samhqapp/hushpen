@@ -159,8 +159,7 @@ impl Speaker {
         let mut before = total - needed;
         let policy = Policy::model_download();
         for file in missing {
-            let downloader =
-                download::Downloader::new(policy, Box::new(UreqFetcher::new(&policy)));
+            let downloader = download::Downloader::new(policy, Box::new(UreqFetcher::new(&policy)));
             let outcome = downloader
                 .run(
                     &download::Spec {
@@ -361,14 +360,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
         let speaker = Speaker::new(folder.to_string_lossy().into_owned()).unwrap();
         let models = speaker.models();
-        let model = models.iter().find(|model| model.id == kokoro::MODEL_ID).unwrap();
+        let model = models
+            .iter()
+            .find(|model| model.id == kokoro::MODEL_ID)
+            .unwrap();
         assert!(!model.ready && model.bytes > 0);
-        assert_eq!(speaker.voices(kokoro::MODEL_ID.into()).len(), kokoro::VOICES.len());
+        assert_eq!(
+            speaker.voices(kokoro::MODEL_ID.into()).len(),
+            kokoro::VOICES.len()
+        );
         let refused = speaker
-            .speak(kokoro::MODEL_ID.into(), "Hello.".into(), None, 1.0, Arc::new(Silent))
+            .speak(
+                kokoro::MODEL_ID.into(),
+                "Hello.".into(),
+                None,
+                1.0,
+                Arc::new(Silent),
+            )
             .unwrap_err();
         assert!(refused.to_string().contains("Download this voice first"));
-        assert!(speaker.speak("nope".into(), "Hello.".into(), None, 1.0, Arc::new(Silent)).is_err());
+        assert!(
+            speaker
+                .speak("nope".into(), "Hello.".into(), None, 1.0, Arc::new(Silent))
+                .is_err()
+        );
         speaker.delete(kokoro::MODEL_ID.into()).unwrap();
         speaker.shutdown();
         let _ = std::fs::remove_dir_all(&folder);

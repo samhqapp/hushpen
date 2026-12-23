@@ -93,7 +93,7 @@ impl LocalCleanup {
         let rule = rule_text(&raw)?;
         let profile = Profile::parse(&profile)
             .ok_or_else(|| MobileError::invalid("unknown cleanup profile"))?;
-        self.run(rule, None, &Tuned::built_in(profile))
+        self.run(rule, &Tuned::built_in(profile))
     }
 
     pub fn clean_with(
@@ -102,7 +102,7 @@ impl LocalCleanup {
         options: CleanupOptions,
     ) -> Result<CleanupResult, MobileError> {
         let profile = options.profile()?;
-        self.run(options.rule_text(&raw)?, None, &Tuned::built_in(profile))
+        self.run(options.rule_text(&raw)?, &Tuned::built_in(profile))
     }
 
     pub fn unload(&self) {
@@ -117,15 +117,6 @@ impl LocalCleanup {
 }
 
 impl LocalCleanup {
-    pub(crate) fn matches_model(&self, path: &str) -> bool {
-        lock(&self.model).as_deref().is_some_and(|id| {
-            self.entry(id).is_ok_and(|entry| {
-                std::path::Path::new(path).file_name()
-                    == Some(std::ffi::OsStr::new(&entry.files[0].file))
-            })
-        })
-    }
-
     fn has_memory(&self, id: &str) -> bool {
         let configured = self.budget.load(Ordering::Acquire);
         let budget = crate::memory::available().map_or(configured, |live| live.min(configured));
@@ -161,22 +152,6 @@ impl LocalCleanup {
                 == hushpen_store::model_files::Check::Ready
     }
 
-    pub(crate) fn clean_with_instructions(
-        &self,
-        text: String,
-        instructions: String,
-    ) -> Result<CleanupResult, MobileError> {
-        self.run(text, Some(instructions), &Tuned::built_in(Profile::General))
-    }
-
-    pub(crate) fn clean_tuned(
-        &self,
-        rule: String,
-        tuned: &Tuned,
-    ) -> Result<CleanupResult, MobileError> {
-        self.run(rule, None, tuned)
-    }
-
     pub(crate) fn rewrite(
         &self,
         text: String,
@@ -191,24 +166,13 @@ impl LocalCleanup {
         })
     }
 
-    fn run(
-        &self,
-        rule: String,
-        instructions: Option<String>,
-        tuned: &Tuned,
-    ) -> Result<CleanupResult, MobileError> {
-        if rule.len() > 1024 * 1024
-            || instructions
-                .as_ref()
-                .is_some_and(|value| value.len() > 1024 * 1024)
-        {
-            return Err(MobileError::invalid(
-                "cleanup text or instructions exceed 1 MiB",
-            ));
+    pub(crate) fn run(&self, rule: String, tuned: &Tuned) -> Result<CleanupResult, MobileError> {
+        if rule.len() > 1024 * 1024 {
+            return Err(MobileError::invalid("cleanup text exceeds 1 MiB"));
         }
         self.work(rule, |family, rule| {
             Some(LlmWork::Cleanup {
-                system: job_instructions(family, tuned, instructions),
+                system: job_instructions(family, tuned),
                 user: rule.to_owned(),
                 max_tokens: 512,
             })
@@ -279,8 +243,8 @@ impl LocalCleanup {
     }
 }
 
-fn job_instructions(family: PromptFamily, tuned: &Tuned, supplied: Option<String>) -> String {
-    supplied.unwrap_or_else(|| cleanup_prompt(Target::Local(family), tuned, &[]).job_system())
+fn job_instructions(family: PromptFamily, tuned: &Tuned) -> String {
+    cleanup_prompt(Target::Local(family), tuned, &[]).job_system()
 }
 
 #[cfg(test)]
@@ -288,13 +252,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn local_profiles_use_desktop_prompts_and_hosted_jobs_keep_their_instructions() {
+    fn local_profiles_use_desktop_prompts() {
         assert_eq!(
-            job_instructions(PromptFamily::S1Mini, &Tuned::built_in(Profile::Email), None),
+            job_instructions(PromptFamily::S1Mini, &Tuned::built_in(Profile::Email)),
             "[Styling: semi-formal] [Structure: prose] [Context: email]"
         );
         assert_eq!(
-            job_instructions(PromptFamily::Qwen35, &Tuned::built_in(Profile::Notes), None),
+            job_instructions(PromptFamily::Qwen35, &Tuned::built_in(Profile::Notes)),
             Profile::Notes.prompt()
         );
         let custom = Tuned {
@@ -302,23 +266,13 @@ mod tests {
             ..Tuned::built_in(Profile::Notes)
         };
         assert_eq!(
-            job_instructions(PromptFamily::Qwen35, &custom, None),
+            job_instructions(PromptFamily::Qwen35, &custom),
             "Write like a pirate."
         );
         assert_eq!(
-            job_instructions(PromptFamily::S1Mini, &custom, None),
+            job_instructions(PromptFamily::S1Mini, &custom),
             "[Styling: semi-formal] [Structure: lists] [Context: general]"
         );
-        for family in [PromptFamily::S1Mini, PromptFamily::Qwen35] {
-            assert_eq!(
-                job_instructions(
-                    family,
-                    &Tuned::built_in(Profile::General),
-                    Some("Desktop prompt".into())
-                ),
-                "Desktop prompt"
-            );
-        }
     }
 
     #[test]
@@ -329,9 +283,6 @@ mod tests {
         assert!(local.set_model("../../outside".into()).is_err());
         assert!(local.set_model("qwen3.5-2b".into()).is_err());
         local.set_model("s1-mini".into()).unwrap();
-        assert!(local.matches_model("/models/llm/s1-mini.gguf"));
-        assert!(!local.matches_model("/models/llm/qwen3.5-2b.gguf"));
-        assert!(!local.matches_model("system"));
         assert!(!local.has_memory("s1-mini"));
         let needed = catalog::phone_cleanup_memory("s1-mini").unwrap();
         local.set_memory_budget(needed - 1);
