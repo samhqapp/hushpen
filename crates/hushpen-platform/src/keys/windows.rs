@@ -17,8 +17,10 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetKeyNameTextW, GetKeyboardLayout, HOT_KEY_MODIFIERS, MAPVK_VK_TO_VSC_EX,
-    MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN, MapVirtualKeyExW, RegisterHotKey, UnregisterHotKey,
+    GetAsyncKeyState, GetKeyNameTextW, GetKeyboardLayout, HOT_KEY_MODIFIERS, INPUT, INPUT_0,
+    INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC_EX, MOD_ALT,
+    MOD_CONTROL, MOD_SHIFT, MOD_WIN, MapVirtualKeyExW, RegisterHotKey, SendInput, UnregisterHotKey,
+    VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, EVENT_SYSTEM_DESKTOPSWITCH, GetMessageW, HHOOK,
@@ -37,6 +39,8 @@ pub(super) struct WindowsKeys {
 const CHECK_MS: u32 = 5_000;
 /// The scan code of the Ctrl key that Windows adds before AltGr. Nobody pressed it.
 const ALTGR_CTRL: u32 = 0x21d;
+/// A key code that no keyboard has and no program uses.
+const NO_KEY: VIRTUAL_KEY = VIRTUAL_KEY(0xe8);
 
 struct Listener {
     hub: Arc<Hub>,
@@ -289,6 +293,28 @@ fn check(hook: &mut HHOOK) {
     }
 }
 
+/// Alt pressed and let go with no other key opens the menu of the front app, and that menu takes
+/// the Ctrl+V of the paste. Win alone opens Start. One more key before the release stops both.
+/// Windows hands these two on before the release, which still waits for the hook.
+fn keep_menus_shut() {
+    let event = |flags| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: NO_KEY,
+                dwFlags: flags,
+                dwExtraInfo: OWN_KEYS,
+                ..Default::default()
+            },
+        },
+    };
+    let events = [event(KEYBD_EVENT_FLAGS(0)), event(KEYEVENTF_KEYUP)];
+    // SAFETY: the slice holds one complete key press.
+    if unsafe { SendInput(&events, size_of::<INPUT>() as i32) } != 2 {
+        log::debug!("the key that keeps menus shut was not sent");
+    }
+}
+
 unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         let message = wparam.0 as u32;
@@ -297,11 +323,11 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
             let event = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
             // Keys from other programs count: a remapping tool sends the key it maps to.
             if event.dwExtraInfo != OWN_KEYS && event.scanCode != ALTGR_CTRL {
-                let swallowed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     LISTENER.with(|slot| {
                         let mut listener = slot.borrow_mut();
                         let Some(listener) = listener.as_mut() else {
-                            return false;
+                            return (false, false);
                         };
                         listener.heard = true;
                         let extended = event.flags.contains(LLKHF_EXTENDED);
@@ -313,18 +339,25 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
                                 (key, false)
                             });
                             *stops = listener.hub.press(*key);
-                            *stops
+                            (*stops, false)
                         } else {
-                            listener
-                                .down
-                                .remove(&id)
-                                .is_some_and(|(key, _)| listener.hub.release(key))
+                            let opens_menu = listener.down.values().any(|(key, _)| {
+                                matches!(key, Phys::Modifier(Modifier::Alt | Modifier::Cmd, _))
+                            });
+                            let Some((key, _)) = listener.down.remove(&id) else {
+                                return (false, false);
+                            };
+                            let shut = opens_menu
+                                && matches!(key, Phys::Modifier(..))
+                                && listener.hub.acts();
+                            (listener.hub.release(key), shut)
                         }
                     })
                 }));
-                match swallowed {
-                    Ok(true) => return LRESULT(1),
-                    Ok(false) => {}
+                match handled {
+                    Ok((true, _)) => return LRESULT(1),
+                    Ok((false, true)) => keep_menus_shut(),
+                    Ok((false, false)) => {}
                     Err(_) => log::error!("the keyboard hook callback panicked"),
                 }
             }

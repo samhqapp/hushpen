@@ -453,6 +453,36 @@ fn a_key_that_is_not_exactly_a_live_shortcut_reaches_the_app() {
     assert_eq!(app(engine.release(L_CMD)), [AppEvent::PasteLast]);
 }
 
+/// Windows opens a menu when Alt is let go alone, so the key listener has to know whose Alt it was.
+#[test]
+fn the_engine_knows_when_the_keys_that_are_down_are_its_own() {
+    let mut engine = Engine::new(Bindings {
+        hold: Some(combo("Right Alt", LINUX)),
+        paste_last: Some(ctrl_alt('v')),
+        ..Bindings::default()
+    });
+    const R_ALT: Phys = Phys::Modifier(Modifier::Alt, Side::Right);
+    const L_ALT: Phys = Phys::Modifier(Modifier::Alt, Side::Left);
+    const L_CTRL: Phys = Phys::Modifier(Modifier::Ctrl, Side::Left);
+    engine.press(R_ALT);
+    assert!(engine.acts(), "the hold key");
+    engine.release(R_ALT);
+    assert!(!engine.acts());
+
+    engine.press(L_ALT);
+    assert!(!engine.acts(), "the user's own Alt still opens the menu");
+    engine.press(L_CTRL);
+    engine.press(Phys::Char('v'));
+    engine.release(Phys::Char('v'));
+    engine.release(L_CTRL);
+    assert!(
+        engine.acts(),
+        "Alt is the last key of the shortcut to go up"
+    );
+    engine.release(L_ALT);
+    assert!(!engine.acts());
+}
+
 #[test]
 fn every_key_but_a_modifier_stops_at_hushpen_while_recording() {
     let mut engine = Engine::new(defaults());

@@ -59,6 +59,11 @@ impl Hub {
         swallow
     }
 
+    #[cfg(target_os = "windows")]
+    pub(super) fn acts(&self) -> bool {
+        self.engine().acts()
+    }
+
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub(super) fn reset(&self) {
         let outputs = self.engine().reset();

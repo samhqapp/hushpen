@@ -324,6 +324,18 @@ impl Engine {
         self.swallowed.contains(&key)
     }
 
+    /// Whether Hushpen acts on the keys that are down. The front app then must not take Alt or
+    /// Win for a key pressed alone, which opens a menu. Ask before [`Engine::release`].
+    pub fn acts(&self) -> bool {
+        self.recorder.is_some()
+            || self.hold_on
+            || self.command_on
+            || self.hands_free_armed
+            || self.paste_last_armed
+            || self.read_aloud_armed
+            || self.clean_selection_armed
+    }
+
     /// Whether the keys down now are exactly a live shortcut that has `key` as its main key, or
     /// Space with the hold key for the built-in hands-free.
     fn completes_shortcut(&self, key: Phys) -> bool {
