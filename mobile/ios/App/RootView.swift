@@ -4,10 +4,12 @@ struct RootView: View {
     enum Tab: Hashable { case home, history, stats, settings }
 
     let runtime: PhoneRuntime
-    let incomingURL: URL?
+    /// A link from the keyboard. It is taken out once it is used, so the same link works again.
+    @Binding var incomingURL: URL?
     @Environment(\.scenePhase) private var phase
     @AppStorage("keepHistoryDays") private var keepDays = 0
     @State private var tab = Tab.home
+    @State private var settingsPath: [Route] = []
     @State private var dictationOpen = false
 
     var body: some View {
@@ -33,7 +35,7 @@ struct RootView: View {
                 NavigationStack { StatsScreen(history: runtime.history) }
             }
             SwiftUI.Tab("Settings", systemImage: "gearshape", value: Tab.settings) {
-                NavigationStack {
+                NavigationStack(path: $settingsPath) {
                     SettingsScreen(model: runtime.settings, onboarding: runtime.onboarding, models: runtime.models, history: runtime.history)
                         .routes(runtime)
                 }
@@ -41,14 +43,26 @@ struct RootView: View {
         }
         .onAppear { updateScene() }
         .onChange(of: phase) { _, _ in updateScene() }
-        .task(id: incomingURL) {
-            guard let url = incomingURL else { return }
-            dictationOpen = true
-            await runtime.dictation.open(url: url)
+        .onChange(of: incomingURL, initial: true) { _, url in
+            guard let url else { return }
+            incomingURL = nil
+            if url.host() == KeyboardSetting.page.host() {
+                showSettings([])
+            } else {
+                dictationOpen = true
+                Task { await runtime.dictation.open(url: url) }
+            }
         }
         .fullScreenCover(isPresented: $dictationOpen, onDismiss: { runtime.dictation.abort() }) {
-            DictationScreen(model: runtime.dictation, close: { dictationOpen = false })
+            DictationScreen(model: runtime.dictation, close: { dictationOpen = false }, showModels: { showSettings([.models]) })
         }
+    }
+
+    /// A dictation that still runs stays in front; the page waits under it.
+    private func showSettings(_ path: [Route]) {
+        if !runtime.dictation.busy { dictationOpen = false }
+        settingsPath = path
+        tab = .settings
     }
 
     private func updateScene() {

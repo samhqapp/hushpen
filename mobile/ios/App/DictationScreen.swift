@@ -4,6 +4,7 @@ import SwiftUI
 struct DictationScreen: View {
     let model: DictationModel
     let close: () -> Void
+    let showModels: () -> Void
 
     /// The one line on the hand-off page. Change the words here.
     private static let handOffText = "You're all set. Head back to keep typing."
@@ -77,6 +78,7 @@ struct DictationScreen: View {
 
     private var title: String {
         switch model.state {
+        case _ where model.needsModel: "No Speech Model"
         case "listening": "Listening"
         case "transcribing": "Transcribing"
         case "cleaning": "Cleaning up"
@@ -88,6 +90,8 @@ struct DictationScreen: View {
 
     @ViewBuilder private var hero: some View {
         switch model.state {
+        case _ where model.needsModel:
+            Image(systemName: "shippingbox").font(.system(size: 80)).foregroundStyle(.secondary).accessibilityHidden(true)
         case "transcribing", "cleaning": WaveGlyph(size: 96, style: .working).foregroundStyle(.tint)
         case "done":
             Image(systemName: "checkmark.circle.fill").font(.system(size: 80)).foregroundStyle(.green).accessibilityHidden(true)
@@ -103,6 +107,7 @@ struct DictationScreen: View {
 
     @ViewBuilder private var subtitle: some View {
         switch model.state {
+        case _ where model.needsModel: Text("Download one to turn your speech into text on this \(deviceKind).").subtitleStyle()
         case "transcribing": Text("Turning your speech into text on this \(deviceKind).").subtitleStyle()
         case "cleaning": Text("Polishing the text.").subtitleStyle()
         case "done": Text("Your text is ready.").subtitleStyle()
@@ -128,6 +133,9 @@ struct DictationScreen: View {
             } else if model.recoverable {
                 action("Close", symbol: "xmark", id: "dictation.close", action: close)
                 action("Recover", symbol: "arrow.uturn.backward", id: "dictation.recover", prominent: true) { model.recover() }
+            } else if model.needsModel {
+                action("Close", symbol: "xmark", id: "dictation.close", action: close)
+                action("Models", symbol: "arrow.down", id: "dictation.models", prominent: true, action: showModels)
             } else {
                 action("Close", symbol: "xmark", id: "dictation.close", prominent: model.state == "done", action: close)
             }

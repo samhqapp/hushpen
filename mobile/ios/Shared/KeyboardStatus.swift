@@ -26,13 +26,21 @@ struct KeyboardHeartbeat: Codable, Equatable {
     }
 }
 
-/// Keyboard settings the app writes and the keyboard reads, in the App Group.
+/// Settings in the App Group. The app's Settings page and the keyboard's own settings both change them.
 enum KeyboardSetting {
     static let leftHandedKey = "leftHandedKeyboard"
+    static let hapticsKey = "keyboardHaptics"
+    static let cleanupKey = "textCleanup"
+    /// Opens the app on its Settings page.
+    static let page = URL(string: "hushpen://settings")!
     static var defaults: UserDefaults? { UserDefaults(suiteName: FlowSessionStore.groupIdentifier) }
 
     /// Mirrors the strip: dictate on the left, Undo and Redo on the right. Off without Full Access.
     static var leftHanded: Bool { defaults?.bool(forKey: leftHandedKey) ?? false }
+    /// A light tap on every key, on until someone turns it off.
+    static var haptics: Bool { defaults?.object(forKey: hapticsKey) as? Bool ?? true }
+    /// Text cleanup. The app does the cleaning and takes a choice made in the keyboard over from here.
+    static var cleanup: Bool { defaults?.bool(forKey: cleanupKey) ?? false }
 }
 
 struct KeyboardStatus: Equatable {

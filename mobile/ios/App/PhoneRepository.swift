@@ -108,6 +108,9 @@ final class PhoneRepository: @unchecked Sendable {
         lock.withLock { settings.cleanupModel ?? "" }
     }
 
+    /// Whether a dictation can become text. It looks at sizes and saved checks only, so it can run just before a recording.
+    var speechReady: Bool { catalog.models().contains { $0.id == selectedModel && $0.status == .ready } }
+
     func snapshot() async -> PhoneSnapshot {
         await Task.detached { [self] in
             let models = catalog.models()

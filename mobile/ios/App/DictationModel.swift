@@ -26,6 +26,8 @@ final class DictationModel {
     private(set) var result = ""
     private(set) var recoverable = false
     private(set) var busy = false
+    /// No speech model is ready, so nothing was recorded.
+    private(set) var needsModel = false
     var notice = ""
     /// Called after a finished dictation is kept in the phone history.
     var kept: (@MainActor () -> Void)?
@@ -47,6 +49,7 @@ final class DictationModel {
     }
 
     func open(url: URL) async {
+        needsModel = false
         let requested: FlowSession
         do { requested = try store.request(for: url) }
         catch { notice = error.localizedDescription; return }
@@ -61,6 +64,9 @@ final class DictationModel {
             machine = try Dictation(maxMinutes: 5)
             result = ""
             notice = ""
+            // Asked before the microphone opens: words spoken without a model would be lost.
+            needsModel = !repository.speechReady
+            if needsModel { abort(failure: keyboardNotice("ENGINE_NO_MODEL")); return }
             if AVAudioApplication.shared.recordPermission != .granted {
                 guard await AVAudioApplication.requestRecordPermission() else {
                     throw MobileError.Failed(detail: "Allow the microphone in Settings.")
@@ -337,6 +343,7 @@ func keyboardNotice(_ code: String) -> String {
     switch code {
     case "ENGINE_NO_SPEECH": "No speech heard"
     case "ENGINE_CRASHED": "Transcription failed. Open Hushpen to retry."
+    case "ENGINE_NO_MODEL": "Download a speech model in Hushpen."
     case "CAPTURE_FAILED": "Microphone stopped. Try again."
     case "BACKGROUND_TIME": "Hushpen ran out of time. Try again."
     default: "Dictation failed. Try again."

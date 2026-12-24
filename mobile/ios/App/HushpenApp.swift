@@ -49,7 +49,7 @@ struct HushpenApp: App {
         WindowGroup {
             Group {
                 if let runtime = app.runtime {
-                    RootView(runtime: runtime, incomingURL: app.incomingURL)
+                    RootView(runtime: runtime, incomingURL: $app.incomingURL)
                 } else {
                     LaunchView(loading: app.loading, notice: app.notice) { Task { await app.load() } }
                         .task { await app.load() }

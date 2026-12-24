@@ -213,6 +213,7 @@ final class AppTests: XCTestCase {
     func testKeyboardNoticesUsePlainWordsForEveryFailure() {
         XCTAssertEqual(keyboardNotice("ENGINE_NO_SPEECH"), "No speech heard")
         XCTAssertEqual(keyboardNotice("ENGINE_CRASHED"), "Transcription failed. Open Hushpen to retry.")
+        XCTAssertEqual(keyboardNotice("ENGINE_NO_MODEL"), "Download a speech model in Hushpen.")
         XCTAssertEqual(keyboardNotice("CAPTURE_FAILED"), "Microphone stopped. Try again.")
         XCTAssertEqual(keyboardNotice("BACKGROUND_TIME"), "Hushpen ran out of time. Try again.")
         XCTAssertEqual(keyboardNotice("anything else"), "Dictation failed. Try again.")
