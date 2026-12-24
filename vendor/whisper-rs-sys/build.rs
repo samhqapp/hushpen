@@ -300,10 +300,22 @@ fn main() {
         config.define("GGML_METAL", "OFF");
     }
 
+    // Hushpen: with MSVC the cmake crate always builds the Release config, gives its flags
+    // (the static runtime too) only to the config named by CMAKE_BUILD_TYPE, and drops the
+    // optimizer flags on the way (cmake-rs issue 240). So every profile names Release there
+    // and gets the normal Release flags back.
+    let msvc = target.contains("msvc");
+    if msvc {
+        for flag in ["/O2", "/Ob2", "/DNDEBUG"] {
+            config.cflag(flag).cxxflag(flag);
+        }
+    }
+
     if cfg!(debug_assertions) || cfg!(feature = "force-debug") {
         // debug builds are too slow to even remotely be usable,
         // so we build with optimizations even in debug mode
-        config.define("CMAKE_BUILD_TYPE", "RelWithDebInfo");
+        let build_type = if msvc { "Release" } else { "RelWithDebInfo" };
+        config.define("CMAKE_BUILD_TYPE", build_type);
         config.cxxflag("-DWHISPER_DEBUG");
     } else {
         // we're in release mode, explicitly set to release mode

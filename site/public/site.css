@@ -26,7 +26,7 @@ html { scroll-behavior: smooth; scroll-padding-top: 84px; }
 .nav nav a:active { transform: scale(.95); transition-duration: .1s; }
 .nav .ind { position: absolute; left: 0; top: 0; height: 34px; border-radius: 10px; background: #fff; box-shadow: 0 0 0 .5px rgba(0, 0, 0, .07), 0 2px 6px -2px rgba(0, 0, 0, .16); opacity: 0; transition: transform .55s var(--spring), width .55s var(--spring), opacity .25s, background-color .3s; }
 .nav.scrolled .ind { background: rgba(0, 0, 0, .06); box-shadow: none; }
-.dlw { display: flex; }
+.dlw { display: flex; gap: 10px; }
 .nav .dl { display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 15px 0 13px; border-radius: 10px; background: #000; color: #fff; font: 600 14px/1 var(--sans); letter-spacing: -.01em; white-space: nowrap; transition: transform .35s var(--spring), background-color .2s; }
 .nav .dl:hover { background: #2C2C2E; }
 .nav .dl:active, .nav .dl.going { transform: scale(.96); transition-duration: .1s; }
@@ -72,7 +72,6 @@ html[data-os^="linux"] .dl-ap { width: 15px; height: 16px; margin-top: -1px; }
 .h-meta a:hover, .bigicon .meta a:hover { color: var(--ink); text-decoration-color: currentColor; }
 
 /* Hero desktop scenes: a 1184 by 700 stage, zoomed to fit (site.js) and cropped at the sides on phones */
-.hv { margin-top: 56px; border-radius: 26px; animation: in 1s var(--ease) .15s both; }
 .desk { --fit: 1184px; position: relative; height: 700px; border-radius: 26px; overflow: hidden; background: #8EC5F2 url(assets/wall-blossom.webp) center / cover no-repeat; box-shadow: 0 0 0 .5px var(--line), 0 40px 90px -50px rgba(20, 40, 90, .55); }
 .desk > .mb { position: relative; z-index: 3; }
 .dk-fb { position: absolute; left: 50%; bottom: 44px; z-index: 6; height: 48px; translate: -50% 0; }
@@ -516,7 +515,6 @@ h2 span { color: var(--ink3); }
   .hero { padding-top: 48px; }
   .bk1, .ghb { --bh: 54px; }
   .h-cta { align-self: stretch; } .h-cta > a { flex: 1 1 auto; justify-content: center; }
-  .hv { margin-top: 40px; }
   .ww { margin-top: 36px; }
   .sh h2, .h2 { font-size: 34px; }
   .t { padding: 20px; border-radius: 22px; }

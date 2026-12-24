@@ -243,7 +243,7 @@ impl Models {
         if let Err(error) = self
             .storage
             .settings
-            .set_internal(EXPANDED, json!(expanded))
+            .set_internal_later(EXPANDED, json!(expanded))
         {
             log::warn!("MODELS_IN_USE could not save {EXPANDED}: {error}");
         }

@@ -21,7 +21,7 @@ use hushpen_store::model_files;
 use serde_json::{Map, Value};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 /// The longest wait for the next piece of audio: a cold model load and one long sentence on a
@@ -55,7 +55,8 @@ impl VoiceModel {
 
 struct State {
     client: Option<TtsClient>,
-    /// The load the running worker was last given.
+    /// The load the running worker was last given. `None` after a failed one, so the next read
+    /// asks for the model again.
     applied: Option<TtsSpec>,
     idle_secs: u64,
     local_models_allowed: bool,
@@ -65,7 +66,13 @@ pub struct TtsHost {
     models_dir: PathBuf,
     log_path: PathBuf,
     program: PathBuf,
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
+}
+
+fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
+    state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 impl TtsHost {
@@ -79,12 +86,12 @@ impl TtsHost {
             models_dir: data.tts_models_dir(),
             log_path: data.tts_log_path(),
             program,
-            state: Mutex::new(State {
+            state: Arc::new(Mutex::new(State {
                 local_models_allowed: true,
                 client: None,
                 applied: None,
                 idle_secs: hushpen_core::tts_protocol::DEFAULT_IDLE_SECS,
-            }),
+            })),
         }
     }
 
@@ -96,10 +103,8 @@ impl TtsHost {
         })
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    fn lock(&self) -> MutexGuard<'_, State> {
+        lock(&self.state)
     }
 
     /// The worker's status, or `None` while none runs.
@@ -170,12 +175,17 @@ impl TtsHost {
             .clone();
         if state.applied.as_ref() != Some(&wanted) {
             state.applied = Some(wanted.clone());
-            let handle = client.load_model(wanted);
+            let handle = client.load_model(wanted.clone());
+            let shared = Arc::clone(&self.state);
             // The wait must not block the caller; the outcome needs a log line.
             std::thread::spawn(move || match handle.wait() {
                 Ok(done) => log::info!("TTS_MODEL_LOADED model={} ms={}", done.model, done.ms),
                 Err(failure) => {
                     log::warn!("TTS_MODEL_FAILED {} {}", failure.code, failure.detail);
+                    let mut state = lock(&shared);
+                    if state.applied.as_ref() == Some(&wanted) {
+                        state.applied = None;
+                    }
                 }
             });
         }
@@ -314,14 +324,12 @@ fn updating(models_dir: &Path, model: VoiceModel) -> bool {
         .is_some_and(|entry| crate::models::files::is_update(&models_dir.join(model.id()), entry))
 }
 
-/// The worker's code as a Read aloud code. The worker's own code stays in the detail.
+/// The worker's code as a Read aloud code. The worker's own code stays in the detail. Never
+/// `SPEECH_UNAVAILABLE`, which asks for a download: a job runs only with the model on disk.
 fn speech_error(failure: &Failure) -> SpeechError {
     let code = match failure.code.as_str() {
         error::SPEECH_VOICE_MISSING => error::SPEECH_VOICE_MISSING,
         error::SPEECH_NO_TEXT => error::SPEECH_NO_TEXT,
-        error::TTS_UNAVAILABLE | error::TTS_LOAD_FAILED | error::TTS_NO_MODEL => {
-            error::SPEECH_UNAVAILABLE
-        }
         _ => error::SPEECH_FAILED,
     };
     SpeechError::new(code, format!("{} {}", failure.code, failure.detail))
@@ -586,13 +594,51 @@ mod tests {
         host.shutdown();
     }
 
+    /// A worker that dies while it loads the model. The supervisor starts it again without a
+    /// model, so the next read must ask for the model once more.
+    #[cfg(unix)]
+    #[test]
+    fn a_crash_while_the_model_loads_does_not_stop_the_next_load() {
+        use std::os::unix::fs::PermissionsExt;
+        let data_dir = tempfile::tempdir().unwrap();
+        let data = DataDir::open(data_dir.path()).unwrap();
+        stamped_model(&data.tts_models_dir(), VoiceModel::Kokoro);
+        let ready = data_dir.path().join("ready");
+        let message = serde_json::json!({"type": "ready", "version": "test",
+            "protocol": hushpen_core::tts_protocol::TTS_PROTOCOL_VERSION});
+        let mut file = std::fs::File::create(&ready).unwrap();
+        hushpen_core::protocol::write_json(&mut file, &message).unwrap();
+        let program = data_dir.path().join("dies-while-loading");
+        let script = format!("#!/bin/sh\ncat '{}'\nsleep 0.3\nexit 1\n", ready.display());
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let host = Arc::new(TtsHost::with_program(&data, program));
+        let refused = host
+            .engine(VoiceModel::Kokoro)
+            .speak("Hello.", None, 1.0)
+            .unwrap_err();
+        assert_eq!(refused.code, error::SPEECH_FAILED);
+        assert!(
+            refused.detail.starts_with(error::TTS_CRASHED),
+            "{refused:?}"
+        );
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while host.lock().applied.is_some() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(host.lock().applied.is_none(), "the next read loads again");
+        host.shutdown();
+    }
+
     #[test]
     fn worker_codes_become_read_aloud_codes() {
         let cases = [
             (error::SPEECH_VOICE_MISSING, error::SPEECH_VOICE_MISSING),
             (error::SPEECH_NO_TEXT, error::SPEECH_NO_TEXT),
-            (error::TTS_LOAD_FAILED, error::SPEECH_UNAVAILABLE),
-            (error::TTS_UNAVAILABLE, error::SPEECH_UNAVAILABLE),
+            (error::TTS_LOAD_FAILED, error::SPEECH_FAILED),
+            (error::TTS_UNAVAILABLE, error::SPEECH_FAILED),
+            (error::TTS_NO_MODEL, error::SPEECH_FAILED),
             (error::TTS_CRASHED, error::SPEECH_FAILED),
         ];
         for (worker, speech) in cases {

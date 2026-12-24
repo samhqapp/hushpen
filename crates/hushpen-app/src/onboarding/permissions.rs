@@ -5,6 +5,7 @@ use super::{Mode, Onboarding};
 use crate::hook;
 use gpui_kit::{App, Context};
 use hushpen_core::onboarding::{Session, Step};
+use hushpen_core::os::Os;
 use hushpen_core::permission::{self, Access, Action, Check, CheckId, Facts, Permission};
 use std::time::Duration;
 
@@ -109,7 +110,20 @@ impl Onboarding {
         self.follows.retain(|permission| {
             accessibility_missing && access.get(*permission) != Access::Granted
         });
-        cx.notify();
+        // This runs every second in every window in use, and the whole window draws again on
+        // each notify, so an unchanged read stays silent.
+        let seen: Vec<_> = self
+            .rows(cx)
+            .into_iter()
+            .map(|row| {
+                let hint = row.id.permission().and_then(|each| self.hint(each));
+                (row, hint)
+            })
+            .collect();
+        if seen != self.seen {
+            self.seen = seen;
+            cx.notify();
+        }
     }
 
     /// The user came back to Hushpen, often from System Settings: the rows show the state now.
@@ -316,7 +330,11 @@ impl Onboarding {
             self.guide.follow(pane);
         }
         self.notice = opened.and_then(Result::err).map(|_| {
-            "System Settings could not be opened. Open Privacy and Security yourself.".to_owned()
+            match self.platform {
+                Os::Windows => "Settings could not be opened. Open Privacy & security yourself.",
+                _ => "System Settings could not be opened. Open Privacy and Security yourself.",
+            }
+            .to_owned()
         });
         cx.notify();
     }

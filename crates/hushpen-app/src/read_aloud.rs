@@ -9,13 +9,14 @@ pub mod panel;
 use crate::history::export::{default_directory, shown_path};
 use crate::history::save_dialog;
 use crate::hook;
-use crate::models::Spawner;
+use crate::models::{Models, Spawner};
 use crate::storage::Storage;
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle};
 use hushpen_audio::Player;
+use hushpen_core::catalog::ModelKind;
 use hushpen_core::error::{
     HISTORY_WRITE_FAILED, SPEECH_NO_TEXT, SPEECH_TEXT_TOO_LONG, SPEECH_TEXT_UNREADABLE,
     SPEECH_UNAVAILABLE, SPEECH_VOICE_MISSING,
@@ -24,6 +25,7 @@ use hushpen_core::kokoro::{
     DEFAULT_MIX_WEIGHT, DEFAULT_VOICE, KokoroVoice, MIX_MAX_VOICES, MIX_WEIGHTS, VOICES, VoiceMix,
     find_voice,
 };
+use hushpen_core::models::ModelState;
 use hushpen_speech::{
     MAX_SPEED, MIN_SPEED, SAMPLE_RATE, SpeechEngine, SpeechError, SpeechEvent, TextFormat, Voice,
     prepare, read_text_file, synthesize,
@@ -375,6 +377,21 @@ impl ReadAloud {
         if matches!(self.voices, Some(Err(_))) {
             self.load_voices(cx);
         }
+    }
+
+    /// Asks Kokoro again as soon as a voice model is ready, so the read-aloud shortcut works
+    /// before anyone opens Read aloud.
+    pub fn follow_models(&mut self, models: &Entity<Models>, cx: &mut Context<Self>) {
+        let mut ready = false;
+        cx.observe(models, move |me, models, cx| {
+            let (_, voices) = models.read(cx).of_kind(ModelKind::Voice);
+            let now = voices.iter().any(|row| row.state == ModelState::Ready);
+            if now && !ready {
+                me.refresh(cx);
+            }
+            ready = now;
+        })
+        .detach();
     }
 
     pub fn menu(&self) -> Option<Menu> {

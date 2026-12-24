@@ -2,6 +2,12 @@
 // (Q8_0 weights, 256 frames, 4 layers of matmul, GELU, add, norm and softmax), on the first GPU
 // device ggml sees or on the CPU. The app runs it once per GPU list to pick the fastest device.
 
+// The cmake crate can drop every Release flag with MSVC, /O2 and NDEBUG together, and speech then
+// runs many times slower with no other sign. build.rs passes them back.
+#if defined(_MSC_VER) && !defined(NDEBUG)
+#error "whisper.cpp is built without its Release flags: see the msvc block in build.rs"
+#endif
+
 #include "parakeet.h"
 
 #include "ggml.h"

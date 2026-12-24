@@ -671,7 +671,7 @@ fn this_computer_row(
     } else if cfg!(target_os = "macos") {
         "This Mac"
     } else {
-        "This computer"
+        hushpen_core::os::Os::current().name()
     };
     let reading = Reading {
         word: if off { "Off" } else { "Ready" },

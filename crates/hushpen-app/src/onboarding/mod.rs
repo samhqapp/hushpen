@@ -28,7 +28,7 @@ use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui_kit::{App, Context, Entity, FocusHandle};
 use hushpen_core::dictation::AppEvent;
 use hushpen_core::onboarding::{self as rules, KeyGate, MicVerdict, Session, Start, Step};
-use hushpen_core::permission::Permission;
+use hushpen_core::permission::{Check, Permission};
 use hushpen_core::shortcut::{Platform, Slot};
 use serde_json::{Value, json};
 use std::rc::Rc;
@@ -103,6 +103,8 @@ pub struct Onboarding {
     /// The permissions whose pane click opened the Accessibility pane instead, so the row shows
     /// [`FOLLOWS_HINT`].
     follows: Vec<Permission>,
+    /// The permission rows and their hints as of the last read.
+    seen: Vec<(Check, Option<&'static str>)>,
     /// The Accessibility prompt that is still being waited for.
     accessibility_wait: Option<AccessibilityWait>,
     allow_clicks: u64,
@@ -219,6 +221,7 @@ impl Onboarding {
             notice: None,
             stale: Vec::new(),
             follows: Vec::new(),
+            seen: Vec::new(),
             accessibility_wait: None,
             allow_clicks: 0,
             messages,

@@ -209,6 +209,10 @@ fn repair(path: &Path) -> io::Result<Option<u64>> {
     let (Ok(riff), Ok(data)) = (u32::try_from(end - 8), u32::try_from(data_bytes)) else {
         return Ok(None);
     };
+    // Most files were closed well. A flush to the disk for each would slow every start.
+    if (layout.riff_size, layout.data_size, length) == (riff, data, end) {
+        return Ok(Some(data_bytes / BYTES_PER_SAMPLE));
+    }
     file.seek(SeekFrom::Start(4))?;
     file.write_all(&riff.to_le_bytes())?;
     file.seek(SeekFrom::Start(layout.data_size_at))?;
@@ -220,6 +224,8 @@ fn repair(path: &Path) -> io::Result<Option<u64>> {
 struct Layout {
     data_start: u64,
     data_size_at: u64,
+    riff_size: u32,
+    data_size: u32,
 }
 
 fn read_layout(file: &mut File) -> io::Result<Option<Layout>> {
@@ -235,7 +241,8 @@ fn read_layout(file: &mut File) -> io::Result<Option<Layout>> {
         if file.read_exact(&mut chunk).is_err() {
             return Ok(None);
         }
-        let size = u64::from(u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]));
+        let data_size = u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
+        let size = u64::from(data_size);
         match &chunk[0..4] {
             b"fmt " => {
                 let mut body = vec![0u8; size.min(64) as usize];
@@ -251,6 +258,8 @@ fn read_layout(file: &mut File) -> io::Result<Option<Layout>> {
                 return Ok(format_ok.then_some(Layout {
                     data_start: position + 8,
                     data_size_at: position + 4,
+                    riff_size: u32::from_le_bytes([head[4], head[5], head[6], head[7]]),
+                    data_size,
                 }));
             }
             _ => {}
@@ -451,6 +460,7 @@ mod tests {
         assert_eq!(first.recovered, second.recovered);
         assert_eq!(first.recovered[0].duration_ms, 2_000);
         assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(mtime_ms(&path), now, "nothing was written");
     }
 
     #[test]

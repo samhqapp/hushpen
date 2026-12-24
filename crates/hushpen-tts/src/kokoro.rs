@@ -60,7 +60,8 @@ impl Backend for SherpaBackend {
             .inspect_err(|problem| eprintln!("hushpen-tts: {problem}"))
             .ok()
             .map(Arc::new);
-        let model = model_file::runnable(&spec.dir.join(MODEL_FILE)).map_err(failed)?;
+        let threads = i32::try_from(spec.threads).unwrap_or(i32::MAX).max(1);
+        let model = model_file::runnable(&spec.dir.join(MODEL_FILE), threads).map_err(failed)?;
         let voices = spec.dir.join(VOICES_FILE);
         let mut session = KokoroSession {
             api,
@@ -70,7 +71,7 @@ impl Backend for SherpaBackend {
                 .dir
                 .parent()
                 .map_or_else(|| spec.dir.join(MIX_DIR), |tts| tts.join(MIX_DIR)),
-            threads: i32::try_from(spec.threads).unwrap_or(i32::MAX),
+            threads,
             tts: None,
             loaded: voices.clone(),
             voices,

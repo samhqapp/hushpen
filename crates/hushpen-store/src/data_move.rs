@@ -47,7 +47,7 @@ pub fn move_data(current: &Path, target: &Path, default: &Path) -> Result<Report
             Ok(report)
         }
         Err(error) => {
-            clean_target(&target, &kept);
+            clean_target(&current, &target, &kept);
             Err(error)
         }
     }
@@ -156,11 +156,7 @@ fn guard_target(current: &Path, target: &Path) -> Result<()> {
     }
     // Empty is fine, and so are the two files the move machinery owns: our
     // marker and the pointer (a move back to the default folder meets both).
-    let entries: Vec<_> = fs::read_dir(target)
-        .map_err(|e| failed(target, "could not read the folder", e))?
-        .filter_map(std::result::Result::ok)
-        .map(|entry| entry.file_name())
-        .collect();
+    let entries: Vec<_> = list(target)?.iter().map(fs::DirEntry::file_name).collect();
     if entries
         .iter()
         .any(|name| name != MARKER_NAME && name != "location.json")
@@ -190,15 +186,19 @@ fn parse_product(bytes: &[u8]) -> Option<String> {
     Some(value.get("product")?.as_str()?.to_string())
 }
 
+/// Every entry of a folder, or an error. An entry the system could not read must stop the move:
+/// skipped, it would be missing from the copy and from the check, and then be deleted.
+fn list(dir: &Path) -> Result<Vec<fs::DirEntry>> {
+    fs::read_dir(dir)
+        .and_then(Iterator::collect)
+        .map_err(|e| failed(dir, "could not read the folder", e))
+}
+
 fn pre_existing(target: &Path) -> Result<BTreeSet<std::ffi::OsString>> {
-    match fs::read_dir(target) {
-        Ok(entries) => Ok(entries
-            .filter_map(std::result::Result::ok)
-            .map(|entry| entry.file_name())
-            .collect()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeSet::new()),
-        Err(error) => Err(failed(target, "could not read the folder", error)),
+    if !target.exists() {
+        return Ok(BTreeSet::new());
     }
+    Ok(list(target)?.iter().map(fs::DirEntry::file_name).collect())
 }
 
 fn copy_tree(from: &Path, to: &Path) -> Result<Report> {
@@ -208,8 +208,7 @@ fn copy_tree(from: &Path, to: &Path) -> Result<Report> {
 }
 
 fn copy_into(dir: &Path, root: &Path, target_root: &Path, report: &mut Report) -> Result<()> {
-    let entries = fs::read_dir(dir).map_err(|e| failed(dir, "could not read the folder", e))?;
-    for entry in entries.filter_map(std::result::Result::ok) {
+    for entry in list(dir)? {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
         let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
@@ -279,8 +278,7 @@ fn verify(current: &Path, target: &Path, report: &Report) -> Result<()> {
 }
 
 fn count_tree(dir: &Path, root: &Path, files: &mut u64, bytes: &mut u64) -> Result<()> {
-    let entries = fs::read_dir(dir).map_err(|e| failed(dir, "could not read the folder", e))?;
-    for entry in entries.filter_map(std::result::Result::ok) {
+    for entry in list(dir)? {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
         if is_journal(&name) || (dir == root && skipped_top(&name)) {
@@ -317,14 +315,19 @@ fn hash(path: &Path) -> Result<[u8; 32]> {
     Ok(Sha256::digest(&bytes).into())
 }
 
-/// Removes what the move copied into `target`, keeping what was there before.
-fn clean_target(target: &Path, kept: &BTreeSet<std::ffi::OsString>) {
-    if let Ok(entries) = fs::read_dir(target) {
-        for entry in entries.filter_map(std::result::Result::ok) {
-            if kept.contains(&entry.file_name()) {
+/// Removes what the move copied into `target`: the names that `current` holds and the marker.
+/// What was there before stays, and so does anything another program wrote there meanwhile.
+fn clean_target(current: &Path, target: &Path, kept: &BTreeSet<std::ffi::OsString>) {
+    if let Ok(entries) = fs::read_dir(current) {
+        let copied = entries
+            .filter_map(std::result::Result::ok)
+            .map(|entry| entry.file_name())
+            .chain([MARKER_NAME.into()]);
+        for name in copied {
+            if kept.contains(&name) {
                 continue;
             }
-            let path = entry.path();
+            let path = target.join(name);
             if path.is_dir() {
                 let _ = fs::remove_dir_all(&path);
             } else {
@@ -381,4 +384,26 @@ fn restore_pointer(current: &Path, default: &Path) {
 
 fn failed(path: &Path, step: &str, error: impl std::fmt::Display) -> Error {
     Error::MoveFailed(format!("{}: {step}: {error}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleaning_up_a_failed_move_keeps_files_that_another_program_wrote() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (current, target) = (tmp.path().join("current"), tmp.path().join("target"));
+        for path in [
+            current.join("history/history.db"),
+            target.join("history/history.db"),
+            target.join(MARKER_NAME),
+            target.join("photo.jpg"),
+        ] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"x").unwrap();
+        }
+        clean_target(&current, &target, &BTreeSet::new());
+        assert_eq!(pre_existing(&target).unwrap(), ["photo.jpg".into()].into());
+    }
 }

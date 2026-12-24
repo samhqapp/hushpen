@@ -512,7 +512,8 @@ impl Backend for CpalBackend {
         epoch: Instant,
     ) -> Result<Opened, CaptureError> {
         let device = self.device(selection)?;
-        let config = device.default_input_config()?;
+        let (device, config) =
+            crate::host::with_config(self.host(), device, |device| device.default_input_config())?;
         let stream = build_stream(&device, &config, route, last_data, epoch)?;
         Ok(Opened {
             stream: Box::new(CpalStream(stream)),
@@ -615,8 +616,7 @@ where
             sink.frames(rate, channels, data);
         },
         move |error| {
-            use cpal::ErrorKind::{DeviceChanged, RealtimeDenied, Xrun};
-            if matches!(error.kind(), DeviceChanged | Xrun | RealtimeDenied) {
+            if crate::host::stream_goes_on(&error) {
                 log::debug!("microphone stream: {error}");
             } else {
                 on_error.report(error.into());

@@ -79,8 +79,8 @@ pub mod chrome {
         WINDOW_MINIMIZE_GLYPH = 0x8F5B00FF, "window-minimize-glyph";
     });
 
-    /// The solid Linux sidebar as `0xRRGGBB`. macOS has no sidebar fill: the native sidebar
-    /// material behind the window content shows through.
+    /// The solid Linux and Windows sidebar as `0xRRGGBB`. macOS has no sidebar fill: the native
+    /// sidebar material behind the window content shows through.
     pub const SIDEBAR_SOLID_DARK: u32 = super::dark::SIDEBAR >> 8;
     pub const SIDEBAR_SOLID_LIGHT: u32 = super::light::SIDEBAR >> 8;
 
@@ -91,7 +91,7 @@ pub mod chrome {
         Native,
         /// A translucent fill over what is behind the window (Linux with a compositor).
         Blurred,
-        /// The solid fill (Linux without a compositor).
+        /// The solid fill (Windows, and Linux without a compositor).
         Solid,
     }
 
@@ -131,11 +131,12 @@ pub mod chrome {
     }
 
     /// The sidebar look for a compositing state. macOS always has the native material; Linux is
-    /// translucent with a compositor and solid without one.
+    /// translucent with a compositor and solid without one; Windows is always solid.
     pub fn sidebar_for(compositor: bool) -> Sidebar {
-        if hushpen_core::os::Os::current() == hushpen_core::os::Os::Mac {
+        let os = hushpen_core::os::Os::current();
+        if os == hushpen_core::os::Os::Mac {
             Sidebar::Native
-        } else if compositor {
+        } else if os.capabilities(false, compositor).translucent {
             Sidebar::Blurred
         } else {
             Sidebar::Solid
@@ -1009,13 +1010,14 @@ mod tests {
     #[test]
     fn the_sidebar_look_follows_the_platform_and_the_compositor() {
         use chrome::Sidebar;
-        if hushpen_core::os::Os::current() == hushpen_core::os::Os::Mac {
-            assert_eq!(chrome::sidebar_for(true), Sidebar::Native);
-            assert_eq!(chrome::sidebar_for(false), Sidebar::Native);
-        } else {
-            assert_eq!(chrome::sidebar_for(true), Sidebar::Blurred);
-            assert_eq!(chrome::sidebar_for(false), Sidebar::Solid);
-        }
+        use hushpen_core::os::Os;
+        let (composited, plain) = match Os::current() {
+            Os::Mac => (Sidebar::Native, Sidebar::Native),
+            Os::Windows => (Sidebar::Solid, Sidebar::Solid),
+            _ => (Sidebar::Blurred, Sidebar::Solid),
+        };
+        assert_eq!(chrome::sidebar_for(true), composited);
+        assert_eq!(chrome::sidebar_for(false), plain);
         assert!(Sidebar::Native.see_through());
         assert!(Sidebar::Blurred.see_through());
         assert!(!Sidebar::Solid.see_through());
@@ -1036,7 +1038,7 @@ mod tests {
             assert!(!chrome::set_compositor(false, cx), "no change, no repaint");
             assert!(chrome::set_compositor(true, cx));
             assert!(chrome::compositor(cx));
-            assert_eq!(chrome::sidebar(cx), chrome::Sidebar::Blurred);
+            assert_eq!(chrome::sidebar(cx), chrome::sidebar_for(true));
             assert!(!chrome::set_compositor(true, cx));
         });
     }

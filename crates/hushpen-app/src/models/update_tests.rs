@@ -277,6 +277,64 @@ fn opening_models_does_not_touch_a_model_that_never_had_an_update(cx: &mut TestA
     assert_eq!(row(cx, &rig), (ModelState::NotDownloaded, false));
 }
 
+/// Kokoro, which has no model until the switch goes on.
+struct Kokoro(AtomicBool);
+
+impl hushpen_speech::SpeechEngine for Kokoro {
+    fn voices(&self) -> Result<Vec<hushpen_speech::Voice>, hushpen_speech::SpeechError> {
+        if self.0.load(Ordering::Relaxed) {
+            return Ok(Vec::new());
+        }
+        Err(hushpen_speech::SpeechError::new(
+            hushpen_core::error::SPEECH_UNAVAILABLE,
+            "no model",
+        ))
+    }
+
+    fn speak(
+        &self,
+        _: &str,
+        _: Option<&str>,
+        _: f32,
+    ) -> Result<hushpen_speech::Pcm, hushpen_speech::SpeechError> {
+        unreachable!("nothing is read")
+    }
+}
+
+#[gpui_kit::test]
+fn read_aloud_can_speak_as_soon_as_its_model_is_downloaded(cx: &mut TestAppContext) {
+    use crate::read_aloud::{Parts, ReadAloud};
+    cx.update(gpui_kit::init);
+    let rig = testkit::rig(cx, catalog(), fetching(&Arc::default()), |storage| {
+        std::fs::create_dir_all(storage.data.tts_models_dir().join("voice")).unwrap();
+    });
+    settle(cx, &rig);
+    let kokoro = Arc::new(Kokoro(AtomicBool::new(false)));
+    let parts = Parts {
+        storage: Rc::clone(&rig.storage),
+        kokoro: kokoro.clone(),
+        spawn: Rc::new(|job| {
+            job();
+            Ok(())
+        }),
+        silent: true,
+    };
+    let read = cx
+        .add_empty_window()
+        .update(|window, cx| gpui_kit::AppContext::new(cx, |cx| ReadAloud::new(parts, window, cx)));
+    read.update(cx, |read, cx| read.follow_models(&rig.models, cx));
+    cx.run_until_parked();
+    assert!(read.read_with(cx, |read, _| read.needs_model()));
+
+    kokoro.0.store(true, Ordering::Relaxed);
+    rig.models
+        .update(cx, |models, cx| models.download("voice", cx))
+        .unwrap();
+    settle(cx, &rig);
+    assert_eq!(row(cx, &rig), (ModelState::Ready, false));
+    assert!(!read.read_with(cx, |read, _| read.needs_model()));
+}
+
 #[test]
 fn the_status_word_is_updating_with_the_percent_and_never_red() {
     let palette = crate::theme::Palette::of(crate::theme::Appearance::Dark);

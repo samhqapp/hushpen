@@ -79,6 +79,7 @@ fn every_event() -> Vec<AppEvent> {
     vec![
         AppEvent::HoldDown,
         AppEvent::HoldArm,
+        AppEvent::HoldTyped,
         AppEvent::HoldUp,
         AppEvent::HandsFreeToggle,
         AppEvent::HomeToggle,
@@ -141,10 +142,11 @@ fn variant_index(event: &AppEvent) -> usize {
         AppEvent::Recover => 19,
         AppEvent::PartialText { .. } => 20,
         AppEvent::CleanSelection => 21,
+        AppEvent::HoldTyped => 22,
     }
 }
 
-const VARIANTS: usize = 22;
+const VARIANTS: usize = 23;
 
 fn start_effects(session: u64) -> Vec<Effect> {
     vec![Effect::StartCapture { session }, Effect::Cue(Cue::Start)]
@@ -373,7 +375,7 @@ fn every_state_and_event_pair_has_an_asserted_outcome() {
         }
     }
     assert_eq!(pairs, State::ALL.len() * VARIANTS);
-    assert_eq!(pairs, 176);
+    assert_eq!(pairs, 184);
 }
 
 #[test]
@@ -834,6 +836,26 @@ fn a_second_press_after_a_real_hold_is_not_a_double_tap() {
     assert_eq!(m.state(), State::Idle);
     handle(&mut m, AppEvent::HoldDown, 950);
     assert_eq!(m.mode(), Mode::Hold);
+}
+
+#[test]
+fn typing_two_characters_with_the_hold_key_records_nothing_and_is_no_double_tap() {
+    for mut m in [machine(), hold_off()] {
+        for start in [0, 200] {
+            handle(&mut m, AppEvent::HoldDown, start);
+            handle(&mut m, AppEvent::HoldTyped, start + 60);
+            assert_eq!(m.state(), State::Idle);
+            assert!(handle(&mut m, AppEvent::HoldUp, start + 100).is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_slip_on_a_character_key_does_not_end_a_running_dictation() {
+    let mut m = machine();
+    handle(&mut m, AppEvent::HoldDown, 0);
+    assert!(handle(&mut m, AppEvent::HoldTyped, 1_500).is_empty());
+    assert_eq!(m.state(), State::Listening);
 }
 
 fn hold_off() -> DictationMachine {

@@ -13,6 +13,7 @@ pub mod permissions;
 pub mod reduce_motion;
 pub mod restart;
 pub mod spell;
+pub mod start_error;
 pub mod tray_host;
 pub mod window;
 

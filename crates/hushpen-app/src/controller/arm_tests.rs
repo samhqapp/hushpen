@@ -90,6 +90,22 @@ fn a_tap_inside_the_window_is_a_tap_and_leaves_no_audio(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn a_character_typed_with_the_armed_key_starts_nothing_and_plays_nothing(cx: &mut TestAppContext) {
+    let rig = rig(cx, &["base"], "base");
+    let played = listen_for_cues(cx, &rig);
+    for start in [1_000, 1_200] {
+        send_at(cx, &rig, start, AppEvent::HoldArm).unwrap();
+        send_at(cx, &rig, start + 50, AppEvent::HoldTyped).unwrap();
+        send_at(cx, &rig, start + 90, AppEvent::HoldUp).unwrap();
+    }
+    past_the_window(cx);
+
+    assert_eq!(machine_state(cx, &rig), State::Idle);
+    assert!(played.lock().unwrap().is_empty());
+    assert!(session_wavs(&rig).is_empty());
+}
+
+#[gpui_kit::test]
 fn the_window_timer_does_nothing_after_the_chord_took_the_hold(cx: &mut TestAppContext) {
     let rig = rig(cx, &["base"], "base");
     let played = listen_for_cues(cx, &rig);

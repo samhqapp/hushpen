@@ -167,7 +167,8 @@ impl GlobalKeys {
     }
 
     /// Esc belongs to the pipeline while a session runs and to the focused app otherwise.
-    /// X11 grabs Esc only while `active`; macOS only listens, so Esc always reaches the app.
+    /// X11 and Windows keep Esc from the app while `active`; macOS only listens, so Esc always
+    /// reaches the app.
     pub fn set_session_active(&self, active: bool) {
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         self.inner.set_session_active(active);

@@ -183,6 +183,21 @@ mod platform {
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod platform {
+    #[cfg(windows)]
+    #[allow(unsafe_code)]
+    pub fn system() -> Option<(u64, u64)> {
+        use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+
+        let mut status = MEMORYSTATUSEX {
+            dwLength: size_of::<MEMORYSTATUSEX>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: the buffer is writable and names its own size.
+        unsafe { GlobalMemoryStatusEx(&raw mut status) }.ok()?;
+        Some((status.ullTotalPhys, status.ullAvailPhys))
+    }
+
+    #[cfg(not(windows))]
     pub fn system() -> Option<(u64, u64)> {
         None
     }
@@ -278,7 +293,6 @@ mod tests {
         );
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn this_system_and_this_process_have_readings() {
         let (total, available) = system().unwrap();

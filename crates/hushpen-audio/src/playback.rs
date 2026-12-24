@@ -440,9 +440,9 @@ fn open_output(track: &Arc<Mutex<Track>>) -> Result<cpal::Stream, String> {
     let device = host
         .default_output_device()
         .ok_or("there is no output device")?;
-    let config = device
-        .default_output_config()
-        .map_err(|error| error.to_string())?;
+    let (device, config) =
+        crate::host::with_config(&host, device, |device| device.default_output_config())
+            .map_err(|error| error.to_string())?;
     let mut stream_config = config.config();
     let (rate, channels) = (
         stream_config.sample_rate,
@@ -498,6 +498,9 @@ where
         },
         move |error| {
             log::debug!("playback output stream: {error}");
+            if crate::host::stream_goes_on(&error) {
+                return;
+            }
             let mut track = lock(&error_track);
             track.playing = false;
             track.error = Some("The sound output stopped.".into());

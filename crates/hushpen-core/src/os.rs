@@ -33,6 +33,17 @@ impl Os {
         }
     }
 
+    /// The name people know the system by.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Mac => "macOS",
+            Self::Linux => "Linux",
+            Self::Windows => "Windows",
+            Self::Ios => "iOS",
+            Self::Android => "Android",
+        }
+    }
+
     pub const fn capabilities(self, x11: bool, compositor: bool) -> Capabilities {
         match self {
             Self::Mac => Capabilities {
@@ -56,7 +67,8 @@ impl Os {
                 metal: false,
                 global_keys: true,
                 paste: true,
-                translucent: compositor,
+                // A see-through window lets the desktop show in the sidebar and at the edges.
+                translucent: false,
                 overlay_translucent: true,
             },
             Self::Ios | Self::Android => Capabilities {
@@ -120,7 +132,7 @@ mod tests {
                 let windows = Os::Windows.capabilities(x11, compositor);
                 assert_eq!(
                     (windows.translucent, windows.overlay_translucent),
-                    (compositor, true)
+                    (false, true)
                 );
             }
         }

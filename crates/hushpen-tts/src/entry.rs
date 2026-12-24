@@ -42,6 +42,7 @@ down.";
 
 /// Runs the worker. `args` are the arguments after the program name.
 pub fn worker_main(args: &[String]) -> ExitCode {
+    crate::model_file::use_session_options();
     match args.first().map(String::as_str) {
         Some("--version") => {
             println!("hushpen-tts {}", hushpen_core::BUILD_VERSION);

@@ -7,6 +7,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
+/// Marks the key events that Hushpen sends, so its own keyboard hook lets them pass.
+pub(crate) const OWN_KEYS: usize = 0x4855_5348;
+
 fn current() -> HKL {
     // SAFETY: these calls inspect the foreground thread and return its layout without changing focus.
     unsafe { GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), None)) }

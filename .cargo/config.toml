@@ -2,9 +2,16 @@
 xtask = "run -p xtask --locked --"
 
 [target.x86_64-pc-windows-msvc]
+# crt-static: Windows does not include VCRUNTIME140.dll and MSVCP140.dll, so a program that
+# needs them does not start on a PC without the Visual C++ Redistributable.
 rustflags = [
-    "-C", "target-feature=+avx2,+fma,+f16c,+bmi2",
+    "-C", "target-feature=+avx2,+fma,+f16c,+bmi2,+crt-static",
 ]
+
+[env]
+# The same static runtime for whisper.cpp and llama.cpp. Only MSVC builds read these.
+CMAKE_MSVC_RUNTIME_LIBRARY = "MultiThreaded"
+LLAMA_STATIC_CRT = "1"
 
 [target.x86_64-linux-android]
 # Clang's x86 CPU detection uses the NDK compiler runtime.
