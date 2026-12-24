@@ -10,21 +10,25 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Log
 import android.view.View
+import java.util.concurrent.Executors
 
 internal data class Pulse(val milliseconds: Long, val amplitude: Int)
 
+/** The sound and the vibration of a key. Android can take its time for both, so they never run on the thread that draws. */
 internal class KeyFeedback(view: View) {
     private val audio: AudioManager? = view.context.getSystemService(AudioManager::class.java)
-    private val vibrator: Vibrator? = motor(view.context)
-    private val amplitudes = vibrator?.hasAmplitudeControl() == true
-    private val clicks = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-        vibrator?.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK) == true
+    private val vibrator: Vibrator? by lazy { motor(view.context) }
+    private val amplitudes by lazy { vibrator?.hasAmplitudeControl() == true }
+    private val clicks by lazy {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            vibrator?.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK) == true
+    }
     private var primed = false
     private var volume = soundLevel(KeyboardPrefs().soundVolume)
 
     var prefs: KeyboardPrefs = KeyboardPrefs()
         set(value) {
-            if (value.sound && !primed) runCatching { audio?.loadSoundEffects() }
+            if (value.sound && !primed) beside { audio?.loadSoundEffects() }
             primed = value.sound
             volume = soundLevel(value.soundVolume)
             field = value
@@ -41,9 +45,9 @@ internal class KeyFeedback(view: View) {
     fun step() = vibrate(strength(prefs.hapticStrength))
     fun confirm() = vibrate(holdStrength(strength(prefs.hapticStrength)))
 
-    fun reject() {
+    fun reject() = play {
         val pulse = pulse(holdStrength(strength(prefs.hapticStrength)), amplitudes)
-        play(VibrationEffect.createWaveform(longArrayOf(0, pulse.milliseconds, 70, pulse.milliseconds), -1))
+        VibrationEffect.createWaveform(longArrayOf(0, pulse.milliseconds, 70, pulse.milliseconds), -1)
     }
 
     private fun press(effect: Int) {
@@ -51,43 +55,47 @@ internal class KeyFeedback(view: View) {
         vibrate(strength(prefs.hapticStrength))
     }
 
-    private fun vibrate(strength: Float) {
-        val pulse = pulse(strength, amplitudes)
-        play(
-            if (clicks) {
-                VibrationEffect.startComposition().addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, strength).compose()
-            } else {
-                VibrationEffect.createOneShot(pulse.milliseconds, pulse.amplitude)
-            },
-        )
+    private fun vibrate(strength: Float) = play {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && clicks) {
+            VibrationEffect.startComposition().addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, strength).compose()
+        } else {
+            val pulse = pulse(strength, amplitudes)
+            VibrationEffect.createOneShot(pulse.milliseconds, pulse.amplitude)
+        }
     }
 
     /**
      * Android takes a short pulse with no usage for touch feedback, and drops it while its own touch vibration is
      * off. The keyboard has its own switch, so from Android 13 on the pulse says that it is something else.
      */
-    private fun play(effect: VibrationEffect) {
+    private fun play(effect: () -> VibrationEffect) {
         if (!prefs.haptics) return
-        try {
+        beside {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                vibrator?.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_MEDIA))
+                vibrator?.vibrate(effect(), VibrationAttributes.createForUsage(VibrationAttributes.USAGE_MEDIA))
             } else {
-                vibrator?.vibrate(effect)
+                vibrator?.vibrate(effect())
             }
-        } catch (error: RuntimeException) {
-            Log.w("Hushpen", "Key vibration failed.", error)
         }
     }
 
     private fun sound(effect: Int) {
-        if (!prefs.sound || volume <= 0f) return
-        val manager = audio ?: return
-        runCatching {
-            if (manager.ringerMode == AudioManager.RINGER_MODE_NORMAL) manager.playSoundEffect(effect, volume)
+        val loud = volume
+        if (!prefs.sound || loud <= 0f) return
+        beside { if (audio?.ringerMode == AudioManager.RINGER_MODE_NORMAL) audio.playSoundEffect(effect, loud) }
+    }
+
+    private fun beside(work: () -> Unit) = Beside.execute {
+        try {
+            work()
+        } catch (error: RuntimeException) {
+            Log.w("Hushpen", "Key feedback failed.", error)
         }
     }
 
     companion object {
+        /** One thread for all of it, so the keys keep their order. */
+        private val Beside = Executors.newSingleThreadExecutor()
         private const val QUIETEST = .05f
 
         fun soundLevel(percent: Int): Float {
