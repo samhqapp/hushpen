@@ -175,7 +175,7 @@ interface KeyboardEditor {
     fun selectedText(): String
     fun replaceSelection(original: String, text: String): Boolean
     fun paste(text: String): Boolean
-    fun pasteImage(file: File, mime: String): Boolean
+    suspend fun pasteImage(file: File, mime: String): Boolean
 }
 
 /** What the return key shows for the focused editor. [HushpenInputMethod] decides what it does. */

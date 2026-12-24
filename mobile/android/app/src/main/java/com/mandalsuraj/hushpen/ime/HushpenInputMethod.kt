@@ -42,7 +42,7 @@ import com.mandalsuraj.hushpen.MainActivity
 import com.mandalsuraj.hushpen.PhoneApplication
 import com.mandalsuraj.hushpen.download.DownloadService
 import com.mandalsuraj.hushpen.ime.clipboard.ClipPolicy
-import com.mandalsuraj.hushpen.ime.clipboard.ClipboardHub
+import com.mandalsuraj.hushpen.ime.clipboard.ClipboardProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -412,12 +412,13 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
 
     override fun paste(text: String): Boolean = insert(text, joined = false)
 
-    override fun pasteImage(file: File, mime: String): Boolean {
-        val uri = ClipboardHub.uri(this, file) ?: return false
+    /** An app can take up to two seconds to accept a picture. The keys do not wait for it. */
+    override suspend fun pasteImage(file: File, mime: String): Boolean {
+        val uri = ClipboardProvider.uri(this, file)
         val connection = currentInputConnection
         if (connection != null && ClipPolicy.accepts(currentInputEditorInfo?.contentMimeTypes, mime)) {
             val content = InputContentInfo(uri, ClipDescription(file.name, arrayOf(mime)), null)
-            if (connection.commitContent(content, InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null)) return true
+            if (withContext(asking) { connection.commitContent(content, InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null) }) return true
         }
         val manager = getSystemService(ClipboardManager::class.java) ?: return false
         manager.setPrimaryClip(ClipData.newUri(contentResolver, file.name, uri))

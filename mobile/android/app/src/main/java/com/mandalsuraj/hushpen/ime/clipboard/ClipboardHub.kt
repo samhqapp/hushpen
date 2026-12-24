@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -13,7 +12,6 @@ import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.core.content.FileProvider
 import com.mandalsuraj.hushpen.ime.KeyboardPrefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -123,8 +121,6 @@ class ClipboardHub(
             BitmapFactory.decodeFile(file.path)?.asImageBitmap()?.also { thumbs.put(clip.id, it) }
         }
     }
-
-    fun share(clip: Clip): Uri? = file(clip)?.takeIf(File::isFile)?.let { uri(context, it) }
 
     /** Saves the current clip. Each copy counts once, so a clip that was deleted from the history does not come back. */
     private fun capture() {
@@ -249,34 +245,6 @@ class ClipboardHub(
         private fun sensitive(description: ClipDescription): Boolean {
             val extras = description.extras ?: return false
             return extras.getBoolean("android.content.extra.IS_SENSITIVE", false)
-        }
-
-        fun uri(context: Context, file: File): Uri? {
-            val providers = try {
-                context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PROVIDERS).providers
-            } catch (error: PackageManager.NameNotFoundException) {
-                null
-            } ?: return null
-            providers.firstOrNull { it.name == ClipboardProvider::class.java.name && ClipboardProvider.valid(file.name) }?.let {
-                return Uri.Builder().scheme("content").authority(it.authority).appendPath(file.name).build()
-            }
-            val authorities = providers.filter { it.grantUriPermissions }.flatMap { it.authority.orEmpty().split(';') }.filter { it.isNotBlank() }
-            fun find(candidate: File) = authorities.firstNotNullOfOrNull { authority ->
-                try {
-                    FileProvider.getUriForFile(context, authority, candidate)
-                } catch (error: RuntimeException) {
-                    null
-                }
-            }
-            find(file)?.let { return it }
-            if (authorities.isEmpty()) return null
-            val copy = File(File(context.cacheDir, "clipboard").apply { mkdirs() }, file.name)
-            return try {
-                file.copyTo(copy, overwrite = true)
-                find(copy)
-            } catch (error: java.io.IOException) {
-                null
-            }
         }
     }
 }

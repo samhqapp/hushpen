@@ -269,7 +269,9 @@ class KeyboardViewModel(
     fun deleteSticker(file: File) = settle(pictures) { Stickers.delete(context, file) }
 
     fun sendSticker(file: File) {
-        if (editor?.pasteImage(file, ClipboardProvider.type(file.name)) != true) notice("The sticker could not be sent here.")
+        viewModelScope.launch {
+            if (editor?.pasteImage(file, ClipboardProvider.type(file.name)) != true) notice("The sticker could not be sent here.")
+        }
     }
 
     /** A second tap on a GIF that still loads takes it back. */

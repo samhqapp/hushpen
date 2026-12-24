@@ -57,6 +57,9 @@ class ClipboardProvider : ContentProvider() {
 
         fun valid(name: String) = Name.matches(name)
 
+        /** Where the other app reads this picture. */
+        fun uri(context: Context, file: File): Uri = Uri.Builder().scheme("content").authority("${context.packageName}.clipboard").appendPath(file.name).build()
+
         /** A GIF of the search on its way to an app. KLIPY lets nobody keep one, so the clipboard history leaves it out. */
         fun passing(name: String) = name.startsWith("gif-") && valid(name)
 
