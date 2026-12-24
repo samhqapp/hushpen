@@ -344,10 +344,11 @@ final class FlowUITests: XCTestCase {
     private func enableKeyboard() {
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
         settings.launch()
-        let general = settings.staticTexts["General"]
+        // An iPad shows the list beside the open page, so a name can be there twice.
+        let general = settings.staticTexts["General"].firstMatch
         XCTAssertTrue(general.waitForExistence(timeout: 10))
         general.tap()
-        let keyboard = settings.staticTexts["Keyboard"]
+        let keyboard = settings.staticTexts["Keyboard"].firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
         keyboard.tap()
         let keyboards = settings.cells.containing(.staticText, identifier: "Keyboards").firstMatch
