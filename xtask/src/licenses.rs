@@ -155,6 +155,16 @@ pub const SECTIONS: &[Section] = &[
         ],
     },
     Section {
+        id: "speaker-labels",
+        title: "Speaker labels of the iPhone and iPad app",
+        note: "FluidAudio 0.18.8 by Fluid Inference (https://github.com/FluidInference/FluidAudio), Apache License 2.0, built into the app. It contains VBx by the Speech@FIT group of Brno University of Technology (Apache License 2.0) and fastcluster (BSD-2-Clause). On request the app downloads pyannote speaker-diarization-community-1 (https://huggingface.co/pyannote/speaker-diarization-community-1) by pyannote, with a speaker embedding model by WeSpeaker and PLDA parameters by BUT Speech@FIT. Creative Commons Attribution 4.0 International (https://creativecommons.org/licenses/by/4.0/). Fluid Inference changed the files: it converted them to Core ML (https://huggingface.co/FluidInference/speaker-diarization-coreml). None of them endorses Hushpen.",
+        texts: &[
+            APACHE,
+            "packaging/licenses/manual/bsd-fastcluster.txt",
+            "packaging/licenses/manual/cc-by-4.0.txt",
+        ],
+    },
+    Section {
         id: "silero-vad",
         title: "Silero VAD",
         note: "Voice activity detector, bundled for dictation and file transcription. Silero Team, MIT license. Model v5.1.2, converted by ggml-org: https://huggingface.co/ggml-org/whisper-vad (revision 9ffd54a1e1ee413ddf265af9913beaf518d1639b). https://github.com/snakers4/silero-vad",
@@ -313,7 +323,7 @@ mod tests {
     fn section_ids_are_unique() {
         let ids: BTreeSet<_> = SECTIONS.iter().map(|s| s.id).collect();
         assert_eq!(ids.len(), SECTIONS.len());
-        assert_eq!(SECTIONS.len(), 25);
+        assert_eq!(SECTIONS.len(), 26);
         assert!(ids.contains("g2p-model"));
         assert!(ids.contains("permissionflow"));
     }
