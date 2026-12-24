@@ -279,7 +279,7 @@ final class KeyboardController: UIInputViewController {
             }
             model.url = try store.begin().url
             settle()
-            if damaged { model.pill = .notice("The last dictation could not be read. Try again.") }
+            if damaged { showFailure("The last dictation could not be read. Try again.") }
         } catch {
             model.url = nil
             model.pill = .notice(error.localizedDescription)
