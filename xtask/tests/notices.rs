@@ -15,7 +15,7 @@ fn notices() -> String {
     fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
 }
 
-const SECTIONS: [(&str, &str); 17] = [
+const SECTIONS: [(&str, &str); 20] = [
     ("whisper-cpp", "whisper.cpp"),
     ("llama-cpp", "llama.cpp"),
     ("ggml", "ggml"),
@@ -26,6 +26,9 @@ const SECTIONS: [(&str, &str); 17] = [
     ("symphonia", "symphonia"),
     ("sqlite", "SQLite"),
     ("inter", "Inter"),
+    ("framework7-icons", "Framework7 Icons"),
+    ("material-symbols", "Material Symbols"),
+    ("unicode-emoji", "Unicode emoji data"),
     ("whisper-models", "Whisper models"),
     ("parakeet-model", "Parakeet speech model"),
     ("nemotron-unified", "Nemotron Labs Unified speech model"),

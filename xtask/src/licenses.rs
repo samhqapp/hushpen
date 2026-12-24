@@ -103,8 +103,26 @@ pub const SECTIONS: &[Section] = &[
     Section {
         id: "inter",
         title: "Inter",
-        note: "The font Hushpen shows on Linux and embeds in every build, Copyright (c) 2016 The Inter Project Authors. SIL Open Font License 1.1. https://github.com/rsms/inter",
+        note: "The font Hushpen shows on Linux and in the Android app, and embeds in every desktop build, Copyright (c) 2016 The Inter Project Authors. SIL Open Font License 1.1. https://github.com/rsms/inter",
         texts: &["assets/fonts/OFL.txt"],
+    },
+    Section {
+        id: "framework7-icons",
+        title: "Framework7 Icons",
+        note: "Icons of the Android app and keyboard, version 5.0.5. MIT license. https://github.com/framework7io/framework7-icons",
+        texts: &["packaging/licenses/manual/mit-framework7-icons.txt"],
+    },
+    Section {
+        id: "material-symbols",
+        title: "Material Symbols",
+        note: "Icons of the emoji groups in the Android keyboard, by Google. Apache License 2.0. https://github.com/google/material-design-icons",
+        texts: &[APACHE],
+    },
+    Section {
+        id: "unicode-emoji",
+        title: "Unicode emoji data",
+        note: "The emoji list and its search words in the Android keyboard, from emoji-test.txt (https://unicode.org/Public/emoji/latest/) and the Common Locale Data Repository (https://github.com/unicode-org/cldr). Unicode License V3.",
+        texts: &["packaging/licenses/manual/unicode-v3.txt"],
     },
     Section {
         id: "whisper-models",
