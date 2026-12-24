@@ -15,3 +15,6 @@ pub mod server;
 // The C API of sherpa-onnx, loaded with dlopen (see the module comment).
 #[allow(unsafe_code)]
 mod sherpa;
+// The C API of transcribe.cpp for the speakers of a meeting, loaded the same way.
+#[allow(unsafe_code)]
+pub mod diarize;
