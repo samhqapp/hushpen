@@ -20,7 +20,7 @@ class LayoutTest {
         assertEquals(Screen.Settings, Screen.Storage.parent)
         assertEquals(2, Screen.Language.depth)
         assertEquals(Tab.entries.map { it.root }, Screen.entries.filter { it.depth == 0 })
-        assertEquals(listOf(Screen.Entry, Screen.Models), Screen.entries.filter { it.hidesTabs })
+        assertEquals(listOf(Screen.Note, Screen.Entry, Screen.Models), Screen.entries.filter { it.hidesTabs })
     }
 
     @Test fun aSettingsSearchFindsRowsByTitleHeaderAndHiddenWords() {

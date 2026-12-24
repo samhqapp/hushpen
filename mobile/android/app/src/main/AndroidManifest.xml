@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <!-- The names of the user's other keyboards, for the switch menu on the emoji key. -->
@@ -41,5 +42,6 @@
         </provider>
         <provider android:name=".ime.clipboard.ClipboardProvider" android:authorities="${applicationId}.clipboard" android:exported="false" android:grantUriPermissions="true" />
         <service android:name=".download.DownloadService" android:exported="false" android:foregroundServiceType="dataSync" />
+        <service android:name=".notes.RecordingService" android:exported="false" android:foregroundServiceType="microphone" />
     </application>
 </manifest>

@@ -7,6 +7,8 @@ class StorageScanner(private val filesDir: File, private val cacheDir: File, pri
     private val history get() = File(dataDir, "history")
     private val clipboard get() = File(filesDir, "clipboard")
     private val recordings get() = listOf(File(cacheDir, "dictation"), File(cacheDir, "import"))
+    private val speakers get() = File(dataDir, "models/speakers")
+    private val notes get() = File(filesDir, "notes").listFiles { file -> file.extension == "wav" }.orEmpty().toList()
     private val testClip get() = File(filesDir, "ime-test.wav")
     private val caches get() = listOf(
         File(dataDir, "cache/downloads") to "Unfinished downloads",
@@ -18,7 +20,9 @@ class StorageScanner(private val filesDir: File, private val cacheDir: File, pri
     fun items(models: List<StorageItem>): List<StorageItem> = buildList {
         addAll(models)
         voices.listFiles()?.filter(File::isDirectory)?.forEach { add(folder("voice:${it.name}", "voice", it.name, it)) }
+        add(folder(SpeakersId, "model", "Speaker labels", speakers))
         add(folder(HistoryId, "history", "Dictation history", history))
+        add(StorageItem(NotesId, "audio", "Recordings of notes", notes.sumOf(File::length), notes.maxOfOrNull(File::lastModified) ?: 0))
         recordings.flatMap { it.listFiles().orEmpty().toList() }.plus(testClip).filter(File::isFile).forEach {
             add(StorageItem("audio:${it.parentFile?.name}/${it.name}", "audio", it.name, it.length(), it.lastModified()))
         }
@@ -41,6 +45,11 @@ class StorageScanner(private val filesDir: File, private val cacheDir: File, pri
             id == OtherCacheId -> {
                 val known = (recordings + caches.map { it.first }).map { it.absolutePath }.toSet()
                 cacheDir.listFiles().orEmpty().filter { it.absolutePath !in known }.forEach(File::deleteRecursively)
+                true
+            }
+            // The text of a note stays. A recording in work is a new one.
+            id == NotesId -> {
+                notes.filter { now() - it.lastModified() > BusyMs }.forEach(File::delete)
                 true
             }
             kind == "cache" -> caches.firstOrNull { it.first.name == name }?.first?.let(::empty) != null
@@ -70,6 +79,8 @@ class StorageScanner(private val filesDir: File, private val cacheDir: File, pri
     companion object {
         const val HistoryId = "history"
         const val ClipboardId = "clipboard"
+        const val SpeakersId = "speakers"
+        const val NotesId = "audio:notes"
         const val OtherCacheId = "cache:other"
         const val ModelPrefix = "model:"
         const val VoicePrefix = "voice:"

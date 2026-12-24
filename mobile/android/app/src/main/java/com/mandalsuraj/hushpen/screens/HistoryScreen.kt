@@ -117,7 +117,7 @@ fun HistoryScreen(model: HistoryViewModel, open: String?, onOpen: (HistoryItem) 
 
     WithActions(state.selecting, {
         val count = state.selected.size
-        TextActions(count > 0, chosen, if (count == 1) "Delete 1 dictation?" else "Delete $count dictations?", "This cannot be undone.", model::deleteSelected)
+        TextActions(count > 0, chosen, if (count == 1) "Delete 1 dictation?" else "Delete $count dictations?", "This cannot be undone.", onDelete = model::deleteSelected)
     }) {
         LazyListScreen(
             when {
@@ -209,9 +209,9 @@ private fun HistoryCard(entry: HistoryItem, selecting: Boolean, chosen: Boolean,
 
 private fun HistoryItem.facts(took: Boolean) = listOfNotNull("Spoke ${spokenLabel(spokenMs)}", "Took ${tookLabel(tookMs)}".takeIf { took && tookMs > 0 }, wordCount(words)).joinToString(" \u00B7 ")
 
-/** Share, Copy and Delete within reach of the thumb, for one dictation or for all the chosen ones. */
+/** Share, Copy and Delete within reach of the thumb, for one dictation, for all the chosen ones, or for a note. A note without words yet is only [deletable]. */
 @Composable
-private fun RowScope.TextActions(enabled: Boolean, text: () -> String, question: String, message: String, onDelete: () -> Unit) {
+internal fun RowScope.TextActions(enabled: Boolean, text: () -> String, question: String, message: String, deletable: Boolean = enabled, onDelete: () -> Unit) {
     val context = LocalContext.current
     val copied = rememberFlash()
     val anchor = remember { Anchor() }
@@ -221,7 +221,7 @@ private fun RowScope.TextActions(enabled: Boolean, text: () -> String, question:
         copy(context, text())
         copied.show()
     }
-    GlassButton(R.drawable.f7_trash, "Delete", Modifier.anchor(anchor), tint = LocalIos.current.red, enabled = enabled, size = ActionSize, iconSize = 24.dp) { asking = true }
+    GlassButton(R.drawable.f7_trash, "Delete", Modifier.anchor(anchor), tint = LocalIos.current.red, enabled = deletable, size = ActionSize, iconSize = 24.dp) { asking = true }
     IosConfirm(asking, anchor, question, message, "Delete", onDelete) { asking = false }
 }
 

@@ -61,6 +61,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navigation
 import com.mandalsuraj.hushpen.download.DownloadService
+import com.mandalsuraj.hushpen.notes.RecordingService
 import com.mandalsuraj.hushpen.screens.DictationScreen
 import com.mandalsuraj.hushpen.screens.DictionaryScreen
 import com.mandalsuraj.hushpen.screens.DictionaryViewModel
@@ -73,6 +74,9 @@ import com.mandalsuraj.hushpen.screens.KeyboardSettingsScreen
 import com.mandalsuraj.hushpen.screens.LanguageScreen
 import com.mandalsuraj.hushpen.screens.ModelsScreen
 import com.mandalsuraj.hushpen.screens.ModelsViewModel
+import com.mandalsuraj.hushpen.screens.NoteScreen
+import com.mandalsuraj.hushpen.screens.NotesScreen
+import com.mandalsuraj.hushpen.screens.NotesViewModel
 import com.mandalsuraj.hushpen.screens.OnboardingViewModel
 import com.mandalsuraj.hushpen.screens.OnlineScreen
 import com.mandalsuraj.hushpen.screens.PresetsScreen
@@ -80,6 +84,7 @@ import com.mandalsuraj.hushpen.screens.ReadAloudScreen
 import com.mandalsuraj.hushpen.screens.RemoteScreen
 import com.mandalsuraj.hushpen.screens.RepositoryHistory
 import com.mandalsuraj.hushpen.screens.RepositoryHome
+import com.mandalsuraj.hushpen.screens.RepositoryNotes
 import com.mandalsuraj.hushpen.screens.RepositoryStorage
 import com.mandalsuraj.hushpen.screens.Screen
 import com.mandalsuraj.hushpen.screens.SettingsScreen
@@ -89,6 +94,7 @@ import com.mandalsuraj.hushpen.screens.StatsScreen
 import com.mandalsuraj.hushpen.screens.StorageScreen
 import com.mandalsuraj.hushpen.screens.StorageViewModel
 import com.mandalsuraj.hushpen.screens.Tab
+import com.mandalsuraj.hushpen.screens.WelcomeScreen
 import com.mandalsuraj.hushpen.ui.AppFrame
 import com.mandalsuraj.hushpen.ui.HushpenTheme
 import com.mandalsuraj.hushpen.ui.LocalIos
@@ -101,16 +107,18 @@ import com.mandalsuraj.hushpen.ui.fillScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
-/** The iPhone app's shell: four tabs with a stack of pages each, and on a tablet a list beside its page. */
+/** The iPhone app's shell: tabs with a stack of pages each, and on a tablet a list beside its page. */
 class MainActivity : ComponentActivity() {
     private val app get() = application as PhoneApplication
     private val repository get() = app.repository
     private var pending by mutableStateOf<Screen?>(null)
+    private var welcome by mutableStateOf(false)
     private val onboarding: OnboardingViewModel by viewModels()
     private val home by shared { HomeViewModel(RepositoryHome(repository)) }
     private val models by shared { ModelsViewModel(repository, app.downloads) }
     private val settings by shared { SettingsViewModel(repository) }
     private val history by shared { HistoryViewModel(RepositoryHistory(repository)) }
+    private val notes by shared { NotesViewModel(RepositoryNotes(repository, app.notes)) }
     private val storage by shared { StorageViewModel(RepositoryStorage(repository)) }
     private val dictionary by shared { DictionaryViewModel(repository) }
 
@@ -120,7 +128,23 @@ class MainActivity : ComponentActivity() {
         fillScreen()
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) handle(intent)
-        setContent { HushpenTheme { Shell() } }
+        refreshSetup()
+        if (onboarding.state.value.complete && savedInstanceState == null) repository.welcomed = true
+        // Someone who comes from another part of Android wants that page, not the first steps.
+        welcome = savedInstanceState?.getBoolean(WELCOME) ?: (!repository.welcomed && pending == null)
+        setContent { HushpenTheme { if (welcome) Welcome() else Shell() } }
+    }
+
+    @Composable
+    private fun Welcome() {
+        LifecycleResumeEffect(Unit) {
+            models.refresh()
+            onPauseOrDispose { }
+        }
+        WelcomeScreen(onboarding, models, setupActions()) {
+            repository.welcomed = true
+            welcome = false
+        }
     }
 
     @Composable
@@ -137,8 +161,9 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(pending, entry != null) {
             val asked = pending
             if (entry == null || asked == null) return@LaunchedEffect
-            if (tab != Tab.Settings) nav.choose(Tab.Settings)
-            nav.open(Tab.Settings, asked)
+            val home = if (asked == Screen.Notes) Tab.Notes else Tab.Settings
+            if (tab != home) nav.choose(home)
+            nav.open(home, asked)
             pending = null
         }
         AppFrame(Tab.entries.map { TabItem(it.root.title, it.icon, it.line, it == tab) { nav.choose(it) } }, tabBar = !screen.hidesTabs) {
@@ -147,6 +172,7 @@ class MainActivity : ComponentActivity() {
                 !split -> null
                 // The row that is marked is the page beside the list, or the page that one opened.
                 tab == Tab.Settings -> ({ SettingsList(nav, actions, generateSequence(screen) { it.parent }.firstOrNull { it.depth == 1 } ?: Screen.Keyboard) })
+                tab == Tab.Notes -> ({ NotesList(nav, actions, entry?.arguments?.getString("id") ?: newestNote()) })
                 tab == Tab.History -> ({ HistoryScreen(history, entry?.arguments?.getString("id") ?: newest()) { nav.open(Tab.History, Screen.Entry, it.id) } })
                 else -> null
             }
@@ -158,11 +184,16 @@ class MainActivity : ComponentActivity() {
     private fun refresh(tab: Tab, screen: Screen) {
         when (tab) {
             Tab.Home, Tab.Stats -> home.refresh()
+            Tab.Notes -> notes.refresh()
             Tab.History -> history.refresh()
             Tab.Settings -> settings.refresh()
         }
         when (screen) {
-            Screen.Home, Screen.Models -> models.refresh()
+            Screen.Home -> {
+                models.refresh()
+                notes.refresh()
+            }
+            Screen.Models -> models.refresh()
             Screen.Storage -> storage.refresh()
             else -> Unit
         }
@@ -224,7 +255,7 @@ class MainActivity : ComponentActivity() {
             Tab.entries.forEach { tab ->
                 navigation(startDestination = route(tab, tab.root), route = tab.name) {
                     Screen.entries.forEach { screen ->
-                        composable(route(tab, screen, if (screen == Screen.Entry) "{id}" else null)) { entry ->
+                        composable(route(tab, screen, if (screen.hasId) "{id}" else null)) { entry ->
                             Moving {
                                 val frame = LocalPageFrame.current
                                 CompositionLocalProvider(LocalPageFrame provides if (screen.hidesTabs) frame.copy(bottom = 0.dp) else frame) {
@@ -259,9 +290,11 @@ class MainActivity : ComponentActivity() {
         val open: (Screen) -> Unit = { nav.navigate(route(tab, it)) { launchSingleTop = true } }
         when (screen) {
             Screen.Home -> {
-                val prefs by settings.historyPrefs.collectAsStateWithLifecycle()
-                HomeScreen(onboarding, home, models, prefs.typingSpeed, actions, open, nav::choose) { nav.navigate(route(tab, Screen.Entry, it.id)) { launchSingleTop = true } }
+                val openOne: (Screen, String) -> Unit = { page, one -> nav.navigate(route(tab, page, one)) { launchSingleTop = true } }
+                HomeScreen(onboarding, home, models, notes, settings, actions, open, nav::choose, { openOne(Screen.Entry, it.id) }) { openOne(Screen.Note, it.id) }
             }
+            Screen.Notes -> if (pane) NewestNote(nav, actions) else NotesList(nav, actions, open = null)
+            Screen.Note -> Note(nav, actions, id.orEmpty(), onBack)
             Screen.History -> if (pane) Newest(nav) else HistoryScreen(history, open = null) { nav.open(tab, Screen.Entry, it.id) }
             Screen.Stats -> {
                 val prefs by settings.historyPrefs.collectAsStateWithLifecycle()
@@ -302,6 +335,25 @@ class MainActivity : ComponentActivity() {
         EntryScreen(history, id, catalog, onBack) { if (nav.currentBackStackEntry.place().second == Screen.Entry) nav.popBackStack() }
     }
 
+    @Composable
+    private fun NotesList(nav: NavHostController, actions: SetupActions, open: String?) {
+        val setup by onboarding.state.collectAsStateWithLifecycle()
+        NotesScreen(notes, open, actions.allowMicrophone.takeIf { !setup.microphoneGranted }) { nav.open(Tab.Notes, Screen.Note, it.id) }
+    }
+
+    @Composable
+    private fun newestNote() = notes.state.collectAsStateWithLifecycle().value.notes.firstOrNull()?.id
+
+    @Composable
+    private fun NewestNote(nav: NavHostController, actions: SetupActions) {
+        val id = newestNote()
+        if (id == null) Box(Modifier.fillMaxSize().background(LocalIos.current.page)) else Note(nav, actions, id, onBack = null)
+    }
+
+    @Composable
+    private fun Note(nav: NavHostController, actions: SetupActions, id: String, onBack: (() -> Unit)?) =
+        NoteScreen(notes, models, id, actions, onBack) { if (nav.currentBackStackEntry.place().second == Screen.Note) nav.popBackStack() }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handle(intent)
@@ -311,6 +363,7 @@ class MainActivity : ComponentActivity() {
         when (intent?.action) {
             DownloadService.OPEN_MODELS -> pending = Screen.Models
             OPEN_KEYBOARD_SETTINGS -> pending = Screen.Keyboard
+            RecordingService.OPEN_NOTES -> pending = Screen.Notes
         }
     }
 
@@ -333,6 +386,11 @@ class MainActivity : ComponentActivity() {
         if (hasFocus) refreshSetup()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(WELCOME, welcome)
+    }
+
     override fun onStop() {
         repository.setActivityVisible(false)
         super.onStop()
@@ -348,6 +406,7 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val WELCOME = "welcome"
         const val OPEN_KEYBOARD_SETTINGS = "com.mandalsuraj.hushpen.OPEN_KEYBOARD_SETTINGS"
     }
 }

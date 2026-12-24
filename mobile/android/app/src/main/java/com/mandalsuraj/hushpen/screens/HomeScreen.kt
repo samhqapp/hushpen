@@ -1,6 +1,5 @@
 package com.mandalsuraj.hushpen.screens
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,9 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -49,9 +45,10 @@ import com.mandalsuraj.hushpen.data.HistoryItem
 import com.mandalsuraj.hushpen.data.StatsRange
 import com.mandalsuraj.hushpen.data.StatsSummary
 import com.mandalsuraj.hushpen.data.Streak
-import com.mandalsuraj.hushpen.data.durationParts
 import com.mandalsuraj.hushpen.data.wordCount
 import com.mandalsuraj.hushpen.download.DownloadStatus
+import com.mandalsuraj.hushpen.notes.Note
+import com.mandalsuraj.hushpen.notes.NoteProgress
 import com.mandalsuraj.hushpen.ui.BigNumber
 import com.mandalsuraj.hushpen.ui.Card
 import com.mandalsuraj.hushpen.ui.CardHeader
@@ -64,9 +61,12 @@ import com.mandalsuraj.hushpen.ui.Notices
 import com.mandalsuraj.hushpen.ui.tap
 import java.time.LocalDate
 
-/** The opening page: this week in numbers, then the latest dictations. Setup shows only while something is missing. */
+/** The opening page: this week as rings, the latest notes and dictations, and the settings of every day. Setup shows only while something is missing. */
 @Composable
-fun HomeScreen(onboarding: OnboardingViewModel, home: HomeViewModel, models: ModelsViewModel, typingSpeed: Int, actions: SetupActions, onOpen: (Screen) -> Unit, onTab: (Tab) -> Unit, onEntry: (HistoryItem) -> Unit) {
+fun HomeScreen(
+    onboarding: OnboardingViewModel, home: HomeViewModel, models: ModelsViewModel, notes: NotesViewModel, settings: SettingsViewModel,
+    actions: SetupActions, onOpen: (Screen) -> Unit, onTab: (Tab) -> Unit, onEntry: (HistoryItem) -> Unit, onNote: (Note) -> Unit,
+) {
     val setup by onboarding.state.collectAsStateWithLifecycle()
     val catalog by models.models.collectAsStateWithLifecycle()
     val selected by models.selectedModel.collectAsStateWithLifecycle()
@@ -76,14 +76,23 @@ fun HomeScreen(onboarding: OnboardingViewModel, home: HomeViewModel, models: Mod
     val activity by home.activity.collectAsStateWithLifecycle()
     val recent by home.recent.collectAsStateWithLifecycle()
     val storage by home.storage.collectAsStateWithLifecycle()
+    val typingSpeed = settings.historyPrefs.collectAsStateWithLifecycle().value.typingSpeed
+    val shelf by notes.state.collectAsStateWithLifecycle()
+    val recording by notes.recording.collectAsStateWithLifecycle()
+    val progress by notes.progress.collectAsStateWithLifecycle()
     val speech = catalog.filter { it.kind == ModelKind.SPEECH }
     val model = speech.firstOrNull { it.id == selected } ?: speech.firstOrNull { it.recommended }
     val missing = !setup.keyboardEnabled || !setup.keyboardSelected || !setup.microphoneGranted || model != null && model.status != ModelStatus.READY
     val context = LocalContext.current
     val frame = LocalPageFrame.current
 
-    val latest: @Composable () -> Unit = { recent?.let { Recent(it, onEntry) { onTab(Tab.History) } } }
+    val latest: @Composable () -> Unit = {
+        if (shelf.loaded) LatestNotes(shelf.notes.take(HomeViewModel.NOTES), shelf.found.size, progress, onNote) { onTab(Tab.Notes) }
+        recent?.let { Recent(it, onEntry) { onTab(Tab.History) } }
+    }
     val rest: @Composable () -> Unit = {
+        PartTitle("Quick Settings")
+        QuickSettings(settings, onOpen)
         TryIt(setup.keyboardSelected, actions.pickKeyboard)
         storage?.takeIf { HomeViewModel.showsStorage(it) }?.let { usage ->
             Card(Modifier.testTag("home.storage"), { onOpen(Screen.Storage) }) {
@@ -101,6 +110,7 @@ fun HomeScreen(onboarding: OnboardingViewModel, home: HomeViewModel, models: Mod
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Notices(listOfNotNull(notice))
                     if (missing) SetupCard(setup, model, download, status, actions) { onOpen(Screen.Models) }
+                    recording?.let { RecordingCard(it, notes.level, notes.silent, { notes.stop() }, { notes.discard() }) }
                     activity?.let { Numbers(it, typingSpeed, wide) { onTab(Tab.Stats) } }
                     if (wide) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Column(Modifier.weight(1f), Arrangement.spacedBy(12.dp)) { latest() }
@@ -125,7 +135,7 @@ private fun SetupCard(setup: OnboardingState, model: Model?, download: DownloadS
     if (model?.status != ModelStatus.READY) SetupRow("Speech model", R.drawable.f7_waveform, modelState(model, download, status), onModels)
 }
 
-private fun modelState(model: Model?, download: DownloadState, status: DownloadStatus): String = when {
+internal fun modelState(model: Model?, download: DownloadState, status: DownloadStatus): String = when {
     model == null -> "Loading"
     download.modelId == model.id && download.verifying -> "Checking"
     download.modelId == model.id && download.total > 0u -> "Downloading ${(download.done.toDouble() / download.total.toDouble() * 100).toInt()}%"
@@ -146,48 +156,41 @@ private fun SetupRow(title: String, icon: Int, action: String, onClick: () -> Un
     }
 }
 
-/** This week's words with a small chart, then the time saved and the streak side by side. All three share a row on a [wide] page. */
+/** The three rings of this week as in Stats, and the streak. They share a row on a [wide] page. */
 @Composable
 private fun Numbers(activity: List<Activity>, typingSpeed: Int, wide: Boolean, onStats: () -> Unit) {
-    val ios = LocalIos.current
-    val context = LocalContext.current
     val today = LocalDate.now()
     val week = remember(activity, typingSpeed, today) { StatsSummary(activity, StatsRange.Week, typingSpeed = typingSpeed) }
     val streak = remember(activity, today) { Streak(activity) }
-    val words: @Composable (Modifier) -> Unit = { modifier ->
-        Card(modifier.testTag("home.words"), onStats) {
-            CardHeader(R.drawable.f7_chart_bar_fill, "Words", trailing = "This week")
-            Row(Modifier.fillMaxWidth().padding(top = 6.dp), Arrangement.SpaceBetween, Alignment.Bottom) {
-                Column(Modifier.weight(1f)) {
-                    BigNumber("%,d".format(week.words))
-                    Text(week.caption, style = MaterialTheme.typography.bodyMedium, color = ios.secondary, modifier = Modifier.padding(top = 3.dp))
-                }
-                Canvas(Modifier.size(122.dp, 56.dp)) {
-                    val peak = week.days.max().coerceAtLeast(1)
-                    val bar = 14.dp.toPx()
-                    week.days.forEachIndexed { index, words ->
-                        val tall = if (words == 0) 4.dp.toPx() else (52.dp.toPx() * words / peak).coerceAtLeast(8.dp.toPx())
-                        val color = if (index == week.today) ios.tint else ios.tint.copy(alpha = if (words == 0) .15f else .35f)
-                        drawRoundRect(color, Offset(index * (bar + 4.dp.toPx()), size.height - tall), Size(bar, tall), CornerRadius(3.dp.toPx()))
-                    }
-                }
-            }
-        }
-    }
-    if (!wide) words(Modifier)
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), Arrangement.spacedBy(12.dp)) {
-        if (wide) words(Modifier.weight(2f).fillMaxHeight())
-        val (saved, unit) = durationParts(week.savedSeconds)
-        SmallCard(R.drawable.f7_timer, "Time saved", saved, unit, "this week")
-        SmallCard(R.drawable.f7_flame, "Streak", "${streak.days}", if (streak.days == 1) "day" else "days", streak.since?.let { "since ${shortDateLabel(context, it)}" } ?: "Dictate to start one")
+    if (wide) Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), Arrangement.spacedBy(12.dp)) {
+        Rings(week, Modifier.weight(2f).fillMaxHeight().testTag("home.rings"), onStats)
+        StreakCard(streak, Modifier.weight(1f).fillMaxHeight())
+    } else {
+        Rings(week, Modifier.testTag("home.rings"), onStats)
+        StreakCard(streak, Modifier)
     }
 }
 
 @Composable
-private fun androidx.compose.foundation.layout.RowScope.SmallCard(icon: Int, title: String, value: String, unit: String, below: String) = Card(Modifier.weight(1f).fillMaxHeight()) {
-    CardHeader(icon, title)
-    BigNumber(value, unit, Modifier.padding(top = 6.dp))
-    Text(below, style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary, modifier = Modifier.padding(top = 2.dp))
+private fun StreakCard(streak: Streak, modifier: Modifier) = Card(modifier) {
+    val context = LocalContext.current
+    CardHeader(R.drawable.f7_flame, "Streak")
+    BigNumber("${streak.days}", if (streak.days == 1) "day" else "days", Modifier.padding(top = 6.dp))
+    Text(streak.since?.let { "since ${shortDateLabel(context, it)}" } ?: "Dictate to start one", style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary, modifier = Modifier.padding(top = 2.dp))
+}
+
+/** The newest notes, and how many more were found among the dictations. */
+@Composable
+private fun LatestNotes(notes: List<Note>, found: Int, progress: NoteProgress?, onNote: (Note) -> Unit, onAll: () -> Unit) {
+    PartTitle("Notes", if (notes.isEmpty() && found == 0) null else "See All", onAll)
+    if (notes.isEmpty() || found > 0) Card(Modifier.testTag("home.notes"), onAll) {
+        CardHeader(if (found > 0) R.drawable.f7_lightbulb else R.drawable.f7_mic_fill, if (found > 0) "Found in Dictations" else "Record a Note", trailing = if (found > 0) "Review" else "Notes")
+        Text(
+            if (found > 0) "$found ${if (found == 1) "dictation reads" else "dictations read"} like a note." else "Speak a thought, or record a meeting with who said what.",
+            style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary, modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+    notes.forEach { note -> NoteCard(note, progress?.takeIf { it.id == note.id }, open = false, inList = false) { onNote(note) } }
 }
 
 @Composable
