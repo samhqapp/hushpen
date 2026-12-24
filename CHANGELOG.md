@@ -48,8 +48,8 @@
 
 ### Fixed
 
-- Every key vibrates on Android phones, also when touch vibration is off in
-  Android Settings.
+- Every key vibrates on Android phones. On Android 13 and later that includes
+  phones with touch vibration off in Android Settings.
 - An iPhone with no speech model says so before it records, and shows where to
   download one.
 

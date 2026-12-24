@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.Build
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -62,13 +63,17 @@ internal class KeyFeedback(view: View) {
     }
 
     /**
-     * Sent with no usage on purpose. Android drops a pulse marked as touch feedback, and every
-     * performHapticFeedback, while the system's own touch vibration is off. The keyboard has its own switch.
+     * Android takes a short pulse with no usage for touch feedback, and drops it while its own touch vibration is
+     * off. The keyboard has its own switch, so from Android 13 on the pulse says that it is something else.
      */
     private fun play(effect: VibrationEffect) {
         if (!prefs.haptics) return
         try {
-            vibrator?.vibrate(effect)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                vibrator?.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_MEDIA))
+            } else {
+                vibrator?.vibrate(effect)
+            }
         } catch (error: RuntimeException) {
             Log.w("Hushpen", "Key vibration failed.", error)
         }

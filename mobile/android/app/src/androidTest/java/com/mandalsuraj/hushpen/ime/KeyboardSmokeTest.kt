@@ -13,6 +13,7 @@ import android.graphics.Rect
 import android.os.Build
 import android.os.PersistableBundle
 import android.os.SystemClock
+import android.provider.Settings
 import android.text.InputType
 import android.view.MotionEvent
 import android.view.InputDevice
@@ -34,6 +35,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -207,6 +209,28 @@ class KeyboardSmokeTest {
                 val bar = screen.windowInsets.getInsets(WindowInsets.Type.navigationBars()).bottom
                 assertTrue("The keys end above Android's own row.", bounds("Space").bottom <= screen.bounds.bottom - bar)
             }
+        }
+    }
+
+    /** Android's own list says what became of each pulse, so one that it dropped shows up here. */
+    @Test fun aKeyVibratesWhileAndroidsTouchVibrationIsOff() = withPrefs({ it.copy(haptics = true) }) {
+        assumeTrue("This device has no vibration motor.", KeyFeedback.motor(app) != null)
+        assumeTrue("Before Android 13 an app cannot say what a pulse is for.", Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+        fun pulses() = shell("dumpsys vibrator_manager").lines().filter { app.packageName in it && "played:" in it }.toSet()
+        enableKeyboard()
+        val touch = Settings.System.getInt(app.contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1)
+        shell("settings put system haptic_feedback_enabled 0")
+        try {
+            openEditor().use {
+                val key = reveal("h")
+                val before = pulses()
+                touch(key, 0)
+                var mine = emptySet<String>()
+                waitFor("Android to list the pulse") { mine = pulses() - before; mine.isNotEmpty() }
+                assertTrue("Android dropped the pulse:\n${mine.joinToString("\n")}", mine.none { "ignored" in it })
+            }
+        } finally {
+            shell("settings put system haptic_feedback_enabled $touch")
         }
     }
 
@@ -637,10 +661,8 @@ class KeyboardSmokeTest {
         instrumentation.uiAutomation.serviceInfo = info
     }
 
-    private fun shell(command: String) {
-        instrumentation.uiAutomation.executeShellCommand(command).use { descriptor ->
-            android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { it.readBytes() }
-        }
+    private fun shell(command: String): String = instrumentation.uiAutomation.executeShellCommand(command).use { descriptor ->
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { it.readBytes().decodeToString() }
     }
 
     private fun click(label: String) {
