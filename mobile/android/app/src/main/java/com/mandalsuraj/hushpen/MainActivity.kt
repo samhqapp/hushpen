@@ -22,8 +22,11 @@ import androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -205,12 +208,18 @@ class MainActivity : ComponentActivity() {
             fun level(screen: Screen) = if (pane) maxOf(screen.depth, 1) else screen.depth
             return if (from == to) level(new).compareTo(level(old)) else 0
         }
+        // A tap takes the page off the stack before it moves. While a finger pulls it back, it is still on the stack.
+        fun <T> AnimatedContentTransitionScope<NavBackStackEntry>.back(threshold: T?): FiniteAnimationSpec<T> {
+            val below = targetState.id
+            val held = { nav.currentBackStackEntry?.id != below }
+            return if (held()) tween(PULL_MS, easing = Pull(held)) else spring(1f, STIFFNESS, threshold)
+        }
         NavHost(
             nav, startDestination = Tab.Home.name, Modifier.fillMaxSize().background(Color.Black),
             enterTransition = { if (step() > 0) slideIntoContainer(SlideDirection.Start, Move) else EnterTransition.None },
             exitTransition = { if (step() > 0) slideOutOfContainer(SlideDirection.Start, Move) { it * 3 / 10 } + fadeOut(spring(1f, STIFFNESS), DIMMED) else ExitTransition.None },
-            popEnterTransition = { if (step() < 0) slideIntoContainer(SlideDirection.End, Move) { it * 3 / 10 } + fadeIn(spring(1f, STIFFNESS), DIMMED) else EnterTransition.None },
-            popExitTransition = { if (step() < 0) slideOutOfContainer(SlideDirection.End, Move) else ExitTransition.None },
+            popEnterTransition = { if (step() < 0) slideIntoContainer(SlideDirection.End, back(IntOffset.VisibilityThreshold)) { it * 3 / 10 } + fadeIn(back(null), DIMMED) else EnterTransition.None },
+            popExitTransition = { if (step() < 0) slideOutOfContainer(SlideDirection.End, back(IntOffset.VisibilityThreshold)) else ExitTransition.None },
         ) {
             Tab.entries.forEach { tab ->
                 navigation(startDestination = route(tab, tab.root), route = tab.name) {
@@ -347,6 +356,19 @@ class MainActivity : ComponentActivity() {
 private const val STIFFNESS = 576f
 private const val DIMMED = .89f
 private val Move = spring(1f, STIFFNESS, IntOffset.VisibilityThreshold)
+private const val PULL_MS = 500
+
+/** A page that is pulled back stays under the finger. Let go, it goes the rest of the way and slows down at the end. */
+internal class Pull(private val held: () -> Boolean) : Easing {
+    private var from = 0f
+
+    override fun transform(fraction: Float): Float {
+        if (held()) from = fraction
+        if (from >= 1f) return 1f
+        val left = 1f - ((fraction - from) / (1f - from)).coerceIn(0f, 1f)
+        return 1f - (1f - from) * left * left
+    }
+}
 
 private fun route(tab: Tab, screen: Screen, id: String? = null) = listOfNotNull(tab.name, screen.name, id).joinToString("/")
 
