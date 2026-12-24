@@ -276,6 +276,10 @@ pub trait AsrEngine {
         Ok(0)
     }
 
+    /// Reads the weights of an engine that only maps its model file into memory, so the first
+    /// dictation does not wait for the storage. An engine that holds them already does nothing.
+    fn page_in(&self) {}
+
     /// [`AsrEngine::transcribe_stream`] over one buffer, such as a dictation.
     fn transcribe(
         &mut self,

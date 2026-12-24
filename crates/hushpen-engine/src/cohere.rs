@@ -107,6 +107,10 @@ impl AsrEngine for Cohere {
         crate::pageout::page_out(&self.weights)
     }
 
+    fn page_in(&self) {
+        crate::pageout::page_in(&self.weights);
+    }
+
     fn transcribe_stream(
         &mut self,
         source: &mut dyn PcmSource,
