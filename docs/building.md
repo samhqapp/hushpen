@@ -271,6 +271,8 @@ signs the APK with the existing `hushpen` key. It reads these repository secrets
 - `ANDROID_KEYSTORE_B64`: the base64-encoded local keystore.
 - `ANDROID_KEYSTORE_PASSWORD`: the keystore password.
 - `ANDROID_KEY_PASSWORD`: the signing-key password.
+- `HUSHPEN_KLIPY_KEY` (optional): the KLIPY app key for the GIF search. An APK
+  built without it does not show the search.
 
 The local key and mode-0600 password file remain under
 `/Volumes/External1TB/data/_custom/droid/hushpen/signing/android/`.

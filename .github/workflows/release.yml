@@ -251,6 +251,7 @@ jobs:
           HUSHPEN_ANDROID_KEYSTORE: ${{ runner.temp }}/hushpen.jks
           HUSHPEN_ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           HUSHPEN_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          HUSHPEN_KLIPY_KEY: ${{ secrets.HUSHPEN_KLIPY_KEY }}
         run: |
           umask 077
           trap 'rm -f "$HUSHPEN_ANDROID_KEYSTORE"' EXIT
