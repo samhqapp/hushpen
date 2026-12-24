@@ -178,6 +178,8 @@ struct HistoryDetail: View {
                 LabeledContent("Language", value: languageName(entry.language))
             }
         }
+        .listSectionSpacing(20)
+        .contentMargins(.top, 12, for: .scrollContent)
         .scrollEdgeFade()
         .background(Color(.systemGroupedBackground))
         .navigationTitle(entry.date.formatted(date: .omitted, time: .shortened))

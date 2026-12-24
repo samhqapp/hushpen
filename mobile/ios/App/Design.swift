@@ -125,8 +125,9 @@ struct CardHeader: View {
             Text(title).fontWeight(.medium)
             Spacer(minLength: 8)
             if let trailing {
-                Text(trailing).font(.subheadline).foregroundStyle(.secondary)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
+                // Plain colors: `.secondary` alone would be a pale tint here.
+                Text(trailing).font(.subheadline).foregroundStyle(Color.secondary)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color(.tertiaryLabel)).accessibilityHidden(true)
             }
         }
         .font(.headline)
