@@ -21,7 +21,7 @@ public struct SpeakerModel: Sendable {
     private static let files = ["Segmentation.mlmodelc", "FBank.mlmodelc", "Embedding.mlmodelc", "PldaRho.mlmodelc", "plda-parameters.json"]
 
     private let directory: URL
-    private var folder: URL { directory.appendingPathComponent("speaker-diarization-coreml", isDirectory: true) }
+    private var folder: URL { directory.appendingPathComponent(Repo.diarizer.folderName, isDirectory: true) }
     /// Written after a complete load, so a download that broke off does not count.
     private var mark: URL { directory.appendingPathComponent("ready") }
 
