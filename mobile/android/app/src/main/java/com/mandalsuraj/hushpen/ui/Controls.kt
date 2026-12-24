@@ -65,6 +65,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -249,13 +250,13 @@ fun IosSpinner(color: Color, modifier: Modifier = Modifier.size(20.dp)) {
 
 /** The hairline between two rows of a group. It takes no room of its own: it lies on the lower edge of the row above, as Apple's does. */
 @Composable
-fun RowLine(start: Int = 16, end: Int = 16) {
+fun RowLine(start: Dp = LocalPageFrame.current.inset, end: Dp = LocalPageFrame.current.inset) {
     val color = LocalIos.current.separator
     Box(Modifier.fillMaxWidth().drawBehind {
         val from = if (layoutDirection == LayoutDirection.Rtl) end else start
         val to = if (layoutDirection == LayoutDirection.Rtl) start else end
         val wide = 1.dp.toPx()
-        drawRect(color, Offset(from.dp.toPx(), -wide), Size(size.width - (from + to).dp.toPx(), wide))
+        drawRect(color, Offset(from.toPx(), -wide), Size(size.width - (from + to).toPx(), wide))
     })
 }
 

@@ -37,6 +37,7 @@ import com.mandalsuraj.hushpen.screens.copy
 import com.mandalsuraj.hushpen.screens.shareText
 import com.mandalsuraj.hushpen.ui.Card
 import com.mandalsuraj.hushpen.ui.CopyButton
+import com.mandalsuraj.hushpen.ui.Empty
 import com.mandalsuraj.hushpen.ui.EmptyText
 import com.mandalsuraj.hushpen.ui.GlyphButton
 import com.mandalsuraj.hushpen.ui.HushpenTheme
@@ -100,10 +101,10 @@ private fun ShareSheet(model: ShareViewModel, onClose: () -> Unit, onModels: () 
     IosSheet("Transcribe Audio", onClose) {
         Notices(listOfNotNull(state.notice))
         when {
-            state.jobs.isEmpty() -> EmptyText("No Audio File", "No audio file was shared.")
+            state.jobs.isEmpty() -> EmptyText(Empty(R.drawable.f7_waveform, "No Audio File", "No audio file was shared."), Modifier.padding(vertical = 48.dp))
             state.loading -> IosSpinner(LocalIos.current.secondary, Modifier.padding(vertical = 72.dp).size(20.dp).align(Alignment.CenterHorizontally))
             ready.isEmpty() -> {
-                EmptyText("No Speech Model", "Download a speech model to transcribe files.")
+                EmptyText(Empty(R.drawable.f7_cube_box, "No Speech Model", "Download a speech model to transcribe files."), Modifier.padding(vertical = 48.dp))
                 MainButton("Open Models", button, onClick = onModels)
             }
             !state.started -> {
@@ -146,7 +147,7 @@ private fun Results(state: ShareState, onRetry: () -> Unit, button: Modifier) {
         }
     }
     val texts = state.results.map { it.text }.filter(String::isNotEmpty)
-    if (texts.size > 1) MainButton(if (copied.on) "Copied" else "Copy All", button, if (copied.on) R.drawable.f7_checkmark_alt else R.drawable.f7_doc_on_doc_bold) {
+    if (texts.size > 1) MainButton(if (copied.on) "Copied" else "Copy All", button, if (copied.on) R.drawable.f7_checkmark_bold else R.drawable.f7_doc_on_doc_bold) {
         copy(context, texts.joinToString("\n\n"))
         copied.show()
     }

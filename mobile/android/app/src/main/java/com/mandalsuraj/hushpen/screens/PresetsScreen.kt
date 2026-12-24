@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mandalsuraj.hushpen.PhoneRepository
 import com.mandalsuraj.hushpen.R
@@ -26,6 +27,7 @@ import com.mandalsuraj.hushpen.ui.ListGroup
 import com.mandalsuraj.hushpen.ui.ListRow
 import com.mandalsuraj.hushpen.ui.ListScreen
 import com.mandalsuraj.hushpen.ui.Notices
+import com.mandalsuraj.hushpen.ui.PastIcon
 import com.mandalsuraj.hushpen.ui.firstFocus
 
 private val NewPreset = CleanupPreset("", "", "", false)
@@ -41,12 +43,12 @@ fun PresetsScreen(repository: PhoneRepository, onBack: (() -> Unit)?) {
     LaunchedEffect(Unit) { work.run { repository.initialize() } }
 
     fun GroupScope.choices(list: List<CleanupPreset>) = list.forEach { preset ->
-        row(preset.name, line = 56) {
+        row(preset.name, line = PastIcon) {
             val chosen = prefs.profile == preset.id
             ListRow(
                 preset.name,
                 Modifier.clickable(role = Role.RadioButton) { work.run { repository.selectPreset(preset.id) } }.semantics { selected = chosen }.testTag("presets.${preset.id}"),
-                icon = R.drawable.f7_checkmark_alt, showIcon = chosen, detail = preset.prompt.lineSequence().firstOrNull { it.isNotBlank() }, detailLines = 1,
+                icon = R.drawable.f7_checkmark_bold, showIcon = chosen, iconSize = 19.dp,
             ) { GlyphButton(R.drawable.f7_info_circle, "Edit ${preset.name}", size = 24) { editing = preset.id } }
         }
     }

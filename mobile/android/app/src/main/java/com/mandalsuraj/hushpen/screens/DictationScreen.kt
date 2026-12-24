@@ -14,12 +14,12 @@ import com.mandalsuraj.hushpen.ime.MicMode
 import com.mandalsuraj.hushpen.ime.languageList
 import com.mandalsuraj.hushpen.ime.languageName
 import com.mandalsuraj.hushpen.ui.ChoiceRow
-import com.mandalsuraj.hushpen.ui.EmptyText
 import com.mandalsuraj.hushpen.ui.LazyListScreen
 import com.mandalsuraj.hushpen.ui.Search
 import com.mandalsuraj.hushpen.ui.Section
 import com.mandalsuraj.hushpen.ui.SettingsPage
 import com.mandalsuraj.hushpen.ui.groupRows
+import com.mandalsuraj.hushpen.ui.noResults
 import com.mandalsuraj.hushpen.ui.sections
 
 @Composable
@@ -44,8 +44,8 @@ internal fun dictationSections(model: SettingsViewModel, onLanguage: () -> Unit)
             toggle("Live Text", keys.livePreview, "Shows words as you speak") { on -> update { it.copy(livePreview = on) } }
             toggle("Start with the Keyboard", keys.autoStart, "Listens as soon as you tap a text field", "auto start dictation") { on -> update { it.copy(autoStart = on) } }
             toggle("Space After Dictation", keys.trailingSpace) { on -> update { it.copy(trailingSpace = on) } }
-            toggle("Dictation Sounds", keys.cue, "A short tone when listening starts and stops") { on -> update { it.copy(cue = on) } }
-            toggle("Pause Other Audio", keys.muteOthers, "Pauses music and videos while you dictate") { on -> update { it.copy(muteOthers = on) } }
+            toggle("Dictation Sounds", keys.cue, "A tone at the start and the end", "listening") { on -> update { it.copy(cue = on) } }
+            toggle("Pause Other Audio", keys.muteOthers, "Pauses music while you dictate", "videos") { on -> update { it.copy(muteOthers = on) } }
             menu("Longest Recording", KeyboardPrefs.MaxMinuteChoices, keys.maxMinutes, { "$it Minutes" }) { minutes -> update { it.copy(maxMinutes = minutes) } }
         }
         section("Speech Model", "A ready model writes at once when you finish. It uses memory while the keyboard is closed.") {
@@ -69,7 +69,7 @@ private fun micLabel(mode: MicMode) = when (mode) {
 }
 
 private fun micDetail(mode: MicMode) = when (mode) {
-    MicMode.TapAndHold -> "Tap to start and stop, or hold to talk"
+    MicMode.TapAndHold -> "Tap to start, or hold to talk"
     MicMode.TapOnly -> "Tap to start and stop"
     MicMode.HoldOnly -> "Hold to talk, release to finish"
 }
@@ -89,8 +89,7 @@ fun LanguageScreen(model: SettingsViewModel, onBack: (() -> Unit)?) {
     // Taken once, so the list does not jump when a language moves to the recent ones.
     val recent = remember { dictation.recentLanguages }
     val found = languageList(languages, recent).filter { it.name.contains(query.trim(), ignoreCase = true) }
-    LazyListScreen("Language", onBack, search = Search(query) { query = it }) {
+    LazyListScreen("Language", onBack, search = Search(query) { query = it }, empty = if (found.isEmpty() && query.isNotBlank()) noResults(query) else null) {
         groupRows(found, key = SpeechLanguage::code) { language -> ChoiceRow(language.name, language.code == dictation.language) { model.updateDictation { it.withLanguage(language.code) } } }
-        if (found.isEmpty()) item(key = "none") { EmptyText("No Results", "This speech model has no language called \"${query.trim()}\".") }
     }
 }

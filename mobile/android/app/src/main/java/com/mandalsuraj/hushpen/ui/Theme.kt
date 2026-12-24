@@ -84,8 +84,9 @@ data class IosColors(
     /** Menus and small popovers. */
     val card: Color,
     val alert: Color,
-    /** The capsules in an alert or popover, over any card. */
+    /** The capsules in an alert or popover, over any card, and red words on them. */
     val button: Color,
+    val buttonRed: Color,
     /** Lies over the page behind an alert or sheet. */
     val dim: Color,
     /** The sidebar and the list half of a split view. */
@@ -94,7 +95,7 @@ data class IosColors(
     val sideField: Color,
 ) {
     /** The same colors on a sheet, which Apple lifts off the page in Dark. */
-    fun raised() = if (dark) copy(page = Color(0xFF1C1C1E), item = Color(0xFF2C2C2E), track = Color(0xFF424245), separator = Color(0xFF444448)) else this
+    fun raised() = if (dark) copy(page = Color(0xFF1C1C1E), item = Color(0xFF2C2C2E), track = Color(0xFF424245), separator = Color(0xFF444448), glass = Color(0xFF363639)) else this
 
     /** The same colors in the list half of a split view. */
     fun beside() = copy(page = side, field = sideField)
@@ -128,6 +129,7 @@ data class IosColors(
             card = Color(0xFFFDFDFE),
             alert = Color(0xFFEAEAEC),
             button = Color(0x20000000),
+            buttonRed = Color(0xFFF22F32),
             dim = Color(0x33000000),
             side = Color(0xFFE2E6F0),
             sideChosen = Color(0xFFCED2DC),
@@ -161,6 +163,7 @@ data class IosColors(
             card = Color(0xFF363638),
             alert = Color(0xFF2D2D2F),
             button = Color(0x2BFFFFFF),
+            buttonRed = Color(0xFFFF7679),
             dim = Color(0x78000000),
             side = Color(0xFF181D20),
             sideChosen = Color(0xFF2E3336),

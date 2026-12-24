@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
@@ -37,6 +38,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -58,8 +61,9 @@ import com.mandalsuraj.hushpen.data.wordCount
 import com.mandalsuraj.hushpen.ui.ActionSize
 import com.mandalsuraj.hushpen.ui.Anchor
 import com.mandalsuraj.hushpen.ui.Card
+import com.mandalsuraj.hushpen.ui.CardSide
 import com.mandalsuraj.hushpen.ui.CopyButton
-import com.mandalsuraj.hushpen.ui.EmptyText
+import com.mandalsuraj.hushpen.ui.Empty
 import com.mandalsuraj.hushpen.ui.FirstThatFits
 import com.mandalsuraj.hushpen.ui.GlassButton
 import com.mandalsuraj.hushpen.ui.GlassWord
@@ -78,8 +82,10 @@ import com.mandalsuraj.hushpen.ui.MenuItem
 import com.mandalsuraj.hushpen.ui.Notices
 import com.mandalsuraj.hushpen.ui.RowLine
 import com.mandalsuraj.hushpen.ui.Search
+import com.mandalsuraj.hushpen.ui.SignSize
 import com.mandalsuraj.hushpen.ui.WithActions
 import com.mandalsuraj.hushpen.ui.anchor
+import com.mandalsuraj.hushpen.ui.noResults
 import com.mandalsuraj.hushpen.ui.rememberFlash
 import java.time.Instant
 import java.time.LocalDate
@@ -121,10 +127,15 @@ fun HistoryScreen(model: HistoryViewModel, open: String?, onOpen: (HistoryItem) 
             },
             state = list,
             search = Search(state.query, stays = false, enabled = !state.selecting, onQuery = model::search),
+            empty = when {
+                !state.loaded || state.items.isNotEmpty() -> null
+                state.query.isBlank() -> Empty(R.drawable.f7_clock, "No Dictations Yet", "Dictations you make with the Hushpen keyboard appear here. They stay on this ${deviceKind()}.")
+                else -> noResults(state.query)
+            },
             leading = if (!state.selecting) null else ({ GlassWord(if (state.selected.size == state.items.size) "None" else "All", onClick = model::selectAll) }),
             actions = {
                 if (state.selecting) {
-                    GlassButton(R.drawable.f7_checkmark_alt, "Done", fill = LocalIos.current.tint, onClick = model::clearSelection)
+                    GlassButton(R.drawable.f7_checkmark, "Done", fill = LocalIos.current.tint, iconSize = SignSize, onClick = model::clearSelection)
                 } else if (state.items.isNotEmpty()) {
                     ExportButton(model)
                     GlassWord("Select", onClick = model::select)
@@ -132,15 +143,13 @@ fun HistoryScreen(model: HistoryViewModel, open: String?, onOpen: (HistoryItem) 
             },
         ) {
             state.notice?.let { item(key = "notice") { Notices(listOf(it)) } }
-            if (state.loaded && state.items.isEmpty()) item(key = "none") {
-                if (state.query.isBlank()) EmptyText("No Dictations Yet", "Dictations you make with the Hushpen keyboard appear here. They stay on this ${deviceKind()}.")
-                else EmptyText("No Results for \"${state.query.trim()}\"", "Check the spelling or try a new search.")
-            }
             days.forEachIndexed { index, (day, entries) ->
                 item(key = "day:$day") {
                     Text(
                         dayLabel(context, entries.first().createdMs), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = LocalIos.current.secondary,
-                        modifier = Modifier.animateItem().padding(horizontal = LocalPageFrame.current.side + 4.dp).padding(top = if (index == 0) 0.dp else 10.dp, bottom = 8.dp).semantics { heading() },
+                        // Beside a page the cards have no color of their own, so the days stand in line with the texts.
+                        modifier = Modifier.animateItem().padding(horizontal = CardSide + if (LocalPageFrame.current.list) 16.dp else 4.dp)
+                            .padding(top = if (index == 0) 0.dp else 10.dp, bottom = 8.dp).semantics { heading() },
                     )
                 }
                 items(entries, key = { it.id }) { entry ->
@@ -158,7 +167,9 @@ fun HistoryScreen(model: HistoryViewModel, open: String?, onOpen: (HistoryItem) 
 private fun ExportButton(model: HistoryViewModel) {
     val anchor = remember { Anchor() }
     var open by remember { mutableStateOf(false) }
-    GlassButton(R.drawable.f7_square_arrow_up, "Export", Modifier.anchor(anchor)) { open = true }
+    // The menu grows out of the button, so the button is away while it is there.
+    val left by animateFloatAsState(if (open) 0f else 1f, label = "button")
+    GlassButton(R.drawable.f7_square_arrow_up, "Export", Modifier.anchor(anchor).graphicsLayer { alpha = left; compositingStrategy = CompositingStrategy.ModulateAlpha }) { open = true }
     IosMenu(open, anchor, HistoryViewModel.Formats.map { (format, label) -> MenuItem("Export as $label") { model.export(format) } }) { open = false }
 }
 
@@ -173,8 +184,7 @@ private fun HistoryCard(entry: HistoryItem, selecting: Boolean, chosen: Boolean,
     val frame = LocalPageFrame.current
     Column(
         modifier
-            .padding(horizontal = frame.side)
-            .padding(bottom = 8.dp)
+            .padding(start = CardSide, end = CardSide, bottom = 8.dp)
             .clip(EntryShape)
             .background(if (!frame.list) ios.item else if (open && !selecting) ios.sideChosen else Color.Transparent)
             .combinedClickable(onLongClick = onHold, onLongClickLabel = "Select", onClick = onClick)
@@ -207,7 +217,7 @@ private fun RowScope.TextActions(enabled: Boolean, text: () -> String, question:
     val anchor = remember { Anchor() }
     var asking by remember { mutableStateOf(false) }
     GlassButton(R.drawable.f7_square_arrow_up, "Share", enabled = enabled, size = ActionSize, iconSize = 24.dp) { shareText(context, text()) }
-    MainButton(if (copied.on) "Copied" else "Copy", Modifier.weight(1f).height(ActionSize).testTag("history.copy"), if (copied.on) R.drawable.f7_checkmark_alt else R.drawable.f7_doc_on_doc_bold, enabled = enabled) {
+    MainButton(if (copied.on) "Copied" else "Copy", Modifier.weight(1f).height(ActionSize).testTag("history.copy"), if (copied.on) R.drawable.f7_checkmark_bold else R.drawable.f7_doc_on_doc_bold, enabled = enabled) {
         copy(context, text())
         copied.show()
     }
@@ -226,7 +236,7 @@ fun EntryScreen(model: HistoryViewModel, id: String, models: List<Model>, onBack
     val entry = found?.firstOrNull()
     var original by rememberSaveable(id) { mutableStateOf(false) }
     if (entry == null) {
-        ListScreen("Dictation", onBack) { if (found != null) EmptyText("No Dictation", "It is no longer on this $device.") }
+        ListScreen("Dictation", onBack, empty = if (found != null) Empty(R.drawable.f7_clock, "No Dictation", "It is no longer on this $device.") else null) { }
         return
     }
     val changed = entry.raw.isNotBlank() && entry.raw != entry.text
@@ -242,10 +252,11 @@ fun EntryScreen(model: HistoryViewModel, id: String, models: List<Model>, onBack
     }) {
         ListScreen(timeLabel(context, entry.createdMs), onBack, subtitle = dateLabel(context, entry.createdMs)) {
             val side = Modifier.padding(horizontal = LocalPageFrame.current.side)
-            if (changed) IosSegments(listOf(false to "Cleaned Up", true to "Original"), original, { original = it }, side.padding(top = 6.dp, bottom = 16.dp).fillMaxWidth())
+            if (changed) IosSegments(listOf(false to "Cleaned Up", true to "Original"), original, { original = it }, side.padding(top = 22.5.dp, bottom = 29.5.dp).fillMaxWidth())
+            else Spacer(Modifier.height(12.dp))
             Card(side) {
                 SelectionContainer(Modifier.padding(vertical = 4.dp)) { Text(shown, fontSize = 20.sp, lineHeight = 26.sp, modifier = Modifier.testTag("history.text")) }
-                Box(Modifier.padding(vertical = 12.dp)) { RowLine(0, 0) }
+                Box(Modifier.padding(vertical = 12.dp)) { RowLine(0.dp, 0.dp) }
                 Text(entry.facts(took = true), style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary)
             }
             GroupFooter(

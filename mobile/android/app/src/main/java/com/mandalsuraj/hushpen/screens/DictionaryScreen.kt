@@ -13,7 +13,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mandalsuraj.hushpen.R
 import com.mandalsuraj.hushpen.ui.Chevron
-import com.mandalsuraj.hushpen.ui.EmptyText
+import com.mandalsuraj.hushpen.ui.Empty
 import com.mandalsuraj.hushpen.ui.GlassButton
 import com.mandalsuraj.hushpen.ui.GroupFooter
 import com.mandalsuraj.hushpen.ui.IosSheet
@@ -34,9 +34,11 @@ fun DictionaryScreen(model: DictionaryViewModel, onBack: (() -> Unit)?) {
     val notice by model.notice.collectAsStateWithLifecycle()
     var editing by rememberSaveable { mutableStateOf<Long?>(null) }
 
-    LazyListScreen("Dictionary", onBack, actions = { GlassButton(R.drawable.f7_plus, "Add Word") { editing = NEW_WORD } }) {
+    LazyListScreen(
+        "Dictionary", onBack, empty = if (words.isEmpty()) Empty(R.drawable.f7_book, "No Words", "Add names and terms Hushpen should spell your way.") else null,
+        actions = { GlassButton(R.drawable.f7_plus, "Add Word") { editing = NEW_WORD } },
+    ) {
         notice?.let { item(key = "notice") { Notices(listOf(it)) } }
-        if (words.isEmpty()) item(key = "none") { EmptyText("No Words", "Add names and terms Hushpen should spell your way.") }
         groupRows(words, key = { it.id }) { word ->
             ListRow(word.phrase, Modifier.clickable(role = Role.Button) { editing = word.id }, detail = word.heardAs?.let { "Replaces \"$it\"" } ?: "Spelling hint") { Chevron() }
         }

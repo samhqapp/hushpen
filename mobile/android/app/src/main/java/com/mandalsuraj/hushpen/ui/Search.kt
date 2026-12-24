@@ -59,7 +59,7 @@ class Search(val query: String, val stays: Boolean = true, val enabled: Boolean 
  * [part] is how far it is on its way there, and [rest] its place under the [bar] when it is not in use. [drags] are a finger's on the page.
  */
 @Composable
-internal fun SearchBar(search: Search, open: Boolean, glass: Boolean, bar: Dp, part: () -> Float, rest: () -> Float, drags: InteractionSource, onOpen: () -> Unit, onQuery: (String) -> Unit, onClose: () -> Unit) {
+internal fun SearchBar(search: Search, hint: String, open: Boolean, glass: Boolean, bar: Dp, part: () -> Float, rest: () -> Float, drags: InteractionSource, onOpen: () -> Unit, onQuery: (String) -> Unit, onClose: () -> Unit) {
     val ios = LocalIos.current
     val focus = remember { FocusRequester() }
     val manager = LocalFocusManager.current
@@ -98,7 +98,7 @@ internal fun SearchBar(search: Search, open: Boolean, glass: Boolean, bar: Dp, p
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 Icon(painterResource(R.drawable.f7_search_bold), contentDescription = null, tint = ios.label, modifier = Modifier.padding(start = 11.dp, end = 8.dp).size(20.5.dp))
                 PlainField(
-                    search.query, onQuery, "Search", "Search", Modifier.weight(1f).focusRequester(focus).onFocusChanged { focused = it.isFocused }, secret = false, lines = 1,
+                    search.query, onQuery, hint, hint, Modifier.weight(1f).focusRequester(focus).onFocusChanged { focused = it.isFocused }, secret = false, lines = 1,
                     KeyboardOptions(imeAction = ImeAction.Search), KeyboardActions { manager.clearFocus() }, ios.secondary, search.enabled,
                 )
                 val clears = Modifier.clip(CircleShape).clickable(role = Role.Button) {
@@ -122,6 +122,6 @@ internal fun SearchBar(search: Search, open: Boolean, glass: Boolean, bar: Dp, p
                     }
                 }
             },
-        ) { GlassButton(R.drawable.f7_xmark_bold, "Close the search", iconSize = CloseSize, onClick = ::close) }
+        ) { GlassButton(R.drawable.f7_xmark_bold, "Close the search", iconSize = SignSize, onClick = ::close) }
     }
 }

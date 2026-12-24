@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -53,6 +54,7 @@ import com.mandalsuraj.hushpen.ime.placed
 import com.mandalsuraj.hushpen.ui.ListRow
 import com.mandalsuraj.hushpen.ui.LocalIos
 import com.mandalsuraj.hushpen.ui.LocalPageFrame
+import com.mandalsuraj.hushpen.ui.PastIcon
 import com.mandalsuraj.hushpen.ui.RowLine
 import com.mandalsuraj.hushpen.ui.Section
 import com.mandalsuraj.hushpen.ui.SettingsPage
@@ -78,7 +80,7 @@ internal fun keyboardSections(model: SettingsViewModel): List<Section> {
     return sections {
         section("Size and Layout") {
             stepper("Height", List(KeyboardPrefs.HeightSteps) { it }, keys.heightStep, { "${it + 1} of ${KeyboardPrefs.HeightSteps}" }, words = "size tall") { step -> update { it.copy(heightStep = step) } }
-            toggle("Resize Handle", keys.resizeHandle, "Drag the top edge of the keyboard to resize it") { on -> update { it.copy(resizeHandle = on) } }
+            toggle("Resize Handle", keys.resizeHandle, "Drag the top edge to resize", "height") { on -> update { it.copy(resizeHandle = on) } }
             segments("One-Handed", listOf(OneHanded.Left to "Left", OneHanded.Off to "Off", OneHanded.Right to "Right"), keys.oneHanded) { side -> update { it.copy(oneHanded = side) } }
             segments("Theme", KeyboardTheme.entries.map { it to if (it == KeyboardTheme.System) "Auto" else it.name }, keys.theme, "appearance color") { theme -> update { it.copy(theme = theme) } }
             menu("Layout", KeyLayout.entries, keys.layout, { it.name.uppercase() }) { layout -> update { it.copy(layout = layout) } }
@@ -86,7 +88,7 @@ internal fun keyboardSections(model: SettingsViewModel): List<Section> {
             toggle("Key Borders", keys.keyBorders) { on -> update { it.copy(keyBorders = on) } }
         }
         section("Typing", "Double-tap the space bar to write a period and a space. Hold the space bar and slide to move the cursor.") {
-            if (device == "phone") toggle("Key Preview", keys.popups, "Shows a large letter above your finger", "character popup") { on -> update { it.copy(popups = on) } }
+            if (device == "phone") toggle("Key Preview", keys.popups, "A large letter above your finger", "character popup shows") { on -> update { it.copy(popups = on) } }
             toggle("Auto-Capitalization", keys.autoCap) { on -> update { it.copy(autoCap = on) } }
             toggle("Enable Caps Lock", keys.capsLock, words = "double tap shift") { on -> update { it.copy(capsLock = on) } }
             toggle("\".\" Shortcut", keys.doubleSpace, words = "period double tap space") { on -> update { it.copy(doubleSpace = on) } }
@@ -94,10 +96,10 @@ internal fun keyboardSections(model: SettingsViewModel): List<Section> {
             // The keys of a tablet show their second sign themselves, as on an iPad.
             if (device == "phone") {
                 toggle(
-                    "Hold for Numbers", keys.numberHints && !keys.numberRow, if (keys.numberRow) "Off while the number row shows" else "Hold a letter in the top row for its digit",
-                    "hints long press", enabled = !keys.numberRow,
+                    "Hold for Numbers", keys.numberHints && !keys.numberRow, if (keys.numberRow) "Off while the number row shows" else "On the letters of the top row",
+                    "hints long press digits", enabled = !keys.numberRow,
                 ) { on -> update { it.copy(numberHints = on) } }
-                toggle("Hold for Symbols", keys.symbolHints, "Hold a letter in the lower rows for a symbol", "hints long press") { on -> update { it.copy(symbolHints = on) } }
+                toggle("Hold for Symbols", keys.symbolHints, "On the letters of the lower rows", "hints long press") { on -> update { it.copy(symbolHints = on) } }
             }
             slider("Long Press Delay", KeyboardPrefs.LongPressChoices, keys.longPressMs, { "$it ms" }, "hold time") { delay -> update { it.copy(longPressMs = delay) } }
         }
@@ -112,7 +114,7 @@ internal fun keyboardSections(model: SettingsViewModel): List<Section> {
         }
         section("More Tools") {
             (ToolbarItem.entries - keys.pins.toSet()).forEach { item ->
-                row(item.label, "toolbar add", line = 56) { ToolRow(item.label, R.drawable.f7_plus_circle_fill, LocalIos.current.green, "Add ${item.label}", { update { it.togglePin(item) } }) }
+                row(item.label, "toolbar add", line = PastIcon) { ToolRow(item.label, R.drawable.f7_plus_circle_fill, LocalIos.current.green, "Add ${item.label}", { update { it.togglePin(item) } }) }
             }
             button("Reset Toolbar", enabled = keys.pins != KeyboardPrefs.DefaultPins) { update { it.copy(pins = KeyboardPrefs.DefaultPins) } }
         }
@@ -186,18 +188,19 @@ private fun PinnedTools(pins: List<ToolbarItem>, onPins: (List<ToolbarItem>) -> 
 @Composable
 private fun ToolRow(name: String, mark: Int, color: Color, action: String, onMark: () -> Unit, modifier: Modifier = Modifier, grip: Modifier? = null, line: Boolean = false) {
     val ios = LocalIos.current
+    val frame = LocalPageFrame.current
     // Solid, because a dragged row goes over the others.
-    Box(modifier.fillMaxWidth().height(ToolHeight).background(if (LocalPageFrame.current.list) ios.page else ios.item)) {
+    Box(modifier.fillMaxWidth().height(ToolHeight).background(if (frame.list) ios.page else ios.item)) {
         Row(Modifier.fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(56.dp).fillMaxHeight().tap(onClick = onMark).semantics { contentDescription = action }, contentAlignment = Alignment.Center) {
-                Icon(painterResource(mark), contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
+            Box(Modifier.width(frame.inset + PastIcon).fillMaxHeight().tap(onClick = onMark).semantics { contentDescription = action }, contentAlignment = Alignment.CenterStart) {
+                Icon(painterResource(mark), contentDescription = null, tint = color, modifier = Modifier.padding(start = frame.inset).size(24.dp))
             }
             Text(name, maxLines = 1, modifier = Modifier.weight(1f))
-            if (grip != null) Box(grip.width(56.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                Icon(painterResource(R.drawable.f7_line_horizontal_3), contentDescription = null, tint = ios.tertiary, modifier = Modifier.size(24.dp))
+            if (grip != null) Box(grip.width(frame.inset + PastIcon).fillMaxHeight(), contentAlignment = Alignment.CenterEnd) {
+                Icon(painterResource(R.drawable.f7_line_horizontal_3), contentDescription = null, tint = ios.tertiary, modifier = Modifier.padding(end = frame.inset).size(24.dp))
             }
         }
-        if (line) Box(Modifier.align(Alignment.BottomStart)) { RowLine(56) }
+        if (line) Box(Modifier.align(Alignment.BottomStart)) { RowLine(frame.inset + PastIcon) }
     }
 }
 

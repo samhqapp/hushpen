@@ -63,10 +63,10 @@ import com.mandalsuraj.hushpen.data.trends
 import com.mandalsuraj.hushpen.data.wordCount
 import com.mandalsuraj.hushpen.ui.Card
 import com.mandalsuraj.hushpen.ui.CardHeader
+import com.mandalsuraj.hushpen.ui.CardSide
 import com.mandalsuraj.hushpen.ui.IosSegments
 import com.mandalsuraj.hushpen.ui.ListScreen
 import com.mandalsuraj.hushpen.ui.LocalIos
-import com.mandalsuraj.hushpen.ui.LocalPageFrame
 import com.mandalsuraj.hushpen.ui.LocalRoom
 import com.mandalsuraj.hushpen.ui.Room
 import java.time.LocalDate
@@ -81,7 +81,7 @@ fun StatsScreen(home: HomeViewModel, typingSpeed: Int) {
     val activity by home.activity.collectAsStateWithLifecycle()
     var range by rememberSaveable { mutableStateOf(StatsRange.Week) }
     ListScreen("Stats") {
-        Column(Modifier.padding(horizontal = LocalPageFrame.current.side).fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.padding(horizontal = CardSide).fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
             IosSegments(StatsRange.entries.map { it to it.title }, range, { range = it }, Modifier.widthIn(max = 480.dp).fillMaxWidth())
             activity?.let { all ->
                 val today = LocalDate.now()
@@ -194,7 +194,7 @@ private fun MonthOfRings(all: List<Activity>, today: LocalDate, modifier: Modifi
     val before = month.start.get(WeekFields.of(Locale.getDefault()).dayOfWeek()) - 1
     val small = MaterialTheme.typography.labelSmall
     CardHeader(R.drawable.f7_flame, month.start.format(DateTimeFormatter.ofPattern("LLLL")))
-    Text(if (streak == 0) "Dictate to start a streak" else if (streak == 1) "1 day in a row" else "$streak days in a row", style = MaterialTheme.typography.bodyMedium, color = ios.secondary)
+    UnderHeader(if (streak == 0) "Dictate to start a streak" else if (streak == 1) "1 day in a row" else "$streak days in a row")
     Column(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth().clearAndSetSemantics { }) {
             repeat(7) { place ->
@@ -235,12 +235,12 @@ private fun DayRing(day: LocalDate, today: LocalDate, words: Int, usual: Int?) {
 }
 
 @Composable
+private fun UnderHeader(text: String) = Text(text, style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary, modifier = Modifier.padding(top = 4.dp))
+
+@Composable
 private fun Trends(trends: List<Trend>) = Card {
     CardHeader(R.drawable.f7_chart_bar, "Trends")
-    Text(
-        if (trends.all { it.up == null }) "The last 30 days" else "The last 30 days against the 30 before",
-        style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary,
-    )
+    UnderHeader(if (trends.all { it.up == null }) "The last 30 days" else "The last 30 days against the 30 before")
     trends.chunked(if (LocalRoom.current == Room.Phone) 2 else 4).forEach { line ->
         Row(Modifier.fillMaxWidth().padding(top = 14.dp), Arrangement.spacedBy(12.dp)) { line.forEach { TrendMark(it, Modifier.weight(1f)) } }
     }
@@ -250,9 +250,9 @@ private fun Trends(trends: List<Trend>) = Card {
 private fun TrendMark(trend: Trend, modifier: Modifier) = Row(modifier.semantics(mergeDescendants = true) { }, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
     val ios = LocalIos.current
     val color = when (trend.up) { true -> ios.green; false -> ios.orange; null -> ios.secondary }
-    Box(Modifier.size(36.dp).background(color.copy(alpha = .18f), CircleShape), contentAlignment = Alignment.Center) {
-        if (trend.up == null) Icon(painterResource(R.drawable.f7_minus), contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
-        else Icon(painterResource(R.drawable.f7_chevron_right), if (trend.up) "Up" else "Down", tint = color, modifier = Modifier.size(18.dp).rotate(if (trend.up) -90f else 90f))
+    Box(Modifier.size(36.dp).background(color.copy(alpha = color.alpha * .18f), CircleShape), contentAlignment = Alignment.Center) {
+        if (trend.up == null) Icon(painterResource(R.drawable.f7_minus_bold), contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
+        else Icon(painterResource(R.drawable.f7_chevron_right_bold), if (trend.up) "Up" else "Down", tint = color, modifier = Modifier.size(18.dp).rotate(if (trend.up) -90f else 90f))
     }
     Column {
         Text(trend.text, style = MaterialTheme.typography.titleLarge, maxLines = 1)

@@ -54,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.dropShadow
@@ -77,6 +78,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -115,8 +117,8 @@ class TabCover {
 
 val LocalTabCover = staticCompositionLocalOf { TabCover() }
 
-private val SidebarWidth = 280.dp
-private val ListWidth = 320.dp
+/** The sidebar and the list of a split view. As wide as each other, so an upright sidebar covers the whole list. */
+private val SideWidth = 320.dp
 private val TabBarHeight = 62.dp
 
 /**
@@ -134,7 +136,6 @@ private fun Modifier.holdsSpareFocus(): Modifier {
 /** Apple's app frame. A phone has the floating tab bar. A tablet has the tabs in a capsule at the top, or in a sidebar. */
 @Composable
 fun AppFrame(tabs: List<TabItem>, tabBar: Boolean, content: @Composable () -> Unit) {
-    val behind = rememberBackdrop()
     val cover = remember { TabCover() }
     var sidebar by rememberSaveable { mutableStateOf(false) }
     val density = LocalDensity.current
@@ -151,19 +152,19 @@ fun AppFrame(tabs: List<TabItem>, tabBar: Boolean, content: @Composable () -> Un
         val below = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val lift = if (below > 30.dp) 8.dp else (21.dp - below).coerceAtLeast(4.dp)
         CompositionLocalProvider(
-            LocalRoom provides if (phone) Room.Phone else Room.of(if (open && pushes) width - SidebarWidth else width, height),
-            LocalPageFrame provides if (phone) PageFrame(bottom = TabBarHeight + lift) else PageFrame(side = 20.dp, capsule = if (open && pushes) 0.dp else capsule),
+            LocalRoom provides if (phone) Room.Phone else Room.of(if (open && pushes) width - SideWidth else width, height),
+            LocalPageFrame provides if (phone) PageFrame(bottom = TabBarHeight + lift) else PageFrame(side = 20.dp, inset = 20.dp, capsule = if (open && pushes) 0.dp else capsule),
             LocalTabCover provides cover,
         ) {
-            Box(Modifier.fillMaxSize().padding(start = if (pushes) SidebarWidth * part else 0.dp)) {
-                Box(Modifier.fillMaxSize().backdrop(behind)) { content() }
+            Box(Modifier.fillMaxSize().padding(start = if (pushes) SideWidth * part else 0.dp)) {
+                content()
                 if (phone) {
                     AnimatedVisibility(tabBar && cover.pages == 0, Modifier.align(Alignment.BottomCenter), slideInVertically(TabMove) { it } + fadeIn(), slideOutVertically(TabMove) { it } + fadeOut()) {
-                        TabBar(tabs, behind, Modifier.padding(horizontal = 21.dp).padding(bottom = below + lift).widthIn(max = 400.dp))
+                        TabBar(tabs, Modifier.padding(horizontal = 21.dp).padding(bottom = below + lift).widthIn(max = 400.dp))
                     }
                 } else {
                     AnimatedVisibility(!open && cover.searches == 0, Modifier.align(Alignment.TopCenter), fadeIn(), fadeOut()) {
-                        TabCapsule(tabs, behind, { sidebar = true }, Modifier.statusBarsPadding().onSizeChanged { capsule = with(density) { it.width.toDp() } })
+                        TabCapsule(tabs, { sidebar = true }, Modifier.statusBarsPadding().onSizeChanged { capsule = with(density) { it.width.toDp() } })
                     }
                 }
             }
@@ -176,10 +177,10 @@ private val TabMove = spring(dampingRatio = 1f, stiffness = 500f, visibilityThre
 
 /** Apple's floating tab bar: 62 high, with the chosen tab on a gray capsule that is a little wider than its share. */
 @Composable
-private fun TabBar(tabs: List<TabItem>, behind: Backdrop, modifier: Modifier) {
+private fun TabBar(tabs: List<TabItem>, modifier: Modifier) {
     val ios = LocalIos.current
     val at by animateFloatAsState(tabs.indexOfFirst { it.chosen }.coerceAtLeast(0).toFloat(), spring(dampingRatio = .82f, stiffness = 420f), label = "tab")
-    BoxWithConstraints(modifier.fillMaxWidth().height(TabBarHeight).glass(behind)) {
+    BoxWithConstraints(modifier.fillMaxWidth().height(TabBarHeight).glass()) {
         val wide = (maxWidth - 8.dp) / tabs.size + 10.dp
         val pitch = (maxWidth - 8.dp - wide) / (tabs.size - 1)
         Row(
@@ -209,7 +210,7 @@ private fun TabBar(tabs: List<TabItem>, behind: Backdrop, modifier: Modifier) {
 
 /** The tabs of a tablet: words in a capsule at the top, with the button that opens the sidebar. */
 @Composable
-private fun TabCapsule(tabs: List<TabItem>, behind: Backdrop, onSidebar: () -> Unit, modifier: Modifier) {
+private fun TabCapsule(tabs: List<TabItem>, onSidebar: () -> Unit, modifier: Modifier) {
     val ios = LocalIos.current
     val spots = remember { mutableStateMapOf<Int, Rect>() }
     val slide = remember { Animatable(Rect.Zero, Rect.VectorConverter) }
@@ -221,7 +222,7 @@ private fun TabCapsule(tabs: List<TabItem>, behind: Backdrop, onSidebar: () -> U
     Row(
         modifier
             .height(BarRow)
-            .glass(behind)
+            .glass()
             .padding(4.dp)
             .drawBehind { drawRoundRect(ios.glassChosen, slide.value.topLeft, slide.value.size, CornerRadius(size.height / 2)) },
         verticalAlignment = Alignment.CenterVertically,
@@ -239,7 +240,11 @@ private fun TabCapsule(tabs: List<TabItem>, behind: Backdrop, onSidebar: () -> U
                     .selectable(tab.chosen, interactionSource = null, indication = FocusFill, role = Role.Tab, onClick = tab.onClick)
                     .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center,
-            ) { Text(tab.label, color = color, fontWeight = FontWeight.Medium, maxLines = 1) }
+            ) {
+                // The chosen word is bolder. Each has the room for that, so nothing moves.
+                Text(tab.label, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.alpha(0f).clearAndSetSemantics { })
+                Text(tab.label, color = color, fontWeight = if (tab.chosen) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
+            }
         }
     }
 }
@@ -253,7 +258,7 @@ private fun Sidebar(tabs: List<TabItem>, part: () -> Float, over: Boolean, onClo
     if (over) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onClose() } })
     Column(
         Modifier
-            .width(SidebarWidth)
+            .width(SideWidth)
             .fillMaxHeight()
             .graphicsLayer { translationX = (part() - 1f) * size.width * side }
             .then(if (over) Modifier.dropShadow(RectangleShape, Shadow(40.dp, Color.Black.copy(alpha = .22f))) else Modifier)
@@ -293,8 +298,8 @@ fun SplitView(list: (@Composable () -> Unit)?, page: @Composable () -> Unit) {
     val pane = frame.copy(side = 16.dp, top = if (alone) BarRow + BarGap else 0.dp, pane = true, capsule = 0.dp)
     Row(Modifier.fillMaxSize()) {
         if (list != null) {
-            CompositionLocalProvider(LocalPageFrame provides pane.copy(list = true), LocalIos provides if (alone) ios.beside() else ios) {
-                Box(Modifier.width(ListWidth).fillMaxHeight()) { list() }
+            CompositionLocalProvider(LocalPageFrame provides pane.copy(inset = 16.dp, list = true), LocalIos provides if (alone) ios.beside() else ios) {
+                Box(Modifier.width(SideWidth).fillMaxHeight()) { list() }
             }
             if (!alone) Box(Modifier.width(1.dp).fillMaxHeight().background(ios.separator))
         }

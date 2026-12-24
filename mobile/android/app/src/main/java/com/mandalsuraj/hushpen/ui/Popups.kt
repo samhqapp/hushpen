@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -163,6 +165,8 @@ fun IosMenu(open: Boolean, anchor: Anchor, items: List<MenuItem>, onClose: () ->
     val from = remember { anchor.bounds }
     val checks = items.any { it.checked }
     val icons = items.any { it.icon != null }
+    // An iPad's menu is a size smaller than an iPhone's.
+    val small = LocalRoom.current != Room.Phone
     var pivot by remember { mutableStateOf(TransformOrigin(1f, 0f)) }
     val scroll = rememberScrollState()
     Column(
@@ -192,26 +196,31 @@ fun IosMenu(open: Boolean, anchor: Anchor, items: List<MenuItem>, onClose: () ->
                 scaleY = .35f + .65f * part
                 alpha = (part * 1.6f).coerceIn(0f, 1f)
             }
-            .width(250.dp)
+            .width(if (small) 224.dp else 250.dp)
             .card(RoundedCornerShape(30.dp), ios.card, ios.separator)
             .edgeFade(scroll)
             .verticalScroll(scroll, flingBehavior = appleFling())
-            .padding(vertical = 10.dp),
+            .padding(vertical = if (small) 7.5.dp else 10.dp),
     ) {
         items.forEach { item ->
             val color = if (item.destructive) ios.red else ios.label
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 42.dp)
+                    .heightIn(min = if (small) 38.dp else 42.dp)
                     .clickable(role = Role.Button) { onClose(); item.onPick() }
                     .semantics { if (checks) selected = item.checked }
                     .padding(start = 18.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (checks) Box(Modifier.width(25.dp)) { if (item.checked) Icon(painterResource(R.drawable.f7_checkmark_alt), contentDescription = null, tint = color, modifier = Modifier.size(18.dp)) }
+                if (checks) Box(Modifier.width(if (small) 15.dp else 25.5.dp)) {
+                    if (item.checked) Icon(
+                        painterResource(R.drawable.f7_checkmark_bold), contentDescription = null, tint = color,
+                        modifier = Modifier.offset(x = if (small) (-1.5).dp else 3.5.dp).size(if (small) 11.7.dp else 13.5.dp),
+                    )
+                }
                 if (icons) Box(Modifier.width(36.dp)) { item.icon?.let { Icon(painterResource(it), contentDescription = null, tint = color, modifier = Modifier.size(22.dp)) } }
-                Text(item.label, color = color)
+                Text(item.label, color = color, style = with(MaterialTheme.typography) { if (small) bodyMedium else bodyLarge })
             }
         }
     }
@@ -244,16 +253,18 @@ fun IosConfirm(open: Boolean, anchor: Anchor, title: String, message: String?, a
                 scaleY = .5f + .5f * part
                 alpha = (part * 1.6f).coerceIn(0f, 1f)
             }
-            .width(264.dp)
+            // As wide as its words, up to where Apple's wraps them.
+            .widthIn(240.dp, 288.dp)
+            .width(IntrinsicSize.Max)
             .card(tip, ios.card, ios.separator)
             .semantics { paneTitle = title }
             .padding(vertical = Tip.Height)
             .padding(16.dp),
     ) {
-        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 6.dp))
-        if (message != null) Text(message, style = MaterialTheme.typography.bodyMedium, color = ios.secondary, modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 4.dp))
-        Spacer(Modifier.height(14.dp))
-        Capsule(action, ios.red, Modifier.fillMaxWidth()) { onClose(); onConfirm() }
+        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 5.dp))
+        if (message != null) Text(message, style = MaterialTheme.typography.bodyMedium, color = ios.secondary, modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 7.5.dp))
+        Spacer(Modifier.height(19.5.dp))
+        Capsule(action, ios.buttonRed, Modifier.fillMaxWidth()) { onClose(); onConfirm() }
     }
 }
 
@@ -306,7 +317,7 @@ fun IosAlert(open: Boolean, title: String, message: String?, action: String, onC
             Spacer(Modifier.height(18.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (cancel != null) Capsule(cancel, ios.label, Modifier.weight(1f), onClose)
-                Capsule(action, if (destructive) ios.red else ios.tint, Modifier.weight(1f)) { onClose(); onConfirm() }
+                Capsule(action, if (destructive) ios.buttonRed else ios.tint, Modifier.weight(1f)) { onClose(); onConfirm() }
             }
         }
     }
@@ -366,11 +377,11 @@ fun IosSheet(title: String, onClose: () -> Unit, onDone: (() -> Unit)? = null, c
                     .fillMaxWidth(),
             ) {
                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                    Box(Modifier.align(Alignment.TopCenter).offsetUp().size(36.dp, 5.dp).clip(CircleShape).background(ios.tertiary))
-                    GlassButton(R.drawable.f7_xmark_bold, "Close", Modifier.align(Alignment.CenterStart), iconSize = CloseSize) { close() }
+                    Box(Modifier.align(Alignment.TopCenter).offsetUp().size(57.dp, 4.5.dp).clip(CircleShape).background(ios.tertiary))
+                    GlassButton(R.drawable.f7_xmark_bold, "Close", Modifier.align(Alignment.CenterStart), iconSize = SignSize) { close() }
                     Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 56.dp).semantics { heading() })
                     if (onDone != null) {
-                        GlassButton(R.drawable.f7_checkmark_alt, "Done", Modifier.align(Alignment.CenterEnd), fill = if (canFinish) ios.tint else ios.off, enabled = canFinish) { onDone(); close() }
+                        GlassButton(R.drawable.f7_checkmark, "Done", Modifier.align(Alignment.CenterEnd), fill = if (canFinish) ios.tint else ios.off, enabled = canFinish, iconSize = SignSize) { onDone(); close() }
                     }
                 }
                 Column(Modifier.weight(1f, fill = false).edgeFade(scroll).verticalScroll(scroll, flingBehavior = appleFling())) { content(::close) }

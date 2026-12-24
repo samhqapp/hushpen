@@ -40,7 +40,7 @@ import com.mandalsuraj.hushpen.ui.ActionSize
 import com.mandalsuraj.hushpen.ui.Anchor
 import com.mandalsuraj.hushpen.ui.BigNumber
 import com.mandalsuraj.hushpen.ui.Card
-import com.mandalsuraj.hushpen.ui.EmptyText
+import com.mandalsuraj.hushpen.ui.Empty
 import com.mandalsuraj.hushpen.ui.GlassWord
 import com.mandalsuraj.hushpen.ui.GroupFooter
 import com.mandalsuraj.hushpen.ui.IosColors
@@ -53,6 +53,7 @@ import com.mandalsuraj.hushpen.ui.LocalPageFrame
 import com.mandalsuraj.hushpen.ui.MainButton
 import com.mandalsuraj.hushpen.ui.MenuItem
 import com.mandalsuraj.hushpen.ui.Notices
+import com.mandalsuraj.hushpen.ui.PastIcon
 import com.mandalsuraj.hushpen.ui.WithActions
 import com.mandalsuraj.hushpen.ui.anchor
 import com.mandalsuraj.hushpen.ui.groupRows
@@ -73,16 +74,17 @@ fun StorageScreen(model: StorageViewModel, onBack: (() -> Unit)?) {
     WithActions(marked, {
         MainButton(words, Modifier.weight(1f).height(ActionSize).anchor(anchor).testTag("storage.clean"), R.drawable.f7_trash, LocalIos.current.red, enabled = !state.deleting) { asking = true }
     }) {
-        LazyListScreen("Storage", onBack, actions = {
-            if (visible.isNotEmpty()) GlassWord(if (state.allVisibleSelected) "Deselect All" else "Select All", onClick = model::toggleAll)
-        }) {
+        LazyListScreen(
+            "Storage", onBack,
+            empty = if (state.usage != null && visible.isEmpty()) Empty(R.drawable.f7_tray, "Nothing to Clean Up", "Models, history and temporary files show here.") else null,
+            actions = { if (visible.isNotEmpty()) GlassWord(if (state.allVisibleSelected) "Deselect All" else "Select All", onClick = model::toggleAll) },
+        ) {
             state.notice?.let { item(key = "notice") { Notices(listOf(it)) } }
-            state.usage?.let { item(key = "usage") { UsageCard(it) } }
+            state.usage?.takeIf { visible.isNotEmpty() }?.let { item(key = "usage") { UsageCard(it) } }
             if (state.presentKinds.isNotEmpty()) item(key = "order") { Order(state, model) }
-            if (state.usage != null && visible.isEmpty()) item(key = "none") { EmptyText("Nothing to Clean Up", "Models, history and temporary files show here.") }
-            groupRows(visible, key = { it.id }, line = 56) { item ->
+            groupRows(visible, key = { it.id }, line = PastIcon) { item ->
                 val chosen = item.id in state.selected
-                val used = item.lastUsedMs.takeIf { it > 0 }?.let { "Last used: ${agoLabel(it)}" }
+                val used = item.lastUsedMs.takeIf { it > 0 }?.let { "Used ${agoLabel(it)}" }
                 ListRow(
                     item.name,
                     Modifier.toggleable(chosen, role = Role.Checkbox) { model.toggle(item.id) }.testTag("storage.${item.id}"),

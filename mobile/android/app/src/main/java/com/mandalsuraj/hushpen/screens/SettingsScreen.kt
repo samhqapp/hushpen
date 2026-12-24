@@ -20,6 +20,7 @@ import com.mandalsuraj.hushpen.ui.GroupScope
 import com.mandalsuraj.hushpen.ui.IosAlert
 import com.mandalsuraj.hushpen.ui.ListRow
 import com.mandalsuraj.hushpen.ui.LocalIos
+import com.mandalsuraj.hushpen.ui.PastIcon
 import com.mandalsuraj.hushpen.ui.ReadyMark
 import com.mandalsuraj.hushpen.ui.SettingsPage
 import com.mandalsuraj.hushpen.ui.sections
@@ -66,7 +67,7 @@ fun SettingsScreen(model: SettingsViewModel, onboarding: OnboardingViewModel, ac
             link("Preset", presets.firstOrNull { it.id == dictation.profile }?.name, words = "style prompt", icon = R.drawable.f7_text_quote, open = open == Screen.Presets) { onOpen(Screen.Presets) }
             toggle("Tidy with Rules", dictation.rules, "Removes fillers and repeats, adds capitals and periods", icon = R.drawable.f7_textformat) { on -> model.updateDictation { it.copy(rules = on) } }
             toggle(
-                "Spoken Punctuation", dictation.spokenPunctuation && dictation.rules, "Say \"comma\" or \"new line\" to write it",
+                "Spoken Punctuation", dictation.spokenPunctuation && dictation.rules, "Say \"comma\" or \"new line\"",
                 icon = R.drawable.f7_quote_bubble, enabled = dictation.rules,
             ) { on -> model.updateDictation { it.copy(spokenPunctuation = on) } }
             link("Dictionary", words = "names terms words spelling", icon = R.drawable.f7_book, open = open == Screen.Dictionary) { onOpen(Screen.Dictionary) }
@@ -78,8 +79,8 @@ fun SettingsScreen(model: SettingsViewModel, onboarding: OnboardingViewModel, ac
             link("Storage", if (storage > 0) sizeLabel(storage.toULong()) else null, words = "space cache audio delete", icon = R.drawable.f7_tray, open = open == Screen.Storage) { onOpen(Screen.Storage) }
             danger("Clear History\u2026", "Clear all history?", "Every dictation is removed from this $device. This cannot be undone.", "Clear History") { model.clearHistory() }
         }
-        section("Stats") {
-            stepper("Typing Speed", HistoryPrefs.SpeedChoices, history.typingSpeed, { "$it" }, "Words a minute, for time saved") { speed -> model.updateHistory { it.copy(typingSpeed = speed) } }
+        section("Stats", "The words you type in a minute. Stats compares your dictations with it for the time saved.") {
+            stepper("Typing Speed", HistoryPrefs.SpeedChoices, history.typingSpeed, { "$it" }, "words a minute time saved", R.drawable.f7_timer) { speed -> model.updateHistory { it.copy(typingSpeed = speed) } }
         }
         section("About", "Hushpen is licensed under AGPL-3.0-or-later.") {
             link("Open-Source Licenses", icon = R.drawable.f7_doc_text, onClick = onLicenses)
@@ -104,7 +105,7 @@ private fun keepLabel(days: Int) = when (days) {
 }
 
 /** What Android has to allow: a green check once it does, else a blue word that opens the right place. */
-private fun GroupScope.permission(title: String, icon: Int, state: String, granted: Boolean, onClick: () -> Unit) = row(title, state, line = 56) {
+private fun GroupScope.permission(title: String, icon: Int, state: String, granted: Boolean, onClick: () -> Unit) = row(title, state, line = PastIcon) {
     if (granted) {
         ListRow(title, Modifier.semantics(mergeDescendants = true) { }, icon = icon, value = state) { ReadyMark("") }
     } else {

@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -54,13 +55,12 @@ import com.mandalsuraj.hushpen.download.DownloadStatus
 import com.mandalsuraj.hushpen.ui.BigNumber
 import com.mandalsuraj.hushpen.ui.Card
 import com.mandalsuraj.hushpen.ui.CardHeader
+import com.mandalsuraj.hushpen.ui.CardSide
 import com.mandalsuraj.hushpen.ui.ListGroup
 import com.mandalsuraj.hushpen.ui.ListScreen
 import com.mandalsuraj.hushpen.ui.LocalIos
 import com.mandalsuraj.hushpen.ui.LocalPageFrame
-import com.mandalsuraj.hushpen.ui.LocalRoom
 import com.mandalsuraj.hushpen.ui.Notices
-import com.mandalsuraj.hushpen.ui.Room
 import com.mandalsuraj.hushpen.ui.tap
 import java.time.LocalDate
 
@@ -82,13 +82,8 @@ fun HomeScreen(onboarding: OnboardingViewModel, home: HomeViewModel, models: Mod
     val context = LocalContext.current
     val frame = LocalPageFrame.current
 
-    val left: @Composable () -> Unit = {
-        Notices(listOfNotNull(notice))
-        if (missing) SetupCard(setup, model, download, status, actions) { onOpen(Screen.Models) }
-        activity?.let { Numbers(it, typingSpeed) { onTab(Tab.Stats) } }
-    }
-    val right: @Composable () -> Unit = {
-        recent?.let { Recent(it, onEntry) { onTab(Tab.History) } }
+    val latest: @Composable () -> Unit = { recent?.let { Recent(it, onEntry) { onTab(Tab.History) } } }
+    val rest: @Composable () -> Unit = {
         TryIt(setup.keyboardSelected, actions.pickKeyboard)
         storage?.takeIf { HomeViewModel.showsStorage(it) }?.let { usage ->
             Card(Modifier.testTag("home.storage"), { onOpen(Screen.Storage) }) {
@@ -99,17 +94,21 @@ fun HomeScreen(onboarding: OnboardingViewModel, home: HomeViewModel, models: Mod
     }
 
     ListScreen("Home", above = dateLabel(context, System.currentTimeMillis()).uppercase()) {
-        CompositionLocalProvider(LocalPageFrame provides frame.copy(side = 0.dp)) {
-            val inset = Modifier.fillMaxWidth().padding(horizontal = frame.side)
-            if (LocalRoom.current == Room.Phone) {
-                Column(inset, Arrangement.spacedBy(12.dp)) {
-                    left()
-                    right()
-                }
-            } else {
-                Row(inset, Arrangement.spacedBy(20.dp)) {
-                    Column(Modifier.weight(1f), Arrangement.spacedBy(12.dp)) { left() }
-                    Column(Modifier.weight(1f), Arrangement.spacedBy(12.dp)) { right() }
+        CompositionLocalProvider(LocalPageFrame provides frame.copy(side = 0.dp, inset = 16.dp)) {
+            BoxWithConstraints(Modifier.padding(horizontal = CardSide)) {
+                // An upright tablet has one column, as our iPad app. A sideways one has the numbers in one row and two columns under it.
+                val wide = maxWidth > 900.dp
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Notices(listOfNotNull(notice))
+                    if (missing) SetupCard(setup, model, download, status, actions) { onOpen(Screen.Models) }
+                    activity?.let { Numbers(it, typingSpeed, wide) { onTab(Tab.Stats) } }
+                    if (wide) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.weight(1f), Arrangement.spacedBy(12.dp)) { latest() }
+                        Column(Modifier.weight(1f), Arrangement.spacedBy(12.dp)) { rest() }
+                    } else {
+                        latest()
+                        rest()
+                    }
                 }
             }
         }
@@ -147,33 +146,37 @@ private fun SetupRow(title: String, icon: Int, action: String, onClick: () -> Un
     }
 }
 
-/** This week's words with a small chart, then the time saved and the streak side by side. */
+/** This week's words with a small chart, then the time saved and the streak side by side. All three share a row on a [wide] page. */
 @Composable
-private fun Numbers(activity: List<Activity>, typingSpeed: Int, onStats: () -> Unit) {
+private fun Numbers(activity: List<Activity>, typingSpeed: Int, wide: Boolean, onStats: () -> Unit) {
     val ios = LocalIos.current
     val context = LocalContext.current
     val today = LocalDate.now()
     val week = remember(activity, typingSpeed, today) { StatsSummary(activity, StatsRange.Week, typingSpeed = typingSpeed) }
     val streak = remember(activity, today) { Streak(activity) }
-    Card(Modifier.testTag("home.words"), onStats) {
-        CardHeader(R.drawable.f7_chart_bar_fill, "Words", trailing = "This week")
-        Row(Modifier.fillMaxWidth().padding(top = 6.dp), Arrangement.SpaceBetween, Alignment.Bottom) {
-            Column(Modifier.weight(1f)) {
-                BigNumber("%,d".format(week.words))
-                Text(week.caption, style = MaterialTheme.typography.bodyMedium, color = ios.secondary, modifier = Modifier.padding(top = 3.dp))
-            }
-            Canvas(Modifier.size(122.dp, 56.dp)) {
-                val peak = week.days.max().coerceAtLeast(1)
-                val wide = 14.dp.toPx()
-                week.days.forEachIndexed { index, words ->
-                    val tall = if (words == 0) 4.dp.toPx() else (52.dp.toPx() * words / peak).coerceAtLeast(8.dp.toPx())
-                    val color = if (index == week.today) ios.tint else ios.tint.copy(alpha = if (words == 0) .15f else .35f)
-                    drawRoundRect(color, Offset(index * (wide + 4.dp.toPx()), size.height - tall), Size(wide, tall), CornerRadius(3.dp.toPx()))
+    val words: @Composable (Modifier) -> Unit = { modifier ->
+        Card(modifier.testTag("home.words"), onStats) {
+            CardHeader(R.drawable.f7_chart_bar_fill, "Words", trailing = "This week")
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), Arrangement.SpaceBetween, Alignment.Bottom) {
+                Column(Modifier.weight(1f)) {
+                    BigNumber("%,d".format(week.words))
+                    Text(week.caption, style = MaterialTheme.typography.bodyMedium, color = ios.secondary, modifier = Modifier.padding(top = 3.dp))
+                }
+                Canvas(Modifier.size(122.dp, 56.dp)) {
+                    val peak = week.days.max().coerceAtLeast(1)
+                    val bar = 14.dp.toPx()
+                    week.days.forEachIndexed { index, words ->
+                        val tall = if (words == 0) 4.dp.toPx() else (52.dp.toPx() * words / peak).coerceAtLeast(8.dp.toPx())
+                        val color = if (index == week.today) ios.tint else ios.tint.copy(alpha = if (words == 0) .15f else .35f)
+                        drawRoundRect(color, Offset(index * (bar + 4.dp.toPx()), size.height - tall), Size(bar, tall), CornerRadius(3.dp.toPx()))
+                    }
                 }
             }
         }
     }
+    if (!wide) words(Modifier)
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), Arrangement.spacedBy(12.dp)) {
+        if (wide) words(Modifier.weight(2f).fillMaxHeight())
         val (saved, unit) = durationParts(week.savedSeconds)
         SmallCard(R.drawable.f7_timer, "Time saved", saved, unit, "this week")
         SmallCard(R.drawable.f7_flame, "Streak", "${streak.days}", if (streak.days == 1) "day" else "days", streak.since?.let { "since ${shortDateLabel(context, it)}" } ?: "Dictate to start one")

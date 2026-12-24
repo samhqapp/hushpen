@@ -60,7 +60,7 @@ fun RemoteScreen(repository: PhoneRepository, onBack: (() -> Unit)?) {
     ListScreen("Remote Devices", onBack) {
         Notices(listOfNotNull(work.notice))
         ListGroup(footer = if (computers.isEmpty()) "Pair a computer first. It can then run speech or cleanup for this $device." else null) {
-            toggle("Use a Computer", prefs.enabled, "It runs speech or cleanup for this $device", enabled = computers.isNotEmpty() || prefs.enabled) { on -> work.run { repository.setRemote(prefs.copy(enabled = on)) } }
+            toggle("Use a Computer", prefs.enabled, "It runs speech or cleanup for you", enabled = computers.isNotEmpty() || prefs.enabled) { on -> work.run { repository.setRemote(prefs.copy(enabled = on)) } }
         }
         computers.forEachIndexed { index, computer ->
             val note = "Speech sends each recording to the computer and uses the speech model chosen on this $device, which the computer must also have. Live Text stays off while a computer does speech."
