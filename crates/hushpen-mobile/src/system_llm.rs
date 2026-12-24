@@ -64,7 +64,7 @@ pub fn cleanup_profiles() -> Vec<CleanupProfile> {
         // Auto follows the desktop app that gets the text. Nothing on a phone resolves it.
         .filter(|profile| *profile != Profile::Auto)
         .map(|profile| CleanupProfile {
-            key: profile.key().into(),
+            key: profile.key(),
             label: profile.label().into(),
             prompt: profile.prompt().into(),
         })
