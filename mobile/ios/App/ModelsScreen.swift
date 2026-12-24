@@ -100,16 +100,23 @@ private struct ModelCard: View {
         } else if entry.status == .needsVerification {
             Text("\(sizeLabel(entry.bytes)) \u{B7} Not checked").font(.footnote).foregroundStyle(.secondary)
         } else {
-            HStack(spacing: 14) {
-                if let info {
-                    Meter(title: "Accuracy", level: Int(info.accuracy))
-                    Meter(title: "Speed", level: Int(info.speed))
-                }
-                Spacer(minLength: 4)
-                Text(sizeLabel(entry.bytes)).font(.footnote).foregroundStyle(.secondary)
+            // Large text takes a second line, and then a third.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 14) { meters; Spacer(minLength: 4); size }
+                VStack(alignment: .trailing, spacing: 4) { HStack(spacing: 14) { meters; Spacer(minLength: 0) }; size }
+                VStack(alignment: .leading, spacing: 4) { meters; size }
             }
         }
     }
+
+    @ViewBuilder private var meters: some View {
+        if let info {
+            Meter(title: "Accuracy", level: Int(info.accuracy))
+            Meter(title: "Speed", level: Int(info.speed))
+        }
+    }
+
+    private var size: some View { Text(sizeLabel(entry.bytes)).font(.footnote).foregroundStyle(.secondary).fixedSize() }
 
     @ViewBuilder private var trailing: some View {
         if system {
@@ -145,7 +152,8 @@ private struct Meter: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(title).font(.footnote).foregroundStyle(.secondary)
+            // A row shares its width out evenly at first, and would break the word though it has room.
+            Text(title).font(.footnote).foregroundStyle(.secondary).fixedSize()
             HStack(spacing: 3) {
                 ForEach(1...5, id: \.self) { Circle().fill($0 <= level ? Color.secondary : Color(.quaternaryLabel)).frame(width: 5, height: 5) }
             }

@@ -73,6 +73,8 @@
   Settings.
 - The Typing speed setting on iPhone and iPad shows its name and number on one
   line.
+- With large text, the Models page on an iPhone no longer breaks a word in the
+  middle.
 
 ## 2.7.2
 

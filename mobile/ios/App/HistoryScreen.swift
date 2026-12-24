@@ -114,7 +114,7 @@ struct HistoryCard: View {
             ViewThatFits(in: .horizontal) {
                 Text(stats(took: true)).fixedSize()
                 Text(stats(took: false)).fixedSize()
-                Text(stats(took: false)).lineLimit(1)
+                Text(wordCount(entry.words)).lineLimit(1)
             }
             .font(.footnote).foregroundStyle(.secondary)
             Spacer(minLength: 0)
