@@ -42,11 +42,11 @@ final class PhoneScreensUITests: XCTestCase {
         search.typeText("key")
         sleep(1)
         shot("settings-search")
-        phone.typeText(XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue + "\n")
-        // The rows still move back to their places.
-        sleep(1)
+        // A found row opens with one tap. On an iPad the first tap beside an empty search only closes the search.
+        phone.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3) + "models")
         element("settings.models").tap()
-        sleep(2)
+        XCTAssertTrue(phone.navigationBars["Models"].waitForExistence(timeout: 10))
+        sleep(1)
         shot("models")
     }
 

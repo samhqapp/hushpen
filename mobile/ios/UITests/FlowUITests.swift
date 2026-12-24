@@ -336,9 +336,9 @@ final class FlowUITests: XCTestCase {
     }
 
     private func useKeyboard() {
-        if !element("keyboard.status", in: editor).waitForExistence(timeout: 2) {
-            let globe = editor.buttons.matching(NSPredicate(format: "(label == %@ OR label BEGINSWITH[c] %@) AND identifier != %@", "Emoji", "Next keyboard", "keyboard.next")).firstMatch
-            XCTAssertTrue(globe.waitForExistence(timeout: 5))
+        let globe = editor.buttons.matching(NSPredicate(format: "(label == %@ OR label BEGINSWITH[c] %@) AND identifier != %@", "Emoji", "Next keyboard", "keyboard.next")).firstMatch
+        // Without a globe our own keyboard is on its way: its first start after an install can take longer than 2 s.
+        if !element("keyboard.status", in: editor).waitForExistence(timeout: 2), globe.waitForExistence(timeout: 5) {
             globe.press(forDuration: 1)
             attach(editor, name: "Keyboard picker")
             let keyboard = editor.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Hushpen")).firstMatch
