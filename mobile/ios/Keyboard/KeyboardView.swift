@@ -283,6 +283,8 @@ private struct Part<Content: View>: View {
 
     var body: some View {
         content
+            // Views that come into the part while it moves rise with the others.
+            .geometryGroup()
             .opacity(shown ? 1 : 0)
             .offset(y: shown ? 0 : 4)
             .onAppear {
