@@ -114,7 +114,7 @@ struct HomeScreen: View {
     private var setup: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Finish setup").font(.headline).padding(.bottom, 8)
-            if !onboarding.keyboardUsed { setupRow("Keyboard", "keyboard", onboarding.keyboardAdded ? "Allow Full Access" : "Add", id: "onboarding.keyboard", onboarding.openSettings) }
+            if !onboarding.keyboardReady { setupRow("Keyboard", "keyboard", onboarding.keyboardAdded ? "Allow Full Access" : "Add", id: "onboarding.keyboard", onboarding.openSettings) }
             if !onboarding.microphoneGranted {
                 setupRow("Microphone", "mic", onboarding.microphone == "Not requested" ? "Allow" : "Open Settings", id: "onboarding.microphone") {
                     if onboarding.microphone == "Not requested" { Task { await onboarding.requestMicrophone() } } else { onboarding.openSettings() }

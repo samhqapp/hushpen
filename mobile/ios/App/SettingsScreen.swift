@@ -1,6 +1,11 @@
 import SwiftUI
 import WebKit
 
+private extension ContainerValues {
+    /// What the search finds a row by, or on a group, all of its rows.
+    @Entry var words = ""
+}
+
 struct SettingsScreen: View {
     let model: SettingsModel
     let onboarding: OnboardingModel
@@ -9,15 +14,18 @@ struct SettingsScreen: View {
     @AppStorage("typingSpeed") private var typingSpeed = 40
     @AppStorage("keepHistoryDays") private var keepDays = 0
     @AppStorage(KeyboardSetting.leftHandedKey, store: KeyboardSetting.defaults) private var leftHanded = false
+    @AppStorage(KeyboardSetting.hapticsKey, store: KeyboardSetting.defaults) private var haptics = true
     @State private var clearing = false
+    @State private var query = ""
 
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
     }
 
+    /// The model a dictation would use now. Empty until the list is read.
     private var speechName: String {
-        let speech = models.models.filter { $0.kind == .speech }
-        return (speech.first { $0.id == models.selectedModel } ?? speech.first { $0.recommended })?.name ?? ""
+        guard !models.models.isEmpty else { return "" }
+        return models.models.first { $0.id == models.selectedModel && $0.status == .ready }?.name ?? "None"
     }
 
     var body: some View {
@@ -25,99 +33,22 @@ struct SettingsScreen: View {
             if !model.notice.isEmpty {
                 Section { NoticeRow(text: model.notice) }
             }
-            Section {
-                permission("Microphone", "mic", onboarding.microphone, granted: onboarding.microphoneGranted, id: "onboarding.microphone") {
-                    if onboarding.microphone == "Not requested" { Task { await onboarding.requestMicrophone() } } else { onboarding.openSettings() }
-                }
-                permission("Keyboard", "keyboard", onboarding.keyboardAdded ? "On" : "Off", granted: onboarding.keyboardAdded, id: "onboarding.keyboard", onboarding.openSettings)
-                permission("Full Access", "lock.open", fullAccess, granted: onboarding.fullAccess == true, id: "onboarding.fullAccess", onboarding.openSettings)
-                Button { onboarding.openSettings() } label: {
-                    Label("Open Settings", systemImage: "gearshape")
-                }
-                Toggle(isOn: $leftHanded) { RowTitle(title: "Left-handed keyboard", symbol: "hand.point.left") }
-                    .accessibilityIdentifier("settings.leftHanded")
-            } header: {
-                Text("Keyboard")
-            } footer: {
-                Text("Allow Full Access to share dictation text with the app. The left-handed keyboard puts dictation on the left and Undo and Redo on the right.")
-            }
-            Section {
-                NavigationLink(value: Route.models) {
-                    Reading(title: "Models", symbol: "shippingbox", value: speechName)
-                }
-                .accessibilityIdentifier("settings.models")
-            }
-            Section {
-                Toggle(isOn: Binding(get: { model.cleanupEnabled }, set: { enabled in Task { await model.setCleanup(enabled) } })) {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Use Text Cleanup")
-                            if !model.systemAvailable {
-                                Text("Uses your downloaded cleanup model when the system model is unavailable.")
-                                    .font(.subheadline).foregroundStyle(.secondary)
-                            }
-                        }
-                    } icon: {
-                        Image(systemName: "sparkles").foregroundStyle(.tint)
+            Group(sections: groups) { groups in
+                ForEach(groups) { group in
+                    let rows = found(in: group)
+                    if !rows.isEmpty {
+                        Section { ForEach(rows) { $0 } } header: { group.header } footer: { group.footer }
                     }
                 }
-                .disabled(model.busy)
-                .accessibilityIdentifier("settings.cleanup")
-                Reading(title: "System Model", symbol: "cpu", value: model.systemAvailable ? "Available" : "Unavailable")
-                    .accessibilityIdentifier("settings.systemModel")
-            } header: {
-                Text("Cleanup")
-            } footer: {
-                Text("The system model is first when available. Otherwise, Hushpen uses the selected downloaded model. If neither is ready, rules clean the text. Cleanup is off until you turn it on.")
-            }
-            Section {
-                Picker(selection: $keepDays) {
-                    Text("Forever").tag(0)
-                    Text("1 Year").tag(365)
-                    Text("3 Months").tag(90)
-                    Text("1 Month").tag(30)
-                } label: { RowTitle(title: "Keep History", symbol: "clock") }
-                .accessibilityIdentifier("settings.keepHistory")
-                Button("Clear History\u{2026}", role: .destructive) { clearing = true }
-                    .accessibilityIdentifier("settings.clearHistory")
-            } header: {
-                Text("History")
-            } footer: {
-                Text("History stays on this \(deviceKind) and is never sent anywhere.")
-            }
-            Section {
-                Stepper(value: $typingSpeed, in: 10...200, step: 5) {
-                    LabeledContent {
-                        Text("\(typingSpeed)").monospacedDigit()
-                    } label: {
-                        Label {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Typing speed")
-                                Text("Words a minute, for time saved").font(.subheadline).foregroundStyle(.secondary)
-                            }
-                        } icon: {
-                            Image(systemName: "timer").foregroundStyle(.tint)
-                        }
-                    }
+                if groups.allSatisfy({ found(in: $0).isEmpty }) {
+                    ContentUnavailableView.search(text: query).listRowBackground(Color.clear)
                 }
-                .accessibilityIdentifier("settings.typingSpeed")
-            } header: {
-                Text("Stats")
-            }
-            Section {
-                NavigationLink(value: Route.licenses) {
-                    RowTitle(title: "Open-source licenses", symbol: "doc.text")
-                }
-                if !version.isEmpty { Reading(title: "Version", symbol: "info.circle", value: version) }
-            } header: {
-                Text("About")
-            } footer: {
-                Text("Hushpen is licensed under AGPL-3.0-or-later.")
             }
         }
         .scrollEdgeFade()
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Settings")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
         .task { onboarding.refresh(); await model.refresh(); await models.refresh() }
         .onChange(of: keepDays) { _, days in Task { await history.prune(keepingDays: days) } }
         .confirmationDialog("Clear all history?", isPresented: $clearing, titleVisibility: .visible) {
@@ -125,12 +56,114 @@ struct SettingsScreen: View {
         } message: { Text("Every dictation is removed from this \(deviceKind). This cannot be undone.") }
     }
 
-    private var fullAccess: String {
-        switch onboarding.fullAccess {
-        case true: "Allowed"
-        case false: "Off"
-        case nil: onboarding.keyboardAdded ? "Not seen yet" : "Off"
+    /// The rows of a group that hold every word of the search, in their own words or in those of the group.
+    private func found(in group: SectionConfiguration) -> [Subview] {
+        let wanted = query.split(separator: " ")
+        return group.content.filter { row in
+            let words = "\(group.containerValues.words) \(row.containerValues.words)"
+            return wanted.allSatisfy { words.localizedStandardContains($0) }
         }
+    }
+
+    @ViewBuilder private var groups: some View {
+        Section {
+            permission("Microphone", "mic", onboarding.microphone, granted: onboarding.microphoneGranted, id: "onboarding.microphone") {
+                if onboarding.microphone == "Not requested" { Task { await onboarding.requestMicrophone() } } else { onboarding.openSettings() }
+            }
+            .containerValue(\.words, "Microphone permission")
+            permission("Keyboard", "keyboard", onboarding.keyboardAdded ? "On" : "Off", granted: onboarding.keyboardAdded, id: "onboarding.keyboard", onboarding.openSettings)
+            permission("Full Access", "lock.open", onboarding.fullAccess ? "Allowed" : "Off", granted: onboarding.fullAccess, id: "onboarding.fullAccess", onboarding.openSettings)
+                .containerValue(\.words, "Full Access permission")
+            Button { onboarding.openSettings() } label: {
+                Label("Open Settings", systemImage: "gearshape")
+            }
+            .containerValue(\.words, "Open Settings")
+            // An iPad has no motor.
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                Toggle(isOn: $haptics) {
+                    RowTitle(title: "Vibration", symbol: "iphone.radiowaves.left.and.right", detail: onboarding.fullAccess ? nil : "Needs Full Access")
+                }
+                .accessibilityIdentifier("settings.haptics")
+                .containerValue(\.words, "Vibration haptics")
+            }
+            Toggle(isOn: $leftHanded) { RowTitle(title: "Left-handed keyboard", symbol: "hand.point.left") }
+                .accessibilityIdentifier("settings.leftHanded")
+                .containerValue(\.words, "Left-handed")
+        } header: {
+            Text("Keyboard")
+        } footer: {
+            Text("Allow Full Access to share dictation text with the app. The left-handed keyboard puts dictation on the left and Undo and Redo on the right.")
+        }
+        .containerValue(\.words, "Keyboard")
+        Section {
+            NavigationLink(value: Route.models) {
+                Reading(title: "Models", symbol: "shippingbox", value: speechName)
+            }
+            .accessibilityIdentifier("settings.models")
+            .containerValue(\.words, "Models speech recognition download")
+        }
+        Section {
+            Toggle(isOn: Binding(get: { model.cleanupEnabled }, set: { enabled in Task { await model.setCleanup(enabled) } })) {
+                RowTitle(title: "Use Text Cleanup", symbol: "sparkles", detail: model.systemAvailable ? nil : "Uses your downloaded cleanup model when the system model is unavailable.")
+            }
+            .disabled(model.busy)
+            .accessibilityIdentifier("settings.cleanup")
+            .containerValue(\.words, "Use Text Cleanup AI")
+            Reading(title: "System Model", symbol: "cpu", value: model.systemAvailable ? "Available" : "Unavailable")
+                .accessibilityIdentifier("settings.systemModel")
+                .containerValue(\.words, "System Model AI")
+        } header: {
+            Text("Cleanup")
+        } footer: {
+            Text("The system model is first when available. Otherwise, Hushpen uses the selected downloaded model. If neither is ready, rules clean the text. Cleanup is off until you turn it on.")
+        }
+        .containerValue(\.words, "Cleanup")
+        Section {
+            Picker(selection: $keepDays) {
+                Text("Forever").tag(0)
+                Text("1 Year").tag(365)
+                Text("3 Months").tag(90)
+                Text("1 Month").tag(30)
+            } label: { RowTitle(title: "Keep History", symbol: "clock") }
+            .accessibilityIdentifier("settings.keepHistory")
+            .containerValue(\.words, "Keep")
+            Button("Clear History\u{2026}", role: .destructive) { clearing = true }
+                .accessibilityIdentifier("settings.clearHistory")
+                .containerValue(\.words, "Clear delete")
+        } header: {
+            Text("History")
+        } footer: {
+            Text("History stays on this \(deviceKind) and is never sent anywhere.")
+        }
+        .containerValue(\.words, "History")
+        Section {
+            Stepper(value: $typingSpeed, in: 10...200, step: 5) {
+                LabeledContent {
+                    Text("\(typingSpeed)").monospacedDigit()
+                } label: {
+                    RowTitle(title: "Typing speed", symbol: "timer", detail: "Words a minute, for time saved")
+                }
+            }
+            .accessibilityIdentifier("settings.typingSpeed")
+            .containerValue(\.words, "Typing speed words a minute time saved")
+        } header: {
+            Text("Stats")
+        }
+        .containerValue(\.words, "Statistics")
+        Section {
+            NavigationLink(value: Route.licenses) {
+                RowTitle(title: "Open-source licenses", symbol: "doc.text")
+            }
+            .containerValue(\.words, "Open-source licenses")
+            if !version.isEmpty {
+                Reading(title: "Version", symbol: "info.circle", value: version).containerValue(\.words, "Version")
+            }
+        } header: {
+            Text("About")
+        } footer: {
+            Text("Hushpen is licensed under AGPL-3.0-or-later.")
+        }
+        .containerValue(\.words, "About")
     }
 
     /// A permission as a row: the state at the end, and a tap that asks or opens Settings while it is not granted.

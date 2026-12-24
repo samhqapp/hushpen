@@ -5,14 +5,12 @@ import UIKit
 @Observable @MainActor
 final class OnboardingModel {
     private(set) var microphone = "Not requested"
-    private(set) var keyboardUsed = false
     private(set) var keyboardAdded = false
-    /// `nil` until the keyboard has run lately and could say.
-    private(set) var fullAccess: Bool?
-    private(set) var keyboardStatus = "Open keyboard to check"
+    private(set) var fullAccess = false
 
     var microphoneGranted: Bool { microphone == "Allowed" }
-    var setupDone: Bool { microphoneGranted && keyboardUsed }
+    var keyboardReady: Bool { keyboardAdded && fullAccess }
+    var setupDone: Bool { microphoneGranted && keyboardReady }
 
     func refresh() {
         switch AVAudioApplication.shared.recordPermission {
@@ -22,14 +20,12 @@ final class OnboardingModel {
         @unknown default: microphone = "Unavailable"
         }
         let status = KeyboardStatus(
-            modes: UITextInputMode.activeInputModes.map(\.description),
-            heartbeat: KeyboardHeartbeat.read(root: KeyboardStatus.groupRoot),
-            legacySeenAt: UserDefaults(suiteName: FlowSessionStore.groupIdentifier)?.object(forKey: "keyboardLastSeen") as? Date
+            keyboards: UserDefaults.standard.stringArray(forKey: "AppleKeyboards"),
+            access: UIInputViewController().hasFullAccess,
+            heartbeat: KeyboardHeartbeat.read(root: KeyboardStatus.groupRoot)
         )
-        keyboardUsed = status.added && status.fullAccess != false
         keyboardAdded = status.added
         fullAccess = status.fullAccess
-        keyboardStatus = status.text
     }
 
     func requestMicrophone() async {

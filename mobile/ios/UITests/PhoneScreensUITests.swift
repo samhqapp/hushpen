@@ -37,6 +37,12 @@ final class PhoneScreensUITests: XCTestCase {
         phone.tabBars.buttons["Settings"].tap()
         sleep(1)
         shot("settings")
+        let search = phone.searchFields.firstMatch
+        search.tap()
+        search.typeText("key")
+        sleep(1)
+        shot("settings-search")
+        phone.typeText(XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue + "\n")
         element("settings.models").tap()
         sleep(2)
         shot("models")

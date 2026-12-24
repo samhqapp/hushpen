@@ -4,14 +4,18 @@ import UIKit
 /// "iPhone" or "iPad": what the app runs on, for text that says "this iPhone".
 @MainActor var deviceKind: String { UIDevice.current.model }
 
-/// A list title with an accent symbol, like a row in the system Settings app.
+/// A list title with an accent symbol, like a row in the system Settings app, and a line of detail under it.
 struct RowTitle: View {
     let title: String
     let symbol: String
+    var detail: String?
 
     var body: some View {
         Label {
-            Text(title)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                if let detail { Text(detail).font(.subheadline).foregroundStyle(.secondary) }
+            }
         } icon: {
             Image(systemName: symbol).foregroundStyle(.tint)
         }
