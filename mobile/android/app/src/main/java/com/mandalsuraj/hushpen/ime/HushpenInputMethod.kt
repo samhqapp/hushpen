@@ -335,6 +335,8 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
             steps < 0 -> steps.coerceAtLeast(-minOf(around.start, around.end))
             else -> connection.getTextAfterCursor(steps, 0)?.length ?: 0
         }
+        // At the edge of the text there is nothing to tell the app, and the finger goes on.
+        if (units == 0 && !around.selected) return
         around.moved(units)
         connection.setSelection(around.start, around.end)
         follow()
