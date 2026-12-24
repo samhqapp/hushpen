@@ -69,6 +69,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -184,9 +185,12 @@ class GroupScope internal constructor() {
 
     fun field(
         label: String, value: String, onValue: (String) -> Unit, hint: String = "", secret: Boolean = false, lines: Int = 1,
-        keyboard: KeyboardOptions = KeyboardOptions.Default, showLabel: Boolean = true, modifier: Modifier = Modifier,
+        keyboard: KeyboardOptions = Sentences, showLabel: Boolean = true, modifier: Modifier = Modifier,
     ) = row(label) { FieldRow(label, value, onValue, hint, secret, lines, keyboard, showLabel, modifier) }
 }
+
+/** As on an iPhone, a text field begins with a capital letter unless it asks for something else. */
+private val Sentences = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
 
 private fun lineAt(icon: Int?) = if (icon == null) 0.dp else PastIcon
 
@@ -336,10 +340,7 @@ fun ChoiceRow(title: String, chosen: Boolean, detail: String? = null, onClick: (
 
 /** A text field that is a row: its name at the left and the text after it, or only the text. */
 @Composable
-fun FieldRow(
-    label: String, value: String, onValue: (String) -> Unit, hint: String = "", secret: Boolean = false, lines: Int = 1,
-    keyboard: KeyboardOptions = KeyboardOptions.Default, showLabel: Boolean = true, modifier: Modifier = Modifier,
-) {
+private fun FieldRow(label: String, value: String, onValue: (String) -> Unit, hint: String, secret: Boolean, lines: Int, keyboard: KeyboardOptions, showLabel: Boolean, modifier: Modifier) {
     val focus = remember { FocusRequester() }
     Row(
         Modifier
