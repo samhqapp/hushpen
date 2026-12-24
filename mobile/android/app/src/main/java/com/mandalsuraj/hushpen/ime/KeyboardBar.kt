@@ -66,13 +66,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mandalsuraj.hushpen.R
 import com.mandalsuraj.hushpen.ui.IosSpinner
+import com.mandalsuraj.hushpen.ui.evenDigits
 import com.mandalsuraj.hushpen.ui.readable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -280,11 +280,8 @@ private fun Elapsed(color: Color, modifier: Modifier) {
             delay(1000 - passed % 1000)
         }
     }
-    Text(
-        "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}", modifier, color = color, fontSize = 13.sp,
-        // Digits of one width, so nothing beside the clock moves.
-        style = TextStyle(fontFeatureSettings = "tnum"),
-    )
+    // Digits of one width, so nothing beside the clock moves.
+    Text(evenDigits("${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"), modifier, color = color, fontSize = 13.sp)
 }
 
 /** One blue line that swings with the voice. Without a [level] it rests at a low swing. */
