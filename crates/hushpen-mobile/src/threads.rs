@@ -9,28 +9,66 @@ pub(crate) const MOST: usize = 4;
 pub(crate) fn auto_threads() -> usize {
     let cpus = std::thread::available_parallelism().map_or(2, usize::from);
     let usual = hushpen_core::threads::auto_threads(cpus);
-    match quickest(usual.min(MOST), core_speeds()) {
-        Some(count) => count,
-        None if cfg!(target_os = "android") => usual.min(MOST),
-        None => usual,
+    // iOS says nothing about its cores.
+    if !cfg!(target_os = "android") {
+        return usual;
     }
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let read = |name: &str| -> Vec<usize> {
+        allowed(&status)
+            .filter_map(|cpu| {
+                let file = format!("/sys/devices/system/cpu/cpu{cpu}/{name}");
+                std::fs::read_to_string(file).ok()?.trim().parse().ok()
+            })
+            .collect()
+    };
+    quickest(
+        usual.min(MOST),
+        read("cpu_capacity"),
+        &read("cpufreq/cpuinfo_max_freq"),
+    )
 }
 
-/// What threads do together is their number times the speed of the slowest core among them. None
-/// where the system does not rate its cores.
-fn quickest(most: usize, mut speeds: Vec<usize>) -> Option<usize> {
+/// `speeds` are the ratings of the kernel, 1024 for the fastest core. `clocks` are the highest
+/// clock speeds.
+fn quickest(most: usize, mut speeds: Vec<usize>, clocks: &[usize]) -> usize {
     speeds.sort_unstable_by(|a, b| b.cmp(a));
-    (1..=most.min(speeds.len())).max_by_key(|&count| count * speeds[count - 1])
+    // A kernel that does not know its cores rates them all the same, or not at all. Then the
+    // clocks tell the fast ones. Two threads are the safe choice: at worst they take half as long
+    // again as four.
+    if speeds.first() == speeds.last() {
+        let top = clocks.iter().max();
+        let fast = clocks.iter().filter(|&clock| Some(clock) == top).count();
+        return fast.max(2).min(most);
+    }
+    // What threads do together is their number times the speed of the slowest core among them.
+    // Slow cores hold the others up more than that says, so another thread has to bring a quarter.
+    let work = |count: usize| count * speeds[count - 1];
+    (1..=most.min(speeds.len()))
+        .reduce(|best, count| {
+            if 4 * work(count) >= 5 * work(best) {
+                count
+            } else {
+                best
+            }
+        })
+        .unwrap_or(1)
 }
 
-/// Each core's speed as Android's kernel rates it, 1024 for the fastest. iOS has no such list.
-fn core_speeds() -> Vec<usize> {
-    (0..)
-        .map_while(|cpu| {
-            let file = format!("/sys/devices/system/cpu/cpu{cpu}/cpu_capacity");
-            std::fs::read_to_string(file).ok()?.trim().parse().ok()
+/// The cores that Android gives this app, from a line such as `Cpus_allowed_list: 0-3,6`. It keeps
+/// some from apps it finds less important.
+fn allowed(status: &str) -> impl Iterator<Item = usize> {
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|part| {
+            let part = part.trim();
+            let (first, last) = part.split_once('-').unwrap_or((part, part));
+            Some(first.parse().ok()?..=last.parse().ok()?)
         })
-        .collect()
+        .flatten()
 }
 
 #[cfg(test)]
@@ -39,15 +77,43 @@ mod tests {
 
     #[test]
     fn slow_cores_get_no_thread() {
-        let phone = |clusters: &[(usize, usize)]| {
-            let speeds = clusters.iter().flat_map(|&(n, speed)| vec![speed; n]);
-            quickest(MOST, speeds.collect())
+        // How many cores, their rating, their clock.
+        let phone = |clusters: &[(usize, usize, usize)]| {
+            let speeds = clusters.iter().flat_map(|&(n, speed, _)| vec![speed; n]);
+            let clocks = clusters.iter().flat_map(|&(n, _, clock)| vec![clock; n]);
+            quickest(MOST, speeds.collect(), &clocks.collect::<Vec<_>>())
         };
-        assert_eq!(phone(&[(4, 252), (4, 1024)]), Some(4));
-        assert_eq!(phone(&[(6, 290), (2, 1024)]), Some(2));
-        assert_eq!(phone(&[(4, 325), (3, 871), (1, 1024)]), Some(4));
-        assert_eq!(phone(&[(8, 1024)]), Some(4));
-        assert_eq!(phone(&[]), None);
-        assert_eq!(quickest(3, vec![1024; 4]), Some(3));
+        assert_eq!(phone(&[(4, 252, 2000), (4, 1024, 2400)]), 4);
+        assert_eq!(phone(&[(6, 290, 2000), (2, 1024, 2400)]), 2);
+        assert_eq!(phone(&[(6, 578, 2000), (2, 1024, 2000)]), 2);
+        assert_eq!(phone(&[(4, 325, 1800), (3, 871, 2400), (1, 1024, 2900)]), 4);
+        assert_eq!(phone(&[(8, 1024, 1800)]), 4);
+        assert_eq!(quickest(3, vec![1024; 4], &[2000; 4]), 3);
+    }
+
+    #[test]
+    fn cores_without_a_rating_count_by_their_clock() {
+        let clocks = [1800, 1800, 1800, 1800, 1800, 1800, 2000, 2000];
+        assert_eq!(quickest(MOST, vec![1024; 8], &clocks), 2);
+        assert_eq!(quickest(MOST, vec![], &clocks), 2);
+        assert_eq!(
+            quickest(MOST, vec![], &[1800, 1800, 2300, 2300, 2300, 2300]),
+            4
+        );
+        assert_eq!(quickest(MOST, vec![], &[1800, 2400, 2800]), 2);
+        assert_eq!(quickest(MOST, vec![], &[]), 2);
+        assert_eq!(quickest(1, vec![], &[]), 1);
+    }
+
+    #[test]
+    fn only_the_cores_android_gives_the_app_count() {
+        let cores = |list: &str| -> Vec<usize> {
+            allowed(&format!("Name:\thushpen\nCpus_allowed_list:\t{list}\n")).collect()
+        };
+        assert_eq!(cores("0-7"), [0, 1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(cores("0-3,6"), [0, 1, 2, 3, 6]);
+        assert_eq!(cores("5"), [5]);
+        assert_eq!(cores(""), [0; 0]);
+        assert_eq!(allowed("").count(), 0);
     }
 }
