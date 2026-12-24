@@ -81,7 +81,7 @@ fun ReadAloudScreen(repository: PhoneRepository, onBack: (() -> Unit)?) {
             }
             if (current?.ready == true) danger("Delete Voice Model", "Delete ${current.name}?", "This frees ${sizeLabel(current.bytes)}. You can download it again.", "Delete") { work.run { repository.deleteVoice(current.id) } }
         }
-        ListGroup {
+        ListGroup(lone = true) {
             val choices = listOf(VoiceChoice("", "Default")) + voices
             menu("Voice", choices, choices.firstOrNull { it.id == prefs.voice } ?: choices.first(), VoiceChoice::name) { save(prefs.copy(voice = it.id)) }
             menu("Speed", ReadAloudPrefs.Speeds, prefs.speed, { "${"%.2f".format(it).trimEnd('0').trimEnd('.', ',')}\u00D7" }) { save(prefs.copy(speed = it)) }

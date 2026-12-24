@@ -36,6 +36,7 @@ import com.mandalsuraj.hushpen.download.DownloadStatus
 import com.mandalsuraj.hushpen.ui.Card
 import com.mandalsuraj.hushpen.ui.GlassButton
 import com.mandalsuraj.hushpen.ui.GlyphButton
+import com.mandalsuraj.hushpen.ui.GroupGap
 import com.mandalsuraj.hushpen.ui.IosSpinner
 import com.mandalsuraj.hushpen.ui.ListScreen
 import com.mandalsuraj.hushpen.ui.LocalIos
@@ -61,7 +62,8 @@ fun ModelsScreen(model: ModelsViewModel, settings: SettingsViewModel, beforeDown
 
     ListScreen("Models", onBack, actions = { GlassButton(R.drawable.f7_arrow_clockwise, "Refresh") { model.refresh() } }) {
         Notices(listOfNotNull(notice))
-        Column(Modifier.padding(horizontal = LocalPageFrame.current.side), Arrangement.spacedBy(8.dp)) {
+        val side = LocalPageFrame.current.side
+        Column(Modifier.padding(start = side, end = side, bottom = GroupGap), Arrangement.spacedBy(8.dp)) {
             Header("Speech to text")
             if (speech.isEmpty()) IosSpinner(LocalIos.current.secondary, Modifier.padding(24.dp).size(20.dp).align(Alignment.CenterHorizontally))
             speech.sortedByDescending { it.recommended }.forEach { ModelCard(it, selected, download, status, model, beforeDownload) }

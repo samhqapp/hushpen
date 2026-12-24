@@ -51,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mandalsuraj.hushpen.R
@@ -149,7 +150,7 @@ fun HistoryScreen(model: HistoryViewModel, open: String?, onOpen: (HistoryItem) 
                         dayLabel(context, entries.first().createdMs), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = LocalIos.current.secondary,
                         // Beside a page the cards have no color of their own, so the days stand in line with the texts.
                         modifier = Modifier.animateItem().padding(horizontal = CardSide + if (LocalPageFrame.current.list) 16.dp else 4.dp)
-                            .padding(top = if (index == 0) 0.dp else 10.dp, bottom = 8.dp).semantics { heading() },
+                            .padding(top = if (index == 0) 0.dp else 18.dp).semantics { heading() },
                     )
                 }
                 items(entries, key = { it.id }) { entry ->
@@ -184,7 +185,7 @@ private fun HistoryCard(entry: HistoryItem, selecting: Boolean, chosen: Boolean,
     val frame = LocalPageFrame.current
     Column(
         modifier
-            .padding(start = CardSide, end = CardSide, bottom = 8.dp)
+            .padding(start = CardSide, end = CardSide, top = 8.dp)
             .clip(EntryShape)
             .background(if (!frame.list) ios.item else if (open && !selecting) ios.sideChosen else Color.Transparent)
             .combinedClickable(onLongClick = onHold, onLongClickLabel = "Select", onClick = onClick)
@@ -217,7 +218,8 @@ private fun RowScope.TextActions(enabled: Boolean, text: () -> String, question:
     val anchor = remember { Anchor() }
     var asking by remember { mutableStateOf(false) }
     GlassButton(R.drawable.f7_square_arrow_up, "Share", enabled = enabled, size = ActionSize, iconSize = 24.dp) { shareText(context, text()) }
-    MainButton(if (copied.on) "Copied" else "Copy", Modifier.weight(1f).height(ActionSize).testTag("history.copy"), if (copied.on) R.drawable.f7_checkmark_bold else R.drawable.f7_doc_on_doc_bold, enabled = enabled) {
+    // Over its neighbors, so the shadow of the next one does not fall on the blue.
+    MainButton(if (copied.on) "Copied" else "Copy", Modifier.zIndex(1f).weight(1f).height(ActionSize).testTag("history.copy"), if (copied.on) R.drawable.f7_checkmark_bold else R.drawable.f7_doc_on_doc_bold, enabled = enabled) {
         copy(context, text())
         copied.show()
     }
@@ -262,7 +264,7 @@ fun EntryScreen(model: HistoryViewModel, id: String, models: List<Model>, onBack
             }
             GroupFooter(
                 if (original && changed) "Exactly what the speech model heard." else if (entry.cleanup == "used") "Cleaned up with a model." else "Cleaned up with rules.",
-                side.padding(bottom = 28.dp),
+                side.padding(bottom = 36.dp),
             )
             ListGroup("Details") {
                 reading("Speech Model", models.firstOrNull { it.id == entry.model }?.name ?: entry.model?.takeIf(String::isNotEmpty) ?: "Unknown")

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -88,6 +89,11 @@ import kotlinx.coroutines.launch
 private val GroupRadius = 26.dp
 val CardShape = RoundedCornerShape(24.dp)
 
+/** From a group to the next heading. A note under the group stands closer to it, and a group without a heading a little further from what is above it. */
+val GroupGap = 27.dp
+private val NoteGap = 16.5.dp
+private val LoneGap = 8.5.dp
+
 /** From a row's symbol to its text, and to the hairline under it. */
 val PastIcon = 40.dp
 
@@ -109,7 +115,8 @@ class GroupScope internal constructor() {
                 haptics.performHapticFeedback(if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
                 onChange(it)
             },
-        ) { IosSwitch(on) }
+            // Apple's switch ends a little past the line under the row.
+        ) { IosSwitch(on, Modifier.offset(x = 2.dp)) }
     }
 
     /** Apple's picker: the choice at the right, and all choices in a menu. */
@@ -121,10 +128,10 @@ class GroupScope internal constructor() {
             val left by animateFloatAsState(if (open) 0f else 1f, label = "value")
             ListRow(
                 title, Modifier.clickable(enabled = enabled, role = Role.DropdownList) { open = true }, icon = icon, detail = detail, enabled = enabled,
-                value = label(chosen), valueGap = 5.dp, atEnd = Modifier.graphicsLayer { alpha = left },
+                value = label(chosen), valueGap = .5.dp, atEnd = Modifier.graphicsLayer { alpha = left },
             ) {
                 // The menu opens over the value's line, so the anchor is as high as that line.
-                Icon(painterResource(R.drawable.f7_chevron_up_chevron_down), contentDescription = null, tint = LocalIos.current.secondary, modifier = Modifier.anchor(anchor).padding(vertical = 4.5.dp).size(15.dp))
+                Icon(painterResource(R.drawable.f7_chevron_up_chevron_down), contentDescription = null, tint = LocalIos.current.secondary, modifier = Modifier.anchor(anchor).padding(vertical = 4.5.dp).offset(x = 1.2.dp).size(15.dp))
             }
             IosMenu(open, anchor, options.map { MenuItem(label(it), checked = it == chosen) { onPick(it) } }) { open = false }
         }
@@ -194,14 +201,14 @@ private val Sentences = KeyboardOptions(capitalization = KeyboardCapitalization.
 
 private fun lineAt(icon: Int?) = if (icon == null) 0.dp else PastIcon
 
-/** One group of rows, with an optional gray title above and a note below. */
+/** One group of rows, with an optional gray title above and a note below. A group is [lone] when it has no title and is not the first on its page. */
 @Composable
-fun ListGroup(header: String? = null, footer: String? = null, build: GroupScope.() -> Unit) = ListGroup(Section(header, footer, GroupScope().apply(build).rows))
+fun ListGroup(header: String? = null, footer: String? = null, lone: Boolean = false, build: GroupScope.() -> Unit) = ListGroup(Section(header, footer, GroupScope().apply(build).rows), lone)
 
 @Composable
-fun ListGroup(section: Section) {
+fun ListGroup(section: Section, lone: Boolean = false) {
     val frame = LocalPageFrame.current
-    Column(Modifier.padding(horizontal = frame.side).padding(bottom = 28.dp)) {
+    Column(Modifier.padding(frame.side, if (lone) LoneGap else 0.dp, frame.side, if (section.footer == null) GroupGap else NoteGap)) {
         section.header?.let { GroupHeader(it) }
         Column(Modifier.fillMaxWidth().then(if (frame.list) Modifier else Modifier.clip(RoundedCornerShape(GroupRadius)).background(LocalIos.current.item))) {
             section.rows.forEachIndexed { index, row ->

@@ -156,7 +156,9 @@ fun ListScreen(
     val usual = LocalBringIntoViewSpec.current
     val list = remember(scroll, band) { PageList(scroll, scroll.interactionSource, band as? BandEffect, { scroll.value }) { if (it) scroll.animateScrollTo(0) else scroll.scrollTo(0) } }
     Page(title, above, subtitle, onBack, null, actions, search, empty, list) { padding, head ->
-        Column(Modifier.fillMaxSize().imePadding().verticalScroll(scroll, band, flingBehavior = appleFling()).padding(padding)) {
+        // The gap under the last group is a part of the page's end.
+        val room = Modifier.padding(top = padding.calculateTopPadding(), bottom = (padding.calculateBottomPadding() - GroupGap).coerceAtLeast(0.dp))
+        Column(Modifier.fillMaxSize().imePadding().verticalScroll(scroll, band, flingBehavior = appleFling()).then(room)) {
             head()
             // No bar lies over what scrolls inside the page, such as a long text field.
             CompositionLocalProvider(LocalBringIntoViewSpec provides usual) { content() }
@@ -328,7 +330,7 @@ private fun Page(
             },
         ) {
             CompositionLocalProvider(LocalBringIntoViewSpec provides clear) {
-                body(PaddingValues(top = bar + row, bottom = bottom + 24.dp)) {
+                body(PaddingValues(top = bar + row, bottom = bottom + 20.dp)) {
                     if (tall > 0.dp) Box(Modifier.height(tall).then(fades)) { if (barred) PageTitle(title, above) }
                     if (search != null) Spacer(Modifier.height(SearchRoom))
                 }

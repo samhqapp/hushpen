@@ -65,6 +65,7 @@ import com.mandalsuraj.hushpen.data.wordCount
 import com.mandalsuraj.hushpen.ui.Card
 import com.mandalsuraj.hushpen.ui.CardHeader
 import com.mandalsuraj.hushpen.ui.CardSide
+import com.mandalsuraj.hushpen.ui.GroupGap
 import com.mandalsuraj.hushpen.ui.IosSegments
 import com.mandalsuraj.hushpen.ui.ListScreen
 import com.mandalsuraj.hushpen.ui.LocalIos
@@ -82,7 +83,7 @@ fun StatsScreen(home: HomeViewModel, typingSpeed: Int) {
     val activity by home.activity.collectAsStateWithLifecycle()
     var range by rememberSaveable { mutableStateOf(StatsRange.Week) }
     ListScreen("Stats") {
-        Column(Modifier.padding(horizontal = CardSide).fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.padding(start = CardSide, end = CardSide, bottom = GroupGap).fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
             IosSegments(StatsRange.entries.map { it to it.title }, range, { range = it }, Modifier.widthIn(max = 480.dp).fillMaxWidth())
             activity?.let { all ->
                 val today = LocalDate.now()

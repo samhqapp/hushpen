@@ -61,7 +61,7 @@ fun DictionaryScreen(model: DictionaryViewModel, onBack: (() -> Unit)?) {
                 field("Write", write, { write = it }, "Hushpen", keyboard = KeyboardOptions.Default, modifier = first)
                 field("Heard As", heard, { heard = it }, "Optional", keyboard = KeyboardOptions.Default)
             }
-            if (!new) ListGroup { danger("Delete Word", "Delete this word?", null, "Delete") { model.delete(id).also { close() } } }
+            if (!new) ListGroup(lone = true) { danger("Delete Word", "Delete this word?", null, "Delete") { model.delete(id).also { close() } } }
         }
     }
 }
