@@ -4,6 +4,8 @@ pub mod discovery;
 pub mod enrollment;
 mod pairing;
 mod stream;
+#[cfg(feature = "test-support")]
+pub mod test_computer;
 
 pub use pairing::{PairOffer, PairingWindow, QrPayload};
 pub use stream::{

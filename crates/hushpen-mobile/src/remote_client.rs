@@ -478,59 +478,7 @@ impl RemoteClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::TcpListener;
-
-    struct Computer {
-        identity: Identity,
-        listener: TcpListener,
-        port: u16,
-    }
-
-    impl Computer {
-        fn new() -> Self {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let port = listener.local_addr().unwrap().port();
-            Self {
-                identity: Identity::generate().unwrap(),
-                listener,
-                port,
-            }
-        }
-
-        fn offer(&self) -> hushpen_remote::PairOffer {
-            let mut offer = hushpen_remote::PairOffer::new(
-                "127.0.0.1".into(),
-                self.port,
-                self.identity.public(),
-                hushpen_store::time::now_unix_ms() / 1000 + 120,
-            )
-            .unwrap();
-            offer.open_window("Studio Mac").unwrap();
-            offer
-        }
-
-        fn accept(
-            &self,
-            pins: Vec<[u8; 32]>,
-            offer: Option<hushpen_remote::PairOffer>,
-        ) -> std::thread::JoinHandle<Option<[u8; 32]>> {
-            let listener = self.listener.try_clone().unwrap();
-            let identity = Identity::from_private(self.identity.private()).unwrap();
-            std::thread::spawn(move || {
-                let (socket, _) = listener.accept().unwrap();
-                let mut offer = offer;
-                RemoteStream::accept(
-                    socket,
-                    &identity,
-                    &pins,
-                    offer.as_mut(),
-                    Duration::from_secs(3),
-                )
-                .ok()
-                .map(|session| session.peer_key)
-            })
-        }
-    }
+    use hushpen_remote::test_computer::TestComputer;
 
     #[test]
     fn it_pairs_by_code_and_by_qr_then_reaches_only_the_saved_computer() {
@@ -549,7 +497,7 @@ mod tests {
                 .is_err()
         );
 
-        let computer = Computer::new();
+        let computer = TestComputer::open();
         let offer = computer.offer();
         let code = offer.code().to_owned();
         let peer = computer.accept(Vec::new(), Some(offer));

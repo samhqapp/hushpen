@@ -3,6 +3,7 @@ use crate::{CleanupOptions, CleanupResult, MobileError, Transcript};
 use hushpen_core::cleanup::{guard, outcome::Outcome};
 use hushpen_core::endpoint::{self, Target};
 use hushpen_core::llm_prompt::{self, COMMAND_SYSTEM, cleanup_prompt};
+use hushpen_store::net::client::{Answer, Client, Failure};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -23,7 +24,7 @@ pub struct OnlineEndpoint {
 
 struct Call {
     target: Target,
-    agent: ureq::Agent,
+    client: Client,
     key: Option<String>,
 }
 
@@ -35,26 +36,22 @@ fn open(endpoint: &OnlineEndpoint, timeout: Duration) -> Result<Call, MobileErro
     if !key.is_empty() && !endpoint::key_is_valid(key) {
         return Err(MobileError::invalid("The API key is not valid."));
     }
-    let config = ureq::Agent::config_builder()
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .https_only(target.secure)
-        .proxy(None)
-        .timeout_global(Some(timeout))
-        .user_agent(format!("Hushpen/{}", hushpen_core::BUILD_VERSION))
-        .build();
     Ok(Call {
+        client: Client::endpoint(target.secure, timeout),
         target,
-        agent: ureq::Agent::new_with_config(config),
         key: Some(key.to_owned()).filter(|key| !key.is_empty()),
     })
 }
 
-fn problem(error: &ureq::Error) -> MobileError {
-    MobileError::failed(match error {
-        ureq::Error::Timeout(_) => "The endpoint did not answer in time.",
-        _ => "The endpoint could not be reached.",
-    })
+fn text(answer: Result<Answer, Failure>) -> Result<String, MobileError> {
+    let answer = answer.map_err(|failure| {
+        MobileError::failed(match failure {
+            Failure::Timeout => "The endpoint did not answer in time.",
+            _ => "The endpoint could not be reached.",
+        })
+    })?;
+    status(answer.status)?;
+    Ok(String::from_utf8_lossy(&answer.body).into_owned())
 }
 
 fn status(code: u16) -> Result<(), MobileError> {
@@ -71,34 +68,15 @@ fn status(code: u16) -> Result<(), MobileError> {
 }
 
 impl Call {
-    fn get(&self, url: String, limit: u64) -> Result<String, MobileError> {
-        let mut request = self.agent.get(url);
-        if let Some(key) = &self.key {
-            request = request.header("Authorization", format!("Bearer {key}"));
-        }
-        let mut response = request.call().map_err(|error| problem(&error))?;
-        status(response.status().as_u16())?;
-        response
-            .body_mut()
-            .with_config()
-            .limit(limit)
-            .read_to_string()
-            .map_err(|error| problem(&error))
+    fn get(&self, url: &str, limit: u64) -> Result<String, MobileError> {
+        text(self.client.get(url, &[], self.key.as_deref(), limit))
     }
 
-    fn post(&self, url: String, kind: &str, body: Vec<u8>) -> Result<String, MobileError> {
-        let mut request = self.agent.post(url).header("Content-Type", kind);
-        if let Some(key) = &self.key {
-            request = request.header("Authorization", format!("Bearer {key}"));
-        }
-        let mut response = request.send(body).map_err(|error| problem(&error))?;
-        status(response.status().as_u16())?;
-        response
-            .body_mut()
-            .with_config()
-            .limit(MAX_REPLY_BYTES)
-            .read_to_string()
-            .map_err(|error| problem(&error))
+    fn post(&self, url: &str, kind: &str, body: Vec<u8>) -> Result<String, MobileError> {
+        text(
+            self.client
+                .post(url, kind, self.key.as_deref(), body, MAX_REPLY_BYTES),
+        )
     }
 
     fn chat(
@@ -113,7 +91,7 @@ impl Call {
         }
         let body = endpoint::chat_body(model.trim(), system, user, tokens);
         let reply = self.post(
-            self.target.chat_url(),
+            &self.target.chat_url(),
             "application/json",
             body.into_bytes(),
         )?;
@@ -142,7 +120,7 @@ fn model_ids(body: &str) -> Vec<String> {
 pub fn online_models(endpoint: OnlineEndpoint) -> Result<Vec<String>, MobileError> {
     let call = open(&endpoint, TEST_TIMEOUT)?;
     Ok(model_ids(
-        &call.get(call.target.models_url(), MAX_MODELS_BYTES)?,
+        &call.get(&call.target.models_url(), MAX_MODELS_BYTES)?,
     ))
 }
 
@@ -260,7 +238,7 @@ pub fn online_transcribe(
         &audio,
     );
     let reply = call.post(
-        format!("{}/audio/transcriptions", call.target.base),
+        &format!("{}/audio/transcriptions", call.target.base),
         &format!("multipart/form-data; boundary={BOUNDARY}"),
         body,
     )?;
@@ -285,47 +263,25 @@ pub fn online_transcribe(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
-    use std::sync::mpsc;
+    use hushpen_store::net::test_server::{Req, TestServer, respond};
 
-    fn serve(code: u16, reply: String) -> (String, mpsc::Receiver<String>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/v1", listener.local_addr().unwrap());
-        let (sender, receiver) = mpsc::channel();
-        std::thread::spawn(move || {
-            let (mut socket, _) = listener.accept().unwrap();
-            let mut seen = Vec::new();
-            let mut buffer = [0u8; 4096];
-            loop {
-                let count = socket.read(&mut buffer).unwrap();
-                seen.extend_from_slice(&buffer[..count]);
-                let text = String::from_utf8_lossy(&seen).into_owned();
-                let Some(head) = text.find("\r\n\r\n") else {
-                    continue;
-                };
-                let length = text
-                    .lines()
-                    .find_map(|line| {
-                        line.to_ascii_lowercase()
-                            .strip_prefix("content-length: ")?
-                            .parse::<usize>()
-                            .ok()
-                    })
-                    .unwrap_or(0);
-                if count == 0 || seen.len() >= head + 4 + length {
-                    break;
-                }
-            }
-            write!(
-                socket,
-                "HTTP/1.1 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
-                reply.len()
-            )
-            .unwrap();
-            let _ = sender.send(String::from_utf8_lossy(&seen).into_owned());
-        });
-        (url, receiver)
+    const OUTSIDE: &str = "example.com";
+
+    fn serve(code: u16, reply: String) -> TestServer {
+        TestServer::start(move |_, stream| {
+            respond(stream, &format!("{code} X"), &[], reply.as_bytes());
+        })
+    }
+
+    fn at(server: &TestServer, model: &str) -> OnlineEndpoint {
+        endpoint(&server.url("/v1"), model)
+    }
+
+    /// The one request the server got.
+    fn request(server: &TestServer) -> Req {
+        let mut seen = server.seen();
+        assert_eq!(seen.len(), 1);
+        seen.remove(0)
     }
 
     fn endpoint(url: &str, model: &str) -> OnlineEndpoint {
@@ -350,40 +306,42 @@ mod tests {
 
     #[test]
     fn the_test_lists_models_with_the_key_and_names_what_failed() {
-        let (url, seen) = serve(
+        let server = serve(
             200,
             r#"{"data":[{"id":"gpt-a"},{"id":"whisper-1"}]}"#.into(),
         );
         assert_eq!(
-            online_models(endpoint(&url, "")).unwrap(),
+            online_models(at(&server, "")).unwrap(),
             ["gpt-a", "whisper-1"]
         );
-        let request = seen.recv().unwrap();
-        assert!(request.starts_with("GET /v1/models "));
-        assert!(
-            request
-                .to_lowercase()
-                .contains("authorization: bearer sk-test")
-        );
-        let (url, _) = serve(401, "{}".into());
+        let seen = request(&server);
         assert_eq!(
-            online_models(endpoint(&url, "")).unwrap_err().to_string(),
+            (seen.method.as_str(), seen.path.as_str()),
+            ("GET", "/v1/models")
+        );
+        assert_eq!(seen.header("authorization"), Some("Bearer sk-test"));
+        let server = serve(401, "{}".into());
+        assert_eq!(
+            online_models(at(&server, "")).unwrap_err().to_string(),
             "The endpoint refused the API key."
         );
         for (url, message) in [
-            ("", "Enter the address of the endpoint."),
+            (String::new(), "Enter the address of the endpoint."),
             (
-                "http://example.com/v1",
+                format!("http://{OUTSIDE}/v1"),
                 "Use https. Plain http works only for this phone.",
             ),
-            ("ftp://x", "The address is not a valid http or https URL."),
+            (
+                "ftp://x".into(),
+                "The address is not a valid http or https URL.",
+            ),
         ] {
             assert_eq!(
-                online_models(endpoint(url, "")).unwrap_err().to_string(),
+                online_models(endpoint(&url, "")).unwrap_err().to_string(),
                 message
             );
         }
-        let mut bad = endpoint("https://example.com/v1", "");
+        let mut bad = endpoint(&format!("https://{OUTSIDE}/v1"), "");
         bad.api_key = "two words".into();
         assert_eq!(
             online_models(bad).unwrap_err().to_string(),
@@ -393,9 +351,9 @@ mod tests {
 
     #[test]
     fn cleanup_sends_the_prompt_and_keeps_rule_text_on_any_failure() {
-        let (url, seen) = serve(200, chat("<transcript>Hello there, Zorvath!</transcript>"));
+        let server = serve(200, chat("<transcript>Hello there, Zorvath!</transcript>"));
         let cleaned = online_cleanup(
-            endpoint(&url, "gpt-a"),
+            at(&server, "gpt-a"),
             "um hello there zorvath".into(),
             options(),
             "Make it cheerful.".into(),
@@ -406,18 +364,27 @@ mod tests {
             (cleaned.text.as_str(), cleaned.outcome.as_str()),
             ("Hello there, Zorvath!", "used")
         );
-        let request = seen.recv().unwrap();
-        assert!(request.starts_with("POST /v1/chat/completions "));
-        assert!(request.contains("Make it cheerful. These words are spelled on purpose"));
-        assert!(request.contains("<transcript>Hello there zorvath.</transcript>"));
+        let seen = request(&server);
+        assert_eq!(
+            (seen.method.as_str(), seen.path.as_str()),
+            ("POST", "/v1/chat/completions")
+        );
+        assert!(
+            seen.body
+                .contains("Make it cheerful. These words are spelled on purpose")
+        );
+        assert!(
+            seen.body
+                .contains("<transcript>Hello there zorvath.</transcript>")
+        );
         for (code, reply, outcome) in [
             (500, "{}".to_owned(), "error"),
             (200, chat("I cannot help with that."), "guard_rejected"),
             (200, "not json".to_owned(), "error"),
         ] {
-            let (url, _) = serve(code, reply);
+            let server = serve(code, reply);
             let kept = online_cleanup(
-                endpoint(&url, "gpt-a"),
+                at(&server, "gpt-a"),
                 "um hello there".into(),
                 options(),
                 String::new(),
@@ -441,18 +408,18 @@ mod tests {
 
     #[test]
     fn rewrite_uses_the_command_prompt() {
-        let (url, seen) = serve(200, chat("Dear team, the report is ready."));
+        let server = serve(200, chat("Dear team, the report is ready."));
         let done = online_rewrite(
-            endpoint(&url, "gpt-a"),
+            at(&server, "gpt-a"),
             "hey the report is ready".into(),
             "make it formal".into(),
         )
         .unwrap();
         assert_eq!(done.text, "Dear team, the report is ready.");
-        let request = seen.recv().unwrap();
-        assert!(request.contains("You edit text."));
-        assert!(request.contains("Instruction: make it formal"));
-        assert!(online_rewrite(endpoint(&url, ""), "text".into(), "shorter".into()).is_err());
+        let seen = request(&server);
+        assert!(seen.body.contains("You edit text."));
+        assert!(seen.body.contains("Instruction: make it formal"));
+        assert!(online_rewrite(at(&server, ""), "text".into(), "shorter".into()).is_err());
     }
 
     #[test]
@@ -460,9 +427,9 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let wav = folder.path().join("a.wav");
         std::fs::write(&wav, vec![7u8; 44 + 32_000]).unwrap();
-        let (url, seen) = serve(200, r#"{"text":" hello world ","language":"en"}"#.into());
+        let server = serve(200, r#"{"text":" hello world ","language":"en"}"#.into());
         let transcript = online_transcribe(
-            endpoint(&url, "whisper-1"),
+            at(&server, "whisper-1"),
             wav.to_str().unwrap().into(),
             Some("en".into()),
             Some("Zorvath\r\ninjected".into()),
@@ -476,15 +443,21 @@ mod tests {
             ),
             ("hello world", "en", 1_000)
         );
-        let request = seen.recv().unwrap();
-        assert!(request.starts_with("POST /v1/audio/transcriptions "));
-        assert!(request.contains("name=\"model\"\r\n\r\nwhisper-1\r\n"));
-        assert!(request.contains("name=\"language\"\r\n\r\nen\r\n"));
-        assert!(request.contains("name=\"prompt\"\r\n\r\nZorvathinjected\r\n"));
-        assert!(request.contains("filename=\"audio.wav\""));
+        let seen = request(&server);
+        assert_eq!(
+            (seen.method.as_str(), seen.path.as_str()),
+            ("POST", "/v1/audio/transcriptions")
+        );
+        for part in [
+            "name=\"model\"\r\n\r\nwhisper-1\r\n",
+            "name=\"language\"\r\n\r\nen\r\n",
+            "name=\"prompt\"\r\n\r\nZorvathinjected\r\n",
+            "filename=\"audio.wav\"",
+        ] {
+            assert!(seen.body.contains(part), "{part}");
+        }
         assert!(
-            online_transcribe(endpoint(&url, ""), wav.to_str().unwrap().into(), None, None)
-                .is_err()
+            online_transcribe(at(&server, ""), wav.to_str().unwrap().into(), None, None).is_err()
         );
     }
 }
