@@ -76,6 +76,7 @@ fun HomeScreen(onboarding: OnboardingViewModel, home: HomeViewModel, models: Mod
     val activity by home.activity.collectAsStateWithLifecycle()
     val recent by home.recent.collectAsStateWithLifecycle()
     val storage by home.storage.collectAsStateWithLifecycle()
+    val loaded by home.loaded.collectAsStateWithLifecycle()
     val speech = catalog.filter { it.kind == ModelKind.SPEECH }
     val model = speech.firstOrNull { it.id == selected } ?: speech.firstOrNull { it.recommended }
     val missing = !setup.keyboardEnabled || !setup.keyboardSelected || !setup.microphoneGranted || model != null && model.status != ModelStatus.READY
@@ -94,7 +95,8 @@ fun HomeScreen(onboarding: OnboardingViewModel, home: HomeViewModel, models: Mod
     }
 
     ListScreen("Home", above = dateLabel(context, System.currentTimeMillis()).uppercase()) {
-        CompositionLocalProvider(LocalPageFrame provides frame.copy(side = 0.dp, inset = 16.dp)) {
+        // All cards come at once. One that came later would push the others down.
+        if (loaded && (catalog.isNotEmpty() || notice != null)) CompositionLocalProvider(LocalPageFrame provides frame.copy(side = 0.dp, inset = 16.dp)) {
             BoxWithConstraints(Modifier.padding(horizontal = CardSide)) {
                 // An upright tablet has one column, as our iPad app. A sideways one has the numbers in one row and two columns under it.
                 val wide = maxWidth > 900.dp

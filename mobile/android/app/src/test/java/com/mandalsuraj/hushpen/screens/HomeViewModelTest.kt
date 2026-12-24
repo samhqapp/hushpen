@@ -34,8 +34,10 @@ class HomeViewModelTest {
         val model = HomeViewModel(data)
         assertEquals(null, model.activity.value)
         assertEquals(null, model.recent.value)
+        assertFalse(model.loaded.value)
         model.refresh()
         advanceUntilIdle()
+        assertTrue(model.loaded.value)
         assertEquals(2, model.activity.value?.single()?.words)
         assertEquals(listOf(note), model.recent.value)
         assertTrue(HomeViewModel.showsStorage(model.storage.value))
@@ -51,6 +53,7 @@ class HomeViewModelTest {
         model.refresh()
         advanceUntilIdle()
         assertEquals(null, model.activity.value)
+        assertTrue("The rest of the page still shows.", model.loaded.value)
         assertFalse(HomeViewModel.showsStorage(model.storage.value))
     }
 }
