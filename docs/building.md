@@ -274,8 +274,7 @@ signs the APK with the existing `hushpen` key. It reads these repository secrets
 - `HUSHPEN_KLIPY_KEY` (optional): the KLIPY app key for the GIF search. An APK
   built without it does not show the search.
 
-The local key and mode-0600 password file remain under
-`/Volumes/External1TB/data/_custom/droid/hushpen/signing/android/`.
+The local key and its mode-0600 password file are kept outside this repository.
 Never replace the key: Android updates must use the same signing identity.
 The workflow removes the decoded key after use and verifies the APK signature
 before uploading the build artifact. See [the phone guide](../mobile/README.md)
