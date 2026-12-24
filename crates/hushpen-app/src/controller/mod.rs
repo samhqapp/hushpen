@@ -28,6 +28,7 @@ use hushpen_core::onboarding::{Availability, KeyGate};
 use hushpen_engine::{JobOutcome, TranscribeSpec};
 use hushpen_platform::insert::{Inserter, Target};
 use hushpen_platform::keys::{Reason, Unavailable};
+pub use notes::DETECT_SETTING as NOTES_SETTING;
 use permissions::PermissionWatch;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
@@ -61,6 +62,9 @@ mod learn;
 #[cfg(test)]
 pub(crate) mod learn_tests;
 mod live;
+mod notes;
+#[cfg(test)]
+pub(crate) mod notes_tests;
 #[cfg(test)]
 mod overlap_tests;
 pub use keys::{KeysRestart, RETRIES as KEYS_RETRIES};
@@ -360,6 +364,11 @@ pub struct Controller {
     /// The fixed word the flow bar asks about.
     asking: Option<learn::Asking>,
     dictionary_revision: u64,
+    /// What the flow bar says about the newest note.
+    note_offer: Option<notes::Offer>,
+    /// The next start is a note.
+    note_next: bool,
+    notes_revision: u64,
     /// The text Command Mode edits, while its session listens: in memory only, never logged
     /// or saved.
     selection: Option<String>,
@@ -551,6 +560,9 @@ impl Controller {
             watching: None,
             asking: None,
             dictionary_revision: 0,
+            note_offer: None,
+            note_next: false,
+            notes_revision: 0,
             selection: None,
             selecting: None,
             selection_seq: 0,
@@ -1026,6 +1038,7 @@ impl Controller {
             "ai": self.ai_json(),
             "undo": self.undo_json(),
             "learn": self.learn_json(),
+            "note": self.note_json(),
         })
     }
 }

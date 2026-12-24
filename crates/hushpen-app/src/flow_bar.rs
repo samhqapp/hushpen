@@ -16,6 +16,7 @@ pub mod working;
 use crate::ai_cleanup::Phase;
 use crate::controller::{Controller, monotonic_ms};
 use crate::hook;
+use crate::meetings::Meetings;
 use crate::mic::Mic;
 use crate::native::native_handle;
 use crate::storage::Storage;
@@ -27,7 +28,9 @@ use gpui_kit::{
     Window, WindowTextSystem, point, px,
 };
 use hushpen_core::dictation::{AppEvent, State};
-use hushpen_core::flow_bar::{BarState, Display, Drag, Input, Release, Spot, place, state_for};
+use hushpen_core::flow_bar::{
+    Ask, BarState, Display, Drag, Input, Release, Spot, place, state_for,
+};
 use hushpen_core::os::Os;
 use hushpen_platform::window::{Pointer, WindowHandle};
 use motion::{Mode, Motion};
@@ -95,6 +98,7 @@ pub struct FlowBar {
     storage: Rc<Storage>,
     controller: Entity<Controller>,
     mic: Entity<Mic>,
+    meetings: Option<Entity<Meetings>>,
     clock: Rc<dyn Fn() -> u64>,
     pointer: PointerSource,
     open_history: Option<OpenHistory>,
@@ -140,6 +144,7 @@ impl FlowBar {
             storage,
             controller,
             mic,
+            meetings: None,
             clock: Rc::new(monotonic_ms),
             pointer: Rc::new(hushpen_platform::window::pointer),
             open_history: None,
@@ -164,6 +169,27 @@ impl FlowBar {
             native: WindowHandle::Other,
             scale: 1.0,
         }
+    }
+
+    /// Shows the offers and the recording of the meetings, and wakes the bar for them.
+    pub fn attach_meetings(&mut self, meetings: Entity<Meetings>, cx: &mut Context<Self>) {
+        cx.observe(&meetings, |bar, meetings, cx| {
+            let refusal = meetings.update(cx, |meetings, _| meetings.take_refusal());
+            if let Some(reason) = refusal {
+                bar.display.refuse(reason, (bar.clock)());
+            }
+            wake(cx);
+        })
+        .detach();
+        self.meetings = Some(meetings);
+    }
+
+    /// Whether the pill speaks of a call, which the others in a shared screen need not read.
+    pub(crate) fn about_a_call(&self) -> bool {
+        matches!(
+            self.props.state,
+            BarState::Ask(Ask::Record(_) | Ask::Recording { .. } | Ask::StillRecording)
+        )
     }
 
     /// What "Open history" does: it gets the id of the newest saved row.
@@ -262,11 +288,15 @@ impl FlowBar {
                 Stage::Transcribing
             };
             let learn = controller.learn_offer();
+            let ask = controller
+                .note_ask()
+                .or_else(|| self.meetings.as_ref()?.read(cx).ask());
             (
                 state_for(
                     &mut self.display,
                     Input {
                         learn: learn.as_ref().map(|(word, added)| (word.as_str(), *added)),
+                        ask,
                         pipeline,
                         failure: controller.failure_code(),
                         copied: controller.copied_only(),
@@ -333,7 +363,11 @@ impl FlowBar {
         let reading = state == BarState::Transcribing && stage == Stage::Speaking;
         if !matches!(
             state,
-            BarState::Undo | BarState::Cancelled | BarState::Learn | BarState::Learned
+            BarState::Undo
+                | BarState::Cancelled
+                | BarState::Learn
+                | BarState::Learned
+                | BarState::Ask(_)
         ) && !state.is_failure()
             && !reading
         {
@@ -348,7 +382,9 @@ impl FlowBar {
             Mode::Full
         };
 
-        let wanted = self.flag("overlay.enabled", true)
+        // Words that were saved, not typed, and a recorded call never stay unsaid.
+        let must_say = matches!(state, BarState::Ask(ask) if ask != Ask::KeepNote);
+        let wanted = (self.flag("overlay.enabled", true) || must_say)
             && (state != BarState::Idle || self.pressed || self.flag("overlay.idleVisible", false));
         if wanted && was_idle && state != BarState::Idle && !self.pressed {
             self.screen = screen;
@@ -639,6 +675,30 @@ impl FlowBar {
         cx.notify();
     }
 
+    /// The buttons of a note or a meeting: `yes` is the right one. A refusal shows on the bar
+    /// like a refused start.
+    pub fn answer(&mut self, ask: Ask, yes: bool, cx: &mut Context<Self>) {
+        hook::record_event(
+            "flowbar",
+            &format!("{} {}", ask.key(), if yes { "yes" } else { "no" }),
+        );
+        let answered = match ask {
+            Ask::NoteSaved | Ask::KeepNote | Ask::NoteKept => self
+                .controller
+                .update(cx, |controller, cx| controller.answer_note(cx)),
+            Ask::Record(_) | Ask::Recording { .. } | Ask::StillRecording => {
+                if let Some(meetings) = &self.meetings {
+                    meetings.update(cx, |meetings, cx| meetings.answer(yes, cx));
+                }
+                Ok(())
+            }
+        };
+        if let Err(reason) = answered {
+            self.display.refuse(reason, (self.clock)());
+        }
+        cx.notify();
+    }
+
     /// `hookctl state` section `overlay`.
     pub fn state_json(&self) -> Value {
         let ((x, y), (width, height)) = self.frame();
@@ -745,6 +805,7 @@ fn wake_on_pipeline_change(cx: &mut App, controller: &Entity<Controller>) -> Unb
             controller.undo_offered(),
             controller.recover_offered(),
             controller.learn_offer(),
+            controller.note_ask(),
         )
     };
     let mut seen = key(controller.read(cx), cx);

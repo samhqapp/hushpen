@@ -1,0 +1,266 @@
+use super::*;
+use crate::controller::testkit::{Rig, rig};
+use crate::meetings::testkit::service;
+use crate::shell::Shell;
+use crate::theme::space;
+use crate::views::View;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{
+    AnyWindowHandle, Bounds, Point, TestAppContext, WindowBounds, WindowOptions, px, size,
+};
+use hushpen_core::notes::{Kind, structure};
+use hushpen_store::meeting::State;
+
+struct Page {
+    rig: Rig,
+    handle: AnyWindowHandle,
+    notes: Entity<Notes>,
+}
+
+fn open(cx: &mut TestAppContext) -> Page {
+    let rig = rig(cx, &["base"], "base");
+    let meetings = service(cx, &rig);
+    cx.update(gpui_kit::init);
+    let (handle, shell) = cx.update(|cx| {
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds {
+                    origin: Point::default(),
+                    size: size(px(space::WINDOW_WIDTH), px(space::WINDOW_HEIGHT)),
+                })),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| cx.new(|cx| Shell::new(window, cx)),
+        )
+        .expect("open test window")
+    });
+    let notes = {
+        let (storage, controller) = (Rc::clone(&rig.storage), rig.controller.clone());
+        cx.update_window(handle, move |_, window, cx| {
+            cx.new(|cx| Notes::new(storage, controller, meetings, window, cx))
+        })
+        .unwrap()
+    };
+    shell.update(cx, |shell, cx| {
+        shell.attach_notes(notes.clone(), cx);
+        shell.select(View::Notes, cx);
+    });
+    let page = Page { rig, handle, notes };
+    page.frame(cx);
+    page
+}
+
+impl Page {
+    fn frame(&self, cx: &mut TestAppContext) {
+        cx.run_until_parked();
+        cx.update_window(self.handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+    }
+
+    fn click(&self, cx: &mut TestAppContext, id: &'static str) {
+        cx.update_window(self.handle, |_, window, cx| window.click(id, cx))
+            .unwrap();
+        self.frame(cx);
+    }
+
+    fn press(&self, cx: &mut TestAppContext, key: &'static str) {
+        cx.update_window(self.handle, |_, window, cx| window.press(key, cx))
+            .unwrap();
+        self.frame(cx);
+    }
+
+    fn type_text(&self, cx: &mut TestAppContext, text: &str) {
+        cx.update_window(self.handle, |_, window, cx| window.input(text, cx))
+            .unwrap();
+        self.frame(cx);
+    }
+
+    fn present(&self, cx: &mut TestAppContext, id: &'static str) -> bool {
+        cx.update_window(self.handle, |_, window, _| window.try_find(id).is_some())
+            .unwrap()
+    }
+
+    /// The titles of the list.
+    fn titles(&self, cx: &mut TestAppContext) -> Vec<String> {
+        self.notes.read_with(cx, |notes, _| {
+            let title = |entry: &Entry| match entry {
+                Entry::Note(note) => note.title.clone(),
+                Entry::Meeting(meeting) => meeting.title.clone(),
+            };
+            notes.entries().iter().map(title).collect()
+        })
+    }
+
+    fn add(&self, cx: &mut TestAppContext, kind: Kind, text: &str, at: i64) -> String {
+        let note = Note::new(structure(kind, text), text, "dictation", at);
+        note::save(&self.rig.storage.database, &note, &[]).unwrap();
+        self.changed(cx);
+        note.id
+    }
+
+    fn add_meeting(&self, cx: &mut TestAppContext, title: &str, at: i64) -> String {
+        let db = &self.rig.storage.database;
+        let mut meeting = meeting::begin(Some("zoom"), title, true, at);
+        meeting.state = State::Waiting;
+        meeting::save(db, &meeting).unwrap();
+        let turn = |start_ms: i64, speaker: i64, text: &str| Turn {
+            start_ms,
+            end_ms: start_ms + 900,
+            speaker,
+            text: text.to_owned(),
+        };
+        let turns = [
+            turn(0, 0, "Shall we start?"),
+            turn(61_000, 1, "The invoice is late."),
+            turn(65_000, 2, "I will send it."),
+        ];
+        let labels = [(0, "You"), (1, "Speaker 1"), (2, "Speaker 2")];
+        let labels = labels.map(|(number, label)| (number, label.to_owned()));
+        meeting::write_down(db, &meeting.id, &turns, &labels).unwrap();
+        self.changed(cx);
+        meeting.id
+    }
+
+    fn changed(&self, cx: &mut TestAppContext) {
+        self.rig
+            .controller
+            .update(cx, |controller, cx| controller.notes_changed(cx));
+        self.frame(cx);
+    }
+
+    fn message(&self, cx: &mut TestAppContext) -> Option<String> {
+        self.notes
+            .read_with(cx, |notes, _| notes.message().map(str::to_owned))
+    }
+}
+
+#[gpui_kit::test]
+fn notes_and_meetings_share_one_list_with_the_newest_first(cx: &mut TestAppContext) {
+    let page = open(cx);
+    assert!(page.present(cx, "notes.empty"));
+    page.add(cx, Kind::Note, "The door code changed.", 1_000);
+    page.add_meeting(cx, "Budget call", 2_000);
+    page.add(cx, Kind::Note, "The lift is broken.", 3_000);
+    assert!(!page.present(cx, "notes.empty"));
+    let titles = page.titles(cx);
+    assert_eq!(titles.len(), 3);
+    assert!(titles[0].contains("lift") && titles[2].contains("door"));
+    assert_eq!(titles[1], "Budget call");
+
+    // The search also reads the words of a meeting.
+    page.click(cx, "notes.search");
+    page.type_text(cx, "invoice");
+    assert_eq!(page.titles(cx), ["Budget call"]);
+    page.type_text(cx, "xyz");
+    assert!(page.titles(cx).is_empty() && page.present(cx, "notes.empty"));
+}
+
+#[gpui_kit::test]
+fn a_note_is_ticked_renamed_copied_and_deleted_with_an_undo(cx: &mut TestAppContext) {
+    let page = open(cx);
+    let id = page.add(cx, Kind::Todo, "buy milk and call Ana", 1_000);
+    let stored = |page: &Page| note::get(&page.rig.storage.database, &id).unwrap();
+    page.click(cx, "notes.row.0");
+    assert!(page.present(cx, "notes.detail"));
+    page.click(cx, "notes.tick.0");
+    assert!(stored(&page).unwrap().items[0].done);
+    page.click(cx, "notes.tick.0");
+    assert!(!stored(&page).unwrap().items[0].done);
+
+    page.click(cx, "notes.title");
+    page.press(cx, "end");
+    page.type_text(cx, " today");
+    page.press(cx, "enter");
+    assert!(stored(&page).unwrap().title.ends_with(" today"));
+
+    page.click(cx, "notes.copy");
+    let copied = crate::controller::testkit::clipboard(cx).unwrap();
+    assert_eq!(copied, stored(&page).unwrap().body);
+
+    page.click(cx, "notes.delete");
+    assert!(stored(&page).is_none());
+    assert!(page.present(cx, "notes.list") && page.present(cx, "notes.undo"));
+    page.click(cx, "notes.undo");
+    assert!(stored(&page).unwrap().title.ends_with(" today"));
+    assert!(!page.present(cx, "notes.undo"));
+    assert_eq!(page.message(cx), None);
+}
+
+#[gpui_kit::test]
+fn the_undo_of_a_delete_goes_away_by_itself(cx: &mut TestAppContext) {
+    let page = open(cx);
+    page.add(cx, Kind::Note, "The door code changed.", 1_000);
+    page.click(cx, "notes.row.0");
+    page.click(cx, "notes.delete");
+    cx.executor().advance_clock(UNDO_WINDOW);
+    page.frame(cx);
+    assert!(!page.present(cx, "notes.undo"));
+}
+
+#[gpui_kit::test]
+fn speakers_get_names_and_one_name_makes_one_speaker(cx: &mut TestAppContext) {
+    let page = open(cx);
+    let id = page.add_meeting(cx, "Budget call", 1_000);
+    page.click(cx, "notes.row.0");
+    assert!(page.present(cx, "notes.turn.2") && page.present(cx, "notes.speaker.2"));
+    let name = |cx: &mut TestAppContext, number: i64, name: &str| {
+        cx.update_window(page.handle, |_, window, cx| {
+            page.notes
+                .update(cx, |notes, cx| notes.name_speaker(number, name, window, cx))
+        })
+        .unwrap();
+        page.frame(cx);
+    };
+    // Typed like a user, saved with Enter.
+    page.click(cx, "notes.speaker.1");
+    page.type_text(cx, "Ana");
+    page.press(cx, "enter");
+    let db = &page.rig.storage.database;
+    let shown = || -> Vec<String> {
+        let speakers = meeting::speakers(db, &id).unwrap();
+        speakers.iter().map(|who| who.shown().to_owned()).collect()
+    };
+    assert_eq!(shown(), ["You", "Ana", "Speaker 2"]);
+
+    page.click(cx, "notes.copy");
+    let copied = crate::controller::testkit::clipboard(cx).unwrap();
+    assert!(
+        copied.contains("[1:01] Ana: The invoice is late."),
+        "{copied}"
+    );
+
+    name(cx, 2, "Ana");
+    assert_eq!(shown(), ["You", "Ana"]);
+    assert!(!page.present(cx, "notes.speaker.2"));
+}
+
+#[gpui_kit::test]
+fn a_meeting_is_deleted_only_after_a_question(cx: &mut TestAppContext) {
+    let page = open(cx);
+    let id = page.add_meeting(cx, "Budget call", 1_000);
+    let there = |page: &Page| {
+        meeting::get(&page.rig.storage.database, &id)
+            .unwrap()
+            .is_some()
+    };
+    page.click(cx, "notes.row.0");
+    page.click(cx, "notes.delete");
+    assert!(there(&page) && page.present(cx, "notes.delete.confirm"));
+    page.click(cx, "notes.delete.cancel");
+    assert!(there(&page) && !page.present(cx, "notes.delete.confirm"));
+    page.click(cx, "notes.delete");
+    page.click(cx, "notes.delete.confirm");
+    assert!(!there(&page));
+    assert!(page.present(cx, "notes.list"));
+}
+
+#[gpui_kit::test]
+fn back_returns_to_the_list_and_the_search_is_only_there(cx: &mut TestAppContext) {
+    let page = open(cx);
+    page.add(cx, Kind::Note, "The door code changed.", 1_000);
+    page.click(cx, "notes.row.0");
+    assert!(!page.present(cx, "notes.search"));
+    page.click(cx, "notes.back");
+    assert!(page.present(cx, "notes.search") && !page.present(cx, "notes.detail"));
+}

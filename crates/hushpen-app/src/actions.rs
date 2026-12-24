@@ -8,6 +8,7 @@ actions!(
     [
         ToggleDictation,
         PasteLastTranscript,
+        RecordMeeting,
         ShowHushpen,
         ShowSettings,
         ShowAbout,

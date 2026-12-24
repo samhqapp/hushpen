@@ -383,7 +383,7 @@ impl Mic {
         Ok(())
     }
 
-    fn device_id(&self) -> String {
+    pub(crate) fn device_id(&self) -> String {
         match &self.selection {
             Selection::Device(id) => id.clone(),
             Selection::Default | Selection::Missing(_) => DEFAULT_ID.to_string(),
@@ -666,6 +666,11 @@ pub fn sweep_orphans(data: &DataDir) -> Sweep {
 /// The message for a session that could not finish its WAV.
 pub fn stop_message(error: &CaptureError) -> String {
     notice_for(error, false).message
+}
+
+/// The message for a session that did not start.
+pub fn start_message(error: &CaptureError) -> String {
+    notice_for(error, true).message
 }
 
 /// The message for a failed start (`starting`) or a session that broke.

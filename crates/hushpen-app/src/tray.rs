@@ -1,18 +1,19 @@
-//! The tray icon and its menu: Start or Stop dictation, Paste last transcript, Show Hushpen,
-//! Settings, About Hushpen, and Quit.
+//! The tray icon and its menu: Start or Stop dictation, Paste last transcript, Record a meeting,
+//! Show Hushpen, Settings, About Hushpen, and Quit.
 //!
 //! Each entry is a GPUI action. [`register_actions`] turns the actions into what a click in the
 //! app would do: the flow bar's click (so a refused start shows its reason on the bar), the
 //! pipeline's `PasteLast` event, and the main window and view changes.
 
 use crate::actions::{
-    HideHushpen, PasteLastTranscript, QuitHushpen, ShowAbout, ShowHushpen, ShowSettings,
-    ToggleDictation,
+    HideHushpen, PasteLastTranscript, QuitHushpen, RecordMeeting, ShowAbout, ShowHushpen,
+    ShowSettings, ToggleDictation,
 };
 use crate::controller::Controller;
 use crate::flow_bar::FlowBar;
 use crate::hook;
 use crate::main_window;
+use crate::meetings::Meetings;
 use crate::shell::Shell;
 use crate::views::View;
 use gpui_kit::{
@@ -21,7 +22,10 @@ use gpui_kit::{
 };
 use gpui_tray::{Icon, Tray};
 use hushpen_core::dictation::{AppEvent, State};
+use hushpen_core::meeting;
 use serde_json::{Value, json};
+use std::cell::Cell;
+use std::rc::Rc;
 
 #[cfg(test)]
 mod tests;
@@ -41,16 +45,28 @@ const MENU_BAR_GLYPH: &[u8] = include_bytes!("../../../assets/hushpen-menubar-la
 pub enum Item {
     Dictation,
     PasteLast,
+    Meeting,
     Show,
     Settings,
     About,
     Quit,
 }
 
+/// What the words of the menu follow.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Now {
+    pub listening: bool,
+    /// A meeting is being recorded.
+    pub recording: bool,
+    /// The call that can be recorded.
+    pub call: Option<meeting::App>,
+}
+
 impl Item {
-    pub const ALL: [Item; 6] = [
+    pub const ALL: [Item; 7] = [
         Item::Dictation,
         Item::PasteLast,
+        Item::Meeting,
         Item::Show,
         Item::Settings,
         Item::About,
@@ -58,22 +74,28 @@ impl Item {
     ];
 
     /// The first entry flips while a dictation is listening, so one entry starts and stops.
-    pub fn label(self, listening: bool) -> &'static str {
-        match self {
-            Item::Dictation if listening => "Stop dictation",
-            Item::Dictation => "Start dictation",
-            Item::PasteLast => "Paste last transcript",
-            Item::Show => "Show Hushpen",
-            Item::Settings => "Settings",
-            Item::About => "About Hushpen",
-            Item::Quit => "Quit",
-        }
+    /// The meeting entry does the same, and names the call that is on.
+    pub fn label(self, now: Now) -> String {
+        let label = match (self, now.call) {
+            (Item::Dictation, _) if now.listening => "Stop dictation",
+            (Item::Dictation, _) => "Start dictation",
+            (Item::PasteLast, _) => "Paste last transcript",
+            (Item::Meeting, _) if now.recording => "Stop recording",
+            (Item::Meeting, Some(app)) => return format!("Record this {}", app.noun()),
+            (Item::Meeting, None) => "Record a meeting",
+            (Item::Show, _) => "Show Hushpen",
+            (Item::Settings, _) => "Settings",
+            (Item::About, _) => "About Hushpen",
+            (Item::Quit, _) => "Quit",
+        };
+        label.to_owned()
     }
 
     fn name(self) -> &'static str {
         match self {
             Item::Dictation => "toggle-dictation",
             Item::PasteLast => "paste-last",
+            Item::Meeting => "record-meeting",
             Item::Show => "show",
             Item::Settings => "settings",
             Item::About => "about",
@@ -85,6 +107,7 @@ impl Item {
         match self {
             Item::Dictation => Box::new(ToggleDictation),
             Item::PasteLast => Box::new(PasteLastTranscript),
+            Item::Meeting => Box::new(RecordMeeting),
             Item::Show => Box::new(ShowHushpen),
             Item::Settings => Box::new(ShowSettings),
             Item::About => Box::new(ShowAbout),
@@ -94,12 +117,12 @@ impl Item {
 }
 
 /// The menu for the pipeline as it is now. There are no separators, so a menu reader sees the
-/// six entries and nothing else.
-pub fn menu_items(listening: bool) -> Vec<MenuItem> {
+/// seven entries and nothing else.
+pub fn menu_items(now: Now) -> Vec<MenuItem> {
     Item::ALL
         .into_iter()
         .map(|item| MenuItem::Action {
-            name: item.label(listening).into(),
+            name: item.label(now).into(),
             action: item.action(),
             os_action: None,
             checked: false,
@@ -124,19 +147,25 @@ pub fn click(id: &str, cx: &mut App) -> Result<(), String> {
 }
 
 /// The menu as the test hook reports it.
-pub fn menu_json(listening: bool, created: bool) -> Value {
+pub fn menu_json(now: Now, created: bool) -> Value {
     json!({
         "created": created,
-        "listening": listening,
+        "listening": now.listening,
+        "recording": now.recording,
         "items": Item::ALL
             .iter()
-            .map(|item| json!({"label": item.label(listening), "id": item.name()}))
+            .map(|item| json!({"label": item.label(now), "id": item.name()}))
             .collect::<Vec<_>>(),
     })
 }
 
-pub fn listening(controller: &Entity<Controller>, cx: &App) -> bool {
-    controller.read(cx).state() == State::Listening
+pub fn now(controller: &Entity<Controller>, meetings: &Entity<Meetings>, cx: &App) -> Now {
+    let meetings = meetings.read(cx);
+    Now {
+        listening: controller.read(cx).state() == State::Listening,
+        recording: meetings.recording(),
+        call: meetings.open_call(),
+    }
 }
 
 /// Which glyph reads on the panel. macOS gets the menu bar glyph as a template image, which the
@@ -193,6 +222,7 @@ fn named(icon: Icon) -> gpui_tray::Result<Icon> {
 pub struct Surfaces {
     pub controller: Entity<Controller>,
     pub flow_bar: Entity<FlowBar>,
+    pub meetings: Entity<Meetings>,
     pub shell: Entity<Shell>,
 }
 
@@ -214,6 +244,11 @@ pub fn register_actions(cx: &mut App, surfaces: &Surfaces) {
                 log::warn!("paste last from the tray was refused: {reason}");
             }
         });
+    });
+    let meetings = surfaces.meetings.downgrade();
+    cx.on_action(move |_: &RecordMeeting, cx| {
+        hook::record_event("tray", "record-meeting");
+        let _ = meetings.update(cx, |meetings, cx| meetings.toggle(cx));
     });
     cx.on_action(|_: &ShowHushpen, cx| {
         hook::record_event("tray", "show");
@@ -253,15 +288,20 @@ impl gpui_kit::Global for Held {}
 
 /// Shows the tray icon. `None` when the platform refuses it; the app then runs with no tray and
 /// the main window minimizes on close.
-pub fn install(cx: &mut App, controller: &Entity<Controller>) -> Option<Tray> {
+pub fn install(
+    cx: &mut App,
+    controller: &Entity<Controller>,
+    meetings: &Entity<Meetings>,
+) -> Option<Tray> {
     let appearance = cx.window_appearance();
     let mut builder = Tray::builder().tooltip(TITLE).menu({
-        let controller = controller.downgrade();
+        let (controller, meetings) = (controller.downgrade(), meetings.downgrade());
         move |cx| {
-            let listening = controller
+            let now = controller
                 .upgrade()
-                .is_some_and(|controller| listening(&controller, cx));
-            menu_items(listening)
+                .zip(meetings.upgrade())
+                .map(|(controller, meetings)| now(&controller, &meetings, cx));
+            menu_items(now.unwrap_or_default())
         }
     });
     if let Some(title) = panel_title() {
@@ -281,18 +321,25 @@ pub fn install(cx: &mut App, controller: &Entity<Controller>) -> Option<Tray> {
         _tray: tray.clone(),
     });
 
-    let mut last = listening(controller, cx);
-    let live = tray.clone();
-    cx.observe(controller, move |controller, cx| {
-        let now = controller.read(cx).state() == State::Listening;
-        if now != last {
-            last = now;
-            if let Err(error) = live.refresh_menu(cx) {
+    let last = Rc::new(Cell::new(now(controller, meetings, cx)));
+    let refresh = {
+        let live = tray.clone();
+        let (controller, meetings) = (controller.downgrade(), meetings.downgrade());
+        move |cx: &mut App| {
+            let Some((controller, meetings)) = controller.upgrade().zip(meetings.upgrade()) else {
+                return;
+            };
+            let now = now(&controller, &meetings, cx);
+            if last.replace(now) != now
+                && let Err(error) = live.refresh_menu(cx)
+            {
                 log::warn!("the tray menu could not be updated: {error}");
             }
         }
-    })
-    .detach();
+    };
+    let changed = refresh.clone();
+    cx.observe(controller, move |_, cx| changed(cx)).detach();
+    cx.observe(meetings, move |_, cx| refresh(cx)).detach();
     Some(tray)
 }
 

@@ -1,0 +1,310 @@
+//! Voice notes in the pipeline. A dictation that starts with a clear command, such as "Take a
+//! note", is saved instead of typed, and the flow bar offers to type it after all. One that only
+//! sounds like a note is typed, and the bar offers to keep it as one too. When anything here
+//! fails, the words are typed: a note never costs a dictation.
+
+use super::runs::lock;
+use super::{Controller, InsertSupport};
+use crate::hook;
+use gpui_kit::Context;
+use hushpen_core::dictation::{AppEvent, State};
+use hushpen_core::error::HISTORY_WRITE_FAILED;
+use hushpen_core::flow_bar::Ask;
+use hushpen_core::notes::intent::{Capture, has_commands};
+use hushpen_core::notes::{self, Decision, Kind, Sensitivity, classify, structure};
+use hushpen_store::{history, note};
+use serde_json::{Value, json};
+
+pub const DETECT_SETTING: &str = "notes.detect";
+
+/// How long the bar says that a note was saved, with the way back.
+pub(super) const SAVED_MS: u64 = 8_000;
+/// How long it asks to keep typed words as a note.
+pub(super) const KEEP_MS: u64 = 8_000;
+
+/// What the notes add to one session.
+#[derive(Default)]
+pub(super) struct Part {
+    /// It was started on the Notes page, so it is a note whatever it says.
+    pub asked: bool,
+    /// The note it becomes in place of the typed text.
+    pub capture: Option<Capture>,
+    /// The note it might have been.
+    pub unsure: Option<Capture>,
+    /// The saved note, until its history row is known.
+    pub saved: Option<String>,
+}
+
+/// What the flow bar says about the newest note.
+pub(super) struct Offer {
+    what: What,
+    since: u64,
+}
+
+enum What {
+    /// The words were typed. This is the note they would make.
+    Keep {
+        capture: Capture,
+        spoken: String,
+        row: String,
+    },
+    Saved {
+        id: String,
+        /// The words to type instead, and the row they belong to. `None` when they were typed.
+        instead: Option<(String, Option<String>)>,
+    },
+}
+
+impl Controller {
+    fn note_sensitivity(&self) -> Sensitivity {
+        let stored = self.storage.settings.get(DETECT_SETTING);
+        stored
+            .and_then(|value| value.as_str().map(Sensitivity::from_key))
+            .unwrap_or_default()
+    }
+
+    /// Looks at the transcript before any cleanup. True when it becomes a note: the live draft
+    /// is out of the field again and nothing is typed.
+    pub(super) fn takes_note(&mut self, session: u64, raw: &str) -> bool {
+        if self.gate == hushpen_core::onboarding::KeyGate::Practice || raw.trim().is_empty() {
+            return false;
+        }
+        let run = self.run_of(session);
+        let asked = run.note.asked;
+        let language = lock(&run.found)
+            .language
+            .clone()
+            .or_else(|| run.pending.language_requested.clone())
+            .filter(|language| language != "auto");
+        let known = language.is_none_or(|language| has_commands(&language));
+        let decision = if known && (asked || self.note_target()) {
+            classify(raw, self.note_sensitivity().into())
+        } else {
+            Decision::Dictation { unsure: None }
+        };
+        let capture = match decision {
+            Decision::Capture(capture) => Some(capture),
+            Decision::Dictation { unsure } if !asked => {
+                self.run_of(session).note.unsure = unsure;
+                None
+            }
+            Decision::Dictation { .. } => None,
+        };
+        let capture = capture.or_else(|| {
+            asked.then(|| Capture {
+                kind: Kind::Note,
+                confidence: 1.0,
+                body: raw.trim().to_owned(),
+            })
+        });
+        let Some(mut capture) = capture else {
+            return false;
+        };
+        capture.body = self.rule_cleanup(&capture.body);
+        if capture.body.trim().is_empty() {
+            return false;
+        }
+        let run = self.run_of(session);
+        run.cancel_draft();
+        if run.draft.as_ref().is_some_and(|draft| draft.left_words()) {
+            // The field changed and keeps the words, so this stays a dictation.
+            return false;
+        }
+        run.draft = None;
+        run.note.capture = Some(capture);
+        true
+    }
+
+    /// Whether the app in front may lose words to a note: a terminal and a code editor never do.
+    fn note_target(&self) -> bool {
+        match &self.insert {
+            InsertSupport::Ready(inserter) => notes::may_take(&inserter.target().classes),
+            _ => true,
+        }
+    }
+
+    /// Saves the note of a session that has one. `spoken` is what would have been typed. False
+    /// when there is none or it could not be saved: the words are then typed.
+    pub(super) fn save_note(&mut self, session: u64, spoken: &str) -> bool {
+        let part = &mut self.run_of(session).note;
+        let asked = part.asked;
+        let Some(capture) = part.capture.take() else {
+            return false;
+        };
+        let source = if asked { "notes" } else { "dictation" };
+        let Some(id) = self.write_note(&capture, spoken, source) else {
+            return false;
+        };
+        self.last_text = Some(spoken.to_owned());
+        self.run_of(session).note.saved = Some(id.clone());
+        self.note_offer = Some(Offer {
+            what: What::Saved {
+                id,
+                instead: (!asked).then(|| (spoken.to_owned(), None)),
+            },
+            since: (self.clock)(),
+        });
+        true
+    }
+
+    fn write_note(&mut self, capture: &Capture, spoken: &str, source: &str) -> Option<String> {
+        let draft = structure(capture.kind, &capture.body);
+        let made = note::Note::new(draft, spoken, source, history::now_ms());
+        if let Err(error) = note::save(&self.storage.database, &made, &[]) {
+            log::error!("{HISTORY_WRITE_FAILED} the note was not saved: {error}");
+            hook::record_event("note", "write-failed");
+            return None;
+        }
+        hook::record_event("note", &format!("saved {}", capture.kind.key()));
+        self.notes_revision += 1;
+        Some(made.id)
+    }
+
+    /// The history row of a session is saved. A note gets its recording and the time of each
+    /// line; a typed text that may be a note starts its question.
+    pub(super) fn note_row(&mut self, session: u64, row: &str, typed: Option<&str>) {
+        let part = std::mem::take(&mut self.run_of(session).note);
+        if let Some(id) = part.saved {
+            self.attach_note(&id, row);
+            if let Some(Offer {
+                what: What::Saved { id: shown, instead },
+                ..
+            }) = &mut self.note_offer
+                && *shown == id
+                && let Some((_, known)) = instead
+            {
+                *known = Some(row.to_owned());
+            }
+        } else if let (Some(capture), Some(spoken)) = (part.unsure, typed) {
+            hook::record_event("note", "unsure");
+            self.note_offer = Some(Offer {
+                what: What::Keep {
+                    capture,
+                    spoken: spoken.to_owned(),
+                    row: row.to_owned(),
+                },
+                since: (self.clock)(),
+            });
+        }
+    }
+
+    fn attach_note(&mut self, id: &str, row: &str) {
+        match note::attach(&self.storage.database, id, row) {
+            Ok(()) => self.notes_revision += 1,
+            Err(error) => log::warn!("a note has no recording: {error}"),
+        }
+    }
+
+    /// One tick: ends an offer that ran out or that a new dictation made stale.
+    pub(super) fn watch_notes(&mut self, cx: &mut Context<Self>) {
+        // "Undo paste" and "Add word?" come first, and the question waits for them.
+        let waits = self.undo.is_some() || self.learning_asks();
+        let now = (self.clock)();
+        let dictating = self.dictating();
+        let Some(offer) = &mut self.note_offer else {
+            return;
+        };
+        let hold = match offer.what {
+            What::Keep { .. } => {
+                if waits {
+                    offer.since = now;
+                }
+                KEEP_MS
+            }
+            What::Saved { .. } => SAVED_MS,
+        };
+        if dictating || now.saturating_sub(offer.since) >= hold {
+            self.note_offer = None;
+            cx.notify();
+        }
+    }
+
+    /// What the flow bar shows about a note.
+    pub fn note_ask(&self) -> Option<Ask> {
+        let offer = self.note_offer.as_ref().filter(|_| !self.dictating())?;
+        Some(match &offer.what {
+            What::Keep { .. } => Ask::KeepNote,
+            What::Saved { instead: None, .. } => Ask::NoteKept,
+            What::Saved { .. } => Ask::NoteSaved,
+        })
+    }
+
+    /// The one button of [`Self::note_ask`].
+    pub fn answer_note(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        let offer = self
+            .note_offer
+            .take()
+            .filter(|_| !self.dictating())
+            .ok_or("That note can no longer be changed.")?;
+        cx.notify();
+        match offer.what {
+            What::Keep {
+                capture,
+                spoken,
+                row,
+            } => {
+                let id = self
+                    .write_note(&capture, &spoken, "dictation")
+                    .ok_or("The note could not be saved.")?;
+                self.attach_note(&id, &row);
+                self.note_offer = Some(Offer {
+                    what: What::Saved { id, instead: None },
+                    since: (self.clock)(),
+                });
+            }
+            What::Saved { id, instead } => {
+                note::delete(&self.storage.database, &id).map_err(|error| error.to_string())?;
+                self.notes_revision += 1;
+                let Some((spoken, row)) = instead else {
+                    hook::record_event("note", "removed");
+                    return Ok(());
+                };
+                hook::record_event("note", "inserted instead");
+                if let Some(row) = row {
+                    let db = &self.storage.database;
+                    if let Err(error) = history::set_insert_outcome(db, &row, "pasted") {
+                        log::warn!("the history row was not updated: {error}");
+                    }
+                    self.history_changed(cx);
+                }
+                self.paste_text(spoken, None, cx);
+            }
+        }
+        Ok(())
+    }
+
+    /// Starts a recording that becomes a note, or ends the running one.
+    pub fn record_note(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        if self.machine.state() != State::Listening {
+            self.note_next = true;
+        }
+        let result = self.dispatch(AppEvent::HomeToggle, cx);
+        self.note_next = false;
+        result
+    }
+
+    /// Whether the running session was started on the Notes page.
+    pub fn recording_note(&self) -> bool {
+        self.machine.state() == State::Listening
+            && self
+                .runs
+                .get(&self.machine.session())
+                .is_some_and(|run| run.note.asked)
+    }
+
+    /// Counts the changes to the notes, so the Notes page reads them again.
+    pub fn notes_revision(&self) -> u64 {
+        self.notes_revision
+    }
+
+    /// The Notes page or a meeting changed a note.
+    pub fn notes_changed(&mut self, cx: &mut Context<Self>) {
+        self.notes_revision += 1;
+        cx.notify();
+    }
+
+    /// `hookctl state` `pipeline.note`. No words.
+    pub(super) fn note_json(&self) -> Value {
+        json!({ "ask": self.note_ask().map(Ask::key) })
+    }
+}

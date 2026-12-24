@@ -32,6 +32,8 @@ icon_assets!(
         House,
         Clock,
         BookA,
+        NotebookPen,
+        Users,
         Files,
         Cpu,
         Smartphone,

@@ -178,6 +178,11 @@ impl Controller {
         self.watching.is_some() || self.asking.is_some()
     }
 
+    /// Whether the bar asks about a word now.
+    pub(super) fn learning_asks(&self) -> bool {
+        self.asking.is_some()
+    }
+
     fn offer_fix(&mut self, watching: &Watching, fix: Fix, cx: &mut Context<Self>) {
         let heard = learn::heard_in_raw(&watching.raw, &watching.pasted, &fix.heard);
         if dictionary::validate(&fix.write, Some(&heard), &self.dictionary(), None).is_err() {
