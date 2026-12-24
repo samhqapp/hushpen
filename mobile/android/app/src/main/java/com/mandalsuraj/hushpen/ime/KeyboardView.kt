@@ -225,7 +225,7 @@ private fun Keyboard(
                         if (panel == Panel.Emoji) ({
                             EmojiField(board, emoji, prefs.gifs)
                             if (beside) Box(Modifier.weight(1.6f)) {
-                                if (searching && emoji.page == EmojiPage.Emoji) EmojiResults(board, model, emoji, traits.learns, Modifier.fillMaxWidth())
+                                if (searching && emoji.page != EmojiPage.Gifs) EmojiResults(board, model, emoji, traits.learns, Modifier.fillMaxWidth())
                             }
                         }) else null,
                     )
