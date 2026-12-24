@@ -160,14 +160,14 @@ private fun Numbers(activity: List<Activity>, typingSpeed: Int, onStats: () -> U
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), Arrangement.SpaceBetween, Alignment.Bottom) {
             Column(Modifier.weight(1f)) {
                 BigNumber("%,d".format(week.words))
-                Text(week.caption.removeSuffix(" so far"), style = MaterialTheme.typography.bodyMedium, color = ios.secondary)
+                Text(week.caption, style = MaterialTheme.typography.bodyMedium, color = ios.secondary)
             }
             Canvas(Modifier.size(122.dp, 56.dp)) {
-                val peak = week.buckets.maxOf { it.words }.coerceAtLeast(1)
+                val peak = week.days.max().coerceAtLeast(1)
                 val wide = 14.dp.toPx()
-                week.buckets.forEachIndexed { index, bucket ->
-                    val tall = if (bucket.words == 0) 4.dp.toPx() else (52.dp.toPx() * bucket.words / peak).coerceAtLeast(8.dp.toPx())
-                    val color = if (index == week.current) ios.tint else ios.tint.copy(alpha = if (bucket.words == 0) .15f else .35f)
+                week.days.forEachIndexed { index, words ->
+                    val tall = if (words == 0) 4.dp.toPx() else (52.dp.toPx() * words / peak).coerceAtLeast(8.dp.toPx())
+                    val color = if (index == week.today) ios.tint else ios.tint.copy(alpha = if (words == 0) .15f else .35f)
                     drawRoundRect(color, Offset(index * (wide + 4.dp.toPx()), size.height - tall), Size(wide, tall), CornerRadius(3.dp.toPx()))
                 }
             }

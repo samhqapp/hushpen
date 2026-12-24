@@ -1,47 +1,67 @@
 package com.mandalsuraj.hushpen.screens
 
-import android.content.Context
-import android.text.format.DateFormat
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.inset
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mandalsuraj.hushpen.R
 import com.mandalsuraj.hushpen.data.Activity
-import com.mandalsuraj.hushpen.data.StatsBucket
 import com.mandalsuraj.hushpen.data.StatsRange
 import com.mandalsuraj.hushpen.data.StatsSummary
 import com.mandalsuraj.hushpen.data.Streak
+import com.mandalsuraj.hushpen.data.Trend
 import com.mandalsuraj.hushpen.data.durationParts
+import com.mandalsuraj.hushpen.data.trends
 import com.mandalsuraj.hushpen.data.wordCount
-import com.mandalsuraj.hushpen.ui.BarChart
-import com.mandalsuraj.hushpen.ui.BigNumber
 import com.mandalsuraj.hushpen.ui.Card
 import com.mandalsuraj.hushpen.ui.CardHeader
-import com.mandalsuraj.hushpen.ui.ChartBar
 import com.mandalsuraj.hushpen.ui.IosSegments
 import com.mandalsuraj.hushpen.ui.ListScreen
 import com.mandalsuraj.hushpen.ui.LocalIos
@@ -50,9 +70,11 @@ import com.mandalsuraj.hushpen.ui.LocalRoom
 import com.mandalsuraj.hushpen.ui.Room
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
-import kotlin.math.roundToInt
+import java.time.format.TextStyle
+import java.time.temporal.WeekFields
+import java.util.Locale
 
-/** Words, time saved, streak, and how much ran on this phone. All of it is counted from this phone's own history. */
+/** Three rings against the person's own usual period, this month as a calendar of small rings, and the trends. All of it is counted from this phone's own history. */
 @Composable
 fun StatsScreen(home: HomeViewModel, typingSpeed: Int) {
     val activity by home.activity.collectAsStateWithLifecycle()
@@ -63,18 +85,127 @@ fun StatsScreen(home: HomeViewModel, typingSpeed: Int) {
             activity?.let { all ->
                 val today = LocalDate.now()
                 val summary = remember(all, range, typingSpeed, today) { StatsSummary(all, range, typingSpeed = typingSpeed) }
-                Words(summary)
                 if (LocalRoom.current == Room.Phone) {
-                    TimeSaved(summary, typingSpeed, Modifier)
-                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), Arrangement.spacedBy(12.dp)) {
-                        StreakCard(all, Modifier.weight(1f).fillMaxHeight())
-                        OnThisPhone(summary, Modifier.weight(1f).fillMaxHeight())
-                    }
+                    Rings(summary, Modifier)
+                    MonthOfRings(all, today, Modifier)
                 } else {
                     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), Arrangement.spacedBy(12.dp)) {
-                        TimeSaved(summary, typingSpeed, Modifier.weight(1f).fillMaxHeight())
-                        StreakCard(all, Modifier.weight(1f).fillMaxHeight())
-                        OnThisPhone(summary, Modifier.weight(1f).fillMaxHeight())
+                        Rings(summary, Modifier.weight(1f).fillMaxHeight())
+                        MonthOfRings(all, today, Modifier.weight(1f).fillMaxHeight())
+                    }
+                }
+                Trends(remember(all, today) { trends(all) })
+            }
+        }
+    }
+}
+
+/** A full ring stands for [goal]. Without one, in a first period, anything fills it. */
+private class Ring(val name: String, val color: Color, val value: String, val goal: String, part: Double) {
+    val part = part.toFloat()
+}
+
+private fun part(value: Double, goal: Double?) = if (goal != null && goal > 0) value / goal else if (value > 0) 1.0 else 0.0
+
+@Composable
+private fun Rings(summary: StatsSummary, modifier: Modifier) = Card(modifier) {
+    val ios = LocalIos.current
+    val usual = summary.usual
+    val (saved, unit) = durationParts(summary.savedSeconds)
+    val savedGoal = usual?.let { durationParts(it.savedSeconds) }
+    val rings = listOf(
+        Ring("Words", ios.tint, "%,d".format(summary.words), usual?.let { "of ${short(it.words)}" }.orEmpty(), part(summary.words.toDouble(), usual?.words?.toDouble())),
+        Ring(
+            "Time saved", ios.green, saved,
+            if (savedGoal == null) unit else if (savedGoal.second == unit) "of ${savedGoal.first} $unit" else "$unit of ${savedGoal.first} ${savedGoal.second}",
+            part(summary.savedSeconds, usual?.savedSeconds),
+        ),
+        if (summary.range == StatsRange.Day) Ring("Dictations", ios.orange, "${summary.sessions}", usual?.let { "of ${it.sessions}" }.orEmpty(), part(summary.sessions.toDouble(), usual?.sessions?.toDouble()))
+        else Ring("Days", ios.orange, "${summary.activeDays}", "of ${summary.days.size}", summary.activeDays.toDouble() / summary.days.size),
+    )
+    // Large text needs the whole width.
+    if (LocalDensity.current.fontScale > 1.3f) {
+        RingStack(rings, Modifier.align(Alignment.CenterHorizontally))
+        Legend(rings, Modifier.padding(top = 16.dp))
+    } else {
+        val wide = if (LocalRoom.current == Room.Phone) .48f else .55f
+        // Beside the calendar the card is taller than the rings, which stay in its middle.
+        Spacer(Modifier.weight(1f))
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(22.dp), Alignment.CenterVertically) {
+            RingStack(rings, Modifier.weight(wide, fill = false))
+            Legend(rings, Modifier.weight(1f - wide))
+        }
+        Spacer(Modifier.weight(1f))
+    }
+    val period = summary.range.title.lowercase()
+    val explained = when {
+        usual != null -> "A full ring is your usual $period."
+        summary.sessions == 0 -> "Dictate something and your rings fill."
+        summary.range == StatsRange.Day -> "Tomorrow the rings compare with today."
+        else -> "Next $period the rings compare with this one."
+    }
+    Text(explained, style = MaterialTheme.typography.bodySmall, color = ios.secondary, modifier = Modifier.padding(top = 12.dp))
+}
+
+/** A usual number is an average, so its thousands say enough. */
+private fun short(goal: Int) = if (goal < 10_000) "%,d".format(goal) else "%,dK".format((goal + 500) / 1000)
+
+@Composable
+private fun Legend(rings: List<Ring>, modifier: Modifier) = Column(modifier, Arrangement.spacedBy(10.dp)) {
+    rings.forEach { ring ->
+        Column(Modifier.semantics(mergeDescendants = true) { }) {
+            Text(ring.name, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = ring.color, maxLines = 1)
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(ring.value, style = MaterialTheme.typography.titleLarge, maxLines = 1, modifier = Modifier.alignByBaseline())
+                Text(ring.goal, style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.alignByBaseline())
+            }
+        }
+    }
+}
+
+@Composable
+private fun RingStack(rings: List<Ring>, modifier: Modifier) {
+    var drawn by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { drawn = true }
+    val parts = rings.map { animateFloatAsState(if (drawn) it.part.coerceAtMost(2f) else 0f, tween(600, easing = FastOutSlowInEasing), label = it.name) }
+    Canvas(modifier.widthIn(max = 184.dp).aspectRatio(1f)) {
+        val line = size.minDimension * .112f
+        rings.forEachIndexed { index, ring -> inset(index * (line + 3.dp.toPx())) { drawRing(ring.color, parts[index].value, line) } }
+    }
+}
+
+/** A ring that is full at 1. What goes past it lies over it in a lighter color. */
+private fun DrawScope.drawRing(color: Color, part: Float, line: Float) = inset(line / 2) {
+    val stroke = Stroke(line, cap = StrokeCap.Round)
+    drawCircle(color.copy(alpha = .18f), style = stroke)
+    if (part > 0f) drawArc(color, -90f, 360f * part.coerceAtMost(1f), useCenter = false, style = stroke)
+    if (part > 1f) drawArc(lerp(color, Color.White, .3f), -90f, 360f * (part - 1f).coerceAtMost(1f), useCenter = false, style = stroke)
+}
+
+/** This month as a calendar. A day's ring is full at the words of a usual day. */
+@Composable
+private fun MonthOfRings(all: List<Activity>, today: LocalDate, modifier: Modifier) = Card(modifier) {
+    val ios = LocalIos.current
+    val month = remember(all, today) { StatsSummary(all, StatsRange.Month) }
+    val usual = remember(all, today) { StatsSummary(all, StatsRange.Day).usual?.words }
+    val streak = remember(all, today) { Streak(all).days }
+    val before = month.start.get(WeekFields.of(Locale.getDefault()).dayOfWeek()) - 1
+    val small = MaterialTheme.typography.labelSmall
+    CardHeader(R.drawable.f7_flame, month.start.format(DateTimeFormatter.ofPattern("LLLL")))
+    Text(if (streak == 0) "Dictate to start a streak" else if (streak == 1) "1 day in a row" else "$streak days in a row", style = MaterialTheme.typography.bodyMedium, color = ios.secondary)
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().clearAndSetSemantics { }) {
+            repeat(7) { place ->
+                val name = month.start.plusDays((place - before).toLong()).dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.getDefault())
+                Text(name, style = small, color = ios.secondary, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+            }
+        }
+        (0 until before + month.days.size).chunked(7).forEach { week ->
+            Row(Modifier.fillMaxWidth()) {
+                repeat(7) { place ->
+                    val index = week.first() + place - before
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        if (index in month.days.indices) DayRing(month.start.plusDays(index.toLong()), today, month.days[index], usual)
                     }
                 }
             }
@@ -83,74 +214,46 @@ fun StatsScreen(home: HomeViewModel, typingSpeed: Int) {
 }
 
 @Composable
-private fun Words(summary: StatsSummary) = Card {
-    val context = LocalContext.current
-    var picked by remember(summary.range) { mutableStateOf<Int?>(null) }
-    val bars = remember(summary) { summary.buckets.mapIndexed { index, bucket -> ChartBar(bucket.words, if (summary.labels(index)) bucket.axisLabel(context, summary.range) else "", bucket.name(context, summary, index)) } }
-    BigNumber("%,d".format(summary.words), if (summary.words == 1) "word" else "words")
-    Text(summary.caption, style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary)
-    val spoken = "Words for each ${if (summary.range == StatsRange.Day) "hour" else if (summary.range == StatsRange.Year) "month" else "day"}"
-    BarChart(bars, summary.current, picked ?: summary.current, ::wordCount, spoken, { picked = it }, Modifier.padding(top = 12.dp))
-}
-
-/** A label under every bar has room only for a week and a year. */
-private fun StatsSummary.labels(index: Int) = when (range) {
-    StatsRange.Week, StatsRange.Year -> true
-    StatsRange.Day -> index % 6 == 0
-    StatsRange.Month -> index % 5 == 0
-}
-
-/** The hours follow the phone's own clock: 6 PM or 18. */
-private fun StatsBucket.axisLabel(context: Context, range: StatsRange) =
-    if (range == StatsRange.Day && !DateFormat.is24HourFormat(context)) start.format(DateTimeFormatter.ofPattern("h a")) else label
-
-private fun StatsBucket.name(context: Context, summary: StatsSummary, index: Int): String = when (summary.range) {
-    StatsRange.Day -> if (index == summary.current) "This hour" else timeLabel(context, start.toInstant().toEpochMilli())
-    StatsRange.Week -> if (index == summary.current) "Today" else start.format(DateTimeFormatter.ofPattern("EEEE"))
-    StatsRange.Month -> if (index == summary.current) "Today" else shortDateLabel(context, start.toLocalDate())
-    StatsRange.Year -> if (index == summary.current) "This month" else start.format(DateTimeFormatter.ofPattern("MMMM"))
-}
-
-@Composable
-private fun TimeSaved(summary: StatsSummary, typingSpeed: Int, modifier: Modifier) = Card(modifier) {
-    val (saved, unit) = durationParts(summary.savedSeconds)
-    CardHeader(R.drawable.f7_timer, "Time saved")
-    BigNumber(saved, unit, Modifier.padding(top = 6.dp))
-    val text = if (summary.words == 0) "Dictate something and the time you saved shows here."
-    else "You spoke for ${durationParts(summary.spokenSeconds).toList().joinToString(" ")}. Typing the same words at $typingSpeed a minute takes ${durationParts(summary.typedSeconds).toList().joinToString(" ")}."
-    Text(text, style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary, modifier = Modifier.padding(top = 2.dp))
-}
-
-@Composable
-private fun StreakCard(activity: List<Activity>, modifier: Modifier) = Card(modifier.semantics(mergeDescendants = true) { }) {
+private fun DayRing(day: LocalDate, today: LocalDate, words: Int, usual: Int?) {
     val ios = LocalIos.current
-    val today = LocalDate.now()
-    val streak = remember(activity, today) { Streak(activity) }
-    CardHeader(R.drawable.f7_flame, "Streak")
-    BigNumber("${streak.days}", if (streak.days == 1) "day" else "days", Modifier.padding(top = 6.dp))
-    Row(Modifier.padding(top = 8.dp).widthIn(max = 220.dp).fillMaxWidth(), Arrangement.spacedBy(4.dp)) {
-        streak.week.forEach { (_, mark) ->
-            Canvas(Modifier.weight(1f).aspectRatio(1f)) {
-                drawCircle(if (mark == Streak.Mark.Done) ios.tint else ios.track)
-                if (mark == Streak.Mark.Today) drawCircle(ios.tint, (size.minDimension - 2.dp.toPx()) / 2, style = Stroke(2.dp.toPx()))
-            }
-        }
+    val spoken = "${shortDateLabel(LocalContext.current, day)}, ${wordCount(words)}"
+    val part = part(words.toDouble(), usual?.toDouble()).toFloat().coerceAtMost(1f)
+    Box(
+        Modifier
+            .size(with(LocalDensity.current) { 32.sp.toDp() }.coerceAtMost(44.dp))
+            .drawBehind { if (day <= today) drawRing(ios.tint, part, 3.5.dp.toPx()) }
+            .clearAndSetSemantics { if (day <= today) contentDescription = spoken },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            "${day.dayOfMonth}", style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (day == today) FontWeight.Bold else FontWeight.Normal),
+            color = if (day == today) ios.tint else if (day > today) ios.tertiary else ios.label,
+        )
     }
 }
 
 @Composable
-private fun OnThisPhone(summary: StatsSummary, modifier: Modifier) = Card(modifier.semantics(mergeDescendants = true) { }) {
-    val ios = LocalIos.current
-    val part = if (summary.sessions == 0) null else summary.onThisPhone.toFloat() / summary.sessions
-    CardHeader(R.drawable.f7_lock_fill, "On this ${deviceKind()}")
-    BigNumber(part?.let { "${(it * 100).roundToInt()}" } ?: "\u2013", if (part == null) null else "%", Modifier.padding(top = 6.dp))
-    Canvas(Modifier.padding(top = 12.dp).fillMaxWidth().height(6.dp)) {
-        val round = CornerRadius(size.height / 2)
-        drawRoundRect(ios.track, cornerRadius = round)
-        if (part != null && part > 0f) drawRoundRect(ios.tint, size = Size((size.width * part).coerceAtLeast(size.height), size.height), cornerRadius = round)
+private fun Trends(trends: List<Trend>) = Card {
+    CardHeader(R.drawable.f7_chart_bar, "Trends")
+    Text(
+        if (trends.all { it.up == null }) "The last 30 days" else "The last 30 days against the 30 before",
+        style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary,
+    )
+    trends.chunked(if (LocalRoom.current == Room.Phone) 2 else 4).forEach { line ->
+        Row(Modifier.fillMaxWidth().padding(top = 14.dp), Arrangement.spacedBy(12.dp)) { line.forEach { TrendMark(it, Modifier.weight(1f)) } }
     }
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.SpaceBetween) {
-        Text("%,d of %,d".format(summary.onThisPhone, summary.sessions), style = MaterialTheme.typography.bodySmall, color = ios.secondary, maxLines = 1)
-        if (summary.otherDevices > 0) Text("+${summary.otherDevices} ${if (summary.otherDevices == 1) "device" else "devices"}", style = MaterialTheme.typography.bodySmall, color = ios.secondary, maxLines = 1)
+}
+
+@Composable
+private fun TrendMark(trend: Trend, modifier: Modifier) = Row(modifier.semantics(mergeDescendants = true) { }, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+    val ios = LocalIos.current
+    val color = when (trend.up) { true -> ios.green; false -> ios.orange; null -> ios.secondary }
+    Box(Modifier.size(36.dp).background(color.copy(alpha = .18f), CircleShape), contentAlignment = Alignment.Center) {
+        if (trend.up == null) Icon(painterResource(R.drawable.f7_minus), contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
+        else Icon(painterResource(R.drawable.f7_chevron_right), if (trend.up) "Up" else "Down", tint = color, modifier = Modifier.size(18.dp).rotate(if (trend.up) -90f else 90f))
+    }
+    Column {
+        Text(trend.text, style = MaterialTheme.typography.titleLarge, maxLines = 1)
+        Text(trend.name, style = MaterialTheme.typography.bodySmall, color = ios.secondary)
     }
 }

@@ -27,7 +27,7 @@ class HomeViewModelTest {
     @Test fun nothingShowsUntilItIsReadAndThenAllOfItDoes() = runTest(dispatcher) {
         val note = HistoryItem("1", "a note", "", 5, 2_000, null)
         val data = object : HomeData {
-            override suspend fun activity() = listOf(Activity(5, 2, 2_000, ""))
+            override suspend fun activity() = listOf(Activity(5, 2, 2_000))
             override suspend fun recent() = listOf(note)
             override suspend fun storage() = StorageUsage(900_000_000, 50_000_000, 40_000_000, 20_000_000, 1_000_000)
         }

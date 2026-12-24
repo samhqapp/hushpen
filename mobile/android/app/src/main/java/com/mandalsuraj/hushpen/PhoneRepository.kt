@@ -555,7 +555,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     /** One line for each dictation since [sinceMs]: when, how many words and how long. The statistics are counted from it. */
     suspend fun activity(sinceMs: Long): List<Activity> = withContext(Dispatchers.IO) {
-        historyStore.activity(sinceMs).map { Activity(it.createdMs, it.words.toInt(), it.spokenMs.toLong(), it.device) }
+        historyStore.activity(sinceMs).map { Activity(it.createdMs, it.words.toInt(), it.spokenMs.toLong()) }
     }
 
     suspend fun deleteHistory(ids: List<String>) = changeHistory { historyStore.deleteMany(ids) }

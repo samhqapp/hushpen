@@ -1,6 +1,5 @@
 package com.mandalsuraj.hushpen.data
 
-import com.mandalsuraj.hushpen.data.Streak.Mark
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -18,11 +17,11 @@ class StatsTest {
 
     private fun at(year: Int, month: Int, day: Int, hour: Int = 12, minute: Int = 0): ZonedDateTime = ZonedDateTime.of(year, month, day, hour, minute, 0, 0, zone)
 
-    private fun item(time: ZonedDateTime, words: Int, spoken: Long = 7_000, device: String = "") = Activity(time.toInstant().toEpochMilli(), words, spoken, device)
+    private fun item(time: ZonedDateTime, words: Int, spoken: Long = 7_000) = Activity(time.toInstant().toEpochMilli(), words, spoken)
 
     private fun summary(activity: List<Activity>, range: StatsRange) = StatsSummary(activity, range, now, 40, Locale.UK)
 
-    @Test fun aWeekCountsWordsPerDayAndComparesWithLastWeekSoFar() {
+    @Test fun aWeekCountsWordsPerDayAndComparesWithTheSameStretchOfLastWeek() {
         val week = summary(
             listOf(
                 item(at(2026, 11, 9), 232), item(at(2026, 11, 11), 362), item(at(2026, 11, 13, 9, 12), 57),
@@ -30,66 +29,81 @@ class StatsTest {
             ),
             StatsRange.Week,
         )
-        assertEquals(listOf(232, 0, 362, 0, 57, 0, 0), week.buckets.map { it.words })
-        assertEquals(listOf("M", "T", "W", "T", "F", "S", "S"), week.buckets.map { it.label })
-        assertEquals(4, week.current)
+        assertEquals(listOf(232, 0, 362, 0, 57, 0, 0), week.days)
+        assertEquals(4, week.today)
+        assertEquals(3, week.activeDays)
         assertEquals(651, week.words)
         // Last week up to the same moment is Monday to Friday 09:41: 400 + 200, not the 900 words of Saturday.
-        assertEquals(600, week.previousWords)
-        assertEquals("+9% on last week so far", week.comparison)
+        assertEquals("+9% on last week", week.caption)
     }
 
     @Test fun aFirstWeekAndAHugeRiseReadAsWords() {
         val first = summary(listOf(item(at(2026, 11, 10), 5), item(at(2026, 11, 11), 6)), StatsRange.Week)
         assertEquals("2 dictations", first.caption)
         val rise = summary(listOf(item(at(2026, 11, 3), 10), item(at(2026, 11, 10), 129)), StatsRange.Week)
-        assertEquals("12 times last week so far", rise.caption)
+        assertEquals("12 times last week", rise.caption)
         assertEquals("No dictations yet", summary(emptyList(), StatsRange.Week).caption)
     }
 
     @Test fun timeSavedIsTypingTimeMinusSpokenTime() {
         val week = summary(listOf(item(at(2026, 11, 13, 8), 80, 30_000)), StatsRange.Week)
-        assertEquals(120.0, week.typedSeconds, 0.0)
-        assertEquals(30.0, week.spokenSeconds, 0.0)
         assertEquals(90.0, week.savedSeconds, 0.0)
         assertEquals("2" to "min", durationParts(week.savedSeconds))
         assertEquals("45" to "s", durationParts(45.0))
         assertEquals("1.5" to "h", durationParts(5400.0))
+        assertEquals(0.0, summary(listOf(item(at(2026, 11, 13, 8), 1, 30_000)), StatsRange.Week).savedSeconds, 0.0)
     }
 
-    @Test fun aDayAMonthAndAYearHaveTheirOwnBars() {
+    @Test fun aDayAMonthAndAYearCountTheirOwnDays() {
         val activity = listOf(item(at(2026, 11, 13, 8, 5), 5), item(at(2026, 11, 13, 8, 50), 7), item(at(2026, 3, 1), 11))
         val day = summary(activity, StatsRange.Day)
-        assertEquals(24, day.buckets.size)
-        assertEquals(12, day.buckets[8].words)
-        assertEquals(9, day.current)
+        assertEquals(listOf(12), day.days)
+        assertEquals(listOf(0, 1, 2), listOf(day.today, day.activeDays, day.sessions))
         val month = summary(activity, StatsRange.Month)
-        assertEquals(30, month.buckets.size)
-        assertEquals(12, month.buckets[12].words)
+        assertEquals(LocalDate.of(2026, 11, 1), month.start)
+        assertEquals(30, month.days.size)
+        assertEquals(12, month.days[month.today])
         val year = summary(activity, StatsRange.Year)
-        assertEquals(12, year.buckets.size)
-        assertEquals(11, year.buckets[2].words)
-        assertEquals(23, year.words)
+        assertEquals(365, year.days.size)
+        assertEquals(listOf(23, 2), listOf(year.words, year.activeDays))
     }
 
-    @Test fun otherDevicesCountOnlyWhenTheHistoryHasThem() {
-        val week = summary(listOf(item(at(2026, 11, 13, 8), 3), item(at(2026, 11, 13, 9), 3, device = "Kitchen iPad")), StatsRange.Week)
-        assertEquals(listOf(2, 1, 1), listOf(week.sessions, week.onThisPhone, week.otherDevices))
-        val alone = summary(listOf(item(at(2026, 11, 13, 8), 3)), StatsRange.Week)
-        assertEquals(listOf(1, 1, 0), listOf(alone.sessions, alone.onThisPhone, alone.otherDevices))
-        assertNull(summary(emptyList(), StatsRange.Week).comparison)
+    @Test fun aFullRingIsTheAverageOfTheEarlierWeeksBackToTheFirstDictation() {
+        val thisWeek = item(at(2026, 11, 10), 500)
+        assertNull(summary(listOf(thisWeek), StatsRange.Week).usual)
+        assertNull(summary(emptyList(), StatsRange.Week).usual)
+        val twoWeeks = listOf(item(at(2026, 10, 26), 100), item(at(2026, 11, 2), 100), item(at(2026, 11, 3), 100), item(at(2026, 11, 7), 100))
+        // 400 words take 600 s to type and took 28 s to say, over two weeks.
+        assertEquals(Usual(200, 286.0, 2), summary(twoWeeks + thisWeek, StatsRange.Week).usual)
+        // Only the last eight weeks count: the 9000 words of May are out, and the weeks without a dictation are in.
+        assertEquals(Usual(50, 71.5, 1), summary(listOf(item(at(2026, 5, 4), 9000)) + twoWeeks, StatsRange.Week).usual)
+    }
+
+    @Test fun aFirstYearThatBeganLateIsNotTakenForAWholeOne() {
+        // 920 words in the 92 days from October on are 10 a day, 3650 in a year.
+        assertEquals(3_650, summary(listOf(item(at(2025, 10, 1), 920)), StatsRange.Year).usual?.words)
+        assertNull(summary(listOf(item(at(2025, 12, 22), 920)), StatsRange.Year).usual)
+    }
+
+    @Test fun trendsCompareThirtyDaysWithTheThirtyBefore() {
+        fun read(vararg activity: Activity) = trends(activity.toList(), now).map { it.text to it.up }
+        val recent = arrayOf(item(at(2026, 10, 20), 60, 30_000), item(at(2026, 11, 13, 8), 90, 30_000))
+        // The first dictation is from 20 September, so the stretch before has 25 days: 60 words are 2.4 a day.
+        assertEquals(listOf("5.0" to true, "0.1" to true, "150" to true, "30" to null), read(item(at(2026, 9, 20), 60, 30_000), *recent))
+        // A new user: three days, and nothing to compare them with.
+        assertEquals(listOf("30" to null, "0.3" to null, "180" to null, "30" to null), read(item(at(2026, 11, 11), 90, 30_000)))
+        assertEquals(List(4) { "\u2013" to null }, read())
+        // Nothing in the last 30 days: no words, and no speed to speak of.
+        assertEquals(listOf("0" to false, "0" to false, "\u2013" to null, "\u2013" to null), read(item(at(2026, 10, 14), 900, 30_000)))
     }
 
     @Test fun aStreakCountsDaysInARowFromTodayOrYesterday() {
         val run = listOf(at(2026, 11, 13), at(2026, 11, 12), at(2026, 11, 11), at(2026, 11, 9)).map { item(it, 1) }
-        val streak = Streak(run, now, Locale.UK)
+        val streak = Streak(run, now)
         assertEquals(3, streak.days)
         assertEquals(LocalDate.of(2026, 11, 11), streak.since)
-        assertEquals(listOf(Mark.Done, Mark.None, Mark.Done, Mark.Done, Mark.Done, Mark.None, Mark.None), streak.week.map { it.second })
-        val untilYesterday = Streak(listOf(item(at(2026, 11, 12), 1)), now, Locale.UK)
-        assertEquals(1, untilYesterday.days)
-        assertEquals(Mark.Today, untilYesterday.week[4].second)
-        assertEquals(0, Streak(emptyList(), now, Locale.UK).days)
+        assertEquals(1, Streak(listOf(item(at(2026, 11, 12), 1)), now).days)
+        assertEquals(0, Streak(emptyList(), now).days)
     }
 
     @Test fun aHistoryLineShortensLongReadingsButKeepsTimeAndWords() {
