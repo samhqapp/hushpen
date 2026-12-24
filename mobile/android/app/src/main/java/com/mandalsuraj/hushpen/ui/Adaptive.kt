@@ -104,9 +104,13 @@ val LocalRoom = staticCompositionLocalOf { Room.Phone }
 @Immutable
 class TabItem(val label: String, val icon: Int, val line: Int, val chosen: Boolean, val onClick: () -> Unit)
 
-/** Counts the pages that show buttons of their own at the bottom. The phone's tab bar is away while there is one. */
+/** Counts what takes the tabs' place. They are away while there is one. */
 class TabCover {
+    /** Pages with buttons of their own at the bottom, where a phone has its tabs. */
     var pages by mutableIntStateOf(0)
+
+    /** Searches in the bar, where a tablet has its tabs. */
+    var searches by mutableIntStateOf(0)
 }
 
 val LocalTabCover = staticCompositionLocalOf { TabCover() }
@@ -158,7 +162,7 @@ fun AppFrame(tabs: List<TabItem>, tabBar: Boolean, content: @Composable () -> Un
                         TabBar(tabs, behind, Modifier.padding(horizontal = 21.dp).padding(bottom = below + lift).widthIn(max = 400.dp))
                     }
                 } else {
-                    AnimatedVisibility(!open, Modifier.align(Alignment.TopCenter), fadeIn(), fadeOut()) {
+                    AnimatedVisibility(!open && cover.searches == 0, Modifier.align(Alignment.TopCenter), fadeIn(), fadeOut()) {
                         TabCapsule(tabs, behind, { sidebar = true }, Modifier.statusBarsPadding().onSizeChanged { capsule = with(density) { it.width.toDp() } })
                     }
                 }

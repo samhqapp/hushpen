@@ -49,7 +49,7 @@ import kotlin.math.sign
 
 /** Fades 20 dp at each side that has more to scroll to. Under a bar, [start] and [end] stay hidden first. */
 @Composable
-fun Modifier.edgeFade(scroll: ScrollableState, vertical: Boolean = true, start: Dp = 0.dp, end: Dp = 0.dp): Modifier {
+fun Modifier.edgeFade(scroll: ScrollableState, vertical: Boolean = true, start: () -> Dp = { 0.dp }, end: Dp = 0.dp): Modifier {
     val lead by animateFloatAsState(if (scroll.canScrollBackward) 0f else 1f, FadeIn, label = "lead")
     val trail by animateFloatAsState(if (scroll.canScrollForward) 0f else 1f, FadeIn, label = "trail")
     // A fade needs a picture of its own to cut from. That costs memory and time, so only while an edge fades.
@@ -61,8 +61,8 @@ fun Modifier.edgeFade(scroll: ScrollableState, vertical: Boolean = true, start: 
         val to = Color.Black.copy(alpha = trail)
         val stops = arrayOf(
             0f to from,
-            at(start) to from,
-            at(start + EdgeDepth).coerceAtMost(.5f) to Color.Black,
+            at(start()) to from,
+            at(start() + EdgeDepth).coerceAtMost(.5f) to Color.Black,
             (1f - at(end + EdgeDepth)).coerceAtLeast(.5f) to Color.Black,
             1f - at(end) to to,
             1f to to,
@@ -75,7 +75,7 @@ fun Modifier.edgeFade(scroll: ScrollableState, vertical: Boolean = true, start: 
     }
 }
 
-private val EdgeDepth = 20.dp
+internal val EdgeDepth = 20.dp
 private val FadeIn = tween<Float>(180, easing = LinearOutSlowInEasing)
 
 /** Apple's rubber band: past its end the page follows the finger less and less, and springs back when it lifts. */
@@ -85,11 +85,14 @@ object RubberBand : OverscrollFactory {
     override fun hashCode() = 1
 }
 
-private class BandEffect : OverscrollEffect {
+internal class BandEffect : OverscrollEffect {
     /** How far the finger went past the end. */
     private var pull by mutableStateOf(Offset.Zero)
     private var area = IntSize.Zero
     private var touched = false
+
+    /** How far the page is below its place. What lies over the page and belongs to it follows. */
+    val down get() = band(pull.y, area.height)
 
     override val isInProgress get() = pull != Offset.Zero
 

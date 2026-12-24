@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mandalsuraj.hushpen.R
 import com.mandalsuraj.hushpen.data.StorageUsage
+import com.mandalsuraj.hushpen.ui.ActionSize
 import com.mandalsuraj.hushpen.ui.Anchor
 import com.mandalsuraj.hushpen.ui.BigNumber
 import com.mandalsuraj.hushpen.ui.Card
@@ -70,7 +71,7 @@ fun StorageScreen(model: StorageViewModel, onBack: (() -> Unit)?) {
     BackHandler(marked, model::clearSelection)
 
     WithActions(marked, {
-        MainButton(words, Modifier.weight(1f).anchor(anchor).testTag("storage.clean"), R.drawable.f7_trash, LocalIos.current.red, enabled = !state.deleting) { asking = true }
+        MainButton(words, Modifier.weight(1f).height(ActionSize).anchor(anchor).testTag("storage.clean"), R.drawable.f7_trash, LocalIos.current.red, enabled = !state.deleting) { asking = true }
     }) {
         LazyListScreen("Storage", onBack, actions = {
             if (visible.isNotEmpty()) GlassWord(if (state.allVisibleSelected) "Deselect All" else "Select All", onClick = model::toggleAll)

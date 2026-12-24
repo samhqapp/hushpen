@@ -55,7 +55,6 @@ import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -67,7 +66,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -327,10 +325,13 @@ fun FieldRow(
 }
 
 @Composable
-private fun PlainField(value: String, onValue: (String) -> Unit, hint: String, label: String, modifier: Modifier, secret: Boolean, lines: Int, keyboard: KeyboardOptions, actions: KeyboardActions = KeyboardActions.Default) {
+internal fun PlainField(
+    value: String, onValue: (String) -> Unit, hint: String, label: String, modifier: Modifier, secret: Boolean, lines: Int, keyboard: KeyboardOptions,
+    actions: KeyboardActions = KeyboardActions.Default, hintColor: Color = LocalIos.current.tertiary, enabled: Boolean = true,
+) {
     val ios = LocalIos.current
     BasicTextField(
-        value, onValue, modifier.semantics { contentDescription = label },
+        value, onValue, modifier.semantics { contentDescription = label }, enabled,
         textStyle = LocalTextStyle.current.copy(color = ios.label),
         cursorBrush = SolidColor(ios.tint),
         singleLine = lines == 1, minLines = lines, maxLines = if (lines == 1) 1 else 12,
@@ -338,36 +339,9 @@ private fun PlainField(value: String, onValue: (String) -> Unit, hint: String, l
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
     ) { text ->
         Box {
-            if (value.isEmpty()) Text(hint, color = ios.tertiary, maxLines = lines, overflow = TextOverflow.Ellipsis)
+            if (value.isEmpty()) Text(hint, color = hintColor, maxLines = lines, overflow = TextOverflow.Ellipsis)
             text()
         }
-    }
-}
-
-/** Apple's search field: a gray capsule with a magnifier, and a cross once there is text. */
-@Composable
-fun SearchField(query: String, onQuery: (String) -> Unit, hint: String, modifier: Modifier = Modifier) {
-    val ios = LocalIos.current
-    val focus = remember { FocusRequester() }
-    val manager = LocalFocusManager.current
-    Row(
-        modifier
-            .fillMaxWidth()
-            .heightIn(min = 44.dp)
-            .clip(CircleShape)
-            .background(ios.field)
-            .pointerInput(Unit) { detectTapGestures { focus.requestFocus() } },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(painterResource(R.drawable.f7_search), contentDescription = null, tint = ios.secondary, modifier = Modifier.padding(start = 13.dp, end = 9.dp).size(20.dp))
-        PlainField(
-            query, onQuery, hint, hint, Modifier.weight(1f).focusRequester(focus), secret = false, lines = 1,
-            KeyboardOptions(imeAction = ImeAction.Search), KeyboardActions { manager.clearFocus() },
-        )
-        Box(
-            Modifier.size(44.dp).then(if (query.isEmpty()) Modifier else Modifier.clip(CircleShape).clickable(role = Role.Button) { onQuery("") }.semantics { contentDescription = "Clear the search" }),
-            contentAlignment = Alignment.Center,
-        ) { if (query.isNotEmpty()) Icon(painterResource(R.drawable.f7_xmark_circle_fill), contentDescription = null, tint = ios.secondary, modifier = Modifier.size(18.dp)) }
     }
 }
 

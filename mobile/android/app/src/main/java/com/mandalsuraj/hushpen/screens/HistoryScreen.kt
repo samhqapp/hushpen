@@ -7,13 +7,13 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -55,6 +55,7 @@ import com.mandalsuraj.hushpen.data.HistoryItem
 import com.mandalsuraj.hushpen.data.spokenLabel
 import com.mandalsuraj.hushpen.data.tookLabel
 import com.mandalsuraj.hushpen.data.wordCount
+import com.mandalsuraj.hushpen.ui.ActionSize
 import com.mandalsuraj.hushpen.ui.Anchor
 import com.mandalsuraj.hushpen.ui.Card
 import com.mandalsuraj.hushpen.ui.CopyButton
@@ -76,7 +77,7 @@ import com.mandalsuraj.hushpen.ui.MainButton
 import com.mandalsuraj.hushpen.ui.MenuItem
 import com.mandalsuraj.hushpen.ui.Notices
 import com.mandalsuraj.hushpen.ui.RowLine
-import com.mandalsuraj.hushpen.ui.SearchField
+import com.mandalsuraj.hushpen.ui.Search
 import com.mandalsuraj.hushpen.ui.WithActions
 import com.mandalsuraj.hushpen.ui.anchor
 import com.mandalsuraj.hushpen.ui.rememberFlash
@@ -119,6 +120,7 @@ fun HistoryScreen(model: HistoryViewModel, open: String?, onOpen: (HistoryItem) 
                 else -> "${state.selected.size} Selected"
             },
             state = list,
+            search = Search(state.query, stays = false, enabled = !state.selecting, onQuery = model::search),
             leading = if (!state.selecting) null else ({ GlassWord(if (state.selected.size == state.items.size) "None" else "All", onClick = model::selectAll) }),
             actions = {
                 if (state.selecting) {
@@ -129,19 +131,16 @@ fun HistoryScreen(model: HistoryViewModel, open: String?, onOpen: (HistoryItem) 
                 }
             },
         ) {
-            item(key = "search") {
-                SearchField(state.query, model::search, "Search", Modifier.padding(horizontal = LocalPageFrame.current.side).padding(bottom = 6.dp).testTag("history.search"))
-            }
-            state.notice?.let { item(key = "notice") { Box(Modifier.padding(top = 10.dp)) { Notices(listOf(it)) } } }
+            state.notice?.let { item(key = "notice") { Notices(listOf(it)) } }
             if (state.loaded && state.items.isEmpty()) item(key = "none") {
                 if (state.query.isBlank()) EmptyText("No Dictations Yet", "Dictations you make with the Hushpen keyboard appear here. They stay on this ${deviceKind()}.")
                 else EmptyText("No Results for \"${state.query.trim()}\"", "Check the spelling or try a new search.")
             }
-            days.forEach { (day, entries) ->
+            days.forEachIndexed { index, (day, entries) ->
                 item(key = "day:$day") {
                     Text(
                         dayLabel(context, entries.first().createdMs), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = LocalIos.current.secondary,
-                        modifier = Modifier.animateItem().padding(horizontal = LocalPageFrame.current.side + 4.dp).padding(top = 10.dp, bottom = 8.dp).semantics { heading() },
+                        modifier = Modifier.animateItem().padding(horizontal = LocalPageFrame.current.side + 4.dp).padding(top = if (index == 0) 0.dp else 10.dp, bottom = 8.dp).semantics { heading() },
                     )
                 }
                 items(entries, key = { it.id }) { entry ->
@@ -181,16 +180,16 @@ private fun HistoryCard(entry: HistoryItem, selecting: Boolean, chosen: Boolean,
             .combinedClickable(onLongClick = onHold, onLongClickLabel = "Select", onClick = onClick)
             .semantics { if (selecting) selected = chosen }
             .testTag("history.${entry.id}")
-            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 13.dp),
     ) {
         Text(entry.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(top = 19.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(timeLabel(context, entry.createdMs), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1)
             Spacer(Modifier.width(8.dp))
             Box(Modifier.weight(1f)) { FirstThatFits(listOf(entry.facts(took = true), entry.facts(took = false), wordCount(entry.words)), MaterialTheme.typography.bodySmall, ios.secondary) }
             Spacer(Modifier.width(12.dp))
             if (selecting) {
-                Icon(painterResource(if (chosen) R.drawable.f7_checkmark_circle_fill else R.drawable.f7_circle), contentDescription = null, tint = if (chosen) ios.tint else ios.tertiary, modifier = Modifier.size(18.dp))
+                Icon(painterResource(if (chosen) R.drawable.f7_checkmark_circle_fill else R.drawable.f7_circle), contentDescription = null, tint = if (chosen) ios.tint else ios.tertiary, modifier = Modifier.size(20.dp))
             } else {
                 CopyButton { copy(context, entry.text) }
             }
@@ -207,12 +206,12 @@ private fun RowScope.TextActions(enabled: Boolean, text: () -> String, question:
     val copied = rememberFlash()
     val anchor = remember { Anchor() }
     var asking by remember { mutableStateOf(false) }
-    GlassButton(R.drawable.f7_square_arrow_up, "Share", enabled = enabled, size = 50.dp) { shareText(context, text()) }
-    MainButton(if (copied.on) "Copied" else "Copy", Modifier.weight(1f).testTag("history.copy"), if (copied.on) R.drawable.f7_checkmark_alt else R.drawable.f7_doc_on_doc, enabled = enabled) {
+    GlassButton(R.drawable.f7_square_arrow_up, "Share", enabled = enabled, size = ActionSize, iconSize = 24.dp) { shareText(context, text()) }
+    MainButton(if (copied.on) "Copied" else "Copy", Modifier.weight(1f).height(ActionSize).testTag("history.copy"), if (copied.on) R.drawable.f7_checkmark_alt else R.drawable.f7_doc_on_doc_bold, enabled = enabled) {
         copy(context, text())
         copied.show()
     }
-    GlassButton(R.drawable.f7_trash, "Delete", Modifier.anchor(anchor), tint = LocalIos.current.red, enabled = enabled, size = 50.dp) { asking = true }
+    GlassButton(R.drawable.f7_trash, "Delete", Modifier.anchor(anchor), tint = LocalIos.current.red, enabled = enabled, size = ActionSize, iconSize = 24.dp) { asking = true }
     IosConfirm(asking, anchor, question, message, "Delete", onDelete) { asking = false }
 }
 

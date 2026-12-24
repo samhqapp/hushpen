@@ -1,14 +1,11 @@
 package com.mandalsuraj.hushpen.screens
 
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mandalsuraj.hushpen.DictationPrefs
 import com.mandalsuraj.hushpen.core.SpeechLanguage
@@ -19,8 +16,7 @@ import com.mandalsuraj.hushpen.ime.languageName
 import com.mandalsuraj.hushpen.ui.ChoiceRow
 import com.mandalsuraj.hushpen.ui.EmptyText
 import com.mandalsuraj.hushpen.ui.LazyListScreen
-import com.mandalsuraj.hushpen.ui.LocalPageFrame
-import com.mandalsuraj.hushpen.ui.SearchField
+import com.mandalsuraj.hushpen.ui.Search
 import com.mandalsuraj.hushpen.ui.Section
 import com.mandalsuraj.hushpen.ui.SettingsPage
 import com.mandalsuraj.hushpen.ui.groupRows
@@ -93,8 +89,7 @@ fun LanguageScreen(model: SettingsViewModel, onBack: (() -> Unit)?) {
     // Taken once, so the list does not jump when a language moves to the recent ones.
     val recent = remember { dictation.recentLanguages }
     val found = languageList(languages, recent).filter { it.name.contains(query.trim(), ignoreCase = true) }
-    LazyListScreen("Language", onBack) {
-        item(key = "search") { SearchField(query, { query = it }, "Search", Modifier.padding(horizontal = LocalPageFrame.current.side).padding(bottom = 22.dp)) }
+    LazyListScreen("Language", onBack, search = Search(query) { query = it }) {
         groupRows(found, key = SpeechLanguage::code) { language -> ChoiceRow(language.name, language.code == dictation.language) { model.updateDictation { it.withLanguage(language.code) } } }
         if (found.isEmpty()) item(key = "none") { EmptyText("No Results", "This speech model has no language called \"${query.trim()}\".") }
     }

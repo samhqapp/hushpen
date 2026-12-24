@@ -59,6 +59,7 @@ class ScreenSmokeTest {
     private fun shows(text: String) = compose.waitUntil("\"$text\" is on the page", 10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     private fun gone(text: String) = compose.waitUntil("\"$text\" is gone", 10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty() }
     private fun back() = compose.onNodeWithContentDescription("Back").performClick()
+    private fun search() = compose.onNode(hasText("Search") and SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText))
     private fun insets(view: View) = checkNotNull(ViewCompat.getRootWindowInsets(view))
 
     /** Scrolls to a row, and on until the tab bar that floats over the end of the page does not cover it. Returns once the row stands still. */
@@ -85,14 +86,20 @@ class ScreenSmokeTest {
         }
         val bottom = tab("Home").fetchSemanticsNode().boundsInRoot.top
         val seen = mutableSetOf<Int>()
-        repeat(40) {
-            keys.sendKeyDownUpSync(KeyEvent.KEYCODE_TAB)
-            compose.waitForIdle()
-            compose.onAllNodes(inPage).fetchSemanticsNodes().firstOrNull()?.let { node ->
-                val box = node.boundsInRoot
-                assertTrue("${node.config.getOrNull(SemanticsProperties.Text)} is at ${box.top} to ${box.bottom}, the bars leave $top to $bottom", box.top >= top && box.bottom <= bottom)
-                seen += node.id
+        try {
+            repeat(40) {
+                keys.sendKeyDownUpSync(KeyEvent.KEYCODE_TAB)
+                compose.waitForIdle()
+                compose.onAllNodes(inPage).fetchSemanticsNodes().firstOrNull()?.let { node ->
+                    val box = node.boundsInRoot
+                    // The search field stays below the bar while the rows go under it.
+                    val clear = if (SemanticsProperties.EditableText in node.config) top else search().fetchSemanticsNode().boundsInRoot.bottom
+                    assertTrue("${node.config.getOrNull(SemanticsProperties.Text)} is at ${box.top} to ${box.bottom}, the bars leave $clear to $bottom", box.top >= clear && box.bottom <= bottom)
+                    seen += node.id
+                }
             }
+        } finally {
+            keys.setInTouchMode(true)
         }
         assertTrue("The Tab key must reach the rows of the page, but it reached ${seen.size}.", seen.size > 12)
     }
@@ -222,9 +229,33 @@ class ScreenSmokeTest {
         shows("Keep History")
     }
 
+    @Test fun aSearchTakesThePlaceOfTheTitleUntilItsCrossOrTheWayBackClosesIt() {
+        tab("Settings").performClick()
+        shows("Keep History")
+        val title = hasText("Settings") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
+        fun titles(count: Int) = compose.waitUntil("$count titles", 10_000) { compose.onAllNodes(title).fetchSemanticsNodes().size == count }
+        fun place() = search().fetchSemanticsNode().boundsInRoot
+        val below = place()
+        val head = compose.onNode(title).fetchSemanticsNode().boundsInRoot
+        search().performClick()
+        titles(0)
+        assertTrue("The field is at ${place().top}, the title was at ${head.top}.", place().bottom <= head.top)
+        search().performTextInput("live text")
+        gone("Keep History")
+        compose.onNodeWithContentDescription("Close the search").performClick()
+        shows("Keep History")
+        titles(1)
+        assertEquals(below, place())
+        search().performClick()
+        titles(0)
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        titles(1)
+        tab("Settings").assertIsSelected()
+    }
+
     @Test fun theSearchFindsRowsOfOtherPagesAndTheyWorkThere() {
         tab("Settings").performClick()
-        compose.onNode(hasText("Search") and SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText)).performTextInput("live text")
+        search().performTextInput("live text")
         gone("Keep History")
         val live = row("Live Text")
         val before = live.fetchSemanticsNode().config[SemanticsProperties.ToggleableState]
