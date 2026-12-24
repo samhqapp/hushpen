@@ -25,6 +25,13 @@ android_setup() {
   [[ -f $ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake ]] || {
     echo "Install Android NDK 28.2.13676358 with sdkmanager." >&2; exit 1;
   }
+  case "$(uname -s)" in
+    MINGW*|MSYS*) # Git Bash on Windows, where CMake would choose Visual Studio and bindgen misses the headers of clang.
+      command -v ninja >/dev/null || { echo "Install Ninja." >&2; exit 1; }
+      export CMAKE_GENERATOR=Ninja
+      C_INCLUDE_PATH=$(cygpath -m "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/windows-x86_64/lib/clang/*/include)
+      export C_INCLUDE_PATH ;;
+  esac
   command -v cargo-ndk >/dev/null || cargo install cargo-ndk --version 4.1.2 --locked --target-dir "$CARGO_TARGET_DIR"
   local ndk_version
   ndk_version=$(cargo ndk --version)
@@ -44,7 +51,10 @@ ios_setup() {
 bindings() {
   cargo build --locked -p hushpen-mobile --lib --features bindgen
   local library=$CARGO_TARGET_DIR/debug/libhushpen_mobile.so
-  [[ $(uname -s) != Darwin ]] || library=$CARGO_TARGET_DIR/debug/libhushpen_mobile.dylib
+  case "$(uname -s)" in
+    Darwin) library=$CARGO_TARGET_DIR/debug/libhushpen_mobile.dylib ;;
+    MINGW*|MSYS*) library=$CARGO_TARGET_DIR/debug/hushpen_mobile.dll ;; # Git Bash on Windows
+  esac
   rm -rf "$out/bindings"
   mkdir -p "$out/bindings/swift" "$out/bindings/kotlin"
   for language in swift kotlin; do
