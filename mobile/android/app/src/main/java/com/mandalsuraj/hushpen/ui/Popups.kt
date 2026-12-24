@@ -136,6 +136,10 @@ private fun Overlay(open: Boolean, asks: Boolean, dimmed: Boolean, onOutside: ()
         if (open) questions++
         onDispose { if (open) questions-- }
     }
+    // A turn of the screen moves the control that a card points at. It counts as a tap outside.
+    val window = LocalWindowInfo.current.containerSize
+    val first = remember { window }
+    LaunchedEffect(window) { if (window != first) onOutside() }
     val ios = LocalIos.current
     Dialog(onBack, DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val view = LocalView.current
