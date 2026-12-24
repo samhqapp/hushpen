@@ -104,7 +104,7 @@ internal fun keyboardSections(model: SettingsViewModel): List<Section> {
             toggle("Key Sounds", keys.sound, "Silent while the $device is on vibrate", "click") { on -> update { it.copy(sound = on) } }
             slider("Sound Volume", KeyboardPrefs.VolumeChoices, keys.soundVolume, { "$it%" }, "click loud", enabled = keys.sound) { volume -> update { it.copy(soundVolume = volume) } }
             toggle("Vibration", keys.haptics && motor, if (motor) null else "This device has no vibration motor.", "haptic", enabled = motor) { on -> update { it.copy(haptics = on) } }
-            segments("Strength", HapticStrength.entries.map { it to if (it == HapticStrength.Light) "Subtle" else it.name }, keys.hapticStrength, "vibration haptic") { strength -> update { it.copy(hapticStrength = strength) } }
+            segments("Strength", HapticStrength.entries.map { it to if (it == HapticStrength.Light) "Subtle" else it.name }, keys.hapticStrength, "vibration haptic", enabled = keys.haptics && motor) { strength -> update { it.copy(hapticStrength = strength) } }
         }
         section("Tools in the Bar", "Drag a tool by its lines to change the order. In the keyboard, hold a tool and drag it.") {
             row("Tools in the Bar", "toolbar " + keys.pins.joinToString(" ") { it.label }) { PinnedTools(keys.pins) { pins -> update { it.copy(pins = pins) } } }

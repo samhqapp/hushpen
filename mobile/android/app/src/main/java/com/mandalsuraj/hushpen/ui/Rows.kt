@@ -124,8 +124,8 @@ class GroupScope internal constructor() {
     }
 
     /** Two or three short choices side by side. */
-    fun <T> segments(title: String, options: List<Pair<T, String>>, chosen: T, words: String = "", onPick: (T) -> Unit) = row(title, "$words ${options.joinToString(" ") { it.second }}") {
-        ListRow(title) { IosSegments(options, chosen, onPick, Modifier.width((options.size * 68).dp)) }
+    fun <T> segments(title: String, options: List<Pair<T, String>>, chosen: T, words: String = "", enabled: Boolean = true, onPick: (T) -> Unit) = row(title, "$words ${options.joinToString(" ") { it.second }}") {
+        ListRow(title, enabled = enabled) { IosSegments(options, chosen, onPick, Modifier.width((options.size * 68).dp), enabled) }
     }
 
     fun slider(title: String, steps: List<Int>, value: Int, label: (Int) -> String, words: String = "", enabled: Boolean = true, onValue: (Int) -> Unit) = row(title, words) {

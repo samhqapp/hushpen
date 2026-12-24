@@ -125,7 +125,7 @@ fun IosStepper(label: String, value: String, canLess: Boolean, canMore: Boolean,
 
 /** Apple's segments: a gray capsule whose chosen part slides to the tapped one. */
 @Composable
-fun <T> IosSegments(options: List<Pair<T, String>>, chosen: T, onPick: (T) -> Unit, modifier: Modifier = Modifier) {
+fun <T> IosSegments(options: List<Pair<T, String>>, chosen: T, onPick: (T) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val colors = LocalIos.current
     val at by animateFloatAsState(options.indexOfFirst { it.first == chosen }.coerceAtLeast(0).toFloat(), spring(dampingRatio = .9f, stiffness = 600f), label = "segment")
     Row(
@@ -151,10 +151,10 @@ fun <T> IosSegments(options: List<Pair<T, String>>, chosen: T, onPick: (T) -> Un
                         contentDescription = title
                         role = Role.Tab
                         selected = on
-                        onClick { onPick(value); true }
+                        if (enabled) onClick { onPick(value); true } else disabled()
                     }
                     .clip(CircleShape)
-                    .clickable(interactionSource = null, indication = FocusFill) { onPick(value) },
+                    .clickable(interactionSource = null, indication = FocusFill, enabled = enabled) { onPick(value) },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(title, color = colors.label, fontSize = 13.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
