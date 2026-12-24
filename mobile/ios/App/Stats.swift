@@ -14,7 +14,7 @@ enum StatsRange: String, CaseIterable, Identifiable {
         }
     }
 
-    /// How many periods before this one make up the usual one.
+    /// How many periods before this one make up the usual one, at most.
     fileprivate var earlier: Int {
         switch self {
         case .day: 28
@@ -34,7 +34,7 @@ enum StatsRange: String, CaseIterable, Identifiable {
     }
 }
 
-/// The average of the periods before this one. A full ring stands for it.
+/// What a period of this length comes to at the pace of the time before it. A full ring stands for it.
 struct Usual: Equatable {
     let words: Int
     let savedSeconds: Double
@@ -55,7 +55,7 @@ struct StatsSummary {
     let words: Int
     let savedSeconds: Double
     let sessions: Int
-    /// Nil in the first period with a dictation.
+    /// Nil until the time before this period is at least a quarter as long as the period.
     let usual: Usual?
     private let previousWords: Int
 
@@ -86,13 +86,15 @@ struct StatsSummary {
         sessions = inside.count
 
         func back(_ periods: Int) -> Date { calendar.date(byAdding: range.unit, value: -periods, to: period.start) ?? period.start }
-        let first = activity.map(\.date).min() ?? .distantFuture
-        let periods = (1...range.earlier).prefix { back($0 - 1) > first }.count
-        if periods == 0 {
+        // Counted by the day, so the few weeks of a first year do not pass for a whole one.
+        let since = max(activity.map(\.date).min().map(calendar.startOfDay) ?? period.start, back(range.earlier))
+        let past = calendar.dateComponents([.day], from: since, to: period.start).day ?? 0
+        if past * 4 < days.count {
             usual = nil
         } else {
-            let before = activity.within(back(periods), period.start)
-            usual = Usual(words: max(before.words / periods, 1), savedSeconds: before.savedSeconds(typingSpeed) / Double(periods), sessions: max(before.count / periods, 1))
+            let before = activity.within(since, period.start)
+            let share = Double(days.count) / Double(past)
+            usual = Usual(words: max(Int((Double(before.words) * share).rounded()), 1), savedSeconds: before.savedSeconds(typingSpeed) * share, sessions: max(Int((Double(before.count) * share).rounded()), 1))
         }
 
         // The same stretch of the period before: Monday to Friday 9:41 against Monday to Friday 9:41.

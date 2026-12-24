@@ -73,11 +73,17 @@ final class StatsTests: XCTestCase {
         let thisWeek = item(date(2026, 11, 10), words: 500)
         XCTAssertNil(summary([thisWeek], .week).usual)
         XCTAssertNil(summary([], .week).usual)
-        let twoWeeks = [item(date(2026, 10, 28), words: 100), item(date(2026, 11, 2), words: 100), item(date(2026, 11, 3), words: 100), item(date(2026, 11, 7), words: 100)]
+        let twoWeeks = [item(date(2026, 10, 26), words: 100), item(date(2026, 11, 2), words: 100), item(date(2026, 11, 3), words: 100), item(date(2026, 11, 7), words: 100)]
         // 400 words take 600 s to type and took 28 s to say, over two weeks.
         XCTAssertEqual(summary(twoWeeks + [thisWeek], .week).usual, Usual(words: 200, savedSeconds: 286, sessions: 2))
         // Only the last eight weeks count: the 9000 words of May are out, and the weeks without a dictation are in.
         XCTAssertEqual(summary([item(date(2026, 5, 4), words: 9000)] + twoWeeks, .week).usual, Usual(words: 50, savedSeconds: 71.5, sessions: 1))
+    }
+
+    func testAFirstYearThatBeganLateIsNotTakenForAWholeOne() {
+        // 920 words in the 92 days from October on are 10 a day, 3650 in a year.
+        XCTAssertEqual(summary([item(date(2025, 10, 1), words: 920)], .year).usual?.words, 3_650)
+        XCTAssertNil(summary([item(date(2025, 12, 22), words: 920)], .year).usual)
     }
 
     func testTrendsCompareThirtyDaysWithTheThirtyBefore() {
