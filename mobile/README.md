@@ -56,8 +56,9 @@ cd mobile/android
 Gradle output and the project cache use `HUSHPEN_ANDROID_BUILD_DIR`. Keep
 `GRADLE_USER_HOME` and Android AVD storage on the data drive. The app stores
 models, settings, pairing keys, and session audio in its private Android
-sandbox. Backup is off. Screens use default placeholder controls; their
-state and actions are in `SCREENS.md`.
+sandbox. Backup is off. The look follows iOS: colors, type and controls are in
+`ui/`, the pages in `screens/`, the keyboard in `ime/`. Sizes and colors were
+measured from iOS 27 on an iPhone 17 and an iPad Pro 11-inch.
 The phone never serves models to other devices. It can use a paired computer's
 model: `RemoteClient` in Rust and `RemoteScreen` in the app.
 
@@ -98,9 +99,8 @@ applies in debug and release builds; neither build trusts a platform TLS CA.
 `HUSHPEN_ANDROID_KEY_PASSWORD` are set. The alias defaults to `hushpen`.
 Alternatively, sign the unsigned output with Android's `apksigner`, using
 `--ks-pass file:<password-file>`. Omit `--key-pass` when both passwords match.
-The signing key and password file live in
-`/Volumes/External1TB/data/_custom/droid/hushpen/signing/android/`, with mode
-0600. Never commit or replace them. Release CI reads the existing key through
+The signing key and its password are kept outside this repository.
+Never commit or replace them. Release CI reads the existing key through
 the three Android secrets described in [the release guide](../docs/building.md#phone-and-host-release-files).
 
 ## iOS app
@@ -216,8 +216,7 @@ In-process and selected remote workers send no idle pings. Active jobs retain
 their watchdog.
 Unix encrypted streams use blocking socket waits; Windows retains cancellation
 polling. Authentication, worker selection, uploads, and partial encrypted
-packets keep their time limits. Bonjour waits for events. Other
-platforms check changed network interfaces every five minutes, which can delay
-advertising on a new network. Query responses and protocol announcements remain.
+packets keep their time limits. Hosts check changed network interfaces every
+five minutes, which can delay advertising on a new network. Query responses and protocol announcements remain.
 Linux memory checks run only for the low-memory unload rule and back off from
 30 seconds to five minutes. Selected model unload deadlines remain unchanged.

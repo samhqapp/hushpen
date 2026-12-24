@@ -2,12 +2,56 @@
 
 ## Unreleased
 
-- The Android keyboard looks, sounds, and feels like the iPhone keyboard: iOS colors and keys, a globe key, key previews, accents on long press, a space bar trackpad, a double space period, and delete that speeds up to whole words.
-- Android dictation starts transcribing as soon as you finish: the keyboard loads the speech model when it opens and keeps it ready for a time you choose.
-- A dictation keeps going when the app restarts its text field, and dictated text gets a space before and after it.
-- Android offers more speech models: Whisper Base, Small, and Large v3 Turbo, Parakeet TDT CTC 110M, Parakeet v3, Cohere Transcribe 2 Nano, and Nemotron Unified. Cohere Transcribe 2 Nano is the suggested model.
-- Android Settings has a dictation language with your recent choices, cleanup rules, spoken punctuation, a writing style, a speech thread count, and a dictionary of words to spell your way.
-- Settings has every keyboard option: key sounds, haptic strength, previews, number hints, auto capitalization, caps lock, the period shortcut, the trackpad, appearance, the mic button mode, and dictation on open.
+### New
+
+- **A new Android app.** It looks and works like an iPhone app: the same lists,
+  switches, sheets, and page motion. On a tablet it has a tab bar at the top, a
+  sidebar, and a list beside the page.
+- **A new Android keyboard.** It has the iPhone's keys and colors in Light and
+  Dark, key previews, accents on long press, a space bar trackpad, a double
+  space period, and delete that speeds up to whole words. The bottom row is 123,
+  emoji, space, voice, and return. Hold the emoji key to switch to another
+  keyboard.
+- **Quick settings in the keyboard.** The gear opens them without leaving the
+  keyboard, and each change works at once. On Android, drag the tools to choose
+  which ones sit in the bar and in what order.
+- **Emoji and stickers.** The Android keyboard has an emoji panel with search,
+  skin tones, and recent emoji. Add your own pictures and GIFs as stickers. They
+  stay on the phone until you send one.
+- **Clipboard history.** The Android keyboard keeps copied text and pictures for
+  30 days, up to 200 items, and pinned ones until you delete them. It skips
+  passwords.
+- **More with your voice on Android.** Share an audio file to Hushpen to
+  transcribe it, change text by voice, listen to text with Kokoro voices, and
+  use the models of a paired computer or an online service.
+- **Stats on Android.** Words, time saved, your streak, and how much stayed on
+  the phone, for a day, week, month, or year.
+- **Search in Settings.** On Android and iPhone, a field at the top finds each
+  setting by its name.
+- **More speech models on Android.** Whisper Base, Small, and Large v3 Turbo,
+  Parakeet TDT CTC 110M, Parakeet v3, Cohere Transcribe 2 Nano, and Nemotron
+  Unified. Cohere Transcribe 2 Nano is the suggested model.
+
+### Improved
+
+- The Android keyboard loads the speech model as soon as it opens. The voice key
+  and the voice pill stay gray until it is ready. You can speak before that: the
+  recording starts at once, and the text follows.
+- The iPhone app loads the speech model while you talk, so the text comes sooner.
+- A dictation on Android keeps going when the app restarts its text field, and
+  dictated text gets a space before and after it.
+- Android Settings has a dictation language with your recent choices, cleanup
+  rules and presets, spoken punctuation, a writing style, a dictionary of words
+  to spell your way, and every keyboard option.
+- Phones no longer act as a server for other devices. An Android phone can still
+  use the models of a paired computer.
+
+### Fixed
+
+- Every key vibrates on Android phones, also when touch vibration is off in
+  Android Settings.
+- An iPhone with no speech model says so before it records, and shows where to
+  download one.
 
 ## 2.7.2
 
