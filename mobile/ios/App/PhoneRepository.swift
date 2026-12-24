@@ -38,7 +38,7 @@ final class PhoneRepository: @unchecked Sendable {
         } else {
             settings = PhoneSettings()
         }
-        try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         var privateData = data
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
