@@ -68,6 +68,7 @@ class KeyboardViewModel(
     val languages = repository.speechLanguages
     val recentEmoji = repository.recentEmoji
     val emojiTones = repository.emojiTones
+    val voiceHeard = repository.voiceHeard
     private val mutablePartial = MutableStateFlow("")
     val partial = mutablePartial.asStateFlow()
     val clipboard = ClipboardHub(context, viewModelScope) { prefs.value }

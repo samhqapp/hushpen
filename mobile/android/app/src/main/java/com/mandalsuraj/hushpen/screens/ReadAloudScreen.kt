@@ -31,6 +31,7 @@ fun ReadAloudScreen(repository: PhoneRepository, onBack: (() -> Unit)?) {
     val models by repository.voiceModels.collectAsStateWithLifecycle()
     val prefs by repository.readAloud.collectAsStateWithLifecycle()
     val download by repository.voiceDownload.collectAsStateWithLifecycle()
+    val heard by repository.voiceHeard.collectAsStateWithLifecycle()
     val work = rememberWork("Read aloud failed.")
     val device = deviceKind()
     var voices by remember { mutableStateOf<List<VoiceChoice>>(emptyList()) }
@@ -87,7 +88,7 @@ fun ReadAloudScreen(repository: PhoneRepository, onBack: (() -> Unit)?) {
         }
         ListGroup("Try It", if (ready) null else "Download the voice model to hear it.") {
             field("Text to read", sample, { sample = it.take(2000) }, "Type something", lines = 2, showLabel = false, modifier = Modifier.testTag("voice.sample"))
-            button(if (speaking) "Stop" else "Speak", enabled = speaking || (ready && sample.isNotBlank())) { speak() }
+            button(if (speaking) "Stop" else "Speak", enabled = speaking || (ready && sample.isNotBlank()), spinner = speaking && !heard) { speak() }
         }
     }
 }

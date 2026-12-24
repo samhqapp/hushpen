@@ -142,9 +142,10 @@ class GroupScope internal constructor() {
         }
     }
 
-    fun button(title: String, words: String = "", enabled: Boolean = true, busy: Boolean = false, detail: String? = null, onClick: () -> Unit) = row(title, words) {
+    /** A [busy] button takes no tap. With a [spinner] alone it still does, as one that stops the work must. */
+    fun button(title: String, words: String = "", enabled: Boolean = true, busy: Boolean = false, spinner: Boolean = busy, detail: String? = null, onClick: () -> Unit) = row(title, words) {
         val ios = LocalIos.current
-        ListRow(title, Modifier.clickable(enabled = enabled && !busy, role = Role.Button, onClick = onClick), titleColor = ios.tint, detail = detail, enabled = enabled) { if (busy) IosSpinner(ios.secondary) }
+        ListRow(title, Modifier.clickable(enabled = enabled && !busy, role = Role.Button, onClick = onClick), titleColor = ios.tint, detail = detail, enabled = enabled) { if (spinner) IosSpinner(ios.secondary) }
     }
 
     /** Asks in a popover before something is gone for good. A check at the right says that it worked. */

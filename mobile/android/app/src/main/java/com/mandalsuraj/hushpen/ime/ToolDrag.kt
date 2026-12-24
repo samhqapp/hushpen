@@ -29,6 +29,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -335,8 +336,11 @@ private fun Tool(
     val at by animateIntOffsetAsState(target, spring(dampingRatio = .85f, stiffness = 500f), label = "tool")
     val place = remember { arrayOfNulls<LayoutCoordinates>(1) }
     DisposableEffect(drag, item) { onDispose { drag.forget(item, place[0]) } }
-    val icon = if (item == ToolbarItem.ReadAloud && state.speaking) R.drawable.f7_stop_fill else item.icon
-    val title = if (item == ToolbarItem.ReadAloud && state.speaking) "Stop Reading" else item.label
+    val reads = item == ToolbarItem.ReadAloud && state.speaking
+    val heard by model.voiceHeard.collectAsState()
+    val waits = reads && !heard
+    val icon = if (reads) R.drawable.f7_stop_fill else item.icon
+    val title = if (reads) "Stop Reading" else item.label
     Column(
         Modifier
             .offset { at }
@@ -348,7 +352,7 @@ private fun Tool(
             .clearAndSetSemantics {
                 contentDescription = title
                 role = Role.Button
-                stateDescription = if (inBar) "In the bar" else "Not in the bar"
+                stateDescription = if (waits) "Getting ready" else if (inBar) "In the bar" else "Not in the bar"
                 if (enabled) onClick { run(item); true } else disabled()
                 customActions = barActions(model, item, inBar)
             }
@@ -359,8 +363,8 @@ private fun Tool(
         verticalArrangement = Arrangement.Center,
     ) {
         Icon(
-            painterResource(icon), contentDescription = null, tint = if (active) style.action else style.icon,
-            modifier = Modifier.size(23.dp).alpha(if (enabled || !inBar) 1f else .3f),
+            painterResource(icon), contentDescription = null, tint = if (waits) style.waiting else if (active) style.action else style.icon,
+            modifier = Modifier.size(23.dp).alpha(if (enabled || !inBar) 1f else .3f).shimmer(waits, style.shimmer),
         )
         if (!inBar) Text(item.short, color = style.label, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
     }

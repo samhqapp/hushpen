@@ -60,6 +60,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -234,7 +235,7 @@ fun IosSlider(label: String, steps: List<Int>, value: Int, onValue: (Int) -> Uni
 @Composable
 fun IosSpinner(color: Color, modifier: Modifier = Modifier.size(20.dp)) {
     val turn = rememberInfiniteTransition(label = "spinner").animateFloat(0f, 8f, infiniteRepeatable(tween(800, easing = LinearEasing)), label = "turn")
-    Canvas(modifier) {
+    Canvas(modifier.semantics { contentDescription = "In progress" }) {
         val lead = turn.value.toInt()
         val reach = size.minDimension / 2
         repeat(8) { spoke ->

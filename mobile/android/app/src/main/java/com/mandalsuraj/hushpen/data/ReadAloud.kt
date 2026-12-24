@@ -24,14 +24,30 @@ data class ReadAloudPrefs(val model: String = DefaultModel, val voice: String = 
     }
 }
 
-class PcmPlayer(private val active: () -> Boolean) : SpeechSink {
+class PcmPlayer(private val heard: () -> Unit = {}, private val active: () -> Boolean) : SpeechSink {
     @Volatile private var track: AudioTrack? = null
     @Volatile private var stopped = false
     private var frames = 0L
 
     override fun audio(sampleRate: UInt, pcm: ByteArray): Boolean {
         if (stopped || !active()) return false
-        val out = track ?: open(sampleRate.toInt()).also { track = it }
+        val out = track ?: open(sampleRate.toInt()).also {
+            track = it
+            heard()
+        }
+        if (!write(out, pcm)) return false
+        frames += pcm.size / 2
+        return true
+    }
+
+    fun finish() {
+        val out = track ?: return
+        // Android plays only once its buffer is full. Silence behind the last word pushes a short one through.
+        write(out, ByteArray(out.bufferSizeInFrames * 2))
+        while (!stopped && active() && out.playbackHeadPosition.toLong() and 0xFFFFFFFFL < frames) Thread.sleep(20)
+    }
+
+    private fun write(out: AudioTrack, pcm: ByteArray): Boolean {
         var offset = 0
         while (offset < pcm.size) {
             if (stopped || !active()) return false
@@ -39,13 +55,7 @@ class PcmPlayer(private val active: () -> Boolean) : SpeechSink {
             if (wrote <= 0) return false
             offset += wrote
         }
-        frames += pcm.size / 2
         return true
-    }
-
-    fun finish() {
-        val out = track ?: return
-        while (!stopped && active() && out.playbackHeadPosition.toLong() and 0xFFFFFFFFL < frames) Thread.sleep(20)
     }
 
     fun stop() {

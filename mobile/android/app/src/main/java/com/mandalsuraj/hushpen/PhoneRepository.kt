@@ -778,17 +778,24 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         }
     }
 
+    private val mutableHeard = MutableStateFlow(false)
+
+    /** True while the voice is heard. Before that it loads and makes the first words, which takes seconds. */
+    val voiceHeard: StateFlow<Boolean> = mutableHeard
+
     suspend fun speak(text: String): Unit = withContext(Dispatchers.IO) {
+        check(player == null) { "Read aloud is already speaking." }
         val prefs = mutableReadAloud.value
         val scope = this
-        val output = PcmPlayer { scope.isActive }
+        val output = PcmPlayer({ mutableHeard.value = true }) { scope.isActive }
         player = output
         try {
             speaker.speak(prefs.model, text, prefs.voice.ifEmpty { null }, prefs.speed, output)
             output.finish()
         } finally {
             output.release()
-            if (player === output) player = null
+            mutableHeard.value = false
+            player = null
         }
     }
 
@@ -796,8 +803,6 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         if (speakerHolder.isInitialized()) speaker.stop()
         player?.stop()
     }
-
-    suspend fun releaseVoice() = withContext(Dispatchers.IO) { if (speakerHolder.isInitialized()) speaker.unload() }
 
     private companion object {
         const val Used = "used"
