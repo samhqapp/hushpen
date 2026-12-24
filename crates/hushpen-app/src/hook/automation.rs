@@ -699,7 +699,7 @@ mod tests {
     ) {
         let fixture = open(cx);
         let tree = tree_of(cx, &fixture);
-        for (index, view) in View::ALL.iter().enumerate() {
+        for (index, view) in View::SIDEBAR.iter().enumerate() {
             let item = element(&tree, &format!("sidebar.{}", view.key()));
             assert_eq!(item.text, view.title());
             assert!(item.enabled && item.visible);
@@ -708,7 +708,10 @@ mod tests {
             assert_eq!(item.root_bounds.x, item.bounds.x);
             assert!(!item.focused);
             if index > 0 {
-                let above = element(&tree, &format!("sidebar.{}", View::ALL[index - 1].key()));
+                let above = element(
+                    &tree,
+                    &format!("sidebar.{}", View::SIDEBAR[index - 1].key()),
+                );
                 assert!(item.bounds.y > above.bounds.y);
             }
         }
@@ -758,7 +761,7 @@ mod tests {
     #[gpui_kit::test]
     fn clicking_each_sidebar_item_changes_the_view_and_the_state_agrees(cx: &mut TestAppContext) {
         let fixture = open(cx);
-        for view in View::ALL.iter().rev() {
+        for view in View::SIDEBAR.iter().rev() {
             let id = format!("sidebar.{}", view.key());
             ask(cx, &fixture, Call::Click(id)).unwrap();
             assert_eq!(
@@ -766,6 +769,10 @@ mod tests {
                 *view
             );
             assert_eq!(state(cx, &fixture)["view"], view.key());
+            if *view == View::Settings {
+                // Settings swaps the sidebar to its pages.
+                ask(cx, &fixture, Call::Click("sidebar.back".into())).unwrap();
+            }
         }
     }
 
