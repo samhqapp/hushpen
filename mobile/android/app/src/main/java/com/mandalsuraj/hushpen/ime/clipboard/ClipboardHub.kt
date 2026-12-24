@@ -11,6 +11,7 @@ import android.net.Uri
 import android.util.Log
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.FileProvider
 import com.mandalsuraj.hushpen.ime.KeyboardPrefs
@@ -38,7 +39,9 @@ class ClipboardHub(
 
     /** The last read or save failed, so an empty list does not mean that nothing was copied. */
     val broken: StateFlow<Boolean> = mutableBroken
-    private val thumbs = LruCache<Long, ImageBitmap>(24)
+    private val thumbs = object : LruCache<Long, ImageBitmap>(THUMB_BYTES) {
+        override fun sizeOf(key: Long, value: ImageBitmap) = value.asAndroidBitmap().allocationByteCount
+    }
     private val listener = ClipboardManager.OnPrimaryClipChangedListener { capture() }
     private val saved = context.getSharedPreferences("clipboard", Context.MODE_PRIVATE)
     private var watching = false
@@ -73,9 +76,12 @@ class ClipboardHub(
         }
     }
 
-    fun open() = work {
-        sweep()
-        reload(maxOf(loaded, ClipPolicy.HOT))
+    fun open() {
+        if (!prefs().clipboard) return
+        work {
+            sweep()
+            reload(maxOf(loaded, ClipPolicy.HOT))
+        }
     }
 
     fun more() {
@@ -125,14 +131,17 @@ class ClipboardHub(
         val settings = prefs()
         if (!settings.clipboard) return
         val clip = try {
-            manager?.primaryClip
+            // The description is small and says enough. The clip itself can be large, so it is fetched only when it is new.
+            manager?.primaryClipDescription?.takeIf(::wanted)?.let { manager.primaryClip }?.takeIf { wanted(it.description) }
         } catch (error: RuntimeException) {
             Log.w("Hushpen", "The clipboard could not be read.", error)
             null
         } ?: return
+        if (clip.itemCount == 0) return
         val copied = clip.description.timestamp
-        if (!ClipPolicy.isNew(copied, saved.getLong(SEEN, 0)) || clip.itemCount == 0 || sensitive(clip.description)) return
         work {
+            // A copy and an open of the keyboard can both bring the same clip here before it is saved.
+            if (!wanted(clip.description)) return@work
             save(clip, settings.clipImages)
             // Only now, so a copy that could not be saved gets another try on the next open.
             saved.edit().putLong(SEEN, copied).apply()
@@ -140,6 +149,9 @@ class ClipboardHub(
             reload(maxOf(loaded, ClipPolicy.HOT))
         }
     }
+
+    private fun wanted(clip: ClipDescription) =
+        ClipPolicy.isNew(clip.timestamp, saved.getLong(SEEN, 0)) && !sensitive(clip) && !ClipboardProvider.passing(clip.label?.toString().orEmpty())
 
     private fun save(clip: ClipData, images: Boolean) {
         val item = clip.getItemAt(0)
@@ -232,6 +244,7 @@ class ClipboardHub(
 
     companion object {
         private const val SEEN = "seen"
+        private const val THUMB_BYTES = 8 * 1024 * 1024
 
         private fun sensitive(description: ClipDescription): Boolean {
             val extras = description.extras ?: return false

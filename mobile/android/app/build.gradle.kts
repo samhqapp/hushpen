@@ -37,6 +37,8 @@ android {
         versionName = appVersion.name
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        // Without a key the keyboard has no GIF search. The key goes into every APK, so it is no secret, but it is not ours to publish here.
+        buildConfigField("String", "KLIPY_KEY", "\"${providers.environmentVariable("HUSHPEN_KLIPY_KEY").getOrElse("")}\"")
     }
     signingConfigs {
         getByName("debug") {

@@ -51,13 +51,17 @@ internal object EmojiData {
         "Flags" to R.drawable.ms_flag,
     )
 
-    @Volatile private var loaded: List<EmojiSection>? = null
+    /** Empty until [load] is done. */
+    @Volatile var loaded: List<EmojiSection> = emptyList()
+        private set
 
     /** Every emoji this phone's font can draw. Read once, then kept while the keyboard runs. */
-    suspend fun load(context: Context): List<EmojiSection> = loaded ?: withContext(Dispatchers.Default) {
-        val paint = Paint()
-        context.assets.open("emoji.txt").bufferedReader().useLines { parse(it, paint::hasGlyph) }
-    }.also { loaded = it }
+    suspend fun load(context: Context): List<EmojiSection> = loaded.ifEmpty {
+        withContext(Dispatchers.Default) {
+            val paint = Paint()
+            context.assets.open("emoji.txt").bufferedReader().useLines { parse(it, paint::hasGlyph) }
+        }.also { loaded = it }
+    }
 
     /** The file is made by mobile/android/emoji.py, which also explains its lines. */
     fun parse(lines: Sequence<String>, shown: (String) -> Boolean): List<EmojiSection> {

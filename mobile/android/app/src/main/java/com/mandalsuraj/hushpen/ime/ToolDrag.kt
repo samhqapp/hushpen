@@ -286,24 +286,26 @@ internal fun ToolStrip(
     }
 }
 
-/** Under the bar while the quick settings are open: the tools that are not in the bar. Drag them in or out. */
+/** Under the bar while the quick settings are open: the tools that are not in the bar. Drag them in or out. On a [wide] board they fit in one row. */
 @Composable
-internal fun ToolTray(state: KeyboardState, model: KeyboardViewModel, board: Board, drag: ToolDrag, pins: List<ToolbarItem>, run: (ToolbarItem) -> Unit) {
+internal fun ToolTray(state: KeyboardState, model: KeyboardViewModel, board: Board, drag: ToolDrag, pins: List<ToolbarItem>, wide: Boolean, run: (ToolbarItem) -> Unit) {
     val style = board.style
     val rest = ToolbarItem.entries - (drag.order ?: pins).toSet()
-    // The height follows the saved bar, so nothing moves under a finger that is still dragging.
-    val rows = ((ToolbarItem.entries.size - pins.size + TRAY_COLUMNS - 1) / TRAY_COLUMNS).coerceAtLeast(1)
+    // Both follow the saved bar, so nothing moves under a finger that is still dragging.
+    val saved = ToolbarItem.entries.size - pins.size
+    val columns = if (wide) saved.coerceAtLeast(TRAY_COLUMNS) else TRAY_COLUMNS
+    val rows = ((saved + columns - 1) / columns).coerceAtLeast(1)
     val height by animateFloatAsState(TrayRow.value * rows, spring(stiffness = 500f), label = "tray")
     Column(
         Modifier.fillMaxWidth().background(style.controls.item, RoundedCornerShape(22.dp)).padding(horizontal = 6.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth().height(height.dp), contentAlignment = Alignment.Center) {
-            val width = maxWidth / TRAY_COLUMNS
+            val width = maxWidth / columns
             if (rest.isEmpty()) Text("Drag a tool here to take it out of the bar", color = style.controls.secondary, fontSize = 13.sp)
             Box(Modifier.matchParentSize()) {
                 rest.forEachIndexed { index, item ->
-                    key(item) { Tool(state, model, board, drag, item, false, Panel.Quick, IntOffset(index % TRAY_COLUMNS, index / TRAY_COLUMNS), width, TrayRow, run) }
+                    key(item) { Tool(state, model, board, drag, item, false, Panel.Quick, IntOffset(index % columns, index / columns), width, TrayRow, run) }
                 }
             }
         }

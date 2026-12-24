@@ -96,27 +96,36 @@ internal fun Modifier.floating(shape: Shape, fill: Color) = dropShadow(shape, So
 
 @Composable
 internal fun PopupLayer(board: Board) {
-    val popup = board.popup ?: return
+    val popup = board.popup
+    // Almost every key shows its letter, so that popup is made once. After that it only hides and moves.
+    val letter = remember { arrayOfNulls<KeyPopup>(1) }
+    if (popup != null && popup.frame == null) letter[0] = popup
+    letter[0]?.let { Letter(board, it, shown = popup === it) }
+    if (popup?.frame != null && popup.choices != null) Accents(board, popup.choices, popup.frame, popup.chosen)
+}
+
+@Composable
+private fun Letter(board: Board, popup: KeyPopup, shown: Boolean) {
+    Box(
+        Modifier
+            .offset {
+                val wide = KeyMetrics.CalloutWidth.toPx()
+                val x = (popup.key.center.x - wide / 2).coerceIn(board.frame.left, (board.frame.right - wide).coerceAtLeast(board.frame.left))
+                val y = popup.key.top - KeyMetrics.CalloutGap.toPx() - KeyMetrics.CalloutHeight.toPx()
+                IntOffset(x.roundToInt(), y.coerceAtLeast(board.frame.top).roundToInt())
+            }
+            .graphicsLayer { alpha = if (shown) 1f else 0f }
+            .size(KeyMetrics.CalloutWidth, KeyMetrics.CalloutHeight)
+            .floating(RoundedCornerShape(KeyMetrics.CalloutRadius), board.style.popup)
+            .clearAndSetSemantics {},
+        contentAlignment = Alignment.Center,
+    ) { KeyLabel(popup.label, board.style.label, KeyMetrics.CalloutSize) }
+}
+
+@Composable
+private fun Accents(board: Board, choices: Choices, frame: ChoiceFrame, chosen: Int) {
     val style = board.style
     val density = LocalDensity.current
-    val frame = popup.frame
-    if (frame == null) {
-        Box(
-            Modifier
-                .offset {
-                    val wide = KeyMetrics.CalloutWidth.toPx()
-                    val x = (popup.key.center.x - wide / 2).coerceIn(board.frame.left, (board.frame.right - wide).coerceAtLeast(board.frame.left))
-                    val y = popup.key.top - KeyMetrics.CalloutGap.toPx() - KeyMetrics.CalloutHeight.toPx()
-                    IntOffset(x.roundToInt(), y.coerceAtLeast(board.frame.top).roundToInt())
-                }
-                .size(KeyMetrics.CalloutWidth, KeyMetrics.CalloutHeight)
-                .floating(RoundedCornerShape(KeyMetrics.CalloutRadius), style.popup)
-                .clearAndSetSemantics {},
-            contentAlignment = Alignment.Center,
-        ) { KeyLabel(popup.label, style.label, KeyMetrics.CalloutSize) }
-        return
-    }
-    val choices = popup.choices ?: return
     val (wide, tall, cell) = with(density) { Triple(frame.width.toDp(), frame.height.toDp(), frame.cell.toDp()) }
     val high = (KeyMetrics.CalloutHeight - KeyMetrics.AccentPadding * 2).coerceAtMost(with(density) { frame.pitch.toDp() })
     Box(
@@ -134,7 +143,7 @@ internal fun PopupLayer(board: Board) {
                         IntOffset((center.x - cell.toPx() / 2).roundToInt(), (center.y - high.toPx() / 2).roundToInt())
                     }
                     .size(cell, high)
-                    .background(if (index == popup.chosen) style.picked else Color.Transparent, RoundedCornerShape(KeyMetrics.AccentPick)),
+                    .background(if (index == chosen) style.picked else Color.Transparent, RoundedCornerShape(KeyMetrics.AccentPick)),
                 contentAlignment = Alignment.Center,
             ) { KeyLabel(item, style.label, KeyMetrics.AccentSize) }
         }

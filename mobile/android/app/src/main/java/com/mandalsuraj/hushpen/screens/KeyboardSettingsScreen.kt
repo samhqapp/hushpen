@@ -39,6 +39,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mandalsuraj.hushpen.R
+import com.mandalsuraj.hushpen.ime.GIF_NOTICE
+import com.mandalsuraj.hushpen.ime.GifSource
 import com.mandalsuraj.hushpen.ime.HapticStrength
 import com.mandalsuraj.hushpen.ime.KeyFeedback
 import com.mandalsuraj.hushpen.ime.KeyLayout
@@ -88,11 +90,14 @@ internal fun keyboardSections(model: SettingsViewModel): List<Section> {
             toggle("Enable Caps Lock", keys.capsLock, words = "double tap shift") { on -> update { it.copy(capsLock = on) } }
             toggle("\".\" Shortcut", keys.doubleSpace, words = "period double tap space") { on -> update { it.copy(doubleSpace = on) } }
             toggle("Space Bar Trackpad", keys.trackpad, words = "cursor slide hold") { on -> update { it.copy(trackpad = on) } }
-            toggle(
-                "Hold for Numbers", keys.numberHints && !keys.numberRow, if (keys.numberRow) "Off while the number row shows" else "Hold a letter in the top row for its digit",
-                "hints long press", enabled = !keys.numberRow,
-            ) { on -> update { it.copy(numberHints = on) } }
-            toggle("Hold for Symbols", keys.symbolHints, "Hold a letter in the lower rows for a symbol", "hints long press") { on -> update { it.copy(symbolHints = on) } }
+            // The keys of a tablet show their second sign themselves, as on an iPad.
+            if (device == "phone") {
+                toggle(
+                    "Hold for Numbers", keys.numberHints && !keys.numberRow, if (keys.numberRow) "Off while the number row shows" else "Hold a letter in the top row for its digit",
+                    "hints long press", enabled = !keys.numberRow,
+                ) { on -> update { it.copy(numberHints = on) } }
+                toggle("Hold for Symbols", keys.symbolHints, "Hold a letter in the lower rows for a symbol", "hints long press") { on -> update { it.copy(symbolHints = on) } }
+            }
             slider("Long Press Delay", KeyboardPrefs.LongPressChoices, keys.longPressMs, { "$it ms" }, "hold time") { delay -> update { it.copy(longPressMs = delay) } }
         }
         section("Sound and Vibration") {
@@ -119,6 +124,9 @@ internal fun keyboardSections(model: SettingsViewModel): List<Section> {
         }
         section("Emoji") {
             danger("Clear Recent Emoji", "Clear recent emoji?", null, "Clear", enabled = recentEmoji.isNotEmpty()) { model.clearRecentEmoji() }
+        }
+        if (GifSource.open != null) section("GIFs", GIF_NOTICE) {
+            toggle("GIF Search", keys.gifs, words = "klipy emoji stickers") { on -> update { it.copy(gifs = on) } }
         }
     }
 }

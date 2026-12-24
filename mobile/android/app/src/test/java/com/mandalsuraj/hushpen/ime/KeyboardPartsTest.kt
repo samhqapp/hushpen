@@ -109,6 +109,6 @@ class KeyboardPartsTest {
         assertEquals(KeyScreen.Short, KeyScreen.of(tablet = false, widthDp = 914, heightDp = 411))
         assertEquals(KeyScreen.Tablet, KeyScreen.of(tablet = true, widthDp = 823, heightDp = 1316))
         assertEquals(KeyScreen.Wide, KeyScreen.of(tablet = true, widthDp = 1316, heightDp = 823))
-        assertTrue("An iPad shows no letter over a pressed key.", KeyScreen.entries.filter { KeyMetrics.of(2, it).callouts } == listOf(KeyScreen.Phone, KeyScreen.Short))
+        assertTrue("An iPad shows no letter over a pressed key.", KeyScreen.entries.filter { KeyMetrics.of(2, it).pad == null } == listOf(KeyScreen.Phone, KeyScreen.Short))
     }
 }

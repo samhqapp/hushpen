@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -62,6 +63,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mandalsuraj.hushpen.DictationPrefs
@@ -79,6 +81,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 
 private val GroupRadius = 22.dp
+
+/** A list of names gets no wider than this on a tablet. */
+private val ListWidth = 560.dp
 private val ClipShape = RoundedCornerShape(14.dp)
 
 @Composable
@@ -89,19 +94,23 @@ internal fun PanelArea(
     prefs: KeyboardPrefs,
     state: KeyboardState,
     drag: ToolDrag,
+    wide: Boolean,
     /** Set when the panel was opened from the quick settings. */
     back: (() -> Unit)?,
     show: (Panel) -> Unit,
     run: (ToolbarItem) -> Unit,
     modifier: Modifier,
 ) {
-    Column(modifier.fillMaxSize().padding(horizontal = 8.dp)) {
-        when (panel) {
-            Panel.Quick -> QuickPanel(board, model, prefs, state, drag, show, run)
-            Panel.Clipboard -> ClipboardPanel(board, model, prefs, back) { show(Panel.None) }
-            Panel.Presets -> PresetPanel(board, model, back) { show(Panel.None) }
-            Panel.Language -> LanguagePanel(board, model, back) { show(Panel.None) }
-            Panel.Emoji, Panel.None -> Unit
+    val list = panel == Panel.Presets || panel == Panel.Language
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = if (list) ListWidth else Dp.Unspecified).fillMaxSize().padding(horizontal = 8.dp)) {
+            when (panel) {
+                Panel.Quick -> QuickPanel(board, model, prefs, state, drag, wide, show, run)
+                Panel.Clipboard -> ClipboardPanel(board, model, prefs, back) { show(Panel.None) }
+                Panel.Presets -> PresetPanel(board, model, back) { show(Panel.None) }
+                Panel.Language -> LanguagePanel(board, model, back) { show(Panel.None) }
+                Panel.Emoji, Panel.None -> Unit
+            }
         }
     }
 }
@@ -123,7 +132,7 @@ private fun PanelHeader(board: Board, title: String, back: (() -> Unit)?, close:
 }
 
 @Composable
-private fun Group(board: Board, content: @Composable ColumnScope.() -> Unit) {
+internal fun Group(board: Board, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(GroupRadius)).background(board.style.controls.item), content = content)
 }
 
@@ -157,7 +166,7 @@ private fun PressRow(board: Board, title: String, state: String?, kind: Role, no
 }
 
 @Composable
-private fun SwitchRow(board: Board, title: String, on: Boolean, note: String? = null, enabled: Boolean = true, change: (Boolean) -> Unit) =
+internal fun SwitchRow(board: Board, title: String, on: Boolean, note: String? = null, enabled: Boolean = true, change: (Boolean) -> Unit) =
     PressRow(board, title, if (on) "On" else "Off", Role.Switch, note, enabled, { change(!on) }) { IosSwitch(on, enabled = enabled) }
 
 @Composable
@@ -167,9 +176,14 @@ private fun ValueRow(board: Board, title: String, value: String, onClick: () -> 
     Chevron()
 }
 
-/** Live settings: each change is saved and shows on the keyboard at once. The tray above holds the tools that are not in the bar. */
+/**
+ * Live settings in the place of the keys: each change is saved and shows on the keyboard at once. The tray above holds
+ * the tools that are not in the bar. On a tablet the groups stand side by side and nothing scrolls.
+ */
 @Composable
-private fun QuickPanel(board: Board, model: KeyboardViewModel, prefs: KeyboardPrefs, state: KeyboardState, drag: ToolDrag, show: (Panel) -> Unit, run: (ToolbarItem) -> Unit) {
+private fun QuickPanel(
+    board: Board, model: KeyboardViewModel, prefs: KeyboardPrefs, state: KeyboardState, drag: ToolDrag, wide: Boolean, show: (Panel) -> Unit, run: (ToolbarItem) -> Unit,
+) {
     val cleanup by model.cleanup.collectAsState()
     val presets by model.presets.collectAsState()
     val dictation by model.dictation.collectAsState()
@@ -181,22 +195,20 @@ private fun QuickPanel(board: Board, model: KeyboardViewModel, prefs: KeyboardPr
         board.feedback.key()
         model.update { it.resized(by) }
     }
-    Column(
-        Modifier.fillMaxSize().edgeFade(scroll).verticalScroll(scroll, enabled = drag.item == null).padding(top = 2.dp, bottom = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        ToolTray(state, model, board, drag, prefs.pins, run)
+    val keys = @Composable {
         Group(board) {
             SwitchRow(board, "Sound", prefs.sound) { on -> model.update { it.copy(sound = on) } }
             RowLine()
-            SwitchRow(board, "Vibration", prefs.haptics && motor, if (motor) null else "This device has no vibration motor.", motor) { on -> model.update { it.copy(haptics = on) } }
+            SwitchRow(board, "Vibration", prefs.haptics && motor, if (motor) null else "No vibration motor", motor) { on -> model.update { it.copy(haptics = on) } }
             RowLine()
-            if (board.metrics.callouts) {
+            if (board.metrics.pad == null) {
                 SwitchRow(board, "Key Preview", prefs.popups) { on -> model.update { it.copy(popups = on) } }
                 RowLine()
             }
             SwitchRow(board, "Number Row", prefs.numberRow) { on -> model.update { it.copy(numberRow = on) } }
         }
+    }
+    val look = @Composable {
         Group(board) {
             ControlRow(board, "Height") {
                 Text("${prefs.heightStep + 1} of ${KeyboardPrefs.HeightSteps}", color = board.style.controls.secondary, fontSize = 16.sp)
@@ -212,12 +224,31 @@ private fun QuickPanel(board: Board, model: KeyboardViewModel, prefs: KeyboardPr
                 IosSegments(listOf(OneHanded.Left to "Left", OneHanded.Off to "Off", OneHanded.Right to "Right"), prefs.oneHanded, { side -> board.feedback.key(); model.update { it.copy(oneHanded = side) } }, Modifier.width(188.dp))
             }
         }
+    }
+    val speech = @Composable {
         Group(board) {
             SwitchRow(board, "AI Cleanup", cleanup) { model.setCleanup(it) }
             RowLine()
             ValueRow(board, "Preset", presets.firstOrNull { it.id == dictation.profile }?.name ?: "General") { show(Panel.Presets) }
             RowLine()
             ValueRow(board, "Language", languageName(dictation.language, languages)) { show(Panel.Language) }
+        }
+    }
+    Column(
+        Modifier.fillMaxSize().edgeFade(scroll).verticalScroll(scroll, enabled = drag.item == null).padding(top = 2.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        ToolTray(state, model, board, drag, prefs.pins, wide, run)
+        if (wide) {
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1.1f)) { keys() }
+                Box(Modifier.weight(1.6f)) { look() }
+                Box(Modifier.weight(1.1f)) { speech() }
+            }
+        } else {
+            keys()
+            look()
+            speech()
         }
         Group(board) {
             PressRow(board, "All Keyboard Settings", null, Role.Button, onClick = board.actions.openSettings) {

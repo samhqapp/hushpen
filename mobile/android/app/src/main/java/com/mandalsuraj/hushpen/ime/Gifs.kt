@@ -1,0 +1,497 @@
+package com.mandalsuraj.hushpen.ime
+
+import android.animation.ValueAnimator
+import android.graphics.ImageDecoder
+import android.graphics.drawable.AnimatedImageDrawable
+import android.graphics.drawable.Drawable
+import android.os.SystemClock
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.mandalsuraj.hushpen.BuildConfig
+import com.mandalsuraj.hushpen.core.Gif
+import com.mandalsuraj.hushpen.core.GifException
+import com.mandalsuraj.hushpen.core.GifSearch
+import com.mandalsuraj.hushpen.core.GifSearchInterface
+import com.mandalsuraj.hushpen.core.MobileException
+import com.mandalsuraj.hushpen.ui.IosSpinner
+import com.mandalsuraj.hushpen.ui.edgeFade
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.roundToInt
+
+internal const val GIF_NOTICE = "Shows GIFs from KLIPY. KLIPY gets your search words, your network address and which GIFs you look at, and may use them for ads. Nothing is sent while this is off."
+
+/** Opens the GIF search. Null in a build without a KLIPY key: the keyboard then shows nothing of it. */
+internal object GifSource {
+    @Volatile var open: (() -> GifSearchInterface)? = BuildConfig.KLIPY_KEY.ifEmpty { null }?.let { key -> { GifSearch(key) } }
+}
+
+/** One result. [blur] fills its tile until the GIF is here. */
+@Immutable
+internal class GifTile(val gif: Gif, val blur: Drawable?) {
+    val shape = gif.width.toFloat() / gif.height.toFloat()
+
+    /** The list cuts a very tall or very wide GIF, so its neighbors stay in view. It is sent whole. */
+    val ratio = shape.coerceIn(.8f, 2.2f)
+}
+
+@Immutable
+internal data class GifList(
+    val words: String = "",
+    /** While [page] is 0 these are still the results of the search before. */
+    val tiles: List<GifTile> = emptyList(),
+    val page: Int = 0,
+    val more: Boolean = false,
+    val loading: Boolean = false,
+    val problem: String? = null,
+)
+
+/**
+ * The GIF search while the keyboard is open. KLIPY does not allow keeping its pictures, so they stay in memory and go
+ * with the keyboard. Only a GIF that is sent becomes a file, because the other app reads it from there.
+ */
+internal class Gifs(
+    private val scope: CoroutineScope,
+    private val folder: File,
+    private val open: () -> GifSearchInterface,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val now: () -> Long = SystemClock::elapsedRealtime,
+) {
+    private val mutableList = MutableStateFlow(GifList())
+    val list = mutableList.asStateFlow()
+
+    /** A preview that nobody waits for anymore leaves this line before it is loaded. */
+    private val previews = io.limitedParallelism(LOADS)
+    private var visit = Visit()
+    private var search: Job? = null
+    private var free = 0L
+
+    init {
+        scope.launch(io) { folder.deleteRecursively() }
+    }
+
+    /** What belongs to one opening of the keyboard. */
+    private inner class Visit {
+        val source = lazy(open)
+        val answers = object : LinkedHashMap<String, GifList>(16, .75f, true) {
+            override fun removeEldestEntry(eldest: Map.Entry<String, GifList>) = size > ANSWERS
+        }
+        private val turns = ConcurrentHashMap<String, Mutex>()
+        private val files = LinkedHashMap<String, ByteArray>(16, .75f, true)
+        private var loading = 0
+        private var since = 0L
+        private var busy = 0L
+        private var got = 0L
+
+        /** A file is loaded once, also when a tile and the look ahead ask for it at the same time. */
+        suspend fun bytes(url: String): ByteArray = turns.getOrPut(url, ::Mutex).withLock { synchronized(this) { files[url] } ?: load(url) }
+
+        private fun load(url: String): ByteArray {
+            synchronized(this) { if (loading++ == 0) since = now() }
+            val bytes = try {
+                source.value.file(url)
+            } finally {
+                synchronized(this) { if (--loading == 0) busy += now() - since }
+            }
+            synchronized(this) {
+                got += bytes.size
+                files[url] = bytes
+                while (files.size > 1 && files.values.sumOf { it.size } > KEPT) files.remove(files.keys.first())
+            }
+            return bytes
+        }
+
+        /** Whether this much loads within [PATIENCE], going by the speed of what was loaded so far. */
+        @Synchronized fun quick(size: Long) = got > 0 && size * (busy + if (loading > 0) now() - since else 0) <= got * PATIENCE
+    }
+
+    /** Shows what KLIPY has for [words], or what is popular now. The old results stay for a moment, so a fast answer does not flash. */
+    fun show(words: String) {
+        val shown = list.value
+        if (words == shown.words && shown.problem == null && (shown.loading || shown.page > 0)) return
+        search?.cancel()
+        visit.answers[words]?.let {
+            mutableList.value = it
+            return
+        }
+        mutableList.value = shown.copy(words = words, page = 0, loading = true, problem = null)
+        search = scope.launch {
+            val slow = launch {
+                delay(HOLD)
+                mutableList.value = GifList(words, loading = true)
+            }
+            load(words, 1, emptyList())
+            slow.cancel()
+        }
+    }
+
+    /** Tries again after a problem. */
+    fun again() {
+        val shown = list.value
+        if (shown.tiles.isEmpty()) return show(shown.words)
+        mutableList.value = shown.copy(problem = null)
+        more()
+    }
+
+    /** Gets the next ones ready while [last] is the last one in view. */
+    suspend fun ahead(last: Int) = coroutineScope {
+        val shown = list.value
+        if (shown.page == 0) return@coroutineScope
+        if (last >= shown.tiles.size - NEAR_END) more()
+        shown.tiles.drop(last + 1).take(AHEAD).forEach { launch { preview(it.gif) } }
+    }
+
+    /** The moving picture of a tile. Null when it did not load, and the tile keeps its blurred one. */
+    suspend fun movie(gif: Gif): Drawable? = preview(gif)?.let { withContext(previews) { picture(it) } }
+
+    /** The GIF as a file for the other app: the sharp one when it is here soon, else the small one. It is deleted after [HANDOVER]. */
+    suspend fun file(gif: Gif): File {
+        val here = visit
+        val file = File(folder, "gif-${UUID.randomUUID().toString().replace("-", "")}.gif")
+        scope.launch {
+            delay(HANDOVER)
+            withContext(io) { file.delete() }
+        }
+        return withContext(io) {
+            val sharp = gif.sharp?.takeIf { it.bytes > 0u && here.quick(it.bytes.toLong()) }
+            val bytes = here.bytes(checkNotNull(sharp ?: gif.small ?: gif.sharp).url)
+            folder.mkdirs()
+            file.apply { writeBytes(bytes) }
+        }
+    }
+
+    /** Forgets everything when the keyboard closes. */
+    fun clear() {
+        search?.cancel()
+        mutableList.value = GifList()
+        val old = visit
+        if (!old.source.isInitialized()) return
+        visit = Visit()
+        scope.launch(io) { (old.source.value as? AutoCloseable)?.close() }
+    }
+
+    private fun more() {
+        val shown = list.value
+        if (!shown.more || shown.loading || shown.problem != null) return
+        mutableList.value = shown.copy(loading = true)
+        search = scope.launch { load(shown.words, shown.page + 1, shown.tiles) }
+    }
+
+    private suspend fun load(words: String, page: Int, before: List<GifTile>) {
+        val here = visit
+        mutableList.value = try {
+            val (next, more) = withContext(io) {
+                val wait = free - now()
+                if (wait > 0) throw GifException.Busy((wait / 1000 + 1).toUInt())
+                val answer = here.source.value.page(words, page.toUInt())
+                answer.gifs.map { GifTile(it, blur(it.blur)) } to answer.more
+            }
+            GifList(words, (before + next).distinctBy { it.gif.id }, page, more && page < PAGES).also { here.answers[words] = it }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (error is GifException.Busy) free = now() + error.seconds.toLong() * 1000
+            GifList(words, before, page - 1, more = before.isNotEmpty(), problem = problem(error))
+        }
+    }
+
+    private suspend fun preview(gif: Gif): ByteArray? {
+        val file = gif.preview ?: gif.small ?: return null
+        val here = visit
+        return withContext(previews) {
+            try {
+                here.bytes(file.url)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    private fun problem(error: Exception): String = when (error) {
+        is GifException.Unreachable -> "KLIPY did not answer. Check your connection."
+        is GifException.Busy -> error.seconds.toInt().let { "Too many searches. Try again in ${if (it < 90) "$it seconds" else "${(it + 59) / 60} minutes"}." }
+        is GifException.Refused, is MobileException -> "GIF search is not available right now."
+        else -> "The GIFs did not load."
+    }
+
+    companion object {
+        private const val LOADS = 6
+        private const val ANSWERS = 8
+        private const val KEPT = 6 * 1024 * 1024
+        private const val HOLD = 400L
+        private const val NEAR_END = 8
+        private const val AHEAD = 6
+        private const val PAGES = 5
+        private const val PATIENCE = 1000L
+        const val HANDOVER = 10 * 60_000L
+        private const val LARGEST = 1024
+
+        /** Android checks and draws the picture itself. A small file can still hold a huge one, so its size is read first. */
+        private fun picture(bytes: ByteArray): Drawable? = try {
+            ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { _, info, _ ->
+                if (maxOf(info.size.width, info.size.height) > LARGEST) throw IOException("The picture is too large.")
+            }
+        } catch (_: IOException) {
+            null
+        }
+
+        private fun blur(text: String?): Drawable? = try {
+            text?.let { picture(Base64.getDecoder().decode(it)) }
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+}
+
+/** The GIF page of the emoji keyboard: what is popular now, or what was found for [words]. */
+@Composable
+internal fun GifGrid(board: Board, model: KeyboardViewModel, words: String, modifier: Modifier) {
+    val prefs by model.prefs.collectAsState()
+    if (!prefs.gifs) {
+        Box(modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
+            Group(board) { SwitchRow(board, "GIF Search", false, GIF_NOTICE) { model.update { it.copy(gifs = true) } } }
+        }
+        return
+    }
+    val list by model.gifs.list.collectAsState()
+    LaunchedEffect(words) { model.gifs.show(words) }
+    val note = note(list)
+    if (list.tiles.isEmpty() && note != null) {
+        Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { GifNote(board, note, list.problem != null, model.gifs::again) }
+        return
+    }
+    // A new search starts at its first GIF, the next page of the same search stays where it is.
+    val scroll = remember(list.tiles.firstOrNull()) { LazyStaggeredGridState() }
+    LookAhead(model, scroll) { scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
+    LazyVerticalStaggeredGrid(
+        StaggeredGridCells.Adaptive(if (board.metrics.pad == null) 112.dp else 150.dp),
+        modifier.fillMaxWidth().edgeFade(scroll).shimmer(list.tiles.isEmpty(), board.style.key.copy(alpha = .7f)),
+        state = scroll,
+        contentPadding = PaddingValues(Gap),
+        verticalItemSpacing = Gap,
+        horizontalArrangement = Arrangement.spacedBy(Gap),
+    ) {
+        if (list.tiles.isEmpty()) items(24) { Empty(board, Modifier.fillMaxWidth().aspectRatio(EmptyShapes[it % EmptyShapes.size])) }
+        items(list.tiles, key = { it.gif.id }) { GifCell(board, model, it, Modifier.fillMaxWidth().aspectRatio(it.ratio)) }
+        if (list.page > 0 && list.loading) items(6) { Empty(board, Modifier.fillMaxWidth().aspectRatio(1.3f)) }
+        if (note != null) item(span = StaggeredGridItemSpan.FullLine) { GifNote(board, note, true, model.gifs::again) }
+    }
+}
+
+/** The same in one row over the letters, while the search is typed. */
+@Composable
+internal fun GifStrip(board: Board, model: KeyboardViewModel, query: String, height: Dp) {
+    val list by model.gifs.list.collectAsState()
+    LaunchedEffect(query) {
+        delay(TYPING)
+        model.gifs.show(query.trim())
+    }
+    val note = note(list)
+    Box(Modifier.fillMaxWidth().height(height), contentAlignment = Alignment.Center) {
+        if (list.tiles.isEmpty() && note != null) return@Box GifNote(board, note, list.problem != null, model.gifs::again)
+        val scroll = remember(list.tiles.firstOrNull()) { LazyListState() }
+        LookAhead(model, scroll) { scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
+        LazyRow(
+            Modifier.fillMaxSize().edgeFade(scroll, vertical = false).shimmer(list.tiles.isEmpty(), board.style.key.copy(alpha = .7f)),
+            state = scroll,
+            contentPadding = PaddingValues(Gap),
+            horizontalArrangement = Arrangement.spacedBy(Gap),
+        ) {
+            val shape = { ratio: Float -> Modifier.fillMaxHeight().aspectRatio(ratio, matchHeightConstraintsFirst = true) }
+            if (list.tiles.isEmpty()) items(16) { Empty(board, shape(EmptyShapes[it % EmptyShapes.size])) }
+            items(list.tiles, key = { it.gif.id }) { GifCell(board, model, it, shape(it.ratio)) }
+            if (list.page > 0 && list.loading) items(3) { Empty(board, shape(1.3f)) }
+        }
+    }
+}
+
+private const val TYPING = 250L
+private val Gap = 6.dp
+private val TileShape = RoundedCornerShape(10.dp)
+private val EmptyShapes = listOf(1f, 1.5f, .8f, 1.2f, .9f, 1.7f, 1f, .8f, 1.3f)
+
+/** What stands in the place of the GIFs, or after the last one. */
+private fun note(list: GifList) = list.problem ?: if (list.tiles.isEmpty() && list.page > 0) "No GIFs Found" else null
+
+@Composable
+private fun LookAhead(model: KeyboardViewModel, scroll: Any, last: () -> Int?) {
+    LaunchedEffect(scroll) { snapshotFlow { last() ?: -1 }.collectLatest { model.gifs.ahead(it) } }
+}
+
+@Composable
+private fun Empty(board: Board, modifier: Modifier) = Spacer(modifier.background(board.style.waitingTile, TileShape))
+
+/** Quieter than a key, because there is nothing to press yet. */
+private val KeyboardStyle.waitingTile get() = label.copy(alpha = .08f)
+
+@Composable
+private fun GifNote(board: Board, text: String, retry: Boolean, again: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(text, color = board.style.hint, fontSize = 14.sp, lineHeight = 18.sp, textAlign = TextAlign.Center)
+        if (retry) {
+            Text(
+                "Try Again", color = board.style.action, fontSize = 16.sp, lineHeight = 20.sp,
+                modifier = Modifier
+                    .actionSemantics("Try Again", true, again)
+                    .clickable(remember { MutableInteractionSource() }, indication = null) {
+                        board.feedback.key()
+                        again()
+                    }
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun GifCell(board: Board, model: KeyboardViewModel, tile: GifTile, modifier: Modifier) {
+    val sending by model.sending.collectAsState()
+    val touch = remember { MutableInteractionSource() }
+    val pressed by touch.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) .95f else 1f, label = "press")
+    val send = {
+        board.feedback.key()
+        model.sendGif(tile.gif)
+    }
+    Box(
+        modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(TileShape)
+            .background(board.style.waitingTile)
+            .clearAndSetSemantics {
+                contentDescription = tile.gif.title.ifBlank { "GIF" }
+                role = Role.Button
+                if (sending == tile.gif.id) stateDescription = "Loading"
+                onClick { send(); true }
+            }
+            .clickable(touch, indication = null, onClick = send),
+        contentAlignment = Alignment.Center,
+    ) {
+        Movie(model, tile)
+        if (sending == tile.gif.id) Sending()
+    }
+}
+
+/** The blurred picture first, then the GIF over it. Android's render thread moves it, so typing and scrolling do not wait for it. */
+@Composable
+private fun Movie(model: KeyboardViewModel, tile: GifTile) {
+    val movie by produceState<Drawable?>(null, tile) { value = model.gifs.movie(tile.gif) }
+    val appear by animateFloatAsState(if (movie == null) 0f else 1f, tween(150), label = "gif")
+    DisposableEffect(movie) {
+        val film = movie as? AnimatedImageDrawable
+        // Off with "Remove animations" and in battery saver: then the first picture stands still.
+        if (ValueAnimator.areAnimatorsEnabled()) film?.start()
+        onDispose { film?.stop() }
+    }
+    Spacer(
+        Modifier.fillMaxSize().drawBehind {
+            if (appear < 1f) tile.blur?.let { cover(it, tile.shape, 1f) }
+            movie?.let { cover(it, tile.shape, appear) }
+        },
+    )
+}
+
+/** Fills the tile and cuts what is over at both sides. */
+private fun DrawScope.cover(picture: Drawable, shape: Float, alpha: Float) {
+    val width = maxOf(size.width, size.height * shape)
+    val height = maxOf(size.height, size.width / shape)
+    picture.alpha = (alpha * 255).roundToInt()
+    picture.setBounds(
+        floor((size.width - width) / 2).toInt(), floor((size.height - height) / 2).toInt(),
+        ceil((size.width + width) / 2).toInt(), ceil((size.height + height) / 2).toInt(),
+    )
+    drawIntoCanvas { picture.draw(it.nativeCanvas) }
+}
+
+/** Over a GIF that needs a moment to load before it can be sent. */
+@Composable
+private fun Sending() {
+    val shown = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        delay(150)
+        shown.animateTo(1f, tween(120))
+    }
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = shown.value }.background(Color.Black.copy(alpha = .4f)), contentAlignment = Alignment.Center) {
+        IosSpinner(Color.White, Modifier.size(24.dp))
+    }
+}

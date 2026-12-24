@@ -12,6 +12,8 @@
   space period, and delete that speeds up to whole words. The bottom row is 123,
   emoji, space, voice, and return. Hold the emoji key to switch to another
   keyboard.
+- **iPad keys on Android tablets.** The keyboard has Tab, Caps Lock, Undo, and a
+  key that hides it. Pull a key down to type the small sign on it.
 - **Quick settings in the keyboard.** The gear opens them without leaving the
   keyboard, and each change works at once. On Android, drag the tools to choose
   which ones sit in the bar and in what order.
@@ -24,8 +26,9 @@
 - **More with your voice on Android.** Share an audio file to Hushpen to
   transcribe it, change text by voice, listen to text with Kokoro voices, and
   use the models of a paired computer or an online service.
-- **Stats on Android.** Words, time saved, your streak, and how much stayed on
-  the phone, for a day, week, month, or year.
+- **Rings for your dictation.** Stats on Android, iPhone, and iPad compare your
+  words, time saved, and days with a usual day, week, month, or year of yours. A
+  calendar shows your streak, and the trends cover 30 days.
 - **Search in Settings.** On Android and iPhone, a field at the top finds each
   setting by its name.
 - **More speech models on Android.** Whisper Base, Small, and Large v3 Turbo,
@@ -34,9 +37,16 @@
 
 ### Improved
 
-- The Android keyboard loads the speech model as soon as it opens. The voice key
-  and the voice pill stay gray until it is ready. You can speak before that: the
+- The Android keyboard loads the speech model as soon as it opens. A light moves
+  over the gray microphone until the model is in memory, then it turns blue. The
+  first dictation is as fast as the next one. You can speak before that: the
   recording starts at once, and the text follows.
+- The speech model stays ready for 5 minutes after the Android keyboard closes,
+  or as long as you choose in Settings.
+- Speech takes less time on Android phones with a chip from about 2019 or later:
+  **1.6 s** for 5 seconds of speech on a Galaxy Tab S9 FE, down from **2.2 s**.
+- Speech and text cleanup are faster on Android phones with only two fast cores.
+  The slow cores no longer hold up the fast ones.
 - The iPhone app loads the speech model while you talk, so the text comes sooner.
 - A dictation on Android keeps going when the app restarts its text field, and
   dictated text gets a space before and after it.
@@ -50,8 +60,17 @@
 
 - Every key vibrates on Android phones. On Android 13 and later that includes
   phones with touch vibration off in Android Settings.
+- Fast typing on Android no longer writes a second capital, as in "THe".
+- The Android keyboard starts with a capital letter in name fields, such as
+  First name in Contacts.
+- Dictation on a busy Android phone no longer loses words. The recorder now holds
+  up to 5 seconds of sound until the phone has time for it.
+- Read aloud makes sound on Linux computers with an ARM processor. It downloads a
+  new voice file of 177 MB.
 - An iPhone with no speech model says so before it records, and shows where to
   download one.
+- The iPhone app shows the keyboard as on right after you switch it on in iOS
+  Settings.
 
 ## 2.7.2
 

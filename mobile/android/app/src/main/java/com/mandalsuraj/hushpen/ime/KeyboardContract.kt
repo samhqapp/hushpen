@@ -52,6 +52,8 @@ data class KeyboardPrefs(
     val autoGain: Boolean = false,
     val echoCanceler: Boolean = false,
     val inputGain: Int = 100,
+    /** The GIF search asks a service on the internet, so it waits for the user's yes. */
+    val gifs: Boolean = false,
 ) {
     fun togglePin(item: ToolbarItem) = copy(pins = if (item in pins) pins - item else pins + item)
 
@@ -101,6 +103,7 @@ data class KeyboardPrefs(
         .putBoolean("kb.autoGain", autoGain)
         .putBoolean("kb.echoCanceler", echoCanceler)
         .putInt("kb.inputGain", inputGain)
+        .putBoolean("kb.gifs", gifs)
 
     companion object {
         const val HeightSteps = 5
@@ -159,6 +162,7 @@ data class KeyboardPrefs(
                 autoGain = flag("kb.autoGain", d.autoGain),
                 echoCanceler = flag("kb.echoCanceler", d.echoCanceler),
                 inputGain = preferences.getInt("kb.inputGain", d.inputGain).coerceIn(25, 400),
+                gifs = flag("kb.gifs", d.gifs),
             )
         }
 
@@ -204,13 +208,13 @@ data class EditorTraits(val learns: Boolean = true, val session: Int = 0) {
             InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
         )
 
+        /** A field for words. Some apps leave the class out, such as Google's Contacts for a name. */
+        fun text(inputType: Int): Boolean = (inputType and InputType.TYPE_MASK_CLASS).let { it == InputType.TYPE_CLASS_TEXT || it == 0 }
+
         fun password(inputType: Int): Boolean {
             val variation = inputType and InputType.TYPE_MASK_VARIATION
-            return when (inputType and InputType.TYPE_MASK_CLASS) {
-                InputType.TYPE_CLASS_TEXT -> variation in TextPasswords
-                InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
-                else -> false
-            }
+            return if (text(inputType)) variation in TextPasswords
+            else variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD && inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_NUMBER
         }
 
         fun learns(inputType: Int, imeOptions: Int): Boolean =
@@ -226,6 +230,9 @@ data class EditorTraits(val learns: Boolean = true, val session: Int = 0) {
 @Immutable
 data class OtherKeyboard(val id: String, val name: String)
 
+/** The keys that only an iPad keyboard has. */
+enum class PadKey { Tab, Undo, Redo, Hide }
+
 class KeyboardActions(
     val type: (String) -> Boolean,
     val space: () -> Unit,
@@ -240,6 +247,7 @@ class KeyboardActions(
     /** Both leave the keyboard: every keyboard setting, and Hushpen itself for what only the app can fix. */
     val openSettings: () -> Unit,
     val openApp: () -> Unit,
+    val pad: (PadKey) -> Unit = {},
 ) {
     /** The same keys, typing into a search field of the keyboard. The editor stays as it is. */
     fun into(field: () -> String, change: (String) -> Unit, done: () -> Unit) = KeyboardActions(
@@ -255,5 +263,6 @@ class KeyboardActions(
         undo = undo,
         openSettings = openSettings,
         openApp = openApp,
+        pad = { if (it == PadKey.Hide) pad(it) },
     )
 }

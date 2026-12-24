@@ -11,9 +11,13 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mandalsuraj.hushpen.ui.IosColors
@@ -28,12 +32,16 @@ internal class KeyboardStyle(
     val key: Color,
     /** A letter under a finger. Its callout shows the letter bigger. */
     val keyPressed: Color,
+    /** The same on an iPad, which has no callouts. */
+    val padPressed: Color,
     /** Space, delete, return, shift and 123 under a finger. */
     val functionPressed: Color,
     /** Every key while the space bar works as a trackpad. */
     val ghost: Color,
     val label: Color,
     val hint: Color,
+    /** How much of the label's color the second sign of an iPad key has. */
+    val sign: Float,
     val action: Color,
     val onAction: Color,
     val error: Color,
@@ -41,16 +49,21 @@ internal class KeyboardStyle(
     val popup: Color,
     /** The chosen accent or menu row, on a popup. */
     val picked: Color,
-    /** The chosen emoji category, on the board. */
+    /** The circle of the chosen emoji category, its icon, and the icons of the others. */
     val tab: Color,
+    val tabIcon: Color,
+    val otherTab: Color,
     val field: Color,
-    /** The voice key and voice pill until the speech model is ready. */
+    /** The microphone of the voice key and the voice pill: once the speech model is ready, and until then. */
+    val voice: Color,
     val waiting: Color,
-    val onWaiting: Color,
     val shimmer: Color,
     /** Switches, segments and grouped rows inside the keyboard. */
     val controls: IosColors,
 ) {
+    /** The title over a group of emoji, the same in Light and Dark. */
+    val title = Color(0xFFA5A6A9)
+
     companion object {
         val Light = KeyboardStyle(
             dark = false,
@@ -58,10 +71,12 @@ internal class KeyboardStyle(
             edge = Color.Transparent,
             key = Color(0xFFFFFFFF),
             keyPressed = Color(0xFFDDDDDD),
+            padPressed = Color(0xFFE7E8EC),
             functionPressed = Color(0xFFC4C5C9),
             ghost = Color(0xFFF1F2F6),
             label = Color(0xFF000000),
             hint = Color(0x993C3C43),
+            sign = .25f,
             action = Color(0xFF007AFF),
             onAction = Color(0xFFFFFFFF),
             error = Color(0xFFFF3B30),
@@ -69,10 +84,12 @@ internal class KeyboardStyle(
             popup = Color(0xFFFFFFFF),
             picked = Color(0xFFE4E4E6),
             tab = Color(0xFFBDBFCA),
+            tabIcon = Color(0xFF000000),
+            otherTab = Color(0xFF6C6D70),
             field = Color(0xFFEFF0F5),
-            waiting = Color(0xFFC4C5C9),
-            onWaiting = Color(0xFF6C6C70),
-            shimmer = Color(0xB3FFFFFF),
+            voice = Color(0xFF007AFF),
+            waiting = Color(0xFF8E8E93),
+            shimmer = Color(0xCCFFFFFF),
             controls = IosColors.Light.copy(page = Color(0xFFE2E3E8)),
         )
         val Dark = KeyboardStyle(
@@ -81,21 +98,26 @@ internal class KeyboardStyle(
             edge = Color(0xFF38383B),
             key = Color(0xFF464646),
             keyPressed = Color(0xFF696969),
+            padPressed = Color(0xFF303031),
             functionPressed = Color(0xFF838383),
             ghost = Color(0xFF38383A),
             label = Color(0xFFFFFFFF),
             hint = Color(0x99EBEBF5),
+            sign = .3f,
             action = Color(0xFF007AFF),
             onAction = Color(0xFFFFFFFF),
             error = Color(0xFFFF453A),
             icon = Color(0xFFD1D1D6),
             popup = Color(0xFF4A4A4B),
             picked = Color(0xFF6E6E71),
-            tab = Color(0xFF464648),
+            tab = Color(0xFF363638),
+            tabIcon = Color(0xFFA0A0A2),
+            otherTab = Color(0xFF69696A),
             field = Color(0xFF3B3B3C),
-            waiting = Color(0xFF38383A),
-            onWaiting = Color(0xFF98989D),
-            shimmer = Color(0x29FFFFFF),
+            // Apple's blue for Dark with more contrast. The usual one is hard to see on a gray key.
+            voice = Color(0xFF409CFF),
+            waiting = Color(0xFF98989D),
+            shimmer = Color(0xCCFFFFFF),
             controls = IosColors.Dark.copy(
                 page = Color(0xFF222223), item = Color(0xFF363638), fill = Color(0xFF48484B), separator = Color(0xFF4A4A4D),
                 track = Color(0xFF4A4A4D), off = Color(0xFF636366), chosen = Color(0xFF7C7C81),
@@ -104,21 +126,23 @@ internal class KeyboardStyle(
     }
 }
 
+/** A light that keeps crossing what is drawn here, and only that: the space around an icon stays as it is. */
 @Composable
 internal fun Modifier.shimmer(on: Boolean, color: Color): Modifier {
     if (!on) return this
     val sweep = rememberInfiniteTransition(label = "shimmer")
-    val progress = sweep.animateFloat(-.4f, 1.4f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "sweep")
-    return drawWithContent {
+    val progress = sweep.animateFloat(-.6f, 1.6f, infiniteRepeatable(tween(1200, easing = LinearEasing)), label = "sweep")
+    return graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
         drawContent()
         val center = size.width * progress.value
-        val band = size.width * .35f + size.height
+        val band = size.width * .6f
         drawRect(
             Brush.linearGradient(
                 listOf(Color.Transparent, color, Color.Transparent),
                 start = Offset(center - band, 0f),
-                end = Offset(center + band, size.height),
+                end = Offset(center + band, band / 2),
             ),
+            blendMode = BlendMode.SrcAtop,
         )
     }
 }
@@ -136,28 +160,60 @@ internal enum class KeyScreen {
     }
 }
 
+/** The sizes of what stands on the keys, at Apple's own row height. On an iPad only the comma and the period have the size of a [symbol]. */
+@Immutable
+internal class KeyLabels(val letter: Float, val symbol: Float, val word: Float, val icon: Float, val hint: Float) {
+    companion object {
+        val Phone = KeyLabels(letter = 25f, symbol = 22f, word = 18f, icon = 22.5f, hint = 10f)
+        val Tablet = KeyLabels(letter = 22f, symbol = 20f, word = 15f, icon = 26f, hint = 12f)
+        val Wide = KeyLabels(letter = 26f, symbol = 30f, word = 19f, icon = 27f, hint = 15f)
+    }
+}
+
+/** Where Apple puts what stands on an iPad's keys, at its own row height. The lines are baselines. */
+@Immutable
+internal class PadPlaces(
+    /** From the outer lower corner of a key to the ink of the icon in it, or to the word. */
+    val corner: DpSize,
+    /** A letter over the lower edge of its key, and its gray sign under the upper edge. */
+    val letter: Float,
+    val sign: Float,
+    /** The same two for the comma and the period. Their signs are as big and as dark as they are. */
+    val stop: Float,
+    val stopSign: Float,
+) {
+    companion object {
+        val Tablet = PadPlaces(DpSize(7.dp, 5.dp), letter = 9f, sign = 19f, stop = 10.5f, stopSign = 27f)
+        val Wide = PadPlaces(DpSize(10.dp, 9.dp), letter = 15f, sign = 25f, stop = 16.5f, stopSign = 36f)
+    }
+}
+
 /** Sizes read from Apple's keyboards: an iPhone 402 pt wide, and an iPad 834 pt wide in both directions. */
 @Immutable
 internal data class KeyMetrics(
     private val row: Int,
-    /** The row height at which letters have Apple's iPhone size. */
+    /** The row height at which the labels have Apple's size. */
     private val base: Float,
+    private val labels: KeyLabels,
     val gap: Dp,
     val rowGap: Dp,
     val side: Dp,
     val barHeight: Dp,
-    /** An iPad shows no bigger letter over a pressed key. */
-    val callouts: Boolean = true,
+    /** Set for the keys of an iPad: a second sign on each letter, and no bigger letter over a pressed key. */
+    val pad: PadPlaces? = null,
+    val radius: Dp = Radius,
 ) {
     val rowHeight get() = row.dp
     private val scale get() = row / base
     private val half get() = 1 + (scale - 1) / 2
-    val letterSize get() = (25 * scale).sp
-    val symbolSize get() = (22 * scale).sp
-    val wordSize get() = (18 * half).sp
-    val iconSize get() = (22.5f * half).dp
-    val hintSize get() = (10 * half).sp
+    val letterSize get() = (labels.letter * scale).sp
+    val symbolSize get() = (labels.symbol * scale).sp
+    val wordSize get() = (labels.word * half).sp
+    val iconSize get() = (labels.icon * half).dp
+    val hintSize get() = (labels.hint * half).sp
 
+    /** A line of [pad] at this row height. */
+    fun line(at: Float) = (at * scale).dp
     fun areaHeight(rows: Int) = rowHeight * rows + BottomInset
 
     companion object {
@@ -170,10 +226,10 @@ internal data class KeyMetrics(
         fun of(step: Int, screen: KeyScreen = KeyScreen.Phone): KeyMetrics {
             val at = step.coerceIn(0, KeyboardPrefs.HeightSteps - 1)
             return when (screen) {
-                KeyScreen.Phone -> KeyMetrics(Phone[at], 54f, 6.3.dp, 11.dp, 3.85.dp, (42 + at * 2).dp)
-                KeyScreen.Short -> KeyMetrics(Short[at], 54f, 6.3.dp, 7.dp, 3.85.dp, 40.dp)
-                KeyScreen.Tablet -> KeyMetrics(Tablet[at], 62f, 10.dp, 9.dp, 4.dp, 50.dp, callouts = false)
-                KeyScreen.Wide -> KeyMetrics(Wide[at], 74f, 14.dp, 12.dp, 8.dp, 50.dp, callouts = false)
+                KeyScreen.Phone -> KeyMetrics(Phone[at], 54f, KeyLabels.Phone, 6.3.dp, 11.dp, 3.85.dp, (42 + at * 2).dp)
+                KeyScreen.Short -> KeyMetrics(Short[at], 54f, KeyLabels.Phone, 6.3.dp, 7.dp, 3.85.dp, 40.dp)
+                KeyScreen.Tablet -> KeyMetrics(Tablet[at], 64f, KeyLabels.Tablet, 10.dp, 9.dp, 4.dp, 50.dp, PadPlaces.Tablet, 10.dp)
+                KeyScreen.Wide -> KeyMetrics(Wide[at], 86f, KeyLabels.Wide, 14.dp, 12.dp, 8.dp, 50.dp, PadPlaces.Wide, 12.dp)
             }
         }
 
@@ -210,8 +266,15 @@ internal data class KeyMetrics(
         /** Apple gives the keys 320 of 402 points. */
         const val OneHandedWidth = .796f
 
-        /** From this width the quick settings sit beside the keys, so every change shows at once. */
-        val SideBySide = 600.dp
-        val SidePanel = 330.dp
+        /** How far a finger pulls an iPad key down until its sign has taken the letter's place. Apple's keyboard types the letter at 42 and the sign at 46. */
+        val PullDown = 44.dp
+
+        /** From this width the quick settings stand in columns, and this is how high they are then. */
+        val Columns = 800.dp
+        val ColumnsHeight = 306.dp
+
+        /** On a phone they are this much higher than the keys. They never cover more of the screen than [TallestBoard]. */
+        val PanelRoom = 300.dp
+        const val TallestBoard = .72f
     }
 }

@@ -1,7 +1,7 @@
 package com.mandalsuraj.hushpen.ime
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -21,25 +21,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +49,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -60,11 +59,13 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.mandalsuraj.hushpen.R
 import com.mandalsuraj.hushpen.ui.HushpenTheme
+import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
 
 internal enum class Panel { None, Quick, Clipboard, Presets, Language, Emoji }
@@ -76,6 +77,8 @@ fun HushpenKeyboard(
     actions: KeyboardActions,
     traits: EditorTraits = EditorTraits(),
     onAppearance: (dark: Boolean) -> Unit = {},
+    /** How many pixels of the app the open quick settings cover on top of the keyboard's usual height. */
+    onCover: (Int) -> Unit = {},
 ) {
     val prefs by model.prefs.collectAsState()
     val systemDark = isSystemInDarkTheme()
@@ -91,12 +94,14 @@ fun HushpenKeyboard(
             // As on iOS: keys keep their places in every language, and the height setting makes labels bigger, not the text size.
             LocalLayoutDirection provides LayoutDirection.Ltr,
             LocalDensity provides Density(LocalDensity.current.density, fontScale = 1f),
-        ) { Keyboard(model, prefs, style, enterKey, actions, traits) }
+        ) { Keyboard(model, prefs, style, enterKey, actions, traits, onCover) }
     }
 }
 
 @Composable
-private fun Keyboard(model: KeyboardViewModel, prefs: KeyboardPrefs, style: KeyboardStyle, enterKey: EnterKey, actions: KeyboardActions, traits: EditorTraits) {
+private fun Keyboard(
+    model: KeyboardViewModel, prefs: KeyboardPrefs, style: KeyboardStyle, enterKey: EnterKey, actions: KeyboardActions, traits: EditorTraits, onCover: (Int) -> Unit,
+) {
     val state by model.state.collectAsState()
     val screen = LocalConfiguration.current
     val tablet = EditorTraits.tablet(screen.smallestScreenWidthDp)
@@ -104,7 +109,9 @@ private fun Keyboard(model: KeyboardViewModel, prefs: KeyboardPrefs, style: Keyb
     val view = LocalView.current
     val feedback = remember(view) { KeyFeedback(view) }
     val scope = rememberCoroutineScope()
-    val board = remember(style, metrics, feedback, actions, scope) { Board(style, metrics, feedback, actions, scope) }
+    val board = remember(style, metrics, feedback, actions, scope, model) {
+        Board(style, metrics, feedback, actions, scope) { model.state.value.run { shift || capsLock } }
+    }
     val drag = remember(scope) { ToolDrag(scope) }
     val emoji = remember(traits.session) { EmojiState() }
     var panel by remember(traits.session) { mutableStateOf(Panel.None) }
@@ -115,7 +122,7 @@ private fun Keyboard(model: KeyboardViewModel, prefs: KeyboardPrefs, style: Keyb
         board.menu = null
         fromQuick = panel == Panel.Quick && (next == Panel.Presets || next == Panel.Language)
         panel = if (panel == next) Panel.None else next
-        emoji.query = null
+        emoji.done()
     }
     val run: (ToolbarItem) -> Unit = { item ->
         when (item) {
@@ -131,12 +138,20 @@ private fun Keyboard(model: KeyboardViewModel, prefs: KeyboardPrefs, style: Keyb
     }
     val searching = panel == Panel.Emoji && emoji.query != null
     val search = remember(actions, emoji) {
-        actions.into({ emoji.query.orEmpty() }, { text -> emoji.query = text; model.typed() }, { emoji.query = null })
+        actions.into({ emoji.query.orEmpty() }, { text -> emoji.query = text; model.typed() }, emoji::done)
+    }
+    // As on an iPad: the found emoji stand beside the search field, and the keyboard keeps its height.
+    val beside = metrics.pad != null
+    val found = when {
+        // On a phone held sideways the app keeps some room over the GIFs.
+        emoji.page == EmojiPage.Gifs -> minOf(GifHeight, screen.screenHeightDp.dp * .16f)
+        beside -> 0.dp
+        else -> ResultsHeight
     }
     LaunchedEffect(searching) { model.searchKeys(searching) }
     LaunchedEffect(traits.session) {
         if (!model.backToStickers()) return@LaunchedEffect
-        emoji.stickers = true
+        emoji.page = EmojiPage.Stickers
         panel = Panel.Emoji
     }
     SideEffect {
@@ -157,8 +172,21 @@ private fun Keyboard(model: KeyboardViewModel, prefs: KeyboardPrefs, style: Keyb
     val height = metrics.areaHeight(if (prefs.numberRow) 5 else 4)
     // Android's own row under the keys, with its hide and switch buttons, counts as a tappable element.
     val systemBars = WindowInsets.navigationBars.union(WindowInsets.tappableElement).union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
-    // On a wide screen these sit at the right, under the gear, and the keys stay in view.
-    val beside = screen.screenWidthDp.dp >= KeyMetrics.SideBySide && (panel == Panel.Quick || panel == Panel.Presets || panel == Panel.Language)
+    val wide = screen.screenWidthDp.dp * (if (prefs.oneHanded == OneHanded.Off) 1f else KeyMetrics.OneHandedWidth) >= KeyMetrics.Columns
+    val most = screen.screenHeightDp.dp * KeyMetrics.TallestBoard - KeyMetrics.HandleHeight - metrics.barHeight
+    val tall = maxOf(height, minOf(if (wide) KeyMetrics.ColumnsHeight else height + KeyMetrics.PanelRoom, most))
+    val raised = panel == Panel.Quick || fromQuick
+    val target = if (raised) with(LocalDensity.current) { (tall - height).toPx() } else 0f
+    // The window gets its new height once, and the board rises or sinks inside it.
+    var room by remember(traits.session) { mutableFloatStateOf(0f) }
+    val lift = remember(traits.session) { Animatable(0f) }
+    LaunchedEffect(lift, target) {
+        // Holding a tool opens the settings too. The bar stays under that finger until it lifts.
+        if (target > lift.value) snapshotFlow { drag.item }.first { it == null }
+        room = maxOf(room, target)
+        lift.animateTo(target, tween(260))
+        room = target
+    }
 
     Box(
         Modifier
@@ -168,7 +196,14 @@ private fun Keyboard(model: KeyboardViewModel, prefs: KeyboardPrefs, style: Keyb
     ) {
         Column(
             Modifier
-                .padding(top = KeyMetrics.Headroom)
+                .layout { measurable, constraints ->
+                    val content = measurable.measure(constraints)
+                    val cover = room.roundToInt()
+                    // Told here because Android asks for it right after this layout, so the app behind never sees only one of the two.
+                    onCover(cover)
+                    val top = KeyMetrics.Headroom.roundToPx() + cover - lift.value.roundToInt()
+                    layout(content.width, content.height + top) { content.place(0, top) }
+                }
                 .fillMaxWidth()
                 .background(style.board, KeyMetrics.Board)
                 .drawBehind {
@@ -185,28 +220,38 @@ private fun Keyboard(model: KeyboardViewModel, prefs: KeyboardPrefs, style: Keyb
                 Column(Modifier.weight(KeyMetrics.OneHandedWidth)) {
                     BoardBar(
                         state, prefs, model, board, drag, panel, run, { show(Panel.Quick) },
-                        if (panel == Panel.Emoji) ({ EmojiField(board, emoji) }) else null,
-                    )
-                    Row(Modifier.height(if (searching) height + ResultsHeight else height)) {
-                        AnimatedContent(
-                            if (beside) Panel.None else panel,
-                            Modifier.weight(1f),
-                            transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(100)) using null },
-                            label = "panel",
-                        ) { shown ->
-                            when {
-                                shown == Panel.Emoji && emoji.query == null ->
-                                    EmojiPanel(board, model, emoji, traits.learns, { model.letters(); panel = Panel.None }, Modifier.height(height))
-                                shown == Panel.Emoji -> Column {
-                                    EmojiResults(board, model, emoji, traits.learns)
-                                    KeyArea(board, model, state, prefs, SearchDone, { emoji.query = null }, { show(Panel.Quick) }, voice = false)
-                                }
-                                shown == Panel.None -> KeyArea(board, model, state, prefs, enterKey, { show(Panel.Emoji) }, { show(Panel.Quick) })
-                                else -> PanelArea(shown, board, model, prefs, state, drag, if (fromQuick) ({ show(Panel.Quick) }) else null, ::show, run, Modifier.height(height))
+                        if (panel == Panel.Emoji) ({
+                            EmojiField(board, emoji, prefs.gifs)
+                            if (beside) Box(Modifier.weight(1.6f)) {
+                                if (searching && emoji.page == EmojiPage.Emoji) EmojiResults(board, model, emoji, traits.learns, Modifier.fillMaxWidth())
                             }
-                        }
-                        SidePanel(beside, panel) { shown ->
-                            PanelArea(shown, board, model, prefs, state, drag, if (fromQuick) ({ show(Panel.Quick) }) else null, ::show, run, Modifier)
+                        }) else null,
+                    )
+                    AnimatedContent(
+                        panel,
+                        // Each page keeps its own height while the board moves, so no key is laid out again.
+                        Modifier.clipToBounds().layout { measurable, constraints ->
+                            val content = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+                            val shown = (if (searching) height + found else height).roundToPx() + lift.value.roundToInt()
+                            layout(content.width, shown) { content.place(0, 0) }
+                        },
+                        transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(100)) using null },
+                        label = "panel",
+                    ) { shown ->
+                        when {
+                            shown == Panel.Emoji && emoji.query == null ->
+                                EmojiPanel(board, model, emoji, traits.learns, { model.letters(); panel = Panel.None }, Modifier.height(height))
+                            shown == Panel.Emoji -> Column {
+                                val gifs = emoji.page == EmojiPage.Gifs
+                                if (gifs) GifStrip(board, model, emoji.query.orEmpty(), found)
+                                else if (!beside) EmojiResults(board, model, emoji, traits.learns, Modifier.fillMaxWidth())
+                                KeyArea(board, model, state, prefs, if (gifs) SearchGifs else SearchDone, emoji::done, { show(Panel.Quick) }, voice = false)
+                            }
+                            shown == Panel.None -> KeyArea(board, model, state, prefs, enterKey, { show(Panel.Emoji) }, { show(Panel.Quick) })
+                            else -> {
+                                val high = remember { raised }
+                                PanelArea(shown, board, model, prefs, state, drag, wide, if (fromQuick) ({ show(Panel.Quick) }) else null, ::show, run, Modifier.height(if (high) tall else height))
+                            }
                         }
                     }
                 }
@@ -220,19 +265,8 @@ private fun Keyboard(model: KeyboardViewModel, prefs: KeyboardPrefs, style: Keyb
 }
 
 private val SearchDone = EnterKey("Done", R.drawable.f7_checkmark_alt, action = true)
-
-/** Slides in from the right edge and pushes the keys together. It keeps its last page while it slides away. */
-@Composable
-private fun SidePanel(open: Boolean, panel: Panel, content: @Composable (Panel) -> Unit) {
-    val width by animateDpAsState(if (open) KeyMetrics.SidePanel else 0.dp, tween(220), label = "side")
-    var last by remember { mutableStateOf(panel) }
-    if (open) last = panel
-    if (width > 0.dp) {
-        Box(Modifier.width(width).clipToBounds()) {
-            Box(Modifier.align(Alignment.CenterStart).requiredWidth(KeyMetrics.SidePanel)) { content(last) }
-        }
-    }
-}
+private val SearchGifs = EnterKey("Search", R.drawable.f7_search, action = true)
+private val GifHeight = 92.dp
 
 /** The free side of a one-handed keyboard. Its arrow brings back the full width, as on iOS. */
 @Composable

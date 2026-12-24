@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.PointF
 import android.graphics.Rect
+import android.media.AudioRecord
 import android.os.Build
 import android.os.PersistableBundle
 import android.os.SystemClock
@@ -31,6 +32,11 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.lifecycle.ViewModelStore
 import com.mandalsuraj.hushpen.PhoneApplication
 import com.mandalsuraj.hushpen.PhoneRepository
+import com.mandalsuraj.hushpen.core.Gif
+import com.mandalsuraj.hushpen.core.GifFile
+import com.mandalsuraj.hushpen.core.GifPage
+import com.mandalsuraj.hushpen.core.GifSearchInterface
+import com.mandalsuraj.hushpen.ime.clipboard.ClipboardProvider
 import com.mandalsuraj.hushpen.ime.clipboard.ClipboardStore
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -40,6 +46,8 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.Base64
+import java.util.concurrent.CopyOnWriteArrayList
 
 @RunWith(AndroidJUnit4::class)
 class KeyboardSmokeTest {
@@ -68,6 +76,23 @@ class KeyboardSmokeTest {
             } finally {
                 runBlocking { microphone.stop() }
                 microphone.close { file.delete() }
+            }
+        }
+    }
+
+    @Test fun theMicrophoneKeepsItsSoundWhileNobodyReadsIt() {
+        enableKeyboard()
+        openEditor().use {
+            val record = Microphone.open(app)
+            try {
+                record.startRecording()
+                SystemClock.sleep(2_000)
+                val sound = ByteArray(Microphone.SAMPLE_RATE * 2 * 3)
+                val kept = record.read(sound, 0, sound.size, AudioRecord.READ_NON_BLOCKING) * 1000L / (Microphone.SAMPLE_RATE * 2)
+                assertTrue("Android kept $kept ms of 2000 ms.", kept > 1_700)
+            } finally {
+                record.stop()
+                record.release()
             }
         }
     }
@@ -190,15 +215,18 @@ class KeyboardSmokeTest {
         }
     }
 
-    @Test fun theVoiceKeyIsOneLetterWideAndSpaceKeepsFive() {
+    @Test fun spaceKeepsFiveLettersBesideTheVoiceKey() {
         enableKeyboard()
         openEditor().use { scenario ->
             reveal("Voice key")
             fun bounds(label: String) = Rect().also { nodes(label).first().getBoundsInScreen(it) }
-            // Android reports narrow keys up to 48 dp wide, so each key is compared with the letters right above it.
-            val voice = bounds("Voice key")
-            val above = bounds("m")
-            assertEquals("The voice key is as wide as the m.", above.left to above.right, voice.left to voice.right)
+            // Android reports a narrow key 48 dp wide, less what the next key covers. That moves the middle of a letter,
+            // but of each one alike, and not that of the wider keys below.
+            val letter = (bounds("n").exactCenterX() - bounds("z").exactCenterX()) / 5
+            fun letters(from: String, to: String) = (bounds(to).exactCenterX() - bounds(from).exactCenterX()) / letter
+            assertEquals("Space is five letters wide, and the voice key one and a quarter.", 3.125f, letters("Space", "Voice key"), .03f)
+            assertEquals("Return is as wide as the voice key.", 1.25f, letters("Voice key", "Return"), .03f)
+            assertEquals("Emoji is as wide as 123.", 1.25f, letters("Symbols", "Emoji"), .03f)
             val grown = 12 * app.resources.displayMetrics.density / 2
             assertEquals("Space starts under the x.", bounds("x").left.toFloat(), bounds("Space").left.toFloat(), grown)
             assertEquals("Space ends under the n.", bounds("n").right.toFloat(), bounds("Space").right.toFloat(), grown)
@@ -257,13 +285,43 @@ class KeyboardSmokeTest {
     @Test fun theGearChangesTheKeyboardWhileItStaysOpen() = withPrefs({ it.copy(numberRow = false) }) {
         enableKeyboard()
         openEditor().use { scenario ->
+            var height = 0
+            scenario.onActivity {
+                height = it.keyboardHeights.max()
+                it.keyboardHeights.clear()
+            }
             click("Keyboard settings")
+            reveal("Number Row")
+            scenario.onActivity { assertEquals("The app behind stays where it is.", emptySet<Int>(), it.keyboardHeights - height) }
             click("Number Row")
             waitFor("the saved setting") { app.repository.keyboardPrefs.value.numberRow }
             click("Keyboard settings")
             click("7")
             click("h")
             expectText(scenario, "7h")
+        }
+    }
+
+    @Test fun aClosedKeyboardOpensWithItsLettersInTheSameField() {
+        enableKeyboard()
+        openEditor().use { scenario ->
+            val manager = app.getSystemService(InputMethodManager::class.java)
+            fun closeAndOpen() {
+                scenario.onActivity { manager.hideSoftInputFromWindow(it.editor.windowToken, 0) }
+                waitFor("a hidden keyboard") { instrumentation.uiAutomation.windows.none { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } }
+                scenario.onActivity { manager.showSoftInput(it.editor, 0) }
+                waitFor("the letters") { nodes("Voice key").isNotEmpty() }
+            }
+            click("Keyboard settings")
+            reveal("Number Row")
+            closeAndOpen()
+            assertEquals(null, find("Number Row"))
+            click("Emoji")
+            click("Search Emoji")
+            click("p")
+            closeAndOpen()
+            click("Emoji")
+            reveal("Search Emoji")
         }
     }
 
@@ -413,6 +471,74 @@ class KeyboardSmokeTest {
             }
         } finally {
             file.delete()
+            instrumentation.runOnMainSync { manager.clearPrimaryClip() }
+        }
+    }
+
+    /** Answers in the place of KLIPY and writes down what it was asked. */
+    private class FakeGifs(private val asked: MutableList<String>) : GifSearchInterface, AutoCloseable {
+        override fun page(query: String, page: UInt): GifPage {
+            asked += query
+            val file = GifFile("film", Film.size.toUInt())
+            return GifPage(List(24) { Gif("$query$it", "${query.ifEmpty { "Popular" }} $it", 8u, 6u, null, file, file, null) }, more = false)
+        }
+
+        override fun file(url: String) = Film
+
+        override fun close() {
+            asked += "closed"
+        }
+
+        companion object {
+            /** Two pictures of 8 x 6 points, red and blue. */
+            val Film: ByteArray = Base64.getDecoder().decode(
+                "R0lGODlhCAAGAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAACAAGAAAIDgABCBxIsKDBgwgTDgwIACH5BAEKAAIALAAAAAAIAAYAgQAA/wAAAAAAAAAAAAgOAAEIHEiwoMGDCBMODAgAOw==",
+            )
+        }
+    }
+
+    @Test fun theGifSearchWaitsForAYesThenFindsSendsAndKeepsNothing() = withPrefs({ it.copy(gifs = false, clipboard = true) }) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return@withPrefs
+        enableKeyboard()
+        val asked = CopyOnWriteArrayList<String>()
+        val source = GifSource.open
+        val manager = app.getSystemService(ClipboardManager::class.java)
+        fun history() = ClipboardStore(app).use { it.page(0, 1_000).size }
+        GifSource.open = { FakeGifs(asked) }
+        try {
+            openEditor().use { scenario ->
+                click("Emoji")
+                click("GIFs")
+                reveal("GIF Search. $GIF_NOTICE")
+                assertTrue("Nothing is asked before the switch is on.", asked.isEmpty())
+                click("GIF Search. $GIF_NOTICE")
+                reveal("Popular 0")
+                click("Search KLIPY")
+                "cat".forEach { click("$it") }
+                reveal("cat 0")
+                click("Search")
+                waitFor("the page of the found GIFs") { nodes("c").isEmpty() && nodes("cat 0").isNotEmpty() }
+                assertEquals("The page shows what the row over the letters had.", 1, asked.count { it == "cat" })
+                click("cat 0")
+                waitFor("the GIF in the field") {
+                    var sent: ByteArray? = null
+                    scenario.onActivity { sent = it.picture }
+                    sent?.contentEquals(FakeGifs.Film) == true
+                }
+                val before = history()
+                scenario.onActivity { it.otherEditor.requestFocus() }
+                waitFor("the letters of the other field") { nodes("Voice key").isNotEmpty() }
+                click("Emoji")
+                click("GIFs")
+                click("Popular 0")
+                waitFor("a notice about the clipboard") { find("Image copied. Paste it in the app") != null }
+                scenario.onActivity { assertTrue(ClipboardProvider.passing(manager.primaryClip?.getItemAt(0)?.uri?.lastPathSegment.orEmpty())) }
+                SystemClock.sleep(1_000)
+                assertEquals("The clipboard history must not keep it.", before, history())
+            }
+            waitFor("a closed search") { asked.last() == "closed" }
+        } finally {
+            GifSource.open = source
             instrumentation.runOnMainSync { manager.clearPrimaryClip() }
         }
     }
@@ -762,6 +888,8 @@ class KeyboardSmokeTest {
     private fun nodes(label: String): List<AccessibilityNodeInfo> {
         val found = mutableListOf<AccessibilityNodeInfo>()
         fun search(node: AccessibilityNodeInfo) {
+            // Android's own copy can be older than what the keyboard shows.
+            if (!node.refresh()) return
             if (node.contentDescription?.toString() == label && node.isVisibleToUser) found.add(node)
             for (index in 0 until node.childCount) node.getChild(index)?.let(::search)
         }

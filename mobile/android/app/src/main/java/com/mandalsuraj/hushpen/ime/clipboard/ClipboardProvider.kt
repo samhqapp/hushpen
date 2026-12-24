@@ -2,6 +2,7 @@ package com.mandalsuraj.hushpen.ime.clipboard
 
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Context
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
@@ -11,7 +12,7 @@ import com.mandalsuraj.hushpen.ime.Stickers
 import java.io.File
 import java.io.FileNotFoundException
 
-/** Hands one copied picture or sticker to the app it is pasted into. Nothing else in the app's folders has a name it serves. */
+/** Hands one copied picture, sticker or GIF to the app it is pasted into. Nothing else in the app's folders has a name it serves. */
 class ClipboardProvider : ContentProvider() {
     override fun onCreate() = true
 
@@ -43,13 +44,23 @@ class ClipboardProvider : ContentProvider() {
     private fun file(uri: Uri): File? {
         val name = uri.lastPathSegment?.takeIf(::valid) ?: return null
         val app = context ?: return null
-        return File(if (name.startsWith("stk-")) Stickers.folder(app) else ClipboardStore.folder(app), name).takeIf(File::isFile)
+        val folder = when {
+            name.startsWith("stk-") -> Stickers.folder(app)
+            passing(name) -> gifs(app)
+            else -> ClipboardStore.folder(app)
+        }
+        return File(folder, name).takeIf(File::isFile)
     }
 
     companion object {
-        private val Name = Regex("(img|stk)-[0-9a-f]{32}\\.(png|gif|webp|heic|jpg)")
+        private val Name = Regex("(img|stk|gif)-[0-9a-f]{32}\\.(png|gif|webp|heic|jpg)")
 
         fun valid(name: String) = Name.matches(name)
+
+        /** A GIF of the search on its way to an app. KLIPY lets nobody keep one, so the clipboard history leaves it out. */
+        fun passing(name: String) = name.startsWith("gif-") && valid(name)
+
+        fun gifs(context: Context) = File(context.cacheDir, "gif")
 
         fun type(name: String) = when (name.substringAfterLast('.')) {
             "png" -> "image/png"

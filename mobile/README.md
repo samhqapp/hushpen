@@ -74,11 +74,23 @@ measured from iOS 27 on an iPhone 17 and an iPad Pro 11-inch.
 The phone never serves models to other devices. It can use a paired computer's
 model: `RemoteClient` in Rust and `RemoteScreen` in the app.
 
-The keyboard follows the iOS layout and feel. Its options live in Settings and
-in the `phone` preferences as `KeyboardPrefs` (`ime/KeyboardContract.kt`).
+The keyboard follows the iOS layout and feel: the iPhone's keys on a phone, the
+iPad's keys on a tablet. Its options live in Settings and in the `phone`
+preferences as `KeyboardPrefs` (`ime/KeyboardContract.kt`).
 When the keyboard opens it loads the selected speech model on a worker thread,
-unless the field is a password or the microphone is not allowed. The model stays loaded for the chosen minutes after the keyboard
-closes and is released at once on low memory.
+unless the field is a password or the microphone is not allowed. Loaded means
+that the whole model file is in memory: the core reads it in before it answers,
+so the first dictation does not wait for the storage. The model stays loaded
+for the chosen minutes after the keyboard closes and is released at once on low
+memory.
+
+The GIF search asks KLIPY from the phone, through Rust
+(`crates/hushpen-mobile/src/gifs.rs`). Set `HUSHPEN_KLIPY_KEY` to an app key
+from [KLIPY's Partner Panel](https://docs.klipy.com/getting-started) when you
+build. Without a key the keyboard and Settings do not show the search. With one
+it stays off until the user turns it on. KLIPY does not allow keeping its
+pictures: they stay in memory and go when the keyboard closes. Only a GIF that
+is sent becomes a file, for ten minutes, because the other app reads it there.
 
 For instrumentation, install the debug APK before staging fixtures with
 `adb shell run-as com.mandalsuraj.hushpen`. Put the spoken WAV at
@@ -196,10 +208,13 @@ edit the field without telling the keyboard, so after one second without a
 change it moves the cursor one character left and back to make the host send
 its real text. Only a fresh reading that is still unchanged after three
 seconds copies the text and shows a paste failure. Results expire after ten minutes.
-Typing or moving the cursor withdraws undo. iOS exposes no
-public enabled-keyboard identifier property. The app reads the extension's
-App Group heartbeat on return and checks active input modes when their
-descriptions identify Hushpen. Full Access is last observed state.
+Typing or moving the cursor withdraws undo.
+
+The app finds its keyboard in iOS's list of switched-on keyboards
+(`AppleKeyboards`, which Apple does not document) and asks
+`UIInputViewController` about Full Access (`Shared/KeyboardStatus.swift`).
+Apple promises neither to an app, so the sign that the keyboard leaves in the
+App Group each time it runs counts too, for one day.
 
 Cleanup is off by default and uses the available on-device
 [Foundation Models system model](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel).
@@ -212,8 +227,9 @@ for the unsigned archive check and the owner's App Store Connect steps.
 ## Idle work
 
 Both keyboards use the Rust dictation deadline instead of repeated ticks.
-Android cancels its deadline and releases local capture and speech on hide.
-A low-memory callback releases the speech model.
+Android cancels its deadline and releases local capture on hide. The speech
+model stays for the minutes chosen in the keyboard settings; a low-memory
+callback releases it at once.
 
 iOS opens its audio session only for recording. ActivityKit lifecycle logic
 tracks the active flow and ends at completion, cancellation, failure, or expiry.

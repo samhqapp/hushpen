@@ -67,6 +67,13 @@ class ClipPolicyTest {
         assertFalse(ClipboardProvider.valid(name.replace("img-", "stk-").replace(".png", ".tmp")))
     }
 
+    @Test fun onlyAGifOfTheSearchStaysOutOfTheClipboardHistory() {
+        val name = "gif-${ClipPolicy.hash("x").take(32)}.gif"
+        assertTrue(ClipboardProvider.valid(name) && ClipboardProvider.passing(name))
+        assertFalse(ClipboardProvider.passing(name.replace("gif-", "img-")))
+        assertFalse("A name that another app chose.", ClipboardProvider.passing("gif-of-a-cat"))
+    }
+
     @Test fun eachCopyCountsOnce() {
         assertTrue(ClipPolicy.isNew(copiedMs = 5, seenMs = 0))
         assertFalse("A deleted clip must not come back on the next open.", ClipPolicy.isNew(copiedMs = 5, seenMs = 5))

@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
@@ -53,6 +54,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -67,6 +69,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mandalsuraj.hushpen.R
@@ -74,20 +78,54 @@ import com.mandalsuraj.hushpen.ui.edgeFade
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val TitleHeight = 21.dp
-private val SectionGap = 14.dp
 private val CategoryPitch = 38.dp
-private val EdgePadding = 3.dp
 internal val ResultsHeight = 46.dp
+
+/** What Apple sizes in its own way on an iPhone and on an iPad. */
+@Immutable
+private class EmojiSizes(
+    /** The title over a section, the room for it, and how far from the side it starts. */
+    val title: TextUnit, val titleHeight: Dp, val titleInset: Dp,
+    /** The room beside the first column, and after the last column of a section. */
+    val edge: Dp, val sectionGap: Dp,
+    /** An icon along the bottom, and the circle behind the chosen one. */
+    val icon: Dp, val circle: Dp,
+    /** An emoji that the search found. */
+    val found: DpSize,
+) {
+    companion object {
+        val Phone = EmojiSizes(12.sp, 21.dp, 12.dp, 3.dp, 14.dp, 20.dp, 30.dp, DpSize(47.dp, 40.dp))
+        val Pad = EmojiSizes(18.sp, 28.dp, 23.dp, 12.dp, 28.dp, 24.dp, 44.dp, DpSize(53.dp, 46.dp))
+
+        fun of(board: Board) = if (board.metrics.pad == null) Phone else Pad
+    }
+}
+
+/** An iPad shows its emoji in one size, in as many rows as there is room for. */
+private val PadEmoji = DpSize(62.dp, 60.dp)
+
+/** A phone on its side gets fewer rows, not rows too small for a finger. */
+private val SmallestEmoji = 35.dp
+
+internal enum class EmojiPage { Emoji, Stickers, Gifs }
 
 /** The emoji page of one text field. It keeps its place while the letters are up. */
 @Stable
 internal class EmojiState {
     /** Null shows the panel. Text, even empty, shows the search with the letters under it. */
     var query by mutableStateOf<String?>(null)
-    var sections by mutableStateOf<List<EmojiSection>>(emptyList())
-    var stickers by mutableStateOf(false)
+    var sections by mutableStateOf(EmojiData.loaded)
+    var page by mutableStateOf(EmojiPage.Emoji)
+
+    /** What the GIF page shows. Nothing means what is popular now. */
+    var words by mutableStateOf("")
     val scroll = LazyListState()
+
+    /** Puts the letters away. The GIFs that were found stay. */
+    fun done() {
+        if (page == EmojiPage.Gifs) query?.let { words = it.trim() }
+        query = null
+    }
 }
 
 private class EmojiColumn(val section: Int, val items: List<Emoji>, val last: Boolean, val wide: Boolean)
@@ -117,9 +155,11 @@ internal fun EmojiPanel(board: Board, model: KeyboardViewModel, emoji: EmojiStat
         }
     }
     val appear by animateFloatAsState(if (sections.isEmpty()) 0f else 1f, tween(150), label = "emoji")
+    val pad = board.metrics.pad != null
+    val sizes = EmojiSizes.of(board)
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val room = maxHeight - board.metrics.rowHeight - TitleHeight
-        val rows = (room / (board.metrics.rowHeight * .715f)).let { Math.round(it) }.coerceIn(2, 8)
+        val room = maxHeight - board.metrics.rowHeight - sizes.titleHeight
+        val rows = (room / if (pad) PadEmoji.height else maxOf(board.metrics.rowHeight * .715f, SmallestEmoji)).let { Math.round(it) }.coerceIn(2, 8)
         val cell = room / rows
         val columns = remember(sections, rows) {
             sections.flatMapIndexed { index, section ->
@@ -128,23 +168,28 @@ internal fun EmojiPanel(board: Board, model: KeyboardViewModel, emoji: EmojiStat
             }
         }
         val firsts = remember(columns) { sections.indices.map { section -> columns.indexOfFirst { it.section == section } } }
-        val current by remember(columns) { derivedStateOf { if (emoji.stickers) -1 else columns.getOrNull(emoji.scroll.firstVisibleItemIndex + 1)?.section ?: 0 } }
+        val pages = if (GifSource.open == null) listOf(EmojiPage.Stickers) else listOf(EmojiPage.Stickers, EmojiPage.Gifs)
+        val current by remember(columns) {
+            derivedStateOf { if (emoji.page != EmojiPage.Emoji) pages.indexOf(emoji.page) else pages.size + (columns.getOrNull(emoji.scroll.firstVisibleItemIndex + 1)?.section ?: 0) }
+        }
         Column(Modifier.fillMaxSize().graphicsLayer { alpha = appear }) {
-            if (emoji.stickers) {
+            if (emoji.page == EmojiPage.Stickers) {
                 StickerPage(board, model, Modifier.weight(1f))
+            } else if (emoji.page == EmojiPage.Gifs) {
+                GifGrid(board, model, emoji.words, Modifier.weight(1f))
             } else {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     LazyRow(
-                        Modifier.fillMaxSize().padding(top = TitleHeight).edgeFade(emoji.scroll, vertical = false),
+                        Modifier.fillMaxSize().padding(top = sizes.titleHeight).edgeFade(emoji.scroll, vertical = false),
                         state = emoji.scroll,
-                        contentPadding = PaddingValues(horizontal = EdgePadding),
+                        contentPadding = PaddingValues(horizontal = sizes.edge),
                     ) {
                         items(columns, contentType = { it.wide }) { column ->
-                            Column(Modifier.padding(end = if (column.last) SectionGap else 0.dp).then(if (column.wide) Modifier.width(IntrinsicSize.Max) else Modifier)) {
+                            Column(Modifier.padding(end = if (column.last) sizes.sectionGap else 0.dp).then(if (column.wide) Modifier.width(IntrinsicSize.Max) else Modifier)) {
                                 column.items.forEach { item ->
                                     EmojiCell(
                                         board, item, tones[item.text] ?: item.text, cell,
-                                        if (column.wide) Modifier.fillMaxWidth().height(cell).padding(horizontal = 9.dp) else Modifier.size(cell * 1.19f, cell),
+                                        if (column.wide) Modifier.fillMaxWidth().height(cell).padding(horizontal = 9.dp) else Modifier.size(if (pad) PadEmoji.width else cell * 1.19f, cell),
                                         { model.setEmojiTone(item.text, it) },
                                     ) { pick(board, model, it, learns) }
                                 }
@@ -155,9 +200,9 @@ internal fun EmojiPanel(board: Board, model: KeyboardViewModel, emoji: EmojiStat
                         val from = firsts[index]
                         val to = firsts.getOrNull(index + 1)?.minus(1) ?: columns.lastIndex
                         Text(
-                            section.title.uppercase(), color = style.hint, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false,
+                            section.title.uppercase(), color = style.title, fontSize = sizes.title, lineHeight = sizes.title * 1.25f, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false,
                             modifier = Modifier.padding(top = 3.dp).graphicsLayer {
-                                val x = titleAt(emoji.scroll.layoutInfo.visibleItemsInfo, from, to, size.width, 12.dp.toPx())
+                                val x = titleAt(emoji.scroll.layoutInfo.visibleItemsInfo, from, to, size.width, sizes.titleInset.toPx())
                                 alpha = if (x == null) 0f else 1f
                                 translationX = x ?: 0f
                             },
@@ -172,12 +217,13 @@ internal fun EmojiPanel(board: Board, model: KeyboardViewModel, emoji: EmojiStat
                         board.feedback.key()
                         if (awaitLift(touch, id)) letters()
                     },
-                ) { KeyLabel("ABC", style.label, board.metrics.wordSize) }
-                Categories(board, sections, current, emoji, Modifier.weight(7.5f)) { index ->
-                    emoji.stickers = false
+                ) { if (pad) KeyLabel("A B C", style.label, sizes.title) else KeyLabel("ABC", style.label, board.metrics.wordSize) }
+                Categories(board, pages, sections, current, { emoji.page = it }, Modifier.weight(if (pad) 8.5f else 7.5f)) { index ->
+                    emoji.page = EmojiPage.Emoji
                     scope.launch { emoji.scroll.scrollToItem(firsts[index]) }
                 }
                 BackspaceKey(board, weight = 1.25f, lead = 0f, fill = Color.Transparent)
+                if (pad) PadTap(board, "Hide keyboard", R.drawable.f7_keyboard_chevron_compact_down, 1.5f, null, Color.Transparent) { board.actions.pad(PadKey.Hide) }
             }
         }
     }
@@ -191,27 +237,33 @@ internal fun titleAt(shown: List<LazyListItemInfo>, from: Int, to: Int, width: F
     return minOf(maxOf(start.toFloat(), 0f) + inset, maxOf(end - width - inset, start.toFloat() + inset - width))
 }
 
+/** The [pages] with pictures come first, then the sections of the emoji. */
 @Composable
-private fun Categories(board: Board, sections: List<EmojiSection>, current: Int, emoji: EmojiState, modifier: Modifier, go: (Int) -> Unit) {
+private fun Categories(board: Board, pages: List<EmojiPage>, sections: List<EmojiSection>, current: Int, open: (EmojiPage) -> Unit, modifier: Modifier, go: (Int) -> Unit) {
     val scroll = rememberScrollState()
     BoxWithConstraints(modifier.fillMaxHeight()) {
-        val pitch = (maxWidth / (sections.size + 1)).coerceAtLeast(CategoryPitch)
+        val pitch = (maxWidth / (pages.size + sections.size)).coerceAtLeast(CategoryPitch)
         val step = with(LocalDensity.current) { pitch.roundToPx() }
         LaunchedEffect(current, step) {
-            // The sticker page is the first icon and has the number -1. The chosen icon comes into view when it is outside.
-            val left = (current + 1) * step
+            // The chosen icon comes into view when it is outside.
+            val left = current * step
             if (left < scroll.value) scroll.animateScrollTo((left - step / 2).coerceAtLeast(0))
             else if (left + step > scroll.value + scroll.viewportSize) scroll.animateScrollTo(left + step * 3 / 2 - scroll.viewportSize)
         }
+        if (sections.isEmpty()) return@BoxWithConstraints
         Row(Modifier.fillMaxSize().edgeFade(scroll, vertical = false).horizontalScroll(scroll)) {
-            if (sections.isNotEmpty()) CategoryIcon(board, "Stickers", R.drawable.f7_sticker, current < 0, pitch) { emoji.stickers = true }
-            sections.forEachIndexed { index, section -> CategoryIcon(board, section.title, section.icon, current == index, pitch) { go(index) } }
+            pages.forEachIndexed { index, page ->
+                if (page == EmojiPage.Gifs) CategoryIcon(board, "GIFs", 0, current == index, pitch, "GIF") { open(page) }
+                else CategoryIcon(board, "Stickers", R.drawable.f7_sticker, current == index, pitch) { open(page) }
+            }
+            sections.forEachIndexed { index, section -> CategoryIcon(board, section.title, section.icon, current == pages.size + index, pitch) { go(index) } }
         }
     }
 }
 
+/** Without an [icon] it shows its [sign]. */
 @Composable
-private fun CategoryIcon(board: Board, title: String, icon: Int, chosen: Boolean, width: Dp, onClick: () -> Unit) {
+private fun CategoryIcon(board: Board, title: String, icon: Int, chosen: Boolean, width: Dp, sign: String = ":)", onClick: () -> Unit) {
     val style = board.style
     Box(
         Modifier
@@ -229,17 +281,30 @@ private fun CategoryIcon(board: Board, title: String, icon: Int, chosen: Boolean
             },
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(30.dp).background(if (chosen) style.tab else Color.Transparent, CircleShape), contentAlignment = Alignment.Center) {
-            val tint = if (chosen) style.label else style.hint
-            if (icon == 0) KeyLabel(":)", tint, 16.sp) else Icon(painterResource(icon), contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+        val sizes = EmojiSizes.of(board)
+        Box(Modifier.size(sizes.circle).background(if (chosen) style.tab else Color.Transparent, CircleShape), contentAlignment = Alignment.Center) {
+            val tint = if (chosen) style.tabIcon else style.otherTab
+            if (icon == 0) KeyLabel(sign, tint, (sizes.icon.value * if (sign.length > 2) .65f else .8f).sp)
+            else Icon(painterResource(Filled[icon].takeIf { style.dark } ?: icon), contentDescription = null, tint = tint, modifier = Modifier.size(sizes.icon))
         }
     }
 }
+
+/** Apple fills these icons in Dark. The others look the same in both. */
+private val Filled = mapOf(
+    R.drawable.f7_smiley to R.drawable.f7_smiley_fill,
+    R.drawable.ms_fastfood to R.drawable.ms_fastfood_fill,
+    R.drawable.ms_sports_soccer to R.drawable.ms_sports_soccer_fill,
+    R.drawable.ms_emoji_transportation to R.drawable.ms_emoji_transportation_fill,
+    R.drawable.ms_emoji_objects to R.drawable.ms_emoji_objects_fill,
+    R.drawable.ms_flag to R.drawable.ms_flag_fill,
+)
 
 /** Tap types it. Hold offers its skin tones, and the finger slides to one as on the letter keys. */
 @Composable
 private fun EmojiCell(board: Board, emoji: Emoji, shown: String, cell: Dp, modifier: Modifier, tone: (String) -> Unit, pick: (String) -> Unit) {
     val touch = remember { KeyTouch() }
+    val place = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val scope = rememberCoroutineScope()
     val pop = remember { Animatable(1f) }
     val chosen by rememberUpdatedState(shown)
@@ -252,10 +317,7 @@ private fun EmojiCell(board: Board, emoji: Emoji, shown: String, cell: Dp, modif
     }
     Box(
         modifier
-            .onGloballyPositioned {
-                touch.cell = it.boundsInRoot()
-                touch.key = touch.cell
-            }
+            .onGloballyPositioned { place[0] = it }
             .clearAndSetSemantics {
                 contentDescription = emoji.name
                 role = Role.Button
@@ -270,6 +332,9 @@ private fun EmojiCell(board: Board, emoji: Emoji, shown: String, cell: Dp, modif
                         } catch (_: PointerEventTimeoutCancellationException) {
                             val variants = emoji.variants
                             if (variants.isNotEmpty()) {
+                                // Measured only here. In a scroll every emoji has a new place on each frame.
+                                touch.cell = place[0]?.boundsInRoot() ?: return@awaitEachGesture
+                                touch.key = touch.cell
                                 choose(board, touch, down.id, Choices(variants, variants.indexOf(chosen).coerceAtLeast(0)))
                                 touch.pending?.let {
                                     tone(it)
@@ -291,7 +356,8 @@ private fun EmojiCell(board: Board, emoji: Emoji, shown: String, cell: Dp, modif
         contentAlignment = Alignment.Center,
     ) {
         KeyLabel(
-            shown, board.style.label, if (emoji.face) 15.sp else (cell.value * .725f).sp,
+            // Never bigger than the emoji of an iPad.
+            shown, board.style.label, if (emoji.face) 15.sp else minOf(cell.value * .725f, 42f).sp,
             Modifier.graphicsLayer {
                 scaleX = pop.value
                 scaleY = pop.value
@@ -300,12 +366,20 @@ private fun EmojiCell(board: Board, emoji: Emoji, shown: String, cell: Dp, modif
     }
 }
 
-/** The search field, in the place of the tools while the emoji are open. */
+/** The search field, in the place of the tools while the emoji are open. For GIFs it works once their search is on. */
 @Composable
-internal fun RowScope.EmojiField(board: Board, emoji: EmojiState) {
+internal fun RowScope.EmojiField(board: Board, emoji: EmojiState, gifs: Boolean) {
     val style = board.style
-    val query = emoji.query
-    val open = { if (emoji.query == null) emoji.query = "" }
+    // KLIPY asks for its name in this place.
+    val name = if (emoji.page == EmojiPage.Gifs) "Search KLIPY" else "Search Emoji"
+    val enabled = emoji.page != EmojiPage.Gifs || gifs
+    val typing = emoji.query != null
+    val text = emoji.query ?: if (emoji.page == EmojiPage.Gifs) emoji.words else ""
+    val open = { if (emoji.query == null) emoji.query = text }
+    val close = {
+        emoji.query = null
+        emoji.words = ""
+    }
     Row(
         Modifier.weight(1f).padding(start = 2.dp).height(36.dp).background(style.field, RoundedCornerShape(13.dp)),
         verticalAlignment = Alignment.CenterVertically,
@@ -314,34 +388,35 @@ internal fun RowScope.EmojiField(board: Board, emoji: EmojiState) {
             Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .actionSemantics(if (query.isNullOrEmpty()) "Search Emoji" else "Search Emoji, $query", true, open)
+                .actionSemantics(if (text.isEmpty()) name else "$name, $text", enabled, open)
                 .clip(RoundedCornerShape(13.dp))
-                .clickable(remember { MutableInteractionSource() }, indication = null) {
-                    if (query == null) board.feedback.key()
+                .clickable(remember { MutableInteractionSource() }, indication = null, enabled = enabled) {
+                    if (!typing) board.feedback.key()
                     open()
                 }
                 .padding(start = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(painterResource(R.drawable.f7_search), contentDescription = null, tint = style.hint, modifier = Modifier.size(19.dp))
+            val hint = if (enabled) style.hint else style.hint.copy(alpha = style.hint.alpha / 2)
+            Icon(painterResource(R.drawable.f7_search), contentDescription = null, tint = hint, modifier = Modifier.size(19.dp))
             Spacer(Modifier.width(6.dp))
-            if (query.isNullOrEmpty()) {
-                if (query != null) Caret(style.action)
-                Text("Search Emoji", color = style.hint, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (text.isEmpty()) {
+                if (typing) Caret(style.action)
+                Text(name, color = hint, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             } else {
-                Text(query, color = style.label, fontSize = 17.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.StartEllipsis, modifier = Modifier.weight(1f, fill = false))
-                Caret(style.action)
+                Text(text, color = style.label, fontSize = 17.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.StartEllipsis, modifier = Modifier.weight(1f, fill = false))
+                if (typing) Caret(style.action)
             }
         }
-        if (query != null) {
+        if (typing || text.isNotEmpty()) {
             Box(
                 Modifier
                     .width(40.dp)
                     .fillMaxHeight()
-                    .actionSemantics("Close the search", true) { emoji.query = null }
+                    .actionSemantics("Close the search", true, close)
                     .clickable(remember { MutableInteractionSource() }, indication = null) {
                         board.feedback.key()
-                        emoji.query = null
+                        close()
                     },
                 contentAlignment = Alignment.Center,
             ) { Icon(painterResource(R.drawable.f7_xmark_circle_fill), contentDescription = null, tint = style.hint, modifier = Modifier.size(19.dp)) }
@@ -361,22 +436,24 @@ private fun Caret(color: Color) {
     Box(Modifier.padding(horizontal = 1.dp).size(2.dp, 20.dp).background(if (on) color else Color.Transparent))
 }
 
-/** What the search found, in one row over the letters. Before the first letter it offers the recent ones. */
+/** What the search found, in one row: over the letters, on an iPad beside the field. Before the first letter it offers the recent ones, or the first smileys. */
 @Composable
-internal fun EmojiResults(board: Board, model: KeyboardViewModel, emoji: EmojiState, learns: Boolean) {
+internal fun EmojiResults(board: Board, model: KeyboardViewModel, emoji: EmojiState, learns: Boolean, modifier: Modifier) {
+    val sizes = EmojiSizes.of(board)
     val query = emoji.query.orEmpty()
     val tones by model.emojiTones.collectAsState()
     val found = remember(query, emoji.sections) {
-        if (query.isBlank()) (if (learns) model.recentEmoji.value else emptyList()).map { Emoji(it) } else EmojiData.search(emoji.sections, query)
+        if (query.isNotBlank()) return@remember EmojiData.search(emoji.sections, query)
+        (if (learns) model.recentEmoji.value else emptyList()).map { Emoji(it) }.ifEmpty { emoji.sections.firstOrNull()?.items.orEmpty().take(24) }
     }
     val scroll = remember(query) { LazyListState() }
-    Box(Modifier.fillMaxWidth().height(ResultsHeight), contentAlignment = Alignment.Center) {
+    Box(modifier.height(ResultsHeight), contentAlignment = Alignment.Center) {
         if (found.isEmpty() && query.isNotBlank()) Text("No Emoji Found", color = board.style.hint, fontSize = 15.sp)
-        LazyRow(Modifier.fillMaxSize().edgeFade(scroll, vertical = false), state = scroll, contentPadding = PaddingValues(horizontal = EdgePadding)) {
+        LazyRow(Modifier.fillMaxSize().edgeFade(scroll, vertical = false), state = scroll, contentPadding = PaddingValues(horizontal = sizes.edge)) {
             items(found, key = { it.text }) { item ->
                 EmojiCell(
-                    board, item, tones[item.text] ?: item.text, 40.dp,
-                    Modifier.height(ResultsHeight).then(if (item.face) Modifier.padding(horizontal = 9.dp) else Modifier.width(47.dp)),
+                    board, item, tones[item.text] ?: item.text, sizes.found.height,
+                    Modifier.height(ResultsHeight).then(if (item.face) Modifier.padding(horizontal = 9.dp) else Modifier.width(sizes.found.width)),
                     { model.setEmojiTone(item.text, it) },
                 ) { pick(board, model, it, learns) }
             }

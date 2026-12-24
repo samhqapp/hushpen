@@ -353,7 +353,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     suspend fun startLive(wav: File, onPartial: (String) -> Unit): ULong = withContext(Dispatchers.IO) {
         initialize()
-        check(localSpeech()) { "Live preview needs the model on this phone." }
+        check(localSpeech()) { "Live preview needs a speech model on this device." }
         speech.withLock {
             val model = mutableSelected.value
             loadSpeech(model)

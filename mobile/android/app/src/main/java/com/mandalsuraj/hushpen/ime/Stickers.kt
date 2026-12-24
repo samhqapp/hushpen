@@ -8,6 +8,7 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
+import android.util.LruCache
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.PickVisualMediaRequest
@@ -44,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -78,8 +80,24 @@ object Stickers {
     const val MAX_PICK = 20
     private val mutableItems = MutableStateFlow<List<File>>(emptyList())
     val items: StateFlow<List<File>> = mutableItems
+    private val stills = object : LruCache<String, ImageBitmap>(8 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ImageBitmap) = value.asAndroidBitmap().allocationByteCount
+    }
 
     fun folder(context: Context) = File(context.filesDir, "stickers")
+
+    /** The small picture of a sticker, when it is still in memory. */
+    fun kept(file: File): ImageBitmap? = stills[file.name]
+
+    suspend fun still(file: File): ImageBitmap? = kept(file) ?: withContext(Dispatchers.IO) {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        val options = BitmapFactory.Options().apply { inSampleSize = ClipPolicy.sampleSize(bounds.outWidth, bounds.outHeight, 200) }
+        BitmapFactory.decodeFile(file.path, options)?.asImageBitmap()?.also { stills.put(file.name, it) }
+    }
+
+    /** Frees the pictures while the keyboard is closed. */
+    fun trim() = stills.evictAll()
 
     suspend fun load(context: Context) = withContext(Dispatchers.IO) {
         mutableItems.value = folder(context).listFiles { file -> file.name.startsWith("stk-") && !file.name.endsWith(".tmp") }.orEmpty().sortedByDescending { it.lastModified() }
@@ -204,24 +222,17 @@ internal fun StickerPage(board: Board, model: KeyboardViewModel, modifier: Modif
                 }
             } else {
                 Tile(board, "Sticker", { chosen = file }, { if (chosen != null) chosen = null else model.sendSticker(file) }) {
-                    val image by produceState<ImageBitmap?>(null, file) { value = withContext(Dispatchers.IO) { still(file) } }
+                    val image by produceState(Stickers.kept(file), file) { value = Stickers.still(file) }
                     image?.let { Image(it, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(5.dp)) }
                 }
             }
         }
         if (stickers.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                Text("Add pictures and GIFs from your phone. They stay on it until you send one.", color = style.hint, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp))
+                Text("Add your own pictures and GIFs. They stay on this device until you send one.", color = style.hint, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp))
             }
         }
     }
-}
-
-private fun still(file: File): ImageBitmap? {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeFile(file.path, bounds)
-    val options = BitmapFactory.Options().apply { inSampleSize = ClipPolicy.sampleSize(bounds.outWidth, bounds.outHeight, 200) }
-    return BitmapFactory.decodeFile(file.path, options)?.asImageBitmap()
 }
 
 @Composable

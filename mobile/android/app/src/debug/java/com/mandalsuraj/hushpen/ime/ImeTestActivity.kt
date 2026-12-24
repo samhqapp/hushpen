@@ -27,6 +27,9 @@ class ImeTestActivity : ComponentActivity() {
     var picture: ByteArray? = null
         private set
 
+    /** Every height of the keyboard this page had to make room for. */
+    val keyboardHeights = mutableSetOf<Int>()
+
     private var sliding = false
 
     /** False while the keyboard slides in: it already reports its final place, but a touch lands on another key. */
@@ -46,6 +49,10 @@ class ImeTestActivity : ComponentActivity() {
                 sliding = false
             }
         })
+        ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
+            keyboardHeights += insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            ViewCompat.onApplyWindowInsets(view, insets)
+        }
         editor = EditText(this).apply {
             id = R.id.test_editor
             hint = "IME test editor"

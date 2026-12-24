@@ -49,6 +49,7 @@ class KeyboardPrefsTest {
             soundVolume = 80, symbolHints = true, layout = KeyLayout.Azerty, pins = listOf(ToolbarItem.Edit, ToolbarItem.ReadAloud),
             cue = true, maxMinutes = 15, muteOthers = true, livePreview = false, clipboard = false, clipImages = false,
             clipMaxItems = 500, clipMaxAgeDays = 0, noiseSuppressor = true, autoGain = true, echoCanceler = true, inputGain = 200,
+            gifs = true,
         )
         val store = FakePreferences()
         prefs.write(store.edit()).commit()
@@ -73,15 +74,34 @@ class KeyboardPrefsTest {
             assertTrue(page.rows[1].size in 9..10)
             assertEquals(7, page.rows[2].size)
             assertEquals(page.rows.flatten().size, page.rows.flatten().distinct().size)
-            assertEquals(page.rows[0][0].uppercase(), page.upper[0][0])
+            assertTrue(page.rows[0].all { it.high == it.low.uppercase() })
         }
-        assertEquals("z", KeyboardLayout.letters(KeyLayout.Qwertz).rows[0][5])
-        assertEquals("a", KeyboardLayout.letters(KeyLayout.Azerty).rows[0][0])
+        assertEquals("z", KeyboardLayout.letters(KeyLayout.Qwertz).rows[0][5].low)
+        assertEquals("a", KeyboardLayout.letters(KeyLayout.Azerty).rows[0][0].low)
         assertEquals("1", KeyboardLayout.hint(0, 0, digits = true, symbols = false))
         assertNull(KeyboardLayout.hint(0, 0, digits = false, symbols = true))
         assertEquals("@", KeyboardLayout.hint(1, 0, digits = false, symbols = true))
         assertEquals("*", KeyboardLayout.hint(2, 0, digits = false, symbols = true))
         assertNull(KeyboardLayout.hint(2, 9, digits = true, symbols = true))
+    }
+
+    @Test fun everyTabletKeyHasTheSignThatStandsOnIt() {
+        for (layout in KeyLayout.entries) {
+            val rows = KeyboardLayout.pad(KeyboardLayout.letters(layout), digits = true)
+            assertTrue(layout.name, rows.all { row -> row.signs.size >= row.keys.size })
+            assertEquals(listOf(",", "."), rows[2].keys.takeLast(2).map { it.low })
+            assertEquals(listOf("!", "?"), rows[2].signs.subList(rows[2].keys.size - 2, rows[2].keys.size))
+        }
+        assertTrue("The number row has the digits already.", KeyboardLayout.pad(KeyboardLayout.letters(KeyLayout.Qwerty), digits = false)[0].signs.isEmpty())
+        for (more in listOf(false, true)) for (numberRow in listOf(false, true)) {
+            val rows = KeyboardLayout.padSigns(more, numberRow)
+            assertEquals(listOf(10, 9, 9), rows.map { it.keys.size })
+            assertTrue(rows.all { it.signs.isEmpty() || it.signs.size == it.keys.size })
+        }
+    }
+
+    @Test fun aClosedKeyboardDoesNotCountAsLowMemory() {
+        assertEquals(listOf(10, 15, 40, 60, 80), listOf(5, 10, 15, 20, 40, 60, 80).filter(::lowMemory))
     }
 
     @Test fun soundVolumeAndReadAloudErrors() {
@@ -97,13 +117,13 @@ class KeyboardPrefsTest {
     }
 
     @Test fun deletingAWordKeepsEmojiWhole() {
-        val long = "🌍" + "a".repeat(63)
-        val seen = long.takeLast(WORD_LOOKBACK)
-        assertTrue(seen.first().isLowSurrogate())
-        assertEquals(long.codePointCount(0, long.length), lastWordPoints(seen))
-        assertEquals(5, lastWordPoints("hello word "))
-        assertEquals(2, lastWordPoints("hi 🌍🎉"))
-        assertEquals(3, lastWordPoints("   "))
+        val long = "🌍" + "a".repeat(WORD_LOOKBACK - 1)
+        assertTrue("The cut falls inside the emoji.", long.takeLast(WORD_LOOKBACK).first().isLowSurrogate())
+        assertEquals("a".repeat(WORD_LOOKBACK - 1), lastWord(long))
+        assertEquals("word ", lastWord("hello word "))
+        assertEquals("🌍🎉", lastWord("hi 🌍🎉"))
+        assertEquals("   ", lastWord("   "))
+        assertEquals("", lastWord(""))
     }
 
     @Test fun finishOnlyStopsListeningAndBusyWorkRefusesANewStart() {
@@ -148,14 +168,23 @@ class KeyboardPrefsTest {
         val secret = listOf(
             text or InputType.TYPE_TEXT_VARIATION_PASSWORD, text or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
             text or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD, InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD,
+            // An app that leaves the class out.
+            InputType.TYPE_TEXT_VARIATION_PASSWORD,
         )
         secret.forEach {
             assertTrue(EditorTraits.password(it))
             assertFalse(EditorTraits.learns(it, 0))
         }
-        assertFalse(EditorTraits.password(InputType.TYPE_CLASS_PHONE))
+        listOf(InputType.TYPE_NULL, InputType.TYPE_CLASS_PHONE, InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED).forEach { assertFalse(EditorTraits.password(it)) }
         assertTrue(EditorTraits.learns(text, EditorInfo.IME_ACTION_SEND))
         assertFalse(EditorTraits.learns(text, EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING))
+    }
+
+    @Test fun aNameFieldWithoutAClassIsStillText() {
+        // What Google's Contacts asks for: a person's name with capital words, and no class.
+        assertTrue(EditorTraits.text(InputType.TYPE_TEXT_VARIATION_PERSON_NAME or InputType.TYPE_TEXT_FLAG_CAP_WORDS))
+        // The same bits mean a decimal point here.
+        assertFalse(EditorTraits.text(InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL))
     }
 
     @Test fun tabletsStartAtSixHundred() {

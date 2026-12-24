@@ -1,8 +1,14 @@
 package com.mandalsuraj.hushpen.ime
 
-internal class LetterPage(val rows: List<List<String>>) {
-    val upper: List<List<String>> = rows.map { keys -> keys.map(KeyboardLayout::upper) }
+/** What a key types, without and with shift. */
+internal data class KeyText(val low: String, val high: String = low)
+
+internal class LetterPage(rows: List<List<String>>) {
+    val rows: List<List<KeyText>> = rows.map { keys -> keys.map { KeyText(it, KeyboardLayout.upper(it)) } }
 }
+
+/** A row of an iPad keyboard. The [signs] stand over the keys, and pulling a key down types its sign. */
+internal class PadRow(val keys: List<KeyText>, val signs: List<String> = emptyList())
 
 /** What a held key offers. [start] sits over the key and is typed when the finger lifts without moving. */
 internal class Choices(val items: List<String>, val start: Int) {
@@ -23,19 +29,38 @@ internal object KeyboardLayout {
     private val Qwerty = LetterPage(listOf(row("qwertyuiop"), row("asdfghjkl"), row("zxcvbnm")))
     private val Qwertz = LetterPage(listOf(row("qwertzuiop"), row("asdfghjkl"), row("yxcvbnm")))
     private val Azerty = LetterPage(listOf(row("azertyuiop"), row("qsdfghjklm"), row("wxcvbn'")))
-    val Lower = Qwerty.rows
-    val Upper = Qwerty.upper
     val Numbers = listOf(row("1234567890"), row("-/:;()\$&@\""), row(".,?!'"))
     val More = listOf(row("[]{}#%^*+="), row("_\\|~<>€£¥•"), row(".,?!'"))
     val Digits = Numbers[0]
+    val NumberRow = plain(Digits)
     private val MiddleSymbols = row("@#\$_&-+()/")
     private val BottomSymbols = row("*\"':;!?")
+
+    // Read off an iPad's keyboard. A French middle row has ten letters, so the last sign is only for it.
+    private val PadSigns = listOf(Digits, row("@#\$&*()'\"_"), row("%-+=/;:!?"))
+    private val PadNumbers = listOf(row("@#\$&*()'\""), row("%-+=/;:,."))
+    private val PadMore = listOf(row("€£¥_^[]{}"), row("§|~…\\<>!?"))
+    val PadStops = plain(row(",."))
 
     fun letters(layout: KeyLayout) = when (layout) {
         KeyLayout.Qwerty -> Qwerty
         KeyLayout.Qwertz -> Qwertz
         KeyLayout.Azerty -> Azerty
     }
+
+    /** The letters of an iPad. With a number row over them the first row needs no digits of its own. */
+    fun pad(letters: LetterPage, digits: Boolean): List<PadRow> = letters.rows.mapIndexed { index, keys ->
+        PadRow(if (index == 2) keys + PadStops else keys, if (index == 0 && !digits) emptyList() else PadSigns[index])
+    }
+
+    /** The signs of an iPad: digits, then two rows. With a number row over them the digits make room for more signs. */
+    fun padSigns(more: Boolean, numberRow: Boolean): List<PadRow> = listOf(
+        PadRow(if (numberRow) plain(More[if (more) 1 else 0]) else NumberRow),
+        if (more) PadRow(plain(PadMore[0])) else PadRow(plain(PadNumbers[0]), PadMore[0]),
+        if (more) PadRow(plain(PadMore[1])) else PadRow(plain(PadNumbers[1]), PadMore[1]),
+    )
+
+    private fun plain(keys: List<String>) = keys.map { KeyText(it) }
 
     fun hint(row: Int, index: Int, digits: Boolean, symbols: Boolean): String? = when (row) {
         0 -> if (digits) Digits.getOrNull(index) else null

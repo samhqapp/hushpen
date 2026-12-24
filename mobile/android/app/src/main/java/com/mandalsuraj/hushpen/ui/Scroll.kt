@@ -50,7 +50,8 @@ import kotlin.math.sign
 fun Modifier.edgeFade(scroll: ScrollableState, vertical: Boolean = true, start: Dp = 0.dp, end: Dp = 0.dp): Modifier {
     val lead by animateFloatAsState(if (scroll.canScrollBackward) 0f else 1f, FadeIn, label = "lead")
     val trail by animateFloatAsState(if (scroll.canScrollForward) 0f else 1f, FadeIn, label = "trail")
-    return graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+    // A fade needs a picture of its own to cut from. That costs memory and time, so only while an edge fades.
+    return graphicsLayer { compositingStrategy = if (lead == 1f && trail == 1f) CompositingStrategy.Auto else CompositingStrategy.Offscreen }.drawWithContent {
         drawContent()
         if (lead == 1f && trail == 1f) return@drawWithContent
         val long = if (vertical) size.height else size.width

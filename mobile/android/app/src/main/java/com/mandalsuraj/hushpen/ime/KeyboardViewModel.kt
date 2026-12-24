@@ -16,10 +16,12 @@ import com.mandalsuraj.hushpen.PhoneRepository
 import com.mandalsuraj.hushpen.core.Dictation
 import com.mandalsuraj.hushpen.core.DictationEffect
 import com.mandalsuraj.hushpen.core.DictationEvent
+import com.mandalsuraj.hushpen.core.Gif
 import com.mandalsuraj.hushpen.ime.clipboard.Clip
 import com.mandalsuraj.hushpen.ime.clipboard.ClipboardHub
 import com.mandalsuraj.hushpen.ime.clipboard.ClipboardProvider
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
@@ -72,8 +74,16 @@ class KeyboardViewModel(
     private val mutablePartial = MutableStateFlow("")
     val partial = mutablePartial.asStateFlow()
     val clipboard = ClipboardHub(context, viewModelScope) { prefs.value }
+    internal val gifs = Gifs(viewModelScope, ClipboardProvider.gifs(context), { checkNotNull(GifSource.open)() })
+    private val mutableSending = MutableStateFlow<String?>(null)
+
+    /** The GIF that still loads before it goes to the app. */
+    val sending = mutableSending.asStateFlow()
+    private var delivery: Job? = null
     var editor: KeyboardEditor? = null
-    private var machine = newMachine()
+
+    /** The steps of one dictation. It is made for the first one, not each time the keyboard opens. */
+    private var machine: Dictation? = null
     private val events = Channel<Pair<Dictation, DictationEvent>>(Channel.UNLIMITED)
     private val microphone = Microphone(context)
     val level = microphone.level
@@ -106,6 +116,7 @@ class KeyboardViewModel(
     private val takes = mutableMapOf<ULong, Take>()
     private val lives = mutableMapOf<ULong, Deferred<ULong?>>()
     private val saving = Mutex()
+    private val pictures = Mutex()
     private val cues = DictationCues()
     private val audioManager: AudioManager? = context.getSystemService(AudioManager::class.java)
     private var focus: AudioFocusRequest? = null
@@ -118,9 +129,18 @@ class KeyboardViewModel(
         var raw = ""
     }
 
-    private fun newMachine() = Dictation(prefs.value.maxMinutes.toULong())
-
     init {
+        // The first call into the core loads its libraries. Without this the first key press or panel would wait for them.
+        viewModelScope.launch {
+            try {
+                repository.initialize()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w("Hushpen", "The keyboard did not get its models and presets.", error)
+            }
+            EmojiData.load(context)
+        }
         viewModelScope.launch { repository.speechSources.collect { if (wanted) warm() } }
         viewModelScope.launch { repository.loadedSpeech.collect { warmer.invalidate(it) } }
         viewModelScope.launch {
@@ -161,18 +181,23 @@ class KeyboardViewModel(
         mutableState.value = KeyboardState(canDictate = canDictate, canSpeak = state.value.canSpeak, speaking = state.value.speaking, noticed = state.value.noticed)
     }
 
+    /** Android says more than once that an input ends. Only the first time has something to close. */
     fun closeInput() {
+        if (!inputOpen && machine == null) return
         insert = null
+        delivery?.cancel()
+        mutableSending.value = null
         wanted = false
         warmer.clear()
         deadline?.cancel()
         deadline = null
+        // Only the keyboard's own work ends here. The app may be reading a recording at the same time.
+        val speaking = lives.isNotEmpty() || jobs.values.any { it.isActive }
         jobs.values.forEach { it.cancel() }
         jobs.clear()
-        repository.cancelSpeech()
-        val previous = machine
-        machine = newMachine()
-        previous.close()
+        if (speaking) repository.cancelSpeech()
+        machine?.close()
+        machine = null
         lives.values.forEach(::endLive)
         lives.clear()
         takes.clear()
@@ -238,11 +263,31 @@ class KeyboardViewModel(
     fun update(change: (KeyboardPrefs) -> KeyboardPrefs) = settle { repository.updateKeyboard(change) }
     fun useEmoji(emoji: String) = settle { repository.useEmoji(emoji) }
     fun setEmojiTone(emoji: String, toned: String) = settle { repository.setEmojiTone(emoji, toned) }
-    fun loadStickers() = settle { Stickers.load(context) }
-    fun deleteSticker(file: File) = settle { Stickers.delete(context, file) }
+    fun loadStickers() = settle(pictures) { Stickers.load(context) }
+    fun deleteSticker(file: File) = settle(pictures) { Stickers.delete(context, file) }
 
     fun sendSticker(file: File) {
         if (editor?.pasteImage(file, ClipboardProvider.type(file.name)) != true) notice("The sticker could not be sent here.")
+    }
+
+    /** A second tap on a GIF that still loads takes it back. */
+    internal fun sendGif(gif: Gif) {
+        delivery?.cancel()
+        if (sending.value == gif.id) {
+            mutableSending.value = null
+            return
+        }
+        mutableSending.value = gif.id
+        delivery = viewModelScope.launch {
+            try {
+                if (editor?.pasteImage(gifs.file(gif), "image/gif") != true) notice("The GIF could not be sent here.")
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                notice("The GIF did not load.")
+            }
+            mutableSending.value = null
+        }
     }
 
     /** Android's picture picker covers the keyboard, which then comes back with the stickers open. */
@@ -261,10 +306,10 @@ class KeyboardViewModel(
     fun selectPreset(id: String) = settle { repository.selectPreset(id) }
     fun setLanguage(code: String) = settle { repository.updateDictation { it.withLanguage(code) } }
 
-    private fun settle(change: suspend () -> Unit) {
+    private fun settle(turn: Mutex = saving, change: suspend () -> Unit) {
         viewModelScope.launch {
             try {
-                saving.withLock { change() }
+                turn.withLock { change() }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -340,6 +385,12 @@ class KeyboardViewModel(
         lastShiftTap = now
     }
 
+    /** The Caps lock key of a tablet. */
+    fun capsLock() {
+        autoShifted = false
+        mutableState.value = state.value.copy(capsLock = !state.value.capsLock, shift = false)
+    }
+
     /** Follows the editor's capitalization at the cursor, but never undoes a shift the user set. */
     fun autoShift(on: Boolean) {
         val current = state.value
@@ -410,7 +461,9 @@ class KeyboardViewModel(
     }
 
     private fun send(event: DictationEvent) {
-        if (inputOpen) events.trySend(machine to event)
+        if (!inputOpen) return
+        val current = machine ?: Dictation(prefs.value.maxMinutes.toULong()).also { machine = it }
+        events.trySend(current to event)
     }
 
     private fun schedule(owner: Dictation) {
@@ -548,7 +601,8 @@ class KeyboardViewModel(
 
     private fun startLive(owner: Dictation, session: ULong, file: File): Deferred<ULong?> = viewModelScope.async {
         try {
-            repository.startLive(file) { text -> if (owner === machine && activeCapture == session) mutablePartial.value = text }
+            // The bar shows one line, so the end of a long text is enough.
+            repository.startLive(file) { text -> if (owner === machine && activeCapture == session) mutablePartial.value = text.takeLast(PREVIEW) }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -605,8 +659,12 @@ class KeyboardViewModel(
         cues.release()
         repository.stopSpeaking()
         editor = null
-        machine.close()
         events.close()
+        // The app can live on without the keyboard. The timer that frees the model ends with this one, so it goes now.
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching { repository.releaseSpeech() }
+                .onFailure { Log.w("Hushpen", "Speech release failed.", it) }
+        }
     }
 
     companion object {
@@ -620,6 +678,7 @@ class KeyboardViewModel(
         }
 
         private const val DOUBLE_TAP_MS = 350L
+        private const val PREVIEW = 400
         private val BusyPhases = setOf("listening", "transcribing", "cleaning", "inserting")
     }
 }
