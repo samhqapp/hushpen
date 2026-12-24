@@ -5,6 +5,7 @@ import android.graphics.ImageDecoder
 import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.Drawable
 import android.os.SystemClock
+import android.util.LruCache
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -47,9 +48,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.semantics.Role
@@ -90,8 +93,6 @@ import java.nio.ByteBuffer
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.ceil
-import kotlin.math.floor
 import kotlin.math.roundToInt
 
 internal const val GIF_NOTICE = "Shows GIFs from KLIPY. KLIPY gets your search words, your network address and which GIFs you look at, and may use them for ads. Nothing is sent while this is off."
@@ -139,6 +140,9 @@ internal class Gifs(
 
     /** A preview that nobody waits for anymore leaves this line before it is loaded. */
     private val previews = io.limitedParallelism(LOADS)
+
+    /** A picture that is here does not wait for those that still load. */
+    private val pictures = io.limitedParallelism(2)
     private var visit = Visit()
     private var search: Job? = null
     private var free = 0L
@@ -153,6 +157,9 @@ internal class Gifs(
         @Volatile private var over = false
         val answers = object : LinkedHashMap<String, GifList>(16, .75f, true) {
             override fun removeEldestEntry(eldest: Map.Entry<String, GifList>) = size > ANSWERS
+        }
+        val movies = object : LruCache<String, Drawable>(MOVIES) {
+            override fun sizeOf(key: String, value: Drawable) = value.intrinsicWidth * value.intrinsicHeight * 4 * FRAMES
         }
         private val turns = ConcurrentHashMap<String, Mutex>()
         private val files = LinkedHashMap<String, ByteArray>(16, .75f, true)
@@ -234,8 +241,14 @@ internal class Gifs(
         shown.tiles.drop(last + 1).take(AHEAD).forEach { launch { preview(it.gif) } }
     }
 
+    /** The moving picture of a tile that was in view before, so it does not start with the blurred one again. */
+    fun seen(gif: Gif): Drawable? = visit.movies.get(gif.id)
+
     /** The moving picture of a tile. Null when it did not load, and the tile keeps its blurred one. */
-    suspend fun movie(gif: Gif): Drawable? = preview(gif)?.let { withContext(previews) { picture(it) } }
+    suspend fun movie(gif: Gif): Drawable? {
+        val here = visit
+        return preview(gif)?.let { withContext(pictures) { picture(it) } }?.also { here.movies.put(gif.id, it) }
+    }
 
     /** The GIF as a file for the other app: the sharp one when it is here soon, else the small one. It is deleted after [HANDOVER]. */
     suspend fun file(gif: Gif): File {
@@ -319,12 +332,18 @@ internal class Gifs(
         private const val PAGES = 5
         private const val PATIENCE = 1000L
         const val HANDOVER = 10 * 60_000L
-        private const val LARGEST = 1024
+
+        /** A moving picture holds up to this many of its frames in memory, at 4 bytes a point. */
+        private const val FRAMES = 3
+
+        /** Enough for some screens of GIFs to scroll back to: KLIPY's previews are 220 points wide. */
+        private const val MOVIES = 16 * 1024 * 1024
+        private const val LARGEST = 512L * 512
 
         /** Android checks and draws the picture itself. A small file can still hold a huge one, so its size is read first. */
         private fun picture(bytes: ByteArray): Drawable? = try {
             ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { _, info, _ ->
-                if (maxOf(info.size.width, info.size.height) > LARGEST) throw IOException("The picture is too large.")
+                if (info.size.width.toLong() * info.size.height > LARGEST) throw IOException("The picture is too large.")
             }
         } catch (_: IOException) {
             null
@@ -473,7 +492,8 @@ private fun GifCell(board: Board, model: KeyboardViewModel, tile: GifTile, modif
 /** The blurred picture first, then the GIF over it. Android's render thread moves it, so typing and scrolling do not wait for it. */
 @Composable
 private fun Movie(model: KeyboardViewModel, tile: GifTile) {
-    val movie by produceState<Drawable?>(null, tile) { value = model.gifs.movie(tile.gif) }
+    val seen = remember(tile) { model.gifs.seen(tile.gif) }
+    val movie by produceState(seen, tile) { value = seen ?: model.gifs.movie(tile.gif) }
     val appear by animateFloatAsState(if (movie == null) 0f else 1f, tween(150), label = "gif")
     DisposableEffect(movie) {
         val film = movie as? AnimatedImageDrawable
@@ -489,16 +509,18 @@ private fun Movie(model: KeyboardViewModel, tile: GifTile) {
     )
 }
 
-/** Fills the tile and cuts what is over at both sides. */
+/** Fills the tile and cuts what is over at both sides. Android 10 and 11 draw a moving picture only in its own size, so the canvas is scaled. */
 private fun DrawScope.cover(picture: Drawable, shape: Float, alpha: Float) {
     val width = maxOf(size.width, size.height * shape)
     val height = maxOf(size.height, size.width / shape)
     picture.alpha = (alpha * 255).roundToInt()
-    picture.setBounds(
-        floor((size.width - width) / 2).toInt(), floor((size.height - height) / 2).toInt(),
-        ceil((size.width + width) / 2).toInt(), ceil((size.height + height) / 2).toInt(),
-    )
-    drawIntoCanvas { picture.draw(it.nativeCanvas) }
+    picture.setBounds(0, 0, picture.intrinsicWidth, picture.intrinsicHeight)
+    withTransform({
+        translate((size.width - width) / 2, (size.height - height) / 2)
+        scale(width / picture.intrinsicWidth, height / picture.intrinsicHeight, Offset.Zero)
+    }) {
+        drawIntoCanvas { picture.draw(it.nativeCanvas) }
+    }
 }
 
 /** Over a GIF that needs a moment to load before it can be sent. */
