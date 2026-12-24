@@ -4,6 +4,7 @@ import android.content.SharedPreferences
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.os.SystemClock
 import com.mandalsuraj.hushpen.core.SpeechSink
 
 data class ReadAloudPrefs(val model: String = DefaultModel, val voice: String = "", val speed: Float = 1f) {
@@ -29,6 +30,9 @@ class PcmPlayer(private val heard: () -> Unit = {}, private val active: () -> Bo
     @Volatile private var stopped = false
     private var frames = 0L
 
+    /** The sound output broke, such as when Android's sound service restarts. */
+    private var lost = false
+
     override fun audio(sampleRate: UInt, pcm: ByteArray): Boolean {
         if (stopped || !active()) return false
         val out = track ?: open(sampleRate.toInt()).also {
@@ -40,11 +44,23 @@ class PcmPlayer(private val heard: () -> Unit = {}, private val active: () -> Bo
         return true
     }
 
+    /** Waits for the last word. */
     fun finish() {
         val out = track ?: return
         // Android plays only once its buffer is full. Silence behind the last word pushes a short one through.
         write(out, ByteArray(out.bufferSizeInFrames * 2))
-        while (!stopped && active() && out.playbackHeadPosition.toLong() and 0xFFFFFFFFL < frames) Thread.sleep(20)
+        var place = -1L
+        var moved = 0L
+        while (!lost && !stopped && active()) {
+            val at = out.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+            if (at >= frames) return
+            val now = SystemClock.elapsedRealtime()
+            if (at != place) moved = now
+            place = at
+            lost = now - moved > StillMs
+            Thread.sleep(20)
+        }
+        check(!lost || stopped) { "The sound stopped. Try again." }
     }
 
     private fun write(out: AudioTrack, pcm: ByteArray): Boolean {
@@ -52,7 +68,10 @@ class PcmPlayer(private val heard: () -> Unit = {}, private val active: () -> Bo
         while (offset < pcm.size) {
             if (stopped || !active()) return false
             val wrote = out.write(pcm, offset, minOf(pcm.size - offset, ChunkBytes))
-            if (wrote <= 0) return false
+            if (wrote <= 0) {
+                lost = !stopped
+                return false
+            }
             offset += wrote
         }
         return true
@@ -89,5 +108,8 @@ class PcmPlayer(private val heard: () -> Unit = {}, private val active: () -> Bo
 
     private companion object {
         const val ChunkBytes = 8192
+
+        /** Another output, such as headphones that connect, takes less than this. */
+        const val StillMs = 5_000L
     }
 }
