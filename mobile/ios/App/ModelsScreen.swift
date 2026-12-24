@@ -4,7 +4,11 @@ struct ModelsScreen: View {
     let model: ModelsModel
     let settings: SettingsModel
 
-    private var speech: [Model] { model.models.filter { $0.kind == .speech } }
+    /// The recommended one first.
+    private var speech: [Model] {
+        let all = model.models.filter { $0.kind == .speech }
+        return all.filter(\.recommended) + all.filter { !$0.recommended }
+    }
     private var cleanup: [Model] { model.models.filter { $0.kind == .systemCleanup || $0.kind == .cleanup } }
 
     var body: some View {
@@ -75,7 +79,9 @@ private struct ModelCard: View {
 
     private var blurb: String {
         if system { return "Built into this \(deviceKind)" }
-        return info?.description ?? (entry.kind == .cleanup ? "Text cleanup" : speechPurpose(entry))
+        // The descriptions are shared with the desktop app, which speaks of computers.
+        let about = (info?.description ?? (entry.kind == .cleanup ? "Text cleanup" : speechPurpose(entry))).replacing("computer", with: deviceKind)
+        return entry.recommended ? "Recommended. \(about)" : about
     }
 
     @ViewBuilder private var footer: some View {
