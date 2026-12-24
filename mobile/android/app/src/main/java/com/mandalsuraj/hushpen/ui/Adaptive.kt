@@ -205,7 +205,8 @@ private fun TabBar(tabs: List<TabItem>, modifier: Modifier) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Icon(painterResource(tab.icon), contentDescription = null, tint = color, modifier = Modifier.size(28.dp))
-                    Text(tab.label, color = color, fontSize = 10.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold, letterSpacing = .1.sp, maxLines = 1)
+                    val weight = if (tab.chosen) FontWeight.SemiBold else FontWeight.Medium
+                    Text(tab.label, Modifier.padding(top = 1.2.dp), color = color, fontSize = 10.sp, lineHeight = 13.sp, fontWeight = weight, letterSpacing = .3.sp, maxLines = 1)
                 }
             }
         }

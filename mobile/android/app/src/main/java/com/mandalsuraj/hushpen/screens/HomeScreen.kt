@@ -176,10 +176,13 @@ private fun Numbers(activity: List<Activity>, typingSpeed: Int, wide: Boolean, o
     }
     if (!wide) words(Modifier)
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), Arrangement.spacedBy(12.dp)) {
-        if (wide) words(Modifier.weight(2f).fillMaxHeight())
-        val (saved, unit) = durationParts(week.savedSeconds)
-        SmallCard(R.drawable.f7_timer, "Time saved", saved, unit, "this week")
-        SmallCard(R.drawable.f7_flame, "Streak", "${streak.days}", if (streak.days == 1) "day" else "days", streak.since?.let { "since ${shortDateLabel(context, it)}" } ?: "Dictate to start one")
+        // Two halves, as the columns under them.
+        if (wide) words(Modifier.weight(1f).fillMaxHeight())
+        Row(Modifier.weight(1f), Arrangement.spacedBy(12.dp)) {
+            val (saved, unit) = durationParts(week.savedSeconds)
+            SmallCard(R.drawable.f7_timer, "Time saved", saved, unit, "this week")
+            SmallCard(R.drawable.f7_flame, "Streak", "${streak.days}", if (streak.days == 1) "day" else "days", streak.since?.let { "since ${shortDateLabel(context, it)}" } ?: "Dictate to start one")
+        }
     }
 }
 
