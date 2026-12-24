@@ -3,6 +3,7 @@ package com.mandalsuraj.hushpen.ui
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -38,6 +39,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -71,6 +73,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
@@ -94,6 +97,7 @@ import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.WindowCompat
 import com.mandalsuraj.hushpen.R
 import kotlinx.coroutines.flow.first
@@ -328,6 +332,11 @@ fun IosSheet(title: String, onClose: () -> Unit, onDone: (() -> Unit)? = null, c
     val scroll = rememberScrollState()
     // Over another app's page, as when a file is shared, only Android's own band makes sure that its three buttons can be seen.
     val band = LocalActivity.current?.window?.isNavigationBarContrastEnforced == true
+    // Material's own dimming ends at the keyboard, and beside its round corners the page would stay bright. The window's ground goes on behind it.
+    val ground = remember(ios) { ios.dim.toArgb().toDrawable().apply { alpha = 0 } }
+    val shown = state.targetValue != SheetValue.Hidden
+    // It comes as slowly as Apple's. Material's sheet leaves faster than that, so the dimming leaves with it.
+    val dim = animateFloatAsState(if (shown) 1f else 0f, spring(stiffness = if (shown) 400f else 1600f), label = "dim")
     fun close() {
         scope.launch { state.hide() }.invokeOnCompletion { onClose() }
     }
@@ -338,12 +347,16 @@ fun IosSheet(title: String, onClose: () -> Unit, onDone: (() -> Unit)? = null, c
         shape = RectangleShape,
         containerColor = Color.Transparent,
         contentColor = ios.label,
-        scrimColor = ios.dim,
+        scrimColor = Color.Transparent,
         dragHandle = null,
         contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal) },
     ) {
-        val view = LocalView.current
-        SideEffect { (view.parent as? DialogWindowProvider)?.window?.isNavigationBarContrastEnforced = band }
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect { window?.isNavigationBarContrastEnforced = band }
+        LaunchedEffect(window, ground) {
+            window?.setBackgroundDrawable(ground)
+            snapshotFlow { dim.value }.collect { ground.alpha = (it.coerceIn(0f, 1f) * 255).roundToInt() }
+        }
         CompositionLocalProvider(LocalIos provides ios.raised(), LocalPageFrame provides PageFrame()) {
             Column(
                 Modifier
