@@ -98,17 +98,19 @@ func speechPurpose(_ model: Model) -> String {
 /// A white card on the grouped background, the way the phone screens group content.
 struct CardBackground: ViewModifier {
     var padding: CGFloat = 16
+    /// Grows to the height of the card beside it.
+    var fill = false
 
     func body(content: Content) -> some View {
         content
             .padding(padding)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: fill ? .infinity : nil, alignment: .topLeading)
             .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 }
 
 extension View {
-    func card(padding: CGFloat = 16) -> some View { modifier(CardBackground(padding: padding)) }
+    func card(padding: CGFloat = 16, fill: Bool = false) -> some View { modifier(CardBackground(padding: padding, fill: fill)) }
 }
 
 /// A card title: an accent symbol and a name, with an optional quiet reading at the end.
@@ -165,7 +167,7 @@ struct GlyphButton: View {
     }
 }
 
-func wordCount(_ words: UInt32) -> String { words == 1 ? "1 word" : "\(words) words" }
+func wordCount(_ words: UInt32) -> String { words == 1 ? "1 word" : "\(words.formatted()) words" }
 
 /// "7 s" up to a minute, then whole minutes, so a history line never grows.
 func spokenLabel(_ ms: UInt64) -> String {

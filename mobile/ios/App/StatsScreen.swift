@@ -1,29 +1,34 @@
-import Charts
 import SwiftUI
 
-/// Words, time saved, streak, and how much ran on this iPhone. All of it comes from this phone's history.
+/// Three rings against the person's own usual period, this month as a calendar of small rings, and the trends. All of it comes from this phone's history.
 struct StatsScreen: View {
     let history: HistoryModel
     @AppStorage("typingSpeed") private var typingSpeed = 40
     @State private var range = StatsRange.week
-    @State private var selected: Double?
-
-    private var summary: StatsSummary { StatsSummary(activity: history.activity, range: range, typingSpeed: typingSpeed) }
+    @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
-        let summary = summary
+        let wide = width == .regular
+        let rings = RingsCard(summary: StatsSummary(activity: history.activity, range: range, typingSpeed: typingSpeed), size: wide ? 184 : 156)
+        let month = MonthCard(activity: history.activity)
         ScrollView {
-            VStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 12) {
                 Picker("Range", selection: $range) {
                     ForEach(StatsRange.allCases) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                words(summary)
-                timeSaved(summary)
-                HStack(alignment: .top, spacing: 12) {
-                    streak
-                    onThisPhone(summary)
+                .frame(maxWidth: 480)
+                if wide {
+                    HStack(spacing: 12) {
+                        rings.card(fill: true)
+                        month.card(fill: true)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    rings.card()
+                    month.card()
                 }
+                TrendsCard(trends: trends(history.activity), columns: wide ? 4 : 2).card()
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 16)
@@ -32,149 +37,251 @@ struct StatsScreen: View {
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Stats")
         .task { await history.refresh() }
-        .onChange(of: range) { _, _ in selected = nil }
     }
+}
 
-    private func words(_ summary: StatsSummary) -> some View {
-        let index = min(max(selected.map { Int($0.rounded()) } ?? summary.current, 0), summary.buckets.count - 1)
-        let bucket = summary.buckets[index]
-        return VStack(alignment: .leading, spacing: 2) {
-            BigNumber(value: summary.words.formatted(), unit: "words")
-            Text(summary.comparison ?? (summary.words == 0 ? "No dictations yet" : " "))
-                .font(.subheadline).foregroundStyle(.secondary)
-            Chart {
-                ForEach(Array(summary.buckets.enumerated()), id: \.offset) { offset, item in
-                    bar(offset, words: item.words, current: offset == index)
+/// The ring is full when `part` is 1.
+private struct Ring {
+    let name: String
+    let color: Color
+    let value: String
+    let goal: String
+    let part: Double
+}
+
+/// Without a goal, in a first period, anything fills a ring.
+private func part(_ value: Double, of goal: Double?) -> Double {
+    guard let goal, goal > 0 else { return value > 0 ? 1 : 0 }
+    return value / goal
+}
+
+private struct RingsCard: View {
+    let summary: StatsSummary
+    let size: CGFloat
+
+    var body: some View {
+        let rings = rings
+        VStack(alignment: .leading, spacing: 0) {
+            // Beside the calendar the card is taller than the rings, which stay in its middle.
+            Spacer(minLength: 0)
+            // A narrow screen gets smaller rings, and large text goes below them.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 22) {
+                    RingStack(rings: rings, size: size)
+                    Legend(rings: rings)
                 }
-                if selected != nil || summary.words > 0 {
-                    RuleMark(x: .value("Day", Double(index)))
-                        .foregroundStyle(.secondary.opacity(0.5))
-                        .lineStyle(StrokeStyle(lineWidth: 1))
-                        .annotation(position: .top, spacing: 0, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
-                            callout(bucket, now: index == summary.current, words: bucket.words)
-                        }
+                HStack(spacing: 16) {
+                    RingStack(rings: rings, size: 112)
+                    Legend(rings: rings)
+                }
+                VStack(alignment: .leading, spacing: 16) {
+                    RingStack(rings: rings, size: size).frame(maxWidth: .infinity)
+                    Legend(rings: rings)
                 }
             }
-            .chartXSelection(value: $selected)
-            .chartXScale(domain: -0.6...(Double(summary.buckets.count) - 0.4))
-            .chartXAxis {
-                AxisMarks(values: summary.buckets.indices.filter { labelled($0) }.map(Double.init)) { value in
-                    AxisValueLabel {
-                        if let i = value.as(Double.self).map({ Int($0) }), summary.buckets.indices.contains(i) {
-                            Text(summary.buckets[i].label)
-                                .fontWeight(i == summary.current ? .semibold : .regular)
-                                .foregroundStyle(i == summary.current ? Color.primary : Color.secondary)
-                        }
+            Spacer(minLength: 0)
+            Text(explained).font(.footnote).foregroundStyle(.secondary).padding(.top, 12)
+        }
+    }
+
+    private var rings: [Ring] {
+        let usual = summary.usual
+        let saved = durationParts(summary.savedSeconds)
+        let savedGoal = usual.map { durationParts($0.savedSeconds) }
+        let third = if summary.range == .day {
+            Ring(name: "Dictations", color: .orange, value: summary.sessions.formatted(), goal: usual.map { "of \($0.sessions.formatted())" } ?? "", part: part(Double(summary.sessions), of: usual.map { Double($0.sessions) }))
+        } else {
+            Ring(name: "Days", color: .orange, value: summary.activeDays.formatted(), goal: "of \(summary.days.count)", part: Double(summary.activeDays) / Double(summary.days.count))
+        }
+        return [
+            Ring(name: "Words", color: .accentColor, value: summary.words.formatted(), goal: usual.map { "of \(short($0.words))" } ?? "", part: part(Double(summary.words), of: usual.map { Double($0.words) })),
+            Ring(
+                name: "Time saved", color: .green, value: saved.value,
+                goal: savedGoal.map { $0.unit == saved.unit ? "of \($0.value) \($0.unit)" : "\(saved.unit) of \($0.value) \($0.unit)" } ?? saved.unit,
+                part: part(summary.savedSeconds, of: usual?.savedSeconds)
+            ),
+            third,
+        ]
+    }
+
+    /// A usual number is an average, so its thousands say enough.
+    private func short(_ goal: Int) -> String { goal < 10_000 ? goal.formatted() : goal.formatted(.number.notation(.compactName)) }
+
+    private var explained: String {
+        let period = summary.range.rawValue.lowercased()
+        if summary.usual != nil { return "A full ring is your usual \(period)." }
+        if summary.sessions == 0 { return "Dictate something and your rings fill." }
+        return summary.range == .day ? "Tomorrow the rings compare with today." : "Next \(period) the rings compare with this one."
+    }
+}
+
+private struct Legend: View {
+    let rings: [Ring]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(rings.enumerated()), id: \.offset) { _, ring in
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(ring.name).font(.subheadline.weight(.semibold)).foregroundStyle(ring.color)
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Text(ring.value).font(.title3.bold())
+                        Text(ring.goal).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
+                .lineLimit(1)
+                .accessibilityElement(children: .combine)
             }
-            .chartYAxis { AxisMarks(position: .trailing) }
-            .frame(height: 190)
-            .padding(.top, 34)
-            .accessibilityLabel("Words for each \(range == .day ? "hour" : range == .year ? "month" : "day")")
-        }
-        .card()
-    }
-
-    private func bar(_ offset: Int, words: Int, current: Bool) -> some ChartContent {
-        let center = Double(offset)
-        let from: Double = center - 0.31
-        let to: Double = center + 0.31
-        let top: Double = Double(words)
-        let fill: Color = current ? .accentColor : .accentColor.opacity(0.35)
-        let x0 = PlottableValue.value("Start", from)
-        let x1 = PlottableValue.value("End", to)
-        let y0 = PlottableValue.value("Base", 0.0)
-        let y1 = PlottableValue.value("Words", top)
-        return RectangleMark(xStart: x0, xEnd: x1, yStart: y0, yEnd: y1)
-            .foregroundStyle(fill)
-            .cornerRadius(6)
-    }
-
-    private func labelled(_ index: Int) -> Bool {
-        switch range {
-        case .week: true
-        case .day: index % 6 == 0
-        case .month: index % 5 == 0 || index == 0
-        case .year: true
         }
     }
+}
 
-    private func callout(_ bucket: StatsBucket, now: Bool, words: Int) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(now ? "Today" : title(bucket)).font(.caption).foregroundStyle(.secondary)
-            Text("\(words.formatted()) \(words == 1 ? "word" : "words")").font(.subheadline.weight(.semibold))
+private struct RingStack: View {
+    let rings: [Ring]
+    let size: CGFloat
+    @State private var drawn = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let line = size * 0.112
+        let parts = rings.map { drawn ? $0.part : 0 }
+        ZStack {
+            ForEach(Array(rings.enumerated()), id: \.offset) { index, ring in
+                RingMark(color: ring.color, part: parts[index], line: line).padding(CGFloat(index) * (line + 3))
+            }
         }
-        .padding(.horizontal, 10).padding(.vertical, 5)
-        .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .frame(width: size, height: size)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.6), value: parts)
+        .onAppear { drawn = true }
         .accessibilityHidden(true)
     }
+}
 
-    private func title(_ bucket: StatsBucket) -> String {
-        switch range {
-        case .day: bucket.start.formatted(.dateTime.hour())
-        case .week: bucket.start.formatted(.dateTime.weekday(.wide))
-        case .month: bucket.start.formatted(.dateTime.day().month(.abbreviated))
-        case .year: bucket.start.formatted(.dateTime.month(.wide))
+/// A ring that is full at 1. What goes past it lies over it in a lighter color.
+private struct RingMark: View {
+    let color: Color
+    let part: Double
+    let line: CGFloat
+
+    var body: some View {
+        let style = StrokeStyle(lineWidth: line, lineCap: .round)
+        ZStack {
+            Circle().stroke(color.opacity(0.18), style: style)
+            Lap(part: part, number: 0).stroke(color, style: style)
+            Lap(part: part, number: 1).stroke(color.mix(with: .white, by: 0.3, in: .device), style: style)
         }
+        .padding(line / 2)
+    }
+}
+
+/// One turn around the ring, from the top. The second one starts when the first is full, also while the ring still fills.
+private struct Lap: Shape {
+    var part: Double
+    let number: Int
+    var animatableData: Double {
+        get { part }
+        set { part = newValue }
     }
 
-    private func timeSaved(_ summary: StatsSummary) -> some View {
-        let saved = durationParts(summary.savedSeconds)
-        let spoken = durationParts(summary.spokenSeconds)
-        let typed = durationParts(summary.typedSeconds)
-        return VStack(alignment: .leading, spacing: 4) {
-            CardHeader(symbol: "timer", title: "Time saved")
-            BigNumber(value: saved.value, unit: saved.unit).padding(.top, 2)
-            Text(summary.words == 0
-                ? "Dictate something and the time you saved shows here."
-                : "You spoke for \(spoken.value) \(spoken.unit). Typing the same words at \(typingSpeed) a minute takes \(typed.value) \(typed.unit).")
-                .font(.subheadline).foregroundStyle(.secondary)
-        }
-        .card()
+    func path(in rect: CGRect) -> Path {
+        let share = min(max(part - Double(number), 0), 1)
+        guard share > 0 else { return Path() }
+        return Path { $0.addArc(center: CGPoint(x: rect.midX, y: rect.midY), radius: rect.width / 2, startAngle: .degrees(-90), endAngle: .degrees(-90 + 360 * share), clockwise: false) }
     }
+}
 
-    private var streak: some View {
-        let streak = Streak(activity: history.activity)
-        return VStack(alignment: .leading, spacing: 4) {
-            CardHeader(symbol: "flame", title: "Streak")
-            BigNumber(value: String(streak.days), unit: streak.days == 1 ? "day" : "days").padding(.top, 2)
-            HStack(spacing: 4) {
-                ForEach(Array(streak.week.enumerated()), id: \.offset) { _, day in
-                    Circle()
-                        .fill(day == .done ? Color.accentColor : Color(.tertiarySystemFill))
-                        .overlay { if day == .today { Circle().strokeBorder(Color.accentColor, lineWidth: 2) } }
-                        .aspectRatio(1, contentMode: .fit)
+/// This month as a calendar. A day's ring is full at the words of a usual day.
+private struct MonthCard: View {
+    let activity: [HistoryActivity]
+
+    var body: some View {
+        let calendar = Calendar.current
+        let month = StatsSummary(activity: activity, range: .month)
+        let usual = StatsSummary(activity: activity, range: .day).usual.map { Double($0.words) }
+        let streak = Streak(activity: activity).days
+        let before = (calendar.component(.weekday, from: month.start) - calendar.firstWeekday + 7) % 7
+        VStack(alignment: .leading, spacing: 4) {
+            CardHeader(symbol: "flame", title: month.start.formatted(.dateTime.month(.wide)))
+            Text(streak == 0 ? "Dictate to start a streak" : streak == 1 ? "1 day in a row" : "\(streak) days in a row").font(.subheadline).foregroundStyle(.secondary)
+            Grid(horizontalSpacing: 0, verticalSpacing: 8) {
+                GridRow {
+                    ForEach(0..<7, id: \.self) { place in
+                        Text(calendar.veryShortStandaloneWeekdaySymbols[(calendar.firstWeekday - 1 + place) % 7]).frame(maxWidth: .infinity)
+                    }
+                }
+                .font(.caption2.weight(.medium)).foregroundStyle(.secondary).accessibilityHidden(true)
+                ForEach(0..<(before + month.days.count + 6) / 7, id: \.self) { week in
+                    GridRow {
+                        ForEach(0..<7, id: \.self) { place in
+                            let index = week * 7 + place - before
+                            if month.days.indices.contains(index) {
+                                DayRing(day: calendar.date(byAdding: .day, value: index, to: month.start) ?? month.start, number: index + 1, place: index - month.today, words: month.days[index], usual: usual)
+                                    .frame(maxWidth: .infinity)
+                            } else {
+                                Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                            }
+                        }
+                    }
                 }
             }
             .padding(.top, 6)
-            .accessibilityHidden(true)
         }
-        .card()
-        .accessibilityElement(children: .combine)
     }
+}
 
-    private func onThisPhone(_ summary: StatsSummary) -> some View {
-        let percent = summary.sessions == 0 ? nil : Int((Double(summary.onThisPhone) / Double(summary.sessions) * 100).rounded())
-        return VStack(alignment: .leading, spacing: 4) {
-            CardHeader(symbol: "lock.fill", title: "On this \(deviceKind)")
-            BigNumber(value: percent.map(String.init) ?? "\u{2013}", unit: percent == nil ? nil : "%").padding(.top, 2)
-            Capsule().fill(Color(.tertiarySystemFill)).frame(height: 6)
-                .overlay(alignment: .leading) {
-                    GeometryReader { proxy in
-                        Capsule().fill(Color.accentColor)
-                            .frame(width: proxy.size.width * CGFloat(percent ?? 0) / 100)
-                    }
-                }
-                .padding(.top, 6)
-            HStack {
-                Text("\(summary.onThisPhone) of \(summary.sessions)")
-                Spacer(minLength: 4)
-                if summary.otherDevices > 0 { Text("+\(summary.otherDevices) \(summary.otherDevices == 1 ? "device" : "devices")") }
+private struct DayRing: View {
+    let day: Date
+    let number: Int
+    /// Days from today: 0 is today, and more than 0 has not come yet.
+    let place: Int
+    let words: Int
+    let usual: Double?
+    @ScaledMetric(relativeTo: .caption2) private var size: CGFloat = 32
+
+    var body: some View {
+        Text(String(number))
+            .font(.caption2.weight(place == 0 ? .bold : .regular))
+            .foregroundStyle(place == 0 ? AnyShapeStyle(.tint) : place > 0 ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
+            .frame(width: min(size, 44), height: min(size, 44))
+            .background { if place <= 0 { RingMark(color: .accentColor, part: min(part(Double(words), of: usual), 1), line: 3.5) } }
+            .accessibilityElement()
+            .accessibilityLabel("\(day.formatted(.dateTime.day().month(.wide))), \(wordCount(UInt32(words)))")
+            .accessibilityHidden(place > 0)
+    }
+}
+
+private struct TrendsCard: View {
+    let trends: [Trend]
+    let columns: Int
+    @Environment(\.dynamicTypeSize) private var type
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            CardHeader(symbol: "chart.bar", title: "Trends")
+            Text(trends.allSatisfy { $0.up == nil } ? "The last 30 days" : "The last 30 days against the 30 before").font(.subheadline).foregroundStyle(.secondary)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .leading), count: type.isAccessibilitySize ? 1 : columns), spacing: 14) {
+                ForEach(trends) { TrendMark(trend: $0) }
             }
-            .font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+            .padding(.top, 10)
         }
-        .card()
+    }
+}
+
+private struct TrendMark: View {
+    let trend: Trend
+
+    var body: some View {
+        let color: Color = trend.up.map { $0 ? .green : .orange } ?? .secondary
+        HStack(spacing: 10) {
+            Image(systemName: trend.up.map { $0 ? "chevron.up" : "chevron.down" } ?? "minus")
+                .font(.system(size: 15, weight: .bold)).foregroundStyle(color)
+                .frame(width: 36, height: 36)
+                .background(color.opacity(0.18), in: Circle())
+                .accessibilityLabel(trend.up.map { $0 ? "Up" : "Down" } ?? "")
+            VStack(alignment: .leading, spacing: 0) {
+                Text(trend.text).font(.title3.bold())
+                Text(trend.name).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
         .accessibilityElement(children: .combine)
     }
 }

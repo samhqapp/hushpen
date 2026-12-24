@@ -80,7 +80,7 @@ struct HomeScreen: View {
                 HStack(alignment: .bottom) {
                     VStack(alignment: .leading, spacing: 4) {
                         BigNumber(value: week.words.formatted())
-                        Text(week.comparison?.replacing(" so far", with: "") ?? (week.words == 0 ? "No dictations yet" : " "))
+                        Text(week.caption)
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 12)
@@ -97,12 +97,12 @@ struct HomeScreen: View {
     }
 
     private func spark(_ week: StatsSummary) -> some View {
-        let peak = max(week.buckets.map(\.words).max() ?? 0, 1)
+        let peak = max(week.days.max() ?? 0, 1)
         return HStack(alignment: .bottom, spacing: 4) {
-            ForEach(Array(week.buckets.enumerated()), id: \.offset) { index, bucket in
-                let height = bucket.words == 0 ? 4 : max(8, CGFloat(bucket.words) / CGFloat(peak) * 52)
+            ForEach(Array(week.days.enumerated()), id: \.offset) { index, words in
+                let height = words == 0 ? 4 : max(8, CGFloat(words) / CGFloat(peak) * 52)
                 RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .fill(index == week.current ? Color.accentColor : Color.accentColor.opacity(bucket.words == 0 ? 0.15 : 0.35))
+                    .fill(index == week.today ? Color.accentColor : Color.accentColor.opacity(words == 0 ? 0.15 : 0.35))
                     .frame(width: 14, height: height)
             }
         }
