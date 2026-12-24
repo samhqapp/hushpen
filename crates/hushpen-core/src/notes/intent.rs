@@ -438,28 +438,23 @@ pub enum Verdict {
     Dictation,
 }
 
-/// The question for a model that follows instructions. Its answer goes to [`Verdict::parse`].
-pub fn question(text: &str) -> String {
-    format!(
-        "A person dictated the text below. Answer with one word. NOTE when they ask their own \
-         computer to save a note, a to-do, or a reminder for themselves. TEXT when the words are \
-         a message or a document meant for the app they type in, or when you are not sure.\n\n\
-         <dictation>\n{text}\n</dictation>"
-    )
-}
+/// The instruction for a model that follows instructions; the dictated text goes with it. Its
+/// answer goes to [`Verdict::parse`].
+pub const QUESTION: &str = "Replace the dictated text by one word. Write NOTE when the person \
+asks their own computer to save a note, a to-do, or a reminder for themselves. Write TEXT when \
+the words are a message or a document meant for the app they type in, or when you are not sure.";
 
 impl Verdict {
-    /// Anything but a clear NOTE is a dictation, so a model that rambles or fails changes
-    /// nothing.
-    pub fn parse(answer: &str) -> Self {
+    /// `None` for anything but the one word, so a model that rambles or fails changes nothing.
+    pub fn parse(answer: &str) -> Option<Self> {
         let word = answer
             .trim()
             .trim_matches(|c: char| !c.is_alphanumeric())
             .to_ascii_uppercase();
-        if word == "NOTE" {
-            Self::Note
-        } else {
-            Self::Dictation
+        match word.as_str() {
+            "NOTE" => Some(Self::Note),
+            "TEXT" => Some(Self::Dictation),
+            _ => None,
         }
     }
 }

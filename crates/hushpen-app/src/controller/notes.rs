@@ -4,16 +4,19 @@
 //! fails, the words are typed: a note never costs a dictation.
 
 use super::runs::lock;
-use super::{Controller, InsertSupport};
+use super::{CancelToken, Controller, InsertSupport};
+use crate::ai_cleanup::{Attempt, Progress};
 use crate::hook;
 use gpui_kit::Context;
 use hushpen_core::dictation::{AppEvent, State};
 use hushpen_core::error::HISTORY_WRITE_FAILED;
 use hushpen_core::flow_bar::Ask;
-use hushpen_core::notes::intent::{Capture, has_commands};
+use hushpen_core::notes::intent::{Capture, QUESTION, Verdict, has_commands};
 use hushpen_core::notes::{self, Decision, Kind, Sensitivity, classify, structure};
 use hushpen_store::{history, note};
 use serde_json::{Value, json};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 pub const DETECT_SETTING: &str = "notes.detect";
 
@@ -21,6 +24,8 @@ pub const DETECT_SETTING: &str = "notes.detect";
 pub(super) const SAVED_MS: u64 = 8_000;
 /// How long it asks to keep typed words as a note.
 pub(super) const KEEP_MS: u64 = 8_000;
+/// How long that question waits for the model. After it, the bar asks without an answer.
+pub(super) const CHECK_MS: u64 = 2_000;
 
 /// What the notes add to one session.
 #[derive(Default)]
@@ -47,6 +52,7 @@ enum What {
         capture: Capture,
         spoken: String,
         row: String,
+        check: Option<Check>,
     },
     Saved {
         id: String,
@@ -55,7 +61,49 @@ enum What {
     },
 }
 
+/// A model that looks at words the rules are not sure of. It can only take the question away: a
+/// slow, failed, or unclear answer leaves it. It never saves a note.
+struct Check {
+    token: Arc<CancelToken>,
+    /// Set when the model is done, with what it said.
+    answer: Arc<OnceLock<Option<Verdict>>>,
+}
+
+impl Drop for Check {
+    fn drop(&mut self) {
+        self.token.cancel();
+    }
+}
+
 impl Controller {
+    /// Asks the model of AI cleanup, when it is on and follows instructions.
+    fn check_note(&self, spoken: &str) -> Option<Check> {
+        if !self.ai_wanted() || !self.ai_edits() {
+            return None;
+        }
+        let cleaner = self.ai.as_ref().and_then(|source| source())?;
+        let check = Check {
+            token: Arc::default(),
+            answer: Arc::default(),
+        };
+        let (token, answer) = (Arc::clone(&check.token), Arc::clone(&check.answer));
+        let spoken = spoken.to_owned();
+        let spawned = (self.spawn)(Box::new(move || {
+            let ready = cleaner.prepare(&token, &Progress::default()).is_ok();
+            let verdict = if ready && !token.is_cancelled() {
+                let limit = Duration::from_millis(CHECK_MS);
+                match cleaner.edit(QUESTION, &spoken, limit, &token) {
+                    Attempt::Done(text) | Attempt::Remote { text, .. } => Verdict::parse(&text),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            let _ = answer.set(verdict);
+        }));
+        spawned.is_ok().then_some(check)
+    }
+
     fn note_sensitivity(&self) -> Sensitivity {
         let stored = self.storage.settings.get(DETECT_SETTING);
         stored
@@ -182,6 +230,7 @@ impl Controller {
                     capture,
                     spoken: spoken.to_owned(),
                     row: row.to_owned(),
+                    check: self.check_note(spoken),
                 },
                 since: (self.clock)(),
             });
@@ -204,6 +253,21 @@ impl Controller {
         let Some(offer) = &mut self.note_offer else {
             return;
         };
+        if let What::Keep { check, .. } = &mut offer.what
+            && let Some(running) = check
+        {
+            let answer = running.answer.get().copied();
+            if answer == Some(Some(Verdict::Dictation)) {
+                hook::record_event("note", "the model says text");
+                self.note_offer = None;
+                return;
+            }
+            if answer.is_some() || now.saturating_sub(offer.since) >= CHECK_MS {
+                *check = None;
+                offer.since = now;
+                cx.notify();
+            }
+        }
         let hold = match offer.what {
             What::Keep { .. } => {
                 if waits {
@@ -223,6 +287,7 @@ impl Controller {
     pub fn note_ask(&self) -> Option<Ask> {
         let offer = self.note_offer.as_ref().filter(|_| !self.dictating())?;
         Some(match &offer.what {
+            What::Keep { check: Some(_), .. } => return None,
             What::Keep { .. } => Ask::KeepNote,
             What::Saved { instead: None, .. } => Ask::NoteKept,
             What::Saved { .. } => Ask::NoteSaved,
@@ -242,6 +307,7 @@ impl Controller {
                 capture,
                 spoken,
                 row,
+                ..
             } => {
                 let id = self
                     .write_note(&capture, &spoken, "dictation")

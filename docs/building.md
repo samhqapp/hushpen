@@ -133,9 +133,10 @@ The rules live in `hushpen-core` with no system calls, so every platform can use
 
 - `notes` decides whether a transcript is a note. It runs before any cleanup and answers "type
   it" whenever it is unsure. `tests/golden/note_ordinary.txt` holds 1,000 ordinary sentences;
-  the test fails if one of them becomes a note at any level.
+  the test fails if one of them becomes a note at any level. A model of AI cleanup that follows
+  instructions may take back the offer to keep unsure words. It never saves a note.
 - `meeting` decides when to offer a recording. It gets one `Snapshot` a second: the programs
-  that hold the microphone. A new platform implements `hushpen_platform::meeting_probe::Probe`.
+  that hold the microphone. A new platform implements `hushpen_core::meeting::Probe`.
 - `speakers` finds the talk in a track and groups it by voice, with no model file. It keeps no
   voice print.
 

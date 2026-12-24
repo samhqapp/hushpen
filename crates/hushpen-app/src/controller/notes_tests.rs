@@ -1,10 +1,13 @@
 //! Voice notes through the pipeline: what is saved, what is typed, and the way back of each.
 
+use super::ai_tests::ai_answers;
 use super::testkit::*;
 use super::*;
+use crate::ai_cleanup::Attempt;
 use gpui_kit::TestAppContext;
 use hushpen_core::flow_bar::Ask;
 use hushpen_core::insert::Chord;
+use hushpen_core::notes::intent::QUESTION;
 use hushpen_store::note::{self, Note};
 use serde_json::json;
 use std::sync::Arc;
@@ -125,6 +128,44 @@ fn an_unsure_command_is_typed_and_can_be_kept(cx: &mut TestAppContext) {
     answer(cx, &rig).unwrap();
     assert!(notes(&rig).is_empty());
     assert_eq!(typed(&inserter).len(), 1, "its undo types nothing");
+}
+
+/// The model can only take the question away. Every other answer leaves it.
+#[gpui_kit::test]
+fn a_model_that_reads_text_takes_the_question_away(cx: &mut TestAppContext) {
+    let done = |text: &str| Attempt::Done(text.to_owned());
+    for (attempt, prepare, want) in [
+        (done("TEXT"), Ok(()), None),
+        (done("NOTE"), Ok(()), Some(Ask::KeepNote)),
+        (done("Buy milk."), Ok(()), Some(Ask::KeepNote)),
+        (Attempt::TimedOut, Ok(()), Some(Ask::KeepNote)),
+        (done("TEXT"), Err("E".to_owned()), Some(Ask::KeepNote)),
+    ] {
+        let (rig, inserter) = desk(cx, "Mail");
+        let calls = ai_answers(cx, &rig, attempt.clone(), prepare);
+        dictate(cx, &rig, "Take a note buy milk.", "en");
+        let now = rig.now.get() + 1;
+        tick_at(cx, &rig, now);
+        assert_eq!(asks(cx, &rig), want, "{attempt:?}");
+        assert_eq!(typed(&inserter).len(), 1, "the words are typed either way");
+        assert!(notes(&rig).is_empty(), "a model never saves a note");
+        for (asked, ..) in &calls.lock().unwrap().edits {
+            assert_eq!(asked, QUESTION);
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_model_that_only_cleans_up_is_not_asked(cx: &mut TestAppContext) {
+    let (rig, _inserter) = desk(cx, "Mail");
+    let calls = ai_answers(cx, &rig, Attempt::Done("TEXT".to_owned()), Ok(()));
+    let settings = &rig.storage.settings;
+    settings
+        .set("cleanup.llm.modelId", json!("s1-mini"))
+        .unwrap();
+    dictate(cx, &rig, "Take a note buy milk.", "en");
+    assert_eq!(asks(cx, &rig), Some(Ask::KeepNote));
+    assert!(calls.lock().unwrap().edits.is_empty());
 }
 
 #[gpui_kit::test]

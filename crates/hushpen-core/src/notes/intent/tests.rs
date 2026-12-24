@@ -422,19 +422,16 @@ fn an_unsure_command_is_typed_and_known_as_unsure() {
 }
 
 #[test]
-fn only_a_plain_note_from_the_model_counts() {
+fn only_one_plain_word_from_the_model_counts() {
     for answer in ["NOTE", " note.\n", "**NOTE**"] {
-        assert_eq!(Verdict::parse(answer), Verdict::Note, "{answer:?}");
+        assert_eq!(Verdict::parse(answer), Some(Verdict::Note), "{answer:?}");
     }
-    for answer in [
-        "",
-        "TEXT",
-        "Not a note",
-        "NOTE or TEXT",
-        "I think NOTE",
-        "NOTES",
-    ] {
-        assert_eq!(Verdict::parse(answer), Verdict::Dictation, "{answer:?}");
+    for answer in ["TEXT", "text."] {
+        let verdict = Verdict::parse(answer);
+        assert_eq!(verdict, Some(Verdict::Dictation), "{answer:?}");
+    }
+    for answer in ["", "Not a note", "NOTE or TEXT", "I think NOTE", "NOTES"] {
+        assert_eq!(Verdict::parse(answer), None, "{answer:?}");
     }
 }
 
