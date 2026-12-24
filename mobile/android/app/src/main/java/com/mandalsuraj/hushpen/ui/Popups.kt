@@ -1,5 +1,6 @@
 package com.mandalsuraj.hushpen.ui
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.rememberTransition
@@ -123,6 +124,7 @@ private fun Overlay(open: Boolean, dimmed: Boolean, onOutside: () -> Unit, onBac
             val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
             window.setDimAmount(0f)
             window.setWindowAnimations(0)
+            window.isNavigationBarContrastEnforced = false
             WindowCompat.getInsetsController(window, view).run {
                 isAppearanceLightStatusBars = !ios.dark
                 isAppearanceLightNavigationBars = !ios.dark
@@ -324,6 +326,8 @@ fun IosSheet(title: String, onClose: () -> Unit, onDone: (() -> Unit)? = null, c
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val scroll = rememberScrollState()
+    // Over another app's page, as when a file is shared, only Android's own band makes sure that its three buttons can be seen.
+    val band = LocalActivity.current?.window?.isNavigationBarContrastEnforced == true
     fun close() {
         scope.launch { state.hide() }.invokeOnCompletion { onClose() }
     }
@@ -338,6 +342,8 @@ fun IosSheet(title: String, onClose: () -> Unit, onDone: (() -> Unit)? = null, c
         dragHandle = null,
         contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal) },
     ) {
+        val view = LocalView.current
+        SideEffect { (view.parent as? DialogWindowProvider)?.window?.isNavigationBarContrastEnforced = band }
         CompositionLocalProvider(LocalIos provides ios.raised(), LocalPageFrame provides PageFrame()) {
             Column(
                 Modifier

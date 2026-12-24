@@ -1,5 +1,7 @@
 package com.mandalsuraj.hushpen.ui
 
+import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -32,6 +34,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -90,6 +93,12 @@ val LocalPageFrame = compositionLocalOf { PageFrame() }
 /** The row of round buttons at the top of every page. */
 val BarRow = 44.dp
 val BarGap = 10.dp
+
+/** The window reaches behind Android's bars. A page fades out above Android's three buttons, so Android draws no band behind them. */
+fun ComponentActivity.fillScreen() {
+    enableEdgeToEdge()
+    window.isNavigationBarContrastEnforced = false
+}
 
 /**
  * One page: groups under a large title that moves into the bar when it scrolls away.
@@ -188,6 +197,9 @@ private fun Page(
     val frame = LocalPageFrame.current
     val bar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + frame.top
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    // Under a tab bar the page goes on to the edge, as Apple's does. Above Android's three buttons it ends behind the tab bar.
+    val buttons = WindowInsets.tappableElement.asPaddingValues().calculateBottomPadding()
+    val hidden = if (frame.bottom == 0.dp) bottom else if (buttons > 0.dp) buttons + BarGap else 0.dp
     val small by remember(frame.pane) { derivedStateOf { frame.pane || titleGone() } }
     val density = LocalDensity.current
     val keyboard = WindowInsets.ime
@@ -195,7 +207,7 @@ private fun Page(
         with(density) { ClearOfBars((bar + BarRow + BarGap).toPx()) { if (keyboard.getBottom(this) > 0) 0f else (bottom + frame.bottom + BarGap).toPx() } }
     }
     Box(Modifier.fillMaxSize().background(LocalIos.current.page)) {
-        Box(Modifier.fillMaxSize().edgeFade(scroll, start = bar + BarRow - 10.dp, end = if (frame.bottom > 0.dp) 0.dp else bottom)) {
+        Box(Modifier.fillMaxSize().edgeFade(scroll, start = bar + BarRow - 10.dp, end = hidden)) {
             CompositionLocalProvider(LocalBringIntoViewSpec provides clear) { body(PaddingValues(top = bar + BarRow + BarGap, bottom = bottom + frame.bottom + 24.dp)) }
         }
         PageBar(title, subtitle, small, Modifier.padding(top = bar), leading ?: onBack?.let { { BackButton(it) } }, actions)

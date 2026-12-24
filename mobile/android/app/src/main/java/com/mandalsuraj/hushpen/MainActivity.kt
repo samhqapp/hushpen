@@ -14,7 +14,6 @@ import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContentTransitionScope
@@ -98,6 +97,7 @@ import com.mandalsuraj.hushpen.ui.LocalRoom
 import com.mandalsuraj.hushpen.ui.Room
 import com.mandalsuraj.hushpen.ui.SplitView
 import com.mandalsuraj.hushpen.ui.TabItem
+import com.mandalsuraj.hushpen.ui.fillScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -117,7 +117,7 @@ class MainActivity : ComponentActivity() {
     private inline fun <reified T : ViewModel> shared(crossinline create: () -> T) = viewModels<T> { viewModelFactory { initializer { create() } } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        fillScreen()
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) handle(intent)
         setContent { HushpenTheme { Shell() } }
