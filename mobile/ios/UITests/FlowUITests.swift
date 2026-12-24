@@ -105,7 +105,7 @@ final class FlowUITests: XCTestCase {
     }
 
     func testLeftHandedSettingMirrorsTheStrip() {
-        phone.tabBars.buttons["Settings"].tap()
+        phone.tab("Settings").tap()
         let row = phone.switches["settings.leftHanded"]
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         // The row can wrap the switch; the switch itself takes the tap.
@@ -120,7 +120,7 @@ final class FlowUITests: XCTestCase {
         XCTAssertTrue(hint.waitForExistence(timeout: 15))
         XCTAssertGreaterThan(hint.frame.minX, element("keyboard.edit.undo", in: editor).frame.maxX, "dictation on the right by default")
         phone.activate()
-        phone.tabBars.buttons["Settings"].tap()
+        phone.tab("Settings").tap()
         toggle.tap()
         for _ in 0..<10 where toggle.value as? String != "1" { sleep(1) }
         XCTAssertEqual(toggle.value as? String, "1")
@@ -132,7 +132,7 @@ final class FlowUITests: XCTestCase {
         XCTAssertLessThan(hint.frame.maxX, undo.frame.minX, "dictation on the left when mirrored")
         attach(editor, name: "Left-handed rest", keep: true)
         phone.activate()
-        phone.tabBars.buttons["Settings"].tap()
+        phone.tab("Settings").tap()
         toggle.tap()
     }
 
@@ -168,7 +168,7 @@ final class FlowUITests: XCTestCase {
     }
 
     func testTheSettingsSearchFindsRowsByTheirWordsAndTheirGroup() {
-        phone.tabBars.buttons["Settings"].tap()
+        phone.tab("Settings").tap()
         let search = phone.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 10))
         attach(phone, name: "Settings search", keep: true)
@@ -185,7 +185,7 @@ final class FlowUITests: XCTestCase {
 
     /// Needs a fresh install: with a speech model on the phone there is nothing to lead to.
     func testWithoutASpeechModelTheKeyboardLeadsToTheModels() throws {
-        phone.tabBars.buttons["Settings"].tap()
+        phone.tab("Settings").tap()
         let models = element("settings.models", in: phone)
         XCTAssertTrue(models.waitForExistence(timeout: 10))
         try XCTSkipUnless(models.label.contains("None"), "This phone has a speech model: \(models.label)")
@@ -225,7 +225,7 @@ final class FlowUITests: XCTestCase {
     }
 
     func testSettingsKnowsThatTheKeyboardIsOn() {
-        phone.tabBars.buttons["Settings"].tap()
+        phone.tab("Settings").tap()
         expectKeyboardOn()
     }
 

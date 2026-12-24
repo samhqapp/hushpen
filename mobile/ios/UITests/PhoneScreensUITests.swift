@@ -22,7 +22,7 @@ final class PhoneScreensUITests: XCTestCase {
             try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name)-\(suffix).png"))
         }
         if suffix != "large" { shot("home") }
-        phone.tabBars.buttons["History"].tap()
+        phone.tab("History").tap()
         sleep(1)
         shot("history")
         guard suffix != "large" else { return }
@@ -31,10 +31,10 @@ final class PhoneScreensUITests: XCTestCase {
         sleep(1)
         shot("history-detail")
         phone.navigationBars.buttons.firstMatch.tap()
-        phone.tabBars.buttons["Stats"].tap()
+        phone.tab("Stats").tap()
         sleep(2)
         shot("stats")
-        phone.tabBars.buttons["Settings"].tap()
+        phone.tab("Settings").tap()
         sleep(1)
         shot("settings")
         let search = phone.searchFields.firstMatch
@@ -43,6 +43,8 @@ final class PhoneScreensUITests: XCTestCase {
         sleep(1)
         shot("settings-search")
         phone.typeText(XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue + "\n")
+        // The rows still move back to their places.
+        sleep(1)
         element("settings.models").tap()
         sleep(2)
         shot("models")
@@ -50,5 +52,13 @@ final class PhoneScreensUITests: XCTestCase {
 
     private func element(_ id: String) -> XCUIElement {
         phone.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+}
+
+extension XCUIApplication {
+    /// An iPad has its tabs in the bar at the top, and tests see no tab bar there.
+    func tab(_ name: String) -> XCUIElement {
+        let inBar = tabBars.buttons[name]
+        return inBar.exists ? inBar : buttons[name].firstMatch
     }
 }
