@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mandalsuraj.hushpen.R
+import com.mandalsuraj.hushpen.ui.appleFling
 import com.mandalsuraj.hushpen.ui.edgeFade
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -276,7 +277,7 @@ internal fun ToolStrip(
         SideEffect { drag.slot = with(density) { slot.toPx() } }
         val scroll = rememberScrollState()
         LaunchedEffect(drag.editing) { if (drag.editing) scroll.scrollTo(0) }
-        Box(Modifier.edgeFade(scroll, vertical = false).horizontalScroll(scroll, enabled = !drag.editing)) {
+        Box(Modifier.edgeFade(scroll, vertical = false).horizontalScroll(scroll, enabled = !drag.editing, flingBehavior = appleFling())) {
             Box(Modifier.size(slot * shown.size, tall)) {
                 shown.forEachIndexed { index, item ->
                     key(item) { Tool(state, model, board, drag, item, true, panel, IntOffset(index, 0), slot, tall, run) }

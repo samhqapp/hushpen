@@ -118,7 +118,7 @@ fun ListScreen(
     val gone = with(LocalDensity.current) { TitleGone.roundToPx() }
     val usual = LocalBringIntoViewSpec.current
     Page(title, subtitle, onBack, null, actions, scroll, { subtitle != null || scroll.value > gone }) { padding ->
-        Column(Modifier.fillMaxSize().imePadding().verticalScroll(scroll, flingBehavior = AppleFling).padding(padding)) {
+        Column(Modifier.fillMaxSize().imePadding().verticalScroll(scroll, flingBehavior = appleFling()).padding(padding)) {
             if (subtitle == null) PageTitle(title, above)
             // No bar lies over what scrolls inside the page, such as a long text field.
             CompositionLocalProvider(LocalBringIntoViewSpec provides usual) { content() }
@@ -138,7 +138,7 @@ fun LazyListScreen(
 ) {
     val gone = with(LocalDensity.current) { TitleGone.roundToPx() }
     Page(title, null, onBack, leading, actions, state, { state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > gone }) { padding ->
-        LazyColumn(Modifier.fillMaxSize().imePadding(), state, padding, flingBehavior = AppleFling) {
+        LazyColumn(Modifier.fillMaxSize().imePadding(), state, padding, flingBehavior = appleFling()) {
             item(key = "title") { PageTitle(title, above = null) }
             content()
         }

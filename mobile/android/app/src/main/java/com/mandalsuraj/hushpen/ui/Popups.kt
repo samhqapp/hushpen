@@ -191,7 +191,7 @@ fun IosMenu(open: Boolean, anchor: Anchor, items: List<MenuItem>, onClose: () ->
             .width(250.dp)
             .card(RoundedCornerShape(30.dp), ios.card, ios.separator)
             .edgeFade(scroll)
-            .verticalScroll(scroll)
+            .verticalScroll(scroll, flingBehavior = appleFling())
             .padding(vertical = 10.dp),
     ) {
         items.forEach { item ->
@@ -360,7 +360,7 @@ fun IosSheet(title: String, onClose: () -> Unit, onDone: (() -> Unit)? = null, c
                         GlassButton(R.drawable.f7_checkmark_alt, "Done", Modifier.align(Alignment.CenterEnd), fill = if (canFinish) ios.tint else ios.off, enabled = canFinish) { onDone(); close() }
                     }
                 }
-                Column(Modifier.weight(1f, fill = false).edgeFade(scroll).verticalScroll(scroll)) { content(::close) }
+                Column(Modifier.weight(1f, fill = false).edgeFade(scroll).verticalScroll(scroll, flingBehavior = appleFling())) { content(::close) }
             }
         }
     }

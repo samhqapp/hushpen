@@ -72,6 +72,7 @@ import com.mandalsuraj.hushpen.core.GifSearch
 import com.mandalsuraj.hushpen.core.GifSearchInterface
 import com.mandalsuraj.hushpen.core.MobileException
 import com.mandalsuraj.hushpen.ui.IosSpinner
+import com.mandalsuraj.hushpen.ui.appleFling
 import com.mandalsuraj.hushpen.ui.edgeFade
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -384,6 +385,7 @@ internal fun GifGrid(board: Board, model: KeyboardViewModel, words: String, modi
         contentPadding = PaddingValues(Gap),
         verticalItemSpacing = Gap,
         horizontalArrangement = Arrangement.spacedBy(Gap),
+        flingBehavior = appleFling(),
     ) {
         if (list.tiles.isEmpty()) items(24) { Empty(board, Modifier.fillMaxWidth().aspectRatio(EmptyShapes[it % EmptyShapes.size])) }
         items(list.tiles, key = { it.gif.id }) { GifCell(board, model, it, Modifier.fillMaxWidth().aspectRatio(it.ratio)) }
@@ -410,6 +412,7 @@ internal fun GifStrip(board: Board, model: KeyboardViewModel, query: String, hei
             state = scroll,
             contentPadding = PaddingValues(Gap),
             horizontalArrangement = Arrangement.spacedBy(Gap),
+            flingBehavior = appleFling(),
         ) {
             val shape = { ratio: Float -> Modifier.fillMaxHeight().aspectRatio(ratio, matchHeightConstraintsFirst = true) }
             if (list.tiles.isEmpty()) items(16) { Empty(board, shape(EmptyShapes[it % EmptyShapes.size])) }

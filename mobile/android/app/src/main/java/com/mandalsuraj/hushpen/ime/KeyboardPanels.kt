@@ -76,6 +76,7 @@ import com.mandalsuraj.hushpen.ui.IosSegments
 import com.mandalsuraj.hushpen.ui.IosStepper
 import com.mandalsuraj.hushpen.ui.IosSwitch
 import com.mandalsuraj.hushpen.ui.RowLine
+import com.mandalsuraj.hushpen.ui.appleFling
 import com.mandalsuraj.hushpen.ui.edgeFade
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
@@ -235,7 +236,7 @@ private fun QuickPanel(
         }
     }
     Column(
-        Modifier.fillMaxSize().edgeFade(scroll).verticalScroll(scroll, enabled = drag.item == null).padding(top = 2.dp, bottom = 8.dp),
+        Modifier.fillMaxSize().edgeFade(scroll).verticalScroll(scroll, enabled = drag.item == null, flingBehavior = appleFling()).padding(top = 2.dp, bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         ToolTray(state, model, board, drag, prefs.pins, wide, run)
@@ -281,7 +282,7 @@ internal fun languageList(languages: List<SpeechLanguage>, recent: List<String>)
 private fun <T> PickList(board: Board, items: List<T>, id: (T) -> String, name: (T) -> String, chosen: String, pick: (T) -> Unit) {
     val colors = board.style.controls
     val scroll = rememberLazyListState()
-    LazyColumn(Modifier.fillMaxSize().edgeFade(scroll), scroll, contentPadding = PaddingValues(bottom = 8.dp)) {
+    LazyColumn(Modifier.fillMaxSize().edgeFade(scroll), scroll, contentPadding = PaddingValues(bottom = 8.dp), flingBehavior = appleFling()) {
         itemsIndexed(items, key = { _, item -> id(item) }) { index, item ->
             val top = if (index == 0) GroupRadius else 0.dp
             val bottom = if (index == items.lastIndex) GroupRadius else 0.dp
@@ -361,6 +362,7 @@ private fun ClipboardPanel(board: Board, model: KeyboardViewModel, prefs: Keyboa
         contentPadding = PaddingValues(bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
+        flingBehavior = appleFling(),
     ) {
         items(clips, key = { it.id }, contentType = { it.image }) { clip ->
             ClipCard(board, model, clip, chosen == clip.id) { chosen = if (it) clip.id else -1L }

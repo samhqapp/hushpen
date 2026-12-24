@@ -18,6 +18,7 @@ import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -37,6 +38,7 @@ import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.node.PointerInputModifierNode
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
@@ -146,20 +148,32 @@ private class BandEffect : OverscrollEffect {
     }
 }
 
-/** Apple's fling: the page keeps 0.998 of its speed each millisecond. */
-object AppleFling : FlingBehavior {
-    private val decay = exponentialDecay<Float>(frictionMultiplier = .4767f)
+/**
+ * Apple's fling: the list keeps 0.998 of its speed each millisecond and stands still below 10 points a second (measured in the Settings app of iOS 27).
+ * Compose goes on to a tenth of a pixel a second, and a tap on a list that still moves only stops it.
+ */
+@Composable
+fun appleFling(): FlingBehavior {
+    val end = with(LocalDensity.current) { 10.dp.toPx() }
+    return remember(end) { AppleFling(end) }
+}
 
+private class AppleFling(private val end: Float) : FlingBehavior {
+    private val decay = exponentialDecay<Float>(frictionMultiplier = .4767f, absVelocityThreshold = end)
+
+    /** Only a list that hits its end has speed left, for the rubber band. */
     override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
-        if (abs(initialVelocity) <= 1f) return initialVelocity
-        var left = initialVelocity
+        if (abs(initialVelocity) <= end) return 0f
+        var left = 0f
         var last = 0f
         AnimationState(0f, initialVelocity).animateDecay(decay) {
             val step = value - last
             val moved = scrollBy(step)
             last = value
-            left = velocity
-            if (abs(step - moved) > .5f) cancelAnimation()
+            if (abs(step - moved) > .5f) {
+                left = velocity
+                cancelAnimation()
+            }
         }
         return left
     }

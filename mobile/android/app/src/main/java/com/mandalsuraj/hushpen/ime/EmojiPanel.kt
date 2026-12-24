@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mandalsuraj.hushpen.R
+import com.mandalsuraj.hushpen.ui.appleFling
 import com.mandalsuraj.hushpen.ui.edgeFade
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -183,6 +184,7 @@ internal fun EmojiPanel(board: Board, model: KeyboardViewModel, emoji: EmojiStat
                         Modifier.fillMaxSize().padding(top = sizes.titleHeight).edgeFade(emoji.scroll, vertical = false),
                         state = emoji.scroll,
                         contentPadding = PaddingValues(horizontal = sizes.edge),
+                        flingBehavior = appleFling(),
                     ) {
                         items(columns, contentType = { it.wide }) { column ->
                             Column(Modifier.padding(end = if (column.last) sizes.sectionGap else 0.dp).then(if (column.wide) Modifier.width(IntrinsicSize.Max) else Modifier)) {
@@ -251,7 +253,7 @@ private fun Categories(board: Board, pages: List<EmojiPage>, sections: List<Emoj
             else if (left + step > scroll.value + scroll.viewportSize) scroll.animateScrollTo(left + step * 3 / 2 - scroll.viewportSize)
         }
         if (sections.isEmpty()) return@BoxWithConstraints
-        Row(Modifier.fillMaxSize().edgeFade(scroll, vertical = false).horizontalScroll(scroll)) {
+        Row(Modifier.fillMaxSize().edgeFade(scroll, vertical = false).horizontalScroll(scroll, flingBehavior = appleFling())) {
             pages.forEachIndexed { index, page ->
                 if (page == EmojiPage.Gifs) CategoryIcon(board, "GIFs", 0, current == index, pitch, "GIF") { open(page) }
                 else CategoryIcon(board, "Stickers", R.drawable.f7_sticker, current == index, pitch) { open(page) }
@@ -449,7 +451,7 @@ internal fun EmojiResults(board: Board, model: KeyboardViewModel, emoji: EmojiSt
     val scroll = remember(query) { LazyListState() }
     Box(modifier.height(ResultsHeight), contentAlignment = Alignment.Center) {
         if (found.isEmpty() && query.isNotBlank()) Text("No Emoji Found", color = board.style.hint, fontSize = 15.sp)
-        LazyRow(Modifier.fillMaxSize().edgeFade(scroll, vertical = false), state = scroll, contentPadding = PaddingValues(horizontal = sizes.edge)) {
+        LazyRow(Modifier.fillMaxSize().edgeFade(scroll, vertical = false), state = scroll, contentPadding = PaddingValues(horizontal = sizes.edge), flingBehavior = appleFling()) {
             items(found, key = { it.text }) { item ->
                 EmojiCell(
                     board, item, tones[item.text] ?: item.text, sizes.found.height,

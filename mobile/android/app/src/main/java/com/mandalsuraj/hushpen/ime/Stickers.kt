@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import com.mandalsuraj.hushpen.R
 import com.mandalsuraj.hushpen.ime.clipboard.ClipPolicy
+import com.mandalsuraj.hushpen.ui.appleFling
 import com.mandalsuraj.hushpen.ui.edgeFade
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -203,6 +204,7 @@ internal fun StickerPage(board: Board, model: KeyboardViewModel, modifier: Modif
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
+        flingBehavior = appleFling(),
     ) {
         item {
             Tile(board, "Add stickers", null, { model.addStickers() }) {
