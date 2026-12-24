@@ -82,7 +82,9 @@ fun Modifier.glass(shape: Shape, behind: Backdrop? = null): Modifier {
         .clip(shape)
         .onPlaced { at = it.positionInRoot() }
         .drawBehind {
-            if (behind == null || !CanBlur) return@drawBehind drawRect(ios.glass)
+            // Text that shows through without a blur cannot be told from the bar's own.
+            if (!CanBlur) return@drawBehind drawRect(ios.glass.copy(alpha = 1f))
+            if (behind == null) return@drawBehind drawRect(ios.glass)
             blur.renderEffect = BlurEffect(10.dp.toPx(), 10.dp.toPx(), TileMode.Clamp)
             blur.record { translate(behind.at.x - at.x, behind.at.y - at.y) { drawLayer(behind.layer) } }
             drawLayer(blur)
