@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.PersistableBundle
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.InputFilter
 import android.text.InputType
 import android.view.MotionEvent
 import android.view.InputDevice
@@ -148,6 +149,39 @@ class KeyboardSmokeTest {
             scenario.onActivity { it.editor.setText("abcdefghij"); it.editor.setSelection(10) }
             hold("Backspace", 850)
             scenario.onActivity { assertTrue("Holding Backspace must repeat.", it.editor.text.length < 9) }
+        }
+    }
+
+    /** The field refuses the emoji, so the letter before it is what one delete takes. */
+    @Test fun aFullFieldLosesOneLetterWithOneBackspace() {
+        enableKeyboard()
+        openEditor().use { scenario ->
+            scenario.onActivity { it.editor.filters = arrayOf(InputFilter.LengthFilter(4)) }
+            "abcd".forEach { click("$it") }
+            click("Emoji")
+            click("grinning face")
+            click("Backspace")
+            expectText(scenario, "abc")
+        }
+    }
+
+    @Test fun aSelectedPasswordIsNotReadAloud() {
+        enableKeyboard()
+        openEditor().use { scenario ->
+            fun select(password: Boolean) {
+                scenario.onActivity { activity ->
+                    activity.editor.inputType = InputType.TYPE_CLASS_TEXT or if (password) InputType.TYPE_TEXT_VARIATION_PASSWORD else 0
+                    activity.editor.setText("secret")
+                    activity.editor.selectAll()
+                    activity.getSystemService(InputMethodManager::class.java).restartInput(activity.editor)
+                }
+            }
+            select(password = false)
+            click("Keyboard settings")
+            waitFor("a tool that reads other text aloud") { find("Read Aloud")?.isEnabled == true }
+            select(password = true)
+            waitFor("a password field") { nodes("Voice").any { it.stateDescription?.toString() == "Off in password fields" } }
+            assertEquals("A password stays with its app.", false, find("Read Aloud")?.isEnabled)
         }
     }
 

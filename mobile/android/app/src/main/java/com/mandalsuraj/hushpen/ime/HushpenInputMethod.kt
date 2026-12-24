@@ -147,8 +147,11 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         receipt = null
         around.open(attribute.initialSelStart, attribute.initialSelEnd)
         // Many apps send the text around the cursor along, so there is nothing to ask for.
-        val given = if (readable(attribute)) EditorInfoCompat.getInitialTextBeforeCursor(attribute, TextAround.ASK, 0) else null
-        if (given?.length == minOf(around.start, around.end, TextAround.ASK)) around.learnBefore(given, around.change)
+        if (readable(attribute)) {
+            val given = EditorInfoCompat.getInitialTextBeforeCursor(attribute, TextAround.ASK, 0)
+            if (given?.length == minOf(around.start, around.end, TextAround.ASK)) around.learnBefore(given, around.change)
+            around.learnAfter(EditorInfoCompat.getInitialTextAfterCursor(attribute, TextAround.ASK, 0), around.change)
+        }
         lastSpace = 0L
         // A restart is the same editor reconnecting. Keep a running dictation alive through it.
         if (restarting && model.inputOpen) model.refreshInput(allowsDictation(attribute))
@@ -203,7 +206,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
     override fun onUpdateSelection(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int, candidatesStart: Int, candidatesEnd: Int) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         val known = around.change
-        around.reported(oldSelStart, oldSelEnd, newSelStart, newSelEnd)
+        around.reported(newSelStart, newSelEnd)
         if (receipt?.let { around.start != it.end || around.selected } == true) receipt = null
         model.setUndo(receipt != null)
         model.setSelection(around.selected)
@@ -239,6 +242,12 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         currentInputConnection?.getTextAfterCursor(TextAround.ASK, 0)?.toString()?.also { around.learnAfter(it, around.change) }
     }
 
+    /** The same for a deletion. An app that has not confirmed the last keys can have refused them, so it is asked, or too much would go. */
+    private fun sureBefore(reach: Int): String? {
+        if (!around.settled) around.doubt()
+        return textBefore(reach)
+    }
+
     /** Only an app that does not say where its cursor is gets asked. */
     private fun selecting(): Boolean = if (around.start < 0) !currentInputConnection?.getSelectedText(0).isNullOrEmpty() else around.selected
 
@@ -258,7 +267,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         val connection = currentInputConnection ?: return
         val now = SystemClock.uptimeMillis()
         val quick = model.prefs.value.doubleSpace && now - lastSpace < DOUBLE_SPACE_MS
-        val before = if (quick) textBefore(2)?.takeLast(2) else null
+        val before = if (quick) sureBefore(2)?.takeLast(2) else null
         if (before != null && before.length == 2 && before[1] == ' ' && before[0].isLetterOrDigit()) {
             connection.beginBatchEdit()
             connection.deleteSurroundingText(1, 0)
@@ -287,8 +296,10 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
                 around.typed("")
             }
             else -> {
+                val known = textBefore(TextAround.CHARACTER)?.takeLast(TextAround.CHARACTER)
+                val before = if (known != null && hasLongCharacters(known)) sureBefore(TextAround.CHARACTER) else known
                 // Some fields wait for this call also when nothing is before the cursor, such as the boxes of a code.
-                val units = textBefore(TextAround.CHARACTER)?.let { lastCharacter(it).length.coerceAtLeast(1) }
+                val units = before?.let { lastCharacter(it).length.coerceAtLeast(1) }
                 if (units == null) connection.deleteSurroundingTextInCodePoints(1, 0) else connection.deleteSurroundingText(units, 0)
                 if (units == null) around.forget() else around.deleted(units)
             }
@@ -299,7 +310,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
 
     /** Deletes back to the start of the previous word, with the spaces after it. */
     private fun deleteWord() {
-        val word = if (selecting()) "" else lastWord(textBefore(WORD_LOOKBACK).orEmpty())
+        val word = if (selecting()) "" else lastWord(sureBefore(WORD_LOOKBACK).orEmpty())
         if (word.isEmpty()) return backspace()
         receipt = null
         lastSpace = 0L
