@@ -259,11 +259,13 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
      */
     private fun commit(text: String): Boolean {
         around.typed(text)
+        model.changed()
         return currentInputConnection?.commitText(text, 1) == true
     }
 
     private fun delete(units: Int) {
         around.deleted(units)
+        model.changed()
         currentInputConnection?.deleteSurroundingText(units, 0)
     }
 
@@ -311,6 +313,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
                 val units = before?.let { lastCharacter(it).length.coerceAtLeast(1) }
                 if (units != null) delete(units) else {
                     around.forget()
+                    model.changed()
                     connection.deleteSurroundingTextInCodePoints(1, 0)
                 }
             }
@@ -357,7 +360,10 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
     private fun pad(key: PadKey) {
         when (key) {
             PadKey.Hide -> requestHideSelf(0)
-            PadKey.Undo -> if (receipt != null) undo() else shortcut(KeyEvent.KEYCODE_Z, KeyEvent.META_CTRL_ON)
+            PadKey.Undo -> if (receipt != null) undo() else {
+                shortcut(KeyEvent.KEYCODE_Z, KeyEvent.META_CTRL_ON)
+                model.changed(undone = true)
+            }
             PadKey.Redo -> shortcut(KeyEvent.KEYCODE_Z, KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)
             PadKey.Tab -> {
                 // In a longer text it is a character. Everywhere else it goes to the next field.

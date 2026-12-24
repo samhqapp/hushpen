@@ -49,6 +49,9 @@ data class KeyboardState(
     val shift: Boolean = false,
     val symbols: Boolean = false,
     val canUndo: Boolean = false,
+    /** Whether this keyboard changed the text of the field, and whether its Undo key was the last to do so. */
+    val changed: Boolean = false,
+    val undone: Boolean = false,
     val canDictate: Boolean = true,
     val capsLock: Boolean = false,
     val hasSelection: Boolean = false,
@@ -450,6 +453,10 @@ class KeyboardViewModel(
 
     fun setUndo(available: Boolean) {
         mutableState.value = mutableState.value.copy(canUndo = available)
+    }
+
+    fun changed(undone: Boolean = false) {
+        mutableState.value = mutableState.value.copy(changed = true, undone = undone)
     }
 
     fun notice(text: String) {

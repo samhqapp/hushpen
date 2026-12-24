@@ -266,12 +266,14 @@ private fun ColumnScope.PadRows(
         // A French middle row has ten letters, so the keys beside it are narrower.
         val spare = 10 - rows[1].keys.size
         val side = 1.1f + .45f * spare
+        // Pale while this keyboard knows of nothing to undo or redo. The app can know of more, so the key works all the same.
+        val ink = { known: Boolean -> if (known) board.style.label else board.style.label.copy(alpha = .1f) }
         when {
             !state.symbols -> TapKey(board, "Caps lock", side, model::capsLock, state = if (state.capsLock) "On" else "Off", corner = left) {
                 KeyIcon(board, if (state.capsLock) R.drawable.f7_capslock_fill else R.drawable.f7_capslock, board.style.label)
             }
-            more -> PadTap(board, "Redo", R.drawable.f7_arrow_uturn_right, side, left) { board.actions.pad(PadKey.Redo) }
-            else -> PadTap(board, "Undo", R.drawable.f7_arrow_uturn_left, side, left) { board.actions.pad(PadKey.Undo) }
+            more -> PadTap(board, "Redo", R.drawable.f7_arrow_uturn_right, side, left, tint = ink(state.undone)) { board.actions.pad(PadKey.Redo) }
+            else -> PadTap(board, "Undo", R.drawable.f7_arrow_uturn_left, side, left, tint = ink(state.changed)) { board.actions.pad(PadKey.Undo) }
         }
         keys(rows[1])
         ReturnKey(board, enterKey, 1.4f + .55f * spare, right)
