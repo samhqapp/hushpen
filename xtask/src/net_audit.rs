@@ -165,6 +165,8 @@ fn declared_url(path: &str, scheme: &str, host: &str, test_module: bool) -> bool
         ("crates/hushpen-core/src/links.rs", "https", "forum.samhq.app")
         | ("crates/hushpen-core/src/endpoint.rs", "https", "openrouter.ai")
         | ("crates/hushpen-core/src/online.rs", "https", "api.openai.com" | "api.anthropic.com")
+        // The GIF search of the Android keyboard, once the person turned it on.
+        | ("crates/hushpen-mobile/src/gifs.rs", "https", "api.klipy.com")
         | (
             "crates/hushpen-app/src/devices/tests.rs",
             "https",
@@ -485,6 +487,10 @@ mod tests {
         );
         assert_eq!(violations(online, "http://api.openai.com/v1").len(), 1);
         assert_eq!(violations(online, "https://evil.example/v1").len(), 1);
+        let gifs = "crates/hushpen-mobile/src/gifs.rs";
+        assert!(violations(gifs, "https://api.klipy.com/api/v1").is_empty());
+        assert_eq!(violations(gifs, "http://api.klipy.com/api/v1").len(), 1);
+        assert_eq!(violations(online, "https://api.klipy.com/api/v1").len(), 1);
         assert!(
             violations(
                 online,

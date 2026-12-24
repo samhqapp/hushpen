@@ -3,6 +3,7 @@
 mod dictation;
 mod dictionary;
 mod engine;
+mod gifs;
 mod history;
 mod local_cleanup;
 mod memory;
@@ -15,6 +16,7 @@ mod voice;
 pub use dictation::{Dictation, DictationEffect, DictationEvent, DictationSnapshot};
 pub use dictionary::{Dictionary, DictionaryEntry};
 pub use engine::{Engine, LivePartial, Transcript};
+pub use gifs::{Gif, GifError, GifFile, GifPage, GifSearch};
 pub use history::{
     History, HistoryActivity, HistoryCursor, HistoryEntry, HistoryPage, HistoryTotals,
     NewHistoryEntry,
