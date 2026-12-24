@@ -252,13 +252,16 @@ internal fun Modifier.actionSemantics(description: String, enabled: Boolean, onC
 @Composable
 private fun RowScope.Listening(model: KeyboardViewModel, style: KeyboardStyle) {
     val partial by model.partial.collectAsState()
+    val silent by model.silent.collectAsState()
     Row(
         Modifier.weight(1f).padding(end = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(if (partial.isBlank()) 20.dp else 12.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Elapsed(style.hint, Modifier.rise(1))
-        if (partial.isBlank()) {
+        if (silent) {
+            BarText(Silence.NOTICE, style.label, Modifier.weight(1f, fill = false))
+        } else if (partial.isBlank()) {
             Wave(model.level, style.action, Modifier.rise(2))
         } else {
             Text(

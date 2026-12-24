@@ -44,6 +44,22 @@ data class MicSettings(
     }
 }
 
+/** Even a quiet room is never exactly zero. Android fills in zeros, and no error, when it keeps the sound from an app. */
+internal class Silence {
+    private var bytes = 0
+
+    /** True once the last [LEAST_MS] held nothing but zeros. */
+    fun hears(buffer: ByteArray, count: Int): Boolean {
+        bytes = if ((0 until count).all { buffer[it] == 0.toByte() }) bytes + count else 0
+        return bytes >= LEAST_MS * Microphone.SAMPLE_RATE / 1000 * 2
+    }
+
+    companion object {
+        const val LEAST_MS = 1_500
+        const val NOTICE = "No sound. Another app may be using the microphone."
+    }
+}
+
 internal class Microphone(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var recorder: AudioRecord? = null
@@ -54,14 +70,20 @@ internal class Microphone(private val context: Context) {
     private var effects: List<AudioEffect> = emptyList()
     private val mutableLevel = MutableStateFlow(0f)
     val level: StateFlow<Float> = mutableLevel.asStateFlow()
+    private val mutableSilent = MutableStateFlow(false)
+    /** Android gives this recording nothing, as when a call or another app has the microphone, or its switch is off. */
+    val silent: StateFlow<Boolean> = mutableSilent.asStateFlow()
     private val session = AtomicInteger()
 
-    private fun publishLevel(owner: Int, value: Float) = synchronized(session) {
-        if (session.get() == owner) mutableLevel.value = value
+    private fun publishLevel(owner: Int, value: Float, silent: Boolean = false) = synchronized(session) {
+        if (session.get() != owner) return@synchronized
+        mutableLevel.value = value
+        mutableSilent.value = silent
     }
 
     private fun resetLevel(): Int = synchronized(session) {
         mutableLevel.value = 0f
+        mutableSilent.value = false
         session.incrementAndGet()
     }
 
@@ -90,6 +112,7 @@ internal class Microphone(private val context: Context) {
                     output.setLength(0)
                     output.write(wavHeader(0))
                     val buffer = ByteArray(READ_BYTES)
+                    val silence = Silence()
                     while (true) {
                         // After a stop Android still hands out the sound it holds, and then 0.
                         val stopped = !running.get()
@@ -97,8 +120,9 @@ internal class Microphone(private val context: Context) {
                         if (count <= 0 && stopped) break
                         if (count < 0 && running.get()) error("Microphone read failed ($count).")
                         if (count > 0) {
+                            val silent = silence.hears(buffer, count)
                             if (gain != 100) amplify(buffer, count, gain)
-                            publishLevel(owner, loudness(buffer, count))
+                            publishLevel(owner, loudness(buffer, count), silent)
                             check(output.length() + count <= maxBytes + 44) { "The recording reached its maximum length." }
                             output.write(buffer, 0, count)
                         }

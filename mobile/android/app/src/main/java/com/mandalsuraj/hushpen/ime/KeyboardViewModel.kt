@@ -89,6 +89,7 @@ class KeyboardViewModel(
     private val events = Channel<Pair<Dictation, DictationEvent>>(Channel.UNLIMITED)
     private val microphone = Microphone(context)
     val level = microphone.level
+    val silent = microphone.silent
     private val audio = mutableMapOf<ULong, File>()
     private val jobs = mutableMapOf<ULong, Job>()
     private var insert: ((String) -> Boolean)? = null
