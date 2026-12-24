@@ -187,7 +187,7 @@ private fun HistoryCard(entry: HistoryItem, selecting: Boolean, chosen: Boolean,
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(timeLabel(context, entry.createdMs), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1)
             Spacer(Modifier.width(8.dp))
-            Box(Modifier.weight(1f)) { FirstThatFits(listOf(entry.facts(took = true), entry.facts(took = false)), MaterialTheme.typography.bodySmall, ios.secondary) }
+            Box(Modifier.weight(1f)) { FirstThatFits(listOf(entry.facts(took = true), entry.facts(took = false), wordCount(entry.words)), MaterialTheme.typography.bodySmall, ios.secondary) }
             Spacer(Modifier.width(12.dp))
             if (selecting) {
                 Icon(painterResource(if (chosen) R.drawable.f7_checkmark_circle_fill else R.drawable.f7_circle), contentDescription = null, tint = if (chosen) ios.tint else ios.tertiary, modifier = Modifier.size(18.dp))

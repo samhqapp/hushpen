@@ -3,12 +3,14 @@ package com.mandalsuraj.hushpen.screens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -136,13 +138,13 @@ private fun ModelCard(entry: Model, selected: String, download: DownloadState, s
             failure != null -> Fact("Download failed. ${readable(failure.message)}", ios.red)
             entry.status == ModelStatus.DAMAGED -> Fact("$size \u00B7 Damaged. Download it again.", ios.red)
             entry.status == ModelStatus.NEEDS_VERIFICATION -> Fact("$size \u00B7 Not checked")
-            else -> Row(verticalAlignment = Alignment.CenterVertically) {
+            // Large text takes a second line.
+            else -> FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
                 if (details != null) {
                     Meter("Accuracy", details.accuracy.toInt())
-                    Spacer(Modifier.size(14.dp))
                     Meter("Speed", details.speed.toInt())
                 }
-                Box(Modifier.weight(1f).padding(start = 14.dp), Alignment.CenterEnd) { Fact(size) }
+                Box(Modifier.weight(1f).width(IntrinsicSize.Max), Alignment.CenterEnd) { Fact(size) }
             }
         }
     }

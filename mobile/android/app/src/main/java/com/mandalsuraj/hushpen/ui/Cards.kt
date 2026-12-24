@@ -41,7 +41,7 @@ fun CardHeader(icon: Int, title: String, modifier: Modifier = Modifier, trailing
     val ios = LocalIos.current
     Row(modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
         Icon(painterResource(icon), contentDescription = null, tint = ios.tint, modifier = Modifier.size(18.dp))
-        Text(title, style = MaterialTheme.typography.titleMedium, color = ios.tint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(title, style = MaterialTheme.typography.titleMedium, color = ios.tint, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (trailing != null) {
             Text(trailing, style = MaterialTheme.typography.bodyMedium, color = ios.secondary, maxLines = 1)
             Chevron()
