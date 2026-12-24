@@ -34,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -297,7 +298,7 @@ private fun Elapsed(color: Color, modifier: Modifier) {
 private fun Wave(level: StateFlow<Float>?, color: Color, modifier: Modifier = Modifier) {
     val path = remember { Path() }
     var time by remember { mutableLongStateOf(0L) }
-    var swing by remember { mutableStateOf(RESTING_WAVE) }
+    var swing by remember { mutableFloatStateOf(RESTING_WAVE) }
     LaunchedEffect(level) {
         val start = withFrameNanos { it }
         var last = start

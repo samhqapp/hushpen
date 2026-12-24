@@ -149,10 +149,10 @@ class KeyboardSmokeTest {
     private fun withPrefs(change: (KeyboardPrefs) -> KeyboardPrefs, test: () -> Unit) {
         val saved = app.repository.keyboardPrefs.value
         try {
-            runBlocking { app.repository.setKeyboardPrefs(change(saved)) }
+            runBlocking { app.repository.updateKeyboard(change) }
             test()
         } finally {
-            runBlocking { app.repository.setKeyboardPrefs(saved) }
+            runBlocking { app.repository.updateKeyboard { saved } }
         }
     }
 
@@ -229,7 +229,7 @@ class KeyboardSmokeTest {
             fun openSettings() {
                 click("Keyboard settings")
                 click("All Keyboard Settings")
-                waitFor("the keyboard settings screen") { find("Size and layout", AccessibilityWindowInfo.TYPE_APPLICATION)?.isVisibleToUser == true }
+                waitFor("the keyboard settings screen") { find("Size and Layout", AccessibilityWindowInfo.TYPE_APPLICATION)?.isVisibleToUser == true }
                 waitFor("a hidden keyboard") { instrumentation.uiAutomation.windows.none { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } }
             }
             openSettings()

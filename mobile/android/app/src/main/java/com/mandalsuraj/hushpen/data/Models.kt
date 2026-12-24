@@ -1,8 +1,18 @@
 package com.mandalsuraj.hushpen.data
 
-data class HistoryItem(val id: String, val text: String, val raw: String, val createdMs: Long, val spokenMs: Long, val model: String?)
-
-data class HistoryStats(val words: Long, val dictations: Long, val spokenMs: Long)
+/** One dictation. [raw] is what the speech model heard, and [cleanup] is "used" when a model cleaned it. */
+data class HistoryItem(
+    val id: String,
+    val text: String,
+    val raw: String,
+    val createdMs: Long,
+    val spokenMs: Long,
+    val model: String?,
+    val tookMs: Long = 0,
+    val words: Int = 0,
+    val language: String = "",
+    val cleanup: String = "",
+)
 
 data class CleanupPreset(val id: String, val name: String, val prompt: String, val builtIn: Boolean)
 

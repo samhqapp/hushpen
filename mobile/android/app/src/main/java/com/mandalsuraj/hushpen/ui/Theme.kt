@@ -4,13 +4,18 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.LocalOverscrollFactory
+import androidx.compose.foundation.interaction.FocusInteraction
+import androidx.compose.foundation.interaction.HoverInteraction
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalRippleConfiguration
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -22,8 +27,10 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -62,10 +69,28 @@ data class IosColors(
     /** The floating bars and round buttons over the page. */
     val glass: Color,
     val glassEdge: Color,
+    /** Lies over the glass on the chosen tab. */
     val glassChosen: Color,
     /** The search field at the top of a page. */
     val field: Color,
+    /** Menus and small popovers. */
+    val card: Color,
+    val alert: Color,
+    /** The capsules in an alert or popover, over any card. */
+    val button: Color,
+    /** Lies over the page behind an alert or sheet. */
+    val dim: Color,
+    /** The sidebar and the list half of a split view. */
+    val side: Color,
+    val sideChosen: Color,
+    val sideField: Color,
 ) {
+    /** The same colors on a sheet, which Apple lifts off the page in Dark. */
+    fun raised() = if (dark) copy(page = Color(0xFF1C1C1E), item = Color(0xFF2C2C2E), fill = Color(0xFF3A3A3D), track = Color(0xFF424245), separator = Color(0xFF444448)) else this
+
+    /** The same colors in the list half of a split view. */
+    fun beside() = copy(page = side, field = sideField)
+
     companion object {
         val Light = IosColors(
             dark = false,
@@ -86,8 +111,15 @@ data class IosColors(
             chosen = Color(0xFFFFFFFF),
             glass = Color(0xF2F6F6FB),
             glassEdge = Color(0xFFFFFFFF),
-            glassChosen = Color(0xFFE3E3E8),
+            glassChosen = Color(0x14000000),
             field = Color(0xFFE3E3E9),
+            card = Color(0xFFFDFDFE),
+            alert = Color(0xFFEAEAEC),
+            button = Color(0x20000000),
+            dim = Color(0x33000000),
+            side = Color(0xFFE2E6F0),
+            sideChosen = Color(0xFFCED2DC),
+            sideField = Color(0xFFEEF2FB),
         )
         val Dark = IosColors(
             dark = true,
@@ -108,18 +140,20 @@ data class IosColors(
             chosen = Color(0xFF69696F),
             glass = Color(0xF21F1F20),
             glassEdge = Color(0xFF3B3B3D),
-            glassChosen = Color(0xFF3A3A3C),
+            glassChosen = Color(0x66000000),
             field = Color(0xFF1C1C1E),
+            card = Color(0xFF363638),
+            alert = Color(0xFF2D2D2F),
+            button = Color(0x2BFFFFFF),
+            dim = Color(0x78000000),
+            side = Color(0xFF181D20),
+            sideChosen = Color(0xFF2E3336),
+            sideField = Color(0xFF363D40),
         )
     }
 }
 
 val LocalIos = staticCompositionLocalOf { IosColors.Light }
-
-@Immutable
-data class Surfaces(val page: Color, val item: Color)
-
-val LocalSurfaces = staticCompositionLocalOf { Surfaces(IosColors.Light.page, IosColors.Light.item) }
 
 /** Inter is the open font closest to Apple's. The optical size axis gives titles their tighter drawing. */
 @OptIn(ExperimentalTextApi::class)
@@ -157,29 +191,45 @@ private val AppleType = Typography(
     labelSmall = text(11, 13, FontWeight.Medium, tracking = 0.0),
 )
 
-/** Rows turn gray the moment a finger lands and fade back when it lifts. Nothing ripples. */
-private class PressFill(private val color: Color) : IndicationNodeFactory {
-    override fun create(interactionSource: InteractionSource): DelegatableNode = PressNode(interactionSource, color)
-    override fun equals(other: Any?) = other is PressFill && other.color == color
-    override fun hashCode() = color.hashCode()
+/** Rows turn gray the moment a finger lands and fade back when it lifts. Nothing ripples, and the focus of a hardware keyboard is the same gray, never a ring. */
+private object RowFill : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode = FillNode(interactionSource, press = true)
+    override fun equals(other: Any?) = other === this
+    override fun hashCode() = 1
 }
 
-private class PressNode(private val source: InteractionSource, private val color: Color) : Modifier.Node(), DrawModifierNode {
+/** For controls that answer a finger in a way of their own: only a hardware keyboard or a mouse turns them gray. */
+object FocusFill : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode = FillNode(interactionSource, press = false)
+    override fun equals(other: Any?) = other === this
+    override fun hashCode() = 2
+}
+
+private class FillNode(private val source: InteractionSource, private val press: Boolean) : Modifier.Node(), DrawModifierNode, CompositionLocalConsumerModifierNode {
     private val shown = Animatable(0f)
 
     override fun onAttach() {
         coroutineScope.launch {
+            var pressed = false
+            var focused = false
+            var hovered = false
             source.interactions.collectLatest { interaction ->
                 when (interaction) {
-                    is PressInteraction.Press -> shown.snapTo(1f)
-                    is PressInteraction.Release, is PressInteraction.Cancel -> shown.animateTo(0f, tween(250))
+                    is PressInteraction.Press -> pressed = press
+                    is PressInteraction.Release, is PressInteraction.Cancel -> pressed = false
+                    is FocusInteraction.Focus -> focused = true
+                    is FocusInteraction.Unfocus -> focused = false
+                    is HoverInteraction.Enter -> hovered = true
+                    is HoverInteraction.Exit -> hovered = false
                 }
+                val part = if (pressed || focused) 1f else if (hovered) .5f else 0f
+                if (part > shown.value) shown.snapTo(part) else shown.animateTo(part, tween(250))
             }
         }
     }
 
     override fun ContentDrawScope.draw() {
-        if (shown.value > 0f) drawRect(color, alpha = shown.value)
+        if (shown.value > 0f) drawRect(currentValueOf(LocalIos).pressed, alpha = shown.value)
         drawContent()
     }
 }
@@ -190,17 +240,16 @@ fun HushpenTheme(dark: Boolean = isSystemInDarkTheme(), colors: IosColors = if (
     MaterialTheme(colorScheme = if (dark) DarkScheme else LightScheme, typography = AppleType) {
         CompositionLocalProvider(
             LocalIos provides colors,
-            LocalSurfaces provides Surfaces(colors.page, colors.item),
-            LocalIndication provides if (dark) DarkPress else LightPress,
+            LocalContentColor provides colors.label,
+            LocalTextStyle provides AppleType.bodyLarge,
+            LocalOverscrollFactory provides RubberBand,
+            LocalIndication provides RowFill,
             LocalRippleConfiguration provides null,
             LocalTextSelectionColors provides TextSelectionColors(colors.tint, colors.tint.copy(alpha = .3f)),
             content = content,
         )
     }
 }
-
-private val LightPress = PressFill(IosColors.Light.pressed)
-private val DarkPress = PressFill(IosColors.Dark.pressed)
 
 /** For the few Material parts still in use, such as text fields. */
 private val LightScheme = with(IosColors.Light) {

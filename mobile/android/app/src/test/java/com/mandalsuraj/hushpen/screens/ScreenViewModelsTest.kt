@@ -4,6 +4,7 @@ import com.mandalsuraj.hushpen.DictationPrefs
 import com.mandalsuraj.hushpen.DownloadState
 import com.mandalsuraj.hushpen.core.DictionaryEntry
 import com.mandalsuraj.hushpen.data.CleanupPreset
+import com.mandalsuraj.hushpen.data.HistoryPrefs
 import com.mandalsuraj.hushpen.core.Model
 import com.mandalsuraj.hushpen.core.SpeechLanguage
 import com.mandalsuraj.hushpen.download.DownloadControl
@@ -11,9 +12,12 @@ import com.mandalsuraj.hushpen.download.DownloadFailure
 import com.mandalsuraj.hushpen.download.DownloadStatus
 import com.mandalsuraj.hushpen.ime.HapticStrength
 import com.mandalsuraj.hushpen.ime.KeyboardPrefs
+import com.mandalsuraj.hushpen.ime.MicSettings
+import com.mandalsuraj.hushpen.ime.languageList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -109,20 +113,29 @@ class ScreenViewModelsTest {
         val data = FakeSettings()
         val model = SettingsViewModel(data)
         model.setCleanup(true)
-        model.setHaptics(false)
+        model.updateHistory { it.copy(keepDays = 30) }
         advanceUntilIdle()
         assertTrue(model.cleanupEnabled.value)
-        assertFalse(model.hapticsEnabled.value)
+        assertEquals(30, model.historyPrefs.value.keepDays)
     }
 
-    @Test fun settingsSummaryShowsStorageAndPresets() = runTest(dispatcher) {
-        val summary = object : SettingsSummary {
-            override val models = MutableStateFlow<List<Model>>(emptyList())
-            override val selectedModel = MutableStateFlow("base-q5_1")
-            override val presets = MutableStateFlow(listOf(CleanupPreset("email", "Email", "", true)))
-            override suspend fun storageBytes() = 2_000_000_000L
-        }
-        val model = SettingsViewModel(FakeSettings(), summary)
+    @Test fun aMicrophoneTestSavesItsResultAndSaysSo() = runTest(dispatcher) {
+        val data = FakeSettings()
+        val model = SettingsViewModel(data)
+        model.testMicrophone()
+        assertTrue(model.micTest.value.running)
+        advanceUntilIdle()
+        assertEquals(MicTest("No speech was heard. Nothing changed."), model.micTest.value)
+        assertEquals(KeyboardPrefs(), model.keyboardPrefs.value)
+        data.heard = MicSettings(noiseSuppressor = true, autoGain = false, echoCanceler = false, gain = 150)
+        model.testMicrophone()
+        advanceUntilIdle()
+        assertEquals(MicTest("The best settings are on."), model.micTest.value)
+        assertEquals(KeyboardPrefs(noiseSuppressor = true, inputGain = 150), model.keyboardPrefs.value)
+    }
+
+    @Test fun settingsShowStorageAndPresets() = runTest(dispatcher) {
+        val model = SettingsViewModel(FakeSettings())
         assertEquals(0L, model.storageBytes.value)
         model.refresh()
         advanceUntilIdle()
@@ -134,8 +147,7 @@ class ScreenViewModelsTest {
         val data = FakeSettings()
         val model = SettingsViewModel(data)
         model.updateKeyboard { it.copy(sound = true, hapticStrength = HapticStrength.Strong, warmMinutes = 15) }
-        advanceUntilIdle()
-        model.setHaptics(false)
+        model.updateKeyboard { it.copy(haptics = false) }
         advanceUntilIdle()
         assertEquals(KeyboardPrefs(sound = true, haptics = false, hapticStrength = HapticStrength.Strong, warmMinutes = 15), model.keyboardPrefs.value)
     }
@@ -150,7 +162,7 @@ class ScreenViewModelsTest {
         model.updateDictation { it.withLanguage(DictationPrefs.AUTO) }
         advanceUntilIdle()
         assertEquals(DictationPrefs("auto", listOf("hi", "de"), rules = false, profile = "email", threads = 4), model.dictationPrefs.value)
-        assertEquals(listOf("auto", "hi", "de", "en"), languageChoices(model.speechLanguages.value, listOf("hi", "ja", "de")).map { it.code })
+        assertEquals(listOf("auto", "hi", "de", "en"), languageList(model.speechLanguages.value, listOf("hi", "ja", "de")).map { it.code })
         assertEquals((1..7).map { "l$it" }.takeLast(5).reversed(), (1..7).fold(DictationPrefs()) { prefs, index -> prefs.withLanguage("l$index") }.recentLanguages)
         data.fail = true
         model.updateDictation { it.copy(threads = 6) }
@@ -202,6 +214,7 @@ class ScreenViewModelsTest {
             selectedModel.value = id
         }
         override fun cancelDownload() { actions += "cancel" }
+        override fun details(id: String) = null
     }
 
     private class FakeDownloads : DownloadControl {
@@ -217,25 +230,32 @@ class ScreenViewModelsTest {
 
     private class FakeSettings : SettingsData {
         override val cleanupEnabled = MutableStateFlow(false)
-        override val hapticsEnabled = MutableStateFlow(true)
         override val systemAvailable = MutableStateFlow(false)
         override val keyboardPrefs = MutableStateFlow(KeyboardPrefs())
         override val dictationPrefs = MutableStateFlow(DictationPrefs())
+        override val historyPrefs = MutableStateFlow(HistoryPrefs())
         override val speechLanguages = MutableStateFlow(listOf(SpeechLanguage("en", "English"), SpeechLanguage("de", "German"), SpeechLanguage("hi", "Hindi")))
+        override val models = MutableStateFlow<List<Model>>(emptyList())
+        override val selectedModel = MutableStateFlow("base-q5_1")
+        override val presets = MutableStateFlow(listOf(CleanupPreset("email", "Email", "", true)))
+        override val recentEmoji = MutableStateFlow<List<String>>(emptyList())
         var fail = false
+        var heard: MicSettings? = null
         override suspend fun setCleanup(enabled: Boolean) {
             check(!fail) { "Storage full" }
             cleanupEnabled.value = enabled
         }
-        override suspend fun setHaptics(enabled: Boolean) { setKeyboardPrefs(keyboardPrefs.value.copy(haptics = enabled)) }
-        override suspend fun setKeyboardPrefs(prefs: KeyboardPrefs) {
-            keyboardPrefs.value = prefs
-            hapticsEnabled.value = prefs.haptics
-        }
-        override suspend fun setDictationPrefs(prefs: DictationPrefs) {
+        override suspend fun updateKeyboard(change: (KeyboardPrefs) -> KeyboardPrefs) = keyboardPrefs.update(change)
+        override suspend fun updateDictation(change: (DictationPrefs) -> DictationPrefs) {
             check(!fail) { "Storage full" }
-            dictationPrefs.value = prefs
+            dictationPrefs.update(change)
         }
+        override suspend fun updateHistory(change: (HistoryPrefs) -> HistoryPrefs) = historyPrefs.update(change)
+        override suspend fun tuneMicrophone(onStep: (Int, Int) -> Unit) = heard
+        override suspend fun clearHistory() = Unit
+        override suspend fun clearClipboard() = Unit
+        override suspend fun clearRecentEmoji() = Unit
+        override suspend fun storageBytes() = 2_000_000_000L
     }
 
     private class FakeDictionary : DictionaryData {

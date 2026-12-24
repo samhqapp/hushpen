@@ -13,6 +13,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import com.mandalsuraj.hushpen.PhoneApplication
+import com.mandalsuraj.hushpen.R
 
 class ImeTestActivity : ComponentActivity() {
     lateinit var editor: EditText
@@ -46,7 +47,7 @@ class ImeTestActivity : ComponentActivity() {
             }
         })
         editor = EditText(this).apply {
-            id = 12341
+            id = R.id.test_editor
             hint = "IME test editor"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_ENTER_ACTION
@@ -60,7 +61,7 @@ class ImeTestActivity : ComponentActivity() {
             }
         }
         otherEditor = EditText(this).apply {
-            id = 12342
+            id = R.id.other_test_editor
             hint = "Other test editor"
         }
         setContentView(LinearLayout(this).apply {

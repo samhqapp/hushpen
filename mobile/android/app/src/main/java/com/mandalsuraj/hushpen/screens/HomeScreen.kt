@@ -1,37 +1,41 @@
 package com.mandalsuraj.hushpen.screens
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mandalsuraj.hushpen.DownloadState
@@ -39,244 +43,185 @@ import com.mandalsuraj.hushpen.R
 import com.mandalsuraj.hushpen.core.Model
 import com.mandalsuraj.hushpen.core.ModelKind
 import com.mandalsuraj.hushpen.core.ModelStatus
-import com.mandalsuraj.hushpen.data.HistoryStats
-import com.mandalsuraj.hushpen.data.StorageUsage
+import com.mandalsuraj.hushpen.data.Activity
+import com.mandalsuraj.hushpen.data.HistoryItem
+import com.mandalsuraj.hushpen.data.StatsRange
+import com.mandalsuraj.hushpen.data.StatsSummary
+import com.mandalsuraj.hushpen.data.Streak
+import com.mandalsuraj.hushpen.data.durationParts
+import com.mandalsuraj.hushpen.data.wordCount
 import com.mandalsuraj.hushpen.download.DownloadStatus
-import com.mandalsuraj.hushpen.ui.GroupItem
-import com.mandalsuraj.hushpen.ui.Gauge
+import com.mandalsuraj.hushpen.ui.BigNumber
+import com.mandalsuraj.hushpen.ui.Card
+import com.mandalsuraj.hushpen.ui.CardHeader
 import com.mandalsuraj.hushpen.ui.ListGroup
 import com.mandalsuraj.hushpen.ui.ListScreen
-import com.mandalsuraj.hushpen.ui.LocalWidthClass
+import com.mandalsuraj.hushpen.ui.LocalIos
+import com.mandalsuraj.hushpen.ui.LocalPageFrame
+import com.mandalsuraj.hushpen.ui.LocalRoom
 import com.mandalsuraj.hushpen.ui.Notices
-import com.mandalsuraj.hushpen.ui.Panel
-import com.mandalsuraj.hushpen.ui.ReadyMark
-import com.mandalsuraj.hushpen.ui.SectionHeader
-import com.mandalsuraj.hushpen.ui.WidthClass
+import com.mandalsuraj.hushpen.ui.Room
+import com.mandalsuraj.hushpen.ui.tap
+import java.time.LocalDate
 
+/** The opening page: this week in numbers, then the latest dictations. Setup shows only while something is missing. */
 @Composable
-fun HomeScreen(
-    onboarding: OnboardingViewModel,
-    home: HomeViewModel,
-    models: ModelsViewModel,
-    onMicrophone: () -> Unit,
-    onKeyboardSettings: () -> Unit,
-    onKeyboardPicker: () -> Unit,
-    beforeDownload: () -> Unit,
-    onOpen: (Screen) -> Unit,
-) {
+fun HomeScreen(onboarding: OnboardingViewModel, home: HomeViewModel, models: ModelsViewModel, typingSpeed: Int, actions: SetupActions, onOpen: (Screen) -> Unit, onTab: (Tab) -> Unit, onEntry: (HistoryItem) -> Unit) {
     val setup by onboarding.state.collectAsStateWithLifecycle()
     val catalog by models.models.collectAsStateWithLifecycle()
     val selected by models.selectedModel.collectAsStateWithLifecycle()
     val download by models.download.collectAsStateWithLifecycle()
     val status by models.status.collectAsStateWithLifecycle()
     val notice by models.notice.collectAsStateWithLifecycle()
-    val stats by home.stats.collectAsStateWithLifecycle()
-    val week by home.week.collectAsStateWithLifecycle()
+    val activity by home.activity.collectAsStateWithLifecycle()
+    val recent by home.recent.collectAsStateWithLifecycle()
     val storage by home.storage.collectAsStateWithLifecycle()
     val speech = catalog.filter { it.kind == ModelKind.SPEECH }
-    val current = speech.firstOrNull { it.id == selected } ?: speech.firstOrNull { it.recommended }
-    val size = LocalWidthClass.current
-    val ready = setup.keyboardEnabled && setup.keyboardSelected && setup.microphoneGranted
+    val model = speech.firstOrNull { it.id == selected } ?: speech.firstOrNull { it.recommended }
+    val missing = !setup.keyboardEnabled || !setup.keyboardSelected || !setup.microphoneGranted || model != null && model.status != ModelStatus.READY
+    val context = LocalContext.current
+    val frame = LocalPageFrame.current
 
-    val primary: @Composable ColumnScope.() -> Unit = {
-        if (!ready) SetupGuide(setup, onKeyboardSettings, onKeyboardPicker, onMicrophone)
-        SectionHeader("Try it")
-        TryKeyboard(setup.keyboardSelected, onKeyboardPicker)
-        Spacer(Modifier.height(16.dp))
-        ListGroup { row { shape -> SpeechModelSetup(shape, current, download, status, models, beforeDownload, onOpen) } }
-    }
-    val secondary: @Composable ColumnScope.() -> Unit = {
-        stats?.let { all ->
-            SectionHeader("Your dictation")
-            StatsPanel(all, week)
-        }
-        storage?.takeIf { HomeViewModel.showsStorage(it) }?.let { usage ->
-            SectionHeader("Storage")
-            StoragePanel(usage) { onOpen(Screen.Storage) }
-        }
-        if (size == WidthClass.Compact) {
-            Spacer(Modifier.height(16.dp))
-            ListGroup {
-                link("Models", "Speech and cleanup models", R.drawable.ms_deployed_code) { onOpen(Screen.Models) }
-                link("History", "Search, copy, and export dictations", R.drawable.ms_replay) { onOpen(Screen.History) }
-                link("Settings", "Dictation, cleanup, keyboard, and more", R.drawable.ms_settings) { onOpen(Screen.Settings) }
-            }
-        }
-    }
-
-    ListScreen(title = "Hushpen", maxWidth = if (size == WidthClass.Expanded) 1120.dp else 720.dp) {
+    val left: @Composable () -> Unit = {
         Notices(listOfNotNull(notice))
-        if (size == WidthClass.Expanded) {
-            Row(Modifier.fillMaxWidth()) {
-                Column(Modifier.weight(1f), content = primary)
-                Column(Modifier.weight(1f), content = secondary)
+        if (missing) SetupCard(setup, model, download, status, actions) { onOpen(Screen.Models) }
+        activity?.let { Numbers(it, typingSpeed) { onTab(Tab.Stats) } }
+    }
+    val right: @Composable () -> Unit = {
+        recent?.let { Recent(it, onEntry) { onTab(Tab.History) } }
+        TryIt(setup.keyboardSelected, actions.pickKeyboard)
+        storage?.takeIf { HomeViewModel.showsStorage(it) }?.let { usage ->
+            Card(Modifier.testTag("home.storage"), { onOpen(Screen.Storage) }) {
+                CardHeader(R.drawable.f7_tray, "Storage", trailing = "Clean Up")
+                Text("${sizeLabel(usage.total.toULong())} used by Hushpen", Modifier.padding(top = 6.dp))
             }
-        } else {
-            primary()
-            secondary()
         }
     }
-}
 
-private fun com.mandalsuraj.hushpen.ui.GroupScope.link(headline: String, supporting: String, icon: Int, onClick: () -> Unit) = row { shape ->
-    GroupItem(
-        shape = shape,
-        headline = headline,
-        supporting = supporting,
-        icon = icon,
-        modifier = Modifier.clickable(onClick = onClick),
-        trailing = { Icon(painterResource(R.drawable.ms_arrow_forward), contentDescription = null) },
-    )
-}
-
-@Composable
-private fun SetupGuide(setup: OnboardingState, onKeyboardSettings: () -> Unit, onKeyboardPicker: () -> Unit, onMicrophone: () -> Unit) {
-    SectionHeader("Set up the keyboard")
-    ListGroup(Modifier.testTag("home.setup")) {
-        row { shape -> SetupStep(shape, 1, "Turn on Hushpen", "In your phone's keyboard settings", setup.keyboardEnabled, "Turn on", true, onKeyboardSettings) }
-        row { shape -> SetupStep(shape, 2, "Switch to Hushpen", "Pick it as your keyboard", setup.keyboardSelected, "Switch", setup.keyboardEnabled, onKeyboardPicker) }
-        row { shape -> SetupStep(shape, 3, "Allow the microphone", "Needed to hear you dictate", setup.microphoneGranted, "Allow", true, onMicrophone) }
-    }
-}
-
-@Composable
-private fun SetupStep(shape: Shape, number: Int, headline: String, supporting: String, done: Boolean, action: String, enabled: Boolean, onClick: () -> Unit) {
-    GroupItem(
-        shape = shape,
-        headline = headline,
-        supporting = if (done) "Done" else supporting,
-        modifier = if (done || !enabled) Modifier else Modifier.clickable(onClick = onClick),
-        leading = {
-            Box(
-                Modifier.size(32.dp).background(if (done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (done) {
-                    Icon(painterResource(R.drawable.ms_check), contentDescription = "Done", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(18.dp))
-                } else {
-                    Text("$number", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSecondaryContainer)
+    ListScreen("Home", above = dateLabel(context, System.currentTimeMillis()).uppercase()) {
+        CompositionLocalProvider(LocalPageFrame provides frame.copy(side = 0.dp)) {
+            val inset = Modifier.fillMaxWidth().padding(horizontal = frame.side)
+            if (LocalRoom.current == Room.Phone) {
+                Column(inset, Arrangement.spacedBy(12.dp)) {
+                    left()
+                    right()
+                }
+            } else {
+                Row(inset, Arrangement.spacedBy(20.dp)) {
+                    Column(Modifier.weight(1f), Arrangement.spacedBy(12.dp)) { left() }
+                    Column(Modifier.weight(1f), Arrangement.spacedBy(12.dp)) { right() }
                 }
             }
-        },
-        trailing = if (done) null else {
-            { FilledTonalButton(onClick = onClick, enabled = enabled) { Text(action) } }
-        },
-    )
+        }
+    }
+}
+
+/** What is still missing before dictation works: the keyboard, the microphone, a speech model. */
+@Composable
+private fun SetupCard(setup: OnboardingState, model: Model?, download: DownloadState, status: DownloadStatus, actions: SetupActions, onModels: () -> Unit) = Card(Modifier.testTag("home.setup")) {
+    Text("Finish Setup", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 4.dp).semantics { heading() })
+    if (!setup.keyboardEnabled) SetupRow("Keyboard", R.drawable.f7_keyboard, "Turn On", actions.turnOnKeyboard)
+    else if (!setup.keyboardSelected) SetupRow("Keyboard", R.drawable.f7_keyboard, "Switch to Hushpen", actions.pickKeyboard)
+    if (!setup.microphoneGranted) SetupRow("Microphone", R.drawable.f7_mic, "Allow", actions.allowMicrophone)
+    if (model?.status != ModelStatus.READY) SetupRow("Speech model", R.drawable.f7_waveform, modelState(model, download, status), onModels)
+}
+
+private fun modelState(model: Model?, download: DownloadState, status: DownloadStatus): String = when {
+    model == null -> "Loading"
+    download.modelId == model.id && download.verifying -> "Checking"
+    download.modelId == model.id && download.total > 0u -> "Downloading ${(download.done.toDouble() / download.total.toDouble() * 100).toInt()}%"
+    status.modelId == model.id -> if (status.waitingForNetwork) "Waiting for Network" else "Starting"
+    status.failureFor(model.id) != null -> "Try Again"
+    model.status == ModelStatus.NEEDS_VERIFICATION -> "Not Checked"
+    model.status == ModelStatus.DAMAGED -> "Damaged"
+    else -> "Get"
 }
 
 @Composable
-private fun TryKeyboard(selected: Boolean, onKeyboardPicker: () -> Unit) {
+private fun SetupRow(title: String, icon: Int, action: String, onClick: () -> Unit) {
+    val ios = LocalIos.current
+    Row(Modifier.fillMaxWidth().tap(onClick = onClick).heightIn(min = 44.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Icon(painterResource(icon), contentDescription = null, tint = ios.tint, modifier = Modifier.size(24.dp))
+        Text(title, maxLines = 1, modifier = Modifier.weight(1f))
+        Text(action, color = ios.tint, maxLines = 1)
+    }
+}
+
+/** This week's words with a small chart, then the time saved and the streak side by side. */
+@Composable
+private fun Numbers(activity: List<Activity>, typingSpeed: Int, onStats: () -> Unit) {
+    val ios = LocalIos.current
+    val context = LocalContext.current
+    val today = LocalDate.now()
+    val week = remember(activity, typingSpeed, today) { StatsSummary(activity, StatsRange.Week, typingSpeed = typingSpeed) }
+    val streak = remember(activity, today) { Streak(activity) }
+    Card(Modifier.testTag("home.words"), onStats) {
+        CardHeader(R.drawable.f7_chart_bar_fill, "Words", trailing = "This week")
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), Arrangement.SpaceBetween, Alignment.Bottom) {
+            Column(Modifier.weight(1f)) {
+                BigNumber("%,d".format(week.words))
+                Text(week.caption.removeSuffix(" so far"), style = MaterialTheme.typography.bodyMedium, color = ios.secondary)
+            }
+            Canvas(Modifier.size(122.dp, 56.dp)) {
+                val peak = week.buckets.maxOf { it.words }.coerceAtLeast(1)
+                val wide = 14.dp.toPx()
+                week.buckets.forEachIndexed { index, bucket ->
+                    val tall = if (bucket.words == 0) 4.dp.toPx() else (52.dp.toPx() * bucket.words / peak).coerceAtLeast(8.dp.toPx())
+                    val color = if (index == week.current) ios.tint else ios.tint.copy(alpha = if (bucket.words == 0) .15f else .35f)
+                    drawRoundRect(color, Offset(index * (wide + 4.dp.toPx()), size.height - tall), Size(wide, tall), CornerRadius(3.dp.toPx()))
+                }
+            }
+        }
+    }
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), Arrangement.spacedBy(12.dp)) {
+        val (saved, unit) = durationParts(week.savedSeconds)
+        SmallCard(R.drawable.f7_timer, "Time saved", saved, unit, "this week")
+        SmallCard(R.drawable.f7_flame, "Streak", "${streak.days}", if (streak.days == 1) "day" else "days", streak.since?.let { "since ${shortDateLabel(context, it)}" } ?: "Dictate to start one")
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.SmallCard(icon: Int, title: String, value: String, unit: String, below: String) = Card(Modifier.weight(1f).fillMaxHeight()) {
+    CardHeader(icon, title)
+    BigNumber(value, unit, Modifier.padding(top = 6.dp))
+    Text(below, style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary, modifier = Modifier.padding(top = 2.dp))
+}
+
+@Composable
+private fun PartTitle(text: String, action: String? = null, onAction: () -> Unit = { }) {
+    Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 10.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        Text(text, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+        if (action != null) Text(action, color = LocalIos.current.tint, modifier = Modifier.tap(onClick = onAction))
+    }
+}
+
+@Composable
+private fun Recent(entries: List<HistoryItem>, onEntry: (HistoryItem) -> Unit, onAll: () -> Unit) {
+    val ios = LocalIos.current
+    val context = LocalContext.current
+    PartTitle("Recent", "See All".takeIf { entries.isNotEmpty() }, onAll)
+    if (entries.isEmpty()) Card {
+        Text("Dictations you make with the Hushpen keyboard appear here. They stay on this ${deviceKind()}.", style = MaterialTheme.typography.bodyMedium, color = ios.secondary)
+    }
+    entries.forEach { entry ->
+        Column(Modifier.fillMaxWidth().clip(EntryShape).background(ios.item).clickable(role = Role.Button) { onEntry(entry) }.padding(horizontal = 16.dp, vertical = 14.dp)) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), Arrangement.SpaceBetween) {
+                Text(timeLabel(context, entry.createdMs), style = MaterialTheme.typography.bodyMedium, color = ios.secondary)
+                Text(wordCount(entry.words), style = MaterialTheme.typography.bodyMedium, color = ios.secondary)
+            }
+            Text(entry.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** A field to try the keyboard in, right after setup or at any time. */
+@Composable
+private fun TryIt(selected: Boolean, onPicker: () -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
-    Panel {
-        OutlinedTextField(
-            value = text,
-            onValueChange = { text = it },
-            placeholder = { Text("Tap here, then tap the mic and speak") },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp).testTag("home.try"),
-        )
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-            if (!selected) TextButton(onClick = onKeyboardPicker) { Text("Switch keyboard") }
-            TextButton(onClick = { text = "" }, enabled = text.isNotEmpty()) { Text("Clear") }
-        }
+    PartTitle("Try It")
+    ListGroup {
+        field("Try it", text, { text = it }, "Tap here, then tap the mic and speak", lines = 3, showLabel = false, modifier = Modifier.testTag("home.try"))
+        if (!selected) button("Switch Keyboard", onClick = onPicker)
+        if (text.isNotEmpty()) button("Clear") { text = "" }
     }
-}
-
-@Composable
-private fun StatsPanel(all: HistoryStats, week: HistoryStats?) {
-    Panel {
-        Row(Modifier.fillMaxWidth()) {
-            Stat(Modifier.weight(1f), formatCount(all.words), "words")
-            Stat(Modifier.weight(1f), formatCount(all.dictations), "dictations")
-            Stat(Modifier.weight(1f), minutesLabel(all.spokenMs), "spoken")
-        }
-        if (week != null && week.dictations > 0) {
-            Text(
-                "${formatCount(week.words)} words in the last 7 days",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 12.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun Stat(modifier: Modifier, value: String, label: String) {
-    Column(modifier) {
-        Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-    }
-}
-
-@Composable
-private fun StoragePanel(usage: StorageUsage, onClean: () -> Unit) {
-    val total = usage.total.coerceAtLeast(1).toFloat()
-    Panel(Modifier.testTag("home.storage")) {
-        Text("${sizeLabel(usage.total.toULong())} used by Hushpen", style = MaterialTheme.typography.titleMedium)
-        Row(Modifier.fillMaxWidth().padding(top = 16.dp)) {
-            storageParts(usage).forEach { (label, bytes) ->
-                Gauge(bytes / total, label, sizeLabel(bytes.toULong()), Modifier.weight(1f), size = 48.dp)
-            }
-        }
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
-            FilledTonalButton(onClick = onClean) { Text("Clean up") }
-        }
-    }
-}
-
-internal fun storageParts(usage: StorageUsage) = listOf(
-    "Models" to usage.models,
-    "History" to usage.history,
-    "Audio" to usage.audio,
-    "Cache" to usage.cache,
-    "Clipboard" to usage.clipboard,
-)
-
-internal fun formatCount(value: Long): String = when {
-    value >= 1_000_000 -> String.format("%.1fM", value / 1e6)
-    value >= 10_000 -> "${value / 1000}K"
-    else -> "%,d".format(value)
-}
-
-internal fun minutesLabel(ms: Long): String {
-    val minutes = ms / 60_000
-    return if (minutes >= 60) "${minutes / 60}h ${minutes % 60}m" else "${minutes}m"
-}
-
-@Composable
-private fun SpeechModelSetup(shape: Shape, current: Model?, download: DownloadState, status: DownloadStatus, models: ModelsViewModel, beforeDownload: () -> Unit, onOpen: (Screen) -> Unit) {
-    val active = current != null && (download.modelId == current.id || status.modelId == current.id)
-    val failed = current != null && current.status != ModelStatus.READY && !active && status.failureFor(current.id) != null
-    val fraction = if (download.total > 0u) (download.done.toDouble() / download.total.toDouble()).toFloat() else 0f
-    GroupItem(
-        shape = shape,
-        headline = "Speech model",
-        supporting = when {
-            current == null -> "Loading models"
-            active && status.waitingForNetwork -> "${current.name} · Waiting for network"
-            active && status.retryInMs > 0 -> "${current.name} · Trying again"
-            active && download.verifying -> "${current.name} · Checking"
-            active -> "${current.name} · Downloading ${(fraction * 100).toInt()}%"
-            current.status == ModelStatus.READY -> "${current.name} · Ready"
-            failed -> "${current.name} · Download failed"
-            current.status == ModelStatus.NEEDS_VERIFICATION -> "${current.name} · Not checked"
-            current.status == ModelStatus.DAMAGED -> "${current.name} · Damaged"
-            else -> "${current.name} · Not downloaded"
-        },
-        supportingColor = if (failed) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified,
-        icon = R.drawable.ms_graphic_eq,
-        modifier = Modifier.clickable { onOpen(Screen.Models) },
-        trailing = {
-            when {
-                current == null -> Unit
-                active -> CircularProgressIndicator(progress = { fraction }, modifier = Modifier.size(28.dp))
-                current.status == ModelStatus.READY -> ReadyMark()
-                current.status == ModelStatus.NEEDS_VERIFICATION -> FilledTonalButton(onClick = { models.verify(current.id) }) { Text("Verify") }
-                else -> FilledTonalButton(onClick = {
-                    beforeDownload()
-                    models.download(current.id)
-                }) { Text(if (failed) "Retry" else "Download") }
-            }
-        },
-    )
 }

@@ -14,7 +14,7 @@ import org.junit.Test
 class DataStoresTest {
     private val builtIns = listOf(CleanupPreset("general", "General", "Tidy it.", true), CleanupPreset("email", "Email", "Write an email.", true))
 
-    private fun presets(preferences: FakePreferences = FakePreferences()) = PresetStore(preferences, builtIns) { it.isNotBlank() && it.length <= 4000 }
+    private fun presets(preferences: FakePreferences = FakePreferences()) = PresetStore(preferences, builtIns) { it.isNotBlank() && it.length <= PresetStore.PromptLimit }
 
     @Test
     fun builtInPresetsKeepEditsAndReset() {

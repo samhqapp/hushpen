@@ -10,11 +10,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -34,18 +35,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
@@ -150,7 +152,8 @@ fun <T> IosSegments(options: List<Pair<T, String>>, chosen: T, onPick: (T) -> Un
                         selected = on
                         onClick { onPick(value); true }
                     }
-                    .clickable(remember { MutableInteractionSource() }, indication = null) { onPick(value) },
+                    .clip(CircleShape)
+                    .clickable(interactionSource = null, indication = FocusFill) { onPick(value) },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(title, color = colors.label, fontSize = 13.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -159,7 +162,7 @@ fun <T> IosSegments(options: List<Pair<T, String>>, chosen: T, onPick: (T) -> Un
     }
 }
 
-/** Apple's slider over fixed [steps]: a 6 pt line and a wide knob that follows the finger from the first touch. */
+/** Apple's slider over fixed [steps]: a 6 pt line and a wide knob that follows the finger from the first touch, or the arrow keys. */
 @Composable
 fun IosSlider(label: String, steps: List<Int>, value: Int, onValue: (Int) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, spoken: (Int) -> String = { "$it" }) {
     val colors = LocalIos.current
@@ -167,6 +170,8 @@ fun IosSlider(label: String, steps: List<Int>, value: Int, onValue: (Int) -> Uni
     val last = steps.lastIndex.coerceAtLeast(1)
     val change by rememberUpdatedState(onValue)
     val flipped = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
     Canvas(
         modifier
             .fillMaxWidth()
@@ -178,6 +183,16 @@ fun IosSlider(label: String, steps: List<Int>, value: Int, onValue: (Int) -> Uni
                 progressBarRangeInfo = ProgressBarRangeInfo(index.toFloat(), 0f..last.toFloat(), last - 1)
                 if (enabled) setProgress { target -> change(steps[target.roundToInt().coerceIn(steps.indices)]); true } else disabled()
             }
+            .onKeyEvent {
+                val by = when (it.key) {
+                    Key.DirectionRight -> if (flipped) -1 else 1
+                    Key.DirectionLeft -> if (flipped) 1 else -1
+                    else -> return@onKeyEvent false
+                }
+                if (it.type == KeyEventType.KeyDown) change(steps[(index + by).coerceIn(steps.indices)])
+                true
+            }
+            .focusable(enabled, source)
             .pointerInput(steps, enabled, flipped) {
                 if (!enabled) return@pointerInput
                 awaitEachGesture {
@@ -201,6 +216,7 @@ fun IosSlider(label: String, steps: List<Int>, value: Int, onValue: (Int) -> Uni
         val left = (size.width - knob.width) * if (flipped) 1 - part else part
         val top = (size.height - line) / 2
         val round = CornerRadius(line / 2)
+        if (focused) drawRoundRect(colors.pressed, cornerRadius = CornerRadius(size.height / 2))
         drawRoundRect(colors.track, Offset(0f, top), Size(size.width, line), round)
         if (flipped) drawRoundRect(colors.tint, Offset(left, top), Size(size.width - left, line), round)
         else drawRoundRect(colors.tint, Offset(0f, top), Size(left + knob.width / 2, line), round)
@@ -230,22 +246,6 @@ fun IosSpinner(color: Color, modifier: Modifier = Modifier.size(20.dp)) {
     }
 }
 
-/** Fades 20 dp at each side that has more to scroll to. */
-fun Modifier.edgeFade(scroll: ScrollableState, vertical: Boolean = true): Modifier = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-    .drawWithContent {
-        drawContent()
-        val long = if (vertical) size.height else size.width
-        val part = (20.dp.toPx() / long).coerceAtMost(.5f)
-        if (!scroll.canScrollBackward && !scroll.canScrollForward) return@drawWithContent
-        val stops = arrayOf(
-            0f to if (scroll.canScrollBackward) Color.Transparent else Color.Black,
-            part to Color.Black,
-            1f - part to Color.Black,
-            1f to if (scroll.canScrollForward) Color.Transparent else Color.Black,
-        )
-        drawRect(if (vertical) Brush.verticalGradient(*stops) else Brush.horizontalGradient(*stops), blendMode = BlendMode.DstIn)
-    }
-
 /** The hairline between two rows of a group. */
 @Composable
 fun RowLine(start: Int = 16, end: Int = 16) {
@@ -259,5 +259,9 @@ fun RowLine(start: Int = 16, end: Int = 16) {
 
 @Composable
 fun Chevron() {
-    Icon(painterResource(R.drawable.f7_chevron_right), contentDescription = null, tint = LocalIos.current.off, modifier = Modifier.width(14.dp).height(18.dp))
+    Icon(painterResource(R.drawable.f7_chevron_right), contentDescription = null, tint = LocalIos.current.off, modifier = Modifier.width(14.dp).height(18.dp).mirrored())
 }
+
+/** Turns an arrow around in languages that read from the right. */
+@Composable
+fun Modifier.mirrored(): Modifier = if (LocalLayoutDirection.current == LayoutDirection.Rtl) scale(-1f, 1f) else this

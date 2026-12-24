@@ -15,8 +15,8 @@ import kotlinx.coroutines.launch
 
 interface HistoryData {
     suspend fun history(query: String, limit: Int, offset: Int): List<HistoryItem>
+    suspend fun item(id: String): HistoryItem?
     suspend fun deleteHistory(ids: List<String>)
-    suspend fun clearHistory()
     suspend fun exportHistory(format: String): File
 }
 
@@ -28,12 +28,15 @@ data class HistoryState(
     val query: String = "",
     val items: List<HistoryItem> = emptyList(),
     val loading: Boolean = false,
+    /** The first page is read, so an empty list really means no dictations. */
+    val loaded: Boolean = false,
     val end: Boolean = false,
+    /** A tap marks a dictation instead of opening it. */
+    val selecting: Boolean = false,
     val selected: Set<String> = emptySet(),
     val notice: String? = null,
     val exported: Exported? = null,
 ) {
-    val selecting get() = selected.isNotEmpty()
     fun selectedItems() = items.filter { it.id in selected }
 }
 
@@ -78,37 +81,38 @@ class HistoryViewModel(private val data: HistoryData, private val pageSize: Int 
                 val page = data.history(mutableState.value.query, limit, 0)
                 mutableState.update { state ->
                     val ids = page.map { it.id }.toSet()
-                    state.copy(items = page, end = page.size < limit, selected = state.selected intersect ids)
+                    state.copy(items = page, loaded = true, end = page.size < limit, selected = state.selected intersect ids)
                 }
             }
             mutableState.update { it.copy(loading = false) }
         }
     }
 
-    fun toggle(id: String) = mutableState.update { it.copy(selected = if (id in it.selected) it.selected - id else it.selected + id) }
+    fun select() = mutableState.update { it.copy(selecting = true) }
 
-    fun selectAll() = mutableState.update { state -> state.copy(selected = if (state.selected.size == state.items.size) emptySet() else state.items.map { it.id }.toSet()) }
+    fun toggle(id: String) = mutableState.update { it.copy(selecting = true, selected = if (id in it.selected) it.selected - id else it.selected + id) }
 
-    fun clearSelection() = mutableState.update { it.copy(selected = emptySet()) }
+    fun selectAll() = mutableState.update { state -> state.copy(selecting = true, selected = if (state.selected.size == state.items.size) emptySet() else state.items.map { it.id }.toSet()) }
+
+    fun clearSelection() = mutableState.update { it.copy(selecting = false, selected = emptySet()) }
 
     fun delete(ids: Collection<String>) {
         if (ids.isEmpty()) return
         viewModelScope.launch {
             attempt {
                 data.deleteHistory(ids.toList())
-                mutableState.update { state -> state.copy(items = state.items.filterNot { it.id in ids }, selected = state.selected - ids.toSet()) }
+                mutableState.update { state -> state.copy(items = state.items.filterNot { it.id in ids }, selecting = false, selected = emptySet()) }
             }
         }
     }
 
     fun deleteSelected() = delete(mutableState.value.selected)
 
-    fun clearAll() = viewModelScope.launch {
-        attempt {
-            data.clearHistory()
-            loadJob?.cancel()
-            mutableState.update { it.copy(items = emptyList(), selected = emptySet(), end = true, loading = false) }
-        }
+    /** One dictation for its own page. It can be older than the loaded pages. */
+    suspend fun item(id: String): HistoryItem? {
+        var found = mutableState.value.items.firstOrNull { it.id == id }
+        if (found == null) attempt { found = data.item(id) }
+        return found
     }
 
     fun export(format: String) = viewModelScope.launch {
@@ -132,6 +136,6 @@ class HistoryViewModel(private val data: HistoryData, private val pageSize: Int 
 
     companion object {
         const val PAGE = 50
-        val Formats = listOf("txt", "csv", "json")
+        val Formats = listOf("txt" to "Text", "csv" to "CSV", "json" to "JSON")
     }
 }

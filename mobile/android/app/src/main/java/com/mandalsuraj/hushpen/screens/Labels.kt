@@ -1,41 +1,82 @@
 package com.mandalsuraj.hushpen.screens
 
+import android.content.Context
+import android.text.format.DateUtils
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalConfiguration
 import com.mandalsuraj.hushpen.R
 import com.mandalsuraj.hushpen.core.Model
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlin.math.roundToLong
 
-enum class Screen(val title: String) {
-    Home("Hushpen"),
-    Models("Models"),
-    History("History"),
-    Settings("Settings"),
-    Dictionary("Dictionary"),
-    Storage("Storage"),
-    Keyboard("Keyboard"),
-    Online("Online models"),
-    Remote("Remote devices"),
-    Presets("Cleanup presets"),
-    ReadAloud("Read aloud");
-
-    val railLabel get() = if (this == Home) "Home" else title
-
-    val parent get() = if (this in TopLevel) this else Settings
-
-    val railIcon get() = when (this) {
-        Home -> R.drawable.ms_mic
-        Models -> R.drawable.ms_deployed_code
-        History -> R.drawable.ms_replay
-        else -> R.drawable.ms_settings
-    }
-
-    companion object {
-        val TopLevel = listOf(Home, Models, History, Settings)
-    }
+/** The iPhone app's tabs. [icon] is for the tab bar, [line] for the sidebar. */
+enum class Tab(val icon: Int, val line: Int, val root: Screen) {
+    Home(R.drawable.f7_house_fill, R.drawable.f7_house, Screen.Home),
+    History(R.drawable.f7_clock_fill, R.drawable.f7_clock, Screen.History),
+    Stats(R.drawable.f7_chart_bar_fill, R.drawable.f7_chart_bar, Screen.Stats),
+    Settings(R.drawable.f7_gear_alt_fill, R.drawable.f7_gear_alt, Screen.Settings),
 }
+
+/** Every page. [parent] is the page its back button leads to when it opens from a link. */
+enum class Screen(val title: String, val parent: Screen? = null) {
+    Home("Home"),
+    History("History"),
+    Stats("Stats"),
+    Settings("Settings"),
+    Entry("Dictation", History),
+    Models("Models", Settings),
+    Keyboard("Keyboard", Settings),
+    Dictation("Dictation", Settings),
+    Language("Language", Dictation),
+    ReadAloud("Read Aloud", Settings),
+    Online("Online Models", Settings),
+    Remote("Remote Devices", Settings),
+    Presets("Preset", Settings),
+    Dictionary("Dictionary", Settings),
+    Storage("Storage", Settings);
+
+    /** 0 for a tab's own page, 1 for the pages it opens, and so on. */
+    val depth: Int get() = parent?.let { it.depth + 1 } ?: 0
+
+    /** The two pages that take the whole height, as in the iPhone app. */
+    val hidesTabs get() = this == Models || this == Entry
+}
+
+/** What the setup rows on Home and in Settings do. [beforeDownload] asks for Android's notice permission once. */
+class SetupActions(val allowMicrophone: () -> Unit, val turnOnKeyboard: () -> Unit, val pickKeyboard: () -> Unit, val beforeDownload: () -> Unit)
+
+@Composable
+internal fun deviceKind() = if (LocalConfiguration.current.smallestScreenWidthDp >= 600) "tablet" else "phone"
 
 internal fun sizeLabel(bytes: ULong): String {
     val value = bytes.toDouble()
-    return if (value >= 1e9) String.format("%.1f GB", value / 1e9) else "${(value / 1e6).roundToLong()} MB"
+    return if (value >= 1e9) "%.1f GB".format(value / 1e9) else if (value >= 1e6) "${(value / 1e6).roundToLong()} MB" else "${(value / 1e3).roundToLong()} KB"
+}
+
+/** The shared catalog speaks of computers; here it says phone or tablet. */
+internal fun String.onThis(device: String) = replace("computer", device)
+
+/** "9:41", in the clock the phone is set to. */
+internal fun timeLabel(context: Context, ms: Long): String = DateUtils.formatDateTime(context, ms, DateUtils.FORMAT_SHOW_TIME)
+
+/** "Thursday, December 24", with the year when it is not this one. */
+internal fun dateLabel(context: Context, ms: Long): String = DateUtils.formatDateTime(context, ms, DateUtils.FORMAT_SHOW_WEEKDAY or DateUtils.FORMAT_SHOW_DATE)
+
+internal fun dayLabel(context: Context, ms: Long): String = when {
+    DateUtils.isToday(ms) -> "Today"
+    DateUtils.isToday(ms + DateUtils.DAY_IN_MILLIS) -> "Yesterday"
+    else -> dateLabel(context, ms)
+}
+
+/** "Dec 24" or "24 Dec", in the order the phone's language has. */
+internal fun shortDateLabel(context: Context, day: LocalDate): String =
+    DateUtils.formatDateTime(context, day.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli(), DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH or DateUtils.FORMAT_NO_YEAR)
+
+/** "5 minutes ago". For the first minute Android itself would say "0 minutes ago". */
+internal fun agoLabel(ms: Long): String {
+    val now = System.currentTimeMillis()
+    return if (now - ms < DateUtils.MINUTE_IN_MILLIS) "just now" else DateUtils.getRelativeTimeSpanString(ms, now, DateUtils.MINUTE_IN_MILLIS).toString()
 }
 
 internal fun speechPurpose(model: Model): String = when {

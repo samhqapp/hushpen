@@ -2,7 +2,8 @@ package com.mandalsuraj.hushpen.screens
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.mandalsuraj.hushpen.data.HistoryStats
+import com.mandalsuraj.hushpen.data.Activity
+import com.mandalsuraj.hushpen.data.HistoryItem
 import com.mandalsuraj.hushpen.data.StorageUsage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -10,21 +11,23 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 interface HomeData {
-    suspend fun historyStats(sinceMs: Long): HistoryStats
+    suspend fun activity(): List<Activity>
+    suspend fun recent(): List<HistoryItem>
     suspend fun storage(): StorageUsage
 }
 
-class HomeViewModel(private val data: HomeData, private val now: () -> Long = System::currentTimeMillis) : ViewModel() {
-    private val mutableStats = MutableStateFlow<HistoryStats?>(null)
-    val stats: StateFlow<HistoryStats?> = mutableStats
-    private val mutableWeek = MutableStateFlow<HistoryStats?>(null)
-    val week: StateFlow<HistoryStats?> = mutableWeek
+/** What Home and Stats count and show. Null until it is read, so an empty history never flashes by. */
+class HomeViewModel(private val data: HomeData) : ViewModel() {
+    private val mutableActivity = MutableStateFlow<List<Activity>?>(null)
+    val activity: StateFlow<List<Activity>?> = mutableActivity
+    private val mutableRecent = MutableStateFlow<List<HistoryItem>?>(null)
+    val recent: StateFlow<List<HistoryItem>?> = mutableRecent
     private val mutableStorage = MutableStateFlow<StorageUsage?>(null)
     val storage: StateFlow<StorageUsage?> = mutableStorage
 
     fun refresh() = viewModelScope.launch {
-        quietly { mutableStats.value = data.historyStats(0) }
-        quietly { mutableWeek.value = data.historyStats(now() - WEEK_MS) }
+        quietly { mutableActivity.value = data.activity() }
+        quietly { mutableRecent.value = data.recent() }
         quietly { mutableStorage.value = data.storage() }
     }
 
@@ -38,7 +41,7 @@ class HomeViewModel(private val data: HomeData, private val now: () -> Long = Sy
     }
 
     companion object {
-        const val WEEK_MS = 7L * 24 * 60 * 60 * 1000
+        const val RECENT = 3
         const val STORAGE_CARD_BYTES = 1_000_000_000L
 
         fun showsStorage(usage: StorageUsage?) = usage != null && usage.total > STORAGE_CARD_BYTES

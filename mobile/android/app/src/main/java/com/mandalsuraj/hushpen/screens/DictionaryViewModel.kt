@@ -4,9 +4,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mandalsuraj.hushpen.core.DictionaryEntry
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
 
 interface DictionaryData {
     val words: StateFlow<List<DictionaryEntry>>
@@ -30,15 +31,18 @@ class DictionaryViewModel(private val repository: DictionaryData) : ViewModel() 
 
     fun delete(id: Long) = run { repository.deleteWord(id) }
 
-    private fun run(action: suspend () -> Unit) = viewModelScope.launch {
+    /** Gives true when the change is saved. */
+    private fun run(action: suspend () -> Unit): Deferred<Boolean> = viewModelScope.async {
         mutableNotice.value = null
         try {
             repository.initialize()
             action()
+            true
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (problem: Exception) {
             mutableNotice.value = problem.message ?: "The dictionary could not be saved."
+            false
         }
     }
 }

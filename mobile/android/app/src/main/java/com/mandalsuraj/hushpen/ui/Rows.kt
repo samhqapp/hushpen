@@ -1,0 +1,444 @@
+package com.mandalsuraj.hushpen.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.dp
+import com.mandalsuraj.hushpen.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/** Apple's rounding of a group and of a card. */
+private val GroupRadius = 26.dp
+val CardShape = RoundedCornerShape(24.dp)
+
+internal class GroupRow(val title: String, val words: String, val line: Int, val content: @Composable () -> Unit)
+
+class GroupScope internal constructor() {
+    internal val rows = mutableListOf<GroupRow>()
+
+    /** A row of any content. A search finds it by [title] and [words]. [line] is where the hairline under it starts. */
+    fun row(title: String, words: String = "", line: Int = 16, content: @Composable () -> Unit) {
+        rows += GroupRow(title, words, line, content)
+    }
+
+    fun toggle(title: String, on: Boolean, detail: String? = null, words: String = "", icon: Int? = null, enabled: Boolean = true, onChange: (Boolean) -> Unit) = row(title, "$words ${detail.orEmpty()}", lineAt(icon)) {
+        val haptics = LocalHapticFeedback.current
+        ListRow(
+            title, icon = icon, detail = detail, enabled = enabled,
+            modifier = Modifier.toggleable(on, interactionSource = null, indication = FocusFill, enabled = enabled, role = Role.Switch) {
+                haptics.performHapticFeedback(if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+                onChange(it)
+            },
+        ) { IosSwitch(on) }
+    }
+
+    /** Apple's picker: the choice at the right, and all choices in a menu. */
+    fun <T> menu(title: String, options: List<T>, chosen: T, label: (T) -> String, detail: String? = null, words: String = "", icon: Int? = null, enabled: Boolean = true, onPick: (T) -> Unit) =
+        row(title, "$words ${detail.orEmpty()} ${options.joinToString(" ", transform = label)}", lineAt(icon)) {
+            var open by remember { mutableStateOf(false) }
+            val anchor = remember { Anchor() }
+            ListRow(title, Modifier.clickable(enabled = enabled, role = Role.DropdownList) { open = true }, icon = icon, detail = detail, enabled = enabled) {
+                Row(Modifier.anchor(anchor), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+                    ValueText(label(chosen))
+                    Icon(painterResource(R.drawable.f7_chevron_up_chevron_down), contentDescription = null, tint = LocalIos.current.secondary, modifier = Modifier.size(15.dp))
+                }
+            }
+            IosMenu(open, anchor, options.map { MenuItem(label(it), checked = it == chosen) { onPick(it) } }) { open = false }
+        }
+
+    /** Minus and plus over a short row of choices. */
+    fun <T> stepper(title: String, options: List<T>, chosen: T, label: (T) -> String, detail: String? = null, words: String = "", enabled: Boolean = true, onPick: (T) -> Unit) = row(title, "$words ${detail.orEmpty()}") {
+        val at = options.indexOf(chosen).coerceAtLeast(0)
+        ListRow(title, detail = detail, enabled = enabled) {
+            ValueText(label(chosen))
+            Spacer(Modifier.width(12.dp))
+            IosStepper(title, label(chosen), enabled && at > 0, enabled && at < options.lastIndex, { onPick(options[(at + it).coerceIn(options.indices)]) })
+        }
+    }
+
+    /** Two or three short choices side by side. */
+    fun <T> segments(title: String, options: List<Pair<T, String>>, chosen: T, words: String = "", onPick: (T) -> Unit) = row(title, "$words ${options.joinToString(" ") { it.second }}") {
+        ListRow(title) { IosSegments(options, chosen, onPick, Modifier.width((options.size * 68).dp)) }
+    }
+
+    fun slider(title: String, steps: List<Int>, value: Int, label: (Int) -> String, words: String = "", enabled: Boolean = true, onValue: (Int) -> Unit) = row(title, words) {
+        ListRow(title, enabled = enabled, below = { IosSlider(title, steps, value, onValue, Modifier.padding(top = 4.dp), enabled, label) }, trailing = null, value = label(value))
+    }
+
+    /** Opens another page. In a split view [open] says that this page is the one beside the list. */
+    fun link(title: String, value: String? = null, detail: String? = null, words: String = "", icon: Int? = null, open: Boolean = false, onClick: () -> Unit) = row(title, "$words ${value.orEmpty()} ${detail.orEmpty()}", lineAt(icon)) {
+        val list = LocalPageFrame.current.list
+        val lies = if (list) Modifier.clip(CircleShape).background(if (open) LocalIos.current.sideChosen else Color.Transparent).semantics { selected = open } else Modifier
+        ListRow(title, lies.clickable(role = Role.Button, onClick = onClick), icon = icon, detail = detail) {
+            if (value != null) ValueText(value, if (list) Modifier else Modifier.padding(end = 8.dp))
+            if (!list) Chevron()
+        }
+    }
+
+    fun button(title: String, words: String = "", enabled: Boolean = true, busy: Boolean = false, detail: String? = null, onClick: () -> Unit) = row(title, words) {
+        val ios = LocalIos.current
+        ListRow(title, Modifier.clickable(enabled = enabled && !busy, role = Role.Button, onClick = onClick), titleColor = ios.tint, detail = detail, enabled = enabled) { if (busy) IosSpinner(ios.secondary) }
+    }
+
+    /** Asks in a popover before something is gone for good. A check at the right says that it worked. */
+    fun danger(title: String, question: String, message: String?, action: String, words: String = "", enabled: Boolean = true, onConfirm: () -> Deferred<Boolean>) = row(title, words) {
+        val ios = LocalIos.current
+        val scope = rememberCoroutineScope()
+        val anchor = remember { Anchor() }
+        val done = rememberFlash()
+        var asking by remember { mutableStateOf(false) }
+        ListRow(title, Modifier.anchor(anchor).clickable(enabled = enabled, role = Role.Button) { asking = true }, titleColor = ios.red, enabled = enabled || done.on) {
+            if (done.on) ReadyMark("Done")
+        }
+        IosConfirm(asking, anchor, question, message, action, { scope.launch { if (onConfirm().await()) done.show() } }) { asking = false }
+    }
+
+    /** States a fact; nothing happens on a tap. */
+    fun reading(title: String, value: String, words: String = "", icon: Int? = null) = row(title, "$words $value", lineAt(icon)) {
+        ListRow(title, Modifier.semantics(mergeDescendants = true) { }, icon = icon) { ValueText(value) }
+    }
+
+    /** One of several, with a blue check on the chosen one. */
+    fun choice(title: String, chosen: Boolean, detail: String? = null, onClick: () -> Unit) = row(title, detail.orEmpty()) { ChoiceRow(title, chosen, detail, onClick) }
+
+    fun field(
+        label: String, value: String, onValue: (String) -> Unit, hint: String = "", secret: Boolean = false, lines: Int = 1,
+        keyboard: KeyboardOptions = KeyboardOptions.Default, showLabel: Boolean = true, modifier: Modifier = Modifier,
+    ) = row(label) { FieldRow(label, value, onValue, hint, secret, lines, keyboard, showLabel, modifier) }
+}
+
+private fun lineAt(icon: Int?) = if (icon == null) 16 else 56
+
+/** One group of rows, with an optional gray title above and a note below. */
+@Composable
+fun ListGroup(header: String? = null, footer: String? = null, build: GroupScope.() -> Unit) = ListGroup(Section(header, footer, GroupScope().apply(build).rows))
+
+@Composable
+fun ListGroup(section: Section) {
+    val frame = LocalPageFrame.current
+    Column(Modifier.padding(horizontal = frame.side).padding(bottom = 28.dp)) {
+        section.header?.let { GroupHeader(it) }
+        Column(Modifier.fillMaxWidth().then(if (frame.list) Modifier else Modifier.clip(RoundedCornerShape(GroupRadius)).background(LocalIos.current.item))) {
+            section.rows.forEachIndexed { index, row ->
+                key(row.title) {
+                    row.content()
+                    if (index < section.rows.lastIndex && !frame.list) RowLine(row.line)
+                }
+            }
+        }
+        section.footer?.let { GroupFooter(it) }
+    }
+}
+
+@Composable
+fun GroupHeader(text: String, modifier: Modifier = Modifier) {
+    Text(text, style = MaterialTheme.typography.titleSmall, color = LocalIos.current.secondary, modifier = modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp).semantics { heading() })
+}
+
+@Composable
+fun GroupFooter(text: String, modifier: Modifier = Modifier) {
+    Text(text, style = MaterialTheme.typography.bodySmall, color = LocalIos.current.secondary, modifier = modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
+}
+
+/** The rows of a long group, made only when they come into view. */
+fun <T> LazyListScope.groupRows(items: List<T>, key: (T) -> Any, line: Int = 16, row: @Composable LazyItemScope.(T) -> Unit) = itemsIndexed(items, key = { _, item -> key(item) }) { index, item ->
+    Column(Modifier.animateItem().padding(horizontal = LocalPageFrame.current.side).clip(groupShape(index, items.size)).background(LocalIos.current.item)) {
+        row(item)
+        if (index < items.lastIndex) RowLine(line)
+    }
+}
+
+private fun groupShape(index: Int, count: Int): Shape {
+    val top = if (index == 0) GroupRadius else 0.dp
+    val bottom = if (index == count - 1) GroupRadius else 0.dp
+    return RoundedCornerShape(top, top, bottom, bottom)
+}
+
+/** Apple's row: 52 high, 17 point text, and small gray text under it when a fact needs it. */
+@Composable
+fun ListRow(
+    title: String,
+    modifier: Modifier = Modifier,
+    icon: Int? = null,
+    showIcon: Boolean = true,
+    iconColor: Color = LocalIos.current.tint,
+    detail: String? = null,
+    detailColor: Color = LocalIos.current.secondary,
+    titleColor: Color = LocalIos.current.label,
+    titleLines: Int = 3,
+    detailLines: Int = 4,
+    enabled: Boolean = true,
+    value: String? = null,
+    below: (@Composable ColumnScope.() -> Unit)? = null,
+    trailing: (@Composable RowScope.() -> Unit)? = null,
+) {
+    Column(modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 10.dp), Arrangement.Center) {
+        Row(Modifier.fillMaxWidth().alpha(if (enabled) 1f else .4f), verticalAlignment = Alignment.CenterVertically) {
+            if (icon != null) {
+                Icon(painterResource(icon), contentDescription = null, tint = iconColor, modifier = Modifier.size(24.dp).alpha(if (showIcon) 1f else 0f))
+                Spacer(Modifier.width(16.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(title, color = titleColor, maxLines = titleLines, overflow = TextOverflow.Ellipsis)
+                if (!detail.isNullOrEmpty()) Text(detail, style = MaterialTheme.typography.bodyMedium, color = detailColor, maxLines = detailLines, overflow = TextOverflow.Ellipsis)
+            }
+            if (value != null) ValueText(value, Modifier.padding(start = 12.dp))
+            if (trailing != null) {
+                Spacer(Modifier.width(12.dp))
+                trailing()
+            }
+        }
+        below?.invoke(this)
+    }
+}
+
+@Composable
+fun ChoiceRow(title: String, chosen: Boolean, detail: String? = null, onClick: () -> Unit) {
+    ListRow(title, Modifier.clickable(role = Role.RadioButton, onClick = onClick).semantics { selected = chosen }, detail = detail) {
+        // The check keeps its place, so nothing moves when the choice changes.
+        Icon(painterResource(R.drawable.f7_checkmark_alt), contentDescription = null, tint = LocalIos.current.tint, modifier = Modifier.size(20.dp).alpha(if (chosen) 1f else 0f))
+    }
+}
+
+/** The gray reading at the right of a row. */
+@Composable
+fun ValueText(text: String, modifier: Modifier = Modifier) {
+    Text(text, color = LocalIos.current.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier.widthIn(max = 190.dp))
+}
+
+/** A text field that is a row: its name at the left and the text after it, or only the text. */
+@Composable
+fun FieldRow(
+    label: String, value: String, onValue: (String) -> Unit, hint: String = "", secret: Boolean = false, lines: Int = 1,
+    keyboard: KeyboardOptions = KeyboardOptions.Default, showLabel: Boolean = true, modifier: Modifier = Modifier,
+) {
+    val focus = remember { FocusRequester() }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .pointerInput(Unit) { detectTapGestures { focus.requestFocus() } }
+            .heightIn(min = 52.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = if (lines > 1) Alignment.Top else Alignment.CenterVertically,
+    ) {
+        if (showLabel) Text(label, modifier = Modifier.widthIn(min = 108.dp).padding(end = 12.dp))
+        PlainField(value, onValue, hint, label, modifier.weight(1f).focusRequester(focus), secret, lines, keyboard)
+    }
+}
+
+@Composable
+private fun PlainField(value: String, onValue: (String) -> Unit, hint: String, label: String, modifier: Modifier, secret: Boolean, lines: Int, keyboard: KeyboardOptions, actions: KeyboardActions = KeyboardActions.Default) {
+    val ios = LocalIos.current
+    BasicTextField(
+        value, onValue, modifier.semantics { contentDescription = label },
+        textStyle = LocalTextStyle.current.copy(color = ios.label),
+        cursorBrush = SolidColor(ios.tint),
+        singleLine = lines == 1, minLines = lines, maxLines = if (lines == 1) 1 else 12,
+        keyboardOptions = keyboard, keyboardActions = actions,
+        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+    ) { text ->
+        Box {
+            if (value.isEmpty()) Text(hint, color = ios.tertiary, maxLines = lines, overflow = TextOverflow.Ellipsis)
+            text()
+        }
+    }
+}
+
+/** Apple's search field: a gray capsule with a magnifier, and a cross once there is text. */
+@Composable
+fun SearchField(query: String, onQuery: (String) -> Unit, hint: String, modifier: Modifier = Modifier) {
+    val ios = LocalIos.current
+    val focus = remember { FocusRequester() }
+    val manager = LocalFocusManager.current
+    Row(
+        modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .clip(CircleShape)
+            .background(ios.field)
+            .pointerInput(Unit) { detectTapGestures { focus.requestFocus() } },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(R.drawable.f7_search), contentDescription = null, tint = ios.secondary, modifier = Modifier.padding(start = 13.dp, end = 9.dp).size(20.dp))
+        PlainField(
+            query, onQuery, hint, hint, Modifier.weight(1f).focusRequester(focus), secret = false, lines = 1,
+            KeyboardOptions(imeAction = ImeAction.Search), KeyboardActions { manager.clearFocus() },
+        )
+        Box(
+            Modifier.size(44.dp).then(if (query.isEmpty()) Modifier else Modifier.clip(CircleShape).clickable(role = Role.Button) { onQuery("") }.semantics { contentDescription = "Clear the search" }),
+            contentAlignment = Alignment.Center,
+        ) { if (query.isNotEmpty()) Icon(painterResource(R.drawable.f7_xmark_circle_fill), contentDescription = null, tint = ios.secondary, modifier = Modifier.size(18.dp)) }
+    }
+}
+
+/** A white card for content that is not a list of rows. */
+@Composable
+fun Card(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(CardShape)
+            .background(LocalIos.current.item)
+            .then(if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick))
+            .padding(16.dp),
+        content = content,
+    )
+}
+
+/** A plain button for the end of a row or a card line. It takes the room of its [size], and a finger can hit 44 around it. */
+@Composable
+fun TouchBox(label: String, size: Int, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit, content: @Composable () -> Unit) {
+    Box(
+        modifier
+            .layout { measurable, _ ->
+                val body = measurable.measure(Constraints.fixed(44.dp.roundToPx(), 44.dp.roundToPx()))
+                val room = size.dp.roundToPx()
+                layout(room, room) { body.place((room - body.width) / 2, (room - body.height) / 2) }
+            }
+            .tap(CircleShape, enabled, onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) { content() }
+}
+
+/** Makes plain content a button that dims under the finger, as Apple's buttons without a shape do. [shape] is for the gray of a hardware keyboard's focus. */
+@Composable
+fun Modifier.tap(shape: Shape = RoundedCornerShape(10.dp), enabled: Boolean = true, onClick: () -> Unit): Modifier {
+    val touch = remember { MutableInteractionSource() }
+    val down by touch.collectIsPressedAsState()
+    return clip(shape).clickable(touch, FocusFill, enabled = enabled, role = Role.Button, onClick = onClick).alpha(if (!enabled) .3f else if (down) .5f else 1f)
+}
+
+@Composable
+fun GlyphButton(icon: Int, label: String, modifier: Modifier = Modifier, size: Int = 28, color: Color = LocalIos.current.tint, enabled: Boolean = true, onClick: () -> Unit) =
+    TouchBox(label, size, modifier, enabled, onClick) { Icon(painterResource(icon), contentDescription = null, tint = color, modifier = Modifier.size(size.dp)) }
+
+/** Copies, and says so in place with a check. */
+@Composable
+fun CopyButton(modifier: Modifier = Modifier, size: Int = 18, color: Color = LocalIos.current.tint, onCopy: () -> Unit) {
+    val copied = rememberFlash()
+    GlyphButton(if (copied.on) R.drawable.f7_checkmark_alt else R.drawable.f7_doc_on_doc, if (copied.on) "Copied" else "Copy", modifier, size, color) {
+        onCopy()
+        copied.show()
+    }
+}
+
+/** Says "done" where the finger was: [on] for a second and a half after [show]. */
+@Stable
+class Flash internal constructor(private val scope: CoroutineScope) {
+    var on by mutableStateOf(false)
+        private set
+    private var job: Job? = null
+
+    fun show() {
+        job?.cancel()
+        on = true
+        job = scope.launch {
+            delay(1500)
+            on = false
+        }
+    }
+}
+
+@Composable
+fun rememberFlash(): Flash {
+    val scope = rememberCoroutineScope()
+    return remember { Flash(scope) }
+}
+
+@Composable
+fun ReadyMark(description: String = "Ready") {
+    Icon(painterResource(R.drawable.f7_checkmark_circle_fill), contentDescription = description, tint = LocalIos.current.green, modifier = Modifier.size(24.dp))
+}
+
+/** Help or trouble at the top of a page: an orange mark, or a green one for good news. */
+@Composable
+fun Notices(messages: List<String>) {
+    val texts = messages.map(::readable).distinct()
+    if (texts.isNotEmpty()) ListGroup { texts.forEach { text -> row(text, line = 56) { NoticeRow(text) } } }
+}
+
+@Composable
+fun NoticeRow(text: String) {
+    val good = text.endsWith(" paired.")
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            painterResource(if (good) R.drawable.f7_checkmark_circle_fill else R.drawable.f7_exclamationmark_circle_fill), contentDescription = null,
+            tint = if (good) LocalIos.current.green else LocalIos.current.orange, modifier = Modifier.size(24.dp),
+        )
+        Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 16.dp))
+    }
+}
+
+/** Rust errors arrive as `detail=<text>`; show them as a plain sentence. */
+fun readable(message: String): String {
+    val text = message.removePrefix("detail=").trim().replaceFirstChar { it.uppercase() }
+    return if (text.endsWith('.') || text.endsWith('!') || text.endsWith('?')) text else "$text."
+}

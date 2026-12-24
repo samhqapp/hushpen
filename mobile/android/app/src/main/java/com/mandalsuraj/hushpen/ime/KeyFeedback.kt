@@ -53,7 +53,7 @@ internal class KeyFeedback(view: View) {
     private fun vibrate(strength: Float) {
         val pulse = pulse(strength, amplitudes)
         play(
-            if (clicks && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (clicks) {
                 VibrationEffect.startComposition().addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, strength).compose()
             } else {
                 VibrationEffect.createOneShot(pulse.milliseconds, pulse.amplitude)

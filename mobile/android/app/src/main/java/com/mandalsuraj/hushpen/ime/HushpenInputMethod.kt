@@ -35,6 +35,7 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.mandalsuraj.hushpen.MainActivity
 import com.mandalsuraj.hushpen.PhoneApplication
+import com.mandalsuraj.hushpen.download.DownloadService
 import com.mandalsuraj.hushpen.ime.clipboard.ClipPolicy
 import com.mandalsuraj.hushpen.ime.clipboard.ClipboardHub
 import java.io.File
@@ -102,7 +103,8 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
             val actions = KeyboardActions(
                 type = ::type, space = ::space, backspace = ::backspace, deleteWord = ::deleteWord, enter = ::enter,
                 moveCursor = ::moveCursor, otherKeyboards = ::otherKeyboards, switchTo = ::switchTo, showKeyboardPicker = ::showKeyboardPicker,
-                undo = ::undo, openSettings = { open(MainActivity.OPEN_KEYBOARD_SETTINGS) }, openApp = { open(Intent.ACTION_MAIN) },
+                undo = ::undo, openSettings = { open(MainActivity.OPEN_KEYBOARD_SETTINGS) },
+                openApp = { open(if (model.state.value.notice == NO_MICROPHONE) Intent.ACTION_MAIN else DownloadService.OPEN_MODELS) },
             )
             setContent { HushpenKeyboard(model, enterKey.value, actions, traits.value, ::tintBars) }
         }

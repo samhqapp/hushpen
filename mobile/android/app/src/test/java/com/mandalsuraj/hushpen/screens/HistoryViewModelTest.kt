@@ -31,8 +31,8 @@ class HistoryViewModelTest {
             queries += "$query@$offset+$limit"
             return rows.filter { query.isBlank() || it.text.contains(query) }.drop(offset).take(limit)
         }
+        override suspend fun item(id: String) = rows.firstOrNull { it.id == id }
         override suspend fun deleteHistory(ids: List<String>) { rows = rows.filterNot { it.id in ids } }
-        override suspend fun clearHistory() { rows = emptyList() }
         override suspend fun exportHistory(format: String) = File("hushpen-history.$format")
     }
 
@@ -66,11 +66,16 @@ class HistoryViewModelTest {
         assertTrue(model.state.value.items.all { it.text.startsWith("even") })
     }
 
-    @Test fun selectionDeletesManyAndClearAllEmptiesTheList() = runTest(dispatcher) {
+    @Test fun selectingStaysOnWithNothingChosenAndEndsWithTheDelete() = runTest(dispatcher) {
         val data = FakeHistory(4)
         val model = HistoryViewModel(data)
         model.refresh()
         advanceUntilIdle()
+        model.select()
+        assertTrue(model.state.value.selecting)
+        model.toggle("1")
+        model.toggle("1")
+        assertTrue(model.state.value.selecting)
         model.toggle("1")
         model.toggle("3")
         assertEquals(listOf("odd note 1", "odd note 3"), model.state.value.selectedItems().map { it.text })
@@ -81,11 +86,17 @@ class HistoryViewModelTest {
         model.selectAll()
         assertEquals(setOf("2", "4"), model.state.value.selected)
         model.selectAll()
+        assertEquals(emptySet<String>(), model.state.value.selected)
+        model.clearSelection()
         assertFalse(model.state.value.selecting)
-        model.clearAll()
+    }
+
+    @Test fun aDictationThatIsNotInTheListIsStillFound() = runTest(dispatcher) {
+        val model = HistoryViewModel(FakeHistory(12), pageSize = 5)
+        model.refresh()
         advanceUntilIdle()
-        assertTrue(model.state.value.items.isEmpty())
-        assertTrue(data.rows.isEmpty())
+        assertEquals("odd note 11", model.item("11")?.text)
+        assertEquals(null, model.item("99"))
     }
 
     @Test fun exportHandsTheFileToTheShareSheetOnce() = runTest(dispatcher) {

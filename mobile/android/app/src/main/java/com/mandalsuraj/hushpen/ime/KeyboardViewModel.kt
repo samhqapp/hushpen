@@ -234,10 +234,7 @@ class KeyboardViewModel(
         if (state.value.canDictate != canDictate) mutableState.value = state.value.copy(canDictate = canDictate)
     }
 
-    fun update(change: (KeyboardPrefs) -> KeyboardPrefs) = settle {
-        val next = change(prefs.value)
-        if (next != prefs.value) repository.setKeyboardPrefs(next)
-    }
+    fun update(change: (KeyboardPrefs) -> KeyboardPrefs) = settle { repository.updateKeyboard(change) }
     fun useEmoji(emoji: String) = settle { repository.useEmoji(emoji) }
     fun setEmojiTone(emoji: String, toned: String) = settle { repository.setEmojiTone(emoji, toned) }
     fun loadStickers() = settle { Stickers.load(context) }
@@ -261,7 +258,7 @@ class KeyboardViewModel(
     fun backToStickers(): Boolean = toStickers.also { toStickers = false }
     fun setCleanup(enabled: Boolean) = settle { repository.setCleanup(enabled) }
     fun selectPreset(id: String) = settle { repository.selectPreset(id) }
-    fun setLanguage(code: String) = settle { repository.setDictationPrefs(dictation.value.withLanguage(code)) }
+    fun setLanguage(code: String) = settle { repository.updateDictation { it.withLanguage(code) } }
 
     private fun settle(change: suspend () -> Unit) {
         viewModelScope.launch {

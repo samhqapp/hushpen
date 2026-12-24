@@ -19,7 +19,7 @@ class PresetStore(
 
     fun save(preset: CleanupPreset): CleanupPreset {
         val prompt = preset.prompt.trim()
-        require(valid(prompt)) { "Write a prompt of at most 4000 characters." }
+        require(valid(prompt)) { "Write a prompt of at most $PromptLimit characters." }
         val builtIn = builtIns.firstOrNull { it.id == preset.id }
         if (builtIn != null) {
             val editor = preferences.edit()
@@ -64,6 +64,8 @@ class PresetStore(
     companion object {
         const val Fallback = "general"
         const val NameLimit = 40
+        /** `PROMPT_MAX_CHARS` of the phone core, which has the last word through [valid]. */
+        const val PromptLimit = 32_768
         private const val CustomPrefix = "custom-"
         private const val IdsKey = "presets.ids"
     }

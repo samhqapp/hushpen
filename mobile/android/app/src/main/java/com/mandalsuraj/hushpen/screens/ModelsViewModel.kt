@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mandalsuraj.hushpen.DownloadState
 import com.mandalsuraj.hushpen.core.Model
+import com.mandalsuraj.hushpen.core.ModelDetails
 import com.mandalsuraj.hushpen.download.DownloadControl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +22,9 @@ interface ModelsData {
     suspend fun verify(id: String): Boolean
     suspend fun selectModel(id: String)
     fun cancelDownload()
+
+    /** What the catalog says about a model, or nothing before it is read. */
+    fun details(id: String): ModelDetails?
 }
 
 class ModelsViewModel(private val repository: ModelsData, private val downloads: DownloadControl) : ViewModel() {
@@ -32,6 +36,7 @@ class ModelsViewModel(private val repository: ModelsData, private val downloads:
     private val mutableNotice = MutableStateFlow<String?>(null)
     val notice: StateFlow<String?> = mutableNotice
 
+    fun details(id: String) = repository.details(id)
     fun refresh() = run { repository.refresh() }
     fun download(id: String) {
         mutableNotice.value = null

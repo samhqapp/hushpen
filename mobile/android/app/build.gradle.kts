@@ -87,7 +87,6 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.lifecycle.runtime.compose)
     implementation(libs.lifecycle.viewmodel.compose)
-    implementation(libs.lifecycle.service)
     implementation(libs.navigation.compose)
     implementation(libs.androidx.core)
     implementation(libs.coroutines.android)

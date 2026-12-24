@@ -1,56 +1,100 @@
 package com.mandalsuraj.hushpen.ui
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.inset
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
+/** A card's blue title with its symbol. [trailing] says what the card counts, with an arrow because it opens a page. */
 @Composable
-fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Surface(
-        color = LocalSurfaces.current.item,
-        shape = RoundedCornerShape(24.dp),
-        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
-    ) {
-        Column(Modifier.padding(20.dp), content = content)
+fun CardHeader(icon: Int, title: String, modifier: Modifier = Modifier, trailing: String? = null) {
+    val ios = LocalIos.current
+    Row(modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+        Icon(painterResource(icon), contentDescription = null, tint = ios.tint, modifier = Modifier.size(18.dp))
+        Text(title, style = MaterialTheme.typography.titleMedium, color = ios.tint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (trailing != null) {
+            Text(trailing, style = MaterialTheme.typography.bodyMedium, color = ios.secondary, maxLines = 1)
+            Chevron()
+        }
     }
 }
 
+/** The number a card is about, with its small gray unit. */
 @Composable
-fun Gauge(fraction: Float, label: String, value: String, modifier: Modifier = Modifier, size: Dp = 52.dp, color: Color = MaterialTheme.colorScheme.primary) {
-    val track = MaterialTheme.colorScheme.surfaceContainerHighest
-    Column(modifier.semantics(mergeDescendants = true) { contentDescription = "$label $value" }, horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(contentAlignment = Alignment.Center) {
-            Canvas(Modifier.size(size)) {
-                val stroke = 6.dp.toPx()
-                val inset = stroke / 2
-                val arc = Size(this.size.width - stroke, this.size.height - stroke)
-                drawArc(track, 0f, 360f, false, Offset(inset, inset), arc, style = Stroke(stroke))
-                drawArc(color, -90f, 360f * fraction.coerceIn(0f, 1f), false, Offset(inset, inset), arc, style = Stroke(stroke, cap = StrokeCap.Round))
-            }
-            Text("${(fraction.coerceIn(0f, 1f) * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
-        }
-        Text(label, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, maxLines = 1, modifier = Modifier.padding(top = 6.dp))
-        Text(value, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, maxLines = 1)
+fun BigNumber(value: String, unit: String? = null, modifier: Modifier = Modifier) {
+    Row(modifier, Arrangement.spacedBy(5.dp)) {
+        Text(value, style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = "tnum"), maxLines = 1, modifier = Modifier.alignByBaseline())
+        if (unit != null) Text(unit, style = MaterialTheme.typography.titleLarge, color = LocalIos.current.secondary, maxLines = 1, modifier = Modifier.alignByBaseline())
     }
+}
+
+/** A word and five dots. [level] of them are filled. */
+@Composable
+fun Meter(title: String, level: Int) {
+    val ios = LocalIos.current
+    Row(Modifier.clearAndSetSemantics { contentDescription = "$title $level of 5" }, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+        Text(title, style = MaterialTheme.typography.bodySmall, color = ios.secondary, maxLines = 1)
+        Canvas(Modifier.size(37.dp, 5.dp)) {
+            val dot = size.height
+            repeat(5) { drawCircle(if (it < level) ios.secondary else ios.track, dot / 2, Offset(dot / 2 + it * (dot + 3.dp.toPx()), dot / 2)) }
+        }
+    }
+}
+
+/** A ring that fills while a file arrives, with a stop square in it. Without a [part] it turns. */
+@Composable
+fun ProgressRing(part: Float?, color: Color = LocalIos.current.tint) {
+    val filled by animateFloatAsState(part ?: .28f, label = "ring")
+    val turn = if (part != null) null else rememberInfiniteTransition(label = "ring").animateFloat(0f, 360f, infiniteRepeatable(tween(1000, easing = LinearEasing)), label = "turn")
+    Canvas(Modifier.size(28.dp)) {
+        val line = 3.dp.toPx()
+        val stop = 9.dp.toPx()
+        inset(line / 2) {
+            drawCircle(color.copy(alpha = .25f), style = Stroke(line))
+            drawArc(color, (turn?.value ?: 0f) - 90f, 360f * filled, useCenter = false, style = Stroke(line, cap = StrokeCap.Round))
+        }
+        drawRoundRect(color, Offset((size.width - stop) / 2, (size.height - stop) / 2), Size(stop, stop), CornerRadius(2.dp.toPx()))
+    }
+}
+
+/** The first of [texts] that fits on one line. When none does, the last one ends in an ellipsis. */
+@Composable
+fun FirstThatFits(texts: List<String>, style: TextStyle, color: Color, modifier: Modifier = Modifier) = Layout(
+    { texts.forEach { Text(it, style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+    // A screen reader hears the whole text, and hears it once.
+    modifier.clearAndSetSemantics { text = AnnotatedString(texts.first()) },
+) { measurables, constraints ->
+    val fits = measurables.firstOrNull { it.maxIntrinsicWidth(constraints.maxHeight) <= constraints.maxWidth } ?: measurables.last()
+    val body = fits.measure(constraints.copy(minWidth = 0))
+    layout(body.width, body.height) { body.placeRelative(0, 0) }
 }

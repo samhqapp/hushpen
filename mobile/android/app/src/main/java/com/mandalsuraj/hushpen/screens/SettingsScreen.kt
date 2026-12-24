@@ -1,210 +1,113 @@
 package com.mandalsuraj.hushpen.screens
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mandalsuraj.hushpen.BuildConfig
-import com.mandalsuraj.hushpen.DictationPrefs
 import com.mandalsuraj.hushpen.R
 import com.mandalsuraj.hushpen.core.ModelKind
-import com.mandalsuraj.hushpen.core.SpeechLanguage
-import com.mandalsuraj.hushpen.ime.KeyboardPrefs
-import com.mandalsuraj.hushpen.ime.MicMode
-import com.mandalsuraj.hushpen.ui.GroupFooter
-import com.mandalsuraj.hushpen.ui.GroupItem
+import com.mandalsuraj.hushpen.core.ModelStatus
+import com.mandalsuraj.hushpen.data.HistoryPrefs
 import com.mandalsuraj.hushpen.ui.GroupScope
-import com.mandalsuraj.hushpen.ui.ListGroup
-import com.mandalsuraj.hushpen.ui.ListScreen
-import com.mandalsuraj.hushpen.ui.Notices
-import com.mandalsuraj.hushpen.ui.SectionHeader
-import com.mandalsuraj.hushpen.ui.ToggleItem
+import com.mandalsuraj.hushpen.ui.IosAlert
+import com.mandalsuraj.hushpen.ui.ListRow
+import com.mandalsuraj.hushpen.ui.LocalIos
+import com.mandalsuraj.hushpen.ui.ReadyMark
+import com.mandalsuraj.hushpen.ui.SettingsPage
+import com.mandalsuraj.hushpen.ui.sections
 
+/** The Settings tab in the iPhone app's order. A search also finds the rows of the Keyboard and Dictation pages. [open] is the page beside the list. */
 @Composable
-fun SettingsScreen(model: SettingsViewModel, onOpen: (Screen) -> Unit, onLicenses: () -> Unit, onBack: () -> Unit) {
+fun SettingsScreen(model: SettingsViewModel, onboarding: OnboardingViewModel, actions: SetupActions, open: Screen?, onOpen: (Screen) -> Unit, onLicenses: () -> Unit) {
+    val setup by onboarding.state.collectAsStateWithLifecycle()
     val cleanup by model.cleanupEnabled.collectAsStateWithLifecycle()
     val available by model.systemAvailable.collectAsStateWithLifecycle()
-    val keys by model.keyboardPrefs.collectAsStateWithLifecycle()
     val dictation by model.dictationPrefs.collectAsStateWithLifecycle()
-    val languages by model.speechLanguages.collectAsStateWithLifecycle()
-    val notice by model.notice.collectAsStateWithLifecycle()
-    val catalog by model.models.collectAsStateWithLifecycle()
+    val history by model.historyPrefs.collectAsStateWithLifecycle()
+    val models by model.models.collectAsStateWithLifecycle()
     val selected by model.selectedModel.collectAsStateWithLifecycle()
     val presets by model.presets.collectAsStateWithLifecycle()
     val storage by model.storageBytes.collectAsStateWithLifecycle()
-    var choosingLanguage by rememberSaveable { mutableStateOf(false) }
-    val speech = catalog.filter { it.kind == ModelKind.SPEECH }
-    val current = speech.firstOrNull { it.id == selected } ?: speech.firstOrNull { it.recommended }
+    val notice by model.notice.collectAsStateWithLifecycle()
+    var shorter by remember { mutableStateOf<Int?>(null) }
+    val speech = models.filter { it.kind == ModelKind.SPEECH }
+    // No name until the model is on the phone, and nothing at all while the list loads.
+    val current = speech.firstOrNull { it.id == selected && it.status == ModelStatus.READY }?.name ?: "None".takeIf { speech.isNotEmpty() }
+    val device = deviceKind()
 
-    ListScreen(title = "Settings", onBack = onBack) {
-        Notices(listOfNotNull(notice))
-        SectionHeader("Dictation")
-        ListGroup {
-            link("Speech model", current?.name ?: "Choose a model", R.drawable.ms_graphic_eq) { onOpen(Screen.Models) }
-            choice("Language", languageLabel(dictation.language, languages), R.drawable.ms_language) { choosingLanguage = true }
-            choice("Mic button", micLabel(keys.micMode), R.drawable.ms_mic) { model.updateKeyboard { it.copy(micMode = it.micMode.next()) } }
-            toggle("Live text", "Shows words as you speak", R.drawable.ms_graphic_eq, keys.livePreview) { on -> model.updateKeyboard { it.copy(livePreview = on) } }
-            toggle("Start dictation when the keyboard opens", "Starts listening as soon as you tap a text field", R.drawable.ms_mic_fill, keys.autoStart) { on -> model.updateKeyboard { it.copy(autoStart = on) } }
-            toggle("Space after dictation", "Adds a space after inserted text", R.drawable.ms_keyboard, keys.trailingSpace) { on -> model.updateKeyboard { it.copy(trailingSpace = on) } }
-            choice("Keep speech model ready", warmLabel(keys.warmMinutes), R.drawable.ms_timer) {
-                model.updateKeyboard { it.copy(warmMinutes = KeyboardPrefs.WarmChoices.next(it.warmMinutes)) }
+    val page = sections {
+        section("Keyboard") {
+            permission("Microphone", R.drawable.f7_mic, if (setup.microphoneGranted) "Allowed" else "Allow", setup.microphoneGranted, actions.allowMicrophone)
+            permission(
+                "Hushpen Keyboard", R.drawable.f7_keyboard,
+                if (!setup.keyboardEnabled) "Turn On" else if (!setup.keyboardSelected) "Switch" else "On",
+                setup.keyboardEnabled && setup.keyboardSelected,
+                if (setup.keyboardEnabled) actions.pickKeyboard else actions.turnOnKeyboard,
+            )
+            link("Keyboard Settings", icon = R.drawable.f7_gear_alt, open = open == Screen.Keyboard) { onOpen(Screen.Keyboard) }
+            link("Dictation", icon = R.drawable.f7_waveform, open = open == Screen.Dictation) { onOpen(Screen.Dictation) }
+        }
+        section("Models") {
+            link("Models", current, words = "speech text cleanup download", icon = R.drawable.f7_cube_box, open = open == Screen.Models) { onOpen(Screen.Models) }
+            link("Read Aloud", words = "voices speed speak", icon = R.drawable.f7_speaker_2, open = open == Screen.ReadAloud) { onOpen(Screen.ReadAloud) }
+            link("Online Models", words = "server endpoint api key", icon = R.drawable.f7_globe, open = open == Screen.Online) { onOpen(Screen.Online) }
+            link("Remote Devices", words = "computer desktop pair", icon = R.drawable.f7_desktopcomputer, open = open == Screen.Remote) { onOpen(Screen.Remote) }
+        }
+        section("Cleanup", "Rules always run on this $device. The preset guides the cleanup model.") {
+            toggle("AI Cleanup", cleanup, if (available) "Uses the system model first." else "Uses a downloaded cleanup model. Choose one in Models.", icon = R.drawable.f7_wand_stars) { model.setCleanup(it) }
+            link("Preset", presets.firstOrNull { it.id == dictation.profile }?.name, words = "style prompt", icon = R.drawable.f7_text_quote, open = open == Screen.Presets) { onOpen(Screen.Presets) }
+            toggle("Tidy with Rules", dictation.rules, "Removes fillers and repeats, adds capitals and periods", icon = R.drawable.f7_textformat) { on -> model.updateDictation { it.copy(rules = on) } }
+            toggle(
+                "Spoken Punctuation", dictation.spokenPunctuation && dictation.rules, "Say \"comma\" or \"new line\" to write it",
+                icon = R.drawable.f7_quote_bubble, enabled = dictation.rules,
+            ) { on -> model.updateDictation { it.copy(spokenPunctuation = on) } }
+            link("Dictionary", words = "names terms words spelling", icon = R.drawable.f7_book, open = open == Screen.Dictionary) { onOpen(Screen.Dictionary) }
+        }
+        section("History", "History stays on this $device and is never sent anywhere.") {
+            menu("Keep History", HistoryPrefs.KeepChoices, history.keepDays, ::keepLabel, icon = R.drawable.f7_clock) { days ->
+                if (days != 0 && (history.keepDays == 0 || days < history.keepDays)) shorter = days else model.updateHistory { it.copy(keepDays = days) }
             }
-            choice("Speech threads", if (dictation.threads == 0) "Auto" else "${dictation.threads} threads", R.drawable.ms_bolt_fill) {
-                model.updateDictation { it.copy(threads = DictationPrefs.ThreadChoices.next(it.threads)) }
-            }
+            link("Storage", if (storage > 0) sizeLabel(storage.toULong()) else null, words = "space cache audio delete", icon = R.drawable.f7_tray, open = open == Screen.Storage) { onOpen(Screen.Storage) }
+            danger("Clear History\u2026", "Clear all history?", "Every dictation is removed from this $device. This cannot be undone.", "Clear History") { model.clearHistory() }
         }
-        GroupFooter("A ready model starts transcribing the moment you finish. It uses memory while the keyboard is idle.")
-        SectionHeader("Cleanup")
-        ListGroup {
-            row { shape ->
-                ToggleItem(
-                    shape = shape,
-                    headline = "AI cleanup",
-                    supporting = when {
-                        !available -> "Uses a downloaded cleanup model. Choose one in Models."
-                        cleanup -> "On. Uses the system model first."
-                        else -> "Uses the system model first"
-                    },
-                    supportingLines = 2,
-                    icon = R.drawable.ms_auto_awesome,
-                    checked = cleanup,
-                    onCheckedChange = { model.setCleanup(it) },
-                )
-            }
-            link("Cleanup style", presets.firstOrNull { it.id == dictation.profile }?.name ?: profileLabel(dictation.profile), R.drawable.ms_auto_awesome) { onOpen(Screen.Presets) }
-            toggle("Tidy with rules", "Removes fillers and repeats, adds capitals and periods", R.drawable.ms_check, dictation.rules) { on -> model.updateDictation { it.copy(rules = on) } }
-            toggle("Spoken punctuation", "Say “comma” or “new line” to write it", R.drawable.ms_keyboard, dictation.spokenPunctuation && dictation.rules, enabled = dictation.rules) { on -> model.updateDictation { it.copy(spokenPunctuation = on) } }
-            link("Dictionary", "Names and terms to spell your way", R.drawable.ms_search) { onOpen(Screen.Dictionary) }
+        section("Stats") {
+            stepper("Typing Speed", HistoryPrefs.SpeedChoices, history.typingSpeed, { "$it" }, "Words a minute, for time saved") { speed -> model.updateHistory { it.copy(typingSpeed = speed) } }
         }
-        GroupFooter("Rules always run on this phone. The cleanup style guides the cleanup model.")
-        SectionHeader("Keyboard")
-        ListGroup {
-            link("Keyboard", "Layout, size, sounds, haptics, clipboard, and microphone", R.drawable.ms_keyboard) { onOpen(Screen.Keyboard) }
-        }
-        SectionHeader("Connections")
-        ListGroup {
-            link("Online models", "OpenAI style endpoints for speech and cleanup", R.drawable.ms_language) { onOpen(Screen.Online) }
-            link("Remote devices", "Use models on your computer or server", R.drawable.ms_computer) { onOpen(Screen.Remote) }
-        }
-        SectionHeader("Read aloud")
-        ListGroup {
-            link("Read aloud", "Voices and speed for spoken text", R.drawable.ms_graphic_eq) { onOpen(Screen.ReadAloud) }
-        }
-        SectionHeader("Data")
-        ListGroup {
-            link("Storage", if (storage > 0) sizeLabel(storage.toULong()) + " used" else "Models, history, audio, and cache", R.drawable.ms_deployed_code) { onOpen(Screen.Storage) }
-            link("History", "Search, copy, and export dictations", R.drawable.ms_replay) { onOpen(Screen.History) }
-        }
-        SectionHeader("About")
-        ListGroup {
-            row { shape -> GroupItem(shape = shape, headline = "Version", supporting = BuildConfig.VERSION_NAME, icon = R.drawable.ms_check_circle) }
-            row { shape ->
-                GroupItem(
-                    shape = shape,
-                    headline = "Open-source licenses",
-                    supporting = "Hushpen is licensed under AGPL-3.0-or-later.",
-                    supportingLines = 2,
-                    icon = R.drawable.ms_license,
-                    modifier = Modifier.clickable(onClick = onLicenses),
-                )
-            }
+        section("About", "Hushpen is licensed under AGPL-3.0-or-later.") {
+            link("Open-Source Licenses", icon = R.drawable.f7_doc_text, onClick = onLicenses)
+            reading("Version", BuildConfig.VERSION_NAME, icon = R.drawable.f7_info_circle)
         }
     }
-    if (choosingLanguage) {
-        LanguageDialog(
-            prefs = dictation,
-            languages = languages,
-            onChoose = { code ->
-                model.updateDictation { it.withLanguage(code) }
-                choosingLanguage = false
-            },
-            onDismiss = { choosingLanguage = false },
-        )
-    }
-}
+    SettingsPage("Settings", onBack = null, page, others = keyboardSections(model) + dictationSections(model) { onOpen(Screen.Language) }, notice)
 
-private fun GroupScope.toggle(headline: String, supporting: String, icon: Int, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) = row { shape ->
-    ToggleItem(shape = shape, headline = headline, supporting = supporting, supportingLines = 2, icon = icon, checked = checked, enabled = enabled, onCheckedChange = onChange)
-}
-
-private fun GroupScope.choice(headline: String, value: String, icon: Int, onClick: () -> Unit) = row { shape ->
-    GroupItem(shape = shape, headline = headline, supporting = value, icon = icon, modifier = Modifier.clickable(onClick = onClick))
-}
-
-private fun GroupScope.link(headline: String, value: String, icon: Int, onClick: () -> Unit) = row { shape ->
-    GroupItem(
-        shape = shape,
-        headline = headline,
-        supporting = value,
-        icon = icon,
-        modifier = Modifier.clickable(onClick = onClick),
-        trailing = { Icon(painterResource(R.drawable.ms_arrow_forward), contentDescription = null) },
+    // The question Apple's Messages asks before a shorter time deletes what is older.
+    val days = remember(shorter != null) { shorter ?: 0 }
+    IosAlert(
+        shorter != null, "Delete Older Dictations?", "Every dictation older than ${keepLabel(days).lowercase()} is deleted from this $device. This cannot be undone.", "Delete",
+        onConfirm = { model.updateHistory { it.copy(keepDays = days) } }, onClose = { shorter = null }, destructive = true,
     )
 }
 
-private inline fun <reified T : Enum<T>> T.next(): T = enumValues<T>().let { it[(ordinal + 1) % it.size] }
-
-private fun <T> List<T>.next(current: T): T = getOrElse(indexOf(current) + 1) { first() }
-
-private fun profileLabel(profile: String) = profile.replaceFirstChar { it.uppercase() }
-
-private fun languageLabel(code: String, languages: List<SpeechLanguage>) = when {
-    code == DictationPrefs.AUTO -> if (languages.size == 1) languages[0].name else "Auto"
-    else -> languages.firstOrNull { it.code == code }?.name ?: "Auto. This model does not know the chosen language."
+private fun keepLabel(days: Int) = when (days) {
+    0 -> "Forever"
+    365 -> "1 Year"
+    90 -> "3 Months"
+    else -> "1 Month"
 }
 
-internal fun languageChoices(languages: List<SpeechLanguage>, recent: List<String>): List<SpeechLanguage> {
-    val recents = recent.mapNotNull { code -> languages.firstOrNull { it.code == code } }
-    return listOf(SpeechLanguage(DictationPrefs.AUTO, "Auto")) + recents + (languages - recents.toSet())
-}
-
-@Composable
-private fun LanguageDialog(prefs: DictationPrefs, languages: List<SpeechLanguage>, onChoose: (String) -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Language") },
-        text = {
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
-                items(languageChoices(languages, prefs.recentLanguages), key = { it.code }) { language ->
-                    ListItem(
-                        headlineContent = { Text(language.name) },
-                        leadingContent = { RadioButton(selected = language.code == prefs.language, onClick = null) },
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        modifier = Modifier.clickable { onChoose(language.code) },
-                    )
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-    )
-}
-
-private fun micLabel(mode: MicMode) = when (mode) {
-    MicMode.TapAndHold -> "Tap to start and stop, or hold to talk"
-    MicMode.TapOnly -> "Tap to start and stop"
-    MicMode.HoldOnly -> "Hold to talk, release to finish"
-}
-
-private fun warmLabel(minutes: Int) = when (minutes) {
-    0 -> "Unload when the keyboard closes"
-    1 -> "1 minute after the keyboard closes"
-    else -> "$minutes minutes after the keyboard closes"
+/** What Android has to allow: a green check once it does, else a blue word that opens the right place. */
+private fun GroupScope.permission(title: String, icon: Int, state: String, granted: Boolean, onClick: () -> Unit) = row(title, state, line = 56) {
+    if (granted) {
+        ListRow(title, Modifier.semantics(mergeDescendants = true) { }, icon = icon, value = state) { ReadyMark("") }
+    } else {
+        ListRow(title, Modifier.clickable(role = Role.Button, onClick = onClick), icon = icon) { Text(state, color = LocalIos.current.tint, maxLines = 1) }
+    }
 }

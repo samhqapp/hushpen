@@ -8,10 +8,11 @@ import com.mandalsuraj.hushpen.core.DictionaryEntry
 import com.mandalsuraj.hushpen.core.DownloadProgress
 import com.mandalsuraj.hushpen.core.Engine
 import com.mandalsuraj.hushpen.core.History
+import com.mandalsuraj.hushpen.core.HistoryEntry
+import com.mandalsuraj.hushpen.core.ModelDetails
 import com.mandalsuraj.hushpen.core.NewHistoryEntry
 import com.mandalsuraj.hushpen.core.LivePartial
 import com.mandalsuraj.hushpen.core.Model
-import com.mandalsuraj.hushpen.core.ModelFacts
 import com.mandalsuraj.hushpen.core.ModelKind
 import com.mandalsuraj.hushpen.core.ModelStatus
 import com.mandalsuraj.hushpen.core.ModelRepository
@@ -45,12 +46,15 @@ import com.mandalsuraj.hushpen.data.speechEndpoint
 import com.mandalsuraj.hushpen.data.trimmed
 import com.mandalsuraj.hushpen.ime.clipboard.ClipboardStore
 import com.mandalsuraj.hushpen.data.CleanupPreset
+import com.mandalsuraj.hushpen.data.Activity
 import com.mandalsuraj.hushpen.data.HistoryItem
-import com.mandalsuraj.hushpen.data.HistoryStats
+import com.mandalsuraj.hushpen.data.HistoryPrefs
 import com.mandalsuraj.hushpen.data.OnlinePrefs
 import com.mandalsuraj.hushpen.data.StorageItem
 import com.mandalsuraj.hushpen.data.StorageUsage
 import com.mandalsuraj.hushpen.ime.KeyboardPrefs
+import com.mandalsuraj.hushpen.ime.MicSettings
+import com.mandalsuraj.hushpen.ime.MicTuner
 import com.mandalsuraj.hushpen.ime.RecentEmoji
 import com.mandalsuraj.hushpen.ime.SpeechRoute
 import com.mandalsuraj.hushpen.ime.SpeechSource
@@ -70,6 +74,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -82,6 +87,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     private val initialization = Mutex()
     private val speech = Mutex()
     private val cleanupSelection = Mutex()
+    private val settings = Mutex()
     @Volatile private var ready = false
     @Volatile private var activityVisible = false
     private lateinit var catalog: ModelRepository
@@ -117,13 +123,11 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     override val selectedCleanupModel: StateFlow<String> = mutableSelectedCleanup
     private val mutableCleanup = MutableStateFlow(preferences.getBoolean("cleanup", false))
     override val cleanupEnabled: StateFlow<Boolean> = mutableCleanup
-    private val mutableHaptics = MutableStateFlow(preferences.getBoolean("haptics", true))
-    override val hapticsEnabled: StateFlow<Boolean> = mutableHaptics
     private val mutableKeyboard = MutableStateFlow(readKeyboardPrefs())
     override val keyboardPrefs: StateFlow<KeyboardPrefs> = mutableKeyboard
     private val emojiChanges = Mutex()
     private val mutableEmoji = MutableStateFlow(RecentEmoji.decode(preferences.getString("kb.recentEmoji", null)))
-    val recentEmoji: StateFlow<List<String>> = mutableEmoji
+    override val recentEmoji: StateFlow<List<String>> = mutableEmoji
     private val mutableTones = MutableStateFlow(RecentEmoji.decodeTones(preferences.getString("kb.emojiTones", null)))
     val emojiTones: StateFlow<Map<String, String>> = mutableTones
     private val mutableLoaded = MutableStateFlow<String?>(null)
@@ -237,6 +241,8 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             engine.load(model)
         } catch (problem: Exception) {
             mutableLoaded.value = null
+            // The keyboard answers this code with a button that opens the Models page.
+            if (catalog.models().none { it.id == model && it.status == ModelStatus.READY }) throw IllegalStateException("ENGINE_NO_MODEL", problem)
             throw problem
         }
         mutableLoaded.value = model
@@ -291,7 +297,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         }
     }
 
-    fun modelFacts(id: String): ModelFacts? = if (ready) catalog.facts(id) else null
+    override fun details(id: String): ModelDetails? = if (ready) catalog.details(id) else null
 
     private fun languagesOf(id: String) = catalog.facts(id)?.languages.orEmpty()
 
@@ -426,15 +432,18 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         }
     }
 
-    override suspend fun setDictationPrefs(prefs: DictationPrefs) = withContext(Dispatchers.IO) {
-        initialize()
-        val previous = mutableDictation.value
-        if (prefs.threads != previous.threads && engineHolder.isInitialized()) speech.withLock {
-            engine.setThreads(prefs.threads.toUInt())
-            mutableLoaded.value = null
+    override suspend fun updateDictation(change: (DictationPrefs) -> DictationPrefs) = settings.withLock {
+        withContext(Dispatchers.IO) {
+            initialize()
+            val previous = mutableDictation.value
+            val prefs = change(previous)
+            if (prefs.threads != previous.threads && engineHolder.isInitialized()) speech.withLock {
+                engine.setThreads(prefs.threads.toUInt())
+                mutableLoaded.value = null
+            }
+            check(prefs.write(preferences.edit()).commit()) { "Could not save the dictation settings." }
+            mutableDictation.value = prefs
         }
-        check(prefs.write(preferences.edit()).commit()) { "Could not save the dictation settings." }
-        mutableDictation.value = prefs
     }
 
     override suspend fun addWord(phrase: String, heardAs: String?) = changeWords { dictionary.add(phrase, heardAs) }
@@ -464,17 +473,26 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         }
     }
 
-    override suspend fun setHaptics(enabled: Boolean) = setKeyboardPrefs(mutableKeyboard.value.copy(haptics = enabled))
-
-    override suspend fun setKeyboardPrefs(prefs: KeyboardPrefs) = withContext(Dispatchers.IO) {
-        check(prefs.write(preferences.edit()).commit()) { "Could not save the keyboard settings." }
-        mutableKeyboard.value = prefs
-        mutableHaptics.value = prefs.haptics
+    /** The app and the keyboard both change these, so every change starts from the newest value and keeps its turn. */
+    override suspend fun updateKeyboard(change: (KeyboardPrefs) -> KeyboardPrefs) = settings.withLock {
+        val prefs = change(mutableKeyboard.value)
+        if (prefs != mutableKeyboard.value) withContext(Dispatchers.IO) {
+            check(prefs.write(preferences.edit()).commit()) { "Could not save the keyboard settings." }
+            mutableKeyboard.value = prefs
+        }
     }
+
+    /** Tries each microphone setting while the person talks. Returns the best one, or nothing when no speech was heard. */
+    override suspend fun tuneMicrophone(onStep: (Int, Int) -> Unit): MicSettings? {
+        val trials = MicTuner.run(context, onStep)
+        return if (MicTuner.heard(trials)) MicTuner.best(trials) else null
+    }
+
+    override suspend fun clearClipboard() = withContext(Dispatchers.IO) { ClipboardStore(context).use { it.clear(keepPinned = false) } }
 
     suspend fun useEmoji(emoji: String) = changeEmoji { RecentEmoji.add(it, emoji) }
 
-    suspend fun clearRecentEmoji() = changeEmoji { emptyList() }
+    override suspend fun clearRecentEmoji() = changeEmoji { emptyList() }
 
     private suspend fun changeEmoji(change: (List<String>) -> List<String>) = withContext(Dispatchers.IO) {
         emojiChanges.withLock {
@@ -498,8 +516,10 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     private val historyStore by lazy { History(dataDir.apply { mkdirs() }.absolutePath) }
     @Volatile private var lastModel = ""
     @Volatile private var lastOutcome = "off"
+    private val mutableHistory = MutableStateFlow(HistoryPrefs.read(preferences))
+    override val historyPrefs: StateFlow<HistoryPrefs> = mutableHistory
     private val mutablePresets = MutableStateFlow<List<CleanupPreset>>(emptyList())
-    val presets: StateFlow<List<CleanupPreset>> = mutablePresets
+    override val presets: StateFlow<List<CleanupPreset>> = mutablePresets
     private val mutableOnline = MutableStateFlow(onlineStore.read())
     val online: StateFlow<OnlinePrefs> = mutableOnline
     private val mutableRemote = MutableStateFlow(RemotePrefs.read(preferences))
@@ -509,30 +529,59 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     private val mutableDesktops = MutableStateFlow<List<RemoteDesktop>>(emptyList())
     val desktops: StateFlow<List<RemoteDesktop>> = mutableDesktops
 
-    suspend fun saveHistory(raw: String, text: String, spokenMs: Long, tookMs: Long) = withContext(Dispatchers.IO) {
-        if (text.isBlank()) return@withContext
-        historyStore.save(NewHistoryEntry(System.currentTimeMillis(), spokenMs.coerceAtLeast(0).toULong(), tookMs.coerceAtLeast(0).toULong(), raw, text, lastModel, language().orEmpty(), lastOutcome))
-        Unit
-    }
+    private val mutableChanges = MutableStateFlow(0)
+    /** Counts every change of the history, so Home, History and Stats read it again, also while the keyboard adds to it. */
+    val historyChanges: StateFlow<Int> = mutableChanges
 
-    suspend fun history(query: String, limit: Int, offset: Int): List<HistoryItem> = withContext(Dispatchers.IO) {
-        historyStore.list(query, limit.coerceAtLeast(1).toUInt(), offset.coerceAtLeast(0).toUInt()).map {
-            HistoryItem(it.id, it.text, it.rawText, it.createdMs, it.spokenMs.toLong(), it.modelId.ifEmpty { null })
+    private suspend fun <T> changeHistory(change: () -> T): T = withContext(Dispatchers.IO) { change().also { mutableChanges.update { it + 1 } } }
+
+    suspend fun saveHistory(raw: String, text: String, spokenMs: Long, tookMs: Long) {
+        if (text.isNotBlank()) changeHistory {
+            historyStore.save(NewHistoryEntry(System.currentTimeMillis(), spokenMs.coerceAtLeast(0).toULong(), tookMs.coerceAtLeast(0).toULong(), raw, text, lastModel, language().orEmpty(), lastOutcome))
         }
     }
 
-    suspend fun deleteHistory(ids: List<String>) = withContext(Dispatchers.IO) { historyStore.deleteMany(ids) }
+    suspend fun history(query: String, limit: Int, offset: Int): List<HistoryItem> = withContext(Dispatchers.IO) {
+        historyStore.list(query, limit.coerceAtLeast(1).toUInt(), offset.coerceAtLeast(0).toUInt()).map(::item)
+    }
 
-    suspend fun clearHistory() = withContext(Dispatchers.IO) { historyStore.clear() }
+    suspend fun historyItem(id: String): HistoryItem? = withContext(Dispatchers.IO) { historyStore.get(id)?.let(::item) }
+
+    private fun item(entry: HistoryEntry) = HistoryItem(
+        entry.id, entry.text, entry.rawText, entry.createdMs, entry.spokenMs.toLong(), entry.modelId.ifEmpty { null },
+        entry.tookMs.toLong(), entry.words.toInt(), entry.language, entry.cleanup,
+    )
+
+    /** One line for each dictation since [sinceMs]: when, how many words and how long. The statistics are counted from it. */
+    suspend fun activity(sinceMs: Long): List<Activity> = withContext(Dispatchers.IO) {
+        historyStore.activity(sinceMs).map { Activity(it.createdMs, it.words.toInt(), it.spokenMs.toLong(), it.device) }
+    }
+
+    suspend fun deleteHistory(ids: List<String>) = changeHistory { historyStore.deleteMany(ids) }
+
+    override suspend fun clearHistory() = changeHistory { historyStore.clear() }
+
+    override suspend fun updateHistory(change: (HistoryPrefs) -> HistoryPrefs) = settings.withLock {
+        withContext(Dispatchers.IO) {
+            val prefs = change(mutableHistory.value)
+            check(prefs.write(preferences.edit()).commit()) { "Could not save the history settings." }
+            mutableHistory.value = prefs
+            pruneHistory()
+        }
+    }
+
+    /** Deletes what is older than "Keep History" allows. */
+    suspend fun pruneHistory() {
+        val days = mutableHistory.value.keepDays
+        if (days > 0) changeHistory { historyStore.prune(System.currentTimeMillis() - days * 24L * 60 * 60 * 1000) }
+    }
+
+    override suspend fun storageBytes() = storage().total
 
     suspend fun exportHistory(format: String): File = withContext(Dispatchers.IO) {
         val folder = File(context.cacheDir, "export").apply { mkdirs() }
         folder.listFiles()?.forEach(File::delete)
         File(folder, "hushpen-history.${format.lowercase()}").also { historyStore.export(format.lowercase(), it.absolutePath) }
-    }
-
-    suspend fun historyStats(sinceMs: Long): HistoryStats = withContext(Dispatchers.IO) {
-        historyStore.totals(sinceMs).let { HistoryStats(it.words.toLong(), it.dictations.toLong(), it.spokenMs.toLong()) }
     }
 
     suspend fun lastText(): String? = withContext(Dispatchers.IO) { historyStore.lastText() }
@@ -552,13 +601,16 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     suspend fun selectPreset(id: String) {
         initialize()
         require(mutablePresets.value.any { it.id == id }) { "That preset no longer exists." }
-        setDictationPrefs(mutableDictation.value.copy(profile = id))
+        updateDictation { it.copy(profile = id) }
     }
 
-    suspend fun setOnline(prefs: OnlinePrefs) = withContext(Dispatchers.IO) {
-        val next = prefs.trimmed()
-        check(onlineStore.write(next)) { "Could not save the online settings." }
-        mutableOnline.value = next
+    /** Every key typed in a field saves, so the writes keep their turn. */
+    suspend fun setOnline(prefs: OnlinePrefs) = settings.withLock {
+        withContext(Dispatchers.IO) {
+            val next = prefs.trimmed()
+            check(onlineStore.write(next)) { "Could not save the online settings." }
+            mutableOnline.value = next
+        }
     }
 
     suspend fun testOnline(prefs: OnlinePrefs): String = withContext(Dispatchers.IO) {
@@ -574,19 +626,9 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         mutableDesktops.value = remoteClient.desktops()
     }
 
-    suspend fun pairDesktop(code: String, address: String): RemoteDesktop = paired { remoteClient.pairCode(code, address, "") }
-
-    suspend fun pairDesktopQr(payload: String): RemoteDesktop = paired { remoteClient.pairQr(payload, "") }
-
-    private suspend fun paired(pair: () -> RemoteDesktop) = withContext(Dispatchers.IO) {
+    suspend fun pairDesktop(code: String, address: String): RemoteDesktop = withContext(Dispatchers.IO) {
         initialize()
-        pair().also { mutableDesktops.value = remoteClient.desktops() }
-    }
-
-    suspend fun renameDesktop(id: String, name: String) = withContext(Dispatchers.IO) {
-        initialize()
-        remoteClient.rename(id, name)
-        mutableDesktops.value = remoteClient.desktops()
+        remoteClient.pairCode(code, address, "").also { mutableDesktops.value = remoteClient.desktops() }
     }
 
     suspend fun forgetDesktop(id: String) = withContext(Dispatchers.IO) {
@@ -658,7 +700,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             runCatching {
                 when {
                     id.startsWith(StorageScanner.ModelPrefix) -> deleteModel(id.removePrefix(StorageScanner.ModelPrefix))
-                    id == StorageScanner.HistoryId -> {
+                    id == StorageScanner.HistoryId -> changeHistory {
                         historyStore.clear()
                         historyStore.compact()
                     }

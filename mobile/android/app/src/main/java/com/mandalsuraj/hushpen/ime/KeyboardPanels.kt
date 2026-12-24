@@ -111,7 +111,7 @@ private fun PanelHeader(board: Board, title: String, back: (() -> Unit)?, close:
     Box(Modifier.fillMaxWidth().height(40.dp)) {
         Text(
             title, color = board.style.label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 1,
-            overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.Center).padding(horizontal = 92.dp),
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.Center).padding(horizontal = if (action == null) 48.dp else 92.dp),
         )
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
             if (back != null) RoundAction(board, "Back", R.drawable.f7_chevron_left, onClick = back)

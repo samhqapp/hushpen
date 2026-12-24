@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Fixed ids, so Android gives both test fields their text back after a rotation. -->
+    <item name="test_editor" type="id" />
+    <item name="other_test_editor" type="id" />
+</resources>
