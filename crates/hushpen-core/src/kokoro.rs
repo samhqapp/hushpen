@@ -9,6 +9,11 @@
 //!
 //! x86-64 gets `model_fp16`, float16 throughout. ONNX Runtime runs int8 convolutions slowly
 //! there: a four-core Ryzen 3 2200G took 1.8 s for each second of speech, and takes 0.7 s now.
+//!
+//! Android and ARM Linux get `model_uint8`: int8 matrix weights with float32 everywhere else.
+//! ONNX Runtime calculates float16 as such there, and `model_q8f16` holds integers above 65504,
+//! the largest float16, so its sound was not a number: silence. Apple's build has no float16
+//! code and turns it into float32.
 
 pub mod search;
 

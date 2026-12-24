@@ -4,8 +4,7 @@
 //! when it matches its entry here. Schema 2 adds each model's kind and the details the Models view
 //! shows; a schema 1 file, without them, still parses. A file may list the earlier pins it
 //! `replaces`, so the app updates an old copy instead of calling it damaged. An entry may give
-//! other values for one processor under `processors`, by Rust's name for it such as `x86_64`:
-//! Kokoro does, because int8 convolutions are slow there.
+//! other values for one [`PROCESSOR`] under `processors`: Kokoro does (see `kokoro`).
 
 use serde_json::Value;
 use std::collections::HashSet;
@@ -15,6 +14,13 @@ const EMBEDDED: &str = include_str!("../../../assets/models.json");
 
 /// The first schema that requires `kind` and the details on every entry.
 const DETAILS_SCHEMA: u64 = 2;
+
+/// This processor in the catalog: Rust's name for it such as `aarch64`, and `apple` for Apple's own.
+const PROCESSOR: &str = if cfg!(all(target_vendor = "apple", target_arch = "aarch64")) {
+    "apple"
+} else {
+    std::env::consts::ARCH
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Languages {
@@ -303,7 +309,7 @@ pub const RETIRED_LLM: &[&str] = &["gemma-4-e2b"];
 impl Catalog {
     /// The catalog for the processor this program runs on.
     pub fn parse(json: &str) -> Result<Self, String> {
-        Self::parse_for(json, std::env::consts::ARCH)
+        Self::parse_for(json, PROCESSOR)
     }
 
     fn parse_for(json: &str, processor: &str) -> Result<Self, String> {

@@ -466,10 +466,16 @@ fn schema_2_reads_the_details_and_requires_them() {
 #[test]
 fn the_kokoro_voice_is_pinned_file_by_file_with_every_file_the_worker_opens() {
     the_kokoro_pins(
-        "aarch64",
+        "apple",
         "model_q8f16.onnx",
         86_033_585,
         "04c658aec1b6008857c2ad10f8c589d4180d0ec427e7e6118ceb487e215c3cd0",
+    );
+    the_kokoro_pins(
+        "aarch64",
+        "model_uint8.onnx",
+        177_464_632,
+        "6607a397d77b8514065420b7c1e7320117f7aabfdb45ce15f0050c5b0fe75aea",
     );
     the_kokoro_pins(
         "x86_64",
@@ -607,10 +613,12 @@ fn the_kokoro_weights_of_one_processor_update_to_those_of_another() {
         let catalog = Catalog::parse_for(EMBEDDED, processor).unwrap();
         catalog.voice(crate::kokoro::MODEL_ID).unwrap().files[0].clone()
     };
-    for (here, there) in [("x86_64", "aarch64"), ("aarch64", "x86_64")] {
-        let (here, there) = (weights(here), weights(there));
-        let pin = here.old_pin_of_size(there.bytes).unwrap();
-        assert_eq!(pin.sha256, there.sha256);
+    let all = ["apple", "aarch64", "x86_64"].map(weights);
+    for here in &all {
+        for there in all.iter().filter(|there| there.sha256 != here.sha256) {
+            let pin = here.old_pin_of_size(there.bytes).unwrap();
+            assert_eq!(pin.sha256, there.sha256);
+        }
     }
 }
 
