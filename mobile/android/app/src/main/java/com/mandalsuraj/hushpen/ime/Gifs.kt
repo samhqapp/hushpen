@@ -226,6 +226,13 @@ internal class Gifs(
         }
     }
 
+    /** The same while the person types. What is here already shows at once, a new search waits for the end of the word. */
+    suspend fun typed(query: String) {
+        val words = query.trim()
+        if (words !in visit.answers) delay(TYPING)
+        show(words)
+    }
+
     /** Tries again after a problem. */
     fun again() {
         val shown = list.value
@@ -398,10 +405,7 @@ internal fun GifGrid(board: Board, model: KeyboardViewModel, words: String, modi
 @Composable
 internal fun GifStrip(board: Board, model: KeyboardViewModel, query: String, height: Dp) {
     val list by model.gifs.list.collectAsState()
-    LaunchedEffect(query) {
-        delay(TYPING)
-        model.gifs.show(query.trim())
-    }
+    LaunchedEffect(query) { model.gifs.typed(query) }
     val note = note(list)
     Box(Modifier.fillMaxWidth().height(height), contentAlignment = Alignment.Center) {
         if (list.tiles.isEmpty() && note != null) return@Box GifNote(board, note, list.problem != null, model.gifs::again)
@@ -422,7 +426,7 @@ internal fun GifStrip(board: Board, model: KeyboardViewModel, query: String, hei
     }
 }
 
-private const val TYPING = 250L
+private const val TYPING = 200L
 private val Gap = 6.dp
 private val TileShape = RoundedCornerShape(10.dp)
 private val EmptyShapes = listOf(1f, 1.5f, .8f, 1.2f, .9f, 1.7f, 1f, .8f, 1.3f)
