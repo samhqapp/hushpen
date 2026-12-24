@@ -203,9 +203,7 @@ impl LocalCleanup {
         let spec = LlmSpec {
             family: Some(family.as_str().into()),
             gpu: hushpen_engine::gpu_for_load(),
-            threads: hushpen_core::threads::auto_threads(
-                std::thread::available_parallelism().map_or(2, usize::from),
-            ),
+            threads: crate::threads::auto_threads(),
             idle: Idle::KEEP,
             ..LlmSpec::new(self.path(entry))
         };

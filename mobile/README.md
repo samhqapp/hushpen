@@ -18,6 +18,12 @@ instructions that most chips have since about 2019. With them a Galaxy Tab S9 FE
 transcribes 5 s of speech in 1.6 s instead of 2.2 s. The app picks one when it
 starts (`coreFor` in `PhoneApplication.kt`).
 
+Speech, cleanup, and read aloud give each thread the same share of the work, so
+one slow core holds up the fast ones. On Android the core uses as many threads
+as pay off for the chip's core speeds, at most 4
+(`crates/hushpen-mobile/src/threads.rs`). "Speech Threads" in Settings overrides
+it for speech.
+
 Call blocking Rust operations from a native worker thread. Cleanup
 uses one `SystemCleanup`. It tries the native `SystemLlm`
 callback first, then the selected downloaded model when the system model is

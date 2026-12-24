@@ -13,7 +13,6 @@ use std::time::Duration;
 
 const JOB_TIMEOUT: Duration = Duration::from_secs(300);
 const IMPORT_TIMEOUT: Duration = Duration::from_secs(2 * 3600);
-const AUTO_THREADS_MAX: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Transcript {
@@ -99,6 +98,7 @@ impl Engine {
                 threads: thread_count(
                     self.threads.load(Ordering::Acquire),
                     std::thread::available_parallelism().map_or(2, usize::from),
+                    crate::threads::auto_threads(),
                 ),
                 idle: Idle::KEEP,
                 keep: false,
@@ -249,9 +249,9 @@ impl Engine {
     }
 }
 
-fn thread_count(setting: u32, cpus: usize) -> usize {
+fn thread_count(setting: u32, cpus: usize, auto: usize) -> usize {
     match setting {
-        0 => hushpen_core::threads::auto_threads(cpus).min(AUTO_THREADS_MAX),
+        0 => auto.min(crate::threads::MOST),
         count => (count as usize).min(cpus.max(1)),
     }
 }
@@ -338,12 +338,12 @@ mod tests {
 
     #[test]
     fn threads_follow_the_setting_and_auto_stays_at_or_under_four() {
-        assert_eq!(thread_count(0, 2), 2);
-        assert_eq!(thread_count(0, 4), 3);
-        assert_eq!(thread_count(0, 8), 4);
-        assert_eq!(thread_count(2, 8), 2);
-        assert_eq!(thread_count(6, 8), 6);
-        assert_eq!(thread_count(6, 4), 4);
+        assert_eq!(thread_count(0, 2, 2), 2);
+        assert_eq!(thread_count(0, 4, 3), 3);
+        assert_eq!(thread_count(0, 8, 7), 4);
+        assert_eq!(thread_count(2, 8, 4), 2);
+        assert_eq!(thread_count(6, 8, 4), 6);
+        assert_eq!(thread_count(6, 4, 3), 4);
     }
 
     #[test]

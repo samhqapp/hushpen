@@ -11,6 +11,7 @@ mod models;
 mod online;
 mod remote_client;
 mod system_llm;
+mod threads;
 mod voice;
 
 pub use dictation::{Dictation, DictationEffect, DictationEvent, DictationSnapshot};
