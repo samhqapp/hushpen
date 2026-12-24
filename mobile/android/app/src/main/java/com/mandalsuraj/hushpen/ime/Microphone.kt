@@ -21,7 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
@@ -65,7 +65,8 @@ internal class Microphone(private val context: Context) {
         session.incrementAndGet()
     }
 
-    suspend fun start(file: File, maxBytes: Long, settings: MicSettings = MicSettings(), onFailure: (Throwable) -> Unit) = withContext(Dispatchers.IO) { operation.withLock {
+    /** The lock comes before the change of threads. Otherwise a [stop] right behind this could run first and leave the microphone on. */
+    suspend fun start(file: File, maxBytes: Long, settings: MicSettings = MicSettings(), onFailure: (Throwable) -> Unit) = operation.withLock { withContext(Dispatchers.IO) {
         require(maxBytes in 1..Int.MAX_VALUE.toLong() - 44) { "Invalid recording limit." }
         check(recorder == null) { "Microphone is already recording." }
         val record = open(context)
@@ -123,7 +124,12 @@ internal class Microphone(private val context: Context) {
         running.set(false)
         try {
             record.stop()
-            withTimeout(2_000) { reader?.join() }
+            // Not withTimeout: its error counts as a cancellation, and would end the work of the caller for good.
+            val ended = withTimeoutOrNull(5_000) {
+                reader?.join()
+                true
+            }
+            check(ended == true) { "The recording could not be saved in time." }
         } finally {
             effects.forEach { runCatching { it.release() } }
             effects = emptyList()

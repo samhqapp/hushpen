@@ -504,6 +504,8 @@ class KeyboardViewModel(
                         }
                         events.trySend(owner to DictationEvent.CaptureFailed)
                     }
+                    // The keyboard closed meanwhile. Its stop waited for this start and turns the microphone off.
+                    if (owner !== machine) return
                     activeCapture = effect.session
                     if (settings.livePreview) lives[effect.session] = startLive(owner, effect.session, file)
                 }

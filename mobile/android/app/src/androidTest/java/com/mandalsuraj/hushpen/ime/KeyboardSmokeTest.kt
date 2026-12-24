@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.PointF
 import android.graphics.Rect
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.os.Build
 import android.os.PersistableBundle
@@ -38,6 +39,9 @@ import com.mandalsuraj.hushpen.core.GifPage
 import com.mandalsuraj.hushpen.core.GifSearchInterface
 import com.mandalsuraj.hushpen.ime.clipboard.ClipboardProvider
 import com.mandalsuraj.hushpen.ime.clipboard.ClipboardStore
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -73,6 +77,30 @@ class KeyboardSmokeTest {
                     assertEquals(4, stream.read(header))
                     assertEquals("RIFF", String(header, Charsets.US_ASCII))
                 }
+            } finally {
+                runBlocking { microphone.stop() }
+                microphone.close { file.delete() }
+            }
+        }
+    }
+
+    /** The keyboard can close in the moment in which the microphone opens. */
+    @Test fun aStopRightBehindAStartLeavesNoMicrophoneOn() {
+        enableKeyboard()
+        openEditor().use {
+            val file = File.createTempFile("microphone-", ".wav", app.cacheDir)
+            val microphone = Microphone(app)
+            val recordings = app.getSystemService(AudioManager::class.java)
+            try {
+                // Several times, because the first round is slowed down by code that is loaded only then.
+                repeat(8) {
+                    runBlocking(Dispatchers.Main) {
+                        val start = launch(start = CoroutineStart.UNDISPATCHED) { microphone.start(file, 16_000 * 2 * 5L) {} }
+                        microphone.stop()
+                        start.join()
+                    }
+                }
+                waitFor("a microphone that is off", 3_000) { recordings.activeRecordingConfigurations.isEmpty() }
             } finally {
                 runBlocking { microphone.stop() }
                 microphone.close { file.delete() }
