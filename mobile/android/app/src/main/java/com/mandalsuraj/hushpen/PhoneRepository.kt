@@ -85,7 +85,8 @@ data class DownloadState(val modelId: String? = null, val done: ULong = 0u, val 
 class PhoneRepository(private val context: Context) : ModelsData, SettingsData, DictionaryData {
     private val preferences = context.getSharedPreferences("phone", Context.MODE_PRIVATE)
     private val initialization = Mutex()
-    private val speech = Mutex()
+    /** One user of the speech engine at a time. A device test holds it to keep the model from loading. */
+    internal val speech = Mutex()
     private val cleanupSelection = Mutex()
     private val settings = Mutex()
     @Volatile private var ready = false

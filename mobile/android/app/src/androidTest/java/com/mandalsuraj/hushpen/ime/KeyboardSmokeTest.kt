@@ -456,6 +456,32 @@ class KeyboardSmokeTest {
         }
     }
 
+    @Test fun wordsSpokenBeforeTheModelIsReadyStillArrive() = withPrefs({ it.copy(micMode = MicMode.TapOnly, autoStart = false, cue = false) }) {
+        enableKeyboard()
+        useSpeechModel()
+        val repository = app.repository
+        fun letters(text: String) = text.filter(Char::isLetter).lowercase()
+        fun pill(says: String) = nodes("Voice").any { it.refresh() && it.stateDescription?.toString() == says }
+        val spoken = runBlocking { repository.transcribe(File(app.filesDir, "ime-test.wav")) }
+        runBlocking { repository.releaseSpeech(); repository.speech.lock(this@KeyboardSmokeTest) }
+        try {
+            openEditor().use { scenario ->
+                waitFor("a pill that waits for its model") { pill("Getting ready") }
+                click("Voice")
+                reveal("Dictation: listening")
+                click("Voice")
+                waitFor("a dictation that waits for the model") { phase() == "transcribing" }
+                repository.speech.unlock(this@KeyboardSmokeTest)
+                var text = ""
+                waitFor("the words", 450_000) { scenario.onActivity { text = it.editor.text.toString() }; text.isNotEmpty() }
+                assertEquals("No word may get lost.", letters(spoken), letters(text))
+                waitFor("a ready pill") { pill("Ready") }
+            }
+        } finally {
+            if (repository.speech.holdsLock(this@KeyboardSmokeTest)) repository.speech.unlock(this@KeyboardSmokeTest)
+        }
+    }
+
     private fun phase(): String {
         fun search(node: AccessibilityNodeInfo): String? {
             if (!node.refresh()) return null
