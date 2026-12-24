@@ -41,8 +41,8 @@ internal class EmojiSection(val title: String, val icon: Int, val items: List<Em
 internal object EmojiData {
     private const val FOUND = 48
     private val Icons = mapOf(
-        "Smileys & People" to R.drawable.f7_smiley,
-        "Animals & Nature" to R.drawable.ms_pets,
+        "Smileys & People" to R.drawable.ms_mood,
+        "Animals & Nature" to R.drawable.ms_cruelty_free,
         "Food & Drink" to R.drawable.ms_fastfood,
         "Activity" to R.drawable.ms_sports_soccer,
         "Travel & Places" to R.drawable.ms_emoji_transportation,

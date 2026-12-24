@@ -283,7 +283,7 @@ internal fun <T> Pages(session: Int, page: T, enter: EnterTransition, exit: Exit
         contentKey = { it.second },
     ) { (from, shown) -> if (from == session) content(shown) }
 
-private val SearchDone = EnterKey("Done", R.drawable.f7_checkmark_alt, action = true)
+private val SearchDone = EnterKey("Done", R.drawable.f7_checkmark, action = true)
 private val SearchGifs = EnterKey("Search", R.drawable.f7_search, action = true)
 private val GifHeight = 92.dp
 
@@ -350,7 +350,7 @@ private fun ResizeHandle(board: Board, model: KeyboardViewModel, shown: Boolean)
                     val gap = 14.dp.toPx()
                     val left = (size.width - gap * (KeyboardPrefs.HeightSteps - 1)) / 2
                     for (index in 0 until KeyboardPrefs.HeightSteps) {
-                        drawCircle(if (index == picked) style.action else style.hint, (if (index == picked) 4.5f else 3f).dp.toPx(), Offset(left + gap * index, size.height / 2))
+                        drawCircle(if (index == picked) style.tint else style.hint, (if (index == picked) 4.5f else 3f).dp.toPx(), Offset(left + gap * index, size.height / 2))
                     }
                 }
             },

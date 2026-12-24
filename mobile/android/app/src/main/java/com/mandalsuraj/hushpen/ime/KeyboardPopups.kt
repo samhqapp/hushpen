@@ -119,7 +119,7 @@ private fun Letter(board: Board, popup: KeyPopup, shown: Boolean) {
             .floating(RoundedCornerShape(KeyMetrics.CalloutRadius), board.style.popup)
             .clearAndSetSemantics {},
         contentAlignment = Alignment.Center,
-    ) { KeyLabel(popup.label, board.style.label, KeyMetrics.CalloutSize) }
+    ) { KeyLabel(popup.label, board.style.label, KeyMetrics.CalloutSize, raised = true) }
 }
 
 @Composable
@@ -145,7 +145,7 @@ private fun Accents(board: Board, choices: Choices, frame: ChoiceFrame, chosen: 
                     .size(cell, high)
                     .background(if (index == chosen) style.picked else Color.Transparent, RoundedCornerShape(KeyMetrics.AccentPick)),
                 contentAlignment = Alignment.Center,
-            ) { KeyLabel(item, style.label, KeyMetrics.AccentSize) }
+            ) { KeyLabel(item, style.label, KeyMetrics.AccentSize, raised = true) }
         }
     }
 }

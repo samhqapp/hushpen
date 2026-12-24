@@ -121,7 +121,7 @@ internal fun BoardBar(
         passed = event
     }
     Row(
-        Modifier.fillMaxWidth().height(board.metrics.barHeight).padding(horizontal = 7.dp),
+        Modifier.fillMaxWidth().height(board.metrics.barHeight).padding(horizontal = board.metrics.edge),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Pages(session, strip(state, event != passed, search != null), fadeIn(tween(180, 100)), fadeOut(tween(150)), Modifier.weight(1f).fillMaxHeight()) { shown ->
@@ -140,7 +140,7 @@ internal fun BoardBar(
                         Listening(model, style)
                     }
                     Strip.Working -> Centered {
-                        Wave(null, style.action, Modifier.rise(0))
+                        Wave(null, style.tint, Modifier.rise(0))
                         BarText(workingName(state), style.hint, Modifier.rise(1))
                     }
                     Strip.Cancelled -> Centered {
@@ -148,7 +148,7 @@ internal fun BoardBar(
                         RoundAction(board, "Recover", R.drawable.f7_arrow_counterclockwise, Modifier.rise(1), model::recover)
                     }
                     Strip.Inserted -> Centered {
-                        Icon(painterResource(R.drawable.f7_checkmark_circle_fill), contentDescription = null, tint = style.action, modifier = Modifier.rise(0).size(19.dp))
+                        Icon(painterResource(R.drawable.f7_checkmark_circle_fill), contentDescription = null, tint = style.tint, modifier = Modifier.rise(0).size(19.dp))
                         BarText("Inserted", style.label, Modifier.rise(1))
                         if (state.canUndo) RoundAction(board, "Undo", R.drawable.f7_arrow_uturn_left, Modifier.rise(2), board.actions.undo)
                     }
@@ -207,7 +207,7 @@ internal fun BarButton(board: Board, icon: Int, description: String, on: Boolean
             },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(painterResource(icon), contentDescription = null, tint = (if (on) style.action else style.icon).copy(alpha = if (enabled) 1f else .3f), modifier = Modifier.size(23.dp))
+        Icon(painterResource(icon), contentDescription = null, tint = (if (on) style.tint else style.icon).copy(alpha = if (enabled) 1f else .3f), modifier = Modifier.size(23.dp))
     }
 }
 
@@ -259,7 +259,7 @@ private fun RowScope.Listening(model: KeyboardViewModel, style: KeyboardStyle) {
     ) {
         Elapsed(style.hint, Modifier.rise(1))
         if (partial.isBlank()) {
-            Wave(model.level, style.action, Modifier.rise(2))
+            Wave(model.level, style.tint, Modifier.rise(2))
         } else {
             Text(
                 partial, color = style.label, fontSize = 15.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.StartEllipsis,
@@ -332,7 +332,7 @@ private fun voiceLook(state: KeyboardState, style: KeyboardStyle) = when {
     state.phase == "listening" -> VoiceLook(VoiceGlyph.Check, style.onAction)
     !canStart(state.phase) -> VoiceLook(VoiceGlyph.Busy, style.waiting)
     !state.canDictate -> VoiceLook(VoiceGlyph.Mic, style.waiting.copy(alpha = .5f))
-    state.voice == Voice.Ready -> VoiceLook(VoiceGlyph.Mic, style.voice)
+    state.voice == Voice.Ready -> VoiceLook(VoiceGlyph.Mic, style.tint)
     else -> VoiceLook(VoiceGlyph.Mic, style.waiting, state.voice == Voice.Loading)
 }
 
@@ -344,7 +344,7 @@ private fun VoiceMark(look: VoiceLook, pressed: Boolean, style: KeyboardStyle, s
         Box(Modifier.size(size), contentAlignment = Alignment.Center) {
             when (glyph) {
                 VoiceGlyph.Mic -> Icon(painterResource(R.drawable.f7_mic_fill), contentDescription = null, tint = ink, modifier = Modifier.size(size))
-                VoiceGlyph.Check -> Icon(painterResource(R.drawable.f7_checkmark_alt), contentDescription = null, tint = ink, modifier = Modifier.size(size))
+                VoiceGlyph.Check -> Icon(painterResource(R.drawable.f7_checkmark_bold), contentDescription = null, tint = ink, modifier = Modifier.size(size * .85f))
                 VoiceGlyph.Busy -> IosSpinner(ink, Modifier.size(size * .8f))
             }
         }

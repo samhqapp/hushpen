@@ -366,7 +366,7 @@ private fun Tool(
         verticalArrangement = Arrangement.Center,
     ) {
         Icon(
-            painterResource(icon), contentDescription = null, tint = if (waits) style.waiting else if (active) style.action else style.icon,
+            painterResource(icon), contentDescription = null, tint = if (waits) style.waiting else if (active) style.tint else style.icon,
             modifier = Modifier.size(23.dp).alpha(if (enabled || !inBar) 1f else .3f).shimmer(waits, style.shimmer),
         )
         if (!inBar) Text(item.short, color = style.label, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
@@ -402,5 +402,5 @@ internal fun DragLayer(drag: ToolDrag, board: Board) {
             .floating(RoundedCornerShape(15.dp), style.popup)
             .clearAndSetSemantics {},
         contentAlignment = Alignment.Center,
-    ) { Icon(painterResource(item.icon), contentDescription = null, tint = style.action, modifier = Modifier.size(25.dp)) }
+    ) { Icon(painterResource(item.icon), contentDescription = null, tint = style.tint, modifier = Modifier.size(25.dp)) }
 }
