@@ -71,6 +71,8 @@
   download one.
 - The iPhone app shows the keyboard as on right after you switch it on in iOS
   Settings.
+- The Typing speed setting on iPhone and iPad shows its name and number on one
+  line.
 
 ## 2.7.2
 

@@ -47,6 +47,7 @@ struct SettingsScreen: View {
         }
         .scrollEdgeFade()
         .background(Color(.systemGroupedBackground))
+        .background { LargeTitleFirst() }
         .navigationTitle("Settings")
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
         .task { onboarding.refresh(); await model.refresh(); await models.refresh() }
@@ -137,17 +138,19 @@ struct SettingsScreen: View {
         }
         .containerValue(\.words, "History")
         Section {
-            Stepper(value: $typingSpeed, in: 10...200, step: 5) {
-                LabeledContent {
+            // The stepper stays outside the label: inside one, a stepper takes the icon for the title and the title for small print.
+            LabeledContent {
+                HStack(spacing: 12) {
                     Text("\(typingSpeed)").monospacedDigit()
-                } label: {
-                    RowTitle(title: "Typing speed", symbol: "timer", detail: "Words a minute, for time saved")
+                    Stepper("Typing speed", value: $typingSpeed, in: 10...200, step: 5).labelsHidden()
                 }
-            }
+            } label: { RowTitle(title: "Typing speed", symbol: "timer") }
             .accessibilityIdentifier("settings.typingSpeed")
             .containerValue(\.words, "Typing speed words a minute time saved")
         } header: {
             Text("Stats")
+        } footer: {
+            Text("The words you type in a minute. Stats compares your dictations with it for the time saved.")
         }
         .containerValue(\.words, "Statistics")
         Section {
@@ -183,6 +186,22 @@ struct SettingsScreen: View {
             .accessibilityIdentifier(id)
         }
     }
+}
+
+/// iOS 27 opens a page whose search field always shows with its large title folded away. This unfolds it before the first frame.
+private struct LargeTitleFirst: UIViewControllerRepresentable {
+    final class Controller: UIViewController {
+        private var opened = false
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            if !opened { navigationController?.navigationBar.sizeToFit() }
+            opened = true
+        }
+    }
+
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+    func updateUIViewController(_ controller: Controller, context: Context) {}
 }
 
 struct LicensesScreen: View {

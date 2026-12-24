@@ -12,6 +12,7 @@ struct HomeScreen: View {
     let showStats: () -> Void
     let showHistory: () -> Void
     @AppStorage("typingSpeed") private var typingSpeed = 40
+    @ScaledMetric private var iconWidth = 24.0
 
     private var speech: [Model] { models.models.filter { $0.kind == .speech } }
     private var current: Model? { speech.first { $0.id == models.selectedModel } ?? speech.first { $0.recommended } }
@@ -133,6 +134,7 @@ struct HomeScreen: View {
                 .accessibilityIdentifier("home.speech")
             }
         }
+        .labelReservedIconWidth(iconWidth)
         .card()
     }
 
