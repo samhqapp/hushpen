@@ -3784,6 +3784,7 @@ dependencies = [
  "hushpen-engine",
  "hushpen-llm",
  "hushpen-remote",
+ "hushpen-speech",
  "hushpen-store",
  "hushpen-tts",
  "log",

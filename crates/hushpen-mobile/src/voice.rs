@@ -8,13 +8,22 @@ use hushpen_engine::{
 };
 use hushpen_store::model_files::{self, Check};
 use hushpen_store::net::{download, fetch::UreqFetcher, policy::Policy};
+use hushpen_tts::backend::Backend;
+use hushpen_tts::server::ServerConfig;
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
 const PIECE_TIMEOUT: Duration = Duration::from_secs(120);
+/// How soon a stop is noticed while the voice still works on a piece.
+const STOP_CHECK: Duration = Duration::from_millis(100);
+/// The piece that plays and the ones made meanwhile. The whole text at once would fill the memory.
+const PIECES_AHEAD: usize = 3;
+/// The longest piece. The voice needs 1 GB for 300 bytes and half of that for a usual sentence.
+const PIECE_BYTES: usize = 150;
 const TEXT_MAX: usize = 20_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -67,31 +76,8 @@ impl Speaker {
         std::fs::create_dir_all(data.join("models/tts")).map_err(MobileError::failed)?;
         let log = EngineLog::open_scoped(&data.join("logs/tts.log"), "tts")
             .map_err(MobileError::failed)?;
-        let client = TtsClient::start_link(
-            Link::InProcess(InProcess::new(|input, output| {
-                hushpen_tts::server::serve(
-                    input,
-                    output,
-                    hushpen_tts::server::ServerConfig {
-                        version: hushpen_core::BUILD_VERSION.into(),
-                        backend: Arc::new(hushpen_tts::kokoro::SherpaBackend::new(
-                            hushpen_tts::runtime::library_path(),
-                        )),
-                    },
-                );
-            })),
-            Timing::default(),
-            log,
-        );
-        Ok(Arc::new(Self {
-            data,
-            client,
-            loaded: Mutex::new(None),
-            speaking: Mutex::new(()),
-            stop: AtomicBool::new(false),
-            busy: AtomicBool::new(false),
-            cancel: AtomicBool::new(false),
-        }))
+        let backend = hushpen_tts::kokoro::SherpaBackend::new(hushpen_tts::runtime::library_path());
+        Ok(Self::start(data, log, Arc::new(backend)))
     }
 
     pub fn models(&self) -> Vec<VoiceModel> {
@@ -242,43 +228,8 @@ impl Speaker {
             return Err(MobileError::failed("Download this voice first."));
         }
         self.load(entry)?;
-        let job = self.client.run(TtsWork {
-            text: text.to_owned(),
-            voice: voice.filter(|id| kokoro::find_voice(id).is_some()),
-            speed: speed.clamp(0.5, 2.0),
-        });
-        loop {
-            match job.next(PIECE_TIMEOUT) {
-                Some(TtsReply::Progress(audio)) => {
-                    let pcm = audio
-                        .samples
-                        .iter()
-                        .flat_map(|sample| {
-                            #[allow(clippy::cast_possible_truncation)]
-                            let value = (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16;
-                            value.to_le_bytes()
-                        })
-                        .collect();
-                    if self.stop.load(Ordering::Acquire) || !sink.audio(audio.sample_rate, pcm) {
-                        job.cancel();
-                        drain(&job);
-                        return Ok(());
-                    }
-                }
-                Some(TtsReply::End(TtsOutcome::Done(_) | TtsOutcome::Cancelled)) => return Ok(()),
-                Some(TtsReply::End(TtsOutcome::Failed(failure))) => {
-                    *lock(&self.loaded) = None;
-                    return Err(MobileError::failed(format!(
-                        "{}: {}",
-                        failure.code, failure.detail
-                    )));
-                }
-                None => {
-                    job.cancel();
-                    return Err(MobileError::failed("The voice sent no audio in time."));
-                }
-            }
-        }
+        let voice = voice.filter(|id| kokoro::find_voice(id).is_some());
+        self.play(text, voice.as_deref(), speed.clamp(0.5, 2.0), &*sink)
     }
 
     pub fn stop(&self) {
@@ -297,6 +248,93 @@ impl Speaker {
 }
 
 impl Speaker {
+    fn start(data: PathBuf, log: Arc<EngineLog>, backend: Arc<dyn Backend>) -> Arc<Self> {
+        let serve = InProcess::new(move |input, output| {
+            let config = ServerConfig {
+                version: hushpen_core::BUILD_VERSION.into(),
+                backend: Arc::clone(&backend),
+            };
+            hushpen_tts::server::serve(input, output, config);
+        });
+        let client = TtsClient::start_link(Link::InProcess(serve), Timing::default(), log);
+        Arc::new(Self {
+            data,
+            client,
+            loaded: Mutex::new(None),
+            speaking: Mutex::new(()),
+            stop: AtomicBool::new(false),
+            busy: AtomicBool::new(false),
+            cancel: AtomicBool::new(false),
+        })
+    }
+
+    /// Speaks a short first piece and makes the next ones while it plays.
+    fn play(
+        &self,
+        text: &str,
+        voice: Option<&str>,
+        speed: f32,
+        sink: &dyn SpeechSink,
+    ) -> Result<(), MobileError> {
+        let make = |piece: &str| {
+            self.client.run(TtsWork {
+                text: piece.to_owned(),
+                voice: voice.map(str::to_owned),
+                speed,
+            })
+        };
+        let mut pieces = hushpen_speech::text::chunks_within(text, PIECE_BYTES).into_iter();
+        let mut jobs: VecDeque<_> = pieces.by_ref().take(PIECES_AHEAD).map(make).collect();
+        while let Some(job) = jobs.front() {
+            let played = self.play_piece(job, sink);
+            if !matches!(played, Ok(true)) {
+                jobs.iter().for_each(TtsJobHandle::cancel);
+                jobs.iter().for_each(drain);
+                return played.map(|_| ());
+            }
+            jobs.pop_front();
+            jobs.extend(pieces.next().map(make));
+        }
+        Ok(())
+    }
+
+    /// Hands the audio of one piece to `sink`. False when the person stopped it.
+    fn play_piece(&self, job: &TtsJobHandle, sink: &dyn SpeechSink) -> Result<bool, MobileError> {
+        let mut deadline = Instant::now() + PIECE_TIMEOUT;
+        while !self.stop.load(Ordering::Acquire) {
+            match job.next(STOP_CHECK) {
+                Some(TtsReply::Progress(audio)) => {
+                    let pcm = audio
+                        .samples
+                        .iter()
+                        .flat_map(|sample| {
+                            #[allow(clippy::cast_possible_truncation)]
+                            let value = (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16;
+                            value.to_le_bytes()
+                        })
+                        .collect();
+                    if !sink.audio(audio.sample_rate, pcm) {
+                        return Ok(false);
+                    }
+                    deadline = Instant::now() + PIECE_TIMEOUT;
+                }
+                Some(TtsReply::End(TtsOutcome::Done(_) | TtsOutcome::Cancelled)) => {
+                    return Ok(true);
+                }
+                Some(TtsReply::End(TtsOutcome::Failed(failure))) => {
+                    *lock(&self.loaded) = None;
+                    return Err(MobileError::failed(format!(
+                        "{}: {}",
+                        failure.code, failure.detail
+                    )));
+                }
+                None if Instant::now() < deadline => {}
+                None => return Err(MobileError::failed("The voice sent no audio in time.")),
+            }
+        }
+        Ok(false)
+    }
+
     fn dir(&self, entry: &ModelEntry) -> PathBuf {
         self.data.join("models/tts").join(&entry.id)
     }
@@ -314,9 +352,7 @@ impl Speaker {
             return Ok(());
         }
         let spec = TtsSpec {
-            threads: hushpen_core::threads::auto_threads(
-                std::thread::available_parallelism().map_or(2, usize::from),
-            ),
+            threads: crate::threads::auto_threads(),
             ..TtsSpec::new(TtsEngine::Kokoro, self.dir(entry))
         };
         match self.client.load_model(spec).wait_timeout(LOAD_TIMEOUT) {
@@ -346,12 +382,118 @@ fn drain(job: &TtsJobHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hushpen_speech::text::chunks_within;
+    use hushpen_tts::backend::{CancelFlag, JobError, LoadError, LoadSpec, Session};
+    use std::path::Path;
+    use std::thread;
 
     struct Silent;
     impl SpeechSink for Silent {
         fn audio(&self, _sample_rate: u32, _pcm: Vec<u8>) -> bool {
             true
         }
+    }
+
+    type Said = Arc<Mutex<Vec<String>>>;
+
+    /// Says one sample for each byte. A text with "forever" goes on until it is cancelled.
+    struct FakeVoice(Said);
+
+    impl Backend for FakeVoice {
+        fn load(&self, _spec: &LoadSpec) -> Result<Box<dyn Session>, LoadError> {
+            Ok(Box::new(Self(Arc::clone(&self.0))))
+        }
+    }
+
+    impl Session for FakeVoice {
+        fn sample_rate(&self) -> u32 {
+            kokoro::SAMPLE_RATE
+        }
+
+        fn speak(
+            &mut self,
+            text: &str,
+            _voice: Option<&str>,
+            _speed: f32,
+            cancel: &CancelFlag,
+            sink: &mut dyn FnMut(&[f32]),
+        ) -> Result<(), JobError> {
+            lock(&self.0).push(text.to_owned());
+            while text.contains("forever") {
+                if cancel.is_cancelled() {
+                    return Err(JobError::Cancelled);
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+            sink(&vec![0.5; text.len()]);
+            Ok(())
+        }
+    }
+
+    fn fake_speaker(folder: &Path) -> (Arc<Speaker>, Said) {
+        let said = Said::default();
+        let log = EngineLog::open_scoped(&folder.join("tts.log"), "tts").unwrap();
+        let voice = FakeVoice(Arc::clone(&said));
+        let speaker = Speaker::start(folder.to_owned(), log, Arc::new(voice));
+        let spec = TtsSpec::new(TtsEngine::Kokoro, folder.to_owned());
+        speaker.client.load_model(spec).wait().unwrap();
+        (speaker, said)
+    }
+
+    /// Goes on only once the voice has made the piece after the one that plays.
+    struct Player {
+        said: Said,
+        pieces: usize,
+        heard: Mutex<Vec<usize>>,
+    }
+
+    impl SpeechSink for Player {
+        fn audio(&self, _sample_rate: u32, pcm: Vec<u8>) -> bool {
+            let mut heard = lock(&self.heard);
+            heard.push(pcm.len() / 2);
+            let wanted = self.pieces.min(heard.len() + 1);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while lock(&self.said).len() < wanted && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(2));
+            }
+            lock(&self.said).len() >= wanted
+        }
+    }
+
+    #[test]
+    fn a_text_is_spoken_in_order_while_the_next_piece_is_made() {
+        let folder = tempfile::tempdir().unwrap();
+        let (speaker, said) = fake_speaker(folder.path());
+        let text = "The bus was late again, so we walked along the river. ".repeat(20);
+        let pieces = chunks_within(text.trim(), PIECE_BYTES);
+        let player = Player {
+            said: Arc::clone(&said),
+            pieces: pieces.len(),
+            heard: Mutex::default(),
+        };
+        speaker.play(text.trim(), None, 1.0, &player).unwrap();
+        assert!(pieces.len() > PIECES_AHEAD);
+        assert_eq!(*lock(&said), pieces);
+        let lengths: Vec<_> = pieces.iter().map(|piece| piece.len()).collect();
+        assert_eq!(*lock(&player.heard), lengths);
+        speaker.shutdown();
+    }
+
+    #[test]
+    fn a_stop_ends_the_piece_in_work_and_drops_the_waiting_ones() {
+        let folder = tempfile::tempdir().unwrap();
+        let (speaker, said) = fake_speaker(folder.path());
+        let text = "forever ".repeat(60);
+        thread::scope(|scope| {
+            let playing = scope.spawn(|| speaker.play(text.trim(), None, 1.0, &Silent));
+            while lock(&said).is_empty() {
+                thread::sleep(Duration::from_millis(2));
+            }
+            speaker.stop();
+            playing.join().unwrap().unwrap();
+        });
+        assert_eq!(lock(&said).len(), 1);
+        speaker.shutdown();
     }
 
     #[test]
