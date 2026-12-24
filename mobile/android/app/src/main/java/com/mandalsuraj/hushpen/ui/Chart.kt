@@ -19,6 +19,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -92,6 +93,7 @@ fun BarChart(bars: List<ChartBar>, current: Int, chosen: Int, unit: (Int) -> Str
             val text = measurer.measure("%,d".format(step), small)
             drawText(text, ios.secondary, Offset(right + 6.dp.toPx(), y - text.size.height / 2f))
         }
+        val pale = ios.tint.copy(alpha = .35f).compositeOver(ios.item) // solid, so the lines behind do not shine through
         val center = pitch * (chosen + .5f)
         drawLine(ios.off, Offset(center, top - 6.dp.toPx()), Offset(center, bottom), 1.dp.toPx())
         bars.forEachIndexed { index, bar ->
@@ -100,7 +102,7 @@ fun BarChart(bars: List<ChartBar>, current: Int, chosen: Int, unit: (Int) -> Str
             val tall = height(bar.value) * grown.value
             if (tall > 0f) {
                 val round = CornerRadius(minOf(6.dp.toPx(), wide / 2, tall))
-                drawPath(Path().apply { addRoundRect(RoundRect(left, bottom - tall, left + wide, bottom, topLeftCornerRadius = round, topRightCornerRadius = round)) }, if (index == chosen) ios.tint else ios.tint.copy(alpha = .35f))
+                drawPath(Path().apply { addRoundRect(RoundRect(left, bottom - tall, left + wide, bottom, topLeftCornerRadius = round, topRightCornerRadius = round)) }, if (index == chosen) ios.tint else pale)
             }
             if (bar.label.isNotEmpty()) {
                 val text = measurer.measure(bar.label, if (index == current) small.copy(fontWeight = FontWeight.SemiBold) else small)
