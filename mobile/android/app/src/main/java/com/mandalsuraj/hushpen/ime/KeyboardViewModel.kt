@@ -589,7 +589,8 @@ class KeyboardViewModel(
                 dropAudio(effect.session)
                 val take = takes.remove(effect.session)
                 val text = effect.text
-                if (take != null && take.edit == null && effect.status == "done" && !text.isNullOrBlank()) {
+                // Words that the field refused are "failed" and still go into the history.
+                if (take != null && take.edit == null && effect.status != "cancelled" && !text.isNullOrBlank()) {
                     val stopped = take.stopped.takeIf { it > 0 } ?: take.started
                     val spoken = stopped - take.started
                     val took = SystemClock.elapsedRealtime() - stopped
