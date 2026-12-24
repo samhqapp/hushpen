@@ -1,6 +1,8 @@
 package com.mandalsuraj.hushpen.ime
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -219,7 +221,7 @@ private fun Keyboard(
                 if (prefs.oneHanded == OneHanded.Right) SideStrip(board, model, OneHanded.Right)
                 Column(Modifier.weight(KeyMetrics.OneHandedWidth)) {
                     BoardBar(
-                        state, prefs, model, board, drag, panel, run, { show(Panel.Quick) },
+                        traits.session, state, prefs, model, board, drag, panel, run, { show(Panel.Quick) },
                         if (panel == Panel.Emoji) ({
                             EmojiField(board, emoji, prefs.gifs)
                             if (beside) Box(Modifier.weight(1.6f)) {
@@ -227,16 +229,17 @@ private fun Keyboard(
                             }
                         }) else null,
                     )
-                    AnimatedContent(
+                    Pages(
+                        traits.session,
                         panel,
+                        fadeIn(tween(140)),
+                        fadeOut(tween(100)),
                         // Each page keeps its own height while the board moves, so no key is laid out again.
                         Modifier.clipToBounds().layout { measurable, constraints ->
                             val content = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
                             val shown = (if (searching) height + found else height).roundToPx() + lift.value.roundToInt()
                             layout(content.width, shown) { content.place(0, 0) }
                         },
-                        transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(100)) using null },
-                        label = "panel",
                     ) { shown ->
                         when {
                             shown == Panel.Emoji && emoji.query == null ->
@@ -263,6 +266,22 @@ private fun Keyboard(
         DragLayer(drag, board)
     }
 }
+
+/**
+ * Fades from one page to the next. A keyboard that opens again shows its page at once instead: the one it was closed on
+ * would still be there for a moment.
+ */
+@Composable
+internal fun <T> Pages(session: Int, page: T, enter: EnterTransition, exit: ExitTransition, modifier: Modifier, content: @Composable (T) -> Unit) =
+    AnimatedContent(
+        session to page,
+        modifier,
+        transitionSpec = {
+            (if (initialState.first == targetState.first) enter togetherWith exit else EnterTransition.None togetherWith ExitTransition.None) using null
+        },
+        label = "page",
+        contentKey = { it.second },
+    ) { (from, shown) -> if (from == session) content(shown) }
 
 private val SearchDone = EnterKey("Done", R.drawable.f7_checkmark_alt, action = true)
 private val SearchGifs = EnterKey("Search", R.drawable.f7_search, action = true)

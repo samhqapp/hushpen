@@ -1,7 +1,6 @@
 package com.mandalsuraj.hushpen.ime
 
 import android.os.SystemClock
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -9,7 +8,6 @@ import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -103,6 +101,7 @@ internal fun strip(state: KeyboardState, passing: Boolean, search: Boolean): Str
 /** The row over the keys. The voice pill at its right end stays one node, so a hold keeps going while the rest swaps. */
 @Composable
 internal fun BoardBar(
+    session: Int,
     state: KeyboardState,
     prefs: KeyboardPrefs,
     model: KeyboardViewModel,
@@ -125,12 +124,7 @@ internal fun BoardBar(
         Modifier.fillMaxWidth().height(board.metrics.barHeight).padding(horizontal = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AnimatedContent(
-            strip(state, event != passed, search != null),
-            Modifier.weight(1f).fillMaxHeight(),
-            transitionSpec = { fadeIn(tween(180, 100)) togetherWith fadeOut(tween(150)) using null },
-            label = "strip",
-        ) { shown ->
+        Pages(session, strip(state, event != passed, search != null), fadeIn(tween(180, 100)), fadeOut(tween(150)), Modifier.weight(1f).fillMaxHeight()) { shown ->
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 when (shown) {
                     Strip.Tools, Strip.Search -> {
