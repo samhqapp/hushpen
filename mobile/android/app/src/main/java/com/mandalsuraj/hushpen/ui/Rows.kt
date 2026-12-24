@@ -50,7 +50,11 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
@@ -61,11 +65,14 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mandalsuraj.hushpen.R
 import kotlinx.coroutines.CoroutineScope
@@ -104,11 +111,9 @@ class GroupScope internal constructor() {
         row(title, "$words ${detail.orEmpty()} ${options.joinToString(" ", transform = label)}", lineAt(icon)) {
             var open by remember { mutableStateOf(false) }
             val anchor = remember { Anchor() }
-            ListRow(title, Modifier.clickable(enabled = enabled, role = Role.DropdownList) { open = true }, icon = icon, detail = detail, enabled = enabled) {
-                Row(Modifier.anchor(anchor), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
-                    ValueText(label(chosen))
-                    Icon(painterResource(R.drawable.f7_chevron_up_chevron_down), contentDescription = null, tint = LocalIos.current.secondary, modifier = Modifier.size(15.dp))
-                }
+            ListRow(title, Modifier.clickable(enabled = enabled, role = Role.DropdownList) { open = true }, icon = icon, detail = detail, enabled = enabled, value = label(chosen), valueGap = 5.dp) {
+                // The menu opens over the value's line, so the anchor is as high as that line.
+                Icon(painterResource(R.drawable.f7_chevron_up_chevron_down), contentDescription = null, tint = LocalIos.current.secondary, modifier = Modifier.anchor(anchor).padding(vertical = 4.5.dp).size(15.dp))
             }
             IosMenu(open, anchor, options.map { MenuItem(label(it), checked = it == chosen) { onPick(it) } }) { open = false }
         }
@@ -116,30 +121,25 @@ class GroupScope internal constructor() {
     /** Minus and plus over a short row of choices. */
     fun <T> stepper(title: String, options: List<T>, chosen: T, label: (T) -> String, detail: String? = null, words: String = "", enabled: Boolean = true, onPick: (T) -> Unit) = row(title, "$words ${detail.orEmpty()}") {
         val at = options.indexOf(chosen).coerceAtLeast(0)
-        ListRow(title, detail = detail, enabled = enabled) {
-            ValueText(label(chosen))
-            Spacer(Modifier.width(12.dp))
+        ListRow(title, detail = detail, enabled = enabled, value = label(chosen), valueGap = 12.dp) {
             IosStepper(title, label(chosen), enabled && at > 0, enabled && at < options.lastIndex, { onPick(options[(at + it).coerceIn(options.indices)]) })
         }
     }
 
     /** Two or three short choices side by side. */
     fun <T> segments(title: String, options: List<Pair<T, String>>, chosen: T, words: String = "", enabled: Boolean = true, onPick: (T) -> Unit) = row(title, "$words ${options.joinToString(" ") { it.second }}") {
-        ListRow(title, enabled = enabled) { IosSegments(options, chosen, onPick, Modifier.width((options.size * 68).dp), enabled) }
+        ListRow(title, enabled = enabled) { IosSegments(options, chosen, onPick, Modifier.widthIn(max = (options.size * 68 * LocalDensity.current.fontScale).dp), enabled) }
     }
 
     fun slider(title: String, steps: List<Int>, value: Int, label: (Int) -> String, words: String = "", enabled: Boolean = true, onValue: (Int) -> Unit) = row(title, words) {
-        ListRow(title, enabled = enabled, below = { IosSlider(title, steps, value, onValue, Modifier.padding(top = 4.dp), enabled, label) }, trailing = null, value = label(value))
+        ListRow(title, enabled = enabled, below = { IosSlider(title, steps, value, onValue, Modifier.padding(top = 4.dp), enabled, label) }, value = label(value))
     }
 
     /** Opens another page. In a split view [open] says that this page is the one beside the list. */
     fun link(title: String, value: String? = null, detail: String? = null, words: String = "", icon: Int? = null, open: Boolean = false, onClick: () -> Unit) = row(title, "$words ${value.orEmpty()} ${detail.orEmpty()}", lineAt(icon)) {
         val list = LocalPageFrame.current.list
         val lies = if (list) Modifier.clip(CircleShape).background(if (open) LocalIos.current.sideChosen else Color.Transparent).semantics { selected = open } else Modifier
-        ListRow(title, lies.clickable(role = Role.Button, onClick = onClick), icon = icon, detail = detail) {
-            if (value != null) ValueText(value, if (list) Modifier else Modifier.padding(end = 8.dp))
-            if (!list) Chevron()
-        }
+        ListRow(title, lies.clickable(role = Role.Button, onClick = onClick), icon = icon, detail = detail, value = value, trailing = if (list) null else ({ Chevron() }))
     }
 
     /** A [busy] button takes no tap. With a [spinner] alone it still does, as one that stops the work must. */
@@ -163,7 +163,7 @@ class GroupScope internal constructor() {
 
     /** States a fact; nothing happens on a tap. */
     fun reading(title: String, value: String, words: String = "", icon: Int? = null) = row(title, "$words $value", lineAt(icon)) {
-        ListRow(title, Modifier.semantics(mergeDescendants = true) { }, icon = icon) { ValueText(value) }
+        ListRow(title, Modifier.semantics(mergeDescendants = true) { }, icon = icon, value = value)
     }
 
     /** One of several, with a blue check on the chosen one. */
@@ -234,9 +234,10 @@ fun ListRow(
     detailColor: Color = LocalIos.current.secondary,
     titleColor: Color = LocalIos.current.label,
     titleLines: Int = 3,
-    detailLines: Int = 4,
+    detailLines: Int = Int.MAX_VALUE,
     enabled: Boolean = true,
     value: String? = null,
+    valueGap: Dp = 8.dp,
     below: (@Composable ColumnScope.() -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
@@ -246,17 +247,54 @@ fun ListRow(
                 Icon(painterResource(icon), contentDescription = null, tint = iconColor, modifier = Modifier.size(24.dp).alpha(if (showIcon) 1f else 0f))
                 Spacer(Modifier.width(16.dp))
             }
-            Column(Modifier.weight(1f)) {
-                Text(title, color = titleColor, maxLines = titleLines, overflow = TextOverflow.Ellipsis)
+            Layout({
+                // Android never ends a line behind a hyphen by itself: without the invisible space "One-Handed" would break inside "Handed".
+                Text(title.replace("-", "-\u200B"), color = titleColor, maxLines = titleLines, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { text = AnnotatedString(title) })
                 if (!detail.isNullOrEmpty()) Text(detail, style = MaterialTheme.typography.bodyMedium, color = detailColor, maxLines = detailLines, overflow = TextOverflow.Ellipsis)
-            }
-            if (value != null) ValueText(value, Modifier.padding(start = 12.dp))
-            if (trailing != null) {
-                Spacer(Modifier.width(12.dp))
-                trailing()
-            }
+                if (value != null) Text(value, color = LocalIos.current.secondary, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.layoutId(ValueId).padding(end = if (trailing == null) 0.dp else valueGap))
+                Row(verticalAlignment = Alignment.CenterVertically) { trailing?.invoke(this) }
+            }, Modifier.weight(1f), AppleRow)
         }
         below?.invoke(this)
+    }
+}
+
+private const val ValueId = "value"
+
+/**
+ * Apple's lists: the texts at the left, the value and the control at the right. A value that has no room beside the title goes under it in full.
+ * A control stays at the right and the title wraps. Only when the title's longest word has no room there does the control go under the texts.
+ */
+private val AppleRow = MeasurePolicy { parts, limits ->
+    val room = limits.maxWidth
+    val gap = 12.dp.roundToPx()
+    val title = parts.first()
+    val control = parts.last()
+    val value = parts.firstOrNull { it.layoutId == ValueId }
+
+    val least = control.minIntrinsicWidth(Constraints.Infinity)
+    val line = title.maxIntrinsicWidth(Constraints.Infinity)
+    val atRight = least == 0 || title.minIntrinsicWidth(Constraints.Infinity) + gap + least <= room
+    val end = control.measure(Constraints(maxWidth = if (atRight) (room - gap - line).coerceAtLeast(least) else room))
+    val free = if (atRight) room - end.width else room
+
+    val beside = free - line - gap
+    val reading = value?.takeIf { it.maxIntrinsicWidth(Constraints.Infinity) <= beside }?.measure(Constraints(maxWidth = beside))
+    val left = free - if (reading != null) reading.width + gap else if (free < room) gap else 0
+    val texts = parts.filter { it !== control && (it !== value || reading == null) }.map { it.measure(Constraints(maxWidth = left)) }
+    val tall = texts.sumOf { it.height }
+    val lines = maxOf(tall, reading?.height ?: 0)
+    val under = lines + 4.dp.roundToPx()
+    val height = if (atRight) maxOf(lines, end.height) else under + end.height
+    val middle = if (atRight) height / 2 else lines / 2
+    layout(room, height) {
+        var y = middle - tall / 2
+        texts.forEach { text ->
+            text.placeRelative(0, y)
+            y += text.height
+        }
+        reading?.placeRelative(free - reading.width, middle - reading.height / 2)
+        if (atRight) end.placeRelative(room - end.width, middle - end.height / 2) else end.placeRelative(0, under)
     }
 }
 
@@ -266,12 +304,6 @@ fun ChoiceRow(title: String, chosen: Boolean, detail: String? = null, onClick: (
         // The check keeps its place, so nothing moves when the choice changes.
         Icon(painterResource(R.drawable.f7_checkmark_alt), contentDescription = null, tint = LocalIos.current.tint, modifier = Modifier.size(20.dp).alpha(if (chosen) 1f else 0f))
     }
-}
-
-/** The gray reading at the right of a row. */
-@Composable
-fun ValueText(text: String, modifier: Modifier = Modifier) {
-    Text(text, color = LocalIos.current.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier.widthIn(max = 190.dp))
 }
 
 /** A text field that is a row: its name at the left and the text after it, or only the text. */
