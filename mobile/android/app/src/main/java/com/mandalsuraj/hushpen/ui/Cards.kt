@@ -10,6 +10,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +33,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -40,10 +42,10 @@ import androidx.compose.ui.unit.dp
 fun CardHeader(icon: Int, title: String, modifier: Modifier = Modifier, trailing: String? = null) {
     val ios = LocalIos.current
     Row(modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-        Icon(painterResource(icon), contentDescription = null, tint = ios.tint, modifier = Modifier.size(18.dp))
-        Text(title, style = MaterialTheme.typography.titleMedium, color = ios.tint, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        if (trailing != null) {
-            Text(trailing, style = MaterialTheme.typography.bodyMedium, color = ios.secondary, maxLines = 1)
+        Icon(painterResource(icon), contentDescription = null, tint = ios.tint, modifier = Modifier.size(16.5.dp))
+        Text(title, color = ios.tint, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (trailing != null) Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(trailing, style = MaterialTheme.typography.bodyMedium, color = ios.secondary, maxLines = 1, modifier = Modifier.padding(end = 3.dp))
             Chevron()
         }
     }
@@ -54,7 +56,7 @@ fun CardHeader(icon: Int, title: String, modifier: Modifier = Modifier, trailing
 fun BigNumber(value: String, unit: String? = null, modifier: Modifier = Modifier) {
     Row(modifier, Arrangement.spacedBy(5.dp)) {
         Text(value, style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = "tnum"), maxLines = 1, modifier = Modifier.alignByBaseline())
-        if (unit != null) Text(unit, style = MaterialTheme.typography.titleLarge, color = LocalIos.current.secondary, maxLines = 1, modifier = Modifier.alignByBaseline())
+        if (unit != null) Text(unit, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Normal, color = LocalIos.current.secondary, maxLines = 1, modifier = Modifier.alignByBaseline())
     }
 }
 

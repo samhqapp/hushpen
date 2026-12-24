@@ -133,7 +133,7 @@ private fun Results(state: ShareState, onRetry: () -> Unit, button: Modifier) {
                         JobState.Failed -> GlyphButton(R.drawable.f7_arrow_clockwise, "Retry", size = 20, enabled = !state.running, onClick = onRetry)
                         JobState.Done -> if (job.text.isNotEmpty()) {
                             GlyphButton(R.drawable.f7_square_arrow_up, "Share", size = 20) { shareText(context, job.text) }
-                            CopyButton(size = 20) { copy(context, job.text) }
+                            CopyButton { copy(context, job.text) }
                         }
                     }
                 }
@@ -146,7 +146,7 @@ private fun Results(state: ShareState, onRetry: () -> Unit, button: Modifier) {
         }
     }
     val texts = state.results.map { it.text }.filter(String::isNotEmpty)
-    if (texts.size > 1) MainButton(if (copied.on) "Copied" else "Copy All", button, if (copied.on) R.drawable.f7_checkmark_alt else R.drawable.f7_doc_on_doc) {
+    if (texts.size > 1) MainButton(if (copied.on) "Copied" else "Copy All", button, if (copied.on) R.drawable.f7_checkmark_alt else R.drawable.f7_doc_on_doc_bold) {
         copy(context, texts.joinToString("\n\n"))
         copied.show()
     }

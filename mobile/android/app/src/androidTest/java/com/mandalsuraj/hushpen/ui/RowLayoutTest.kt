@@ -1,6 +1,7 @@
 package com.mandalsuraj.hushpen.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -79,6 +80,11 @@ class RowLayoutTest {
         show(281, textSize = 1.6f) { ListRow("Auto-Capitalization", icon = R.drawable.f7_cube_box) { IosSwitch(true) } }
         val title = lines("Auto-Capitalization")
         assertEquals("Capitalization", title.layoutInput.text.text.substring(title.getLineStart(title.lineCount - 1)))
+    }
+
+    @Test fun aWideButtonHasItsWordInTheMiddle() {
+        show(300) { MainButton("Copy", Modifier.fillMaxWidth()) { } }
+        assertEquals(compose.onNodeWithTag("row").fetchSemanticsNode().boundsInRoot.center.x, place("Copy").center.x, 1f)
     }
 
     private companion object {

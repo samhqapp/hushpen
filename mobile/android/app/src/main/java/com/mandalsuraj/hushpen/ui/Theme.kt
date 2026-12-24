@@ -51,6 +51,7 @@ data class IosColors(
     /** Lies over a row while a finger is on it. */
     val pressed: Color,
     val label: Color,
+    /** Lets the ground show through, as Apple's does, so it stays readable on a gray field. */
     val secondary: Color,
     val tertiary: Color,
     val separator: Color,
@@ -60,14 +61,22 @@ data class IosColors(
     val orange: Color,
     /** The switch track when off, and the chevrons. */
     val off: Color,
-    /** Behind steppers and segments. */
+    /** Behind steppers, over any card. */
     val fill: Color,
     /** The empty part of a slider or progress bar. */
     val track: Color,
+    /** Behind segments, over a page or a card, and the chosen one over it. */
+    val segments: Color,
     val chosen: Color,
     /** The floating bars and round buttons over the page. */
     val glass: Color,
-    val glassEdge: Color,
+    /** The light rim of the glass, brightest at the top and the bottom. */
+    val glassRim: Color,
+    /** The fine line around the glass, strongest at the sides. */
+    val glassLine: Color,
+    /** The glass under a finger, and what is left of its icon. */
+    val glassLit: Color,
+    val glassLitIcon: Float,
     /** Lies over the glass on the chosen tab. */
     val glassChosen: Color,
     /** The search field at the top of a page. */
@@ -85,7 +94,7 @@ data class IosColors(
     val sideField: Color,
 ) {
     /** The same colors on a sheet, which Apple lifts off the page in Dark. */
-    fun raised() = if (dark) copy(page = Color(0xFF1C1C1E), item = Color(0xFF2C2C2E), fill = Color(0xFF3A3A3D), track = Color(0xFF424245), separator = Color(0xFF444448)) else this
+    fun raised() = if (dark) copy(page = Color(0xFF1C1C1E), item = Color(0xFF2C2C2E), track = Color(0xFF424245), separator = Color(0xFF444448)) else this
 
     /** The same colors in the list half of a split view. */
     fun beside() = copy(page = side, field = sideField)
@@ -97,7 +106,7 @@ data class IosColors(
             item = Color(0xFFFFFFFF),
             pressed = Color(0x1F000000),
             label = Color(0xFF000000),
-            secondary = Color(0xFF8A8A8E),
+            secondary = Color(0x993C3C43),
             tertiary = Color(0xFFC5C5C7),
             separator = Color(0xFFE8E8E8),
             tint = Color(0xFF0088FF),
@@ -105,11 +114,15 @@ data class IosColors(
             red = Color(0xFFFF383C),
             orange = Color(0xFFFF8D28),
             off = Color(0xFFC5C5C7),
-            fill = Color(0xFFEEEEEF),
+            fill = Color(0x1F767680),
             track = Color(0xFFE6E6E6),
+            segments = Color(0x1F767680),
             chosen = Color(0xFFFFFFFF),
             glass = Color(0xF2F6F6FB),
-            glassEdge = Color(0xFFFFFFFF),
+            glassRim = Color(0xFFFFFFFF),
+            glassLine = Color(0x40000000),
+            glassLit = Color(0xFFFDFDFD),
+            glassLitIcon = .56f,
             glassChosen = Color(0x14000000),
             field = Color(0xFFE3E3E9),
             card = Color(0xFFFDFDFE),
@@ -126,7 +139,7 @@ data class IosColors(
             item = Color(0xFF1C1C1E),
             pressed = Color(0x29FFFFFF),
             label = Color(0xFFFFFFFF),
-            secondary = Color(0xFF98989F),
+            secondary = Color(0x99EBEBF5),
             tertiary = Color(0xFF5A5A5E),
             separator = Color(0xFF38383B),
             tint = Color(0xFF0091FF),
@@ -134,12 +147,16 @@ data class IosColors(
             red = Color(0xFFFF4245),
             orange = Color(0xFFFF9230),
             off = Color(0xFF5A5A5E),
-            fill = Color(0xFF2C2C2F),
+            fill = Color(0x2E767680),
             track = Color(0xFF323234),
-            chosen = Color(0xFF69696F),
+            segments = Color(0x3D767680),
+            chosen = Color(0x4DEBEBF5),
             glass = Color(0xF21F1F20),
-            glassEdge = Color(0xFF3B3B3D),
-            glassChosen = Color(0x66000000),
+            glassRim = Color(0x38FFFFFF),
+            glassLine = Color.Transparent,
+            glassLit = Color(0xFF7A7A7A),
+            glassLitIcon = 1f,
+            glassChosen = Color(0xB0000000),
             field = Color(0xFF1C1C1E),
             card = Color(0xFF363638),
             alert = Color(0xFF2D2D2F),
@@ -154,10 +171,14 @@ data class IosColors(
 
 val LocalIos = staticCompositionLocalOf { IosColors.Light }
 
+/** In small segments Apple's words are a little stronger than Inter's of the same name. */
+internal val SegmentWeight = FontWeight(450)
+internal val ChosenWeight = FontWeight(540)
+
 /** Inter is the open font closest to Apple's. The optical size axis gives titles their tighter drawing. */
 @OptIn(ExperimentalTextApi::class)
 private fun inter(optical: Float) = FontFamily(
-    listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold).map { weight ->
+    listOf(FontWeight.Normal, SegmentWeight, FontWeight.Medium, ChosenWeight, FontWeight.SemiBold, FontWeight.Bold).map { weight ->
         Font(R.font.inter, weight, variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight), FontVariation.Setting("opsz", optical)))
     },
 )
@@ -168,14 +189,14 @@ val InterDisplay = inter(32f)
 private fun text(size: Int, line: Int, weight: FontWeight = FontWeight.Normal, tracking: Double = -.018) =
     TextStyle(fontFamily = InterText, fontSize = size.sp, lineHeight = line.sp, fontWeight = weight, letterSpacing = tracking.em)
 
-private fun title(size: Int, line: Int) =
-    TextStyle(fontFamily = InterDisplay, fontSize = size.sp, lineHeight = line.sp, fontWeight = FontWeight.Bold, letterSpacing = (-.008).em)
+private fun title(size: Int, line: Int, tracking: Double = -.008) =
+    TextStyle(fontFamily = InterDisplay, fontSize = size.sp, lineHeight = line.sp, fontWeight = FontWeight.Bold, letterSpacing = tracking.em)
 
 /** Apple's text styles under the closest Material names: large title, titles, headline, body, subhead, footnote, captions. */
 private val AppleType = Typography(
     displayLarge = title(48, 56),
     displayMedium = title(40, 48),
-    displaySmall = title(34, 41),
+    displaySmall = title(34, 41, tracking = .004),
     headlineLarge = title(28, 34),
     headlineMedium = title(28, 34),
     headlineSmall = title(22, 28),

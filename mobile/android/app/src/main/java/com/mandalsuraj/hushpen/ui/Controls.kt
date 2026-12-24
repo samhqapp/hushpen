@@ -21,9 +21,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -64,7 +64,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -134,7 +133,7 @@ fun <T> IosSegments(options: List<Pair<T, String>>, chosen: T, onPick: (T) -> Un
             .fillMaxWidth()
             .height(32.dp)
             .clip(CircleShape)
-            .background(colors.fill)
+            .background(colors.segments)
             .drawBehind {
                 val gap = 2.dp.toPx()
                 val part = (size.width - gap * 2) / options.size
@@ -158,7 +157,7 @@ fun <T> IosSegments(options: List<Pair<T, String>>, chosen: T, onPick: (T) -> Un
                     .clickable(interactionSource = null, indication = FocusFill, enabled = enabled) { onPick(value) },
                 contentAlignment = Alignment.Center,
             ) {
-                Text(title, color = colors.label, fontSize = 13.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
+                Text(title, color = colors.label, fontSize = 13.sp, fontWeight = if (on) ChosenWeight else SegmentWeight, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
             }
         }
     }
@@ -248,20 +247,22 @@ fun IosSpinner(color: Color, modifier: Modifier = Modifier.size(20.dp)) {
     }
 }
 
-/** The hairline between two rows of a group. */
+/** The hairline between two rows of a group. It takes no room of its own: it lies on the lower edge of the row above, as Apple's does. */
 @Composable
 fun RowLine(start: Int = 16, end: Int = 16) {
     val color = LocalIos.current.separator
-    Box(Modifier.fillMaxWidth().height(1.dp).drawBehind {
+    Box(Modifier.fillMaxWidth().drawBehind {
         val from = if (layoutDirection == LayoutDirection.Rtl) end else start
         val to = if (layoutDirection == LayoutDirection.Rtl) start else end
-        drawRect(color, Offset(from.dp.toPx(), 0f), Size(size.width - (from + to).dp.toPx(), size.height))
+        val wide = 1.dp.toPx()
+        drawRect(color, Offset(from.dp.toPx(), -wide), Size(size.width - (from + to).dp.toPx(), wide))
     })
 }
 
+/** The arrow of a row that opens a page. Its ink ends where a value without an arrow would. */
 @Composable
 fun Chevron() {
-    Icon(painterResource(R.drawable.f7_chevron_right), contentDescription = null, tint = LocalIos.current.off, modifier = Modifier.width(14.dp).height(18.dp).mirrored())
+    Icon(painterResource(R.drawable.f7_chevron_right_bold), contentDescription = null, tint = LocalIos.current.off, modifier = Modifier.offset(x = 1.6.dp).size(15.dp).mirrored())
 }
 
 /** Turns an arrow around in languages that read from the right. */

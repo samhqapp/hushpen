@@ -237,15 +237,15 @@ fun ListRow(
     detailLines: Int = Int.MAX_VALUE,
     enabled: Boolean = true,
     value: String? = null,
-    valueGap: Dp = 8.dp,
+    valueGap: Dp = 7.dp,
     below: (@Composable ColumnScope.() -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     Column(modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 10.dp), Arrangement.Center) {
         Row(Modifier.fillMaxWidth().alpha(if (enabled) 1f else .4f), verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) {
-                Icon(painterResource(icon), contentDescription = null, tint = iconColor, modifier = Modifier.size(24.dp).alpha(if (showIcon) 1f else 0f))
-                Spacer(Modifier.width(16.dp))
+                Icon(painterResource(icon), contentDescription = null, tint = iconColor, modifier = Modifier.size(26.dp).alpha(if (showIcon) 1f else 0f))
+                Spacer(Modifier.width(14.dp))
             }
             Layout({
                 // Android never ends a line behind a hyphen by itself: without the invisible space "One-Handed" would break inside "Handed".
@@ -410,12 +410,12 @@ fun Modifier.tap(shape: Shape = RoundedCornerShape(10.dp), enabled: Boolean = tr
 }
 
 @Composable
-fun GlyphButton(icon: Int, label: String, modifier: Modifier = Modifier, size: Int = 28, color: Color = LocalIos.current.tint, enabled: Boolean = true, onClick: () -> Unit) =
+fun GlyphButton(icon: Int, label: String, modifier: Modifier = Modifier, size: Int = 32, color: Color = LocalIos.current.tint, enabled: Boolean = true, onClick: () -> Unit) =
     TouchBox(label, size, modifier, enabled, onClick) { Icon(painterResource(icon), contentDescription = null, tint = color, modifier = Modifier.size(size.dp)) }
 
 /** Copies, and says so in place with a check. */
 @Composable
-fun CopyButton(modifier: Modifier = Modifier, size: Int = 18, color: Color = LocalIos.current.tint, onCopy: () -> Unit) {
+fun CopyButton(modifier: Modifier = Modifier, size: Int = 20, color: Color = LocalIos.current.tint, onCopy: () -> Unit) {
     val copied = rememberFlash()
     GlyphButton(if (copied.on) R.drawable.f7_checkmark_alt else R.drawable.f7_doc_on_doc, if (copied.on) "Copied" else "Copy", modifier, size, color) {
         onCopy()
@@ -448,7 +448,7 @@ fun rememberFlash(): Flash {
 
 @Composable
 fun ReadyMark(description: String = "Ready") {
-    Icon(painterResource(R.drawable.f7_checkmark_circle_fill), contentDescription = description, tint = LocalIos.current.green, modifier = Modifier.size(24.dp))
+    Icon(painterResource(R.drawable.f7_checkmark_circle_fill), contentDescription = description, tint = LocalIos.current.green, modifier = Modifier.size(20.dp))
 }
 
 /** Help or trouble at the top of a page: an orange mark, or a green one for good news. */

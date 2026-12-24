@@ -354,7 +354,7 @@ fun IosSheet(title: String, onClose: () -> Unit, onDone: (() -> Unit)? = null, c
             ) {
                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
                     Box(Modifier.align(Alignment.TopCenter).offsetUp().size(36.dp, 5.dp).clip(CircleShape).background(ios.tertiary))
-                    GlassButton(R.drawable.f7_xmark, "Close", Modifier.align(Alignment.CenterStart)) { close() }
+                    GlassButton(R.drawable.f7_xmark_bold, "Close", Modifier.align(Alignment.CenterStart), iconSize = CloseSize) { close() }
                     Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 56.dp).semantics { heading() })
                     if (onDone != null) {
                         GlassButton(R.drawable.f7_checkmark_alt, "Done", Modifier.align(Alignment.CenterEnd), fill = if (canFinish) ios.tint else ios.off, enabled = canFinish) { onDone(); close() }

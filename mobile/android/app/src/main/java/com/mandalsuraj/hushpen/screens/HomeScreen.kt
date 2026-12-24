@@ -160,7 +160,7 @@ private fun Numbers(activity: List<Activity>, typingSpeed: Int, onStats: () -> U
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), Arrangement.SpaceBetween, Alignment.Bottom) {
             Column(Modifier.weight(1f)) {
                 BigNumber("%,d".format(week.words))
-                Text(week.caption, style = MaterialTheme.typography.bodyMedium, color = ios.secondary)
+                Text(week.caption, style = MaterialTheme.typography.bodyMedium, color = ios.secondary, modifier = Modifier.padding(top = 3.dp))
             }
             Canvas(Modifier.size(122.dp, 56.dp)) {
                 val peak = week.days.max().coerceAtLeast(1)

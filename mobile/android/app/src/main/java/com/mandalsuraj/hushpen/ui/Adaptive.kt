@@ -175,7 +175,7 @@ private val TabMove = spring(dampingRatio = 1f, stiffness = 500f, visibilityThre
 private fun TabBar(tabs: List<TabItem>, behind: Backdrop, modifier: Modifier) {
     val ios = LocalIos.current
     val at by animateFloatAsState(tabs.indexOfFirst { it.chosen }.coerceAtLeast(0).toFloat(), spring(dampingRatio = .82f, stiffness = 420f), label = "tab")
-    BoxWithConstraints(modifier.fillMaxWidth().height(TabBarHeight).glass(CircleShape, behind)) {
+    BoxWithConstraints(modifier.fillMaxWidth().height(TabBarHeight).glass(behind)) {
         val wide = (maxWidth - 8.dp) / tabs.size + 10.dp
         val pitch = (maxWidth - 8.dp - wide) / (tabs.size - 1)
         Row(
@@ -192,11 +192,11 @@ private fun TabBar(tabs: List<TabItem>, behind: Backdrop, modifier: Modifier) {
             tabs.forEach { tab ->
                 val color by animateColorAsState(if (tab.chosen) ios.tint else ios.label, label = "tab color")
                 Column(
-                    Modifier.weight(1f).fillMaxHeight().clip(CircleShape).selectable(tab.chosen, interactionSource = null, indication = FocusFill, role = Role.Tab, onClick = tab.onClick).padding(top = 11.dp),
+                    Modifier.weight(1f).fillMaxHeight().clip(CircleShape).selectable(tab.chosen, interactionSource = null, indication = FocusFill, role = Role.Tab, onClick = tab.onClick).padding(top = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Icon(painterResource(tab.icon), contentDescription = null, tint = color, modifier = Modifier.size(26.dp))
-                    Text(tab.label, color = color, fontSize = 10.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp, maxLines = 1, modifier = Modifier.padding(top = 1.dp))
+                    Icon(painterResource(tab.icon), contentDescription = null, tint = color, modifier = Modifier.size(28.dp))
+                    Text(tab.label, color = color, fontSize = 10.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold, letterSpacing = .1.sp, maxLines = 1)
                 }
             }
         }
@@ -217,7 +217,7 @@ private fun TabCapsule(tabs: List<TabItem>, behind: Backdrop, onSidebar: () -> U
     Row(
         modifier
             .height(BarRow)
-            .glass(CircleShape, behind)
+            .glass(behind)
             .padding(4.dp)
             .drawBehind { drawRoundRect(ios.glassChosen, slide.value.topLeft, slide.value.size, CornerRadius(size.height / 2)) },
         verticalAlignment = Alignment.CenterVertically,

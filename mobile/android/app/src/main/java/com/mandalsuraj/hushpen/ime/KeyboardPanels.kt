@@ -287,13 +287,13 @@ private fun <T> PickList(board: Board, items: List<T>, id: (T) -> String, name: 
             val top = if (index == 0) GroupRadius else 0.dp
             val bottom = if (index == items.lastIndex) GroupRadius else 0.dp
             Column(Modifier.clip(RoundedCornerShape(top, top, bottom, bottom)).background(colors.item)) {
-                if (index > 0) RowLine()
                 PressRow(board, name(item), if (id(item) == chosen) "Selected" else "Not selected", Role.RadioButton, onClick = { pick(item) }) {
                     Icon(
                         painterResource(R.drawable.f7_checkmark_alt), contentDescription = null, tint = colors.tint,
                         modifier = Modifier.size(20.dp).alpha(if (id(item) == chosen) 1f else 0f),
                     )
                 }
+                if (index < items.lastIndex) RowLine()
             }
         }
     }

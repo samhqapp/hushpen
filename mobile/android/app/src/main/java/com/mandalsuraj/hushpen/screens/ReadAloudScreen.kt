@@ -72,7 +72,7 @@ fun ReadAloudScreen(repository: PhoneRepository, onBack: (() -> Unit)?) {
                         },
                     ) {
                         when {
-                            loading -> TouchBox("Cancel download", 28, onClick = repository::cancelVoiceDownload) { ProgressRing(part) }
+                            loading -> TouchBox("Cancel download", 32, onClick = repository::cancelVoiceDownload) { ProgressRing(part) }
                             model.ready -> GlyphButton(R.drawable.f7_checkmark_circle_fill, if (model.id == prefs.model) "In use" else "Use ${model.name}", color = if (model.id == prefs.model) LocalIos.current.tint else LocalIos.current.tertiary) { save(prefs.copy(model = model.id, voice = "")) }
                             else -> GlyphButton(R.drawable.f7_arrow_down_circle, "Download ${model.name}", enabled = download.modelId == null) { work.run { repository.downloadVoice(model.id) } }
                         }

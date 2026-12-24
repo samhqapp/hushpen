@@ -52,6 +52,7 @@ import com.mandalsuraj.hushpen.ime.label
 import com.mandalsuraj.hushpen.ime.placed
 import com.mandalsuraj.hushpen.ui.ListRow
 import com.mandalsuraj.hushpen.ui.LocalIos
+import com.mandalsuraj.hushpen.ui.LocalPageFrame
 import com.mandalsuraj.hushpen.ui.RowLine
 import com.mandalsuraj.hushpen.ui.Section
 import com.mandalsuraj.hushpen.ui.SettingsPage
@@ -185,7 +186,8 @@ private fun PinnedTools(pins: List<ToolbarItem>, onPins: (List<ToolbarItem>) -> 
 @Composable
 private fun ToolRow(name: String, mark: Int, color: Color, action: String, onMark: () -> Unit, modifier: Modifier = Modifier, grip: Modifier? = null, line: Boolean = false) {
     val ios = LocalIos.current
-    Box(modifier.fillMaxWidth().height(ToolHeight).background(ios.item)) {
+    // Solid, because a dragged row goes over the others.
+    Box(modifier.fillMaxWidth().height(ToolHeight).background(if (LocalPageFrame.current.list) ios.page else ios.item)) {
         Row(Modifier.fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(56.dp).fillMaxHeight().tap(onClick = onMark).semantics { contentDescription = action }, contentAlignment = Alignment.Center) {
                 Icon(painterResource(mark), contentDescription = null, tint = color, modifier = Modifier.size(24.dp))

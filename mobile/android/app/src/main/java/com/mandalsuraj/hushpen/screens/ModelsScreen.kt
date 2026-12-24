@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -84,19 +85,20 @@ private fun Note(text: String) = Text(text, style = MaterialTheme.typography.bod
 /** A name with its button on one line, what the model is for, and one line of facts. Every state has the same height, so a download moves nothing. */
 @Composable
 private fun CardBody(entry: Model, description: String, modifier: Modifier, onClick: (() -> Unit)?, button: @Composable () -> Unit, facts: (@Composable () -> Unit)?) = Card(modifier, onClick) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 28.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         Text(entry.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-        button()
+        // The button is higher than the line and takes no room for it.
+        Box(Modifier.size(44.dp, 22.dp).wrapContentSize(unbounded = true)) { button() }
     }
-    Text(description, style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary, modifier = Modifier.padding(top = 2.dp))
-    if (facts != null) Box(Modifier.padding(top = 10.dp).fillMaxWidth().heightIn(min = 18.dp), Alignment.CenterStart) { facts() }
+    Text(description, style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary, modifier = Modifier.padding(top = 4.dp))
+    if (facts != null) Box(Modifier.padding(top = 12.dp).fillMaxWidth().heightIn(min = 16.dp), Alignment.CenterStart) { facts() }
 }
 
 @Composable
 private fun SystemCard(entry: Model, cleanup: Boolean, available: Boolean) {
     val device = deviceKind()
     CardBody(entry, "Built into this $device", Modifier, null, {
-        if (cleanup && available) Icon(painterResource(R.drawable.f7_checkmark_circle_fill), contentDescription = "On", tint = LocalIos.current.tint, modifier = Modifier.size(28.dp))
+        if (cleanup && available) Icon(painterResource(R.drawable.f7_checkmark_circle_fill), contentDescription = "On", tint = LocalIos.current.tint, modifier = Modifier.size(32.dp))
     }) { Fact(if (!cleanup) "Off. Turn on AI Cleanup in Settings." else if (available) "Works while Hushpen itself is open." else "Not on this $device. Use a downloaded cleanup model below.") }
 }
 
@@ -118,7 +120,7 @@ private fun ModelCard(entry: Model, selected: String, download: DownloadState, s
         entry, if (entry.recommended) "Recommended. $purpose" else purpose, Modifier.testTag("models.${entry.id}"), if (ready && !inUse) ({ model.select(entry.id) }) else null,
         button = {
             when {
-                active || queued -> TouchBox("Cancel download", 28, onClick = model::cancelDownload) { ProgressRing(part) }
+                active || queued -> TouchBox("Cancel download", 32, onClick = model::cancelDownload) { ProgressRing(part) }
                 ready -> GlyphButton(R.drawable.f7_checkmark_circle_fill, if (inUse) "In use" else "Use ${entry.name}", color = if (inUse) ios.tint else ios.tertiary) { if (!inUse) model.select(entry.id) }
                 entry.status == ModelStatus.NEEDS_VERIFICATION -> GlyphButton(R.drawable.f7_checkmark_shield, "Check ${entry.name}") { model.verify(entry.id) }
                 else -> GlyphButton(R.drawable.f7_arrow_down_circle, "Download ${entry.name}", color = if (broken) ios.red else ios.tint) {
