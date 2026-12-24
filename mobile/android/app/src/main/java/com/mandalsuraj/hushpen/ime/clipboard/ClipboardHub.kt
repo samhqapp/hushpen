@@ -126,23 +126,26 @@ class ClipboardHub(
     private fun capture() {
         val settings = prefs()
         if (!settings.clipboard) return
-        val clip = try {
-            // The description is small and says enough. The clip itself can be large, so it is fetched only when it is new.
-            manager?.primaryClipDescription?.takeIf(::wanted)?.let { manager.primaryClip }?.takeIf { wanted(it.description) }
-        } catch (error: RuntimeException) {
-            Log.w("Hushpen", "The clipboard could not be read.", error)
-            null
-        } ?: return
-        if (clip.itemCount == 0) return
-        val copied = clip.description.timestamp
-        work {
-            // A copy and an open of the keyboard can both bring the same clip here before it is saved.
-            if (!wanted(clip.description)) return@work
-            save(clip, settings.clipImages)
-            // Only now, so a copy that could not be saved gets another try on the next open.
-            saved.edit().putLong(SEEN, copied).apply()
-            sweep()
-            reload(maxOf(loaded, ClipPolicy.HOT))
+        // At once, because the next copy takes this one's place, but not on the main thread, because a clip can be large.
+        scope.launch(Dispatchers.IO) {
+            val clip = try {
+                // The description is small and says enough. The clip itself is fetched only when it is new.
+                manager?.primaryClipDescription?.takeIf(::wanted)?.let { manager.primaryClip }?.takeIf { wanted(it.description) }
+            } catch (error: RuntimeException) {
+                Log.w("Hushpen", "The clipboard could not be read.", error)
+                null
+            } ?: return@launch
+            if (clip.itemCount == 0) return@launch
+            val copied = clip.description.timestamp
+            work {
+                // A copy and an open of the keyboard can both bring the same clip here before it is saved.
+                if (!wanted(clip.description)) return@work
+                save(clip, settings.clipImages)
+                // Only now, so a copy that could not be saved gets another try on the next open.
+                saved.edit().putLong(SEEN, copied).apply()
+                sweep()
+                reload(maxOf(loaded, ClipPolicy.HOT))
+            }
         }
     }
 

@@ -20,7 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -51,9 +51,8 @@ fun Modifier.edgeFade(scroll: ScrollableState, vertical: Boolean = true, start: 
     val lead by animateFloatAsState(if (scroll.canScrollBackward) 0f else 1f, FadeIn, label = "lead")
     val trail by animateFloatAsState(if (scroll.canScrollForward) 0f else 1f, FadeIn, label = "trail")
     // A fade needs a picture of its own to cut from. That costs memory and time, so only while an edge fades.
-    return graphicsLayer { compositingStrategy = if (lead == 1f && trail == 1f) CompositingStrategy.Auto else CompositingStrategy.Offscreen }.drawWithContent {
-        drawContent()
-        if (lead == 1f && trail == 1f) return@drawWithContent
+    return graphicsLayer { compositingStrategy = if (lead == 1f && trail == 1f) CompositingStrategy.Auto else CompositingStrategy.Offscreen }.drawWithCache {
+        if (lead == 1f && trail == 1f) return@drawWithCache onDrawWithContent { drawContent() }
         val long = if (vertical) size.height else size.width
         fun at(dp: Dp) = (dp.toPx() / long).coerceIn(0f, 1f)
         val from = Color.Black.copy(alpha = lead)
@@ -66,7 +65,11 @@ fun Modifier.edgeFade(scroll: ScrollableState, vertical: Boolean = true, start: 
             1f - at(end) to to,
             1f to to,
         )
-        drawRect(if (vertical) Brush.verticalGradient(*stops) else Brush.horizontalGradient(*stops), blendMode = BlendMode.DstIn)
+        val fade = if (vertical) Brush.verticalGradient(*stops) else Brush.horizontalGradient(*stops)
+        onDrawWithContent {
+            drawContent()
+            drawRect(fade, blendMode = BlendMode.DstIn)
+        }
     }
 }
 

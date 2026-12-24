@@ -85,9 +85,8 @@ impl Engine {
             .first()
             .ok_or_else(|| MobileError::failed("model has no file"))?;
         let path = self.data.join("models/whisper").join(&file.file);
-        if !hushpen_store::model_files::is_verified(&path)
-            || hushpen_store::model_files::check(&path, file.bytes, &file.sha256)
-                != hushpen_store::model_files::Check::Ready
+        if hushpen_store::model_files::check(&path, file.bytes, &file.sha256)
+            != hushpen_store::model_files::Check::Ready
         {
             return Err(MobileError::failed("download and verify the model first"));
         }
