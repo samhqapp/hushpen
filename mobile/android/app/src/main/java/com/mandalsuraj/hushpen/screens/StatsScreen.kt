@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
@@ -168,7 +169,8 @@ private fun RingStack(rings: List<Ring>, modifier: Modifier) {
     var drawn by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { drawn = true }
     val parts = rings.map { animateFloatAsState(if (drawn) it.part.coerceAtMost(2f) else 0f, tween(600, easing = FastOutSlowInEasing), label = it.name) }
-    Canvas(modifier.widthIn(max = 184.dp).aspectRatio(1f)) {
+    // With a largest height too, or the cards of a wide tablet get as tall as rings of their full width.
+    Canvas(modifier.sizeIn(maxWidth = 184.dp, maxHeight = 184.dp).aspectRatio(1f)) {
         val line = size.minDimension * .112f
         rings.forEachIndexed { index, ring -> inset(index * (line + 3.dp.toPx())) { drawRing(ring.color, parts[index].value, line) } }
     }
