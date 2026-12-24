@@ -15,6 +15,9 @@ export PATH=$scratch/tools:$PATH
 "$repo/mobile/build-core.sh" all
 commands=$(cat "$BUILD_CORE_TEST_LOG")
 [[ $commands = *'cargo ndk -t arm64-v8a -t x86_64 -P 29 --link-libcxx-shared'* ]]
+[[ $commands = *'cargo ndk -t arm64-v8a -P 29 --link-libcxx-shared'*'--profile arm82'* ]]
+[[ $(cat "$CARGO_TARGET_DIR/mobile/android/jniLibs/arm64-v8a/libhushpen_mobile.so") = 'for any chip' ]]
+[[ $(cat "$CARGO_TARGET_DIR/mobile/android/jniLibs/arm64-v8a/libhushpen_mobile_arm82.so") = 'for armv8.2-a+dotprod+fp16' ]]
 [[ $commands = *'--target aarch64-apple-ios'* ]]
 [[ $commands = *'--target aarch64-apple-ios-sim'* ]]
 [[ $commands = *'xcodebuild -create-xcframework'* ]]

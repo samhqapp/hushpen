@@ -266,6 +266,7 @@ jobs:
             unzip -l "$apk" "lib/$abi/libhushpen_mobile.so" | grep -F "lib/$abi/libhushpen_mobile.so"
             unzip -l "$apk" "lib/$abi/libc++_shared.so" | grep -F "lib/$abi/libc++_shared.so"
           done
+          unzip -l "$apk" lib/arm64-v8a/libhushpen_mobile_arm82.so | grep -F libhushpen_mobile_arm82.so
           mkdir -p "$GITHUB_WORKSPACE/target/dist/android"
           cp "$apk" "$GITHUB_WORKSPACE/target/dist/android/Hushpen-$HUSHPEN_BUILD_VERSION-android.apk"
       - name: Keep the APK
