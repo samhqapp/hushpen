@@ -21,12 +21,15 @@ import android.text.InputType
 import android.view.MotionEvent
 import android.view.InputDevice
 import android.view.ViewConfiguration
-import android.view.WindowInsets
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import androidx.compose.ui.platform.ComposeView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -180,7 +183,7 @@ class KeyboardSmokeTest {
             click("Keyboard settings")
             waitFor("a tool that reads other text aloud") { find("Read Aloud")?.isEnabled == true }
             select(password = true)
-            waitFor("a password field") { nodes("Voice").any { it.stateDescription?.toString() == "Off in password fields" } }
+            waitFor("a password field") { pill("Off in password fields") }
             assertEquals("A password stays with its app.", false, find("Read Aloud")?.isEnabled)
         }
     }
@@ -236,6 +239,9 @@ class KeyboardSmokeTest {
         }
     }
 
+    /** Whether the voice pill tells TalkBack this state. Android 10 has no function of its own for it. */
+    private fun pill(says: String) = nodes("Voice").any { AccessibilityNodeInfoCompat.wrap(it).stateDescription?.toString() == says }
+
     private fun withPrefs(change: (KeyboardPrefs) -> KeyboardPrefs, test: () -> Unit) {
         val saved = app.repository.keyboardPrefs.value
         try {
@@ -267,7 +273,7 @@ class KeyboardSmokeTest {
                 activity.editor.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                 activity.getSystemService(InputMethodManager::class.java).restartInput(activity.editor)
             }
-            waitFor("a password field") { nodes("Voice").any { it.stateDescription?.toString() == "Off in password fields" } }
+            waitFor("a password field") { pill("Off in password fields") }
             click("Emoji")
             click("grinning face")
             expectText(scenario, "😀")
@@ -296,9 +302,9 @@ class KeyboardSmokeTest {
             val row = listOf("Symbols", "Emoji", "Space", "Voice key", "Return").map { center(nodes(it).first()).x }
             assertEquals("123, emoji, space, voice, return from left to right.", row.sorted(), row)
             scenario.onActivity { activity ->
-                val screen = activity.windowManager.maximumWindowMetrics
-                val bar = screen.windowInsets.getInsets(WindowInsets.Type.navigationBars()).bottom
-                assertTrue("The keys end above Android's own row.", bounds("Space").bottom <= screen.bounds.bottom - bar)
+                val screen = activity.window.decorView
+                val bar = checkNotNull(ViewCompat.getRootWindowInsets(screen)).getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+                assertTrue("The keys end above Android's own row.", bounds("Space").bottom <= screen.height - bar)
             }
         }
     }
@@ -670,7 +676,6 @@ class KeyboardSmokeTest {
         useSpeechModel()
         val repository = app.repository
         fun letters(text: String) = text.filter(Char::isLetter).lowercase()
-        fun pill(says: String) = nodes("Voice").any { it.refresh() && it.stateDescription?.toString() == says }
         val spoken = runBlocking { repository.transcribe(File(app.filesDir, "ime-test.wav")) }
         runBlocking { repository.releaseSpeech(); repository.speech.lock(this@KeyboardSmokeTest) }
         try {
@@ -813,8 +818,11 @@ class KeyboardSmokeTest {
             expectText(scenario, "")
             click("Voice key")
             assertTrue("The second listening state must be visible.", reveal("Dictation: listening").isVisibleToUser)
-            click("Voice key")
-            scenario.onActivity { activity -> activity.otherEditor.requestFocus() }
+            // The result can be there after a few tenths of a second, so nothing waits between the tap and the new field.
+            lateinit var other: EditText
+            scenario.onActivity { other = it.otherEditor }
+            assertTrue(reveal("Voice key").performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            instrumentation.runOnMainSync { other.requestFocus() }
             waitFor("new editor") {
                 var focused = false
                 scenario.onActivity { focused = it.otherEditor.hasFocus() }

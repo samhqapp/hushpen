@@ -4,7 +4,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
 import android.view.KeyEvent
-import android.view.WindowInsets
+import android.view.View
 import android.webkit.WebView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -32,6 +32,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso.onView
@@ -57,6 +59,7 @@ class ScreenSmokeTest {
     private fun shows(text: String) = compose.waitUntil("\"$text\" is on the page", 10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     private fun gone(text: String) = compose.waitUntil("\"$text\" is gone", 10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty() }
     private fun back() = compose.onNodeWithContentDescription("Back").performClick()
+    private fun insets(view: View) = checkNotNull(ViewCompat.getRootWindowInsets(view))
 
     /** Scrolls to a row, and on until the tab bar that floats over the end of the page does not cover it. Returns once the row stands still. */
     private fun reach(title: String): SemanticsNodeInteraction {
@@ -78,7 +81,7 @@ class ScreenSmokeTest {
         shows("Keep History")
         val inPage = isFocused() and !SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
         val top = with(compose.density) { BarRow.toPx() } + compose.runOnIdle {
-            checkNotNull(compose.activity.window.decorView.rootWindowInsets).getInsets(WindowInsets.Type.statusBars()).top
+            insets(compose.activity.window.decorView).getInsets(WindowInsetsCompat.Type.statusBars()).top
         }
         val bottom = tab("Home").fetchSemanticsNode().boundsInRoot.top
         val seen = mutableSetOf<Int>()
@@ -116,7 +119,7 @@ class ScreenSmokeTest {
         if (Build.VERSION.SDK_INT >= 35) {
             val title = compose.onNode(hasText("Home") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).assertIsDisplayed().fetchSemanticsNode()
             val systemTop = compose.runOnIdle {
-                checkNotNull(compose.activity.window.decorView.rootWindowInsets).getInsets(WindowInsets.Type.systemBars()).top
+                insets(compose.activity.window.decorView).getInsets(WindowInsetsCompat.Type.systemBars()).top
             }
             assertTrue("Home must stay below the system bars.", title.boundsInWindow.top >= systemTop)
         }
@@ -134,7 +137,7 @@ class ScreenSmokeTest {
                 val web = checkNotNull(view)
                 val location = IntArray(2)
                 web.getLocationOnScreen(location)
-                val systemTop = checkNotNull(web.rootWindowInsets).getInsets(WindowInsets.Type.systemBars()).top
+                val systemTop = insets(web).getInsets(WindowInsetsCompat.Type.systemBars()).top
                 assertTrue("Licenses must stay below the system bars.", location[1] >= systemTop)
             }
         }
@@ -150,7 +153,7 @@ class ScreenSmokeTest {
     @Test fun homeHasATestFieldAndTheSetupGuideUntilTheKeyboardIsReady() {
         compose.onNodeWithTag("home.try").performScrollTo().performTextInput("hello")
         // The page makes room while the on-screen keyboard slides in, and a tap must not fall into that.
-        compose.waitUntil("the keyboard is up", 10_000) { compose.activity.window.decorView.rootWindowInsets.isVisible(WindowInsets.Type.ime()) }
+        compose.waitUntil("the keyboard is up", 10_000) { insets(compose.activity.window.decorView).isVisible(WindowInsetsCompat.Type.ime()) }
         compose.onNodeWithText("hello").assertIsDisplayed()
         reach("Clear").performClick()
         gone("hello")
