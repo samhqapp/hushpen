@@ -11,6 +11,7 @@ import android.text.InputType
 import android.util.Log
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputContentInfo
@@ -100,6 +101,8 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
             setViewTreeSavedStateRegistryOwner(this@HushpenInputMethod)
         }
         return ComposeView(this).apply {
+            // Keys are touched, never focused. With a hardware keyboard Android would give one of them the focus.
+            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
             val actions = KeyboardActions(
                 type = ::type, space = ::space, backspace = ::backspace, deleteWord = ::deleteWord, enter = ::enter,
                 moveCursor = ::moveCursor, otherKeyboards = ::otherKeyboards, switchTo = ::switchTo, showKeyboardPicker = ::showKeyboardPicker,

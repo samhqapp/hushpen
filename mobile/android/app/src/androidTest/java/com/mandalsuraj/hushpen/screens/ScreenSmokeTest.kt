@@ -2,6 +2,7 @@ package com.mandalsuraj.hushpen.screens
 
 import android.content.Intent
 import android.os.Build
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.WindowInsets
 import android.webkit.WebView
@@ -11,6 +12,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
@@ -56,11 +58,17 @@ class ScreenSmokeTest {
     private fun gone(text: String) = compose.waitUntil("\"$text\" is gone", 10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty() }
     private fun back() = compose.onNodeWithContentDescription("Back").performClick()
 
-    /** Scrolls to a row, and on until the tab bar that floats over the end of the page does not cover it. */
+    /** Scrolls to a row, and on until the tab bar that floats over the end of the page does not cover it. Returns once the row stands still. */
     private fun reach(title: String): SemanticsNodeInteraction {
         val row = row(title).performScrollTo()
-        val covered = row.fetchSemanticsNode().boundsInRoot.bottom - tab("Home").fetchSemanticsNode().boundsInRoot.top
+        fun place() = row.fetchSemanticsNode().boundsInRoot
+        val covered = place().bottom - tab("Home").fetchSemanticsNode().boundsInRoot.top
         if (covered > 0) compose.onNode(hasScrollAction() and hasAnyDescendant(hasText(title))).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, covered) }
+        compose.waitUntil("\"$title\" stands still", 10_000) {
+            val before = place()
+            SystemClock.sleep(150)
+            place() == before
+        }
         return row
     }
 
@@ -84,6 +92,24 @@ class ScreenSmokeTest {
             }
         }
         assertTrue("The Tab key must reach the rows of the page, but it reached ${seen.size}.", seen.size > 12)
+    }
+
+    /** With a keyboard on the tablet Android gives each new page a focus. In the search field it would open the on-screen keyboard. */
+    @Test fun aPageOpensWithNothingInFocusUntilTheTabKeyIsPressed() {
+        val keys = InstrumentationRegistry.getInstrumentation()
+        keys.setInTouchMode(false)
+        try {
+            for (page in listOf("Settings", "Home")) {
+                tab(page).performClick()
+                compose.waitForIdle()
+                compose.onAllNodes(isFocused()).assertCountEquals(0)
+            }
+            keys.sendKeyDownUpSync(KeyEvent.KEYCODE_TAB)
+            compose.waitForIdle()
+            compose.onAllNodes(isFocused()).assertCountEquals(1)
+        } finally {
+            keys.setInTouchMode(true)
+        }
     }
 
     @Test fun navigationAndSettingsRemainAvailableWithoutDownloadedModels() {
@@ -123,6 +149,8 @@ class ScreenSmokeTest {
 
     @Test fun homeHasATestFieldAndTheSetupGuideUntilTheKeyboardIsReady() {
         compose.onNodeWithTag("home.try").performScrollTo().performTextInput("hello")
+        // The page makes room while the on-screen keyboard slides in, and a tap must not fall into that.
+        compose.waitUntil("the keyboard is up", 10_000) { compose.activity.window.decorView.rootWindowInsets.isVisible(WindowInsets.Type.ime()) }
         compose.onNodeWithText("hello").assertIsDisplayed()
         reach("Clear").performClick()
         gone("hello")

@@ -40,7 +40,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.mandalsuraj.hushpen.R
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /** Apple's colors, read from full-size iOS 27 pictures of Settings and its controls. */
@@ -213,7 +212,8 @@ private class FillNode(private val source: InteractionSource, private val press:
             var pressed = false
             var focused = false
             var hovered = false
-            source.interactions.collectLatest { interaction ->
+            // collectLatest would start to listen a moment too late, and a row's first focus, hover or press would show nothing.
+            source.interactions.collect { interaction ->
                 when (interaction) {
                     is PressInteraction.Press -> pressed = press
                     is PressInteraction.Release, is PressInteraction.Cancel -> pressed = false
@@ -223,7 +223,7 @@ private class FillNode(private val source: InteractionSource, private val press:
                     is HoverInteraction.Exit -> hovered = false
                 }
                 val part = if (pressed || focused) 1f else if (hovered) .5f else 0f
-                if (part > shown.value) shown.snapTo(part) else shown.animateTo(part, tween(250))
+                launch { if (part > shown.value) shown.snapTo(part) else shown.animateTo(part, tween(250)) }
             }
         }
     }

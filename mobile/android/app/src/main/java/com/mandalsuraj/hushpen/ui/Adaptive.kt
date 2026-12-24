@@ -57,6 +57,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusTarget
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -111,6 +115,18 @@ private val SidebarWidth = 280.dp
 private val ListWidth = 320.dp
 private val TabBarHeight = 62.dp
 
+/**
+ * Holds the focus while no control has it, and shows nothing. Else Android gives it to the first control once a hardware
+ * keyboard was used, and a search field would open the on-screen keyboard. The first Tab goes from here to the first control.
+ */
+@Composable
+private fun Modifier.holdsSpareFocus(): Modifier {
+    val frame = remember { FocusRequester() }
+    var spare by remember { mutableStateOf(true) }
+    LaunchedEffect(spare) { if (spare) frame.requestFocus() }
+    return focusRequester(frame).onFocusChanged { spare = !it.hasFocus }.focusTarget()
+}
+
 /** Apple's app frame. A phone has the floating tab bar. A tablet has the tabs in a capsule at the top, or in a sidebar. */
 @Composable
 fun AppFrame(tabs: List<TabItem>, tabBar: Boolean, content: @Composable () -> Unit) {
@@ -118,7 +134,7 @@ fun AppFrame(tabs: List<TabItem>, tabBar: Boolean, content: @Composable () -> Un
     val cover = remember { TabCover() }
     var sidebar by rememberSaveable { mutableStateOf(false) }
     val density = LocalDensity.current
-    BoxWithConstraints(Modifier.fillMaxSize().background(LocalIos.current.page).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+    BoxWithConstraints(Modifier.fillMaxSize().holdsSpareFocus().background(LocalIos.current.page).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
         val width = maxWidth
         val height = maxHeight
         val phone = Room.of(width, height) == Room.Phone

@@ -23,6 +23,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import androidx.compose.ui.platform.ComposeView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -231,6 +232,25 @@ class KeyboardSmokeTest {
             }
         } finally {
             shell("settings put system haptic_feedback_enabled $touch")
+        }
+    }
+
+    /** With a hardware keyboard Android gives every window that comes up a focus, and one tool then looks pressed. */
+    @Test fun nothingInTheKeyboardTakesTheFocus() {
+        enableKeyboard()
+        instrumentation.setInTouchMode(false)
+        try {
+            repeat(3) {
+                openEditor().use {
+                    // Android's own buttons are in the same window. Only our part of it counts.
+                    val board = generateSequence(reveal("Keyboard settings")) { it.parent }.first { it.className == ComposeView::class.java.name }
+                    SystemClock.sleep(500)
+                    val focused = board.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                    assertEquals("Nothing may have the focus.", null, focused?.let { "${it.contentDescription}" })
+                }
+            }
+        } finally {
+            instrumentation.setInTouchMode(true)
         }
     }
 
