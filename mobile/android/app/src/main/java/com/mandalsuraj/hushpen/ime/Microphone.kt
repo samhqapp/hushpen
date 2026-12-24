@@ -88,9 +88,12 @@ internal class Microphone(private val context: Context) {
                 RandomAccessFile(file, "rw").use { output ->
                     output.setLength(0)
                     output.write(wavHeader(0))
-                    val buffer = ByteArray(record.bufferSizeInFrames)
-                    while (running.get()) {
+                    val buffer = ByteArray(READ_BYTES)
+                    while (true) {
+                        // After a stop Android still hands out the sound it holds, and then 0.
+                        val stopped = !running.get()
                         val count = record.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
+                        if (count <= 0 && stopped) break
                         if (count < 0 && running.get()) error("Microphone read failed ($count).")
                         if (count > 0) {
                             if (gain != 100) amplify(buffer, count, gain)
@@ -148,7 +151,13 @@ internal class Microphone(private val context: Context) {
     companion object {
         const val SAMPLE_RATE = 16_000
 
-        private fun open(context: Context): AudioRecord {
+        /** One read is 40 ms of sound, so the wave gets a new level 25 times a second. */
+        private const val READ_BYTES = SAMPLE_RATE * 2 / 25
+
+        /** 5 s. Android throws away what nobody reads in time, and a phone that loads a model can hold the reader up. */
+        private const val BUFFER_BYTES = SAMPLE_RATE * 2 * 5
+
+        internal fun open(context: Context): AudioRecord {
             if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 error("Allow the microphone in Hushpen first.")
             }
@@ -158,7 +167,7 @@ internal class Microphone(private val context: Context) {
                 .setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
                 .setAudioFormat(AudioFormat.Builder().setSampleRate(SAMPLE_RATE)
                     .setChannelMask(AudioFormat.CHANNEL_IN_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-                .setBufferSizeInBytes(bytes * 2)
+                .setBufferSizeInBytes(maxOf(bytes, BUFFER_BYTES))
                 .build()
         }
 

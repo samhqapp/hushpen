@@ -443,7 +443,9 @@ class KeyboardViewModel(
                 } else {
                     val settings = prefs.value
                     if (settings.muteOthers) requestFocus()
-                    microphone.start(file, settings.maxMinutes.toLong() * 60 * Microphone.SAMPLE_RATE * 2, MicSettings.of(settings)) { error ->
+                    // The core ends a long dictation on time and keeps its words. Hitting this limit is a failure, so it lies later.
+                    val limit = (settings.maxMinutes * 60 + 30L) * Microphone.SAMPLE_RATE * 2
+                    microphone.start(file, limit, MicSettings.of(settings)) { error ->
                         viewModelScope.launch {
                             if (owner === machine) notice(error.message ?: "Microphone capture failed.")
                         }
