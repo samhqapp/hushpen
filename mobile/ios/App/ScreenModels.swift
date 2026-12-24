@@ -123,14 +123,28 @@ private final class ModelProgress: DownloadProgress, Sendable {
 @Observable @MainActor
 final class SettingsModel {
     private let repository: PhoneRepository
+    private let shared: UserDefaults?
     private(set) var cleanupEnabled = false
     private(set) var systemAvailable = false
     private(set) var busy = false
     var notice = ""
 
-    init(repository: PhoneRepository) { self.repository = repository }
+    init(repository: PhoneRepository, shared: UserDefaults? = KeyboardSetting.defaults) {
+        self.repository = repository
+        self.shared = shared
+    }
 
+    /// Reads the settings and takes over what was chosen in the keyboard since.
     func refresh() async {
+        await read()
+        guard let chosen = shared?.object(forKey: KeyboardSetting.cleanupKey) as? Bool else {
+            shared?.set(cleanupEnabled, forKey: KeyboardSetting.cleanupKey)
+            return
+        }
+        if chosen != cleanupEnabled { await setCleanup(chosen) }
+    }
+
+    private func read() async {
         let value = await repository.snapshot()
         cleanupEnabled = value.cleanupEnabled
         systemAvailable = value.systemAvailable
@@ -145,6 +159,8 @@ final class SettingsModel {
             notice = ""
         }
         catch { notice = phoneError(error) }
-        await refresh()
+        await read()
+        // The keyboard shows what the app really does, also after a save that failed.
+        shared?.set(cleanupEnabled, forKey: KeyboardSetting.cleanupKey)
     }
 }

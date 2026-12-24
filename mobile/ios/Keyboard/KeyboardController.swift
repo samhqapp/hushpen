@@ -12,7 +12,9 @@ enum KeyboardPill: Equatable {
 @Observable
 @MainActor
 final class KeyboardModel {
-    var pill = KeyboardPill.idle
+    var pill = KeyboardPill.idle {
+        didSet { if pill != .idle { settings = false } }
+    }
     var url: URL?
     var fullAccess = true
     var needsGlobe = false
@@ -20,8 +22,14 @@ final class KeyboardModel {
     var symbols = false
     /// The emoji panel shows in place of the letters.
     var emoji = false
+    /// The keyboard's own settings show in place of the keys. A key held down then must not go on typing.
+    var settings = false {
+        didSet { if settings { keys.cancelAll() } }
+    }
     /// Dictate on the left, Undo and Redo on the right.
     var leftHanded = false
+    var haptics = true
+    var cleanup = false
     var canUndoEdit = false
     var canRedoEdit = false
     /// The microphone level, 0...1, while the app listens.
@@ -38,6 +46,18 @@ final class KeyboardModel {
     }
 
     func keyFeedback() { controller?.keyFeedback() }
+
+    func readSettings() {
+        leftHanded = KeyboardSetting.leftHanded
+        haptics = KeyboardSetting.haptics
+        cleanup = KeyboardSetting.cleanup
+    }
+
+    /// Saves one of the keyboard's own settings and uses it at once.
+    func set(_ on: Bool, for key: String) {
+        KeyboardSetting.defaults?.set(on, forKey: key)
+        readSettings()
+    }
 
     func press(_ key: KeyID) {
         switch key {
@@ -91,7 +111,7 @@ final class KeyboardController: UIInputViewController {
     /// The click honors the user's Keyboard Clicks setting. The haptic needs Full Access.
     func keyFeedback() {
         UIDevice.current.playInputClick()
-        guard hasFullAccess else { return }
+        guard hasFullAccess, model.haptics else { return }
         haptic.impactOccurred()
         haptic.prepare()
     }
@@ -171,6 +191,7 @@ final class KeyboardController: UIInputViewController {
         super.viewWillDisappear(animated)
         visible = false
         model.keys.cancelAll()
+        model.settings = false
         observation = nil
         levelObservation = nil
         history.clear()
@@ -216,7 +237,7 @@ final class KeyboardController: UIInputViewController {
         guard hostActive, visible else { return }
         shareStatus()
         model.fullAccess = hasFullAccess
-        model.leftHanded = KeyboardSetting.leftHanded
+        model.readSettings()
         guard hasFullAccess else {
             model.url = nil
             model.pill = .notice("Turn on Full Access to dictate.")

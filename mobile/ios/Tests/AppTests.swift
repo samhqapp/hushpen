@@ -8,9 +8,12 @@ import XCTest
 final class AppTests: XCTestCase {
     private var folder: URL!
     private var repository: PhoneRepository!
+    /// Stands in for the App Group that the app shares with the keyboard.
+    private var shared: UserDefaults!
 
     override func setUp() async throws {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        shared = UserDefaults(suiteName: folder.lastPathComponent)
         repository = try await Task.detached { [folder = folder!] in
             try PhoneRepository(data: folder)
         }.value
@@ -19,6 +22,7 @@ final class AppTests: XCTestCase {
     override func tearDown() async throws {
         repository.engine.shutdown()
         repository.localCleanup.shutdown()
+        shared.removePersistentDomain(forName: folder.lastPathComponent)
         try FileManager.default.removeItem(at: folder)
         repository = nil
     }
@@ -68,12 +72,35 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(models.models, repository.catalog.models())
         XCTAssertEqual(models.selectedCleanupModel, repository.selectedCleanupModel)
         XCTAssertFalse(models.speechReady)
-        let settings = SettingsModel(repository: repository)
+        let settings = SettingsModel(repository: repository, shared: shared)
         await settings.setCleanup(true)
         XCTAssertTrue(settings.cleanupEnabled)
         XCTAssertFalse(settings.systemAvailable)
         await settings.setCleanup(false)
         XCTAssertFalse(settings.cleanupEnabled)
+    }
+
+    func testACleanupChoiceMadeInTheKeyboardIsTakenOver() async {
+        let settings = SettingsModel(repository: repository, shared: shared)
+        await settings.refresh()
+        XCTAssertEqual(shared.object(forKey: KeyboardSetting.cleanupKey) as? Bool, false, "the keyboard shows what the app does")
+        shared.set(true, forKey: KeyboardSetting.cleanupKey)
+        await settings.refresh()
+        XCTAssertTrue(settings.cleanupEnabled)
+        XCTAssertTrue(repository.nativeSystem.enabled)
+        await settings.setCleanup(false)
+        await settings.refresh()
+        XCTAssertFalse(settings.cleanupEnabled, "a choice in the app wins over the older one from the keyboard")
+    }
+
+    func testWithoutASpeechModelNothingIsRecordedAndTheKeyboardSaysWhy() async throws {
+        let store = try FlowSessionStore(root: folder)
+        let dictation = try DictationModel(repository: repository, store: store)
+        await dictation.open(url: try store.begin().url)
+        XCTAssertTrue(dictation.needsModel)
+        XCTAssertEqual(dictation.state, "idle")
+        XCTAssertEqual(try store.current()?.state, .failed)
+        XCTAssertEqual(try store.current()?.message, "Download a speech model in Hushpen.")
     }
 
     func testPhoneHistoryKeepsSearchesPrunesAndClearsOnThePhone() async throws {
@@ -134,11 +161,13 @@ final class AppTests: XCTestCase {
     func testFailedPreferenceWriteKeepsTheSavedSetting() async throws {
         let destination = folder.appendingPathComponent("config/phone.json", isDirectory: true)
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
-        let settings = SettingsModel(repository: repository)
-        await settings.setCleanup(true)
+        let settings = SettingsModel(repository: repository, shared: shared)
+        shared.set(true, forKey: KeyboardSetting.cleanupKey)
+        await settings.refresh()
         XCTAssertFalse(settings.cleanupEnabled)
         XCTAssertFalse(settings.notice.isEmpty)
         XCTAssertFalse(repository.nativeSystem.enabled)
+        XCTAssertFalse(shared.bool(forKey: KeyboardSetting.cleanupKey), "the keyboard goes back to what the app does")
     }
 
     func testConcurrentCleanupUpdatesKeepRuntimeAndSavedSettingsTogether() async throws {

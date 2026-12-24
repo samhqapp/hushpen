@@ -27,6 +27,8 @@ private enum Palette {
 
     static let buttonTint = Color(light: rgb(0x3C3C43, alpha: 0.12), dark: rgb(0xFFFFFF, alpha: 0.16))
     static let blue = Color(uiColor: .systemBlue)
+    /// The group of rows in the keyboard's own settings.
+    static let group = Color(light: rgb(0xFFFFFF), dark: rgb(0x363638))
 }
 
 /// The system keyboard look with our dictation strip. A fixed 44 pt strip above the keys holds the
@@ -37,8 +39,12 @@ struct KeyboardView: View {
     var body: some View {
         VStack(spacing: 0) {
             Band(model: model).frame(height: 44)
-            // The callout of a top-row key rises into the strip, so the keys draw above it.
-            Keys(model: model).zIndex(1)
+            if model.settings {
+                QuickSettings(model: model).frame(height: 216)
+            } else {
+                // The callout of a top-row key rises into the strip, so the keys draw above it.
+                Keys(model: model).zIndex(1)
+            }
         }
     }
 }
@@ -151,7 +157,13 @@ private struct Strip: View {
 
     @ViewBuilder private var right: some View {
         switch pill {
-        case .idle: hint
+        case .idle:
+            // The hint stays at the outer edge, on either side.
+            HStack(spacing: 0) {
+                if !model.leftHanded { gear }
+                hint
+                if model.leftHanded { gear }
+            }
         case .listening:
             round("checkmark", filled: true, label: "Finish dictation", id: "keyboard.finish", action: model.stop)
         case .inserted:
@@ -180,12 +192,20 @@ private struct Strip: View {
     /// Wave level while the app transcribes: low and steady.
     private static let transcribingLevel = 0.2
 
+    /// Opens and closes the keyboard's own settings; blue while they show.
+    private var gear: some View {
+        editButton("gearshape", label: "Keyboard settings", id: "keyboard.settings", ink: model.settings ? Palette.blue : .secondary) {
+            model.settings.toggle()
+        }
+        .accessibilityAddTraits(model.settings ? .isSelected : [])
+    }
+
     /// Dimmed when there is nothing to do.
-    private func editButton(_ symbol: String, label: String, id: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+    private func editButton(_ symbol: String, label: String, id: String, enabled: Bool = true, ink: Color = .secondary, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: Self.editIcon))
-                .foregroundStyle(enabled ? Color.secondary : Palette.dimInk)
+                .foregroundStyle(enabled ? ink : Palette.dimInk)
                 .frame(width: Self.editBox, height: Self.editBox)
                 // A plain button over a bare glyph takes no touch outside the strokes; this paints the area.
                 .background(Color.black.opacity(0.001), in: Circle())
@@ -361,6 +381,52 @@ private struct Curve: View {
             .foregroundStyle(Palette.blue)
             .frame(width: Self.width, height: Self.height)
         }
+    }
+}
+
+// MARK: - Settings
+
+/// The keyboard's own settings, in place of the keys. A change works at once; the last row opens the app's Settings.
+private struct QuickSettings: View {
+    let model: KeyboardModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // An iPad has no motor.
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                toggle("Vibration", on: model.haptics, key: KeyboardSetting.hapticsKey)
+            }
+            toggle("Left-handed keyboard", on: model.leftHanded, key: KeyboardSetting.leftHandedKey)
+            toggle("Use Text Cleanup", on: model.cleanup, key: KeyboardSetting.cleanupKey)
+            Link(destination: KeyboardSetting.page) {
+                HStack {
+                    Text("All Settings").foregroundStyle(Color.primary)
+                    Spacer()
+                    Image(systemName: "arrow.up.forward")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .frame(height: Self.row)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(HintStyle(onPress: model.keyFeedback))
+            .accessibilityIdentifier("keyboard.settings.all")
+        }
+        .font(.system(size: 17))
+        .padding(.horizontal, 16)
+        .background(Palette.group, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .frame(maxWidth: 480)
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private static let row: CGFloat = 48
+
+    private func toggle(_ title: String, on: Bool, key: String) -> some View {
+        Toggle(title, isOn: Binding(get: { on }, set: { model.set($0, for: key) }))
+            .frame(height: Self.row)
+            .overlay(alignment: .bottom) { Divider() }
+            .accessibilityIdentifier("keyboard.settings.\(key)")
     }
 }
 
