@@ -65,6 +65,7 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -474,12 +475,20 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         }
     }
 
-    /** The app and the keyboard both change these, so every change starts from the newest value and keeps its turn. */
+    /**
+     * The app and the keyboard both change these, so every change starts from the newest value and keeps its turn.
+     * A change shows at once. When it cannot be saved, the old value comes back.
+     */
     override suspend fun updateKeyboard(change: (KeyboardPrefs) -> KeyboardPrefs) = settings.withLock {
-        val prefs = change(mutableKeyboard.value)
-        if (prefs != mutableKeyboard.value) withContext(Dispatchers.IO) {
-            check(prefs.write(preferences.edit()).commit()) { "Could not save the keyboard settings." }
-            mutableKeyboard.value = prefs
+        val before = mutableKeyboard.value
+        val after = change(before)
+        if (after == before) return@withLock
+        mutableKeyboard.value = after
+        withContext(NonCancellable + Dispatchers.IO) {
+            if (after.write(preferences.edit()).commit()) return@withContext
+            before.write(preferences.edit()).apply()
+            mutableKeyboard.value = before
+            error("Could not save the keyboard settings.")
         }
     }
 
