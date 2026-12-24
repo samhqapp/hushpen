@@ -11,6 +11,7 @@ use crate::levels::LevelMeter;
 use crate::mic_stream::{MicHandle, MicHub};
 use crate::resample::{MonoResampler, TARGET_RATE, downmix};
 use crate::session::SessionWriter;
+use crate::system_sound::{self, Scope, SystemSound};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -111,6 +112,7 @@ pub struct Capture {
     pub(crate) tx: Sender<Msg>,
     worker: Option<JoinHandle<()>>,
     mic: Option<MicHandle>,
+    system: Option<SystemSound>,
     pub(crate) feeding: Arc<AtomicBool>,
     started: Instant,
     /// Milliseconds after `started` of the newest microphone delivery the worker wrote, plus 1.
@@ -176,6 +178,7 @@ impl Capture {
             tx,
             worker: Some(worker),
             mic: None,
+            system: None,
             feeding: Arc::new(AtomicBool::new(false)),
             started,
             mic_seen,
@@ -198,6 +201,7 @@ impl Capture {
 
     /// Closes the microphone, fixes the WAV header, and returns the file.
     pub fn stop(mut self) -> Result<Finished, CaptureError> {
+        self.system = None;
         if self.mic.is_some() {
             self.drain_tail();
         }
@@ -219,6 +223,36 @@ impl Capture {
 }
 
 impl Capture {
+    /// Starts recording what the computer plays into a new WAV at `path`: only `program` and
+    /// its children where that works, or the whole output. Returns what it records.
+    pub fn start_system(
+        program: Option<u32>,
+        path: PathBuf,
+        sink: EventSink,
+    ) -> Result<(Self, Scope), CaptureError> {
+        let started = Instant::now();
+        let (tx, rx) = mpsc::channel();
+        // The sound opens first, so a computer that has none leaves no empty file.
+        let (system, scope) = system_sound::start(program, tx.clone(), Arc::clone(&sink))?;
+        let mut capture = Self::with_worker(path, sink, tx, rx, true, started)?;
+        capture.system = Some(system);
+        Ok((capture, scope))
+    }
+
+    /// Takes the microphone `device` from now on, in the same file. For a long recording whose
+    /// microphone went away or changed; the time without one is silence.
+    pub fn switch_microphone(
+        &mut self,
+        device: &str,
+        sink: &EventSink,
+    ) -> Result<(), CaptureError> {
+        if let Some(mic) = self.mic.take() {
+            mic.shut_down();
+        }
+        self.mic = Some(HUB.attach(device, &self.tx, sink)?);
+        Ok(())
+    }
+
     /// Waits until the microphone has delivered something after now, so audio the host still
     /// held when the user stopped is in the file instead of being replaced by padding.
     fn drain_tail(&self) {
