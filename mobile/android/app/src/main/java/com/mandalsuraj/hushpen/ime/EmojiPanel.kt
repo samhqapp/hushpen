@@ -98,14 +98,19 @@ private class EmojiSizes(
     val icon: Dp, val circle: Dp,
     /** An emoji that the search found. */
     val found: DpSize,
+    /** How much of the last column shows at the edge before anything is scrolled. */
+    val cut: Float,
 ) {
     companion object {
-        val Phone = EmojiSizes(12.sp, 21.dp, 12.dp, 3.dp, 14.dp, 18.5.dp, 30.dp, DpSize(47.dp, 40.dp))
-        val Pad = EmojiSizes(18.sp, 28.dp, 23.dp, 12.dp, 28.dp, 27.5.dp, 44.dp, DpSize(53.dp, 46.dp))
+        val Phone = EmojiSizes(12.sp, 21.dp, 12.dp, 3.dp, 14.dp, 18.5.dp, 30.dp, DpSize(47.dp, 40.dp), .67f)
+        val Pad = EmojiSizes(18.sp, 28.dp, 23.dp, 12.dp, 28.dp, 27.5.dp, 44.dp, DpSize(53.dp, 46.dp), .26f)
 
         fun of(board: Board) = if (board.metrics.pad == null) Phone else Pad
     }
 }
+
+/** The row along the bottom of a phone is lower than a row of keys. */
+private val CategoryRow = 44.dp
 
 /** An iPad shows its emoji in one size, in as many rows as there is room for. */
 private val PadEmoji = DpSize(62.dp, 60.dp)
@@ -168,9 +173,12 @@ internal fun EmojiPanel(board: Board, model: KeyboardViewModel, emoji: EmojiStat
     val pad = board.metrics.pad != null
     val sizes = EmojiSizes.of(board)
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val room = maxHeight - board.metrics.rowHeight - sizes.titleHeight
+        val bottom = if (pad) board.metrics.rowHeight else minOf(board.metrics.rowHeight, CategoryRow)
+        val room = maxHeight - bottom - sizes.titleHeight
         val rows = (room / if (pad) PadEmoji.height else maxOf(board.metrics.rowHeight * .715f, SmallestEmoji)).let { Math.round(it) }.coerceIn(2, 8)
         val cell = room / rows
+        val lead = if (recent.isEmpty()) sizes.edge else sizes.edge + sizes.sectionGap
+        val step = columnStep(maxWidth - lead, if (pad) PadEmoji.width else cell * 1.19f, sizes.cut)
         val columns = remember(sections, rows) {
             sections.flatMapIndexed { index, section ->
                 val parts = section.items.chunked(rows)
@@ -204,7 +212,7 @@ internal fun EmojiPanel(board: Board, model: KeyboardViewModel, emoji: EmojiStat
                                 column.items.forEach { item ->
                                     EmojiCell(
                                         board, item, tones[item.text] ?: item.text, cell,
-                                        if (column.wide) Modifier.fillMaxWidth().height(cell).padding(horizontal = 9.dp) else Modifier.size(if (pad) PadEmoji.width else cell * 1.19f, cell),
+                                        if (column.wide) Modifier.fillMaxWidth().height(cell).padding(horizontal = 9.dp) else Modifier.size(step, cell),
                                         { model.setEmojiTone(item.text, it) },
                                     ) { pick(board, model, it, learns) }
                                 }
@@ -225,7 +233,8 @@ internal fun EmojiPanel(board: Board, model: KeyboardViewModel, emoji: EmojiStat
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().height(board.metrics.rowHeight).padding(board.metrics.pad?.categories ?: PaddingValues(horizontal = board.metrics.side))) {
+            val places = board.metrics.pad
+            Row(Modifier.fillMaxWidth().height(bottom).padding(places?.categories ?: PaddingValues(horizontal = board.metrics.side))) {
                 KeyCell(
                     board, "Letters", Color.Transparent, weight = if (pad) 1.25f else 1.2f, corner = Alignment.CenterStart.takeIf { pad }, onTap = letters,
                     track = { touch, id ->
@@ -233,12 +242,14 @@ internal fun EmojiPanel(board: Board, model: KeyboardViewModel, emoji: EmojiStat
                         if (awaitLift(touch, id)) letters()
                     },
                 ) { if (pad) KeyLabel("A B C", style.label, sizes.title) else KeyLabel("ABC", style.label, board.metrics.wordSize) }
-                Categories(board, pages, tabs, current, { emoji.page = it }, Modifier.weight(if (pad) 9.25f else 7.7f)) { tab ->
+                Categories(board, pages, tabs, current, { emoji.page = it }, Modifier.weight(if (places != null) 10.15f - places.hide else 7.7f)) { tab ->
                     emoji.page = EmojiPage.Emoji
                     scope.launch { emoji.scroll.scrollToItem(firsts[sections.indexOf(tab)]) }
                 }
-                BackspaceKey(board, weight = 1.1f, lead = 0f, fill = Color.Transparent)
-                if (pad) PadTap(board, "Hide keyboard", R.drawable.f7_keyboard_chevron_compact_down, .9f, Alignment.CenterEnd, Color.Transparent) { board.actions.pad(PadKey.Hide) }
+                BackspaceKey(board, weight = 1.1f, lead = 0f, bare = true)
+                if (places != null) {
+                    PadTap(board, "Hide keyboard", R.drawable.f7_keyboard_chevron_compact_down, places.hide, Alignment.CenterEnd, Color.Transparent, style.icon) { board.actions.pad(PadKey.Hide) }
+                }
             }
         }
     }
@@ -252,13 +263,18 @@ internal fun titleAt(shown: List<LazyListItemInfo>, from: Int, to: Int, width: F
     return minOf(maxOf(start.toFloat(), 0f) + inset, maxOf(end - width - inset, start.toFloat() + inset - width))
 }
 
+/** How far apart the columns stand: about [usual], but always so that [cut] of the last one fits in [width]. A whole one there would look like the end. */
+internal fun columnStep(width: Dp, usual: Dp, cut: Float): Dp = width / (Math.round(width / usual - cut) + cut)
+
 /** The [pages] with pictures come first, then the sections of the emoji that have an icon of their own. */
 @Composable
 private fun Categories(board: Board, pages: List<EmojiPage>, tabs: List<EmojiSection>, current: Int, open: (EmojiPage) -> Unit, modifier: Modifier, go: (EmojiSection) -> Unit) {
     val scroll = rememberScrollState()
     BoxWithConstraints(modifier.fillMaxHeight()) {
-        val pitch = ((maxWidth - CircleReach * 2) / (pages.size + tabs.size)).coerceAtLeast(CategoryPitch)
-        val step = with(LocalDensity.current) { pitch.roundToPx() }
+        // Whole pixels. Rounded up, the icons would not fit by a pixel, and the row would scroll and fade the last one.
+        val density = LocalDensity.current
+        val step = with(density) { maxOf(((maxWidth - CircleReach * 2) / (pages.size + tabs.size)).toPx().toInt(), CategoryPitch.roundToPx()) }
+        val pitch = with(density) { step.toDp() }
         LaunchedEffect(current, step) {
             // The chosen icon comes into view when it is outside.
             val left = current * step
@@ -410,7 +426,7 @@ internal fun RowScope.EmojiField(board: Board, emoji: EmojiState, gifs: Boolean)
                     if (!typing) board.feedback.key()
                     open()
                 }
-                .padding(start = 10.dp),
+                .padding(start = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val hint = if (enabled) style.hint else style.hint.copy(alpha = style.hint.alpha / 2)

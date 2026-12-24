@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -303,7 +304,7 @@ private fun RowScope.MoreKey(board: Board, more: Boolean, flip: () -> Unit, weig
     TapKey(board, if (more) "Symbols" else "More symbols", weight, flip, trail, corner = corner) {
         // Both are smaller than the word in the bottom row of a phone, as Apple's are.
         if (corner == null) KeyLabel(if (more) "123" else "#+=", board.style.label, board.metrics.wordSize * if (more) .91f else .78f, raised = true)
-        else CornerWord(board, if (more) "123" else "#+=", if (more) 1f else .92f)
+        else CornerWord(board, if (more) "123" else "#+=", if (more) 1f else .96f)
     }
 
 @Composable
@@ -313,10 +314,13 @@ private fun RowScope.SymbolsKey(board: Board, model: KeyboardViewModel, state: K
         else CornerWord(board, if (state.symbols) "ABC" else ".?123")
     }
 
-/** A word in the corner of an iPad's key, set a little wider and lower than the font would. */
+/** A word in the corner of an iPad's key, a little lower than the font would set it. */
 @Composable
 private fun CornerWord(board: Board, text: String, part: Float = 1f) =
-    KeyLabel(text, board.style.label, board.metrics.wordSize * part, Modifier.offset(y = 1.dp), spacing = .03.em)
+    KeyLabel(text, board.style.label, board.metrics.wordSize * part, Modifier.offset(y = 1.dp), style = LocalTextStyle.current.merge(Word))
+
+/** With its kerning the font pulls the period of ".?123" under the question mark. */
+private val Word = TextStyle(fontWeight = FontWeight.Medium, letterSpacing = 0.em, fontFeatureSettings = "'kern' 0")
 
 /** Shift and delete are a little narrower than their cell, as Apple's are. */
 private const val SIDE_KEY_SPACE = .1875f
@@ -331,27 +335,32 @@ private val Raised = TextStyle(fontFeatureSettings = "case")
 
 /** [raised] sets a sign as Apple's iPhone does, which leaves only the colon low. An iPad raises none. */
 @Composable
-internal fun KeyLabel(text: String, color: Color, size: TextUnit, modifier: Modifier = Modifier, raised: Boolean = false, spacing: TextUnit = TextUnit.Unspecified) {
+internal fun KeyLabel(text: String, color: Color, size: TextUnit, modifier: Modifier = Modifier, raised: Boolean = false, style: TextStyle = LocalTextStyle.current) {
+    // The font's own bar is far taller than Apple's. This letter is a bar as high as a capital, and Apple's is a little more.
+    val bar = text == "|"
     Text(
-        // The font's bar is far taller than Apple's. This letter is a bar as high as a capital.
-        if (text == "|") "\u01C0" else text,
+        if (bar) "\u01C0" else text,
         modifier,
         color = color,
-        fontSize = size,
+        fontSize = if (bar) size * (if (raised) 1.14f else 1.27f) else size,
         lineHeight = size,
-        letterSpacing = spacing,
-        fontWeight = FontWeight.Normal,
         maxLines = 1,
         softWrap = false,
         overflow = TextOverflow.Clip,
-        style = if (raised && text != ":") LocalTextStyle.current.merge(Raised) else LocalTextStyle.current,
+        style = if (raised && text != ":") style.merge(Raised) else style,
     )
 }
 
 @Composable
 internal fun KeyIcon(board: Board, icon: Int, tint: Color, size: Dp = board.metrics.iconSize) {
     val shown = Thin[icon].takeIf { board.metrics.pad != null } ?: icon
-    Icon(painterResource(shown), contentDescription = null, tint = tint, modifier = Modifier.ink(icon).size(size))
+    // Apple's arrow on "Next" is narrower than the one of the icon library, and its keyboard bigger and taller.
+    val shape = when (icon) {
+        R.drawable.f7_chevron_right, R.drawable.f7_chevron_left -> Modifier.scale(.75f, 1f)
+        R.drawable.f7_keyboard_chevron_compact_down -> Modifier.scale(1.07f, 1.18f)
+        else -> Modifier
+    }
+    Icon(painterResource(shown), contentDescription = null, tint = tint, modifier = Modifier.ink(icon).size(size).then(shape))
 }
 
 /** The lines on an iPad's keys are thinner than on a phone's. */
@@ -378,10 +387,11 @@ private fun emptyEdge(icon: Int) = when (icon) {
     R.drawable.f7_capslock, R.drawable.f7_capslock_fill -> Offset(.066f, .067f)
     R.drawable.ms_mood, R.drawable.ms_mood_fill -> Offset(.104f, .104f)
     R.drawable.f7_mic_fill -> Offset(.215f, .066f)
-    R.drawable.f7_keyboard_chevron_compact_down -> Offset(0f, .082f)
+    // It is drawn bigger than its box.
+    R.drawable.f7_keyboard_chevron_compact_down -> Offset(-.035f, .007f)
     R.drawable.f7_arrow_right -> Offset(.111f, .183f)
     R.drawable.f7_arrow_up -> Offset(.183f, .105f)
-    R.drawable.f7_chevron_left, R.drawable.f7_chevron_right -> Offset(.295f, .136f)
+    R.drawable.f7_chevron_left, R.drawable.f7_chevron_right -> Offset(.346f, .136f)
     R.drawable.f7_checkmark -> Offset(.138f, .142f)
     // Shift, delete and return.
     else -> Offset(.052f, .114f)
@@ -518,8 +528,8 @@ private fun RowScope.CharKey(
         },
         track = { touch, id -> trackChar(board, touch, id, key, hint) },
     ) {
-        // Apple sets these three a little under the line of the others.
-        val line = if (text in ".,_") metrics.baseline - metrics.line(3f) else metrics.baseline
+        // Apple sets these a little under the line of the others.
+        val line = metrics.baseline - metrics.line(if (text in ".,_") 3f else if (text == "|") .8f else 0f)
         KeyLabel(text, style.label, metrics.size(text), Modifier.onLine(line, above = false), raised = true)
         if (hint != null) KeyLabel(hint, style.hint, metrics.hintSize, Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = 4.dp))
     }
@@ -543,8 +553,9 @@ private fun RowScope.PadChar(board: Board, key: KeyText, upper: Boolean, sign: S
         },
         track = { touch, id -> trackChar(board, touch, id, key, null, pull) },
     ) {
-        // Alone on its key a sign is bigger than a letter, and both stand a little under the middle.
-        if (pull == null) KeyLabel(text, style.label, board.metrics.size(text) * if (text[0].isLetterOrDigit()) 1f else 1.2f, Modifier.padding(top = 2.dp))
+        // Alone on its key a sign is bigger than a letter, a tall one only a little, and all stand a little under the middle.
+        val part = if (text[0].isLetterOrDigit()) 1f else if (text in "[]{}") 1.05f else 1.2f
+        if (pull == null) KeyLabel(text, style.label, board.metrics.size(text) * part, Modifier.padding(top = 2.dp))
         else PadLabels(board, text, key in KeyboardLayout.PadStops, pull)
     }
 }
@@ -594,7 +605,7 @@ private fun Modifier.onLine(at: Dp, above: Boolean) = layout { measurable, const
 /** An iPad key that acts when the finger lifts on it. */
 @Composable
 internal fun RowScope.PadTap(
-    board: Board, description: String, icon: Int, weight: Float, corner: Alignment?, fill: Color = board.style.key, onTap: () -> Unit,
+    board: Board, description: String, icon: Int, weight: Float, corner: Alignment?, fill: Color = board.style.key, tint: Color = board.style.label, onTap: () -> Unit,
 ) = KeyCell(
     board,
     description,
@@ -610,7 +621,7 @@ internal fun RowScope.PadTap(
         board.feedback.key()
         if (awaitLift(touch, id)) onTap()
     },
-) { KeyIcon(board, icon, board.style.label) }
+) { KeyIcon(board, icon, tint) }
 
 /**
  * Shift, 123 and #+= act the moment they are touched. The same finger can slide on to a key and
@@ -650,13 +661,14 @@ internal fun RowScope.TapKey(
     )
 }
 
+/** On the emoji page it is [bare]: an icon with no key around it, a little bigger and grayer. */
 @Composable
-internal fun RowScope.BackspaceKey(board: Board, weight: Float = 1.5f, lead: Float = SIDE_KEY_SPACE, fill: Color = board.style.key, corner: Alignment? = null) {
+internal fun RowScope.BackspaceKey(board: Board, weight: Float = 1.5f, lead: Float = SIDE_KEY_SPACE, bare: Boolean = false, corner: Alignment? = null) {
     val style = board.style
     KeyCell(
         board,
         "Backspace",
-        fill,
+        if (bare) Color.Transparent else style.key,
         weight = weight,
         lead = lead,
         corner = corner,
@@ -665,7 +677,12 @@ internal fun RowScope.BackspaceKey(board: Board, weight: Float = 1.5f, lead: Flo
             board.actions.backspace()
         },
         track = { _, id -> trackBackspace(board, id) },
-    ) { pressed -> KeyIcon(board, if (pressed()) R.drawable.f7_delete_left_fill else R.drawable.f7_delete_left, style.label) }
+    ) { pressed ->
+        KeyIcon(
+            board, if (pressed()) R.drawable.f7_delete_left_fill else R.drawable.f7_delete_left,
+            if (bare) style.icon else style.label, board.metrics.iconSize * if (bare) 1.055f else 1f,
+        )
+    }
 }
 
 /** Android draws its own keyboard switch under ours. A hold here covers phones that do not. */
