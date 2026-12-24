@@ -259,6 +259,13 @@ final class FlowUITests: XCTestCase {
         waitForInsertion(in: editor.textFields["editor.first"])
     }
 
+    /// The keyboard's process outlives an app that dies, and iOS does not tell the keyboard that was open there.
+    func testTheKeyboardOfADeadAppTakesNoText() {
+        openEditor()
+        editor.terminate()
+        testKeyboardStopsBackgroundFlowWithoutOpeningTheApp()
+    }
+
     func testTypingWhileTranscribingKeepsTheDictation() {
         openEditor()
         startFromKeyboard()

@@ -77,6 +77,8 @@
   middle.
 - On iPhone and iPad, the question before you delete a dictation or clear the
   history points at the button you tapped.
+- On an iPad, your words arrive in the text field even after another app crashed
+  with the Hushpen keyboard open.
 
 ## 2.7.2
 

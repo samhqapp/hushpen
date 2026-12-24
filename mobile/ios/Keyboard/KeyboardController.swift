@@ -184,7 +184,8 @@ final class KeyboardController: UIInputViewController {
         // The strip's mic hint is our dictation control, so iOS must not draw its own below the keyboard. The flag
         // only reaches the system once the keyboard is attached to the field, so viewDidLoad is too early.
         hasDictationKey = true
-        shareStatus()
+        // UIKit promises the window here, not in viewWillAppear.
+        refresh()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -234,7 +235,8 @@ final class KeyboardController: UIInputViewController {
     }
 
     private func refresh() {
-        guard hostActive, visible else { return }
+        // iOS does not tell a keyboard that its app died. Without a window it leaves the text to the next keyboard.
+        guard hostActive, visible, viewIfLoaded?.window != nil else { return }
         shareStatus()
         model.fullAccess = hasFullAccess
         model.readSettings()
