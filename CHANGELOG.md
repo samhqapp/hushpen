@@ -75,6 +75,8 @@
   line.
 - With large text, the Models page on an iPhone no longer breaks a word in the
   middle.
+- On iPhone and iPad, the question before you delete a dictation or clear the
+  history points at the button you tapped.
 
 ## 2.7.2
 

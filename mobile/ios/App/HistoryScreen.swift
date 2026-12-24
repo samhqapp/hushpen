@@ -195,11 +195,6 @@ struct HistoryDetail: View {
             }
         }
         .safeAreaInset(edge: .bottom) { actions }
-        .confirmationDialog("Delete this dictation?", isPresented: $deleting, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) {
-                Task { await history.delete(entry.id); dismiss() }
-            }
-        } message: { Text("It is removed from this \(deviceKind).") }
         .sensoryFeedback(.success, trigger: copied) { _, now in now }
     }
 
@@ -217,6 +212,11 @@ struct HistoryDetail: View {
             Button(role: .destructive) { deleting = true } label: { Image(systemName: "trash").font(.title3).frame(width: 44, height: 44) }
                 .buttonStyle(.glass).buttonBorderShape(.circle).tint(.red)
                 .accessibilityLabel("Delete")
+                .confirmationDialog("Delete this dictation?", isPresented: $deleting, titleVisibility: .visible) {
+                    Button("Delete", role: .destructive) {
+                        Task { await history.delete(entry.id); dismiss() }
+                    }
+                } message: { Text("It is removed from this \(deviceKind).") }
         }
         .padding(.horizontal, 16).padding(.vertical, 8)
     }

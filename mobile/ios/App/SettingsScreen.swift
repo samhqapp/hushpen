@@ -52,9 +52,6 @@ struct SettingsScreen: View {
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
         .task { onboarding.refresh(); await model.refresh(); await models.refresh() }
         .onChange(of: keepDays) { _, days in Task { await history.prune(keepingDays: days) } }
-        .confirmationDialog("Clear all history?", isPresented: $clearing, titleVisibility: .visible) {
-            Button("Clear History", role: .destructive) { Task { await history.clear() } }
-        } message: { Text("Every dictation is removed from this \(deviceKind). This cannot be undone.") }
     }
 
     /// The rows of a group that hold every word of the search, in their own words or in those of the group.
@@ -128,7 +125,11 @@ struct SettingsScreen: View {
             } label: { RowTitle(title: "Keep History", symbol: "clock") }
             .accessibilityIdentifier("settings.keepHistory")
             .containerValue(\.words, "Keep")
+            // iOS draws the question as a bubble from the view it belongs to.
             Button("Clear History\u{2026}", role: .destructive) { clearing = true }
+                .confirmationDialog("Clear all history?", isPresented: $clearing, titleVisibility: .visible) {
+                    Button("Clear History", role: .destructive) { Task { await history.clear() } }
+                } message: { Text("Every dictation is removed from this \(deviceKind). This cannot be undone.") }
                 .accessibilityIdentifier("settings.clearHistory")
                 .containerValue(\.words, "Clear delete")
         } header: {
