@@ -1,5 +1,6 @@
 package com.mandalsuraj.hushpen.ime
 
+import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.UiAutomation
 import android.content.ClipData
@@ -540,6 +541,20 @@ class KeyboardSmokeTest {
         } finally {
             file.delete()
             instrumentation.runOnMainSync { manager.clearPrimaryClip() }
+        }
+    }
+
+    @Test fun theStickersAreOpenAgainAfterThePicturePicker() {
+        enableKeyboard()
+        openEditor().use {
+            click("Emoji")
+            click("Stickers")
+            click("Add stickers")
+            waitFor("the picker over the keyboard") { find("Add stickers") == null }
+            // The picker's window has to be there before Back can close it.
+            SystemClock.sleep(3_000)
+            instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            waitFor("the stickers") { find("Add stickers") != null }
         }
     }
 

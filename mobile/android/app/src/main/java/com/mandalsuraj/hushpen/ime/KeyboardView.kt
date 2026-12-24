@@ -152,7 +152,8 @@ private fun Keyboard(
     }
     LaunchedEffect(searching) { model.searchKeys(searching) }
     LaunchedEffect(traits.session) {
-        if (!model.backToStickers()) return@LaunchedEffect
+        if (!Stickers.picked) return@LaunchedEffect
+        Stickers.picked = false
         emoji.page = EmojiPage.Stickers
         panel = Panel.Emoji
     }

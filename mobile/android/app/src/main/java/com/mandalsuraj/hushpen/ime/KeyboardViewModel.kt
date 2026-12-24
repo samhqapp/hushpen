@@ -101,7 +101,6 @@ class KeyboardViewModel(
     private var symbolTyped = false
     private var searching = false
     private var shiftAfterSearch = false
-    private var toStickers = false
     private var wanted = false
     private var release: Job? = null
     private var releasing: Job? = null
@@ -301,18 +300,15 @@ class KeyboardViewModel(
         gifs.clear()
     }
 
-    /** Android's picture picker covers the keyboard, which then comes back with the stickers open. */
     fun addStickers() {
         try {
             context.startActivity(Intent(context, StickerPickerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            toStickers = true
         } catch (error: RuntimeException) {
             Log.w("Hushpen", "The picture picker did not open.", error)
             notice("The picture picker did not open.")
         }
     }
 
-    fun backToStickers(): Boolean = toStickers.also { toStickers = false }
     fun setCleanup(enabled: Boolean) = settle { repository.setCleanup(enabled) }
     fun selectPreset(id: String) = settle { repository.selectPreset(id) }
     fun setLanguage(code: String) = settle { repository.updateDictation { it.withLanguage(code) } }
