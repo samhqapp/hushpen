@@ -129,6 +129,8 @@ internal class Gifs(
     private val scope: CoroutineScope,
     private val folder: File,
     private val open: () -> GifSearchInterface,
+    /** False while the keyboard is closed or the search is off. The page's timers still run then, and must ask nothing. */
+    private val allowed: () -> Boolean,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val now: () -> Long = SystemClock::elapsedRealtime,
 ) {
@@ -147,7 +149,8 @@ internal class Gifs(
 
     /** What belongs to one opening of the keyboard. */
     private inner class Visit {
-        val source = lazy(open)
+        private val source = lazy(open)
+        @Volatile private var over = false
         val answers = object : LinkedHashMap<String, GifList>(16, .75f, true) {
             override fun removeEldestEntry(eldest: Map.Entry<String, GifList>) = size > ANSWERS
         }
@@ -158,22 +161,37 @@ internal class Gifs(
         private var busy = 0L
         private var got = 0L
 
-        /** A file is loaded once, also when a tile and the look ahead ask for it at the same time. */
-        suspend fun bytes(url: String): ByteArray = turns.getOrPut(url, ::Mutex).withLock { synchronized(this) { files[url] } ?: load(url) }
+        /** Everything that is asked goes through here, so nothing more is asked after [end]. */
+        fun klipy(): GifSearchInterface = if (over) throw CancellationException("The GIF search has ended.") else source.value
 
-        private fun load(url: String): ByteArray {
+        fun end() {
+            over = true
+            if (source.isInitialized()) scope.launch(io) { (source.value as? AutoCloseable)?.close() }
+        }
+
+        @Synchronized fun kept(url: String): ByteArray? = files[url]
+
+        /** A preview is loaded once, also when a tile and the look ahead ask for it at the same time. */
+        suspend fun preview(url: String): ByteArray = turns.getOrPut(url, ::Mutex).withLock {
+            kept(url) ?: load { it.preview(url) }.also { bytes ->
+                synchronized(this) {
+                    files[url] = bytes
+                    while (files.size > 1 && files.values.sumOf { it.size } > KEPT) files.remove(files.keys.first())
+                }
+            }
+        }
+
+        /** The GIF to send. It is needed once, so it takes no room from the previews. */
+        fun file(url: String): ByteArray = kept(url) ?: load { it.file(url) }
+
+        private fun load(from: (GifSearchInterface) -> ByteArray): ByteArray {
+            val klipy = klipy()
             synchronized(this) { if (loading++ == 0) since = now() }
-            val bytes = try {
-                source.value.file(url)
+            return try {
+                from(klipy).also { synchronized(this) { got += it.size } }
             } finally {
                 synchronized(this) { if (--loading == 0) busy += now() - since }
             }
-            synchronized(this) {
-                got += bytes.size
-                files[url] = bytes
-                while (files.size > 1 && files.values.sumOf { it.size } > KEPT) files.remove(files.keys.first())
-            }
-            return bytes
         }
 
         /** Whether this much loads within [PATIENCE], going by the speed of what was loaded so far. */
@@ -183,7 +201,7 @@ internal class Gifs(
     /** Shows what KLIPY has for [words], or what is popular now. The old results stay for a moment, so a fast answer does not flash. */
     fun show(words: String) {
         val shown = list.value
-        if (words == shown.words && shown.problem == null && (shown.loading || shown.page > 0)) return
+        if (!allowed() || words == shown.words && shown.problem == null && (shown.loading || shown.page > 0)) return
         search?.cancel()
         visit.answers[words]?.let {
             mutableList.value = it
@@ -229,25 +247,23 @@ internal class Gifs(
         }
         return withContext(io) {
             val sharp = gif.sharp?.takeIf { it.bytes > 0u && here.quick(it.bytes.toLong()) }
-            val bytes = here.bytes(checkNotNull(sharp ?: gif.small ?: gif.sharp).url)
+            val bytes = here.file(checkNotNull(sharp ?: gif.small ?: gif.sharp).url)
             folder.mkdirs()
             file.apply { writeBytes(bytes) }
         }
     }
 
-    /** Forgets everything when the keyboard closes. */
+    /** Forgets everything when the keyboard closes or the search is turned off. */
     fun clear() {
         search?.cancel()
         mutableList.value = GifList()
-        val old = visit
-        if (!old.source.isInitialized()) return
+        visit.end()
         visit = Visit()
-        scope.launch(io) { (old.source.value as? AutoCloseable)?.close() }
     }
 
     private fun more() {
         val shown = list.value
-        if (!shown.more || shown.loading || shown.problem != null) return
+        if (!allowed() || !shown.more || shown.loading || shown.problem != null) return
         mutableList.value = shown.copy(loading = true)
         search = scope.launch { load(shown.words, shown.page + 1, shown.tiles) }
     }
@@ -258,7 +274,7 @@ internal class Gifs(
             val (next, more) = withContext(io) {
                 val wait = free - now()
                 if (wait > 0) throw GifException.Busy((wait / 1000 + 1).toUInt())
-                val answer = here.source.value.page(words, page.toUInt())
+                val answer = here.klipy().page(words, page.toUInt())
                 answer.gifs.map { GifTile(it, blur(it.blur)) } to answer.more
             }
             GifList(words, (before + next).distinctBy { it.gif.id }, page, more && page < PAGES).also { here.answers[words] = it }
@@ -273,9 +289,11 @@ internal class Gifs(
     private suspend fun preview(gif: Gif): ByteArray? {
         val file = gif.preview ?: gif.small ?: return null
         val here = visit
+        here.kept(file.url)?.let { return it }
+        if (!allowed()) return null
         return withContext(previews) {
             try {
-                here.bytes(file.url)
+                here.preview(file.url)
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {

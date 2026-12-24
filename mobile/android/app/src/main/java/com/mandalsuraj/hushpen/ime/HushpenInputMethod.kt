@@ -191,7 +191,6 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         if (life.currentState.isAtLeast(Lifecycle.State.STARTED)) life.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
         model.clipboard.trim()
         Stickers.trim()
-        model.gifs.clear()
         model.closeInput()
         receipt = null
         super.onFinishInputView(finishingInput)

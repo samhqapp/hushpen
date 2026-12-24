@@ -545,6 +545,7 @@ class KeyboardSmokeTest {
             return GifPage(List(24) { Gif("$query$it", "${query.ifEmpty { "Popular" }} $it", 8u, 6u, null, file, file, null) }, more = false)
         }
 
+        override fun preview(url: String) = Film
         override fun file(url: String) = Film
 
         override fun close() {

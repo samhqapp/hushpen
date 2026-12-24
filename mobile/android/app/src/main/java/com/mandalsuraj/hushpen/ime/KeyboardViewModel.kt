@@ -35,6 +35,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -74,7 +76,7 @@ class KeyboardViewModel(
     private val mutablePartial = MutableStateFlow("")
     val partial = mutablePartial.asStateFlow()
     val clipboard = ClipboardHub(context, viewModelScope) { prefs.value }
-    internal val gifs = Gifs(viewModelScope, ClipboardProvider.gifs(context), { checkNotNull(GifSource.open)() })
+    internal val gifs = Gifs(viewModelScope, ClipboardProvider.gifs(context), { checkNotNull(GifSource.open)() }, { inputOpen && prefs.value.gifs })
     private val mutableSending = MutableStateFlow<String?>(null)
 
     /** The GIF that still loads before it goes to the app. */
@@ -143,6 +145,7 @@ class KeyboardViewModel(
         }
         viewModelScope.launch { repository.speechSources.collect { if (wanted) warm() } }
         viewModelScope.launch { repository.loadedSpeech.collect { warmer.invalidate(it) } }
+        viewModelScope.launch { prefs.map { it.gifs }.distinctUntilChanged().collect { if (!it) endGifs() } }
         viewModelScope.launch {
             for ((owner, event) in events) {
                 if (owner !== machine || !accepts(event, owner.snapshot(now()).state)) continue
@@ -185,8 +188,7 @@ class KeyboardViewModel(
     fun closeInput() {
         if (!inputOpen && machine == null) return
         insert = null
-        delivery?.cancel()
-        mutableSending.value = null
+        endGifs()
         wanted = false
         warmer.clear()
         deadline?.cancel()
@@ -288,6 +290,12 @@ class KeyboardViewModel(
             }
             mutableSending.value = null
         }
+    }
+
+    private fun endGifs() {
+        delivery?.cancel()
+        mutableSending.value = null
+        gifs.clear()
     }
 
     /** Android's picture picker covers the keyboard, which then comes back with the stickers open. */

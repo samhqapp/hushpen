@@ -29,6 +29,7 @@ class GifsTest {
     private val asked = mutableListOf<String>()
     private val loaded = mutableListOf<String>()
     private var problem: Exception? = null
+    private var allowed = true
     private var clock = 0L
     private var pace = 0L
     private var closed = 0
@@ -50,6 +51,8 @@ class GifsTest {
             return GifPage(List(24) { gif("$query-$page-$it") }, more = true)
         }
 
+        override fun preview(url: String) = file(url)
+
         override fun file(url: String): ByteArray {
             loaded += url
             clock += pace
@@ -61,7 +64,7 @@ class GifsTest {
         }
     }
 
-    private fun TestScope.gifs(folder: File = temporary.newFolder()) = Gifs(backgroundScope, folder, { klipy }, network) { clock }
+    private fun TestScope.gifs(folder: File = temporary.newFolder()) = Gifs(backgroundScope, folder, { klipy }, { allowed }, network) { clock }
 
     /** Lets the search and the network finish. */
     private fun TestScope.settle() = repeat(6) {
@@ -176,6 +179,44 @@ class GifsTest {
         assertEquals("2 files of 1000 bytes took 100 ms.", "x20000/sharp", sent(20_000))
         assertEquals("x40000/small", sent(40_000))
         assertEquals("KLIPY did not say how large it is.", "x0/small", sent(0))
+    }
+
+    @Test fun aSentGifTakesNoRoomFromThePreviews() = runTest {
+        val gifs = gifs()
+        val plain = gif("plain").copy(preview = null)
+        launch { gifs.movie(plain) }
+        settle()
+        launch { gifs.file(plain) }
+        settle()
+        assertEquals("Its preview is the GIF to send.", listOf("plain/small"), loaded)
+        repeat(2) { launch { gifs.file(gif("cat")) } }
+        settle()
+        assertEquals(listOf("plain/small", "cat/small", "cat/small"), loaded)
+    }
+
+    @Test fun nothingIsAskedOnceTheKeyboardClosedOrTheSearchIsOff() = runTest {
+        val gifs = gifs()
+        gifs.show("cat")
+        settle()
+        val seen = gifs.list.value.tiles.first().gif
+        launch { gifs.ahead(3) }
+        runCurrent()
+        gifs.show("dog")
+        runCurrent()
+        // The previews and the search wait for the network here.
+        allowed = false
+        gifs.clear()
+        settle()
+        gifs.show("a late timer")
+        launch { gifs.movie(seen) }
+        settle()
+        assertEquals(listOf("cat 1"), asked)
+        assertEquals(emptyList<String>(), loaded)
+        assertEquals(GifList(), gifs.list.value)
+        allowed = true
+        gifs.show("dog")
+        settle()
+        assertEquals("dog-1-0", gifs.list.value.tiles.first().gif.id)
     }
 
     @Test fun aSentGifIsDeletedAndTheClosedKeyboardForgetsAll() = runTest {

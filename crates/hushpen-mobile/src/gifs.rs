@@ -11,7 +11,8 @@ use std::sync::Arc;
 const API: &str = "https://api.klipy.com/api/v1";
 const PAGE_BYTES: u64 = 1024 * 1024;
 const FILE_BYTES: u64 = 8 * 1024 * 1024;
-/// A preview above this size is too slow for a tile. The next smaller one takes its place.
+/// A preview above this size is too slow for a tile. The next smaller one takes its place, and one
+/// that turns out larger than KLIPY said is not loaded to its end.
 const PREVIEW_BYTES: u32 = 600 * 1024;
 const BLUR: &str = "data:image/jpeg;base64,";
 
@@ -104,18 +105,27 @@ impl GifSearch {
         parse(&body(self.client.get(&url, &fields, None, PAGE_BYTES))?)
     }
 
-    /// Loads a preview or a GIF. The URL comes from a page and stays as it is.
+    /// Loads the picture of a tile. The URL comes from a page and stays as it is.
+    pub fn preview(&self, url: String) -> Result<Vec<u8>, GifError> {
+        self.load(&url, PREVIEW_BYTES.into())
+    }
+
+    /// Loads a GIF to send.
     pub fn file(&self, url: String) -> Result<Vec<u8>, GifError> {
-        match body(self.client.get(&url, &[], None, FILE_BYTES)) {
+        self.load(&url, FILE_BYTES)
+    }
+}
+
+impl GifSearch {
+    fn load(&self, url: &str, most: u64) -> Result<Vec<u8>, GifError> {
+        match body(self.client.get(url, &[], None, most)) {
             Ok(bytes) if is_picture(&bytes) => Ok(bytes),
             // A file that is gone says nothing about the key.
             Ok(_) | Err(GifError::Refused) => Err(GifError::Failed),
             Err(error) => Err(error),
         }
     }
-}
 
-impl GifSearch {
     fn at(api: &str, key: &str, hosts: Policy) -> Result<Arc<Self>, MobileError> {
         let fits = (8..=128).contains(&key.len())
             && key
@@ -370,6 +380,23 @@ mod tests {
             GifError::Failed
         );
         assert_eq!(server.seen().len(), 4);
+    }
+
+    #[test]
+    fn a_preview_larger_than_klipy_said_is_not_loaded() {
+        let server = TestServer::start(|request, stream| {
+            let more = usize::from(request.path == "/large.webp");
+            let mut body = b"RIFF\x10\0\0\0WEBPVP8X".to_vec();
+            body.resize(PREVIEW_BYTES as usize + more, 0);
+            respond(stream, "200 OK", &[], &body);
+        });
+        let gifs = search(&server);
+        assert!(gifs.preview(server.url("/fits.webp")).is_ok());
+        assert_eq!(
+            gifs.preview(server.url("/large.webp")).unwrap_err(),
+            GifError::Failed
+        );
+        assert!(gifs.file(server.url("/large.webp")).is_ok());
     }
 
     #[test]
