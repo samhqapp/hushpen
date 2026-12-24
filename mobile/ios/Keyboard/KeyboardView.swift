@@ -114,6 +114,8 @@ private struct Strip: View {
                 Spacer(minLength: 0)
                 Part(order: 2) { if model.leftHanded { left } else { right } }
             }
+            // Two lines of text are a little taller than a button and would push it over the top edge of the keyboard.
+            .frame(maxHeight: .infinity)
         }
     }
 
