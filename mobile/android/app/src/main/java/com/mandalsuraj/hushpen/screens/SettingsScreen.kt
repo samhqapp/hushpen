@@ -62,7 +62,7 @@ fun SettingsScreen(model: SettingsViewModel, onboarding: OnboardingViewModel, ac
             link("Remote Devices", words = "computer desktop pair", icon = R.drawable.f7_desktopcomputer, open = open == Screen.Remote) { onOpen(Screen.Remote) }
         }
         section("Cleanup", "Rules always run on this $device. The preset guides the cleanup model.") {
-            toggle("AI Cleanup", cleanup, if (available) "Uses the system model first." else "Uses a downloaded cleanup model. Choose one in Models.", icon = R.drawable.f7_wand_stars) { model.setCleanup(it) }
+            toggle("AI Cleanup", cleanup, if (available) "Uses the system model first." else "Uses a downloaded cleanup model. Choose one in Models.", icon = R.drawable.f7_text_badge_checkmark) { model.setCleanup(it) }
             link("Preset", presets.firstOrNull { it.id == dictation.profile }?.name, words = "style prompt", icon = R.drawable.f7_text_quote, open = open == Screen.Presets) { onOpen(Screen.Presets) }
             toggle("Tidy with Rules", dictation.rules, "Removes fillers and repeats, adds capitals and periods", icon = R.drawable.f7_textformat) { on -> model.updateDictation { it.copy(rules = on) } }
             toggle(
