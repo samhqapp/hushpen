@@ -168,7 +168,7 @@ class GroupScope internal constructor() {
         val anchor = remember { Anchor() }
         val done = rememberFlash()
         var asking by remember { mutableStateOf(false) }
-        ListRow(title, Modifier.anchor(anchor).clickable(enabled = enabled, role = Role.Button) { asking = true }, titleColor = ios.red, enabled = enabled || done.on) {
+        ListRow(title, Modifier.clickable(enabled = enabled, role = Role.Button) { asking = true }, titleColor = ios.red, atTitle = Modifier.anchor(anchor), enabled = enabled || done.on) {
             if (done.on) ReadyMark("Done")
         }
         IosConfirm(asking, anchor, question, message, action, { scope.launch { if (onConfirm().await()) done.show() } }) { asking = false }
@@ -241,7 +241,7 @@ private fun groupShape(index: Int, count: Int): Shape {
 
 /**
  * Apple's row: 52 high, 17 point text, and small gray text under it when a fact needs it. The narrow list half of a split view leaves that text
- * out, as Apple's does. [atEnd] is for the value and the control.
+ * out, as Apple's does. [atTitle] is for the title's own words, [atEnd] for the value and the control.
  */
 @Composable
 fun ListRow(
@@ -260,6 +260,7 @@ fun ListRow(
     enabled: Boolean = true,
     value: String? = null,
     valueGap: Dp = 7.dp,
+    atTitle: Modifier = Modifier,
     atEnd: Modifier = Modifier,
     below: (@Composable ColumnScope.() -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
@@ -273,7 +274,7 @@ fun ListRow(
             }
             Layout({
                 // Android never ends a line behind a hyphen by itself: without the invisible space "One-Handed" would break inside "Handed".
-                Text(title.replace("-", "-\u200B"), color = titleColor, fontWeight = titleWeight, maxLines = titleLines, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { text = AnnotatedString(title) })
+                Text(title.replace("-", "-\u200B"), color = titleColor, fontWeight = titleWeight, maxLines = titleLines, overflow = TextOverflow.Ellipsis, modifier = atTitle.semantics { text = AnnotatedString(title) })
                 if (!detail.isNullOrEmpty() && !frame.list) Text(detail, style = MaterialTheme.typography.bodyMedium, color = detailColor, maxLines = detailLines, overflow = TextOverflow.Ellipsis)
                 if (value != null) Text(value, color = LocalIos.current.secondary, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = atEnd.layoutId(ValueId).padding(end = if (trailing == null) 0.dp else valueGap))
                 Row(atEnd, verticalAlignment = Alignment.CenterVertically) { trailing?.invoke(this) }

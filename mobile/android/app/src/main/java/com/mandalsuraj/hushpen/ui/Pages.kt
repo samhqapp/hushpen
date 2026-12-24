@@ -436,9 +436,9 @@ fun noResults(query: String) = Empty(R.drawable.f7_search, "No Results for \"${q
 @Composable
 fun EmptyText(empty: Empty, modifier: Modifier = Modifier) {
     val ios = LocalIos.current
-    Column(modifier.fillMaxWidth().padding(horizontal = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(painterResource(empty.icon), contentDescription = null, tint = ios.secondary, modifier = Modifier.size(56.dp))
-        Text(empty.title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp))
-        Text(empty.text, style = MaterialTheme.typography.bodyMedium, color = ios.secondary, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
+    Column(modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(painterResource(empty.icon), contentDescription = null, tint = ios.secondary, modifier = Modifier.size(47.dp))
+        Text(empty.title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 18.5.dp))
+        Text(empty.text, fontSize = 20.sp, lineHeight = 25.sp, color = ios.secondary, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 3.5.dp))
     }
 }
