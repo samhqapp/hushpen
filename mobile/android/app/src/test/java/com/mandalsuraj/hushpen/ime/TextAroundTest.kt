@@ -90,6 +90,25 @@ class TextAroundTest {
     }
 
     @Test
+    fun aFieldThatStartsAgainWithAnOldPlaceIsCorrectedByItsText() {
+        // Up to Android 12, when an app sets a text and when it clears one: the right place comes first, the old one after it.
+        for ((now, old) in listOf("Previous text" to 0, "" to 13)) {
+            val text = TextAround().apply { reported(now.length, now.length); open(old, old, old = true) }
+            text.learnBefore(now, text.change)
+            assertEquals(now.length, text.start)
+            text.typed("!")
+            text.reported(now.length + 1, now.length + 1)
+            assertEquals("$now!", text.before(64))
+        }
+        val selected = TextAround().apply { open(3, 8, old = true) }
+        selected.learnBefore("abc", selected.change)
+        assertTrue(selected.selected)
+        val silent = TextAround().apply { open(-1, -1, old = true) }
+        silent.learnBefore("abc", silent.change)
+        assertEquals("An app without a cursor gets none.", -1, silent.start)
+    }
+
+    @Test
     fun aPieceThatTheAppRefusedIsNoticed() {
         // The field had room for two more letters, not for the emoji behind them.
         val text = around("ab")

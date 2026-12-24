@@ -26,6 +26,9 @@ internal class TextAround {
     /** False while the app may still refuse what the last keys did, such as an emoji too many for a full field. */
     val settled get() = passed.isEmpty()
 
+    /** The cursor may already be somewhere else than the field said when it started. */
+    private var old = false
+
     /** [whole] when the text goes to the edge of the field, so there is no more to ask for. */
     private class Side(val text: String, val whole: Boolean) {
         /** An app can send less than there is, so a side that runs empty does not have to be at the [edge]. */
@@ -40,7 +43,11 @@ internal class TextAround {
 
     /** The app's answer to a question for [ASK] characters, asked when [change] was [since]. */
     fun learnBefore(answer: CharSequence?, since: Int) {
-        if (since == change) left = side(answer)
+        if (since != change) return
+        // All the text before the cursor is as long as its place.
+        // shortcut: with ASK characters or more before it an old place stays until the app's next report, ask the app for the place when Undo fails there
+        if (old && start >= 0 && !selected && answer != null && answer.length < ASK) open(answer.length, answer.length)
+        left = side(answer)
     }
 
     fun learnAfter(answer: CharSequence?, since: Int) {
@@ -50,15 +57,16 @@ internal class TextAround {
     /** Without a cursor position no later change can be noticed, so nothing is kept. */
     private fun side(answer: CharSequence?) = if (start < 0 || answer == null) null else Side(answer.toString(), answer.length < ASK)
 
-    fun open(start: Int, end: Int) {
+    fun open(start: Int, end: Int, old: Boolean = false) {
         this.start = start
         this.end = end
+        this.old = old
         change++
         doubt()
         passed.clear()
     }
 
-    fun forget() = open(start, end)
+    fun forget() = open(start, end, old)
 
     /** The text has to be asked for again. The cursor and what the app still has to confirm stay. */
     fun doubt() {

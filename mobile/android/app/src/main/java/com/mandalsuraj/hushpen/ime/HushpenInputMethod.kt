@@ -5,6 +5,7 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.ComponentCallbacks2
 import android.content.Intent
+import android.os.Build
 import android.os.SystemClock
 import android.inputmethodservice.InputMethodService
 import android.text.InputType
@@ -145,9 +146,11 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
     override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         receipt = null
-        around.open(attribute.initialSelStart, attribute.initialSelEnd)
+        // Up to Android 12 a field that starts again can describe itself as it was before the app changed its text.
+        val old = restarting && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+        around.open(attribute.initialSelStart, attribute.initialSelEnd, old)
         // Many apps send the text around the cursor along, so there is nothing to ask for.
-        if (readable(attribute)) {
+        if (!old && readable(attribute)) {
             val given = EditorInfoCompat.getInitialTextBeforeCursor(attribute, TextAround.ASK, 0)
             if (given?.length == minOf(around.start, around.end, TextAround.ASK)) around.learnBefore(given, around.change)
             around.learnAfter(EditorInfoCompat.getInitialTextAfterCursor(attribute, TextAround.ASK, 0), around.change)
