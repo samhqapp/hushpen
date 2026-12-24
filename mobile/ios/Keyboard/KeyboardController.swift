@@ -142,6 +142,9 @@ final class KeyboardController: UIInputViewController {
         host.didMove(toParent: self)
     }
 
+    /// iOS keeps the input view of a closed keyboard in memory for good, so it must not hold the keys: 2 to 3 MB each time.
+    isolated deinit { viewIfLoaded?.subviews.forEach { $0.removeFromSuperview() } }
+
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         visible = true

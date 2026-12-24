@@ -676,7 +676,8 @@ private final class KeyTouchView: UIView {
 
 /// A clear UIKit button over the globe key: iOS needs the touch events to switch on a tap and list the keyboards on a hold.
 private struct GlobeTouch: UIViewRepresentable {
-    let controller: KeyboardController?
+    /// Weak, because the controller owns this view: neither would ever leave memory.
+    weak var controller: KeyboardController?
 
     func makeUIView(context: Context) -> UIButton {
         let button = UIButton(type: .custom)

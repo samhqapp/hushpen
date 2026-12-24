@@ -79,6 +79,8 @@
   history points at the button you tapped.
 - On an iPad, your words arrive in the text field even after another app crashed
   with the Hushpen keyboard open.
+- The iPhone and iPad keyboard frees its memory when it closes. Before, it grew
+  by **2 to 3 MB** each time you opened it in an app.
 
 ## 2.7.2
 
