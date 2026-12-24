@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.Density
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -65,6 +66,15 @@ class KeyboardPartsTest {
         assertEquals("Getting ready", voiceState(KeyboardState(voice = Voice.Loading)))
         assertEquals("Loading the model", voiceState(KeyboardState(phase = "transcribing", voice = Voice.Loading)))
         assertEquals("Off in password fields", voiceState(KeyboardState(canDictate = false)))
+    }
+
+    @Test fun aSelectedPasswordIsNeitherSpokenNorEdited() {
+        val password = KeyboardState(hasSelection = true, canDictate = false)
+        for (tool in listOf(ToolbarItem.ReadAloud, ToolbarItem.Edit)) {
+            assertTrue(tool.enabled(password.copy(canDictate = true)))
+            assertFalse(tool.enabled(password))
+        }
+        assertTrue("What already speaks can be stopped there.", ToolbarItem.ReadAloud.enabled(password.copy(speaking = true)))
     }
 
     @Test fun theSearchTypesIntoItsFieldAndNeverIntoTheApp() {

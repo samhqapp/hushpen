@@ -165,7 +165,7 @@ internal class ToolDrag(private val scope: CoroutineScope) {
 internal fun ToolbarItem.enabled(state: KeyboardState): Boolean = when (this) {
     ToolbarItem.Undo -> state.canUndo
     ToolbarItem.Edit -> state.hasSelection && state.canDictate
-    ToolbarItem.ReadAloud -> state.canSpeak && (state.hasSelection || state.speaking)
+    ToolbarItem.ReadAloud -> state.canSpeak && (state.speaking || state.hasSelection && state.canDictate)
     else -> true
 }
 

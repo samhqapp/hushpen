@@ -394,7 +394,8 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         model.setUndo(false)
     }
 
-    override fun selectedText(): String = if (selecting()) currentInputConnection?.getSelectedText(0)?.toString().orEmpty() else ""
+    override fun selectedText(): String =
+        if (readable(currentInputEditorInfo) && selecting()) currentInputConnection?.getSelectedText(0)?.toString().orEmpty() else ""
 
     override fun replaceSelection(original: String, text: String): Boolean =
         selectedText() == original && insert(text, joined = false)
