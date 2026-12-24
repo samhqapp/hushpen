@@ -250,11 +250,24 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
     /** Only an app that does not say where its cursor is gets asked. */
     private fun selecting(): Boolean = if (around.start < 0) !currentInputConnection?.getSelectedText(0).isNullOrEmpty() else around.selected
 
+    /**
+     * Every change is noted before it is sent. Up to Android 13 a text field of Hushpen itself says where its cursor is
+     * while the call still runs, and a change noted after that would count twice.
+     */
+    private fun commit(text: String): Boolean {
+        around.typed(text)
+        return currentInputConnection?.commitText(text, 1) == true
+    }
+
+    private fun delete(units: Int) {
+        around.deleted(units)
+        currentInputConnection?.deleteSurroundingText(units, 0)
+    }
+
     private fun type(text: String): Boolean {
         receipt = null
         lastSpace = 0L
-        val sent = currentInputConnection?.commitText(text, 1) == true
-        if (sent) around.typed(text)
+        val sent = commit(text)
         model.typed(text)
         follow()
         return sent
@@ -269,15 +282,12 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         val before = if (quick) sureBefore(2)?.takeLast(2) else null
         if (before != null && before.length == 2 && before[1] == ' ' && before[0].isLetterOrDigit()) {
             connection.beginBatchEdit()
-            connection.deleteSurroundingText(1, 0)
-            connection.commitText(". ", 1)
+            delete(1)
+            commit(". ")
             connection.endBatchEdit()
-            around.deleted(1)
-            around.typed(". ")
             lastSpace = 0L
         } else {
-            connection.commitText(" ", 1)
-            around.typed(" ")
+            commit(" ")
             lastSpace = now
         }
         model.typed(" ")
@@ -290,17 +300,16 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         val connection = currentInputConnection ?: return
         when {
             currentInputEditorInfo?.inputType == InputType.TYPE_NULL -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
-            selecting() -> {
-                connection.commitText("", 1)
-                around.typed("")
-            }
+            selecting() -> commit("")
             else -> {
                 val known = textBefore(TextAround.CHARACTER)?.takeLast(TextAround.CHARACTER)
                 val before = if (known != null && hasLongCharacters(known)) sureBefore(TextAround.CHARACTER) else known
                 // Some fields wait for this call also when nothing is before the cursor, such as the boxes of a code.
                 val units = before?.let { lastCharacter(it).length.coerceAtLeast(1) }
-                if (units == null) connection.deleteSurroundingTextInCodePoints(1, 0) else connection.deleteSurroundingText(units, 0)
-                if (units == null) around.forget() else around.deleted(units)
+                if (units != null) delete(units) else {
+                    around.forget()
+                    connection.deleteSurroundingTextInCodePoints(1, 0)
+                }
             }
         }
         model.setUndo(false)
@@ -313,8 +322,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         if (word.isEmpty()) return backspace()
         receipt = null
         lastSpace = 0L
-        currentInputConnection?.deleteSurroundingText(word.length, 0)
-        around.deleted(word.length)
+        delete(word.length)
         model.setUndo(false)
         follow()
     }
@@ -398,10 +406,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         when {
             allowAction && !info.actionLabel.isNullOrEmpty() -> currentInputConnection?.performEditorAction(info.actionId)
             allowAction && action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED -> currentInputConnection?.performEditorAction(action)
-            else -> if (currentInputConnection?.commitText("\n", 1) == true) {
-                around.typed("\n")
-                follow()
-            }
+            else -> if (commit("\n")) follow()
         }
         model.setUndo(false)
     }
@@ -431,15 +436,13 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
     private fun insertDictation(spoken: String): Boolean = insert(spoken, joined = true)
 
     private fun insert(spoken: String, joined: Boolean): Boolean {
-        val connection = currentInputConnection ?: return false
         val before = textBefore(RECEIPT)?.takeLast(RECEIPT).orEmpty()
         val replaced = selectedText()
         val text = if (joined) spaced(spoken, before, replaced) else spoken
         val start = minOf(around.start, around.end)
         val certain = start >= 0 && text.isNotEmpty() && (!around.selected || replaced.isNotEmpty())
         receipt = null
-        if (!connection.commitText(text, 1)) return false
-        around.typed(text)
+        if (!commit(text)) return false
         if (certain) receipt = InsertReceipt(text, start + text.length, before, replaced)
         model.setUndo(receipt != null)
         follow()
