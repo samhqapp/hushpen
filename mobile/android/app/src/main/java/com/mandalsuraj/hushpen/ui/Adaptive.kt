@@ -273,7 +273,7 @@ private fun Sidebar(tabs: List<TabItem>, part: () -> Float, over: Boolean, onClo
             .padding(horizontal = 10.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
-        GlassButton(R.drawable.tabs_top, "Hide Sidebar", Modifier.align(Alignment.End), onClick = onClose)
+        CompositionLocalProvider(LocalIos provides ios.beside()) { GlassButton(R.drawable.tabs_top, "Hide Sidebar", Modifier.align(Alignment.End), onClick = onClose) }
         Spacer(Modifier.height(19.dp))
         tabs.forEach { tab ->
             Row(
@@ -303,7 +303,8 @@ fun SplitView(list: (@Composable () -> Unit)?, page: @Composable () -> Unit) {
     val pane = frame.copy(side = 16.dp, top = if (alone) BarRow + BarGap else 0.dp, pane = true, capsule = 0.dp)
     Row(Modifier.fillMaxSize()) {
         if (list != null) {
-            CompositionLocalProvider(LocalPageFrame provides pane.copy(inset = 16.dp, list = true), LocalIos provides if (alone) ios.beside() else ios) {
+            // The open row takes its gray from what it lies on.
+            CompositionLocalProvider(LocalPageFrame provides pane.copy(inset = 16.dp, list = true), LocalIos provides if (alone) ios.beside() else ios.copy(sideChosen = ios.pressed)) {
                 Box(Modifier.width(SideWidth).fillMaxHeight()) { list() }
             }
             if (!alone) Box(Modifier.width(1.dp).fillMaxHeight().background(ios.separator))

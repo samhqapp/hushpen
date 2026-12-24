@@ -39,7 +39,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -222,7 +221,7 @@ fun WithActions(shown: Boolean, actions: @Composable RowScope.() -> Unit, page: 
         CompositionLocalProvider(LocalPageFrame provides if (shown) frame.copy(bottom = ActionSize + lift) else frame, page)
         AnimatedVisibility(shown, Modifier.align(Alignment.BottomCenter), slideInVertically { it } + fadeIn(), slideOutVertically { it } + fadeOut()) {
             Row(
-                Modifier.navigationBarsPadding().padding(start = CardSide, end = CardSide, bottom = lift).widthIn(max = 420.dp).fillMaxWidth(),
+                Modifier.navigationBarsPadding().padding(start = CardSide, end = CardSide, bottom = lift).fillMaxWidth(),
                 Arrangement.spacedBy(12.dp), Alignment.CenterVertically, content = actions,
             )
         }
@@ -304,7 +303,7 @@ private fun Page(
             Box(Modifier.zIndex(1f)) {
                 SearchBar(
                     // Beside a list with a search of its own, the field says what it searches.
-                    search, if (frame.pane && !frame.list) "Search $title" else "Search", open, glass = open || stays && (under || frame.list), bar, { part },
+                    search, if (frame.pane && !frame.list) "Search $title" else "Search", open, glass = open || frame.list || stays && under, bar, { part },
                     rest = {
                         val place = with(density) { (BarRoom + tall).toPx() } - list.offset() + (list.band?.down ?: 0f)
                         if (stays) max(place, with(density) { BarRoom.toPx() }) else place

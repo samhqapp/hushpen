@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
@@ -80,7 +81,6 @@ import com.mandalsuraj.hushpen.ui.LocalPageFrame
 import com.mandalsuraj.hushpen.ui.MainButton
 import com.mandalsuraj.hushpen.ui.MenuItem
 import com.mandalsuraj.hushpen.ui.Notices
-import com.mandalsuraj.hushpen.ui.RowLine
 import com.mandalsuraj.hushpen.ui.Search
 import com.mandalsuraj.hushpen.ui.SignSize
 import com.mandalsuraj.hushpen.ui.WithActions
@@ -254,10 +254,11 @@ fun EntryScreen(model: HistoryViewModel, id: String, models: List<Model>, onBack
             val side = Modifier.padding(horizontal = LocalPageFrame.current.side)
             if (changed) IosSegments(listOf(false to "Cleaned Up", true to "Original"), original, { original = it }, side.padding(top = 22.5.dp, bottom = 29.5.dp).fillMaxWidth())
             else Spacer(Modifier.height(12.dp))
-            Card(side) {
-                SelectionContainer(Modifier.padding(vertical = 4.dp)) { Text(shown, fontSize = 20.sp, lineHeight = 26.sp, modifier = Modifier.testTag("history.text")) }
-                Box(Modifier.padding(vertical = 12.dp)) { RowLine(0.dp, 0.dp) }
-                Text(entry.facts(took = true), style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary)
+            Card(side, inset = LocalPageFrame.current.inset) {
+                SelectionContainer(Modifier.padding(top = 7.dp, bottom = 16.dp)) { Text(shown, fontSize = 20.sp, lineHeight = 25.sp, modifier = Modifier.testTag("history.text")) }
+                // A line between two texts is finer and darker than one between two rows.
+                Box(Modifier.fillMaxWidth().height(with(LocalDensity.current) { 1.toDp() }).background(if (LocalIos.current.dark) Color(0x99545458) else Color(0x4A3C3C43)))
+                Text(entry.facts(took = true), style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary, modifier = Modifier.padding(top = 15.dp, bottom = 7.dp))
             }
             GroupFooter(
                 if (original && changed) "Exactly what the speech model heard." else if (entry.cleanup == "used") "Cleaned up with a model." else "Cleaned up with rules.",

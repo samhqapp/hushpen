@@ -378,14 +378,14 @@ internal fun PlainField(
 
 /** A white card for content that is not a list of rows. */
 @Composable
-fun Card(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+fun Card(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, inset: Dp = 16.dp, content: @Composable ColumnScope.() -> Unit) {
     Column(
         modifier
             .fillMaxWidth()
             .clip(CardShape)
             .background(LocalIos.current.item)
             .then(if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick))
-            .padding(16.dp),
+            .padding(horizontal = inset, vertical = 16.dp),
         content = content,
     )
 }
