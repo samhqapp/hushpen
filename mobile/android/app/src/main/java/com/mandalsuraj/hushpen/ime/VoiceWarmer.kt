@@ -3,6 +3,7 @@ package com.mandalsuraj.hushpen.ime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 enum class Voice { Cold, Loading, Ready, Unavailable }
@@ -32,7 +33,8 @@ internal class VoiceWarmer(
     private var current: SpeechSource? = null
     private var voice = Voice.Cold
 
-    fun warm(source: SpeechSource, refusal: String?) {
+    /** The model in [loaded] is most likely still in memory. It counts as ready, and only a check that takes longer shows. */
+    fun warm(source: SpeechSource, refusal: String?, loaded: String? = null) {
         if (refusal == null && source == current && (voice == Voice.Loading || voice == Voice.Ready)) return
         val previous = job
         clear()
@@ -40,8 +42,12 @@ internal class VoiceWarmer(
         current = source
         if (source.remote) return show(Voice.Ready)
         val token = generation
-        show(Voice.Loading)
+        show(if (loaded == source.model) Voice.Ready else Voice.Loading)
         job = scope.launch {
+            val slow = launch {
+                delay(CHECK)
+                show(Voice.Loading)
+            }
             previous?.join()
             settle()
             val route = try {
@@ -51,15 +57,18 @@ internal class VoiceWarmer(
             } catch (error: Exception) {
                 if (token == generation) show(Voice.Unavailable, error.message ?: "The speech model did not load.")
                 return@launch
+            } finally {
+                slow.cancel()
             }
             if (token != generation) return@launch
             if (route == SpeechRoute.Local(source.model)) show(Voice.Ready) else clear()
         }
     }
 
+    /** While a check runs, its own answer counts. */
     fun invalidate(loaded: String?) {
         val source = current ?: return
-        if (!source.remote && voice == Voice.Ready && loaded != source.model) clear()
+        if (!source.remote && voice == Voice.Ready && job?.isActive != true && loaded != source.model) clear()
     }
 
     fun clear() {
@@ -72,5 +81,10 @@ internal class VoiceWarmer(
     private fun show(next: Voice, note: String = "") {
         voice = next
         publish(next, note)
+    }
+
+    private companion object {
+        /** Milliseconds. A look at a model that is in memory took about 40. */
+        const val CHECK = 150L
     }
 }

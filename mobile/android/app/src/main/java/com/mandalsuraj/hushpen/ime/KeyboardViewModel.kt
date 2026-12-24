@@ -226,8 +226,9 @@ class KeyboardViewModel(
         release = null
         wanted = true
         if (state.value.phase in BusyPhases) return
-        warmer.invalidate(repository.loadedSpeech.value)
-        warmer.warm(repository.speechSource(), refusal())
+        val loaded = repository.loadedSpeech.value
+        warmer.invalidate(loaded)
+        warmer.warm(repository.speechSource(), refusal(), loaded)
     }
 
     private fun refusal(): String? = when {

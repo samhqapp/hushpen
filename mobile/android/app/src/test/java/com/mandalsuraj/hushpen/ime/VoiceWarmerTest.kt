@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -44,6 +45,46 @@ class VoiceWarmerTest {
         warmer.warm(base, null)
         runCurrent()
         assertEquals(1, loads.size)
+    }
+
+    @Test fun aModelInMemoryStaysReadyAtTheNextField() = runTest {
+        val warmer = warmer()
+        warmer.warm(base, null, "base")
+        assertEquals(Voice.Ready, voice)
+        advanceTimeBy(100)
+        assertEquals(1, loads.size)
+        loads[0].complete(SpeechRoute.Local("base"))
+        advanceTimeBy(1000)
+        assertEquals(Voice.Ready, voice)
+    }
+
+    @Test fun aModelThatLeftTheMemoryShowsThatItLoads() = runTest {
+        val warmer = warmer()
+        warmer.warm(base, null, "base")
+        advanceTimeBy(1000)
+        assertEquals(Voice.Loading, voice)
+        loads[0].complete(SpeechRoute.Local("base"))
+        runCurrent()
+        assertEquals(Voice.Ready, voice)
+        // Closed while it still looks: nothing changes the mark of a closed keyboard.
+        warmer.clear()
+        warmer.warm(base, null, "base")
+        runCurrent()
+        warmer.clear()
+        advanceTimeBy(1000)
+        assertEquals(Voice.Cold, voice)
+        loads[1].complete(SpeechRoute.Local("base"))
+    }
+
+    @Test fun aCheckThatFailsShowsItsReason() = runTest {
+        val warmer = warmer()
+        warmer.warm(base, null, "base")
+        runCurrent()
+        warmer.invalidate(null)
+        loads[0].completeExceptionally(IllegalStateException("No model"))
+        runCurrent()
+        assertEquals(Voice.Unavailable, voice)
+        assertEquals("No model", note)
     }
 
     @Test fun failureShowsItsReasonAndTheNextOpenRetries() = runTest {
