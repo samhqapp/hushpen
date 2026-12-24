@@ -1,6 +1,7 @@
 package com.mandalsuraj.hushpen.ui
 
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -16,7 +17,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -46,9 +46,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -114,15 +116,26 @@ class Anchor {
 
 fun Modifier.anchor(anchor: Anchor) = onPlaced { anchor.place = it }
 
+/** The questions that are open now. */
+private var questions by mutableIntStateOf(0)
+
+/** The blue of a page's controls. As Apple's, it turns gray while a question is open. */
+@Composable
+fun controlTint(): Color = animateColorAsState(with(LocalIos.current) { if (questions > 0) asleep else tint }, label = "tint").value
+
 /**
  * A see-through window over the whole app. Menus, popovers and alerts draw their card in it, so a card can sit anywhere
  * and its shadow is never cut. [card] gets 0 to 1 while it opens and the place of this window on the screen.
  */
 @Composable
-private fun Overlay(open: Boolean, dimmed: Boolean, onOutside: () -> Unit, onBack: () -> Unit, card: @Composable BoxScope.(shown: () -> Float, origin: Offset) -> Unit) {
+private fun Overlay(open: Boolean, asks: Boolean, dimmed: Boolean, onOutside: () -> Unit, onBack: () -> Unit, card: @Composable BoxScope.(shown: () -> Float, origin: Offset) -> Unit) {
     val state = remember { MutableTransitionState(false) }
     state.targetState = open
     if (!open && !state.currentState) return
+    if (asks) DisposableEffect(open) {
+        if (open) questions++
+        onDispose { if (open) questions-- }
+    }
     val ios = LocalIos.current
     Dialog(onBack, DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val view = LocalView.current
@@ -160,7 +173,7 @@ class MenuItem(val label: String, val icon: Int? = null, val checked: Boolean = 
 
 /** Apple's menu: it grows out of the control that opened it and lies over it. */
 @Composable
-fun IosMenu(open: Boolean, anchor: Anchor, items: List<MenuItem>, onClose: () -> Unit) = Overlay(open, dimmed = false, onOutside = onClose, onBack = onClose) { shown, origin ->
+fun IosMenu(open: Boolean, anchor: Anchor, items: List<MenuItem>, onClose: () -> Unit) = Overlay(open, asks = false, dimmed = false, onOutside = onClose, onBack = onClose) { shown, origin ->
     val ios = LocalIos.current
     val from = remember { anchor.bounds }
     val checks = items.any { it.checked }
@@ -228,7 +241,7 @@ fun IosMenu(open: Boolean, anchor: Anchor, items: List<MenuItem>, onClose: () ->
 
 /** The question before something is gone for good, in a small popover that points at the control. */
 @Composable
-fun IosConfirm(open: Boolean, anchor: Anchor, title: String, message: String?, action: String, onConfirm: () -> Unit, onClose: () -> Unit) = Overlay(open, dimmed = false, onOutside = onClose, onBack = onClose) { shown, origin ->
+fun IosConfirm(open: Boolean, anchor: Anchor, title: String, message: String?, action: String, onConfirm: () -> Unit, onClose: () -> Unit) = Overlay(open, asks = true, dimmed = false, onOutside = onClose, onBack = onClose) { shown, origin ->
     val ios = LocalIos.current
     val from = remember { anchor.bounds }
     var tip by remember { mutableStateOf(TransformOrigin(.5f, 1f)) }
@@ -264,18 +277,23 @@ fun IosConfirm(open: Boolean, anchor: Anchor, title: String, message: String?, a
                 scaleY = .5f + .5f * part
                 alpha = (part * 1.6f).coerceIn(0f, 1f)
             }
-            // As wide as its words, up to where Apple's wraps them.
-            .widthIn(240.dp + Bubble.Arrow * 2, 288.dp + Bubble.Arrow * 2)
-            .width(IntrinsicSize.Max)
+            // Apple's is 240 wide on an iPhone and 288 on an iPad, whatever it says.
+            .width((if (LocalRoom.current == Room.Phone) 240.dp else 288.dp) + Bubble.Arrow * 2)
             .card(Bubble(tip), ios.card, ios.separator)
             .semantics { paneTitle = title }
             .padding(Bubble.Arrow + 16.dp),
     ) {
-        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 5.dp))
-        if (message != null) Text(message, style = MaterialTheme.typography.bodyMedium, color = ios.secondary, modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 7.5.dp))
-        Spacer(Modifier.height(19.5.dp))
+        Question(title, message)
         Capsule(action, ios.buttonRed, Modifier.fillMaxWidth()) { onClose(); onConfirm() }
     }
+}
+
+/** The words over the buttons of a question. */
+@Composable
+private fun Question(title: String, message: String?) {
+    Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 5.5.dp))
+    if (message != null) Text(message, style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary, modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 7.5.dp))
+    Spacer(Modifier.height(19.5.dp))
 }
 
 /** A rounded card with Apple's little arrow. Its [tip] lies on one of the four sides, and all sides keep the same room for it. */
@@ -332,10 +350,10 @@ private data class Bubble(val tip: TransformOrigin) : Shape {
     }
 }
 
-/** Apple's alert: a dimmed page and a card in the middle. Without [cancel] it only states something. */
+/** Apple's alert before something is gone for good: a dimmed page and a card in the middle. */
 @Composable
-fun IosAlert(open: Boolean, title: String, message: String?, action: String, onConfirm: () -> Unit, onClose: () -> Unit, destructive: Boolean = false, cancel: String? = "Cancel") =
-    Overlay(open, dimmed = true, onOutside = { }, onBack = onClose) { shown, _ ->
+fun IosAlert(open: Boolean, title: String, message: String, action: String, onConfirm: () -> Unit, onClose: () -> Unit) =
+    Overlay(open, asks = true, dimmed = true, onOutside = { }, onBack = onClose) { shown, _ ->
         val ios = LocalIos.current
         Column(
             Modifier
@@ -352,12 +370,10 @@ fun IosAlert(open: Boolean, title: String, message: String?, action: String, onC
                 .semantics { paneTitle = title }
                 .padding(16.dp),
         ) {
-            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 6.dp))
-            if (message != null) Text(message, color = ios.secondary, modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 4.dp))
-            Spacer(Modifier.height(18.dp))
+            Question(title, message)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (cancel != null) Capsule(cancel, ios.label, Modifier.weight(1f), onClose)
-                Capsule(action, if (destructive) ios.buttonRed else ios.tint, Modifier.weight(1f)) { onClose(); onConfirm() }
+                Capsule("Cancel", ios.label, Modifier.weight(1f), onClose)
+                Capsule(action, ios.buttonRed, Modifier.weight(1f)) { onClose(); onConfirm() }
             }
         }
     }
@@ -367,7 +383,7 @@ private fun Capsule(text: String, color: Color, modifier: Modifier, onClick: () 
     Box(
         modifier.heightIn(min = 47.dp).clip(CircleShape).background(LocalIos.current.button).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(text, color = color, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+    ) { Text(text, color = color, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
 
 /**
@@ -421,7 +437,8 @@ fun IosSheet(title: String, onClose: () -> Unit, onDone: (() -> Unit)? = null, c
                     GlassButton(R.drawable.f7_xmark_bold, "Close", Modifier.align(Alignment.CenterStart), iconSize = SignSize) { close() }
                     Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 56.dp).semantics { heading() })
                     if (onDone != null) {
-                        GlassButton(R.drawable.f7_checkmark, "Done", Modifier.align(Alignment.CenterEnd), fill = if (canFinish) ios.tint else ios.off, enabled = canFinish, iconSize = SignSize) { onDone(); close() }
+                        val tint = controlTint()
+                        GlassButton(R.drawable.f7_checkmark, "Done", Modifier.align(Alignment.CenterEnd), fill = if (canFinish) tint else ios.off, enabled = canFinish, iconSize = SignSize) { onDone(); close() }
                     }
                 }
                 Column(Modifier.weight(1f, fill = false).edgeFade(scroll).verticalScroll(scroll, flingBehavior = appleFling())) { content(::close) }

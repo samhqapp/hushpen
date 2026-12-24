@@ -86,6 +86,7 @@ import com.mandalsuraj.hushpen.ui.Search
 import com.mandalsuraj.hushpen.ui.SignSize
 import com.mandalsuraj.hushpen.ui.WithActions
 import com.mandalsuraj.hushpen.ui.anchor
+import com.mandalsuraj.hushpen.ui.controlTint
 import com.mandalsuraj.hushpen.ui.noResults
 import com.mandalsuraj.hushpen.ui.rememberFlash
 import java.time.Instant
@@ -136,7 +137,7 @@ fun HistoryScreen(model: HistoryViewModel, open: String?, onOpen: (HistoryItem) 
             leading = if (!state.selecting) null else ({ GlassWord(if (state.selected.size == state.items.size) "None" else "All", onClick = model::selectAll) }),
             actions = {
                 if (state.selecting) {
-                    GlassButton(R.drawable.f7_checkmark, "Done", fill = LocalIos.current.tint, iconSize = SignSize, onClick = model::clearSelection)
+                    GlassButton(R.drawable.f7_checkmark, "Done", fill = controlTint(), iconSize = SignSize, onClick = model::clearSelection)
                 } else if (state.items.isNotEmpty()) {
                     ExportButton(model)
                     GlassWord("Select", onClick = model::select)

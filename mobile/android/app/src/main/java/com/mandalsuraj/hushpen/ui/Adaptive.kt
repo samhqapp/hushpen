@@ -183,6 +183,7 @@ private val TabMove = spring(dampingRatio = 1f, stiffness = 500f, visibilityThre
 @Composable
 private fun TabBar(tabs: List<TabItem>, modifier: Modifier) {
     val ios = LocalIos.current
+    val tint = controlTint()
     val at by animateFloatAsState(tabs.indexOfFirst { it.chosen }.coerceAtLeast(0).toFloat(), spring(dampingRatio = .82f, stiffness = 420f), label = "tab")
     BoxWithConstraints(modifier.fillMaxWidth().height(TabBarHeight).glass()) {
         val wide = (maxWidth - 8.dp) / tabs.size + 10.dp
@@ -199,7 +200,7 @@ private fun TabBar(tabs: List<TabItem>, modifier: Modifier) {
                 .padding(horizontal = (maxWidth - pitch * tabs.size) / 2),
         ) {
             tabs.forEach { tab ->
-                val color by animateColorAsState(if (tab.chosen) ios.tint else ios.label, label = "tab color")
+                val color by animateColorAsState(if (tab.chosen) tint else ios.label, label = "tab color")
                 Column(
                     Modifier.weight(1f).fillMaxHeight().clip(CircleShape).selectable(tab.chosen, interactionSource = null, indication = FocusFill, role = Role.Tab, onClick = tab.onClick).padding(top = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -217,6 +218,7 @@ private fun TabBar(tabs: List<TabItem>, modifier: Modifier) {
 @Composable
 private fun TabCapsule(tabs: List<TabItem>, onSidebar: () -> Unit, modifier: Modifier) {
     val ios = LocalIos.current
+    val tint = controlTint()
     val spots = remember { mutableStateMapOf<Int, Rect>() }
     val slide = remember { Animatable(Rect.Zero, Rect.VectorConverter) }
     val spot = spots[tabs.indexOfFirst { it.chosen }]
@@ -236,7 +238,7 @@ private fun TabCapsule(tabs: List<TabItem>, onSidebar: () -> Unit, modifier: Mod
             Icon(painterResource(R.drawable.f7_sidebar_left), contentDescription = null, tint = ios.label, modifier = Modifier.size(22.dp).mirrored())
         }
         tabs.forEachIndexed { index, tab ->
-            val color by animateColorAsState(if (tab.chosen) ios.tint else ios.label, label = "tab color")
+            val color by animateColorAsState(if (tab.chosen) tint else ios.label, label = "tab color")
             Box(
                 Modifier
                     .onPlaced { spots[index] = it.boundsInParent() }
