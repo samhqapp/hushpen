@@ -413,9 +413,11 @@ impl RemoteClient {
         Ok(entry.desktop())
     }
 
+    /// Ends a running call. Waiting for its end can take a second, and the phones cancel on the
+    /// thread that draws, so another thread waits.
     fn release(&self) {
         if let Some(client) = lock(&self.speech).take() {
-            client.shutdown();
+            std::thread::spawn(move || client.shutdown());
         }
     }
 
