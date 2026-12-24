@@ -75,7 +75,6 @@ impl Input {
         if !workers.claim(hushpen_core::remote::manage::Part::Speech) {
             return Err(invalid("speech worker is busy"));
         }
-        let activity = workers.job_started();
         let latest = Arc::new(Mutex::new(None));
         let (partial, updates) = partial_sink(Arc::clone(&latest));
         let handle = workers.speech.transcribe_live(
@@ -95,7 +94,6 @@ impl Input {
         let finished = Arc::new(OnceLock::<Instant>::new());
         let tail = Arc::clone(&finished);
         std::thread::spawn(move || {
-            let _activity = activity;
             let deadline = until + Duration::from_secs(300);
             // The supervisor drops the partial sink when it settles the job.
             let outcome = loop {

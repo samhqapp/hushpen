@@ -83,7 +83,7 @@ fn paired_live_forwards_new_pcm_before_close_and_discards_host_audio_on_disconne
         let _ = std::io::copy(&mut input, &mut std::io::sink());
     });
     let cleanup = LlmClient::start_link(Link::InProcess(idle), Timing::llm(), EngineLog::discard());
-    let workers = Workers::from_clients(speech, cleanup, Os::Linux, false);
+    let workers = Workers::from_clients(speech, cleanup, Os::Linux);
     for cancel in [false, true] {
         let server = Identity::generate().unwrap();
         let client = Identity::generate().unwrap();
