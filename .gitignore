@@ -15,6 +15,8 @@ scratch/
 data/
 # The bundled misaki lexicons (D-69), compiled in with include_bytes!.
 !crates/hushpen-tts/data/
+# The Android app's Kotlin package with this name.
+!mobile/android/app/src/**/data/
 *.log
 *.local
 .env
