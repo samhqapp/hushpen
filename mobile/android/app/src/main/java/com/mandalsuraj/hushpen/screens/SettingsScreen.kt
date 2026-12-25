@@ -69,7 +69,7 @@ fun SettingsScreen(model: SettingsViewModel, onboarding: OnboardingViewModel, ac
         val works = setup.microphoneGranted && keyboardReady
         if (!works) setupRows()
         section {
-            link("Language", languageName(dictation.language, languages), words = "speech dictation", icon = R.drawable.ms_translate) { onOpen(Screen.Language) }
+            link("Language", languageName(dictation.language, languages), words = "speech dictation", icon = R.drawable.ms_translate, open = open == Screen.Language) { onOpen(Screen.Language) }
             link("Models", current, words = "speech text cleanup download", icon = R.drawable.f7_cube_box, open = open == Screen.Models) { onOpen(Screen.Models) }
             link("Keyboard Settings", icon = R.drawable.f7_gear_alt, open = open == Screen.Keyboard) { onOpen(Screen.Keyboard) }
             link("Dictation", words = "microphone", icon = R.drawable.f7_waveform, open = open == Screen.Dictation) { onOpen(Screen.Dictation) }

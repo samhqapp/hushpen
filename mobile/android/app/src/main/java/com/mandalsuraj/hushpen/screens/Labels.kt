@@ -42,6 +42,9 @@ enum class Screen(val title: String, val parent: Screen? = null) {
     /** 0 for a tab's own page, 1 for the pages it opens, and so on. */
     val depth: Int get() = parent?.let { it.depth + 1 } ?: 0
 
+    /** The page whose row is marked in the list of a split view: this one when the list opened it, else the one [below], which did. */
+    fun row(below: Screen) = if (depth > 1 && below.depth == 1) below else this
+
     /** The pages of one note and one dictation say which one in their route. */
     val hasId get() = this == Note || this == Entry
 

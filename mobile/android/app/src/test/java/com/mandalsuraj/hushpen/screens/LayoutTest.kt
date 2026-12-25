@@ -23,6 +23,13 @@ class LayoutTest {
         assertEquals(listOf(Screen.Note, Screen.Entry, Screen.Models), Screen.entries.filter { it.hidesTabs })
     }
 
+    @Test fun theListMarksTheRowThatWasTapped() {
+        assertEquals(Screen.Language, Screen.Language.row(below = Screen.Settings))
+        assertEquals(Screen.Dictation, Screen.Language.row(below = Screen.Dictation))
+        assertEquals(Screen.Keyboard, Screen.Language.row(below = Screen.Keyboard))
+        assertEquals(Screen.Models, Screen.Models.row(below = Screen.Settings))
+    }
+
     @Test fun aSettingsSearchFindsRowsByTitleHeaderAndHiddenWords() {
         val page = sections {
             section("Sound", "How loud keys are.") {

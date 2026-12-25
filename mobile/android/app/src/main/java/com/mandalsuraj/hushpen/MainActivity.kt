@@ -170,8 +170,7 @@ class MainActivity : ComponentActivity() {
             val split = LocalRoom.current == Room.Split
             val list: (@Composable () -> Unit)? = when {
                 !split -> null
-                // The row that is marked is the page beside the list, or the page that one opened.
-                tab == Tab.Settings -> ({ SettingsList(nav, actions, generateSequence(screen) { it.parent }.firstOrNull { it.depth == 1 } ?: Screen.Keyboard) })
+                tab == Tab.Settings -> ({ SettingsList(nav, actions, nav.row(screen).takeIf { it.depth > 0 } ?: Screen.Keyboard) })
                 tab == Tab.Notes -> ({ NotesList(nav, actions, entry?.arguments?.getString("id") ?: newestNote()) })
                 tab == Tab.History -> ({ HistoryScreen(history, entry?.arguments?.getString("id") ?: newest(), keyboardStep(actions)) { nav.open(Tab.History, Screen.Entry, it.id) } })
                 else -> null
@@ -247,7 +246,8 @@ class MainActivity : ComponentActivity() {
             val (to, new) = targetState.place()
             // Beside a list the tab's own page counts as the first detail page.
             fun level(screen: Screen) = if (pane) maxOf(screen.depth, 1) else screen.depth
-            return if (from == to) level(new).compareTo(level(old)) else 0
+            val chosen = pane && new.depth > 1 && nav.row(new) == new // A tap in the list changes the page and slides nothing.
+            return if (from == to && !chosen) level(new).compareTo(level(old)) else 0
         }
         // A tap takes the page off the stack before it moves. While a finger pulls it back, it is still on the stack.
         fun <T> AnimatedContentTransitionScope<NavBackStackEntry>.back(threshold: T?): FiniteAnimationSpec<T> {
@@ -295,8 +295,9 @@ class MainActivity : ComponentActivity() {
     private fun Page(nav: NavHostController, actions: SetupActions, tab: Tab, screen: Screen, id: String?) {
         val pane = LocalPageFrame.current.pane
         val back = dropUnlessResumed { nav.popBackStack() }
-        // The first page beside a list has nothing to go back to.
-        val onBack = back.takeIf { !pane || screen.depth > 1 }
+        // The first page beside a list has nothing to go back to. On its way out a page is no longer on the stack, so this is asked once.
+        val first = remember { nav.row(screen) == screen }
+        val onBack = back.takeIf { !pane || !first }
         val open: (Screen) -> Unit = { nav.navigate(route(tab, it)) { launchSingleTop = true } }
         when (screen) {
             Screen.Home -> {
@@ -466,9 +467,12 @@ private fun NavHostController.choose(tab: Tab) {
     }
 }
 
+/** The page whose row is marked in the list beside the open [screen]. */
+private fun NavHostController.row(screen: Screen) = screen.row(previousBackStackEntry.place().second)
+
 /** Opens a page right above the tab's own page, in place of what was open there. */
 private fun NavHostController.open(tab: Tab, screen: Screen, id: String? = null) {
     val current = currentBackStackEntry
-    if (current.place() == tab to screen && current?.arguments?.getString("id") == id) return
+    if (current.place() == tab to screen && row(screen) == screen && current?.arguments?.getString("id") == id) return
     navigate(route(tab, screen, id)) { popUpTo(route(tab, tab.root)) }
 }

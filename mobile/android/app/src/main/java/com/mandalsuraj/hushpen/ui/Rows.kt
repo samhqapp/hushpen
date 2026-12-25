@@ -51,6 +51,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentDataType
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -70,6 +71,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDataType
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -411,7 +413,13 @@ internal fun PlainField(
             val typed = next.text != held.text
             held = next
             if (typed) onValue(next.text)
-        }, modifier.semantics { contentDescription = label }, enabled,
+        },
+        modifier.semantics {
+            contentDescription = label
+            // Else Android's autofill opens a popup over the page, even at a search. Only a key may come from a password app.
+            if (!secret) contentDataType = ContentDataType.None
+        },
+        enabled,
         textStyle = LocalTextStyle.current.copy(color = ios.label),
         cursorBrush = SolidColor(ios.tint),
         singleLine = lines == 1, minLines = lines, maxLines = if (lines == 1) 1 else 12,
