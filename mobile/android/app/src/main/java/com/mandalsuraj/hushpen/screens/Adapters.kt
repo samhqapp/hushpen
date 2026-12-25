@@ -57,8 +57,7 @@ class RepositoryStorage(private val repository: PhoneRepository) : StorageData {
 
 /** Each visit to the page has a folder of its own, so the end of one deletes nothing of the next. [background] outlives the page. */
 internal class RepositoryClone(context: Context, private val repository: PhoneRepository, private val background: CoroutineScope) : CloneData {
-    private val visits = File(context.cacheDir, "voice")
-    private val folder = File(visits, UUID.randomUUID().toString())
+    private val folder = File(visits(context.cacheDir), UUID.randomUUID().toString())
     private val take = File(folder, "take.wav")
     private val clip = File(folder, "clip.wav")
     private val microphone = PhoneMicrophone(context, repository)
@@ -71,10 +70,6 @@ internal class RepositoryClone(context: Context, private val repository: PhoneRe
     override val likelyLanguages get() = listOf(repository.dictationPrefs.value.language, Locale.getDefault().language, "en")
 
     override suspend fun load(): List<VoiceChoice> {
-        withContext(Dispatchers.IO) {
-            // What stayed of a visit that ended with the app.
-            visits.listFiles().orEmpty().filter { System.currentTimeMillis() - it.lastModified() > 3_600_000 }.forEach(File::deleteRecursively)
-        }
         repository.initialize()
         repository.loadVoices()
         return repository.voiceLanguages()
@@ -116,6 +111,11 @@ internal class RepositoryClone(context: Context, private val repository: PhoneRe
                 }
             }
         }
+    }
+
+    companion object {
+        /** The recordings of every visit. [com.mandalsuraj.hushpen.PhoneApplication] empties it when the app starts, for a visit that ended with the app. */
+        fun visits(cacheDir: File) = File(cacheDir, "voice")
     }
 }
 
