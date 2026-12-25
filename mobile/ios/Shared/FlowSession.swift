@@ -8,7 +8,8 @@ enum FlowSessionState: String, Codable {
 }
 
 enum FlowSessionCommand: String, Codable {
-    case start, stop, cancel
+    /// `record` asks an app that holds the microphone ready to start by itself.
+    case start, record, stop, cancel
 }
 
 struct FlowSession: Codable, Equatable {
@@ -76,6 +77,17 @@ final class FlowSessionStore: @unchecked Sendable {
             )
             stored = session
             return session
+        }
+    }
+
+    /// Asks the app to start without being opened. It answers by turning the session into `recording`.
+    func startInPlace(id: UUID, now: Date = Date()) throws {
+        try transaction { stored in
+            guard var session = stored, session.id == id, Self.isLive(session, now: now)
+            else { throw FlowSessionError.stale }
+            guard session.state == .pending else { throw FlowSessionError.wrongState }
+            session.command = .record
+            stored = session
         }
     }
 

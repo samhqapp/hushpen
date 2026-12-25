@@ -1,87 +1,5 @@
-import Observation
 import SwiftUI
 import UIKit
-
-/// What the 44 pt band above the keys shows. `idle` shows nothing.
-enum KeyboardPill: Equatable {
-    case idle, listening, transcribing, inserted
-    case pasteFailed(copied: Bool)
-    case notice(String)
-}
-
-@Observable
-@MainActor
-final class KeyboardModel {
-    var pill = KeyboardPill.idle {
-        didSet { if pill != .idle { settings = false } }
-    }
-    var url: URL?
-    var fullAccess = true
-    var needsGlobe = false
-    var shift = false
-    var symbols = false
-    /// The emoji panel shows in place of the letters.
-    var emoji = false
-    /// The keyboard's own settings show in place of the keys. A key held down then must not go on typing.
-    var settings = false {
-        didSet { if settings { keys.cancelAll() } }
-    }
-    /// Dictate on the left, Undo and Redo on the right.
-    var leftHanded = false
-    var haptics = true
-    var cleanup = false
-    var canUndoEdit = false
-    var canRedoEdit = false
-    /// The microphone level, 0...1, while the app listens.
-    var level = 0.0
-    /// When the take began; the strip counts from here.
-    var listeningSince = Date()
-    weak var controller: KeyboardController?
-    /// Follows the fingers on the keys; a finished key press types through `press`.
-    let keys = KeyTracker()
-
-    init() {
-        keys.onDown = { [weak self] in self?.keyFeedback() }
-        keys.onType = { [weak self] key in self?.press(key) }
-    }
-
-    func keyFeedback() { controller?.keyFeedback() }
-
-    func readSettings() {
-        leftHanded = KeyboardSetting.leftHanded
-        haptics = KeyboardSetting.haptics
-        cleanup = KeyboardSetting.cleanup
-    }
-
-    /// Saves one of the keyboard's own settings and uses it at once.
-    func set(_ on: Bool, for key: String) {
-        KeyboardSetting.defaults?.set(on, forKey: key)
-        readSettings()
-    }
-
-    func press(_ key: KeyID) {
-        switch key {
-        case let .character(character): insert(character)
-        case .shift: shift.toggle()
-        case .backspace: backspace()
-        case .symbols: symbols.toggle()
-        case .emoji: emoji.toggle()
-        case .space: insert(" ")
-        case .period: insert(".")
-        case .enter: insert("\n")
-        }
-    }
-
-    func insert(_ text: String) { controller?.insert(text) }
-    func backspace() { controller?.backspace() }
-    func undo() { controller?.undo() }
-    func cancel() { controller?.cancel() }
-    func stop() { controller?.stop() }
-    func copy() { controller?.copyRescuedText() }
-    func dismiss() { controller?.dismissFailure() }
-    func undoEdit() { controller?.undoEdit() }
-    func redoEdit() { controller?.redoEdit() }
-}
 
 final class KeyboardController: UIInputViewController {
     private let model = KeyboardModel()
@@ -100,6 +18,20 @@ final class KeyboardController: UIInputViewController {
     private var heartbeat: KeyboardHeartbeat?
     /// Counts the host's text and cursor notices, so a cursor move shows whether the host answered.
     private var contextEvents = 0
+    private var height: NSLayoutConstraint?
+    private let dictionary = SystemWords()
+    private var suggesting: Task<Void, Never>?
+    /// The text before the cursor that shift and the words were last set for.
+    private var followed: String?
+    private var keyboardType: UIKeyboardType?
+    /// When the space bar was last typed: a second one soon after makes a period.
+    private var spacedAt: TimeInterval = 0
+    /// The last word was picked in the bar and brought its own space.
+    private var ownSpace = false
+    /// The last correction. Delete right after it brings the typed word back.
+    private var corrected: (typed: String, fixed: String)?
+    /// Words that the user took back once stay as they are typed.
+    private var kept: Set<String> = []
 
     /// The input view must adopt `UIInputViewAudioFeedback` for `playInputClick()` to sound.
     override func loadView() {
@@ -107,6 +39,13 @@ final class KeyboardController: UIInputViewController {
     }
 
     private let haptic = UIImpactFeedbackGenerator(style: .light)
+    private let selection = UISelectionFeedbackGenerator()
+
+    /// The accents opened, or the space bar became a trackpad.
+    func tick() {
+        guard hasFullAccess, model.haptics else { return }
+        selection.selectionChanged()
+    }
 
     /// The click honors the user's Keyboard Clicks setting. The haptic needs Full Access.
     func keyFeedback() {
@@ -129,9 +68,9 @@ final class KeyboardController: UIInputViewController {
         addChild(host)
         host.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(host.view)
-        // The strip (44) sits above the four key rows (216).
-        let height = view.heightAnchor.constraint(equalToConstant: 260)
+        let height = view.heightAnchor.constraint(equalToConstant: model.height)
         height.priority = UILayoutPriority(999)
+        self.height = height
         NSLayoutConstraint.activate([
             height,
             host.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -140,6 +79,23 @@ final class KeyboardController: UIInputViewController {
             host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
         host.didMove(toParent: self)
+        dictionary.readReplacements(from: self)
+    }
+
+    /// iOS keeps the old height of an open keyboard until the view around it lays out again.
+    func resize() {
+        height?.constant = model.height
+        view.setNeedsUpdateConstraints()
+        view.superview?.setNeedsLayout()
+    }
+
+    /// iPadOS can give the keyboard the width of an iPhone at any time, so the room decides, never the device.
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        guard view.bounds.width > 0 else { return }
+        let screen = view.window?.windowScene?.screen.bounds.size ?? .zero
+        model.metrics = .of(width: view.bounds.width, landscape: screen.width > screen.height, pad: traitCollection.userInterfaceIdiom == .pad)
+        model.insets = view.safeAreaInsets
     }
 
     /// iOS keeps the input view of a closed keyboard in memory for good, so it must not hold the keys: 2 to 3 MB each time.
@@ -150,6 +106,8 @@ final class KeyboardController: UIInputViewController {
         visible = true
         model.needsGlobe = needsInputModeSwitchKey
         startRefreshing()
+        readField()
+        followText()
     }
 
     private func startRefreshing() {
@@ -195,7 +153,10 @@ final class KeyboardController: UIInputViewController {
         super.viewWillDisappear(animated)
         visible = false
         model.keys.cancelAll()
-        model.settings = false
+        model.open(.keys)
+        model.emoji.forget()
+        model.gifs.forget()
+        suggesting?.cancel()
         observation = nil
         levelObservation = nil
         history.clear()
@@ -207,6 +168,8 @@ final class KeyboardController: UIInputViewController {
         contextEvents += 1
         dropStaleHistory()
         refresh()
+        readField()
+        followText()
     }
 
     override func selectionDidChange(_ textInput: (any UITextInput)?) {
@@ -214,6 +177,7 @@ final class KeyboardController: UIInputViewController {
         contextEvents += 1
         dropStaleHistory()
         refresh()
+        followText()
     }
 
     private var proxyContext: InsertionCheck.Context {
@@ -243,9 +207,11 @@ final class KeyboardController: UIInputViewController {
         shareStatus()
         model.fullAccess = hasFullAccess
         model.readSettings()
+        let speech = SpeechStatus.read()
+        if model.speech != speech { model.speech = speech }
         guard hasFullAccess else {
             model.url = nil
-            model.pill = .notice("Turn on Full Access to dictate.")
+            model.pill = .idle
             return
         }
         do {
@@ -264,7 +230,8 @@ final class KeyboardController: UIInputViewController {
                     return
                 case .pending:
                     model.url = current.url
-                    settle()
+                    // The app was asked to start and has not answered yet.
+                    if current.command != .record || model.pill != .starting { settle() }
                     return
                 case .completed:
                     try deliver(current.id, from: store)
@@ -286,6 +253,9 @@ final class KeyboardController: UIInputViewController {
         }
     }
 
+    /// iOS lets a keyboard reach its app only with Full Access.
+    func explainAccess() { showFailure("To dictate, allow Full Access for Hushpen in Settings.") }
+
     /// Shows why a dictation made no text. The notice has no button, so it leaves by itself.
     private func showFailure(_ message: String) {
         failure = message
@@ -303,7 +273,7 @@ final class KeyboardController: UIInputViewController {
     private func settle() {
         switch model.pill {
         case .notice(let text) where text == failure: break
-        case .listening, .notice: model.pill = .idle
+        case .starting, .listening, .notice: model.pill = .idle
         case .transcribing where !delivering: model.pill = .idle
         case .inserted where !undoAvailable: model.pill = .idle
         default: break
@@ -410,21 +380,152 @@ final class KeyboardController: UIInputViewController {
         model.pill = .idle
     }
 
-    func insert(_ text: String) {
-        let typedText = model.shift ? text.uppercased() : text
-        let replaced = textDocumentProxy.selectedText ?? ""
-        textDocumentProxy.insertText(typedText)
-        record(added: typedText, removed: replaced)
-        model.shift = false
+    // MARK: Typing
+
+    /// Types what a key stands for, with the small corrections of Apple's keyboard.
+    func type(_ text: String) {
+        let proxy = textDocumentProxy
+        let before = proxy.documentContextBeforeInput
+        let replaced = proxy.selectedText ?? ""
+        let now = ProcessInfo.processInfo.systemUptime
+        let wasOwnSpace = ownSpace, spaced = spacedAt
+        ownSpace = false
+        spacedAt = text == " " ? now : 0
+        corrected = nil
+        guard replaced.isEmpty else {
+            proxy.insertText(text)
+            record(added: text, removed: replaced)
+            return typed()
+        }
+        if text == " ", now - spaced < 0.8, model.field == .text, TypingRules.endsSentence(before: before) {
+            spacedAt = 0
+            replace(" ", with: ". ")
+        } else if wasOwnSpace, before?.last == " ", TypingRules.hugsWord(text) {
+            replace(" ", with: text)
+        } else if TypingRules.endsWord(text), let fix = correction(before: before) {
+            replace(fix.typed, with: fix.fixed + text)
+            corrected = (fix.typed, fix.fixed + text)
+        } else {
+            proxy.insertText(text)
+            record(added: text, removed: "")
+        }
         typed()
     }
 
+    func enter() { type("\n") }
+
     func backspace() {
         let proxy = textDocumentProxy
-        let removed = proxy.selectedText ?? proxy.documentContextBeforeInput?.last.map(String.init) ?? ""
-        proxy.deleteBackward()
-        record(added: "", removed: removed)
+        ownSpace = false
+        spacedAt = 0
+        if let last = corrected, proxy.documentContextBeforeInput?.hasSuffix(last.fixed) == true {
+            corrected = nil
+            kept.insert(last.typed)
+            replace(last.fixed, with: last.typed)
+        } else {
+            corrected = nil
+            let removed = proxy.selectedText ?? proxy.documentContextBeforeInput?.last.map(String.init) ?? ""
+            proxy.deleteBackward()
+            record(added: "", removed: removed)
+        }
         typed()
+        followText()
+    }
+
+    func deleteWord() {
+        let before = textDocumentProxy.documentContextBeforeInput ?? ""
+        let count = TypingRules.wordLength(before: before)
+        for _ in 0..<count { textDocumentProxy.deleteBackward() }
+        record(added: "", removed: String(before.suffix(count)))
+        typed()
+        followText()
+    }
+
+    /// A word from the bar takes the place of the one that is being typed, and brings its space.
+    func pick(_ word: String) {
+        let typedWord = TypingRules.word(before: textDocumentProxy.documentContextBeforeInput)
+        if word == typedWord { kept.insert(word) }
+        replace(typedWord, with: word + " ")
+        ownSpace = true
+        spacedAt = 0
+        corrected = nil
+        keyFeedback()
+        typed()
+        followText()
+    }
+
+    func moveCursor(_ steps: Int) {
+        ownSpace = false
+        corrected = nil
+        let text = steps < 0 ? textDocumentProxy.documentContextBeforeInput : textDocumentProxy.documentContextAfterInput
+        textDocumentProxy.adjustTextPosition(byCharacterOffset: TypingRules.offset(steps, through: text))
+    }
+
+    /// One step for Undo, also when it swaps a word.
+    private func replace(_ old: String, with new: String) {
+        for _ in old { textDocumentProxy.deleteBackward() }
+        textDocumentProxy.insertText(new)
+        record(added: new, removed: old, joining: false)
+    }
+
+    /// The field decides which keys show and whether words are corrected.
+    private func readField() {
+        let proxy = textDocumentProxy
+        let type = proxy.keyboardType ?? .default
+        let field: KeyField = switch type {
+        case .emailAddress: .email
+        case .URL: .url
+        case .webSearch: .web
+        default: .text
+        }
+        if model.field != field { model.field = field }
+        var key = ReturnKey(proxy.returnKeyType ?? .default)
+        key.enabled = !(proxy.enablesReturnKeyAutomatically ?? false) || proxy.hasText
+        if model.returnKey != key { model.returnKey = key }
+        guard keyboardType != type else { return }
+        keyboardType = type
+        model.setPage([.numbersAndPunctuation, .numberPad, .decimalPad, .asciiCapableNumberPad, .phonePad].contains(type) ? .numbers : .letters)
+    }
+
+    private var checksWords: Bool {
+        model.field == .text && textDocumentProxy.autocorrectionType != .no && textDocumentProxy.isSecureTextEntry != true
+    }
+
+    private func correction(before: String?) -> (typed: String, fixed: String)? {
+        guard model.corrects, checksWords else { return nil }
+        let word = TypingRules.word(before: before)
+        guard !word.isEmpty, !kept.contains(word) else { return nil }
+        return WordSuggestions.make(for: word, corrects: true, from: dictionary).correction.map { (word, $0) }
+    }
+
+    /// Sets shift and the words of the bar for the text before the cursor. The host repeats its notices, so the same
+    /// text counts once: a shift that the user set stays.
+    func followText() {
+        let before = textDocumentProxy.documentContextBeforeInput ?? ""
+        guard model.query == nil, before != followed else { return }
+        followed = before
+        let mode: AutoCapitals = switch textDocumentProxy.autocapitalizationType ?? .sentences {
+        case .none: .none
+        case .words: .words
+        case .allCharacters: .all
+        default: .sentences
+        }
+        model.follow(capital: TypingRules.capital(before: before, mode))
+        model.keys.next = [:]
+        suggesting?.cancel()
+        let word = TypingRules.word(before: before)
+        guard model.suggests, checksWords, !word.isEmpty else {
+            if model.words != .none { model.words = .none }
+            return
+        }
+        // After the key is drawn. The next letter comes first.
+        suggesting = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(30))
+            guard !Task.isCancelled, let self else { return }
+            let words = WordSuggestions.make(for: word, corrects: self.model.corrects && !self.kept.contains(word), from: self.dictionary)
+            if self.model.words != words { self.model.words = words }
+            self.model.keys.next = words.next
+        }
     }
 
     /// Keeps the edit for the Undo and Redo buttons. Another field starts a new history.
@@ -463,6 +564,10 @@ final class KeyboardController: UIInputViewController {
         if model.pill == .inserted { model.pill = .idle }
         publishHistory()
         refresh()
+        followText()
+        // The tools stay up, so Undo can go on.
+        suggesting?.cancel()
+        model.words = .none
     }
 
     func undoEdit() {
@@ -501,6 +606,27 @@ final class KeyboardController: UIInputViewController {
         } catch {
             model.pill = .notice(error.localizedDescription)
         }
+    }
+
+    /// Starts a dictation in the app, which still holds the microphone from the last one. The user stays where they are.
+    func startInPlace() {
+        keyFeedback()
+        do {
+            guard let store, let session = try store.current(), session.state == .pending else { return refresh() }
+            model.pill = .starting
+            try store.startInPlace(id: session.id)
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2.5))
+                guard let self, self.model.pill == .starting else { return }
+                // iOS ended the app meanwhile, so the next tap opens it.
+                var speech = SpeechStatus.read()
+                speech?.readyUntil = nil
+                speech?.write()
+                self.model.pill = .idle
+                self.model.url = try? store.begin().url
+                self.showFailure("Tap the microphone again to open Hushpen.")
+            }
+        } catch { model.pill = .notice(error.localizedDescription) }
     }
 
     /// The Finish button exists only while the strip listens, and it listens only while the host is

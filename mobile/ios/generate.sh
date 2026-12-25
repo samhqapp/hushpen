@@ -11,4 +11,6 @@ export HUSHPEN_MOBILE_CORE=${HUSHPEN_MOBILE_CORE:-${CARGO_TARGET_DIR:-/Volumes/E
   echo "The iOS core XCFramework is missing." >&2
   exit 1
 }
+# Empty hides the GIF search of the keyboard.
+export HUSHPEN_KLIPY_KEY=${HUSHPEN_KLIPY_KEY:-}
 xcodegen generate --spec project.yml
