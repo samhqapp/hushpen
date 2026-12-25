@@ -105,27 +105,34 @@ final class KeyboardController: UIInputViewController {
         model.insets = view.safeAreaInsets
     }
 
+    /// The width of the keyboard after the last turn to the side. iPhones differ in it, and iOS tells it only after the turn.
+    private static let widthKey = "sidewaysWidth"
+
     /// iOS gives the window its new height only after the screen has turned, so the keys would jump then. They take
     /// their last places as the turn begins.
     override func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
         coordinator.animate(alongsideTransition: { [weak self] _ in
             guard let self, let window = view.superview?.bounds.size, let screen = view.window?.windowScene?.screen.bounds.size else { return }
-            // A keyboard beside the notch ends up with 75 pt free on each side. At first iOS can leave only 45.
-            let width = window.width < screen.width ? min(window.width, screen.width - 150) : window.width
+            // Beside the notch iOS can first leave only 45 pt free on each side. Most iPhones end up with 75, the largest with 117.
+            let known = UserDefaults.standard.double(forKey: Self.widthKey)
+            let width = window.width < screen.width ? min(window.width, known > 0 ? known : screen.width - 150) : window.width
             turning = window
             UIView.performWithoutAnimation {
                 self.view.frame = CGRect(x: 0, y: 0, width: width, height: self.model.height)
                 self.ground.backgroundColor = UIColor(Palette.ground)
-                // While it turns, the window is still up to 75 pt away from the screen's edges.
-                self.ground.frame = CGRect(x: -75, y: window.height, width: width + 150, height: max(0, self.model.height - window.height))
+                // While it turns, the window is still up to 117 pt away from the screen's edges.
+                self.ground.frame = CGRect(x: -120, y: window.height, width: width + 240, height: max(0, self.model.height - window.height))
                 self.view.insertSubview(self.ground, at: 0)
                 self.view.layoutIfNeeded()
             }
         }, completion: { [weak self] _ in
             let window = self?.turning
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                if let self, window != nil, self.turning == window { self.fillWindow() }
+                guard let self else { return }
+                if window != nil, self.turning == window { self.fillWindow() }
+                guard let screen = self.view.window?.windowScene?.screen.bounds.size, screen.width > screen.height else { return }
+                UserDefaults.standard.set(Double(self.view.bounds.width), forKey: Self.widthKey)
             }
         })
     }
