@@ -6,7 +6,9 @@ when missing. Android requires NDK 28.2.13676358 under `ANDROID_HOME`.
 iOS requires Xcode on the Mac. The `android`, `ios`, and `bindings` arguments
 build one part. Use `check` to check the toolchains.
 On Windows run it in Git Bash, for `android` and `bindings`, with
-`CARGO_TARGET_DIR` as a path such as `/c/data/hushpen/target`.
+`CARGO_TARGET_DIR` as a path such as `/c/data/hushpen/target`. NeuTTS (below)
+does not build there: run `android` in WSL instead, or copy the folder
+`mobile/neutts/android` of a Linux, WSL, or Mac build into the target folder first.
 
 Outputs live under `$CARGO_TARGET_DIR/mobile`: Android libraries in
 `android/jniLibs`, Swift and Kotlin in `bindings`, and the device/simulator

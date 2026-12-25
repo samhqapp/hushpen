@@ -19,9 +19,13 @@ fi
 out=$CARGO_TARGET_DIR/mobile
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2}
 
+windows() { [[ $(uname -s) = MINGW* || $(uname -s) = MSYS* ]]; } # Git Bash
+
 android_setup() {
   export ANDROID_HOME=${ANDROID_HOME:-/Volumes/External1TB/Data/Library/Android/sdk}
   export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358
+  # llama.cpp and NeuTTS read this name first, and GitHub's runners set it to an older NDK.
+  export ANDROID_NDK=$ANDROID_NDK_HOME
   [[ -f $ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake ]] || {
     echo "Install Android NDK 28.2.13676358 with sdkmanager." >&2; exit 1;
   }
@@ -137,10 +141,10 @@ neutts_source() {
 
 # Its own script needs a JDK, make, curl, unzip, zip, and Python 3, and clang on Linux.
 neutts_runtime() {
-  neutts_source
-  # Its scripts read this name first, and GitHub's runners set it to an older NDK.
-  export ANDROID_NDK=$ANDROID_NDK_HOME
-  "$neutts/runtime/scripts/build_android.sh" --abi arm64-v8a,x86_64 --out "$out/neutts/android"
+  if ! windows; then
+    neutts_source
+    "$neutts/runtime/scripts/build_android.sh" --abi arm64-v8a,x86_64 --out "$out/neutts/android"
+  fi
   local abi
   for abi in arm64-v8a x86_64; do
     cp "$out/neutts/android/libs/$abi/libneutts.so" "$out/android/jniLibs/$abi/"
@@ -159,6 +163,16 @@ neutts_framework() {
 }
 
 android() {
+  if windows; then # The script of NeuTTS builds only on Linux and the Mac. Say so before the long part.
+    local abi
+    for abi in arm64-v8a x86_64; do
+      [[ -f $out/neutts/android/libs/$abi/libneutts.so ]] || {
+        echo "NeuTTS does not build in Git Bash. Run 'bash mobile/build-core.sh android' in WSL, or copy" \
+          "mobile/neutts/android from its CARGO_TARGET_DIR to $out/neutts/android and run this again." >&2
+        exit 1
+      }
+    done
+  fi
   android_setup
   cargo ndk -t arm64-v8a -t x86_64 -P 29 --link-libcxx-shared -o "$out/android/jniLibs" \
     build --locked --release -p hushpen-mobile --lib
