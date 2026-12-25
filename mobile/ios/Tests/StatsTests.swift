@@ -35,7 +35,7 @@ final class StatsTests: XCTestCase {
         XCTAssertEqual(week.activeDays, 3)
         XCTAssertEqual(week.words, 651)
         // Last week up to the same moment is Monday to Friday 09:41: 400 + 200, not the 900 words of Saturday.
-        XCTAssertEqual(week.caption, "+9% on last week")
+        XCTAssertEqual(week.caption, "9% more than last week")
     }
 
     func testAFirstWeekAndAHugeRiseReadAsWords() {
@@ -43,8 +43,10 @@ final class StatsTests: XCTestCase {
         XCTAssertEqual(summary([], .week).caption, "No dictations yet")
         XCTAssertEqual(summary([today], .week).caption, "1 dictation")
         XCTAssertEqual(summary([today, today], .week).caption, "2 dictations")
-        XCTAssertEqual(summary([today, item(date(2026, 11, 3), words: 10)], .week).caption, "12 times last week")
-        XCTAssertEqual(summary([today, item(date(2026, 11, 3), words: 20)], .week).caption, "+500% on last week")
+        XCTAssertEqual(summary([today, item(date(2026, 11, 3), words: 10)], .week).caption, "12 times as many as last week")
+        XCTAssertEqual(summary([today, item(date(2026, 11, 3), words: 20)], .week).caption, "500% more than last week")
+        XCTAssertEqual(summary([today, item(date(2026, 11, 3), words: 240)], .week).caption, "50% fewer than last week")
+        XCTAssertEqual(summary([today, item(date(2026, 11, 3), words: 120)], .week).caption, "Same as last week")
     }
 
     func testTimeSavedIsTypingTimeMinusSpokenTime() {

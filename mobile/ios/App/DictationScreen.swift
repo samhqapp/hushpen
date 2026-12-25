@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 /// The page the keyboard opens to record. The user then goes back to the app they were typing in.
@@ -5,9 +6,10 @@ struct DictationScreen: View {
     let model: DictationModel
     let close: () -> Void
     let showModels: () -> Void
+    @State private var copied = false
 
     /// The one line on the hand-off page. Change the words here.
-    private static let handOffText = "You're all set. Head back to keep typing."
+    private static let handOffText = "Swipe back to your app and speak."
 
     var body: some View {
         VStack(spacing: 0) {
@@ -109,9 +111,10 @@ struct DictationScreen: View {
         switch model.state {
         case _ where model.needsModel: Text("Download one to turn your speech into text on this \(deviceKind).").subtitleStyle()
         case "transcribing": Text("Turning your speech into text on this \(deviceKind).").subtitleStyle()
-        case "cleaning": Text("Polishing the text.").subtitleStyle()
+        case "cleaning": Text("Cleaning up the text.").subtitleStyle()
         case "done": Text("Your text is ready.").subtitleStyle()
-        case "cancelled": Text("Recover to transcribe what you said.").subtitleStyle()
+        case "cancelled": Text("Tap Recover to turn the cancelled recording into text.").subtitleStyle()
+        case _ where microphoneDenied: Text("After you allow the microphone, start again from the Hushpen keyboard.").subtitleStyle()
         default: Text("Start again from the Hushpen keyboard.").subtitleStyle()
         }
     }
@@ -136,10 +139,27 @@ struct DictationScreen: View {
             } else if model.needsModel {
                 action("Close", symbol: "xmark", id: "dictation.close", action: close)
                 action("Models", symbol: "arrow.down", id: "dictation.models", prominent: true, action: showModels)
+            } else if model.state == "done" {
+                if !model.result.isEmpty { action(copied ? "Copied" : "Copy", symbol: copied ? "checkmark" : "doc.on.doc", id: "dictation.copy", action: copy) }
+                action("Close", symbol: "xmark", id: "dictation.close", prominent: true, action: close)
             } else {
-                action("Close", symbol: "xmark", id: "dictation.close", prominent: model.state == "done", action: close)
+                action("Close", symbol: "xmark", id: "dictation.close", action: close)
+                if microphoneDenied { action("Open Settings", symbol: "gear", id: "dictation.settings", prominent: true, action: openSettings) }
             }
         }
+    }
+
+    private var microphoneDenied: Bool { AVAudioApplication.shared.recordPermission == .denied }
+
+    private func openSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url)
+    }
+
+    private func copy() {
+        UIPasteboard.general.string = model.result
+        copied = true
+        Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
     }
 
     private func action(_ title: String, symbol: String, id: String, prominent: Bool = false, action: @escaping () -> Void) -> some View {

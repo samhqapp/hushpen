@@ -117,6 +117,11 @@ struct SettingsScreen: View {
         }
         .containerValue(\.words, "Cleanup")
         Section {
+            NavigationLink { ReadAloudScreen() } label: { RowTitle(title: "Read Aloud", symbol: "speaker.wave.2") }
+                .accessibilityIdentifier("settings.readAloud")
+                .containerValue(\.words, "Read Aloud voice text")
+        }
+        Section {
             Picker(selection: $keepDays) {
                 Text("Forever").tag(0)
                 Text("1 Year").tag(365)
