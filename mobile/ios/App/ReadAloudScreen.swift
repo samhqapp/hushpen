@@ -108,9 +108,11 @@ final class ReadAloudModel {
     func download(_ entries: [VoiceModel]) async {
         guard let speaker, downloading == nil else { return }
         notice = ""
+        // Read once: a phone that locks during the first download gives no token to the next.
+        let saved = tokens.read()
         for (index, entry) in entries.enumerated() {
             let id = entry.id, rest = Array(entries[index...])
-            let token = entry.gated ? tokens.read() : nil
+            let token = entry.gated ? saved : nil
             if entry.gated && token == nil {
                 hasToken = false
                 asking = TokenRequest(entries: rest, reason: "")
