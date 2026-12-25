@@ -719,7 +719,7 @@
       "description": "Lets NeuTTS Mini 1 start speaking sooner on the Neural Engine of this device.",
       "speed": 5,
       "accuracy": 4.5,
-      "quantization": "None",
+      "quantization": "Q8_0",
       "ram_idle_bytes": 180000000,
       "ram_peak_bytes": 260000000,
       "recommended_for": "iPhones since 2021 and Macs with an M2 or later",
