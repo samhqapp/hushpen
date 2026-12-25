@@ -24,6 +24,11 @@ final class PhoneScreensUITests: XCTestCase {
         }
         shot("home")
         if suffix != "large" {
+            phone.swipeUp()
+            sleep(1)
+            shot("home-end")
+            phone.tab("Home").tap()
+            sleep(1)
             element("home.quickSettings").tap()
             sleep(1)
             shot("quick-settings")
@@ -51,6 +56,17 @@ final class PhoneScreensUITests: XCTestCase {
         phone.tab("Settings").tap()
         sleep(1)
         shot("settings")
+        open("settings.readAloud")
+        shot("read-aloud")
+        phone.navigationBars.buttons.firstMatch.tap()
+        sleep(1)
+        shot("settings-middle")
+        open("settings.advanced")
+        phone.swipeUp()
+        sleep(1)
+        shot("settings-advanced")
+        phone.tab("Settings").tap()
+        sleep(1)
         let search = phone.searchFields.firstMatch
         search.tap()
         search.typeText("key")
@@ -62,6 +78,17 @@ final class PhoneScreensUITests: XCTestCase {
         XCTAssertTrue(phone.navigationBars["Models"].waitForExistence(timeout: 10))
         sleep(1)
         shot("models")
+        phone.swipeUp()
+        phone.swipeUp()
+        sleep(1)
+        shot("models-end")
+    }
+
+    /// Scrolls down to a row and taps it.
+    private func open(_ id: String) {
+        for _ in 0..<8 where !element(id).exists || !element(id).isHittable { phone.swipeUp(velocity: .slow) }
+        element(id).tap()
+        sleep(1)
     }
 
     private func element(_ id: String) -> XCUIElement {
