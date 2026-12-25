@@ -321,27 +321,24 @@ private fun Wave(level: StateFlow<Float>?, color: Color, modifier: Modifier = Mo
 
 internal enum class VoiceGlyph { Mic, Check, Busy }
 
-/** The voice key and the voice pill show the same thing: gray until the model is ready, then blue. */
-internal class VoiceLook(val glyph: VoiceGlyph, val ink: Color, val loading: Boolean = false, val ready: Boolean = false) {
-    /** While it listens the whole shape is blue, on the key too. */
+/** The voice key and the voice pill show the same thing: a gray microphone until the model is ready, then a blue one. */
+internal class VoiceLook(val glyph: VoiceGlyph, val ink: Color, val loading: Boolean = false) {
+    /** While it listens the whole shape is blue. */
     val on get() = glyph == VoiceGlyph.Check
-
-    /** The pill is blue as soon as it can write at once. The key among the other keys keeps their color. */
-    fun onPill(style: KeyboardStyle) = if (ready) VoiceLook(glyph, style.onAction, ready = true) else this
 }
 
 internal fun voiceLook(state: KeyboardState, style: KeyboardStyle) = when {
     state.phase == "listening" -> VoiceLook(VoiceGlyph.Check, style.onAction)
     !canStart(state.phase) -> VoiceLook(VoiceGlyph.Busy, style.waiting)
     !state.canDictate -> VoiceLook(VoiceGlyph.Mic, style.waiting.copy(alpha = .5f))
-    state.voice == Voice.Ready -> VoiceLook(VoiceGlyph.Mic, style.tint, ready = true)
+    state.voice == Voice.Ready -> VoiceLook(VoiceGlyph.Mic, style.tint)
     else -> VoiceLook(VoiceGlyph.Mic, style.waiting, state.voice == Voice.Loading)
 }
 
 @Composable
 private fun VoiceMark(look: VoiceLook, pressed: Boolean, style: KeyboardStyle, size: Dp) {
     val color by animateColorAsState(look.ink, tween(250), label = "ink")
-    val ink = if (pressed && look.ink == style.onAction) style.label else color
+    val ink = if (pressed && look.on) style.label else color
     Crossfade(look.glyph, Modifier.ink(R.drawable.f7_mic_fill).shimmer(look.loading, style.shimmer), tween(150), label = "voice") { glyph ->
         Box(Modifier.size(size), contentAlignment = Alignment.Center) {
             when (glyph) {
@@ -356,13 +353,12 @@ private fun VoiceMark(look: VoiceLook, pressed: Boolean, style: KeyboardStyle, s
 @Composable
 private fun VoicePill(state: KeyboardState, micMode: MicMode, model: KeyboardViewModel, board: Board) {
     val style = board.style
-    val look = voiceLook(state, style).onPill(style)
-    val blue = look.on || look.ready
+    val look = voiceLook(state, style)
     val phase by rememberUpdatedState(state.phase)
     val mode by rememberUpdatedState(micMode)
     val touch = remember { KeyTouch() }
     var pressed by remember { mutableStateOf(false) }
-    val fill by animateColorAsState(if (blue) style.action else style.key, tween(250), label = "fill")
+    val fill by animateColorAsState(if (look.on) style.action else style.key, tween(250), label = "fill")
     Box(
         Modifier
             .width(66.dp)
@@ -397,7 +393,7 @@ private fun VoicePill(state: KeyboardState, micMode: MicMode, model: KeyboardVie
         Box(
             Modifier
                 .size(62.dp, 34.dp)
-                .background(if (!pressed) fill else if (blue) style.key else style.functionPressed, CircleShape),
+                .background(if (!pressed) fill else if (look.on) style.key else style.functionPressed, CircleShape),
             contentAlignment = Alignment.Center,
         ) { VoiceMark(look, pressed, style, 22.dp) }
     }

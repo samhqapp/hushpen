@@ -6,26 +6,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VoicePillTest {
-    private fun pill(state: KeyboardState, style: KeyboardStyle) = voiceLook(state, style).onPill(style)
-
-    @Test fun thePillIsBlueOnceItCanWriteAndGrayWithAShimmerUntilThen() = listOf(KeyboardStyle.Light, KeyboardStyle.Dark).forEach { style ->
-        val ready = pill(KeyboardState(voice = Voice.Ready), style)
-        assertTrue(ready.ready)
-        assertEquals(style.onAction, ready.ink)
-        val loading = pill(KeyboardState(voice = Voice.Loading), style)
-        assertTrue(loading.loading)
-        assertFalse(loading.ready || loading.on)
+    @Test fun theMicrophoneIsBlueOnceItCanWriteAndGrayWithAShimmerUntilThen() = listOf(KeyboardStyle.Light, KeyboardStyle.Dark).forEach { style ->
+        val ready = voiceLook(KeyboardState(voice = Voice.Ready), style)
+        assertEquals(style.tint, ready.ink)
+        assertFalse(ready.loading || ready.on)
+        val loading = voiceLook(KeyboardState(voice = Voice.Loading), style)
         assertEquals(style.waiting, loading.ink)
-        val missing = pill(KeyboardState(voice = Voice.Unavailable), style)
-        assertFalse(missing.loading || missing.ready)
+        assertTrue(loading.loading)
+        assertFalse(loading.on)
+        assertFalse(voiceLook(KeyboardState(voice = Voice.Unavailable), style).loading)
     }
 
     @Test fun aRecordingShowsOverAModelThatStillLoads() {
-        val look = pill(KeyboardState(phase = "listening", voice = Voice.Loading), KeyboardStyle.Light)
+        val look = voiceLook(KeyboardState(phase = "listening", voice = Voice.Loading), KeyboardStyle.Light)
         assertTrue(look.on)
         assertFalse(look.loading)
     }
-
-    @Test fun theKeyAmongTheKeysKeepsItsBlueMicrophone() =
-        assertEquals(KeyboardStyle.Dark.tint, voiceLook(KeyboardState(voice = Voice.Ready), KeyboardStyle.Dark).ink)
 }
