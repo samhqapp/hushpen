@@ -39,6 +39,13 @@ class WavTest {
         assertArrayEquals(shortArrayOf(250, 399), ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).let { shortArrayOf(it.getShort(44), it.getShort(bytes.size - 2)) })
     }
 
+    @Test fun aPauseIsTheQuietestMoment() {
+        val sound = ByteBuffer.allocate(3_000 * 32).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(3_000 * 16) { at -> sound.putShort(if (at / 16 in 1_700..1_999) 10 else if (at % 2 == 0) 9_000 else -9_000) }
+        val wav = folder.newFile().apply { writeBytes(Microphone.wavHeader(0) + sound.array()) }
+        assertEquals(1_800L, Wav.pause(wav, 1_000, 3_000))
+    }
+
     @Test fun aCutPastTheEndStopsAtTheEnd() {
         val target = folder.newFile()
         Wav.cut(recording(100), 50, 900, target)
