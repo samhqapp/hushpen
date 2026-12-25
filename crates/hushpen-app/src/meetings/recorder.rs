@@ -4,7 +4,7 @@ use crate::controller::monotonic_ms;
 use hushpen_audio::{Capture, CaptureError, CaptureEvent, EventSink, Finished};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// A level over this is somebody talking: about -40 dBFS.
 const SPEECH_LEVEL: f32 = 0.33;
@@ -16,6 +16,8 @@ pub struct Heard {
     /// When the microphone last sent anything, and when anybody last talked.
     microphone: AtomicU64,
     speech: AtomicU64,
+    /// The computer's track had any sound at all.
+    computer: AtomicBool,
 }
 
 impl Default for Heard {
@@ -23,6 +25,7 @@ impl Default for Heard {
         Self {
             microphone: AtomicU64::new(monotonic_ms()),
             speech: AtomicU64::new(0),
+            computer: AtomicBool::new(false),
         }
     }
 }
@@ -37,13 +40,19 @@ impl Heard {
         last > 0 && monotonic_ms().saturating_sub(last) < SPEECH_MS
     }
 
-    fn sink(self: &Arc<Self>, microphone: bool) -> EventSink {
+    pub(super) fn computer(&self) -> bool {
+        self.computer.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn sink(self: &Arc<Self>, microphone: bool) -> EventSink {
         let heard = Arc::clone(self);
         Arc::new(move |event| match event {
             CaptureEvent::Level(level) => {
                 let now = monotonic_ms();
                 if microphone {
                     heard.microphone.store(now, Ordering::Relaxed);
+                } else if level > 0.0 {
+                    heard.computer.store(true, Ordering::Relaxed);
                 }
                 if level > SPEECH_LEVEL {
                     heard.speech.store(now, Ordering::Relaxed);

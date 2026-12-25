@@ -4,7 +4,7 @@
 use super::*;
 use crate::controller::testkit::Rig;
 use gpui_kit::{AppContext as _, TestAppContext};
-use hushpen_audio::Finished;
+use hushpen_audio::{CaptureEvent, Finished};
 use hushpen_core::error::MIC_UNAVAILABLE;
 use hushpen_engine::{Failure, Segment, Transcription};
 use std::sync::Mutex;
@@ -15,6 +15,8 @@ pub struct World {
     /// The processes the recordings asked for.
     pub asked: Vec<Option<u32>>,
     pub refuse: bool,
+    /// The computer's sound does not open.
+    pub no_computer: bool,
     pub length_ms: u64,
     pub you: String,
     pub them: String,
@@ -59,6 +61,14 @@ pub fn world() -> Shared {
     }))
 }
 
+/// As after a call on a Mac that recorded only silence from the computer.
+pub fn sound_not_allowed(cx: &mut TestAppContext, meetings: &Entity<Meetings>) {
+    meetings.update(cx, |me, cx| {
+        me.say(NOT_ALLOWED);
+        cx.notify();
+    });
+}
+
 pub fn service(cx: &mut TestAppContext, rig: &Rig) -> Entity<Meetings> {
     service_in(cx, rig, &world())
 }
@@ -81,9 +91,12 @@ pub fn service_in(cx: &mut TestAppContext, rig: &Rig, world: &Shared) -> Entity<
                 length_ms: world.length_ms,
             }) as Box<dyn Track>
         };
+        if !world.them.is_empty() {
+            wanted.heard.sink(false)(CaptureEvent::Level(0.5));
+        }
         Ok(Tracks {
             you: track(wanted.you),
-            them: wanted.them.map(track),
+            them: wanted.them.filter(|_| !world.no_computer).map(track),
         })
     });
     let run: ImportRunner = Arc::new(move |spec: ImportSpec, _, _| {

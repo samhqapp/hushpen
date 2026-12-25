@@ -32,6 +32,7 @@ use hushpen_core::meeting::script::{Line, Script, of_call, of_room};
 use hushpen_core::meeting::{
     self as rules, Detector, Effect, Mode, Moment, Probe, Prompter, Reply, Snapshot, StopReason,
 };
+use hushpen_core::os::Os;
 use hushpen_core::speakers::Span;
 use hushpen_core::{dictionary, language};
 use hushpen_engine::{ImportSpec, JobOutcome};
@@ -60,6 +61,22 @@ const LOST_MS: u64 = 5_000;
 /// A shorter recording was a slip and is not kept.
 const SHORTEST_MS: u64 = 2_000;
 
+const NOT_OPENED: &str = "Only your side was recorded. The computer's sound did not open.";
+/// macOS gives silence and no error when the user did not allow the computer's sound, and has no
+/// call that tells, so this asks the user to check.
+const NOT_ALLOWED: &str =
+    "Only your side was recorded. Check that Hushpen may record the computer's sound.";
+
+/// What to tell about a call whose other side is missing. `opened` and `sound` are about the
+/// computer's track.
+fn one_sided(os: Os, opened: bool, sound: bool) -> Option<&'static str> {
+    match (os, opened, sound) {
+        (_, false, _) => Some(NOT_OPENED),
+        (Os::Mac, true, false) => Some(NOT_ALLOWED),
+        _ => None,
+    }
+}
+
 pub struct Parts {
     pub storage: Rc<Storage>,
     pub controller: Entity<Controller>,
@@ -83,6 +100,8 @@ enum Event {
         meeting: Box<Meeting>,
         /// The length of each track, or why it has none.
         length_ms: Result<u64, CaptureError>,
+        /// See [`one_sided`].
+        missing: Option<&'static str>,
     },
     Written {
         id: String,
@@ -274,7 +293,11 @@ impl Meetings {
         match event {
             Event::Look(seen) => self.look(seen.as_ref(), cx),
             Event::Opened { id, result } => self.opened(&id, result, cx),
-            Event::Closed { meeting, length_ms } => self.closed(*meeting, length_ms, cx),
+            Event::Closed {
+                meeting,
+                length_ms,
+                missing,
+            } => self.closed(*meeting, length_ms, missing, cx),
             Event::Written { id, result } => self.written(&id, result, cx),
         }
     }
@@ -487,10 +510,22 @@ impl Meetings {
         self.closing += 1;
         let events = self.events.clone();
         let meeting = Box::new(live.meeting);
+        // Without a call, such as in a room, a silent computer is no surprise.
+        let missing = meeting.app.as_ref().and_then(|_| {
+            one_sided(
+                Os::current(),
+                meeting.system_path.is_some(),
+                live.heard.computer(),
+            )
+        });
         // Closing waits for the end of the sound, so it runs off the main thread.
         let spawned = (self.spawn)(Box::new(move || {
             let length_ms = tracks.stop();
-            let _ = events.unbounded_send(Event::Closed { meeting, length_ms });
+            let _ = events.unbounded_send(Event::Closed {
+                meeting,
+                length_ms,
+                missing,
+            });
         }));
         if let Err(error) = spawned {
             // The files are on disk, so the next start of the app recovers them.
@@ -506,10 +541,16 @@ impl Meetings {
         &mut self,
         mut meeting: Meeting,
         length_ms: Result<u64, CaptureError>,
+        missing: Option<&'static str>,
         cx: &mut Context<Self>,
     ) {
         self.closing -= 1;
         self.revision += 1;
+        if let Some(missing) = missing
+            && length_ms.as_ref().is_ok_and(|ms| *ms >= SHORTEST_MS)
+        {
+            self.say(missing);
+        }
         let (db, root) = (&self.storage.database, self.storage.data.root());
         let saved = match length_ms {
             Ok(ms) if ms < SHORTEST_MS => store::delete(db, root, &meeting.id).map(|_| ()),
@@ -727,6 +768,11 @@ impl Meetings {
     /// Why the last recording did not start or stopped by itself.
     pub fn problem(&self) -> Option<&str> {
         self.problem.as_deref()
+    }
+
+    /// [`Self::problem`] is one that the user can fix in the privacy settings of macOS.
+    pub fn sound_not_allowed(&self) -> bool {
+        self.problem() == Some(NOT_ALLOWED)
     }
 
     /// True while a recording or its transcript could be lost, such as in a move of the data
