@@ -3,17 +3,14 @@
 //! sherpa-onnx 2.0 has no espeak-ng, so the worker turns text into phonemes itself with misaki's
 //! US and British lexicons, which it bundles (D-69), and only the English voices are offered.
 //!
-//! The weights are Kokoro v1.0 from onnx-community, `model_q8f16`: int8 matrix weights with
-//! float16 everywhere else. sherpa-onnx's own all-int8 export lost 6 dB at 1-3 kHz and added
-//! low rumble and DC against the original model; this one is within 2-4 dB flat (D-28).
+//! The weights are Kokoro v1.0 from onnx-community, `model_uint8`: int8 matrix weights with
+//! float32 everywhere else. sherpa-onnx's own all-int8 export lost 6 dB at 1-3 kHz and added
+//! low rumble and DC against the original model (D-28); this one stays within 0.7 dB of the
+//! full precision file. `model_q8f16` is silent on ARM Linux and Android, where its integers
+//! above 65504 do not fit a float16, and on a Mac it is 2.8 times slower.
 //!
 //! x86-64 gets `model_fp16`, float16 throughout. ONNX Runtime runs int8 convolutions slowly
 //! there: a four-core Ryzen 3 2200G took 1.8 s for each second of speech, and takes 0.7 s now.
-//!
-//! Android and ARM Linux get `model_uint8`: int8 matrix weights with float32 everywhere else.
-//! ONNX Runtime calculates float16 as such there, and `model_q8f16` holds integers above 65504,
-//! the largest float16, so its sound was not a number: silence. Apple's build has no float16
-//! code and turns it into float32.
 
 pub mod search;
 
