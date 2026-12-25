@@ -102,4 +102,10 @@ extension XCUIApplication {
         let inBar = tabBars.buttons[name]
         return inBar.exists ? inBar : buttons[name].firstMatch
     }
+
+    /// Brings the app to the front for a tap. iOS drops a tap while the app still slides in.
+    func comeToFront() {
+        activate()
+        sleep(1)
+    }
 }

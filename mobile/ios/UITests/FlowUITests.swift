@@ -249,7 +249,7 @@ final class FlowUITests: XCTestCase {
         let hint = element("keyboard.mic", in: editor)
         XCTAssertTrue(hint.waitForExistence(timeout: 15))
         XCTAssertGreaterThan(hint.frame.minX, element("keyboard.edit.undo", in: editor).frame.maxX, "dictation on the right by default")
-        phone.activate()
+        phone.comeToFront()
         phone.tab("Settings").tap()
         toggle.tap()
         for _ in 0..<10 where toggle.value as? String != "1" { sleep(1) }
@@ -261,7 +261,7 @@ final class FlowUITests: XCTestCase {
         for _ in 0..<30 where hint.frame.minX > undo.frame.minX { sleep(1) }
         XCTAssertLessThan(hint.frame.maxX, undo.frame.minX, "dictation on the left when mirrored")
         attach(editor, name: "Left-handed rest", keep: true)
-        phone.activate()
+        phone.comeToFront()
         phone.tab("Settings").tap()
         toggle.tap()
     }
@@ -334,7 +334,7 @@ final class FlowUITests: XCTestCase {
         editor.activate()
         waitForText("Download a speech model", id: "keyboard.status", in: editor, timeout: 10)
         attach(editor, name: "The keyboard says so too", keep: true)
-        phone.activate()
+        phone.comeToFront()
         way.tap()
         XCTAssertTrue(phone.navigationBars["Models"].waitForExistence(timeout: 10))
         attach(phone, name: "Models from the dictation page", keep: true)
@@ -489,7 +489,8 @@ final class FlowUITests: XCTestCase {
     }
 
     private func useKeyboard() {
-        let globe = editor.buttons.matching(NSPredicate(format: "(label == %@ OR label BEGINSWITH[c] %@) AND identifier != %@", "Emoji", "Next keyboard", "keyboard.next")).firstMatch
+        // Our own keys have the same labels, and names that begin with "keyboard.".
+        let globe = editor.buttons.matching(NSPredicate(format: "(label == %@ OR label BEGINSWITH[c] %@) AND NOT identifier BEGINSWITH %@", "Emoji", "Next keyboard", "keyboard.")).firstMatch
         // Without a globe our own keyboard is on its way: its first start after an install can take longer than 2 s.
         if !element("keyboard.status", in: editor).waitForExistence(timeout: 2), globe.waitForExistence(timeout: 5) {
             globe.press(forDuration: 1)
