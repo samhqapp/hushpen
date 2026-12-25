@@ -81,7 +81,7 @@ impl Ask {
             Ask::NoteSaved | Ask::NoteKept => "Saved as note".to_owned(),
             Ask::KeepNote => "Keep as note?".to_owned(),
             Ask::Record(app) => format!("Record this {}?", app.noun()),
-            Ask::Recording { tell: true, .. } => "Tell the others that you record".to_owned(),
+            Ask::Recording { tell: true, .. } => "Tell the others you are recording".to_owned(),
             Ask::Recording { seconds, .. } => format!("Recording {}", clock(seconds)),
             Ask::StillRecording => "Still recording. Stop?".to_owned(),
         }
@@ -90,7 +90,7 @@ impl Ask {
     /// What the button at the right end does.
     pub fn button(self) -> &'static str {
         match self {
-            Ask::NoteSaved => "Insert instead",
+            Ask::NoteSaved => "Insert as text",
             Ask::KeepNote => "Keep as note",
             Ask::NoteKept => "Remove note",
             Ask::Record(_) => "Record",
@@ -248,8 +248,8 @@ pub fn failure_text(code: Option<&str>) -> &'static str {
         Some(CAPTURE_FAILED) => "Recording stopped",
         Some(ENGINE_NO_MODEL | ENGINE_LOAD_FAILED) => "Speech model not ready",
         Some(COMMAND_NO_SELECTION | READ_NO_SELECTION | CLEAN_NO_SELECTION) => "Select text first",
-        Some(COMMAND_NEEDS_AI) => "Command mode needs AI cleanup or the endpoint",
-        Some(COMMAND_NEEDS_GENERAL_MODEL) => "Command mode needs Qwen3.5 2B",
+        Some(COMMAND_NEEDS_AI) => "Turn on AI cleanup to edit by voice",
+        Some(COMMAND_NEEDS_GENERAL_MODEL) => "Editing by voice needs Qwen3.5 2B",
         Some(LLM_TIMEOUT) => "AI edit timed out. Text unchanged",
         Some(
             LLM_GUARD_REJECTED | LLM_UNAVAILABLE | LLM_LOAD_FAILED | LLM_NO_MODEL | LLM_PROTOCOL

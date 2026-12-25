@@ -17,10 +17,9 @@ final class StoreShotsUITests: XCTestCase {
         try XCTSkipUnless(requested != nil, "HUSHPEN_SHOTS_DIR is not set")
         folder = requested ?? ""
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        phone.launchArguments += ["-onboarded", "YES"]
         phone.launchEnvironment["HUSHPEN_TEST_WAV"] = "documents"
         phone.launchEnvironment["HUSHPEN_TEST_MODEL"] = "ggml-base-q5_1.bin"
-        // A simulator has no battery, so the Power row would be hidden. Show the full, charging phone the status bar draws.
-        phone.launchEnvironment["HUSHPEN_TEST_BATTERY"] = "100,charging"
     }
 
     func test1EnableKeyboard() {
@@ -114,19 +113,6 @@ final class StoreShotsUITests: XCTestCase {
         XCTAssertTrue(phone.navigationBars["Models"].waitForExistence(timeout: 10))
         sleep(2)
         shot("models")
-        phone.navigationBars.buttons.firstMatch.tap()
-        element("settings.devices", in: phone).tap()
-        XCTAssertTrue(phone.navigationBars["Devices"].waitForExistence(timeout: 10))
-        XCTAssertTrue(phone.windows.firstMatch.wait(for: \.frame, toEqual: phone.frame, timeout: 10))
-        phone.switches["devices.server"].switches.firstMatch.tap()
-        sleep(3)
-        shot("devices")
-        XCTAssertTrue(phone.windows.firstMatch.wait(for: \.frame, toEqual: phone.frame, timeout: 10))
-        element("devices.screen", in: phone).tap()
-        waitForText("Serving", id: "server.state", in: phone, timeout: 20)
-        sleep(2)
-        shot("server")
-        element("server.stop", in: phone).tap()
     }
 
     func test4LiveActivity() {

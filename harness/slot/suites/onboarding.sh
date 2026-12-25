@@ -177,7 +177,7 @@ $HC state | jq .onboarding.permissions >"$RUN_OUT/002-wayland.json"
 row_is x11 needsAttention || failures+="wayland: the X11 row is $(row_state x11); "
 row_is microphone info || failures+="wayland: the microphone row is $(row_state microphone); "
 detail=$(ob '.permissions.rows[] | select(.key == "x11") | .detail')
-[ "$detail" = "Global keys and paste need an X11 session" ] || failures+="wayland: the X11 row says '$detail'; "
+[ "$detail" = "Shortcuts in other apps and paste work only on X11, not on Wayland." ] || failures+="wayland: the X11 row says '$detail'; "
 [ "$(ob '.permissions.rows | map(.key) | join(",")')" = x11,microphone ] || failures+="wayland: unexpected permission rows; "
 continue_enabled || failures+="wayland: the X11 notice blocks Continue; "
 click onboarding.permissions.learn.x11

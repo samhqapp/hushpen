@@ -1,17 +1,17 @@
+import AVFoundation
 import SwiftUI
 
 /// The page the keyboard opens to record. The user then goes back to the app they were typing in.
 struct DictationScreen: View {
     let model: DictationModel
     let close: () -> Void
-
-    /// The one line on the hand-off page. Change the words here.
-    private static let handOffText = "You're all set. Head back to keep typing."
+    let showModels: () -> Void
+    @State private var copied = false
 
     var body: some View {
         VStack(spacing: 0) {
             if model.state == "listening" {
-                handOff
+                ListeningPage(model: model)
             } else {
                 ScrollView {
                     VStack(spacing: 18) {
@@ -30,39 +30,10 @@ struct DictationScreen: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollEdgeFade()
             }
-            // The hand-off page only shows how to swipe back; the keyboard pill holds Cancel and Done.
+            // The listening page has its own way out; the keyboard's pill ends the take.
             if model.state != "listening" { controls.padding(.vertical, 20) }
         }
         .background(Color(.systemBackground))
-        .overlay {
-            if model.state == "listening" {
-                // The insets read zero once a view ignores the safe area, so read them one level up.
-                GeometryReader { proxy in
-                    BackLinkHint(top: proxy.safeAreaInsets.top, width: proxy.size.width)
-                        .ignoresSafeArea()
-                }
-                .allowsHitTesting(false)
-            }
-        }
-    }
-
-    /// The page the keyboard opens to: how to swipe back. Nothing here says or shows that it listens.
-    private var handOff: some View {
-        VStack(spacing: 0) {
-            Text(Self.handOffText)
-                .font(.system(size: 17, weight: .semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-                .padding(.top, 40)
-                .padding(.horizontal, 24)
-                // The state is for VoiceOver and the UI tests only.
-                .accessibilityLabel("Listening. \(Self.handOffText)")
-                .accessibilityIdentifier("dictation.state")
-            SwipeDemo()
-                .frame(maxWidth: 420, maxHeight: .infinity)
-                .padding(.vertical, 20)
-            notice.padding(.horizontal, 24)
-        }
     }
 
     @ViewBuilder private var notice: some View {
@@ -77,6 +48,7 @@ struct DictationScreen: View {
 
     private var title: String {
         switch model.state {
+        case _ where model.needsModel: "No Speech Model"
         case "listening": "Listening"
         case "transcribing": "Transcribing"
         case "cleaning": "Cleaning up"
@@ -88,6 +60,8 @@ struct DictationScreen: View {
 
     @ViewBuilder private var hero: some View {
         switch model.state {
+        case _ where model.needsModel:
+            Image(systemName: "shippingbox").font(.system(size: 80)).foregroundStyle(.secondary).accessibilityHidden(true)
         case "transcribing", "cleaning": WaveGlyph(size: 96, style: .working).foregroundStyle(.tint)
         case "done":
             Image(systemName: "checkmark.circle.fill").font(.system(size: 80)).foregroundStyle(.green).accessibilityHidden(true)
@@ -103,10 +77,12 @@ struct DictationScreen: View {
 
     @ViewBuilder private var subtitle: some View {
         switch model.state {
+        case _ where model.needsModel: Text("Download one to turn your speech into text on this \(deviceKind).").subtitleStyle()
         case "transcribing": Text("Turning your speech into text on this \(deviceKind).").subtitleStyle()
-        case "cleaning": Text("Polishing the text.").subtitleStyle()
+        case "cleaning": Text("Cleaning up the text.").subtitleStyle()
         case "done": Text("Your text is ready.").subtitleStyle()
-        case "cancelled": Text("Recover to transcribe what you said.").subtitleStyle()
+        case "cancelled": Text("Tap Recover to turn the cancelled recording into text.").subtitleStyle()
+        case _ where microphoneDenied: Text("After you allow the microphone, start again from the Hushpen keyboard.").subtitleStyle()
         default: Text("Start again from the Hushpen keyboard.").subtitleStyle()
         }
     }
@@ -128,10 +104,25 @@ struct DictationScreen: View {
             } else if model.recoverable {
                 action("Close", symbol: "xmark", id: "dictation.close", action: close)
                 action("Recover", symbol: "arrow.uturn.backward", id: "dictation.recover", prominent: true) { model.recover() }
+            } else if model.needsModel {
+                action("Close", symbol: "xmark", id: "dictation.close", action: close)
+                action("Models", symbol: "arrow.down", id: "dictation.models", prominent: true, action: showModels)
+            } else if model.state == "done" {
+                if !model.result.isEmpty { action(copied ? "Copied" : "Copy", symbol: copied ? "checkmark" : "doc.on.doc", id: "dictation.copy", action: copy) }
+                action("Close", symbol: "xmark", id: "dictation.close", prominent: true, action: close)
             } else {
-                action("Close", symbol: "xmark", id: "dictation.close", prominent: model.state == "done", action: close)
+                action("Close", symbol: "xmark", id: "dictation.close", action: close)
+                if microphoneDenied { action("Open Settings", symbol: "gear", id: "dictation.settings", prominent: true, action: openSystemSettings) }
             }
         }
+    }
+
+    private var microphoneDenied: Bool { AVAudioApplication.shared.recordPermission == .denied }
+
+    private func copy() {
+        UIPasteboard.general.string = model.result
+        copied = true
+        Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
     }
 
     private func action(_ title: String, symbol: String, id: String, prominent: Bool = false, action: @escaping () -> Void) -> some View {
@@ -151,6 +142,95 @@ struct DictationScreen: View {
             .accessibilityIdentifier(id)
             Text(title).font(.footnote).foregroundStyle(.secondary).accessibilityHidden(true)
         }
+    }
+}
+
+/// What the keyboard opens: the microphone is live, and how to go back. iOS gives an app no way to return to the one
+/// before it, so the page asks for one swipe and shows it where it happens.
+private struct ListeningPage: View {
+    let model: DictationModel
+    @State private var level = 0.0
+    @State private var levels: FlowLevel.Observer?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                Button("Cancel", systemImage: "xmark") { model.cancel() }
+                    .labelStyle(.iconOnly)
+                    .font(.headline)
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
+                    .controlSize(.large)
+                    .accessibilityIdentifier("dictation.cancel")
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+            Spacer(minLength: 24)
+            Waveform(level: level, bar: 5, gap: 5)
+                .foregroundStyle(.tint)
+                .frame(maxWidth: 300, maxHeight: 120)
+                .padding(.horizontal, 32)
+            VStack(spacing: 4) {
+                Text("Listening")
+                    .font(.largeTitle.bold())
+                    .accessibilityIdentifier("dictation.state")
+                Text(model.listeningSince, style: .timer)
+                    .font(.title3.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.top, 28)
+            Spacer(minLength: 24)
+            VStack(spacing: 6) {
+                Text("Go back and keep talking").font(.title3.weight(.semibold))
+                Text(model.notice.isEmpty ? "Swipe right along the bottom edge. Your text goes in at the cursor." : model.notice)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("dictation.notice")
+            }
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 32)
+            SwipeCue().padding(.top, 28).padding(.bottom, 12)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear { levels = try? FlowLevel.Observer { value in MainActor.assumeIsolated { level = value } } }
+    }
+}
+
+/// A finger that slides right over the home bar. With Reduce Motion an arrow stands there.
+private struct SwipeCue: View {
+    private struct Finger { var x = 0.0, opacity = 0.0 }
+    private nonisolated static let length: CGFloat = 200, size: CGFloat = 34
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Capsule().fill(.primary).frame(width: 140, height: 5).frame(width: Self.length)
+            if reduceMotion {
+                Image(systemName: "arrow.right").font(.title2.weight(.semibold)).foregroundStyle(.tint).frame(width: Self.length).offset(y: -20)
+            } else {
+                Color.clear.keyframeAnimator(initialValue: Finger(), repeating: true) { _, finger in
+                    Circle().fill(.tint.opacity(0.45)).frame(width: Self.size, height: Self.size)
+                        .offset(x: finger.x)
+                        .opacity(finger.opacity)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } keyframes: { _ in
+                    KeyframeTrack(\.x) {
+                        LinearKeyframe(0, duration: 0.35)
+                        CubicKeyframe(Self.length - Self.size, duration: 0.75)
+                        LinearKeyframe(Self.length - Self.size, duration: 0.9)
+                    }
+                    KeyframeTrack(\.opacity) {
+                        LinearKeyframe(1, duration: 0.25)
+                        LinearKeyframe(1, duration: 0.85)
+                        LinearKeyframe(0, duration: 0.3)
+                        LinearKeyframe(0, duration: 0.6)
+                    }
+                }
+            }
+        }
+        .frame(width: Self.length, height: Self.size)
+        .accessibilityHidden(true)
     }
 }
 

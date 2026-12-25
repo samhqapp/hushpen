@@ -17,6 +17,30 @@ pub struct Storage {
     pub moving: std::cell::Cell<bool>,
 }
 
+/// The pages whose Advanced rows are open.
+const ADVANCED_OPEN: &str = "ui.advancedOpen";
+
+impl Storage {
+    /// Whether the Advanced rows of `page` are open. They start folded.
+    pub fn advanced_open(&self, page: &str) -> bool {
+        self.settings
+            .get(ADVANCED_OPEN)
+            .is_some_and(|open| open[page] == true)
+    }
+
+    /// Opens or folds the Advanced rows of `page`.
+    pub fn toggle_advanced(&self, page: &str) {
+        let mut open = self
+            .settings
+            .get(ADVANCED_OPEN)
+            .unwrap_or_else(|| serde_json::json!({}));
+        open[page] = (!self.advanced_open(page)).into();
+        if let Err(error) = self.settings.set_internal_later(ADVANCED_OPEN, open) {
+            log::warn!("could not save the open Advanced rows: {error}");
+        }
+    }
+}
+
 /// Opens settings and the history database and writes the start-up log line.
 /// The file logger must be installed first, or the line goes nowhere.
 pub fn open(data: DataDir) -> Result<Storage> {

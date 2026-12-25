@@ -1,6 +1,6 @@
 //! Puts the two sides of a recorded call together: who said what, in order.
 //!
-//! The microphone is one side and the sound of the computer the other, so "You" and "Them" are
+//! The microphone is one side and the sound of the computer the other, so "You" and "Other person" are
 //! known before any voice is compared.
 
 use crate::speakers::{Span, Turn, default_name, label};
@@ -57,7 +57,7 @@ pub fn of_call(
     lines.extend(them.into_iter().zip(who).map(|(line, who)| (line, who + 1)));
     script(lines, |speaker| match speaker {
         YOU => "You".to_owned(),
-        _ if single => "Them".to_owned(),
+        _ if single => "Other person".to_owned(),
         speaker => default_name(speaker - 1),
     })
 }
@@ -193,7 +193,7 @@ mod tests {
                 (0, "Friday works.")
             ]
         );
-        assert_eq!(names(&script), ["You", "Them"]);
+        assert_eq!(names(&script), ["You", "Other person"]);
     }
 
     #[test]

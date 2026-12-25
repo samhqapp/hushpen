@@ -1440,6 +1440,12 @@ fn the_practice_step_passes_only_through_a_dictation_and_then_opens_the_keys(
     assert_eq!(fixture.gate(cx), KeyGate::Practice);
     assert!(!fixture.read(cx, |me, cx| me.can_continue(cx)));
     assert!(fixture.act(cx, |me, cx| me.advance(cx)).is_err());
+    // Back leads to the model step, where a missing speech model can be downloaded.
+    fixture.act(cx, |me, cx| me.back(cx));
+    assert_eq!(fixture.step(cx), Step::Model);
+    assert_eq!(fixture.gate(cx), KeyGate::Closed);
+    fixture.act(cx, |me, cx| me.advance(cx)).unwrap();
+    assert_eq!(fixture.step(cx), Step::Practice);
     say(&fixture.rig, outcome_text("the quick brown fox", "en"));
 
     hold(cx, &fixture, 1_000).unwrap();
@@ -1549,6 +1555,8 @@ fn a_lost_mac_grant_reopens_the_permissions_step_and_nothing_else_changes(cx: &m
         .system
         .set(Permission::InputMonitoring, Access::Granted);
     fixture.act(cx, |me, cx| me.refresh(cx));
+    // A microphone that is gone by then does not hold the page: the rest of the app needs none.
+    list_microphones(cx, &fixture, Vec::new());
     fixture.act(cx, |me, cx| me.advance(cx)).unwrap();
 
     assert_eq!(

@@ -117,7 +117,7 @@ fn a_call_is_recorded_and_written_down_with_both_sides(cx: &mut TestAppContext) 
         let said: Vec<_> = turns.iter().map(|t| (t.speaker, t.text.as_str())).collect();
         assert_eq!(said, [(0, "Hi Ana."), (1, "Hello there.")]);
         assert_eq!(speakers[0].shown(), "You");
-        assert_eq!(speakers[1].shown(), "Them");
+        assert_eq!(speakers[1].shown(), "Other person");
         assert_eq!(fixture.sounds(), 2, "no part file stays");
     }
     assert!(!fixture.meetings.read_with(cx, |me, _| me.busy()));
@@ -213,10 +213,19 @@ fn a_microphone_that_does_not_open_leaves_nothing_behind(cx: &mut TestAppContext
     assert!(fixture.list().is_empty());
     assert!(!fixture.meetings.read_with(cx, |me, _| me.recording()));
     let refusal = fixture.meetings.update(cx, |me, _| me.take_refusal());
-    assert_eq!(
-        refusal.as_deref(),
-        Some("No microphone is available. Connect one and try again.")
-    );
+    let reason = Some("No microphone is available. Connect one and try again.");
+    assert_eq!(refusal.as_deref(), reason);
+    // The bar shows it once. The Notes page keeps it until a recording starts.
+    let problem = |cx: &mut TestAppContext| {
+        fixture
+            .meetings
+            .read_with(cx, |me, _| me.problem().map(str::to_owned))
+    };
+    assert_eq!(problem(cx).as_deref(), reason);
+    fixture.world.lock().unwrap().refuse = false;
+    fixture.meetings.update(cx, |me, cx| me.toggle(cx));
+    settle(cx, &fixture.rig);
+    assert_eq!(problem(cx), None);
 }
 
 #[gpui_kit::test]
@@ -303,5 +312,6 @@ fn a_recording_waits_for_a_speech_model(cx: &mut TestAppContext) {
     let list = store::list(&rig.storage.database).unwrap();
     assert_eq!(list[0].state, State::Waiting);
     let blocker = cx.update(|cx| meetings.read(cx).blocker(cx));
-    assert!(blocker.unwrap().contains("speech model"));
+    let blocker = blocker.unwrap();
+    assert!(blocker.models_link && blocker.message.contains("speech model"));
 }

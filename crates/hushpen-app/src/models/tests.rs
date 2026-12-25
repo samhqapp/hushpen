@@ -113,7 +113,7 @@ fn the_state_word_shows_only_what_is_happening_and_the_default() {
     );
     assert_eq!(
         word(ModelState::Failed, true),
-        Some(("Failed verification".to_owned(), palette.error))
+        Some(("File damaged".to_owned(), palette.error))
     );
     assert_eq!(
         status_text(palette, ModelState::Ready, false, false),

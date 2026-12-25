@@ -1,23 +1,44 @@
 //! The phone API shared by the native Android and iOS apps.
 
 mod dictation;
+mod dictionary;
+mod downloads;
 mod engine;
+mod gifs;
 mod history;
-mod host;
 mod local_cleanup;
 mod memory;
 mod models;
+mod online;
+mod remote_client;
+mod speakers;
 mod system_llm;
+mod threads;
+mod voice;
 
 pub use dictation::{Dictation, DictationEffect, DictationEvent, DictationSnapshot};
-pub use engine::{Engine, Transcript};
+pub use dictionary::{Dictionary, DictionaryEntry};
+pub use engine::{Engine, LivePartial, Transcript};
+pub use gifs::{Gif, GifError, GifFile, GifPage, GifSearch};
 pub use history::{
-    History, HistoryActivity, HistoryCursor, HistoryEntry, HistoryPage, NewHistoryEntry,
+    History, HistoryActivity, HistoryCursor, HistoryEntry, HistoryPage, HistoryTotals,
+    NewHistoryEntry,
 };
-pub use host::{Host, HostUnloadRule, JobActivity};
 pub use local_cleanup::LocalCleanup;
-pub use models::{DownloadProgress, Model, ModelDetails, ModelKind, ModelRepository, ModelStatus};
-pub use system_llm::{CleanupResult, SystemCleanup, SystemLlm, clean_text};
+pub use models::{
+    DownloadProgress, Model, ModelDetails, ModelFacts, ModelKind, ModelRepository, ModelStatus,
+    SpeechLanguage, StoredModel,
+};
+pub use online::{
+    OnlineEndpoint, online_cleanup, online_models, online_rewrite, online_transcribe,
+};
+pub use remote_client::{RemoteClient, RemoteDesktop};
+pub use speakers::{SpeakerLabels, SpeakerTurn, StepProgress};
+pub use system_llm::{
+    CleanupOptions, CleanupProfile, CleanupResult, SystemCleanup, SystemLlm, clean_text,
+    clean_text_prompted, clean_text_with, cleanup_profiles, valid_cleanup_prompt,
+};
+pub use voice::{Speaker, SpeechSink, VoiceChoice, VoiceModel};
 
 uniffi::setup_scaffolding!();
 
@@ -45,6 +66,22 @@ impl MobileError {
         Self::Failed {
             detail: detail.to_string(),
         }
+    }
+
+    /// The code stays in front: the apps see from it whether a new try can help, and take it off
+    /// before a person reads the rest.
+    pub(crate) fn coded(code: &str, detail: &str) -> Self {
+        use hushpen_core::error::{
+            ENGINE_CRASHED, MODEL_HASH_MISMATCH, MODEL_NO_SPACE, TTS_CRASHED,
+        };
+        let words = match code {
+            ENGINE_CRASHED => "Speech recognition stopped. Try again.",
+            TTS_CRASHED => "Read aloud stopped. Try again.",
+            MODEL_HASH_MISMATCH => "The downloaded file is damaged. Try again.",
+            MODEL_NO_SPACE => "There is not enough free space for this download.",
+            _ => detail,
+        };
+        Self::failed(format!("{code}: {words}"))
     }
 }
 

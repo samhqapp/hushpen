@@ -375,7 +375,10 @@ impl History {
 
     pub(crate) fn original_of(row: &Row) -> Result<String, String> {
         if row.llm_text.is_none() {
-            return Err("This transcript has no AI cleanup to look past.".to_owned());
+            return Err(
+                "AI cleanup did not change this transcript, so there is no original text to copy."
+                    .to_owned(),
+            );
         }
         [&row.rule_text, &row.raw_text]
             .into_iter()

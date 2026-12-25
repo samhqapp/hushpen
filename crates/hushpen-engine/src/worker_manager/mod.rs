@@ -156,7 +156,8 @@ impl<P: Protocol> Manager<P> {
     fn run(mut self) {
         self.start_child();
         loop {
-            let message = match self.next_wakeup() {
+            let due = self.next_wakeup();
+            let message = match due {
                 Some(at) => self
                     .receiver
                     .recv_timeout(at.saturating_duration_since(Instant::now())),
@@ -173,7 +174,7 @@ impl<P: Protocol> Manager<P> {
                 Ok(message) => self.handle(message),
                 Err(RecvTimeoutError::Timeout) => {}
             }
-            self.tick();
+            self.tick(due);
         }
     }
 

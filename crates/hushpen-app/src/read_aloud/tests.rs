@@ -81,6 +81,7 @@ struct Fixture {
     read: Entity<ReadAloud>,
     storage: Rc<Storage>,
     kokoro: Arc<FakeVoice>,
+    phonon: Arc<FakeVoice>,
     work: Work,
     folder: tempfile::TempDir,
 }
@@ -103,9 +104,11 @@ fn open_with(cx: &mut TestAppContext, kokoro: Arc<FakeVoice>) -> (Fixture, &mut 
         })
     };
     let window = cx.add_empty_window();
+    let phonon = FakeVoice::new(Ok(Vec::new()));
     let parts = Parts {
         storage: Rc::clone(&storage),
         kokoro: Arc::clone(&kokoro) as Arc<dyn SpeechEngine>,
+        phonon: Arc::clone(&phonon) as Arc<dyn SpeechEngine>,
         spawn,
         silent: true,
     };
@@ -114,6 +117,7 @@ fn open_with(cx: &mut TestAppContext, kokoro: Arc<FakeVoice>) -> (Fixture, &mut 
         read,
         storage,
         kokoro,
+        phonon,
         work,
         folder,
     };
@@ -185,6 +189,43 @@ fn the_voice_blend_and_speed_are_kept_in_settings(cx: &mut TestAppContext) {
     assert_eq!(settings.get(BLEND_SETTING), Some(json!("am_adam:30")));
     assert_eq!(settings.get(WEIGHT_SETTING), Some(json!(70)));
     assert_eq!(state(cx, &fixture)["spoken_voice"], "bf_emma:70+am_adam:30");
+}
+
+#[gpui_kit::test]
+fn phonon_reads_with_its_own_voice_and_kokoro_keeps_its_choice(cx: &mut TestAppContext) {
+    let (fixture, cx) = open(cx);
+    fixture.read.update(cx, |read, cx| {
+        read.set_voice("bf_emma", cx).unwrap();
+        assert!(read.set_model("chatterbox", cx).is_err());
+        read.set_model("phonon", cx).unwrap();
+        assert!(read.set_voice("bf_emma", cx).is_err(), "not a Phonon voice");
+    });
+    let before = state(cx, &fixture);
+    assert_eq!(before["model"], "phonon");
+    assert_eq!(before["spoken_voice"], phonon::DEFAULT_VOICE);
+    assert_eq!(
+        before["voices"].as_array().unwrap().len(),
+        phonon::VOICES.len()
+    );
+
+    run_all(cx, &fixture);
+    type_text(cx, &fixture, "Hello there.");
+    fixture.read.update(cx, |read, cx| {
+        read.set_voice("juniper", cx).unwrap();
+        read.play(cx).unwrap();
+    });
+    run_all(cx, &fixture);
+    assert_eq!(fixture.phonon.spoken_voices(), [Some("juniper".to_owned())]);
+    assert!(fixture.kokoro.spoken_voices().is_empty());
+    let row = history::newest(&fixture.storage.database).unwrap().unwrap();
+    assert_eq!(row.model_id.as_deref(), Some("phonon"));
+    assert_eq!(row.source_name.as_deref(), Some("Juniper"));
+
+    fixture
+        .read
+        .update(cx, |read, cx| read.set_model("kokoro", cx))
+        .unwrap();
+    assert_eq!(state(cx, &fixture)["spoken_voice"], "bf_emma");
 }
 
 #[gpui_kit::test]
@@ -335,7 +376,7 @@ fn kokoro_without_its_model_says_to_download_it_and_play_is_refused(cx: &mut Tes
     assert_eq!(state["needs_model"], true);
     assert_eq!(
         state["unavailable"],
-        "Kokoro needs its voice model. Download it in Models."
+        "The Kokoro voice model is not downloaded. Download it in Models."
     );
     assert!(fixture.read.update(cx, |read, cx| read.play(cx)).is_err());
     assert!(

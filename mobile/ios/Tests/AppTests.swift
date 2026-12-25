@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import UIKit
 import XCTest
 @testable import Hushpen
 
@@ -7,18 +8,21 @@ import XCTest
 final class AppTests: XCTestCase {
     private var folder: URL!
     private var repository: PhoneRepository!
+    /// Stands in for the App Group that the app shares with the keyboard.
+    private var shared: UserDefaults!
 
     override func setUp() async throws {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        shared = UserDefaults(suiteName: folder.lastPathComponent)
         repository = try await Task.detached { [folder = folder!] in
-            try PhoneRepository(data: folder, name: "Test iPhone")
+            try PhoneRepository(data: folder)
         }.value
     }
 
     override func tearDown() async throws {
-        repository.host.stop()
         repository.engine.shutdown()
         repository.localCleanup.shutdown()
+        shared.removePersistentDomain(forName: folder.lastPathComponent)
         try FileManager.default.removeItem(at: folder)
         repository = nil
     }
@@ -30,38 +34,25 @@ final class AppTests: XCTestCase {
         XCTAssertFalse(app.loading)
     }
 
-    func testPhoneRepositoryUsesRustCatalogAndIosUnloadRule() async {
+    func testTheDeviceKindIsWhatTheDeviceIs() {
+        XCTAssertEqual(deviceKind, UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")
+    }
+
+    func testPhoneRepositoryUsesRustCatalog() async {
         let state = await repository.snapshot()
         XCTAssertTrue(state.models.contains { $0.id == "small-q5_1" && $0.kind == .speech })
         XCTAssertEqual(state.models.contains { $0.id == "large-v3-turbo-q5_0" }, ProcessInfo.processInfo.physicalMemory >= 6_000_000_000)
         XCTAssertEqual(state.models.filter { $0.kind == .systemCleanup }.count, 1)
-        XCTAssertEqual(state.allowedRules, [.whileServerModeOpen])
         XCTAssertFalse(state.cleanupEnabled)
         XCTAssertFalse(state.systemAvailable)
-        XCTAssertEqual(state.pairedClients, [])
-    }
-
-    func testPairingStartsClosedAndNeedsServerMode() async {
-        let first = await repository.pairingState()
-        await repository.openPairing()
-        let second = await repository.pairingState()
-        XCTAssertEqual(first, .closed)
-        XCTAssertEqual(second, .closed)
-        do {
-            _ = try await repository.pair(code: "1234 5678", address: "")
-            XCTFail("Pairing needs Server mode.")
-        } catch { XCTAssertEqual(phoneError(error), "start Server mode before pairing") }
-        do {
-            _ = try await repository.pair(payload: "hushpen-pair://v1/old-link")
-            XCTFail("A link is not a pairing code.")
-        } catch { XCTAssertFalse(phoneError(error).isEmpty) }
     }
 
     func testFailedModelSelectionPreservesSavedChoice() async {
         do {
             try await repository.selectModel(id: "parakeet-v3-q4_k")
             XCTFail("A missing model must not become selected.")
-        } catch { XCTAssertEqual(phoneError(error), "the model has not passed verification") }
+        } catch { XCTAssertEqual(phoneError(error), "The model has not passed verification.") }
+        XCTAssertEqual(phoneError(MobileError.Failed(detail: "DOWNLOAD_FAILED: the connection closed")), "The connection closed.")
         XCTAssertEqual(repository.selectedModel, "")
     }
 
@@ -76,30 +67,41 @@ final class AppTests: XCTestCase {
         XCTAssertThrowsError(try model.cleanup(text: "Hello", instructions: "Keep text"))
     }
 
-    func testServerCannotStartOutsideForegroundApp() async {
-        let model = ServerModel(repository: repository)
-        model.setOpen(true)
-        model.start()
-        XCTAssertFalse(model.running)
-        XCTAssertFalse(model.busy)
-        XCTAssertNil(model.port)
-        await model.refresh()
-        XCTAssertEqual(model.allowedRules, [.whileServerModeOpen])
-        model.setOpen(false)
-    }
-
     func testModelsAndSettingsReadSharedState() async {
         let models = ModelsModel(repository: repository)
         await models.refresh()
         XCTAssertEqual(models.models, repository.catalog.models())
         XCTAssertEqual(models.selectedCleanupModel, repository.selectedCleanupModel)
         XCTAssertFalse(models.speechReady)
-        let settings = SettingsModel(repository: repository)
+        let settings = SettingsModel(repository: repository, shared: shared)
         await settings.setCleanup(true)
         XCTAssertTrue(settings.cleanupEnabled)
         XCTAssertFalse(settings.systemAvailable)
         await settings.setCleanup(false)
         XCTAssertFalse(settings.cleanupEnabled)
+    }
+
+    func testACleanupChoiceMadeInTheKeyboardIsTakenOver() async {
+        let settings = SettingsModel(repository: repository, shared: shared)
+        await settings.refresh()
+        XCTAssertEqual(shared.object(forKey: KeyboardSetting.cleanupKey) as? Bool, false, "the keyboard shows what the app does")
+        shared.set(true, forKey: KeyboardSetting.cleanupKey)
+        await settings.refresh()
+        XCTAssertTrue(settings.cleanupEnabled)
+        XCTAssertTrue(repository.nativeSystem.enabled)
+        await settings.setCleanup(false)
+        await settings.refresh()
+        XCTAssertFalse(settings.cleanupEnabled, "a choice in the app wins over the older one from the keyboard")
+    }
+
+    func testWithoutASpeechModelNothingIsRecordedAndTheKeyboardSaysWhy() async throws {
+        let store = try FlowSessionStore(root: folder)
+        let dictation = try DictationModel(repository: repository, store: store)
+        await dictation.open(url: try store.begin().url)
+        XCTAssertTrue(dictation.needsModel)
+        XCTAssertEqual(dictation.state, "idle")
+        XCTAssertEqual(try store.current()?.state, .failed)
+        XCTAssertEqual(try store.current()?.message, "Download a speech model in Hushpen.")
     }
 
     func testPhoneHistoryKeepsSearchesPrunesAndClearsOnThePhone() async throws {
@@ -160,11 +162,13 @@ final class AppTests: XCTestCase {
     func testFailedPreferenceWriteKeepsTheSavedSetting() async throws {
         let destination = folder.appendingPathComponent("config/phone.json", isDirectory: true)
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
-        let settings = SettingsModel(repository: repository)
-        await settings.setCleanup(true)
+        let settings = SettingsModel(repository: repository, shared: shared)
+        shared.set(true, forKey: KeyboardSetting.cleanupKey)
+        await settings.refresh()
         XCTAssertFalse(settings.cleanupEnabled)
         XCTAssertFalse(settings.notice.isEmpty)
         XCTAssertFalse(repository.nativeSystem.enabled)
+        XCTAssertFalse(shared.bool(forKey: KeyboardSetting.cleanupKey), "the keyboard goes back to what the app does")
     }
 
     func testConcurrentCleanupUpdatesKeepRuntimeAndSavedSettingsTogether() async throws {
@@ -196,11 +200,34 @@ final class AppTests: XCTestCase {
         try FileManager.default.createDirectory(at: root.appendingPathComponent("config"), withIntermediateDirectories: true)
         try Data("{\"speechModel\":\"\",\"cleanup\":false}".utf8).write(to: root.appendingPathComponent("config/phone.json"))
         let phone = try await Task.detached {
-            try PhoneRepository(data: root, name: "Old settings", physicalMemory: 6_000_000_000)
+            try PhoneRepository(data: root, physicalMemory: 6_000_000_000)
         }.value
-        defer { phone.host.stop(); phone.engine.shutdown(); phone.localCleanup.shutdown() }
+        defer { phone.engine.shutdown(); phone.localCleanup.shutdown() }
         XCTAssertEqual(phone.selectedCleanupModel, "s1-mini")
         XCTAssertFalse(phone.nativeSystem.enabled)
+    }
+
+    func testDamagedSettingsAreKeptAndTheAppStartsWithTheDefaults() async throws {
+        let config = folder.appendingPathComponent("damaged-settings/config", isDirectory: true)
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        let damaged = Data("{\"speechModel\":".utf8)
+        try damaged.write(to: config.appendingPathComponent("phone.json"))
+        for first in [true, false] {
+            let phone = try await Task.detached { try PhoneRepository(data: config.deletingLastPathComponent()) }.value
+            defer { phone.engine.shutdown(); phone.localCleanup.shutdown() }
+            XCTAssertEqual(phone.settingsDamaged, first, "the message shows once")
+            XCTAssertEqual(phone.selectedModel, "")
+            let kept = try FileManager.default.contentsOfDirectory(at: config, includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasPrefix("phone-damaged-") }
+            XCTAssertEqual(try kept.map { try Data(contentsOf: $0) }, [damaged], "nothing is deleted")
+        }
+    }
+
+    func testOnlyAShorterHistoryAsksBeforeItDeletes() {
+        XCTAssertTrue(HistoryModel.deletesMore(30, than: 0), "zero keeps everything")
+        XCTAssertTrue(HistoryModel.deletesMore(30, than: 90))
+        XCTAssertFalse(HistoryModel.deletesMore(90, than: 30))
+        XCTAssertFalse(HistoryModel.deletesMore(0, than: 30))
+        XCTAssertFalse(HistoryModel.deletesMore(30, than: 30))
     }
 
     func testSavedCleanupOutsideTheMemoryGateDoesNotBlockStartup() async throws {
@@ -209,9 +236,9 @@ final class AppTests: XCTestCase {
             try FileManager.default.createDirectory(at: root.appendingPathComponent("config"), withIntermediateDirectories: true)
             try Data("{\"speechModel\":\"\",\"cleanup\":true,\"cleanupModel\":\"qwen3.5-2b\"}".utf8).write(to: root.appendingPathComponent("config/phone.json"))
             let phone = try await Task.detached {
-                try PhoneRepository(data: root, name: "Memory gate", physicalMemory: memory)
+                try PhoneRepository(data: root, physicalMemory: memory)
             }.value
-            defer { phone.host.stop(); phone.engine.shutdown(); phone.localCleanup.shutdown() }
+            defer { phone.engine.shutdown(); phone.localCleanup.shutdown() }
             let expected = phone.catalog.models().first { $0.kind == .cleanup }?.id ?? ""
             XCTAssertEqual(phone.selectedCleanupModel, expected)
             let state = await phone.snapshot()
@@ -238,9 +265,11 @@ final class AppTests: XCTestCase {
 
     func testKeyboardNoticesUsePlainWordsForEveryFailure() {
         XCTAssertEqual(keyboardNotice("ENGINE_NO_SPEECH"), "No speech heard")
-        XCTAssertEqual(keyboardNotice("ENGINE_CRASHED"), "Transcription failed. Open Hushpen to retry.")
+        XCTAssertEqual(keyboardNotice("ENGINE_CRASHED"), "Transcription failed. Dictate again.")
+        XCTAssertEqual(keyboardNotice("ENGINE_NO_MODEL"), "Download a speech model in Hushpen.")
         XCTAssertEqual(keyboardNotice("CAPTURE_FAILED"), "Microphone stopped. Try again.")
-        XCTAssertEqual(keyboardNotice("BACKGROUND_TIME"), "Hushpen ran out of time. Try again.")
+        XCTAssertEqual(keyboardNotice("BACKGROUND_TIME"), "iOS stopped Hushpen before the text was ready. Try again.")
+        XCTAssertEqual(keyboardNotice("MICROPHONE_OFF"), "The microphone is off for Hushpen. Open Hushpen to allow it.")
         XCTAssertEqual(keyboardNotice("anything else"), "Dictation failed. Try again.")
     }
 
@@ -269,31 +298,57 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(try store.begin().state, .pending)
     }
 
-    func testOldRecorderCallbacksCannotFinishOrFailAnInactiveMicrophone() async throws {
-        let microphone = Microphone()
-        let oldRecorder = try AVAudioRecorder(url: folder.appendingPathComponent("old.wav"), settings: [
-            AVFormatIDKey: kAudioFormatLinearPCM,
-            AVSampleRateKey: 16_000,
-            AVNumberOfChannelsKey: 1,
-            AVLinearPCMBitDepthKey: 16,
-        ])
-        let finished = expectation(description: "An old recorder must not finish the session")
-        let failed = expectation(description: "An old recorder must not fail the session")
-        finished.isInverted = true
-        failed.isInverted = true
-        microphone.finished = { finished.fulfill() }
-        microphone.failed = { _ in failed.fulfill() }
-        microphone.audioRecorderDidFinishRecording(oldRecorder, successfully: true)
-        microphone.audioRecorderEncodeErrorDidOccur(oldRecorder, error: nil)
-        await fulfillment(of: [finished, failed], timeout: 0.1)
+    /// A tone as the microphone sends it.
+    private func tone(rate: Double, channels: AVAudioChannelCount, seconds: Double) throws -> AVAudioPCMBuffer {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: rate, channels: channels))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(rate * seconds)))
+        buffer.frameLength = buffer.frameCapacity
+        for channel in 0..<Int(channels) {
+            for frame in 0..<Int(buffer.frameLength) { buffer.floatChannelData![channel][frame] = 0.5 * sin(Float(frame) * 440 * 2 * .pi / Float(rate)) }
+        }
+        return buffer
     }
 
-    /// The microphone stays open after a take only to keep the app running; with no take there is nothing to keep.
-    func testMicrophoneHoldsOnlyAfterALiveTake() {
+    /// Headphones that connect in the middle of a take bring another rate and another number of channels.
+    func testATakeGoesOnWhenTheInputChangesItsFormat() throws {
+        let tap = MicrophoneTap(), url = folder.appendingPathComponent("take.wav")
+        tap.receive(try tone(rate: 48_000, channels: 1, seconds: 1))
+        XCTAssertFalse(tap.recording, "sound outside of a take is thrown away")
+        try tap.begin(url: url, longest: 60)
+        for _ in 0..<10 { tap.receive(try tone(rate: 48_000, channels: 1, seconds: 0.1)) }
+        for _ in 0..<10 { tap.receive(try tone(rate: 44_100, channels: 2, seconds: 0.1)) }
+        tap.end()
+        let file = try AVAudioFile(forReading: url)
+        XCTAssertEqual(file.fileFormat.sampleRate, 16_000)
+        XCTAssertEqual(file.fileFormat.channelCount, 1)
+        XCTAssertEqual(Double(file.length) / 16_000, 2, accuracy: 0.05)
+        let read = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
+        try file.read(into: read)
+        let loudness = FlowLevel.decibels(UnsafeBufferPointer(start: read.floatChannelData![0], count: Int(read.frameLength)))
+        XCTAssertEqual(loudness, -9, accuracy: 1.5)
+    }
+
+    func testATakeEndsAtItsLongestTime() throws {
+        let tap = MicrophoneTap()
+        let ended = expectation(description: "The take says that it is full")
+        ended.assertForOverFulfill = false
+        tap.ended = { whole in
+            XCTAssertTrue(whole)
+            ended.fulfill()
+        }
+        try tap.begin(url: folder.appendingPathComponent("long.wav"), longest: 0.5)
+        for _ in 0..<8 { tap.receive(try tone(rate: 48_000, channels: 1, seconds: 0.1)) }
+        wait(for: [ended], timeout: 1)
+        XCTAssertLessThan(tap.seconds, 0.7)
+        tap.end()
+        XCTAssertFalse(tap.recording)
+    }
+
+    func testAMicrophoneWithoutATakeIsNotOpen() {
         let microphone = Microphone()
-        microphone.stop(keepAlive: true)
-        XCTAssertFalse(microphone.holdingMicrophone)
+        microphone.stop()
+        XCTAssertFalse(microphone.isOpen)
         microphone.release()
-        XCTAssertFalse(microphone.holdingMicrophone)
+        XCTAssertFalse(microphone.isOpen)
     }
 }

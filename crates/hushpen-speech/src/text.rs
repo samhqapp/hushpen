@@ -77,10 +77,14 @@ const FIRST_CHUNK_BYTES: usize = 60;
 /// Marks after which a long sentence is cut, so each chunk is a whole clause.
 const CLAUSE_MARKS: [char; 3] = [',', ';', ':'];
 
-/// Splits prepared text into chunks of whole sentences. The first chunk is short and the
-/// budget grows by half for each next one, up to `CHUNK_BYTES`, so the next chunk is made
-/// while the ones before it play. A sentence longer than a chunk is cut after a clause.
 pub(crate) fn chunks(text: &str) -> Vec<&str> {
+    chunks_within(text, CHUNK_BYTES)
+}
+
+/// Splits prepared text into chunks of whole sentences. The first chunk is short and the
+/// budget grows by half for each next one, up to `most`, so the next chunk is made while the
+/// ones before it play. A sentence longer than a chunk is cut after a clause.
+pub fn chunks_within(text: &str, most: usize) -> Vec<&str> {
     let mut chunks = Vec::new();
     let (mut start, mut end) = (0, 0);
     let mut budget = FIRST_CHUNK_BYTES;
@@ -88,14 +92,14 @@ pub(crate) fn chunks(text: &str) -> Vec<&str> {
         let sentence_end = offset + sentence.len();
         if sentence_end - start > budget && end > start {
             push_trimmed(&mut chunks, &text[start..end]);
-            budget = (budget * 3 / 2).min(CHUNK_BYTES);
+            budget = (budget * 3 / 2).min(most);
             start = end;
         }
         end = sentence_end;
         while end - start > budget {
-            let cut = clause_cut(&text[start..end], budget);
+            let cut = clause_cut(&text[start..end], budget, most);
             push_trimmed(&mut chunks, &text[start..start + cut]);
-            budget = (budget * 3 / 2).min(CHUNK_BYTES);
+            budget = (budget * 3 / 2).min(most);
             start += cut;
         }
     }
@@ -111,11 +115,11 @@ fn push_trimmed<'a>(chunks: &mut Vec<&'a str>, chunk: &'a str) {
 }
 
 /// Where to cut a sentence longer than `budget`. A clause may run to half again the budget
-/// (never over `CHUNK_BYTES`): the whole rest when it fits there, else after the last clause
-/// mark within the budget or the first one beyond it. With no clause in reach: the last
-/// space within the budget, or inside a word when there is none.
-fn clause_cut(sentence: &str, budget: usize) -> usize {
-    let stretch = (budget * 3 / 2).min(CHUNK_BYTES);
+/// (never over `most`): the whole rest when it fits there, else after the last clause mark
+/// within the budget or the first one beyond it. With no clause in reach: the last space
+/// within the budget, or inside a word when there is none.
+fn clause_cut(sentence: &str, budget: usize, most: usize) -> usize {
+    let stretch = (budget * 3 / 2).min(most);
     if sentence.trim_end().len() <= stretch {
         return sentence.len();
     }

@@ -276,9 +276,12 @@ fn parse(bytes: &[u8], os: Os) -> Option<(State, bool)> {
         .get("schemaVersion")?
         .as_i64()
         .filter(|v| *v >= 1)?;
-    let stored = document.get("values")?.as_object()?;
+    let original = document.get("values")?.as_object()?;
+    let mut migrated = original.clone();
+    remote::drop_phones(&mut migrated);
+    let stored = &migrated;
 
-    let mut changed = false;
+    let mut changed = stored != original;
     let mut state = State::defaults(os);
     // A file from a newer build keeps its version; an older one is migrated and stamped.
     state.schema_version = schema_version.max(SCHEMA_VERSION);

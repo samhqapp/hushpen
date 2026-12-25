@@ -1,0 +1,68 @@
+package com.mandalsuraj.hushpen.download
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DownloadRunnerTest {
+    @Test fun aNetworkDropRetriesWithBackoffAndWaitsForTheNetwork() = runTest {
+        val status = MutableStateFlow(DownloadStatus())
+        val sleeps = mutableListOf<Long>()
+        var tries = 0
+        var onlineChecks = 0
+        val runner = DownloadRunner(
+            status,
+            fetch = { if (++tries < 3) throw IllegalStateException("DOWNLOAD_FAILED: connection reset") },
+            online = { ++onlineChecks > 2 },
+            sleep = { sleeps += it },
+        )
+        runner.enqueue("base-q5_1")
+        runner.drain()
+        assertEquals(3, tries)
+        assertEquals(listOf(2_000L, 2_000L, 4_000L), sleeps)
+        assertEquals(DownloadStatus(), status.value)
+    }
+
+    @Test fun aHashMismatchFailsAtOnceAndTheNextQueuedModelStillRuns() = runTest {
+        val status = MutableStateFlow(DownloadStatus())
+        val fetched = mutableListOf<String>()
+        val runner = DownloadRunner(
+            status,
+            fetch = { id ->
+                fetched += id
+                if (id == "bad") throw IllegalStateException("MODEL_HASH_MISMATCH: file changed")
+            },
+            online = { true },
+            sleep = { },
+        )
+        assertTrue(runner.enqueue("bad"))
+        assertTrue(runner.enqueue("good"))
+        assertFalse(runner.enqueue("good"))
+        runner.drain()
+        assertEquals(listOf("bad", "good"), fetched)
+        assertEquals(DownloadFailure("bad", "MODEL_HASH_MISMATCH: file changed"), status.value.failure)
+        assertEquals(null, status.value.modelId)
+    }
+
+    @Test fun startingTheSameModelAgainClearsItsOldFailure() = runTest {
+        val status = MutableStateFlow(DownloadStatus(failure = DownloadFailure("base", "DOWNLOAD_FAILED: offline")))
+        val runner = DownloadRunner(status, fetch = { }, online = { true }, sleep = { })
+        runner.enqueue("base")
+        runner.drain()
+        assertEquals(null, status.value.failure)
+    }
+
+    @Test fun retriesStopAfterTheLastAttempt() = runTest {
+        val status = MutableStateFlow(DownloadStatus())
+        var tries = 0
+        val runner = DownloadRunner(status, fetch = { tries++; error("DOWNLOAD_FAILED: timeout") }, online = { true }, sleep = { })
+        runner.enqueue("base")
+        runner.drain()
+        assertEquals(DownloadRetry.ATTEMPTS, tries)
+        assertEquals("base", status.value.failure?.modelId)
+        assertEquals(60_000L, DownloadRetry.delayMs(20))
+    }
+}

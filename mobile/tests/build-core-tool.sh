@@ -7,7 +7,19 @@ case "$(basename "$0")" in
   cargo)
     case "$1" in
       ndk)
-        [[ ${2:-} != --version ]] || echo "${BUILD_CORE_TEST_NDK_VERSION:-cargo-ndk 4.1.2}"
+        if [[ ${2:-} = --version ]]; then echo "${BUILD_CORE_TEST_NDK_VERSION:-cargo-ndk 4.1.2}"; exit; fi
+        abis=()
+        while (($#)); do
+          case "$1" in
+            -t) abis+=("$2"); shift ;;
+            -o) directory=$2; shift ;;
+          esac
+          shift
+        done
+        for abi in "${abis[@]}"; do
+          mkdir -p "$directory/$abi"
+          echo "for ${GGML_CPU_ARM_ARCH:-any chip}" > "$directory/$abi/libhushpen_mobile.so"
+        done
         ;;
       build)
         case "$*" in
@@ -34,6 +46,18 @@ case "$(basename "$0")" in
         fi
         ;;
     esac
+    ;;
+  git) # The source of transcribe.cpp.
+    [[ $1 != init ]] || mkdir -p "${!#}"
+    ;;
+  cmake)
+    [[ $1 != -S ]] || mkdir -p "$4"
+    ;;
+  clang++)
+    while (($#)); do
+      [[ $1 != -o ]] || touch "$2"
+      shift
+    done
     ;;
   xcodebuild)
     [[ ${SDKROOT:-} != /sdk/iphoneos && ${SDKROOT:-} != /sdk/iphonesimulator ]]

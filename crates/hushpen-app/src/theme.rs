@@ -311,13 +311,9 @@ pub mod size {
     /// The progress bar of a file in the Manual queue, and the percent and time left after it.
     pub const QUEUE_PROGRESS_WIDTH: f32 = 120.0;
     pub const QUEUE_STATUS_WIDTH: f32 = 96.0;
-    /// Fixed columns for `1200 ms` and `Server mode off`. Host and model share the rest.
+    /// Fixed columns for `1200 ms` and `Not reachable`. Host and model share the rest.
     pub const DEVICE_LATENCY_WIDTH: f32 = 56.0;
     pub const DEVICE_STATUS_WIDTH: f32 = 100.0;
-    /// The QR code a phone scans to pair, about this many pixels on a side.
-    pub const PAIRING_CODE: f32 = 104.0;
-    /// The 6-digit number both screens show while a phone and this computer compare.
-    pub const PAIRING_NUMBER: f32 = 28.0;
     /// The field of Remote's Another machine, narrow enough to keep its label whole.
     pub const HOST_FIELD_WIDTH: f32 = 132.0;
 }

@@ -5,46 +5,41 @@ import XCTest
 final class KeyboardStatusTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_000_000)
 
-    func testHeartbeatPersistsFullAccessAndForegroundReadsFreshData() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let allowed = KeyboardHeartbeat(seenAt: now, hasFullAccess: true)
-        try allowed.write(root: root)
-        XCTAssertEqual(KeyboardHeartbeat.read(root: root, now: now), allowed)
-        XCTAssertEqual(status(heartbeat: allowed).text, "Full Access last seen")
-        let denied = KeyboardHeartbeat(seenAt: now, hasFullAccess: false)
-        try denied.write(root: root)
-        XCTAssertEqual(KeyboardHeartbeat.read(root: root, now: now), denied)
-        XCTAssertEqual(status(heartbeat: denied).text, "Allow Full Access")
+    func testAKeyboardThatIsSwitchedOnCountsBeforeItEverRan() {
+        XCTAssertTrue(status(keyboards: ["en_US@sw=QWERTY;hw=Automatic", KeyboardStatus.bundleIdentifier]).added)
+        XCTAssertFalse(status(keyboards: [KeyboardStatus.bundleIdentifier]).fullAccess)
+        XCTAssertTrue(status(keyboards: [KeyboardStatus.bundleIdentifier], access: true).fullAccess)
+        XCTAssertFalse(status(keyboards: ["en_US@sw=QWERTY;hw=Automatic", "\(KeyboardStatus.bundleIdentifier).other"]).added)
     }
 
-    func testEnabledInputModeDoesNotClaimFullAccess() {
-        let value = status(modes: ["<UIKeyboardExtensionInputMode: identifier=\(KeyboardStatus.bundleIdentifier)>"])
-        XCTAssertTrue(value.added)
-        XCTAssertNil(value.fullAccess)
-        XCTAssertEqual(value.text, "Added")
-        XCTAssertFalse(status(modes: ["\(KeyboardStatus.bundleIdentifier).other"]).added)
-        XCTAssertFalse(status(modes: ["en-US"]).added)
-        XCTAssertEqual(status(modes: ["en-US"]).text, "Open keyboard to check")
+    func testAKeyboardThatWasSwitchedOffNoLongerCounts() {
+        let recent = KeyboardHeartbeat(seenAt: now.addingTimeInterval(-60), hasFullAccess: true)
+        XCTAssertFalse(status(keyboards: ["en_US@sw=QWERTY;hw=Automatic"], heartbeat: recent).added)
     }
 
-    func testOldHeartbeatPreservesAddedStateWithoutClaimingRecentAccess() {
-        let old = KeyboardHeartbeat(seenAt: now.addingTimeInterval(-86_400), hasFullAccess: true)
-        XCTAssertTrue(status(heartbeat: old).added)
-        XCTAssertNil(status(heartbeat: old).fullAccess)
-        XCTAssertEqual(status(heartbeat: old).text, "Added")
+    func testWithoutAListAKeyboardThatRanInTheLastDayCounts() {
         let recent = KeyboardHeartbeat(seenAt: now.addingTimeInterval(-86_399), hasFullAccess: true)
-        XCTAssertEqual(status(heartbeat: recent).fullAccess, true)
+        XCTAssertTrue(status(heartbeat: recent).added)
+        XCTAssertTrue(status(heartbeat: recent).fullAccess)
+        for seenAt in [now.addingTimeInterval(-86_400), now.addingTimeInterval(1)] {
+            let other = KeyboardHeartbeat(seenAt: seenAt, hasFullAccess: true)
+            XCTAssertFalse(status(heartbeat: other).added)
+            XCTAssertFalse(status(heartbeat: other).fullAccess)
+        }
+        XCTAssertFalse(status(heartbeat: KeyboardHeartbeat(seenAt: now, hasFullAccess: false)).fullAccess)
+        XCTAssertFalse(status().added)
     }
 
-    func testFutureAndMalformedHeartbeatsCannotCompleteSetup() throws {
-        let future = KeyboardHeartbeat(seenAt: now.addingTimeInterval(1), hasFullAccess: true)
-        XCTAssertFalse(status(heartbeat: future).added)
+    func testAHeartbeatIsReadBackAndADamagedOneIsNot() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        try future.write(root: root)
+        for access in [true, false] {
+            let value = KeyboardHeartbeat(seenAt: now, hasFullAccess: access)
+            try value.write(root: root)
+            XCTAssertEqual(KeyboardHeartbeat.read(root: root, now: now), value)
+        }
+        try KeyboardHeartbeat(seenAt: now.addingTimeInterval(1), hasFullAccess: true).write(root: root)
         XCTAssertNil(KeyboardHeartbeat.read(root: root, now: now))
         try Data("damaged".utf8).write(to: root.appendingPathComponent("keyboard-status.json"))
         XCTAssertNil(KeyboardHeartbeat.read(root: root, now: now))
@@ -53,14 +48,7 @@ final class KeyboardStatusTests: XCTestCase {
         XCTAssertNil(KeyboardHeartbeat.read(root: nil, now: now))
     }
 
-    func testLegacyObservationSurvivesUpgradeWithoutClaimingCurrentAccess() {
-        let value = status(legacySeenAt: now.addingTimeInterval(-100))
-        XCTAssertTrue(value.added)
-        XCTAssertNil(value.fullAccess)
-        XCTAssertFalse(status(legacySeenAt: now.addingTimeInterval(1)).added)
-    }
-
-    private func status(modes: [String] = [], heartbeat: KeyboardHeartbeat? = nil, legacySeenAt: Date? = nil) -> KeyboardStatus {
-        KeyboardStatus(modes: modes, heartbeat: heartbeat, legacySeenAt: legacySeenAt, now: now)
+    private func status(keyboards: [String]? = nil, access: Bool = false, heartbeat: KeyboardHeartbeat? = nil) -> KeyboardStatus {
+        KeyboardStatus(keyboards: keyboards, access: access, heartbeat: heartbeat, now: now)
     }
 }

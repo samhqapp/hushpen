@@ -566,7 +566,7 @@ impl MacKeys {
         if !crate::permissions::input_monitoring_granted() {
             return Err(Unavailable::new(
                 Reason::Permission,
-                "Input Monitoring is not allowed for Hushpen, so global keys are off.",
+                "Input Monitoring is not allowed for Hushpen, so shortcuts are off.",
             ));
         }
         hushpen_core::shortcut::set_code_names(super::tap::code_name);

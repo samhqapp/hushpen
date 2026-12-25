@@ -22,7 +22,7 @@ pub use controls::{
     search_field, segmented, swap_icon_button, switch, track,
 };
 pub use fade::{FADE_DEPTH, edge_fade, scroll_handle};
-pub use group::{group, group_frame, heading, line, section, titled_section};
+pub use group::{advanced, group, group_frame, heading, line, section, titled_section};
 pub use menu::{Menu, PopUp, pop_up};
 pub use rows::{
     Notice, fact_row, field_row, icon_row, labeled_row, menu_row, meter_row, named_lines,

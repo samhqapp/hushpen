@@ -28,20 +28,28 @@ final class PhoneRuntime {
     let onboarding = OnboardingModel()
     let models: ModelsModel
     let settings: SettingsModel
-    let server: ServerModel
-    let devices: DevicesModel
     let history: HistoryModel
     let dictation: DictationModel
+    let notes: NotesModel
 
     init(repository: PhoneRepository) throws {
         self.repository = repository
+        PhoneActivity.endAbandoned()
         models = ModelsModel(repository: repository)
         settings = SettingsModel(repository: repository)
-        server = ServerModel(repository: repository)
-        devices = DevicesModel(repository: repository, server: server)
         history = HistoryModel(repository: repository)
         dictation = try DictationModel(repository: repository, store: FlowSessionStore())
-        dictation.kept = { [history] in Task { await history.refresh() } }
+        notes = try NotesModel(repository: repository)
+        notes.dictating = { [dictation] in dictation.busy }
+        dictation.kept = { [history, notes] text in
+            notes.keep(dictation: text)
+            Task { await history.refresh() }
+        }
+        // A model that came, went or was chosen changes what the keyboard's pill says, and lets waiting notes go on.
+        models.changed = { [dictation, notes] in
+            dictation.report()
+            notes.process()
+        }
     }
 }
 
@@ -53,7 +61,7 @@ struct HushpenApp: App {
         WindowGroup {
             Group {
                 if let runtime = app.runtime {
-                    RootView(runtime: runtime, incomingURL: app.incomingURL)
+                    RootView(runtime: runtime, incomingURL: $app.incomingURL)
                 } else {
                     LaunchView(loading: app.loading, notice: app.notice) { Task { await app.load() } }
                         .task { await app.load() }

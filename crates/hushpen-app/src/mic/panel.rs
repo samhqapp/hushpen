@@ -25,26 +25,9 @@ struct Snapshot {
 }
 
 /// The lines of the row, for the Audio group: `settings.audio.mic`, then the meter and the
-/// notice when they show.
-pub fn rows(mic: &Entity<Mic>, cx: &mut App) -> Vec<AnyElement> {
-    let view = {
-        let mic = mic.read(cx);
-        let listening = mic.state() == CaptureState::Listening;
-        let busy = listening && mic.session_use() == Some(CaptureUse::Dictation);
-        Snapshot {
-            testing: listening && !busy,
-            busy,
-            meter: mic.meter(),
-            notice: mic.notice().map(|notice| notice.message.clone()),
-            current: mic.saved_label(),
-            choices: mic.choices(),
-            picker_open: mic.picker_open,
-            button_focus: mic.button_focus.clone(),
-            picker_focus: mic.picker_focus.clone(),
-            row_focus: mic.row_focus.clone(),
-        }
-    };
-
+/// notice when they show. `button` is the way out the notice offers.
+pub fn rows(mic: &Entity<Mic>, button: Option<AnyElement>, cx: &mut App) -> Vec<AnyElement> {
+    let view = snapshot(mic, cx);
     let palette = theme::palette(cx);
     let mut rows = vec![header(palette, mic, &view)];
     if view.testing {
@@ -56,10 +39,58 @@ pub fn rows(mic: &Entity<Mic>, cx: &mut App) -> Vec<AnyElement> {
             hook::id("home", "mic.notice"),
             message,
             Notice::Alert,
-            None,
+            button,
         ));
     }
     rows
+}
+
+fn snapshot(mic: &Entity<Mic>, cx: &App) -> Snapshot {
+    let mic = mic.read(cx);
+    let listening = mic.state() == CaptureState::Listening;
+    let busy = listening && mic.session_use() == Some(CaptureUse::Dictation);
+    Snapshot {
+        testing: listening && !busy,
+        busy,
+        meter: mic.meter(),
+        notice: mic.notice().map(|notice| notice.message.clone()),
+        current: mic.saved_label(),
+        choices: mic.choices(),
+        picker_open: mic.picker_open,
+        button_focus: mic.button_focus.clone(),
+        picker_focus: mic.picker_focus.clone(),
+        row_focus: mic.row_focus.clone(),
+    }
+}
+
+/// The microphone pop-up alone, for the setup.
+pub fn picker(mic: &Entity<Mic>, enabled: bool, cx: &mut App) -> AnyElement {
+    let view = snapshot(mic, cx);
+    pop_up(theme::palette(cx), mic, &view, enabled)
+}
+
+fn pop_up(palette: Palette, mic: &Entity<Mic>, view: &Snapshot, enabled: bool) -> AnyElement {
+    let toggle = {
+        let mic = mic.clone();
+        move |_: &mut Window, cx: &mut App| {
+            mic.update(cx, |mic, cx| {
+                mic.picker_open = !mic.picker_open;
+                cx.notify();
+            });
+        }
+    };
+    ui::pop_up(
+        palette,
+        ui::PopUp {
+            id: hook::id("home", "mic.picker"),
+            label: "Microphone",
+            current: view.current.clone(),
+            enabled,
+            focus: &view.picker_focus,
+            menu: view.picker_open.then(|| menu(mic, view)),
+        },
+        toggle,
+    )
 }
 
 fn header(palette: Palette, mic: &Entity<Mic>, view: &Snapshot) -> AnyElement {
@@ -75,21 +106,12 @@ fn header(palette: Palette, mic: &Entity<Mic>, view: &Snapshot) -> AnyElement {
             });
         }
     };
-    let toggle = {
-        let mic = mic.clone();
-        move |_: &mut Window, cx: &mut App| {
-            mic.update(cx, |mic, cx| {
-                mic.picker_open = !mic.picker_open;
-                cx.notify();
-            });
-        }
-    };
     let detail = if view.busy {
         "Mic in use by dictation"
     } else if view.testing {
         "Listening"
     } else {
-        "The microphone dictation listens on."
+        "The microphone Hushpen records from."
     };
     let label = if view.testing { "Stop test" } else { "Test" };
     ui::labeled_row(
@@ -102,18 +124,7 @@ fn header(palette: Palette, mic: &Entity<Mic>, view: &Snapshot) -> AnyElement {
             .flex()
             .items_center()
             .gap(px(space::SM))
-            .child(ui::pop_up(
-                palette,
-                ui::PopUp {
-                    id: hook::id("home", "mic.picker"),
-                    label: "Microphone",
-                    current: view.current.clone(),
-                    enabled: true,
-                    focus: &view.picker_focus,
-                    menu: view.picker_open.then(|| menu(mic, view)),
-                },
-                toggle,
-            ))
+            .child(pop_up(palette, mic, view, true))
             .child(ui::button(
                 palette,
                 hook::id("home", "mic.record"),

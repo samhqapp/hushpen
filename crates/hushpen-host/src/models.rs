@@ -167,7 +167,6 @@ fn load(
             "the worker is busy, try again in a moment",
         ));
     }
-    let _activity = workers.job_started();
     let loaded = load_claimed(workers, data, part, path);
     workers.release(part);
     loaded?;
@@ -331,7 +330,6 @@ fn apply_options(
     let failed: Vec<String> = held
         .into_iter()
         .filter_map(|(part, file)| {
-            let _activity = workers.job_started();
             checked_path(data, part, &file, true)
                 .and_then(|path| load_claimed(workers, data, part, path))
                 .err()

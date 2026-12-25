@@ -1,4 +1,4 @@
-//! Flow bar: whether it shows, whether it stays between dictations, and where it sits.
+//! Dictation bar: whether it shows, whether it stays between dictations, and where it sits.
 
 use super::Page;
 use crate::settings::{Settings, slots};
@@ -13,7 +13,7 @@ pub fn show(page: &Page, cx: &mut App) -> AnyElement {
     let on = page.settings.read(cx).stored_bool("overlay.enabled");
     page.toggle(
         "flowbar.enabled",
-        "Show the flow bar",
+        "Show the dictation bar",
         "The floating bar while you dictate.",
         on,
         slots::FLOWBAR,
@@ -25,7 +25,7 @@ pub fn idle(page: &Page, cx: &mut App) -> AnyElement {
     let on = page.settings.read(cx).stored_bool("overlay.idleVisible");
     page.toggle(
         "flowbar.idle",
-        "Show when idle",
+        "Show between dictations",
         "The bar stays on screen between dictations.",
         on,
         slots::FLOWBAR_IDLE,

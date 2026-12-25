@@ -426,7 +426,6 @@ pub(crate) fn speech(
         return Err(busy());
     }
     let _hold = Hold(workers, Part::Speech);
-    let _activity = workers.job_started();
     ensure_loaded(workers, data, Part::Speech)?;
     let cache = data.join("cache/remote");
     let file = std::fs::create_dir_all(&cache)
@@ -474,7 +473,6 @@ pub(crate) fn chat(
         return Err(busy());
     }
     let _hold = Hold(workers, Part::Cleanup);
-    let _activity = workers.job_started();
     ensure_loaded(workers, data, Part::Cleanup)?;
     if workers.owner_waits(Part::Cleanup) {
         return Err(busy());

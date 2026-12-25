@@ -4,8 +4,7 @@
 //! when it matches its entry here. Schema 2 adds each model's kind and the details the Models view
 //! shows; a schema 1 file, without them, still parses. A file may list the earlier pins it
 //! `replaces`, so the app updates an old copy instead of calling it damaged. An entry may give
-//! other values for one processor under `processors`, by Rust's name for it such as `x86_64`:
-//! Kokoro does, because int8 convolutions are slow there.
+//! other values for one [`PROCESSOR`] under `processors`: Kokoro does (see `kokoro`).
 
 use serde_json::Value;
 use std::collections::HashSet;
@@ -15,6 +14,13 @@ const EMBEDDED: &str = include_str!("../../../assets/models.json");
 
 /// The first schema that requires `kind` and the details on every entry.
 const DETAILS_SCHEMA: u64 = 2;
+
+/// This processor in the catalog: Rust's name for it such as `aarch64`, and `apple` for Apple's own.
+const PROCESSOR: &str = if cfg!(all(target_vendor = "apple", target_arch = "aarch64")) {
+    "apple"
+} else {
+    std::env::consts::ARCH
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Languages {
@@ -224,26 +230,84 @@ pub const LLM_CLEANUP: &str = "s1-mini";
 /// The cleanup model that also does Command Mode and other languages.
 pub const LLM_GENERAL: &str = "qwen3.5-2b";
 
-/// Phone models allowed by the physical memory reported by the platform, in bytes.
+pub const PHONE_SPEECH_DEFAULT: &str = SPEECH_NANO;
+pub const PHONE_SPEECH_FALLBACK: &str = SPEECH_DEFAULT;
+pub const PHONE_SPEECH: [&str; 7] = [
+    "base-q5_1",
+    "tdt_ctc-110m-q8_0",
+    "small-q5_1",
+    SPEECH_DEFAULT,
+    SPEECH_NANO,
+    SPEECH_TURBO,
+    SPEECH_UNIFIED,
+];
+pub const PHONE_MEMORY_FACTOR: u64 = 3;
+const PHONE_UNKNOWN_MEMORY: u64 = 2_100_000_000;
+const PHONE_CLEANUP_MEMORY: u64 = 4_000_000_000;
+
+fn phone_memory(physical_memory_bytes: u64) -> u64 {
+    if physical_memory_bytes == 0 {
+        PHONE_UNKNOWN_MEMORY
+    } else {
+        physical_memory_bytes
+    }
+}
+
+fn fits_phone(entry: &ModelEntry, memory: u64) -> bool {
+    entry
+        .info
+        .as_ref()
+        .is_none_or(|info| memory >= info.ram_peak_bytes.saturating_mul(PHONE_MEMORY_FACTOR))
+}
+
+/// The Read aloud voice models allowed by the physical memory of the phone, in bytes.
+pub fn phone_voices(physical_memory_bytes: u64) -> Vec<&'static ModelEntry> {
+    let memory = phone_memory(physical_memory_bytes);
+    embedded()
+        .voice
+        .iter()
+        // The ARM phone weights peak at 800 MB even when the Mac catalog uses smaller weights.
+        .filter(|entry| {
+            entry.id != crate::kokoro::MODEL_ID || memory >= 800_000_000 * PHONE_MEMORY_FACTOR
+        })
+        .filter(|entry| fits_phone(entry, memory))
+        .collect()
+}
+
+/// Speech and cleanup models allowed by the physical memory reported by the platform, in bytes.
 pub fn phone_models(physical_memory_bytes: u64) -> Vec<&'static ModelEntry> {
     let catalog = embedded();
-    [
-        catalog.whisper(SPEECH_DEFAULT),
-        catalog.whisper("base-q5_1"),
-        catalog.whisper("small-q5_1"),
-        (physical_memory_bytes >= 6_000_000_000)
-            .then(|| catalog.whisper(SPEECH_TURBO))
-            .flatten(),
-        (physical_memory_bytes >= 4_000_000_000)
-            .then(|| catalog.llm(LLM_CLEANUP))
-            .flatten(),
-        (physical_memory_bytes >= 8_000_000_000)
-            .then(|| catalog.llm(LLM_GENERAL))
-            .flatten(),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
+    let memory = phone_memory(physical_memory_bytes);
+    PHONE_SPEECH
+        .into_iter()
+        .filter_map(|id| catalog.whisper(id))
+        .filter(|entry| fits_phone(entry, memory))
+        .chain(
+            (memory >= PHONE_CLEANUP_MEMORY)
+                .then(|| catalog.llm(LLM_CLEANUP))
+                .flatten(),
+        )
+        .collect()
+}
+
+pub fn phone_speech_default(physical_memory_bytes: u64) -> &'static str {
+    let offered = phone_models(physical_memory_bytes);
+    [PHONE_SPEECH_DEFAULT, PHONE_SPEECH_FALLBACK]
+        .into_iter()
+        .find(|id| offered.iter().any(|entry| entry.id == *id))
+        .unwrap_or(PHONE_SPEECH[0])
+}
+
+pub fn language_codes(languages: Languages) -> Vec<&'static str> {
+    match languages {
+        Languages::Multilingual => crate::language::LANGUAGES
+            .iter()
+            .map(|(code, _)| *code)
+            .collect(),
+        Languages::English => vec!["en"],
+        Languages::European => PARAKEET_LANGUAGES.to_vec(),
+        Languages::Cohere => COHERE_LANGUAGES.to_vec(),
+    }
 }
 
 /// Free process memory needed before loading a phone cleanup model.
@@ -262,7 +326,7 @@ pub const RETIRED_LLM: &[&str] = &["gemma-4-e2b"];
 impl Catalog {
     /// The catalog for the processor this program runs on.
     pub fn parse(json: &str) -> Result<Self, String> {
-        Self::parse_for(json, std::env::consts::ARCH)
+        Self::parse_for(json, PROCESSOR)
     }
 
     fn parse_for(json: &str, processor: &str) -> Result<Self, String> {

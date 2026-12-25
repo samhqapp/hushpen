@@ -33,18 +33,33 @@ pub const MAX_SPEED: f32 = 2.0;
 pub enum TtsEngine {
     /// Kokoro on sherpa-onnx, with the voices of its speaker table.
     Kokoro,
+    /// Phonon on the Rust runtime `ptts`, with one file for each voice.
+    Phonon,
 }
 
 impl TtsEngine {
+    /// The engine that runs the catalog's voice model `id`.
+    pub fn of_model(id: &str) -> Option<Self> {
+        if id == crate::kokoro::MODEL_ID {
+            Some(Self::Kokoro)
+        } else if id == crate::phonon::MODEL_ID {
+            Some(Self::Phonon)
+        } else {
+            None
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Kokoro => "kokoro",
+            Self::Phonon => "phonon",
         }
     }
 
     pub fn parse(text: &str) -> Option<Self> {
         match text {
             "kokoro" => Some(Self::Kokoro),
+            "phonon" => Some(Self::Phonon),
             _ => None,
         }
     }
@@ -147,7 +162,7 @@ impl TtsRequest {
             "load_model" => Ok(Self::LoadModel {
                 dir: fields.string("dir")?,
                 engine: TtsEngine::parse(&fields.string("engine")?)
-                    .ok_or_else(|| Fields::wrong("engine", "kokoro"))?,
+                    .ok_or_else(|| Fields::wrong("engine", "kokoro or phonon"))?,
                 threads: fields.u32("threads")?,
                 idle_secs: fields
                     .optional_u64("idle_secs")?
@@ -454,6 +469,12 @@ mod tests {
                 threads: 4,
                 idle_secs: 300,
             },
+            TtsRequest::LoadModel {
+                dir: "/m/tts/phonon-31m-en-q8".into(),
+                engine: TtsEngine::Phonon,
+                threads: 4,
+                idle_secs: 300,
+            },
             TtsRequest::ListVoices,
             TtsRequest::Speak {
                 job: 3,
@@ -481,6 +502,14 @@ mod tests {
         for request in requests {
             assert_eq!(TtsRequest::from_json(&request.to_json()), Ok(request));
         }
+    }
+
+    #[test]
+    fn every_voice_model_of_the_catalog_has_an_engine() {
+        for entry in &crate::catalog::embedded().voice {
+            assert!(TtsEngine::of_model(&entry.id).is_some(), "{}", entry.id);
+        }
+        assert_eq!(TtsEngine::of_model("base-q5_1"), None);
     }
 
     #[test]

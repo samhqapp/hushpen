@@ -20,28 +20,32 @@ fn phone_models_use_physical_memory_and_keep_the_desktop_catalog() {
             .map(|entry| entry.id.as_str())
             .collect::<Vec<_>>()
     };
-    let baseline = [SPEECH_DEFAULT, "base-q5_1", "small-q5_1"];
-    for memory in [0, 3_999_999_999] {
-        assert_eq!(ids(memory), baseline);
+    let small = [
+        "base-q5_1",
+        "tdt_ctc-110m-q8_0",
+        "small-q5_1",
+        SPEECH_DEFAULT,
+    ];
+    assert_eq!(ids(1_139_999_999), [""; 0]);
+    assert_eq!(ids(1_140_000_000), ["base-q5_1"]);
+    for memory in [0, 2_055_000_000, 2_909_999_999] {
+        assert_eq!(ids(memory), small);
     }
-    for memory in [4_000_000_000, 5_999_999_999] {
-        assert_eq!(ids(memory), [baseline.as_slice(), &[LLM_CLEANUP]].concat());
-    }
-    for memory in [6_000_000_000, 7_999_999_999] {
-        assert_eq!(
-            ids(memory),
-            [baseline.as_slice(), &[SPEECH_TURBO, LLM_CLEANUP]].concat()
-        );
-    }
-    for memory in [8_000_000_000, u64::MAX] {
-        assert_eq!(
-            ids(memory),
-            [
-                baseline.as_slice(),
-                &[SPEECH_TURBO, LLM_CLEANUP, LLM_GENERAL]
-            ]
-            .concat()
-        );
+    assert_eq!(
+        ids(3_465_000_000),
+        [small.as_slice(), &[SPEECH_NANO, SPEECH_TURBO]].concat()
+    );
+    let all = [PHONE_SPEECH.as_slice(), &[LLM_CLEANUP]].concat();
+    assert_eq!(
+        ids(3_999_999_999),
+        [
+            small.as_slice(),
+            &[SPEECH_NANO, SPEECH_TURBO, SPEECH_UNIFIED]
+        ]
+        .concat()
+    );
+    for memory in [4_000_000_000, 5_500_000_000, 8_000_000_000, u64::MAX] {
+        assert_eq!(ids(memory), all);
     }
     for entry in phone_models(u64::MAX) {
         let pinned = match entry.kind {
@@ -52,6 +56,22 @@ fn phone_models_use_physical_memory_and_keep_the_desktop_catalog() {
         assert!(std::ptr::eq(entry, pinned.unwrap()));
     }
     assert_eq!(offered(), [LLM_CLEANUP, LLM_GENERAL]);
+}
+
+#[test]
+fn the_phone_default_follows_one_constant_and_falls_back_on_small_phones() {
+    assert_eq!(PHONE_SPEECH_DEFAULT, "cohere-transcribe-2-nano-q8_0");
+    for memory in [3_465_000_000, 5_500_000_000, u64::MAX] {
+        assert_eq!(phone_speech_default(memory), PHONE_SPEECH_DEFAULT);
+    }
+    for memory in [0, 2_055_000_000, 3_464_999_999] {
+        assert_eq!(phone_speech_default(memory), "parakeet-v3-q4_k");
+    }
+    assert_eq!(phone_speech_default(1_500_000_000), "base-q5_1");
+    assert_eq!(language_codes(Languages::English), ["en"]);
+    assert_eq!(language_codes(Languages::Cohere).len(), 14);
+    assert_eq!(language_codes(Languages::European).len(), 25);
+    assert_eq!(language_codes(Languages::Multilingual).len(), 100);
 }
 
 #[test]
@@ -136,7 +156,7 @@ fn every_embedded_model_has_its_kind_and_its_details() {
             assert!(info.ram_peak_bytes >= info.ram_idle_bytes, "{}", entry.id);
             assert!(
                 [
-                    "F16", "Q5_0", "Q5_1", "Q4_K", "Q4_K_M", "Q8_0", "INT8", "Q8F16"
+                    "F16", "Q5_0", "Q5_1", "Q4_K", "Q4_K_M", "Q8", "Q8_0", "INT8", "Q8F16"
                 ]
                 .contains(&info.quantization.as_str()),
                 "{} has an unknown quantization",
@@ -157,7 +177,7 @@ fn every_embedded_model_has_its_kind_and_its_details() {
                 entry.id
             );
             // Kokoro's weights come from its source page, its voices and tokens from
-            // sherpa-onnx's export of the same model (D-28).
+            // sherpa-onnx's export of the same model (D-28). Phonon's voices have their own page.
             let sherpa = "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0/";
             for file in &entry.files {
                 let repo = info
@@ -165,7 +185,8 @@ fn every_embedded_model_has_its_kind_and_its_details() {
                     .trim_start_matches("https://huggingface.co");
                 let kokoro = entry.id == crate::kokoro::MODEL_ID && file.url.starts_with(sherpa);
                 assert!(
-                    (file.url.contains(repo) || kokoro) && file.url.contains("/resolve/"),
+                    (file.url.contains(repo) || kokoro || file.url.starts_with(PHONON_VOICES))
+                        && file.url.contains("/resolve/"),
                     "{} is not from its source page",
                     file.file
                 );
@@ -446,10 +467,16 @@ fn schema_2_reads_the_details_and_requires_them() {
 #[test]
 fn the_kokoro_voice_is_pinned_file_by_file_with_every_file_the_worker_opens() {
     the_kokoro_pins(
-        "aarch64",
+        "apple",
         "model_q8f16.onnx",
         86_033_585,
         "04c658aec1b6008857c2ad10f8c589d4180d0ec427e7e6118ceb487e215c3cd0",
+    );
+    the_kokoro_pins(
+        "aarch64",
+        "model_uint8.onnx",
+        177_464_632,
+        "6607a397d77b8514065420b7c1e7320117f7aabfdb45ce15f0050c5b0fe75aea",
     );
     the_kokoro_pins(
         "x86_64",
@@ -514,14 +541,82 @@ fn the_kokoro_pins(processor: &str, weights: &str, bytes: u64, sha256: &str) {
 }
 
 #[test]
-fn kokoro_is_the_only_voice_model() {
-    let ids: Vec<_> = embedded()
-        .voice
-        .iter()
-        .map(|entry| entry.id.as_str())
-        .collect();
-    assert_eq!(ids, [crate::kokoro::MODEL_ID]);
+fn the_voice_models_are_kokoro_and_phonon_and_a_phone_gets_those_that_fit() {
+    let ids = |entries: Vec<&ModelEntry>| -> Vec<String> {
+        entries.into_iter().map(|entry| entry.id.clone()).collect()
+    };
+    let (kokoro, phonon) = (crate::kokoro::MODEL_ID, crate::phonon::MODEL_ID);
+    assert_eq!(ids(embedded().voice.iter().collect()), [kokoro, phonon]);
+    for entry in &embedded().voice {
+        assert!(crate::tts_protocol::TtsEngine::of_model(&entry.id).is_some());
+    }
+    assert_eq!(ids(phone_voices(899_999_999)), [""; 0]);
+    assert_eq!(ids(phone_voices(900_000_000)), [phonon]);
+    // An unknown memory counts as 2.1 GB, which is too little for Kokoro.
+    assert_eq!(ids(phone_voices(0)), [phonon]);
+    let minimum = match PROCESSOR {
+        "x86_64" => 2_520_000_000,
+        _ => 2_400_000_000,
+    };
+    assert_eq!(ids(phone_voices(minimum - 1)), [phonon]);
+    assert_eq!(ids(phone_voices(minimum)), [kokoro, phonon]);
+    assert_eq!(ids(phone_voices(8_000_000_000)), [kokoro, phonon]);
 }
+
+/// Sizes and hashes from the downloaded files, the same as the Hugging Face API gives.
+#[test]
+fn the_phonon_model_is_pinned_and_stays_under_200_mb() {
+    let entry = embedded().voice(crate::phonon::MODEL_ID).unwrap();
+    assert_eq!(entry.license, "Apache-2.0");
+    assert!(!entry.default);
+    let model = [
+        (
+            crate::phonon::WEIGHTS_FILE,
+            64_512_352,
+            "a7d9aad2cd6dc66473f24a08bc6d2939030ef4d751ef82349361fbef3272dbae",
+        ),
+        (
+            crate::phonon::CONFIG_FILE,
+            4_634,
+            "b5d0f88353638370d94035b7d73d7d6577c0554d78f8d7ecfd40490aae39ae85",
+        ),
+        (
+            crate::phonon::TOKENIZER_FILE,
+            277_967,
+            "691a00068fa7b989f2f3e5ae5daa2d1a5bb319f2d5360deafcfb19a8bb6e7936",
+        ),
+    ];
+    let (files, voices) = entry.files.split_at(model.len());
+    for (file, (name, bytes, sha256)) in files.iter().zip(model) {
+        assert_eq!(
+            (file.file.as_str(), file.bytes, file.sha256.as_str()),
+            (name, bytes, sha256)
+        );
+        assert_eq!(
+            file.url,
+            format!(
+                "https://huggingface.co/gradium/phonon-31m-en/resolve/\
+                 a924866d9e6e2ad91fc3c797d3ef28587f021026/{name}"
+            )
+        );
+    }
+    // Every voice of the menu has its file, in the same order.
+    let names: Vec<_> = voices.iter().map(|file| file.file.clone()).collect();
+    let menu: Vec<_> = crate::phonon::VOICES.iter().map(|v| v.file()).collect();
+    assert_eq!(names, menu);
+    let mut hashes: Vec<_> = voices.iter().map(|file| &file.sha256).collect();
+    hashes.sort();
+    hashes.dedup();
+    assert_eq!(hashes.len(), voices.len(), "each voice has its own file");
+    for file in voices {
+        assert_eq!((file.bytes, file.sha256.len()), (256_136, 64));
+        assert!(file.url.starts_with(PHONON_VOICES), "{}", file.url);
+    }
+    assert_eq!(entry.bytes(), 72_479_033);
+}
+
+const PHONON_VOICES: &str = "https://huggingface.co/gradium/phonon-voices/resolve/\
+                             6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/";
 
 #[test]
 fn a_voice_model_needs_its_kind_its_files_and_a_safe_folder() {
@@ -587,10 +682,12 @@ fn the_kokoro_weights_of_one_processor_update_to_those_of_another() {
         let catalog = Catalog::parse_for(EMBEDDED, processor).unwrap();
         catalog.voice(crate::kokoro::MODEL_ID).unwrap().files[0].clone()
     };
-    for (here, there) in [("x86_64", "aarch64"), ("aarch64", "x86_64")] {
-        let (here, there) = (weights(here), weights(there));
-        let pin = here.old_pin_of_size(there.bytes).unwrap();
-        assert_eq!(pin.sha256, there.sha256);
+    let all = ["apple", "aarch64", "x86_64"].map(weights);
+    for here in &all {
+        for there in all.iter().filter(|there| there.sha256 != here.sha256) {
+            let pin = here.old_pin_of_size(there.bytes).unwrap();
+            assert_eq!(pin.sha256, there.sha256);
+        }
     }
 }
 

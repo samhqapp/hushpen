@@ -12,6 +12,7 @@ final class MessagesUITests: XCTestCase {
         continueAfterFailure = false
         // With the pill listening, the Messages app can take about a minute to settle for each step.
         executionTimeAllowance = 600
+        phone.launchArguments += ["-onboarded", "YES"]
         phone.launchEnvironment["HUSHPEN_TEST_WAV"] = "documents"
         phone.launchEnvironment["HUSHPEN_TEST_MODEL"] = "ggml-base-q5_1.bin"
     }
@@ -71,7 +72,7 @@ final class MessagesUITests: XCTestCase {
         let typed = NSPredicate(format: "value ENDSWITH %@", "5.z")
         expectation(for: typed, evaluatedWith: field)
         waitForExpectations(timeout: 10)
-        XCTAssertTrue((field.value as? String)?.hasPrefix(keys.joined()) == true)
+        XCTAssertTrue((field.value as? String)?.hasPrefix(keys.joined().capitalized) == true)
     }
 
     /// The hand-off page has no Done; the pill in the keyboard has. The keyboard ignores a tap until it

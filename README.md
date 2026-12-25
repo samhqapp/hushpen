@@ -128,8 +128,7 @@ Then open Hushpen and press **Download**. Hushpen starts with Cohere Transcribe 
 ## Phones
 
 The Android and iOS apps are coming soon. They are not released yet.
-The source apps add voice keyboards and can serve speech models to paired desktops.
-Android can serve in the background; iOS Server mode requires the app to stay open.
+The source apps add voice keyboards. The Android app can also dictate with a paired computer's model.
 The phone screens use basic placeholders. See the [phone build guide](mobile/README.md) for setup and limits.
 
 ## Screenshots

@@ -119,7 +119,7 @@ impl Controller {
         if starting && let Some(blocker) = self.blocker(cx) {
             self.refused = Some(blocker.code);
             hook::record_event("dictation", &format!("blocked {}", blocker.code));
-            return Err(format!("{}: {}", blocker.code, blocker.message));
+            return Err(blocker.message);
         }
         let InsertSupport::Ready(inserter) = &self.insert else {
             return Err(self.refuse_command(COMMAND_NO_SELECTION, now, cx));
@@ -263,7 +263,7 @@ impl Controller {
             }
             self.record(before);
         }
-        format!("{code}: {message}")
+        message.to_owned()
     }
 
     /// Hands the instruction and the selection to the model on a worker thread. The machine

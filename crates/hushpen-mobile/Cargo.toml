@@ -20,19 +20,20 @@ bindgen = ["uniffi/cli"]
 [dependencies]
 hushpen-core.workspace = true
 hushpen-engine.workspace = true
-hushpen-host.workspace = true
 hushpen-llm = { path = "../hushpen-llm" }
 hushpen-remote.workspace = true
+hushpen-speech.workspace = true
+hushpen-tts = { path = "../hushpen-tts" }
 hushpen-store = { workspace = true, features = ["downloads"] }
 log.workspace = true
 rusqlite.workspace = true
 serde_json.workspace = true
 uniffi.workspace = true
 
-[target.'cfg(unix)'.dependencies]
-rustix = { workspace = true, features = ["event"] }
-
 [dev-dependencies]
+hushpen-audio.workspace = true
+hushpen-remote = { workspace = true, features = ["test-support"] }
+hushpen-store = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 
 [[bin]]

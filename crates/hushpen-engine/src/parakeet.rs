@@ -37,7 +37,7 @@ struct Span {
     keep: Range<usize>,
 }
 
-extern "C" fn abort_requested(user_data: *mut c_void) -> bool {
+pub(crate) extern "C" fn abort_requested(user_data: *mut c_void) -> bool {
     // SAFETY: `user_data` is the `AtomicBool` of a `CancelFlag` that outlives the native call.
     unsafe { (*user_data.cast::<AtomicBool>()).load(Ordering::Relaxed) }
 }

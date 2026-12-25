@@ -109,6 +109,7 @@ pub struct Onboarding {
     messages: UnboundedSender<Message>,
     /// Two actions for each of the seven check ids, in displayed row order.
     pub(crate) permission_focus: Vec<FocusHandle>,
+    pub(crate) back_focus: FocusHandle,
     pub(crate) continue_focus: FocusHandle,
     pub(crate) mic_focus: FocusHandle,
     pub(crate) practice_focus: FocusHandle,
@@ -223,6 +224,7 @@ impl Onboarding {
             allow_clicks: 0,
             messages,
             permission_focus: (0..14).map(|_| cx.focus_handle().tab_stop(true)).collect(),
+            back_focus: cx.focus_handle().tab_stop(true),
             continue_focus: cx.focus_handle().tab_stop(true),
             mic_focus: cx.focus_handle().tab_stop(true),
             practice_focus: cx.focus_handle().tab_stop(true),
@@ -275,7 +277,7 @@ impl Onboarding {
     /// The shortcut the practice step tells the user to hold, in this system's key names.
     pub fn hold_key(&self, cx: &App) -> String {
         self.shortcuts.as_ref().map_or_else(
-            || "the hold key".to_owned(),
+            || "the dictation key".to_owned(),
             |s| s.read(cx).display(Slot::Hold),
         )
     }
@@ -290,7 +292,7 @@ impl Onboarding {
 
     pub fn can_continue(&self, cx: &App) -> bool {
         match self.step {
-            Step::Permissions => hushpen_core::permission::checks_ready(&self.rows(cx)),
+            Step::Permissions => self.permissions_ready(cx),
             Step::MicTest => self.mic_test.passed,
             Step::Model => self.model_ready(cx),
             Step::Practice => self.practice.is_some(),
@@ -376,6 +378,22 @@ impl Onboarding {
             None => self.finish(cx),
         }
         Ok(())
+    }
+
+    /// The step the Back button opens. None on the first step, on the repair page, and while the
+    /// microphone records or its words are read.
+    pub fn previous(&self, cx: &App) -> Option<Step> {
+        let resting = self.mic_test.phase == MicPhase::Idle
+            && self.mic.read(cx).state() != crate::mic::CaptureState::Listening;
+        (self.mode == Mode::Setup && resting)
+            .then(|| self.step.previous())
+            .flatten()
+    }
+
+    pub fn back(&mut self, cx: &mut Context<Self>) {
+        if let Some(step) = self.previous(cx) {
+            self.go(step, cx);
+        }
     }
 
     fn go(&mut self, step: Step, cx: &mut Context<Self>) {

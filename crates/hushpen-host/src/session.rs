@@ -36,8 +36,8 @@ fn take_gate(gate: &Mutex<()>, wait: Duration) -> io::Result<Gate<'_>> {
         match gate.try_lock() {
             Ok(guard) => return Ok(Gate(Some(guard))),
             Err(std::sync::TryLockError::WouldBlock) if Instant::now() < until => {
-                // A session's close wakes this at once. A holder outside the sessions, such
-                // as a model change on the phone, sends no wakeup: look again after 20 ms.
+                // A session's close wakes this at once. A holder outside the sessions sends
+                // no wakeup: look again after 20 ms.
                 let left = until.saturating_duration_since(Instant::now());
                 closing = CLOSED
                     .wait_timeout(closing, left.min(Duration::from_millis(20)))
@@ -86,7 +86,7 @@ pub fn serve_session(
     }
     let rule = workers.session_rule(rule);
     let gate = match kind {
-        WorkerKind::Speech => workers.speech_session.as_ref(),
+        WorkerKind::Speech => &workers.speech_session,
         WorkerKind::Cleanup | WorkerKind::Models => &workers.cleanup_session,
     };
     let _guard = take_gate(gate, GATE_WAIT)?;
@@ -418,13 +418,11 @@ fn speech(
             if !workers.claim(Part::Speech) {
                 return Err(invalid("speech worker is busy"));
             }
-            let activity = workers.job_started();
             let output = Arc::clone(output);
             let workers = Arc::clone(workers);
             let data = data.to_path_buf();
             // A missing model downloads on this thread, so the session keeps answering pings.
             std::thread::spawn(move || {
-                let _activity = activity;
                 // The owner's Run on and Threads win; the app's own choice is what gets saved.
                 let (run_gpu, run_threads) = crate::models::options(&data, gpu, threads);
                 let spec =
@@ -493,7 +491,6 @@ fn speech(
             if !workers.claim(Part::Speech) {
                 return Err(invalid("speech worker is busy"));
             }
-            let activity = workers.job_started();
             let stream = Arc::clone(output);
             let handle = workers.speech.transcribe_with_progress(
                 TranscribeSpec {
@@ -518,7 +515,6 @@ fn speech(
             let output = Arc::clone(output);
             let jobs = Arc::clone(jobs);
             std::thread::spawn(move || {
-                let _activity = activity;
                 finish_speech(
                     handle
                         .wait_timeout(Duration::from_secs(300))
@@ -551,7 +547,6 @@ fn speech(
             if !workers.claim(Part::Speech) {
                 return Err(invalid("speech worker is busy"));
             }
-            let activity = workers.job_started();
             let handle = workers.speech.import(
                 ImportSpec {
                     path: audio.path().into(),
@@ -566,7 +561,6 @@ fn speech(
             let output = Arc::clone(output);
             let jobs = Arc::clone(jobs);
             std::thread::spawn(move || {
-                let _activity = activity;
                 finish_speech(
                     handle
                         .wait_timeout(Duration::from_secs(300))
@@ -675,9 +669,7 @@ fn cleanup(
                     );
                 }
             };
-            if !workers.system_cleanup
-                && let Err(problem) = pin(&path, ModelKind::Cleanup)
-            {
+            if let Err(problem) = pin(&path, ModelKind::Cleanup) {
                 return send(
                     output,
                     &LlmEvent::error(None, error::LLM_LOAD_FAILED, problem.to_string()).to_json(),
@@ -686,19 +678,13 @@ fn cleanup(
             if !workers.claim(Part::Cleanup) {
                 return Err(invalid("cleanup worker is busy"));
             }
-            let activity = workers.job_started();
             let output = Arc::clone(output);
             let workers = Arc::clone(workers);
             let data = data.to_path_buf();
             // A missing model downloads on this thread, so the session keeps answering pings.
             std::thread::spawn(move || {
-                let _activity = activity;
                 let file = path.clone();
-                let path = if workers.system_cleanup {
-                    Ok(PathBuf::from("system"))
-                } else {
-                    fetch_model(&data, &path, ModelKind::Cleanup, &download)
-                };
+                let path = fetch_model(&data, &path, ModelKind::Cleanup, &download);
                 let (gpu, threads) = crate::models::options(&data, gpu, threads);
                 let handle = path.map(|path| {
                     workers.cleanup.load_model(LlmSpec {
@@ -715,9 +701,7 @@ fn cleanup(
                         LlmEvent::error(None, error::LLM_LOAD_FAILED, problem.to_string())
                     }
                     Ok(Some(Ok(done))) => {
-                        if !workers.system_cleanup
-                            && let Ok((_, pin)) = pin(&file, ModelKind::Cleanup)
-                        {
+                        if let Ok((_, pin)) = pin(&file, ModelKind::Cleanup) {
                             crate::models::remember(&data, Part::Cleanup, &pin.file);
                         }
                         LlmEvent::Loaded {
@@ -772,14 +756,12 @@ fn cleanup(
     if !workers.claim(Part::Cleanup) {
         return Err(invalid("cleanup worker is busy"));
     }
-    let activity = workers.job_started();
     let handle = workers.cleanup.run(work);
     lock(jobs).insert(job, handle.id());
     let workers = Arc::clone(workers);
     let output = Arc::clone(output);
     let jobs = Arc::clone(jobs);
     std::thread::spawn(move || {
-        let _activity = activity;
         let event = match handle
             .wait_timeout(Duration::from_secs(600))
             .unwrap_or_else(|| {

@@ -4,6 +4,7 @@
     "remote.enabled": false,
     "remote.noLocalModels": false,
     "remote.devices": [],
+    "remote.removedPhones": [],
     "remote.endpoints": [],
     "remote.routes": {
       "speech": [
@@ -61,6 +62,8 @@
     "files.mode": "transcribe",
     "files.language": "auto",
     "files.translate": false,
+    "readAloud.model": "kokoro",
+    "readAloud.voice.phonon": "",
     "readAloud.voice.kokoro": "",
     "readAloud.voice.kokoroBlend": "",
     "readAloud.voice.kokoroWeight": 50,
@@ -92,6 +95,7 @@
     "ui.lastSettingsPage": "general",
     "ui.modelsInUseExpanded": false,
     "ui.cleanupProfileCards": {},
+    "ui.advancedOpen": {},
     "ui.keepOnlineDevice": false,
     "ui.windowHeight": 600,
     "ui.aboutWindowPos": null
@@ -100,6 +104,7 @@
     "remote.enabled": false,
     "remote.noLocalModels": false,
     "remote.devices": [],
+    "remote.removedPhones": [],
     "remote.endpoints": [],
     "remote.routes": {
       "speech": [
@@ -157,6 +162,8 @@
     "files.mode": "transcribe",
     "files.language": "auto",
     "files.translate": false,
+    "readAloud.model": "kokoro",
+    "readAloud.voice.phonon": "",
     "readAloud.voice.kokoro": "",
     "readAloud.voice.kokoroBlend": "",
     "readAloud.voice.kokoroWeight": 50,
@@ -188,6 +195,7 @@
     "ui.lastSettingsPage": "general",
     "ui.modelsInUseExpanded": false,
     "ui.cleanupProfileCards": {},
+    "ui.advancedOpen": {},
     "ui.keepOnlineDevice": false,
     "ui.windowHeight": 600,
     "ui.aboutWindowPos": null
@@ -196,6 +204,7 @@
     "remote.enabled": false,
     "remote.noLocalModels": false,
     "remote.devices": [],
+    "remote.removedPhones": [],
     "remote.endpoints": [],
     "remote.routes": {
       "speech": [
@@ -253,6 +262,8 @@
     "files.mode": "transcribe",
     "files.language": "auto",
     "files.translate": false,
+    "readAloud.model": "kokoro",
+    "readAloud.voice.phonon": "",
     "readAloud.voice.kokoro": "",
     "readAloud.voice.kokoroBlend": "",
     "readAloud.voice.kokoroWeight": 50,
@@ -284,6 +295,7 @@
     "ui.lastSettingsPage": "general",
     "ui.modelsInUseExpanded": false,
     "ui.cleanupProfileCards": {},
+    "ui.advancedOpen": {},
     "ui.keepOnlineDevice": false,
     "ui.windowHeight": 600,
     "ui.aboutWindowPos": null

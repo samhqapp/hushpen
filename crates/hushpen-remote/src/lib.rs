@@ -1,9 +1,10 @@
 //! Paired Noise connections carry the same frames as local worker pipes.
 
 pub mod discovery;
-pub mod enrollment;
 mod pairing;
 mod stream;
+#[cfg(feature = "test-support")]
+pub mod test_computer;
 
 pub use pairing::{PairOffer, PairingWindow, QrPayload};
 pub use stream::{
@@ -70,7 +71,6 @@ pub fn select_worker_with_rule(
             }
             UnloadRule::AfterIdle(_) => return Err(invalid("invalid idle minutes")),
             UnloadRule::WhenMemoryLow => json!({"kind":"whenMemoryLow"}),
-            UnloadRule::WhileServerModeOpen => json!({"kind":"whileServerModeOpen"}),
         };
     }
     protocol::write_json(writer, &value).map_err(io::Error::other)
@@ -110,14 +110,14 @@ pub fn read_worker_options(reader: &mut impl Read) -> io::Result<(WorkerKind, Op
                 return Err(invalid("invalid unload rule"));
             }
             match value["kind"].as_str() {
-                Some("keepLoaded") => Ok(UnloadRule::KeepLoaded),
+                // Older apps still send the Server mode rule of phones (#186).
+                Some("keepLoaded" | "whileServerModeOpen") => Ok(UnloadRule::KeepLoaded),
                 Some("afterIdle") => value["minutes"]
                     .as_u64()
                     .filter(|minutes| (1..=1440).contains(minutes))
                     .map(|minutes| UnloadRule::AfterIdle(minutes as u32))
                     .ok_or_else(|| invalid("invalid idle minutes")),
                 Some("whenMemoryLow") => Ok(UnloadRule::WhenMemoryLow),
-                Some("whileServerModeOpen") => Ok(UnloadRule::WhileServerModeOpen),
                 _ => Err(invalid("unknown unload rule")),
             }
         })
@@ -127,6 +127,13 @@ pub fn read_worker_options(reader: &mut impl Read) -> io::Result<(WorkerKind, Op
 
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+fn validate_name(name: &str) -> io::Result<()> {
+    if name.trim().is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
+        return Err(invalid("invalid device name"));
+    }
+    Ok(())
 }
 
 fn denied() -> io::Error {
@@ -195,7 +202,6 @@ mod tests {
             Some(UnloadRule::KeepLoaded),
             Some(UnloadRule::AfterIdle(30)),
             Some(UnloadRule::WhenMemoryLow),
-            Some(UnloadRule::WhileServerModeOpen),
         ] {
             let mut bytes = Vec::new();
             select_worker_with_rule(&mut bytes, WorkerKind::Speech, rule).unwrap();
@@ -204,6 +210,16 @@ mod tests {
                 (WorkerKind::Speech, rule)
             );
         }
+        let mut old = Vec::new();
+        protocol::write_json(
+            &mut old,
+            &json!({"type":"remote_worker","kind":"speech","unload":{"kind":"whileServerModeOpen"}}),
+        )
+        .unwrap();
+        assert_eq!(
+            read_worker_options(&mut old.as_slice()).unwrap(),
+            (WorkerKind::Speech, Some(UnloadRule::KeepLoaded))
+        );
         for unload in [
             json!(null),
             json!({"kind":"unknown"}),

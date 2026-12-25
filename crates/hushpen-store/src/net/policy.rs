@@ -12,6 +12,13 @@ pub const MAX_REDIRECTS: usize = 8;
 
 const START_HOST: &str = "huggingface.co";
 const CDN_SUFFIX: &str = ".hf.co";
+/// KLIPY's API and its file hosts, from https://docs.klipy.com/network-requirements.
+const GIF_HOSTS: [&str; 4] = [
+    "api.klipy.com",
+    "static.klipy.com",
+    "static1.klipy.com",
+    "static2.klipy.com",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Blocked {
@@ -59,8 +66,9 @@ pub struct Checked {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     HuggingFace,
-    /// A local test server, so the download code runs unchanged against a socket we own.
-    #[cfg(test)]
+    Klipy,
+    /// A local test server, so the network code runs unchanged against a socket we own.
+    #[cfg(any(test, feature = "test-support"))]
     Loopback,
 }
 
@@ -76,7 +84,12 @@ impl Policy {
         }
     }
 
-    #[cfg(test)]
+    /// The GIF search of the Android keyboard. KLIPY answers without redirects, so none is allowed.
+    pub fn gif_search() -> Self {
+        Self { kind: Kind::Klipy }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn loopback() -> Self {
         Self {
             kind: Kind::Loopback,
@@ -85,14 +98,17 @@ impl Policy {
 
     /// Whether the HTTP client must refuse plain HTTP by itself as a second line of defense.
     pub fn https_only(&self) -> bool {
-        matches!(self.kind, Kind::HuggingFace)
+        matches!(self.kind, Kind::HuggingFace | Kind::Klipy)
     }
 
     pub fn check_start(&self, url: &str) -> Result<Checked, Blocked> {
         let parsed = parse(url).ok_or_else(|| Blocked::invalid("download"))?;
         let allowed = match self.kind {
             Kind::HuggingFace => parsed.scheme == Scheme::Https && parsed.host == START_HOST,
-            #[cfg(test)]
+            Kind::Klipy => {
+                parsed.scheme == Scheme::Https && GIF_HOSTS.contains(&parsed.host.as_str())
+            }
+            #[cfg(any(test, feature = "test-support"))]
             Kind::Loopback => parsed.host == "127.0.0.1",
         };
         self.finish(url, parsed, allowed)
@@ -107,7 +123,8 @@ impl Policy {
                         || (parsed.host.len() > CDN_SUFFIX.len()
                             && parsed.host.ends_with(CDN_SUFFIX)))
             }
-            #[cfg(test)]
+            Kind::Klipy => false,
+            #[cfg(any(test, feature = "test-support"))]
             Kind::Loopback => parsed.host == "127.0.0.1",
         };
         self.finish(url, parsed, allowed)
@@ -115,8 +132,8 @@ impl Policy {
 
     fn finish(&self, url: &str, parsed: Parsed, allowed: bool) -> Result<Checked, Blocked> {
         let port_ok = match self.kind {
-            Kind::HuggingFace => parsed.port.is_none_or(|port| port == 443),
-            #[cfg(test)]
+            Kind::HuggingFace | Kind::Klipy => parsed.port.is_none_or(|port| port == 443),
+            #[cfg(any(test, feature = "test-support"))]
             Kind::Loopback => true,
         };
         if allowed && port_ok {
@@ -538,6 +555,28 @@ mod tests {
                 .unwrap()
                 .https_only()
         );
+    }
+
+    #[test]
+    fn a_gif_search_talks_only_to_the_four_hosts_of_klipy() {
+        let policy = Policy::gif_search();
+        assert!(policy.https_only());
+        for host in GIF_HOSTS {
+            let url = https(host, "/a/b.webp?x=1");
+            assert!(policy.check_start(&url).is_ok(), "{host}");
+            assert!(policy.check_start(&http(host, "/a")).is_err(), "{host}");
+            assert!(policy.check_redirect(&url).is_err(), "{host}");
+        }
+        for url in [
+            https("klipy.com", "/a"),
+            https("static3.klipy.com", "/a"),
+            https("api.klipy.com.evil.example", "/a"),
+            https("api.klipy.com@evil.example", "/a"),
+            https("api.klipy.com:8443", "/a"),
+            https("huggingface.co", FILE),
+        ] {
+            assert!(policy.check_start(&url).is_err(), "{url}");
+        }
     }
 
     #[test]

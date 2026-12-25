@@ -187,6 +187,8 @@ unsafe extern "C" {
         pcm: *const f32,
         n: ::std::os::raw::c_int,
         lang: *const ::std::os::raw::c_char,
+        abort: ggml_abort_callback,
+        abort_data: *mut ::std::os::raw::c_void,
     ) -> *const ::std::os::raw::c_char;
 }
 

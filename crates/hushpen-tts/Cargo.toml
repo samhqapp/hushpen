@@ -21,8 +21,13 @@ hound.workspace = true
 hushpen-core.workspace = true
 libloading.workspace = true
 ort.workspace = true
+ptts.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+xn.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lib]
 name = "hushpen_tts"

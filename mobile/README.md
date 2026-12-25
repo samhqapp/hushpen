@@ -5,24 +5,40 @@ and Kotlin bindings. It installs the four Rust targets and pinned `cargo-ndk`
 when missing. Android requires NDK 28.2.13676358 under `ANDROID_HOME`.
 iOS requires Xcode on the Mac. The `android`, `ios`, and `bindings` arguments
 build one part. Use `check` to check the toolchains.
+On Windows run it in Git Bash, for `android` and `bindings`, with
+`CARGO_TARGET_DIR` as a path such as `/c/data/hushpen/target`.
 
 Outputs live under `$CARGO_TARGET_DIR/mobile`: Android libraries in
 `android/jniLibs`, Swift and Kotlin in `bindings`, and the device/simulator
 XCFramework in `ios/HushpenCore.xcframework`. iOS devices use Metal; the iOS
-simulator uses CPU. Android uses CPU, with NEON on arm64. QNN and Core ML
-acceleration remain a later decision.
+simulator uses CPU. Android uses CPU. QNN and Core ML acceleration remain a
+later decision.
 
-Call blocking Rust operations from a native worker thread. Both local and
-served cleanup use one `SystemCleanup`. It tries the native `SystemLlm`
+Android gets two arm64 libraries. `libhushpen_mobile.so` runs on every chip.
+`libhushpen_mobile_arm82.so` needs the dot product and half precision
+instructions that most chips have since about 2019. With them a Galaxy Tab S9 FE
+transcribes 5 s of speech in 1.6 s instead of 2.2 s. The app picks one when it
+starts (`coreFor` in `PhoneApplication.kt`).
+
+Speech, cleanup, and read aloud give each thread the same share of the work, so
+one slow core holds up the fast ones. On Android the core uses as many threads
+as pay off for the chip's core speeds, at most 4
+(`crates/hushpen-mobile/src/threads.rs`). "Speech Threads" in Settings overrides
+it for speech.
+
+Call blocking Rust operations from a native worker thread. Cleanup
+uses one `SystemCleanup`. It tries the native `SystemLlm`
 callback first, then the selected downloaded model when the system model is
 unavailable. Local cleanup runs the desktop llama.cpp worker on a thread,
 with the same core profiles, prompts, and output checks. Missing models,
 low memory, failures, and timeouts keep the rule-cleaned text.
 Phone apps, keyboard extensions, and release packages are separate builds.
 
-Both apps pass reported physical RAM to the core phone catalog. Parakeet,
-Whisper Base Q5, and Whisper Small Q5 are always offered. Larger speech and
-cleanup models use the shared RAM gates in `hushpen-core/src/catalog.rs`.
+Both apps pass reported physical RAM to the core phone catalog. A speech model
+is offered when that RAM is at least 3 times its catalog peak memory, so a
+6 GB phone, which reports about 5.5 GB, gets every phone speech model. The
+list, the default (`PHONE_SPEECH_DEFAULT`), and the gates are in
+`hushpen-core/src/catalog.rs`. S1-mini cleanup needs 4 GB.
 Downloads reuse `assets/models.json` files and checksums. Local cleanup
 checks current free app memory before loading and unloads after each job.
 The iOS keyboard still loads no model.
@@ -47,26 +63,67 @@ export ANDROID_HOME=/Volumes/External1TB/Data/Library/Android/sdk
 export HUSHPEN_MOBILE_CORE=/Volumes/External1TB/data/_custom/droid/hushpen/target/macos-arm64/mobile
 export HUSHPEN_ANDROID_BUILD_DIR="${AGENT_DATA_DIR:-/Volumes/External1TB/data/_custom/droid}/hushpen/android-build"
 cd mobile/android
-./gradlew testDebugUnitTest assembleDebug
-./gradlew connectedDebugAndroidTest
+./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest
 ```
 
 Gradle output and the project cache use `HUSHPEN_ANDROID_BUILD_DIR`. Keep
 `GRADLE_USER_HOME` and Android AVD storage on the data drive. The app stores
 models, settings, pairing keys, and session audio in its private Android
-sandbox. Backup is off. Screens use default placeholder controls; their
-state and actions are in `SCREENS.md`.
-One desktop speech session or local dictation owns the speech engine at a
-time. Stop Server mode to release a desktop session before dictating locally.
+sandbox. Backup is off. The look follows iOS: colors, type and controls are in
+`ui/`, the pages in `screens/`, the keyboard in `ime/`. Sizes and colors were
+measured from iOS 27 on an iPhone 17 and an iPad Pro 11-inch.
+The phone never serves models to other devices. It can use a paired computer's
+model: `RemoteClient` in Rust and `RemoteScreen` in the app.
 
-For instrumentation, install the debug APK before staging fixtures with
-`adb shell run-as com.mandalsuraj.hushpen`. Put the spoken WAV at
-`files/ime-test.wav`, the pinned Whisper Base Q5 file at
-`files/hushpen/models/whisper/ggml-base-q5_1.bin`, and a desktop pairing QR
-image at `files/qr-test.png`. Tests verify the model through Rust. They
-enable and select the IME, drive default keyboard controls, run real speech,
-check undo and input changes, and exercise camera and service lifetimes.
-The WAV hook and server pairing activity exist only in debug builds.
+The keyboard follows the iOS layout and feel: the iPhone's keys on a phone, the
+iPad's keys on a tablet. Its options live in Settings and in the `phone`
+preferences as `KeyboardPrefs` (`ime/KeyboardContract.kt`).
+When the keyboard opens it loads the selected speech model on a worker thread,
+unless the field is a password or the microphone is not allowed. Loaded means
+that the whole model file is in memory: the core reads it in before it answers,
+so the first dictation does not wait for the storage. The model stays loaded
+for the chosen minutes after the keyboard closes and is released at once on low
+memory.
+
+Notes (`notes/`) are recordings of up to two hours: a thought, or a meeting. The
+app writes a note to its database before the first sound, records in a
+microphone foreground service, and turns one recording after the other into
+text. It reads them in parts of at most 20 seconds that end at a pause, so a
+dictation from the keyboard can go first (`SpeechTurns.kt`): the part it stops is
+read again after it. A recording that was cut off is picked up at the next start.
+Notes are also offered from the dictations that read like one, such as "remind me
+to" (`NoteFinder.kt`: rules on the device, English only). Nothing becomes a note
+without a tap on Keep.
+
+Speaker labels need one more model, which the person gets from a meeting's page:
+NVIDIA Nemotron 3 Diarization (109 MB), which tells up to 8 voices apart. It runs
+in transcribe.cpp, a library of its own that `build-core.sh` builds from a pinned
+commit and the core opens when it is needed (`crates/hushpen-tts/src/diarize.rs`).
+The recording is heard as a stream, so its length does not change the memory it
+needs. The model misses some short and quiet speech, so the words between two
+turns go to the person who spoke before (`notes/SpeakerStretches.kt`). Without
+the model a meeting is plain text. `crates/hushpen-tts/tests/speakers.rs` runs the
+real model.
+
+`ScreensTest` lays out and draws Home, the notes and the first launch on the
+build machine: phone, tablet, Light, Dark, and large text. The pictures are in
+`app/outputs/screens` of the build folder.
+
+The GIF search asks KLIPY from the phone, through Rust
+(`crates/hushpen-mobile/src/gifs.rs`). Set `HUSHPEN_KLIPY_KEY` to an app key
+from [KLIPY's Partner Panel](https://docs.klipy.com/getting-started) when you
+build. Without a key the keyboard and Settings do not show the search. With one
+it stays off until the user turns it on. KLIPY does not allow keeping its
+pictures: they stay in memory and go when the keyboard closes. Only a GIF that
+is sent becomes a file, for ten minutes, because the other app reads it there.
+
+`mobile/android/device_tests.sh <ggml-base-q5_1.bin>` runs every device test on
+the running emulator. It installs the debug app new and adds the pinned Whisper
+Base Q5 model and the spoken clip from the engine's fixtures. Tests verify the
+model through Rust. They enable and select the IME, drive default keyboard
+controls, run real speech, and check undo and input changes. The app reads the
+clip in place of the microphone, only in debug builds. To run the tests on
+GitHub on Android 10 and Android 17, dispatch `ci.yml` with `suite=android`.
 
 `PhoneModelsTest` checks the physical-RAM catalog without extra model fixtures.
 Its cleanup, Turbo load, and selection-restart tests require
@@ -75,14 +132,12 @@ pinned files under `files/hushpen/models/llm` or `files/hushpen/models/whisper`.
 Run each measurement separately to keep the process memory peak independent.
 The test reports latency, sampled peak RSS, process high-water RSS, and PSS.
 Qwen measurements require at least 8 GB of reported physical RAM.
-The `android` desktop harness suite checks remote insertion and local fallback;
-see `harness/README.md` for its two stages.
 
 ML Kit Prompt cleanup is off by default. It uses an already available
-system model while the app is in front. A keyboard or foreground service
-cannot remove [ML Kit's background restriction](https://developers.google.com/ml-kit/genai#background_usage).
+system model while the app is in front. A keyboard cannot remove
+[ML Kit's background restriction](https://developers.google.com/ml-kit/genai#background_usage).
 When native cleanup is unavailable, the selected downloaded cleanup model
-can run in the keyboard or foreground service. Otherwise, Rust rules clean the text.
+can run in the keyboard. Otherwise, Rust rules clean the text.
 Android blocks platform SDK HTTP and HTTPS traffic, including ML Kit metric
 uploads. Rust owns approved downloads and paired connections. Android's
 [network policy](https://developer.android.com/privacy-and-security/security-config)
@@ -93,9 +148,8 @@ applies in debug and release builds; neither build trusts a platform TLS CA.
 `HUSHPEN_ANDROID_KEY_PASSWORD` are set. The alias defaults to `hushpen`.
 Alternatively, sign the unsigned output with Android's `apksigner`, using
 `--ks-pass file:<password-file>`. Omit `--key-pass` when both passwords match.
-The signing key and password file live in
-`/Volumes/External1TB/data/_custom/droid/hushpen/signing/android/`, with mode
-0600. Never commit or replace them. Release CI reads the existing key through
+The signing key and its password are kept outside this repository.
+Never commit or replace them. Release CI reads the existing key through
 the three Android secrets described in [the release guide](../docs/building.md#phone-and-host-release-files).
 
 ## iOS app
@@ -122,7 +176,22 @@ Keep simulator data on the data drive, on an APFS volume with ownership enabled.
 An APFS sparse disk image stored there can provide ownership without changing
 the main drive's settings. A device set on a volume with ownership disabled
 can fail creation with Cocoa error 513 or EPERM. The app needs microphone
-and Local Network permission; the scanner needs camera permission.
+permission.
+
+The keyboard draws Apple's iPhone and iPad boards. Their measures are in
+`Shared/KeyboardLayout.swift`, the fingers in `Shared/KeyTouch.swift`, and the
+typing rules in `Shared/TypingRules.swift` and `Shared/WordSuggestions.swift`.
+The keys never move, but the edge of a letter that cannot follow types the
+likely letter beside it (`Shared/KeyTargets.swift`). Words come from a list of
+common words and iOS's own spelling dictionary. Set `HUSHPEN_KLIPY_KEY` when
+you run `generate.sh` to build the GIF search in; without it nothing of the
+search shows, and with it the search stays off until the user turns it on.
+
+The app keeps voice notes and meetings in `notes/<id>/` in its data folder,
+outside backups. A recording becomes text in parts of at most a minute while
+the app is in front. Speaker labels run on the device with
+[FluidAudio](https://github.com/FluidInference/FluidAudio), in the small package
+`mobile/ios/Speakers`, after the user downloads a 22 MB model.
 
 For flow UI tests, install the debug app and `HushpenKeyboardTestHost.app`
 from the build products on the same simulator. Copy `speech-short.wav` to
@@ -133,7 +202,9 @@ Grant the isolated simulator's microphone permission with
 `xcrun simctl privacy <simulator-id> grant microphone com.mandalsuraj.hushpen`.
 The tests verify and select the model through Rust, enable the keyboard with
 Full Access through Settings, and drive cold-launch dictation, insertion,
-undo, cancellation, field changes, and foreground Server mode.
+undo, cancellation, and field changes. `AppUITests` records voice notes and
+meetings from the same WAV file, or from `Documents/meeting-test.wav`. Pass
+`-onboarded YES` to start behind the first steps.
 
 ```sh
 xcodebuild test-without-building -project mobile/ios/Hushpen.xcodeproj \
@@ -170,7 +241,16 @@ The WAV hook exists only in debug builds. The extension links no Rust model
 engine and never records. It starts a flow through the app's session URL.
 Recording can continue after the user returns to the keyboard. The keyboard
 sends session-scoped stop and cancel commands through the App Group and
-Darwin notifications. It receives changes only while visible, without polling.
+Darwin notifications. It receives changes only while visible. While a dictation
+runs it also looks once a second, because a notification can get lost. The app
+sends its loudness, or a sign once a second while it makes text; after 8 seconds
+without one the keyboard ends the dictation and says that the app was closed.
+
+iOS lets no keyboard record and gives an app no way back to the app before it,
+so the first dictation opens Hushpen and the page asks for one swipe. After that
+the app keeps one audio engine running (`App/Microphone.swift`) and a dictation
+only adds a file to it. When the keyboard asks and gets no answer in 0.9 seconds,
+the same tap opens the app.
 The keyboard inserts finished text by itself at the cursor the field has then,
 so typing while the app transcribes does not cancel it. It consumes the result
 once before inserting. iOS reports no result for an insert, so the keyboard
@@ -179,15 +259,14 @@ edit the field without telling the keyboard, so after one second without a
 change it moves the cursor one character left and back to make the host send
 its real text. Only a fresh reading that is still unchanged after three
 seconds copies the text and shows a paste failure. Results expire after ten minutes.
-Typing or moving the cursor withdraws undo. iOS exposes no
-public enabled-keyboard identifier property. The app reads the extension's
-App Group heartbeat on return and checks active input modes when their
-descriptions identify Hushpen. Full Access is last observed state.
+Typing or moving the cursor withdraws undo.
 
-Server mode serves only while the app is in front. It restores brightness and
-the idle timer when it stops. iOS uses native Bonjour registration to avoid
-the restricted entitlement for raw multicast; other platforms keep `mdns-sd`.
-See [Apple's local network rules](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
+The app finds its keyboard in iOS's list of switched-on keyboards
+(`AppleKeyboards`, which Apple does not document) and asks
+`UIInputViewController` about Full Access (`Shared/KeyboardStatus.swift`).
+Apple promises neither to an app, so the sign that the keyboard leaves in the
+App Group each time it runs counts too, for one day.
+
 Cleanup is off by default and uses the available on-device
 [Foundation Models system model](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel).
 Without Foundation Models, the selected downloaded cleanup model runs in
@@ -199,25 +278,32 @@ for the unsigned archive check and the owner's App Store Connect steps.
 ## Idle work
 
 Both keyboards use the Rust dictation deadline instead of repeated ticks.
-Android cancels its deadline and releases local capture and speech on hide.
-Memory callbacks feed its server unload rule without a background polling task.
-Local flow cleanup preserves models owned by Server mode.
+Android cancels its deadline and releases local capture on hide. The speech
+model stays for the minutes chosen in the keyboard settings; a low-memory
+callback releases it at once.
 
-iOS opens its audio session only for recording. ActivityKit lifecycle logic
+iOS opens its audio session with the first dictation and keeps it open for the
+time chosen under "Keep microphone ready": 5 minutes by default, 15, 60 or off.
+Nothing is recorded meanwhile, and the next dictation starts from the keyboard
+without opening the app. Every dictation and typing with the keyboard starts the
+time again. The session mixes with other apps and allows vibration; without that,
+iOS mutes the vibration of every keyboard while a microphone is open.
+The keyboard vibrates through Core Haptics (`Keyboard/KeyHaptics.swift`), because
+iOS 27.3 drops the `UIFeedbackGenerator` taps of a keyboard extension on an iPhone.
+ActivityKit lifecycle logic
 tracks the active flow and ends at completion, cancellation, failure, or expiry.
 The embedded ActivityConfiguration widget defines its display. Display on a
 physical phone remains unverified.
 A [Live Activity](https://developer.apple.com/documentation/ActivityKit/displaying-live-data-with-live-activities)
 does not grant background execution. Real background recording uses the audio
-mode; processing uses a finite background task. No silent audio
-keeps the app alive between flows, so a new flow uses the app URL again.
+mode; processing uses a finite background task. Without the
+ready microphone, a new flow uses the app URL again.
 
 In-process and selected remote workers send no idle pings. Active jobs retain
-their watchdog. Phone listeners wait for socket events and wake once on stop.
+their watchdog.
 Unix encrypted streams use blocking socket waits; Windows retains cancellation
 polling. Authentication, worker selection, uploads, and partial encrypted
-packets keep their time limits. Bonjour waits for events. Other
-platforms check changed network interfaces every five minutes, which can delay
-advertising on a new network. Query responses and protocol announcements remain.
+packets keep their time limits. Hosts check changed network interfaces every
+five minutes, which can delay advertising on a new network. Query responses and protocol announcements remain.
 Linux memory checks run only for the low-memory unload rule and back off from
 30 seconds to five minutes. Selected model unload deadlines remain unchanged.

@@ -3,7 +3,7 @@
 //!
 //! The rules live in `hushpen_core::meeting`. This part feeds them once a second, runs what
 //! they answer, and keeps the recording: the microphone and the sound of the call go into two
-//! files, so "You" and "Them" need no voice model. Nothing is recorded before the user says
+//! files, so "You" and "Other person" need no voice model. Nothing is recorded before the user says
 //! yes, unless they chose Automatic. Window titles and words are never logged.
 
 mod recorder;
@@ -11,7 +11,7 @@ mod voices;
 
 pub use recorder::{Heard, Recorder, Track, Tracks, Wanted, system_recorder};
 
-use crate::controller::{CancelToken, Clock, Controller, monotonic_ms};
+use crate::controller::{Blocker, CancelToken, Clock, Controller, monotonic_ms};
 use crate::hook;
 use crate::import::{ImportRunner, failure_message};
 use crate::mic::Mic;
@@ -27,7 +27,7 @@ use hushpen_core::error::{
 use hushpen_core::flow_bar::Ask;
 use hushpen_core::meeting::script::{Line, Script, of_call, of_room};
 use hushpen_core::meeting::{
-    self as rules, Detector, Effect, Mode, Moment, Probe, Prompter, Reply, Snapshot,
+    self as rules, Detector, Effect, Mode, Moment, Probe, Prompter, Reply, Snapshot, StopReason,
 };
 use hushpen_core::speakers::Span;
 use hushpen_core::{dictionary, language};
@@ -133,6 +133,8 @@ pub struct Meetings {
     /// A recording may wait to be written down.
     waiting: bool,
     refusal: Option<String>,
+    /// The same words for the Notes page, where they stay until the next recording.
+    problem: Option<String>,
     revision: u64,
 }
 
@@ -171,6 +173,7 @@ impl Meetings {
             sweeps: Schedule::default(),
             waiting: true,
             refusal: None,
+            problem: None,
             revision: 0,
         };
         // A model that finishes loading unblocks the recordings that wait for it.
@@ -340,13 +343,23 @@ impl Meetings {
             Some(Effect::Stop(reason)) => {
                 self.stopping = false;
                 hook::record_event("meeting", &format!("stop {reason:?}"));
+                if reason == StopReason::TooLong {
+                    self.say("The recording stopped. A meeting can be 2 hours long at most.");
+                }
                 self.close(cx);
             }
         }
         cx.notify();
     }
 
+    /// Shows a message on the bar once, and on the Notes page until the next recording.
+    fn say(&mut self, message: &str) {
+        self.refusal = Some(message.to_owned());
+        self.problem = Some(message.to_owned());
+    }
+
     fn open(&mut self, app: Option<rules::App>, cx: &mut Context<Self>) {
+        self.problem = None;
         let title = app.map_or("Meeting", rules::App::title);
         let system = hushpen_audio::system_sound::supported();
         let meeting = store::begin(app.map(rules::App::key), title, system, now_ms());
@@ -401,6 +414,13 @@ impl Meetings {
         };
         match result {
             Ok(tracks) => {
+                // The computer's sound could not be opened, so its file will never be there.
+                if tracks.them.is_none() && live.meeting.system_path.take().is_some() {
+                    if let Err(error) = store::save(&self.storage.database, &live.meeting) {
+                        log::warn!("the meeting was not saved: {error}");
+                    }
+                    self.revision += 1;
+                }
                 live.tracks = Some(tracks);
                 if live.stop {
                     self.close(cx);
@@ -428,7 +448,7 @@ impl Meetings {
 
     fn fail_open(&mut self, message: &str, cx: &mut Context<Self>) {
         self.prompter.failed();
-        self.refusal = Some(message.to_owned());
+        self.say(message);
         self.revision += 1;
         self.follow_mode();
         hook::record_event("meeting", "record-failed");
@@ -498,7 +518,7 @@ impl Meetings {
             Err(error) => {
                 log::error!("{error}");
                 meeting.state = State::Failed;
-                meeting.error = Some("The recording could not be finished.".to_owned());
+                meeting.error = Some("The recording file could not be closed.".to_owned());
                 store::save(db, &meeting)
             }
         };
@@ -552,20 +572,20 @@ impl Meetings {
         if let Err(error) = spawned {
             log::warn!("a meeting could not be written down: {error}");
             self.writing = None;
-            self.not_written(&meeting.id, "The meeting could not start. Try again.");
+            self.not_written(&meeting.id, "The transcription could not start. Try again.");
         }
         self.revision += 1;
         cx.notify();
     }
 
     /// Why a recording cannot be written down now. It waits until it can.
-    pub fn blocker(&self, cx: &App) -> Option<String> {
-        let blocker = self.controller.read(cx).blocker(cx)?;
-        Some(if blocker.code == ENGINE_NO_MODEL {
-            "A speech model is needed to write this down. Get one in Models.".to_owned()
-        } else {
-            blocker.message
-        })
+    pub fn blocker(&self, cx: &App) -> Option<Blocker> {
+        let mut blocker = self.controller.read(cx).blocker(cx)?;
+        if blocker.code == ENGINE_NO_MODEL {
+            blocker.message =
+                "Download a speech model in Models to transcribe this meeting.".to_owned();
+        }
+        Some(blocker)
     }
 
     fn not_written(&mut self, id: &str, message: &str) {
@@ -700,6 +720,11 @@ impl Meetings {
         self.refusal.take()
     }
 
+    /// Why the last recording did not start or stopped by itself.
+    pub fn problem(&self) -> Option<&str> {
+        self.problem.as_deref()
+    }
+
     /// True while a recording or its transcript could be lost, such as in a move of the data
     /// folder.
     pub fn busy(&self) -> bool {
@@ -719,9 +744,11 @@ impl Meetings {
     pub fn retry(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let db = &self.storage.database;
         let found = store::get(db, id).map_err(|error| error.to_string())?;
-        let mut meeting = found.ok_or("That meeting is gone.")?;
+        let mut meeting = found.ok_or("This meeting was deleted.")?;
         if meeting.state != State::Failed {
-            return Err("That meeting is not waiting for another try.".to_owned());
+            return Err(
+                "This meeting has not failed, so there is nothing to try again.".to_owned(),
+            );
         }
         meeting.state = State::Waiting;
         meeting.error = None;
@@ -795,7 +822,7 @@ impl Job {
         if self.you.is_none() && self.them.is_none() {
             return Err(Unwritten::Failed {
                 code: HISTORY_WRITE_FAILED.to_owned(),
-                message: "The sound of this meeting is gone.".to_owned(),
+                message: "The recording of this meeting was deleted.".to_owned(),
             });
         }
         let (you, room) = self.lines(self.you.as_deref())?;
@@ -843,7 +870,7 @@ impl Job {
             log::warn!("a track could not be read: {error}");
             Unwritten::Failed {
                 code: IMPORT_DECODE_FAILED.to_owned(),
-                message: "The sound of this meeting could not be read.".to_owned(),
+                message: "The recording file of this meeting could not be read.".to_owned(),
             }
         };
         let speech = voices::speech(path, &|| self.token.is_cancelled()).map_err(broken)?;

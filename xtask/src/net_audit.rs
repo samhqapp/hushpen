@@ -13,11 +13,7 @@ use std::process::Command;
 const NET_DIR: &str = "crates/hushpen-app/src/net/";
 const DOWNLOAD_DIR: &str = "crates/hushpen-store/src/net/";
 const HOOK_DIR: &str = "crates/hushpen-testhook/src/";
-const REMOTE_DIRS: [&str; 3] = [
-    "crates/hushpen-remote/src/",
-    "crates/hushpen-host/src/",
-    "crates/hushpen-mobile/src/host.rs",
-];
+const REMOTE_DIRS: [&str; 2] = ["crates/hushpen-remote/src/", "crates/hushpen-host/src/"];
 const DECODE_DIR: &str = "crates/hushpen-engine/src/child/";
 const AUDIO_DIR: &str = "crates/hushpen-audio/";
 /// App files that decode audio themselves: the Audio enhance take is a WAV the app wrote, and a
@@ -169,6 +165,8 @@ fn declared_url(path: &str, scheme: &str, host: &str, test_module: bool) -> bool
         ("crates/hushpen-core/src/links.rs", "https", "forum.samhq.app")
         | ("crates/hushpen-core/src/endpoint.rs", "https", "openrouter.ai")
         | ("crates/hushpen-core/src/online.rs", "https", "api.openai.com" | "api.anthropic.com")
+        // The GIF search of the Android keyboard, once the person turned it on.
+        | ("crates/hushpen-mobile/src/gifs.rs", "https", "api.klipy.com")
         | (
             "crates/hushpen-app/src/devices/tests.rs",
             "https",
@@ -489,6 +487,10 @@ mod tests {
         );
         assert_eq!(violations(online, "http://api.openai.com/v1").len(), 1);
         assert_eq!(violations(online, "https://evil.example/v1").len(), 1);
+        let gifs = "crates/hushpen-mobile/src/gifs.rs";
+        assert!(violations(gifs, "https://api.klipy.com/api/v1").is_empty());
+        assert_eq!(violations(gifs, "http://api.klipy.com/api/v1").len(), 1);
+        assert_eq!(violations(online, "https://api.klipy.com/api/v1").len(), 1);
         assert!(
             violations(
                 online,

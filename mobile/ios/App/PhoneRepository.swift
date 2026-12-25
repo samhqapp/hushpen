@@ -8,8 +8,6 @@ struct PhoneSnapshot: Sendable {
     let selectedCleanupModel: String
     let cleanupEnabled: Bool
     let systemAvailable: Bool
-    let pairedClients: [PairedDesktop]
-    let allowedRules: [HostUnloadRule]
     let details: [String: ModelDetails]
 }
 
@@ -22,26 +20,35 @@ private struct PhoneSettings: Codable {
 final class PhoneRepository: @unchecked Sendable {
     let catalog: ModelRepository
     let engine: Engine
-    let host: Host
     let system: SystemCleanup
     let localCleanup: LocalCleanup
     let nativeSystem: NativeSystemLlm
     let history: History
     let data: URL
+    /// The settings could not be read at this start. The file was kept under another name, and the defaults are in use.
+    let settingsDamaged: Bool
     private let settingsURL: URL
     private var settings: PhoneSettings
     private let lock = NSLock()
     private let speech = NSLock()
 
-    init(data: URL, name: String, physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) throws {
+    init(data: URL, physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) throws {
         self.data = data
         settingsURL = data.appendingPathComponent("config/phone.json")
+        var saved: PhoneSettings?
+        var damaged = false
         if FileManager.default.fileExists(atPath: settingsURL.path) {
-            settings = try JSONDecoder().decode(PhoneSettings.self, from: Data(contentsOf: settingsURL))
-        } else {
-            settings = PhoneSettings()
+            // A locked phone does not let the app read the file. That is no damage, so the error goes on.
+            let file = try Data(contentsOf: settingsURL)
+            saved = try? JSONDecoder().decode(PhoneSettings.self, from: file)
+            if saved == nil {
+                try FileManager.default.moveItem(at: settingsURL, to: data.appendingPathComponent("config/phone-damaged-\(UUID().uuidString).json"))
+                damaged = true
+            }
         }
-        try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+        settings = saved ?? PhoneSettings()
+        settingsDamaged = damaged
+        try FileManager.default.createDirectory(at: settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         var privateData = data
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
@@ -58,8 +65,6 @@ final class PhoneRepository: @unchecked Sendable {
         nativeSystem = NativeSystemLlm(enabled: settings.cleanup)
         system = SystemCleanup(system: nativeSystem)
         system.setLocal(local: settings.cleanup ? localCleanup : nil)
-        host = try Host(engine: engine, name: name, system: system)
-        host.setForeground(foreground: false)
         try Self.protectHistory(in: data)
         history = try History(dataDir: data.path)
         try Self.protectHistory(in: data)
@@ -82,12 +87,11 @@ final class PhoneRepository: @unchecked Sendable {
     }
 
     static func open() async throws -> PhoneRepository {
-        let name = await MainActor.run { String(UIDevice.current.name.prefix(32)) }
-        return try await Task.detached {
+        try await Task.detached {
             let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
             let sessions = FileManager.default.temporaryDirectory.appendingPathComponent("dictation", isDirectory: true)
             if FileManager.default.fileExists(atPath: sessions.path) { try FileManager.default.removeItem(at: sessions) }
-            let repository = try PhoneRepository(data: base.appendingPathComponent("hushpen", isDirectory: true), name: name)
+            let repository = try PhoneRepository(data: base.appendingPathComponent("hushpen", isDirectory: true))
             #if DEBUG
             if let source = ProcessInfo.processInfo.environment["HUSHPEN_TEST_MODEL"] {
                 let target = repository.data.appendingPathComponent("models/whisper/ggml-base-q5_1.bin")
@@ -114,6 +118,9 @@ final class PhoneRepository: @unchecked Sendable {
         lock.withLock { settings.cleanupModel ?? "" }
     }
 
+    /// Whether a dictation can become text. It looks at sizes and saved checks only, so it can run just before a recording.
+    var speechReady: Bool { catalog.models().contains { $0.id == selectedModel && $0.status == .ready } }
+
     func snapshot() async -> PhoneSnapshot {
         await Task.detached { [self] in
             let models = catalog.models()
@@ -121,8 +128,7 @@ final class PhoneRepository: @unchecked Sendable {
                 models: models, selectedModel: selectedModel,
                 selectedCleanupModel: selectedCleanupModel,
                 cleanupEnabled: nativeSystem.enabled, systemAvailable: system.available(),
-                pairedClients: host.pairedClients(), allowedRules: host.allowedUnloadRules(),
-                details: Dictionary(uniqueKeysWithValues: models.compactMap { model in
+                details: Swift.Dictionary(uniqueKeysWithValues: models.compactMap { model in // The core has a Dictionary too.
                     catalog.details(id: model.id).map { (model.id, $0) }
                 })
             )
@@ -137,6 +143,15 @@ final class PhoneRepository: @unchecked Sendable {
                     if next != selectedModel { try select(id: next) }
                 }
             }
+        }.value
+    }
+
+    /// Removes a downloaded model. One in use goes too: the page says so before.
+    func delete(id: String) async throws {
+        try await Task.detached { [self] in
+            try speech.withLock { try engine.unload() }
+            if id == selectedCleanupModel { localCleanup.unload() }
+            try catalog.delete(id: id)
         }.value
     }
 
@@ -181,12 +196,43 @@ final class PhoneRepository: @unchecked Sendable {
         }
     }
 
+    /// Loads the speech model while the person still speaks, so the text comes sooner. `transcribe` waits for this and
+    /// then loads again: free when it worked, and the place that reports the error when it did not.
+    func prepareSpeech() async {
+        await Task.detached { [self] in
+            speech.withLock {
+                do { try engine.load(modelId: selectedModel) }
+                catch { Logger(subsystem: "com.mandalsuraj.hushpen", category: "Dictation").error("Speech model did not load early: \(error.localizedDescription, privacy: .public)") }
+            }
+        }.value
+    }
+
+    /// One part of a longer recording. The model stays loaded for the next one, until `releaseSpeech`.
+    func text(of part: Note.Part, in recording: URL, clean: Bool) async throws -> String {
+        let raw = try await Task.detached { [self] in
+            let wav = FileManager.default.temporaryDirectory.appendingPathComponent("part-\(UUID().uuidString).wav")
+            defer { try? FileManager.default.removeItem(at: wav) }
+            guard try Recording.cut(recording, part, to: wav) else { return "" }
+            return try speech.withLock {
+                try engine.load(modelId: selectedModel)
+                return try engine.transcribe(wavPath: wav.path, language: nil).text
+            }
+        }.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard clean, !raw.isEmpty else { return raw }
+        return (try? await cleanup(text: raw).text) ?? raw
+    }
+
+    /// Frees a model that was loaded early for a dictation that ended without text.
+    func releaseSpeech() {
+        Task.detached { [self] in speech.withLock { try? engine.unload() } }
+    }
+
     func transcribe(wav: URL) async throws -> Transcript {
         try Task.checkCancellation()
         let task = Task.detached { [self] in
             try speech.withLock {
                 defer {
-                    do { try host.releaseLocalModel() }
+                    do { try engine.unload() }
                     catch { Logger(subsystem: "com.mandalsuraj.hushpen", category: "Dictation").error("Speech model could not unload: \(error.localizedDescription, privacy: .public)") }
                 }
                 try Task.checkCancellation()
@@ -225,29 +271,15 @@ final class PhoneRepository: @unchecked Sendable {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: settingsURL.path)
         settings = next
     }
-
-    func pair(payload: String) async throws -> String {
-        try await Task.detached { [host] in try host.pair(payload: payload) }.value
-    }
-
-    func pair(code: String, address: String) async throws -> String {
-        try await Task.detached { [host] in try host.pairCode(code: code, address: address) }.value
-    }
-
-    func openPairing() async { await Task.detached { [host] in try? host.openPairing() }.value }
-    func closePairing() async { await Task.detached { [host] in host.closePairing() }.value }
-    func pairingState() async -> PairingState { await Task.detached { [host] in host.pairingState() }.value }
-    func answerPairing(number: String, approve: Bool) async { await Task.detached { [host] in host.answerPairing(number: number, approve: approve) }.value }
-
-    func forget(id: String) async throws {
-        try await Task.detached { [host] in try host.forget(publicKey: id) }.value
-    }
 }
 
+/// The core's words as a plain sentence, without the code that some of them start with.
 func phoneError(_ error: Error) -> String {
     switch error {
-    case let MobileError.InvalidInput(detail), let MobileError.Failed(detail): detail
-    default: error.localizedDescription
+    case let MobileError.InvalidInput(detail), let MobileError.Failed(detail):
+        let words = detail.replacing(#/^[A-Z_]+: /#, with: "")
+        return words.prefix(1).uppercased() + words.dropFirst() + (words.last.map(".!?".contains) == true ? "" : ".")
+    default: return error.localizedDescription
     }
 }
 
@@ -275,6 +307,23 @@ extension PhoneRepository {
                     modelId: "parakeet-v3-q4_k", language: "en", cleanup: "used"
                 ))
             }
+        }
+        let store = try NoteStore(data: data)
+        var meeting = Note(kind: .meeting, createdAt: now.addingTimeInterval(-7_200), state: .done)
+        meeting.title = "Beta release"
+        meeting.seconds = 1_284
+        meeting.names = [0: "Ravi"]
+        meeting.parts = [
+            .init(start: 0, end: 21, speaker: 0, text: "Let us start with the beta. The build is ready, and the last two crashes are fixed."),
+            .init(start: 21, end: 40, speaker: 1, text: "Good. I would like one more day to test it on the old phones before we send it out."),
+            .init(start: 40, end: 66, speaker: 0, text: "Then we ship on Thursday. I will write the checklist today and share it with everyone."),
+        ]
+        var idea = Note(kind: .note, createdAt: now.addingTimeInterval(-93_600), state: .done)
+        idea.seconds = 18
+        idea.parts = [.init(start: 0, end: 18, text: "Start the talk with the train story. Then show the two charts side by side and ask which one people trust.")]
+        for var note in [meeting, idea, Note(text: "Call the dentist on Monday morning and ask about the invoice.", createdAt: now.addingTimeInterval(-1_200))] {
+            note.hasAudio = false
+            try store.save(note)
         }
     }
 }

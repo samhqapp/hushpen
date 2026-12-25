@@ -25,6 +25,13 @@ android_setup() {
   [[ -f $ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake ]] || {
     echo "Install Android NDK 28.2.13676358 with sdkmanager." >&2; exit 1;
   }
+  case "$(uname -s)" in
+    MINGW*|MSYS*) # Git Bash on Windows, where CMake would choose Visual Studio and bindgen misses the headers of clang.
+      command -v ninja >/dev/null || { echo "Install Ninja." >&2; exit 1; }
+      export CMAKE_GENERATOR=Ninja
+      C_INCLUDE_PATH=$(cygpath -m "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/windows-x86_64/lib/clang/*/include)
+      export C_INCLUDE_PATH ;;
+  esac
   command -v cargo-ndk >/dev/null || cargo install cargo-ndk --version 4.1.2 --locked --target-dir "$CARGO_TARGET_DIR"
   local ndk_version
   ndk_version=$(cargo ndk --version)
@@ -44,7 +51,10 @@ ios_setup() {
 bindings() {
   cargo build --locked -p hushpen-mobile --lib --features bindgen
   local library=$CARGO_TARGET_DIR/debug/libhushpen_mobile.so
-  [[ $(uname -s) != Darwin ]] || library=$CARGO_TARGET_DIR/debug/libhushpen_mobile.dylib
+  case "$(uname -s)" in
+    Darwin) library=$CARGO_TARGET_DIR/debug/libhushpen_mobile.dylib ;;
+    MINGW*|MSYS*) library=$CARGO_TARGET_DIR/debug/hushpen_mobile.dll ;; # Git Bash on Windows
+  esac
   rm -rf "$out/bindings"
   mkdir -p "$out/bindings/swift" "$out/bindings/kotlin"
   for language in swift kotlin; do
@@ -57,10 +67,74 @@ bindings() {
   cp "$out/bindings/swift/hushpen_mobileFFI.modulemap" "$out/bindings/swift/module.modulemap"
 }
 
+voice_runtime() {
+  local version=2.0.0
+  local pin=578650d0221255566bd7c88bd3a0deeb974b8562a332a6a875b35bd00b7e0f5d
+  local archive=$out/cache/sherpa-onnx-v$version-android.tar.bz2
+  mkdir -p "$out/cache"
+  [[ -f $archive ]] || curl --fail --location --silent --show-error -o "$archive.part" \
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$version/sherpa-onnx-v$version-android.tar.bz2"
+  [[ -f $archive ]] || mv "$archive.part" "$archive"
+  local sum
+  if command -v sha256sum >/dev/null; then sum=$(sha256sum "$archive"); else sum=$(shasum -a 256 "$archive"); fi
+  [[ ${sum%% *} = "$pin" ]] || { rm -f "$archive"; echo "The sherpa-onnx archive does not match its checksum." >&2; exit 1; }
+  local abi
+  for abi in arm64-v8a x86_64; do
+    tar -xjf "$archive" -C "$out/android" "./jniLibs/$abi/libsherpa-onnx-c-api.so" "./jniLibs/$abi/libonnxruntime.so"
+  done
+}
+
+# One library that tells the speakers of a meeting apart: transcribe.cpp with its own ggml inside. Only its own functions
+# are visible, because the core holds another ggml with the same names.
+speakers_library() {
+  local abi=$1 triple=$2 name=$3
+  shift 3
+  local build=$out/speakers/$name-$abi
+  cmake -S "$out/cache/transcribe.cpp" -B "$build" -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+    -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_shared -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DTRANSCRIBE_BUILD_TESTS=OFF -DTRANSCRIBE_BUILD_EXAMPLES=OFF -DGGML_NATIVE=OFF "$@"
+  cmake --build "$build" --target transcribe --parallel "$CARGO_BUILD_JOBS"
+  local compiler
+  compiler=$(echo "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin)/clang++
+  cd "$build"
+  echo '{ global: transcribe_*; local: *; };' > visible.map
+  "$compiler" --target="${triple}29" -shared -s -Wl,--gc-sections -Wl,-z,max-page-size=16384 -Wl,-soname,"$name.so" \
+    -Wl,--version-script=visible.map -o "$out/android/jniLibs/$abi/$name.so" \
+    -Wl,--whole-archive src/libtranscribe.a -Wl,--no-whole-archive \
+    -Wl,--start-group ggml/src/libggml*.a -Wl,--end-group -llog -ldl -lm
+  cd "$repo"
+}
+
+speakers_runtime() {
+  local commit=fcdf11ce393741db1bf7a84c9d3b6d74c6684866 # v0.6.0, the version crates/hushpen-tts/src/diarize.rs asks for
+  local source=$out/cache/transcribe.cpp
+  # Git checks the content against the commit.
+  if [[ $(git -C "$source" rev-parse --verify --quiet HEAD 2>/dev/null) != "$commit" || ! -f $source/CMakeLists.txt ]]; then
+    rm -rf "$source"
+    git init --quiet "$source"
+    git -C "$source" fetch --quiet --depth 1 https://github.com/handy-computer/transcribe.cpp "$commit"
+    git -C "$source" checkout --quiet FETCH_HEAD
+  fi
+  speakers_library x86_64 x86_64-linux-android libtranscribe -DTRANSCRIBE_X86_CONSERVATIVE=ON
+  speakers_library arm64-v8a aarch64-linux-android libtranscribe
+  speakers_library arm64-v8a aarch64-linux-android libtranscribe_arm82 -DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16
+}
+
 android() {
   android_setup
   cargo ndk -t arm64-v8a -t x86_64 -P 29 --link-libcxx-shared -o "$out/android/jniLibs" \
     build --locked --release -p hushpen-mobile --lib
+  # The same library again for chips since about 2019. Their instructions transcribe faster (5 s of speech in 1.6 s
+  # instead of 2.2 s on a Galaxy Tab S9 FE), but an older chip would crash on them. The app chooses one when it starts
+  # (`coreFor` in PhoneApplication.kt).
+  # GGML_LLAMAFILE stays off: it saves another 18% on equal cores, but it gives every thread the same share of the
+  # work, so the slow cores of a phone would hold up the fast ones.
+  # shortcut: chips since about 2022 also have i8mm; add a third library when one of them shows that it is worth 39 MB.
+  GGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16 cargo ndk -t arm64-v8a -P 29 --link-libcxx-shared -o "$out/android/arm82" \
+    build --locked --profile arm82 --config 'profile.arm82.inherits="release"' -p hushpen-mobile --lib
+  mv "$out/android/arm82/arm64-v8a/libhushpen_mobile.so" "$out/android/jniLibs/arm64-v8a/libhushpen_mobile_arm82.so"
+  voice_runtime
+  speakers_runtime
 }
 
 ios() {

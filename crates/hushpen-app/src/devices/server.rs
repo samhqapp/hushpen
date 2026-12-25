@@ -321,7 +321,7 @@ pub(super) fn keep_row(
         ui::switch(
             palette,
             hook::id("devices", "keep"),
-            "Load before you speak",
+            "Keep the speech model loaded",
             on,
             !state.busy,
             &state.focus.get("keep", cx),
@@ -332,7 +332,7 @@ pub(super) fn keep_row(
     line(
         palette,
         hook::id("devices", "keep.row"),
-        "Load before you speak",
+        "Keep the speech model loaded",
         detail,
         tone,
         div()
@@ -500,9 +500,9 @@ pub(super) fn kept_rows(palette: Palette, devices: &Entity<Devices>, cx: &App) -
     let rows = [
         (
             "rule",
-            "When idle",
+            "When the model is not used",
             "Keep in memory",
-            "Stays loaded while Load before you speak is on",
+            "Stays loaded while \u{201c}Keep the speech model loaded\u{201d} is on",
         ),
         (
             "idleTime",

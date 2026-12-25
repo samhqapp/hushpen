@@ -27,7 +27,8 @@ pub struct Dictation {
     picker_open: bool,
     pub(crate) record_focus: FocusHandle,
     pub(crate) copy_focus: FocusHandle,
-    pub(crate) models_focus: FocusHandle,
+    /// The buttons of the notices: the blocker, the keys, and the language.
+    pub(crate) link_focus: [FocusHandle; 3],
     pub(crate) language_focus: FocusHandle,
     pub(crate) option_focus: Vec<FocusHandle>,
 }
@@ -52,7 +53,7 @@ impl Dictation {
             picker_open: false,
             record_focus: cx.focus_handle().tab_stop(true),
             copy_focus: cx.focus_handle().tab_stop(true),
-            models_focus: cx.focus_handle().tab_stop(true),
+            link_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             language_focus: cx.focus_handle().tab_stop(true),
             option_focus,
         }

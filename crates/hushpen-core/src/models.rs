@@ -63,7 +63,9 @@ impl ModelState {
     pub fn selection_notice(self, kind: ModelKind, name: &str) -> Option<Notice> {
         (kind == ModelKind::Speech && self == Self::Failed).then(|| Notice {
             code: MODEL_HASH_MISMATCH,
-            message: format!("{name} failed verification and cannot be used. Download it again."),
+            message: format!(
+                "The file of {name} is damaged and cannot be used. Download it again."
+            ),
         })
     }
 }

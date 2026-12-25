@@ -1,6 +1,7 @@
-//! `madvise(MADV_PAGEOUT)` on the memory a model load mapped (see `hushpen_core::idle`).
+//! `madvise(MADV_PAGEOUT)` on the memory a model load mapped (see `hushpen_core::idle`), and on
+//! Android the way back: a load there ends with the model in memory.
 //!
-//! Only Linux has the call. Elsewhere [`track`] finds nothing and [`page_out`] advises nothing.
+//! Only Linux has the call. Elsewhere [`page_out`] advises nothing.
 
 use hushpen_core::idle;
 use std::ops::Range;
@@ -12,8 +13,27 @@ fn mappings() -> Vec<idle::Mapping> {
         .unwrap_or_default()
 }
 
+/// Where the model file itself is mapped. No other owner can take these ranges away while the
+/// model lives, unlike the anonymous ones [`track`] also finds on Linux, so they can be read.
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+fn file_ranges(path: &Path) -> Vec<Range<usize>> {
+    mappings()
+        .into_iter()
+        .filter(|map| map.readable && Path::new(&map.path).file_name() == path.file_name())
+        .map(|map| map.range)
+        .collect()
+}
+
 /// Runs `load` and returns its value with the ranges it mapped for the model file `path`.
 pub fn track<T>(path: &Path, load: impl FnOnce() -> T) -> (T, Vec<Range<usize>>) {
+    #[cfg(target_os = "android")]
+    return (load(), file_ranges(path));
+    #[cfg(not(target_os = "android"))]
+    track_new(path, load)
+}
+
+#[cfg(not(target_os = "android"))]
+fn track_new<T>(path: &Path, load: impl FnOnce() -> T) -> (T, Vec<Range<usize>>) {
     if !hushpen_core::os::Os::current()
         .capabilities(false, false)
         .page_out
@@ -54,10 +74,40 @@ pub fn page_out(_ranges: &[Range<usize>]) -> std::io::Result<u64> {
     Ok(0)
 }
 
+/// Reads `ranges`, the mapped model file, into memory and waits for it. Takes about a
+/// millisecond when they are in memory already.
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+pub fn page_in(ranges: &[Range<usize>]) {
+    use std::ffi::{c_int, c_void};
+    const MADV_WILLNEED: c_int = 3;
+    /// The kernel reads only the start of a longer request.
+    const ASK: usize = 256 << 10;
+    unsafe extern "C" {
+        fn madvise(addr: *mut c_void, len: usize, advice: c_int) -> c_int;
+    }
+    for range in ranges {
+        // Asking for everything first keeps the storage busy: 0.1 s for 500 MB in the Android
+        // emulator, against 0.4 s page by page.
+        for start in range.clone().step_by(ASK) {
+            let len = ASK.min(range.end - start);
+            // SAFETY: the advice changes no contents; if it fails, the walk below only takes longer.
+            unsafe { madvise(start as *mut c_void, len, MADV_WILLNEED) };
+        }
+        for page in range.clone().step_by(4096) {
+            // SAFETY: `file_ranges` found this readable mapping of the model file, and the caller
+            // holds the model that keeps it.
+            unsafe { std::ptr::read_volatile(page as *const u8) };
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "android", all(test, target_os = "linux"))))]
+pub fn page_in(_ranges: &[Range<usize>]) {}
+
 /// Reads the model file on a thread of its own, for an engine that only mapped it: on the CPU
 /// the first dictation then finds it in the file cache and does not wait for the disk. The
 /// cache stays reclaimable, so no other program is pushed out of memory for it. Linux and
-/// Windows only; a Mac runs these models on the GPU.
+/// Windows only; a Mac runs these models on the GPU, and a load on Android ends with [`page_in`].
 pub fn read_ahead(path: &Path) {
     if cfg!(any(target_os = "linux", target_os = "windows")) {
         let path = path.to_path_buf();
@@ -111,6 +161,49 @@ mod tests {
             .find_map(|line| line.strip_prefix("RssAnon:"))
             .and_then(|rest| rest.trim().trim_end_matches(" kB").trim().parse().ok())
             .unwrap()
+    }
+
+    #[test]
+    fn a_mapped_model_file_is_found_and_read_into_memory() {
+        use std::ffi::{c_int, c_uchar, c_void};
+        use std::os::fd::AsRawFd;
+        unsafe extern "C" {
+            fn mmap(
+                addr: *mut c_void,
+                len: usize,
+                prot: c_int,
+                flags: c_int,
+                fd: c_int,
+                offset: i64,
+            ) -> *mut c_void;
+            fn munmap(addr: *mut c_void, len: usize) -> c_int;
+            fn mincore(addr: *mut c_void, len: usize, seen: *mut c_uchar) -> c_int;
+        }
+        let file = tempfile::NamedTempFile::new().unwrap();
+        // The last page is not full, as in a real model file.
+        let len = (32 << 20) + 100;
+        std::fs::write(file.path(), vec![7_u8; len]).unwrap();
+        file.as_file().sync_all().unwrap();
+        drop_file_cache(file.path());
+        let (fd, null) = (file.as_file().as_raw_fd(), std::ptr::null_mut());
+        // SAFETY: a private, read-only mapping (1, 2) of a file this test holds open.
+        let map = unsafe { mmap(null, len, 1, 2, fd, 0) };
+        assert_ne!(map as isize, -1);
+        let pages = len.div_ceil(4096);
+        let resident = || {
+            let mut seen = vec![0_u8; pages];
+            // SAFETY: the mapping lives until the end of the test, `seen` has a byte for each page.
+            assert_eq!(unsafe { mincore(map, len, seen.as_mut_ptr()) }, 0);
+            seen.iter().filter(|page| **page & 1 == 1).count()
+        };
+        let ranges = file_ranges(file.path());
+        assert_eq!(ranges.len(), 1);
+        assert_eq!(ranges[0], map as usize..map as usize + pages * 4096);
+        eprintln!("{} of {pages} pages in memory before the read", resident());
+        page_in(&ranges);
+        assert_eq!(resident(), pages);
+        // SAFETY: nothing uses the mapping after this.
+        unsafe { munmap(map, len) };
     }
 
     #[test]

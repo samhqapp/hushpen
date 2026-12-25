@@ -102,7 +102,7 @@ impl Devices {
         }
         let request = if load {
             let Some(file) = self.memory_file(id, part) else {
-                self.memory.failed = Some("No model is picked for this part yet.".into());
+                self.memory.failed = Some("Choose a model in Models first.".into());
                 cx.notify();
                 return;
             };

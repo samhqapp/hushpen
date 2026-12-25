@@ -1,5 +1,6 @@
-//! Pinned model downloads shared by desktop and mobile services.
+//! Pinned model downloads shared by desktop and mobile services, and the HTTP client of the phones.
 
+pub mod client;
 pub mod download;
 pub mod fetch;
 pub mod policy;
@@ -16,6 +17,8 @@ pub enum Purpose {
     UpdateCheck,
     /// A release file named by the verified update manifest.
     UpdateDownload,
+    /// The GIF search of the Android keyboard, once the person turned it on: KLIPY's own hosts.
+    GifSearch,
 }
 
 impl Purpose {
@@ -25,6 +28,7 @@ impl Purpose {
             Self::Endpoint => "endpoint",
             Self::UpdateCheck => "update_check",
             Self::UpdateDownload => "update_download",
+            Self::GifSearch => "gif_search",
         }
     }
 }

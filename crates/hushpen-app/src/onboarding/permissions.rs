@@ -16,7 +16,7 @@ pub const STALE_HINT: &str =
 
 /// The line under the Input Monitoring row when its button opened the Accessibility pane.
 pub const FOLLOWS_HINT: &str =
-    "Input Monitoring comes with Accessibility. Turn Hushpen on in the list that opened.";
+    "macOS allows Input Monitoring with Accessibility. Turn Hushpen on in the list that opened.";
 
 /// How long Accessibility gets after its prompt before a still-false trust counts as a stale
 /// record. The prompt is an alert of another process, so the answer comes later than the click.
@@ -64,6 +64,16 @@ impl Onboarding {
             .platform
             .capabilities(self.session == Session::X11, false);
         permission::checks(self.platform, capabilities, &self.facts(cx))
+    }
+
+    /// Whether the Permissions step can end. The repair page also ends while no microphone is
+    /// connected: the rest of the app works without one.
+    pub(super) fn permissions_ready(&self, cx: &App) -> bool {
+        let mut rows = self.rows(cx);
+        if self.mode == Mode::Repair && !self.facts(cx).permissions.microphone.missing() {
+            rows.retain(|check| check.id != CheckId::Microphone);
+        }
+        permission::checks_ready(&rows)
     }
 
     pub fn check_action(&mut self, id: CheckId, action: Action, cx: &mut Context<Self>) {

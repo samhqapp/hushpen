@@ -32,7 +32,7 @@ pub fn entry_text(exec: &Path, args: &[&str]) -> String {
          Type=Application\n\
          Version=1.0\n\
          Name=Hushpen\n\
-         Comment=Private dictation, ready at login\n\
+         Comment=Starts Hushpen when you log in\n\
          Exec={line}\n\
          Icon=hushpen\n\
          StartupNotify=false\n\

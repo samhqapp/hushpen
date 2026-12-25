@@ -134,7 +134,7 @@ impl Controller {
         match &self.keys {
             Some(KeysStatus::Available) => Availability::Ready,
             Some(KeysStatus::Unavailable(why)) => unavailable(why),
-            None => Availability::Off("Global keys are not running.".into()),
+            None => Availability::Off("Shortcuts are not working right now.".into()),
         }
     }
 

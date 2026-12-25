@@ -1,7 +1,7 @@
 //! The Notes view: the search and the two record buttons, a row for each note and meeting, and
 //! the detail of the open one.
 
-use super::{Entry, Notes, Open, moment};
+use super::{Entry, Notes, Open, OpenModels, moment};
 use crate::history::panel::{when, when_short};
 use crate::hook;
 use crate::theme::{self, Palette, space};
@@ -17,8 +17,10 @@ use hushpen_store::history::Segment;
 use hushpen_store::meeting::{Meeting, Speaker, State, Turn};
 use hushpen_store::note::Note;
 
-const EMPTY_TEXT: &str = "No notes yet. Say \u{201c}Take a note\u{201d} at the start of a \
-    dictation, or press New note.";
+const EMPTY_TEXT: &str = "No notes yet. Press New note, or start a dictation with \u{201c}Take \
+    a note\u{201d} and a pause.";
+/// While Voice notes is off in the settings.
+const EMPTY_OFF: &str = "No notes yet. Press New note to record one.";
 const NOT_FOUND: &str = "Nothing matches this search.";
 
 pub fn render(notes: &Entity<Notes>, cx: &mut App) -> impl IntoElement + use<> {
@@ -29,7 +31,9 @@ pub fn render(notes: &Entity<Notes>, cx: &mut App) -> impl IntoElement + use<> {
         Some(open) => detail_rows(palette, notes, open, cx),
         None => list_rows(palette, notes, cx),
     };
-    if let Some(message) = notes.read(cx).message() {
+    let view = notes.read(cx);
+    let problem = view.meetings.read(cx).problem().filter(|_| !detail);
+    if let Some(message) = view.message().or(problem) {
         let id = hook::id("notes", "message");
         let row = ui::notice_row(palette, id, message.to_owned(), Notice::Alert, None);
         rows.insert(1, row);
@@ -105,7 +109,11 @@ fn list_rows(palette: Palette, notes: &Entity<Notes>, cx: &App) -> Vec<AnyElemen
     }
     if view.entries().is_empty() {
         let searching = !view.search_input().read(cx).value().trim().is_empty();
-        let text = if searching { NOT_FOUND } else { EMPTY_TEXT };
+        let text = match (searching, view.detects()) {
+            (true, _) => NOT_FOUND,
+            (false, true) => EMPTY_TEXT,
+            (false, false) => EMPTY_OFF,
+        };
         rows.push(ui::notice_row(
             palette,
             hook::id("notes", "empty"),
@@ -119,7 +127,7 @@ fn list_rows(palette: Palette, notes: &Entity<Notes>, cx: &App) -> Vec<AnyElemen
         let (icon, title, detail) = match entry {
             Entry::Note(note) => (icon_of(note.kind), &note.title, note_line(note)),
             Entry::Meeting(meeting) => {
-                let status = status_of(view, meeting, cx).map(|(text, _)| text);
+                let status = status_of(view, meeting, cx).map(|status| status.text);
                 (
                     IconName::Users,
                     &meeting.title,
@@ -184,22 +192,52 @@ fn meeting_line(meeting: &Meeting, status: Option<String>) -> String {
     parts.join(" \u{b7} ")
 }
 
-/// What a meeting still waits for, and whether that is a failure. `None` once it is written.
-fn status_of(view: &Notes, meeting: &Meeting, cx: &App) -> Option<(String, bool)> {
+/// What a meeting still waits for.
+struct Status {
+    text: String,
+    failed: bool,
+    /// The button that moves it on.
+    next: Option<Next>,
+}
+
+#[derive(Clone, Copy)]
+enum Next {
+    Stop,
+    Models,
+    Retry,
+}
+
+/// `None` once the meeting is transcribed.
+fn status_of(view: &Notes, meeting: &Meeting, cx: &App) -> Option<Status> {
     let meetings = view.meetings.read(cx);
+    let status = |text: String, next: Option<Next>| {
+        Some(Status {
+            text,
+            failed: meeting.state == State::Failed,
+            next,
+        })
+    };
     match meeting.state {
         State::Ready => None,
-        State::Recording => Some(("Recording".to_owned(), false)),
+        State::Recording => {
+            let text = if meeting.system_path.is_some() {
+                "Recording"
+            } else {
+                "Recording your microphone only, not the computer's sound"
+            };
+            status(text.to_owned(), Some(Next::Stop))
+        }
         State::Waiting if meetings.writing() == Some(&meeting.id) => {
-            Some(("Writing it down\u{2026}".to_owned(), false))
+            status("Transcribing\u{2026}".to_owned(), None)
         }
-        State::Waiting => {
-            let waiting = || "Waits to be written down".to_owned();
-            Some((meetings.blocker(cx).unwrap_or_else(waiting), false))
-        }
+        State::Waiting => match meetings.blocker(cx) {
+            Some(why) => status(why.message, why.models_link.then_some(Next::Models)),
+            None => status("Waiting to be transcribed".to_owned(), None),
+        },
         State::Failed => {
-            let failed = || "It could not be written down.".to_owned();
-            Some((meeting.error.clone().unwrap_or_else(failed), true))
+            let failed = || "The meeting could not be transcribed.".to_owned();
+            let text = meeting.error.clone().unwrap_or_else(failed);
+            status(text, Some(Next::Retry))
         }
     }
 }
@@ -221,7 +259,11 @@ fn detail_rows(palette: Palette, notes: &Entity<Notes>, open: Open, cx: &App) ->
         hook::id("notes", "copy"),
         IconName::Copy,
         "Copy text".to_owned(),
-        "Copy",
+        if written {
+            "Copy"
+        } else {
+            "There is no text to copy yet"
+        },
         &view.focus.copy,
         written,
         act(notes, |notes, _, cx| notes.copy(cx)),
@@ -405,30 +447,39 @@ fn meeting_rows(
         rows.push(ui::notice_row(
             palette,
             hook::id("notes", "delete.row"),
-            "Delete this meeting with its sound and its words?".to_owned(),
+            "Delete this meeting, its recording and its transcript?".to_owned(),
             Notice::Alert,
             Some(buttons.into_any_element()),
         ));
     }
-    if let Some((text, failed)) = status_of(view, meeting, cx) {
-        let retry = failed.then(|| {
+    if let Some(status) = status_of(view, meeting, cx) {
+        let button = status.next.map(|next| {
+            let (id, label) = match next {
+                Next::Stop => ("stop", "Stop recording"),
+                Next::Models => ("models", "Open Models"),
+                Next::Retry => ("retry", "Try again"),
+            };
             ui::button(
                 palette,
-                hook::id("notes", "retry"),
-                "Try again",
+                hook::id("notes", id),
+                label,
                 Kind::Plain,
-                Some(&view.focus.retry),
+                Some(&view.focus.next),
                 true,
-                act(notes, |notes, _, cx| notes.retry(cx)),
+                act(notes, move |notes, _, cx| match next {
+                    Next::Stop => notes.record_meeting(cx),
+                    Next::Models => cx.emit(OpenModels),
+                    Next::Retry => notes.retry(cx),
+                }),
             )
             .into_any_element()
         });
         rows.push(ui::notice_row(
             palette,
             hook::id("notes", "status"),
-            text,
-            Notice::status(failed),
-            retry,
+            status.text,
+            Notice::status(status.failed),
+            button,
         ));
     }
 }

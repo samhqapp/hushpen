@@ -1,0 +1,252 @@
+package com.mandalsuraj.hushpen.notes
+
+import com.mandalsuraj.hushpen.ime.Microphone
+import java.io.File
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class NotesTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    private class Shelf(private val folder: File) : NoteShelf {
+        val notes = linkedMapOf<String, Note>()
+        val done = mutableSetOf<String>()
+        override fun all() = notes.values.sortedByDescending { it.createdMs }
+        override fun get(id: String) = notes[id]
+        override fun put(note: Note) { notes[note.id] = note }
+        override fun delete(ids: Collection<String>) = ids.forEach {
+            notes.remove(it)
+            audio(it).delete()
+        }
+        override fun audio(id: String) = File(folder, "$id.wav")
+        override fun handled() = done.toSet()
+        override fun handle(source: String) { done += source }
+    }
+
+    private class Speech : NoteSpeech {
+        var label = false
+        var text: suspend (File) -> String = { "Hello there." }
+        var turns = listOf<Stretch>()
+        var steps = 0
+        /** Runs between two steps of the speaker model. */
+        var between: suspend () -> Unit = { }
+        override suspend fun transcribe(wav: File) = text(wav)
+        override suspend fun tidy(text: String) = text
+        override fun canLabel() = label
+        override suspend fun turns(wav: File, onStep: (Float) -> Boolean): List<Stretch>? {
+            repeat(4) {
+                if (!onStep(it / 4f)) return null
+                steps++
+                between()
+            }
+            return turns
+        }
+    }
+
+    private class Mic(private val ms: Int) : NoteMicrophone {
+        override val level = MutableStateFlow(0f)
+        override val silent = MutableStateFlow(false)
+        var end: () -> Unit = { }
+        var fail = false
+        override suspend fun start(file: File, onEnd: () -> Unit) {
+            check(!fail) { "The microphone is in use." }
+            file.writeBytes(Microphone.wavHeader(0) + ByteArray(ms * 32))
+            end = onEnd
+        }
+        override suspend fun stop() = Unit
+    }
+
+    private val speech = Speech()
+    private val shelf by lazy { Shelf(folder.root) }
+    private val services = mutableListOf<Boolean>()
+    private var clock = 1_000L
+
+    private fun TestScope.notes(mic: Mic = Mic(5_000)) =
+        Notes(shelf, speech, mic, backgroundScope, StandardTestDispatcher(testScheduler), { clock++ }) { services += it != null }
+
+    @Test fun aRecordingIsSavedBeforeItsFirstSoundAndBecomesText() = runTest {
+        val notes = notes()
+        notes.record(NoteKind.Voice)
+        assertEquals(NoteState.Recording, shelf.notes.values.single().state)
+        assertEquals(shelf.notes.keys.single(), notes.recording.value?.id)
+        notes.stop()
+        runCurrent()
+        val note = notes.all.value!!.single()
+        assertEquals(NoteState.Done, note.state)
+        assertEquals("Hello there", note.title)
+        assertEquals(5_000, note.durationMs)
+        assertEquals(listOf(true, false), services)
+        assertNull(notes.progress.value)
+    }
+
+    @Test fun aLongRecordingIsReadInShortParts() = runTest {
+        val notes = notes(Mic(45_000))
+        val parts = mutableListOf<Long>()
+        val done = mutableListOf<Float>()
+        speech.text = {
+            parts += Wav.durationMs(it)
+            done += notes.progress.value!!.part
+            "Part ${parts.size}."
+        }
+        notes.record(NoteKind.Voice)
+        notes.stop()
+        runCurrent()
+        assertTrue("$parts", parts.size > 2 && parts.all { it <= 20_000 })
+        assertEquals(45_000L, parts.sum())
+        assertEquals(parts.indices.joinToString(" ") { "Part ${it + 1}." }, notes.all.value!!.single().text)
+        assertEquals("each part adds to what is done", done.distinct().sorted(), done)
+        assertEquals(listOf("${shelf.notes.keys.single()}.wav"), folder.root.list()!!.toList())
+    }
+
+    @Test fun aRecordingThatWasCutOffByTheEndOfTheAppIsPickedUp() = runTest {
+        shelf.put(Note("old", NoteKind.Voice, "", "", 5, state = NoteState.Recording))
+        shelf.audio("old").writeBytes(Microphone.wavHeader(0) + ByteArray(3_000 * 32))
+        val notes = notes()
+        notes.resume()
+        runCurrent()
+        assertEquals(NoteState.Done to 3_000L, notes.all.value!!.single().let { it.state to it.durationMs })
+    }
+
+    @Test fun aTapByMistakeAndADiscardLeaveNothing() = runTest {
+        val short = notes(Mic(200))
+        short.record(NoteKind.Voice)
+        short.stop()
+        val notes = notes()
+        notes.record(NoteKind.Voice)
+        notes.discard()
+        runCurrent()
+        assertTrue(shelf.notes.isEmpty())
+        assertTrue(folder.root.listFiles()!!.isEmpty())
+    }
+
+    @Test fun aMicrophoneThatDoesNotStartLeavesNoNoteAndSaysWhy() = runTest {
+        val notes = notes(Mic(5_000).apply { fail = true })
+        val problem = runCatching { notes.record(NoteKind.Voice) }.exceptionOrNull()
+        assertEquals("The microphone is in use.", problem?.message)
+        assertTrue(shelf.notes.isEmpty())
+        assertNull(notes.recording.value)
+        assertTrue(services.isEmpty())
+    }
+
+    @Test fun aRecordingThatEndsByItselfIsKept() = runTest {
+        val mic = Mic(5_000)
+        val notes = notes(mic)
+        notes.record(NoteKind.Meeting)
+        mic.end()
+        runCurrent()
+        assertNull(notes.recording.value)
+        assertEquals(NoteState.Done, notes.all.value!!.single().state)
+    }
+
+    @Test fun aFailureKeepsTheRecordingAndCanBeTriedAgain() = runTest {
+        speech.text = { error("No speech model is on this phone.") }
+        val notes = notes()
+        notes.record(NoteKind.Voice)
+        notes.stop()
+        runCurrent()
+        val failed = notes.all.value!!.single()
+        assertEquals(NoteState.Failed to "No speech model is on this phone.", failed.state to failed.problem)
+        assertTrue(notes.audio(failed.id)!!.isFile)
+        speech.text = { "Now it works." }
+        notes.again(failed.id)
+        runCurrent()
+        assertEquals(NoteState.Done to null, notes.all.value!!.single().let { it.state to it.problem })
+    }
+
+    private suspend fun TestScope.meeting(notes: Notes): Note {
+        speech.label = true
+        speech.turns = listOf(Stretch(0, 0, 2_000), Stretch(1, 2_200, 4_800))
+        speech.text = { if (Wav.durationMs(it) < 2_200) "Good morning." else "Hi, shall we start?" }
+        notes.record(NoteKind.Meeting)
+        notes.stop()
+        runCurrent()
+        return notes.all.value!!.single()
+    }
+
+    @Test fun aMeetingSaysWhoSaidWhatAndKeepsTheNamesWhenItIsLabeledAgain() = runTest {
+        val notes = notes()
+        val note = meeting(notes)
+        assertEquals(listOf("Good morning.", "Hi, shall we start?"), note.lines.map { it.text })
+        assertEquals(listOf(0, 1), note.speakers)
+        notes.name(note.id, 1, " Ana ")
+        notes.rename(note.id, "Standup")
+        notes.again(note.id)
+        runCurrent()
+        val again = notes.all.value!!.single()
+        assertEquals("Ana" to "Standup", again.nameOf(1) to again.title)
+        assertEquals("one part file at a time, and none is left", listOf("${note.id}.wav"), folder.root.list()!!.toList())
+    }
+
+    @Test fun aMeetingWithoutTheSpeakerModelIsStillWrittenDown() = runTest {
+        val notes = notes()
+        notes.record(NoteKind.Meeting)
+        notes.stop()
+        runCurrent()
+        val note = notes.all.value!!.single()
+        assertEquals("Hello there.", note.text)
+        assertFalse(note.labeled)
+    }
+
+    @Test fun deletingANoteStopsItsWorkAndTheNextOneIsDone() = runTest {
+        val notes = notes()
+        speech.between = { notes.delete(shelf.notes.values.filter { it.kind == NoteKind.Meeting }.map { it.id }) }
+        speech.label = true
+        notes.record(NoteKind.Meeting)
+        notes.stop()
+        notes.record(NoteKind.Voice)
+        notes.stop()
+        runCurrent()
+        assertEquals("The models stop at the next window.", 1, speech.steps)
+        assertEquals(listOf(NoteKind.Voice to NoteState.Done), notes.all.value!!.map { it.kind to it.state })
+    }
+
+    @Test fun whatThePersonTypesWhileItIsInWorkIsKept() = runTest {
+        val notes = notes()
+        speech.text = {
+            notes.rename(shelf.notes.keys.single(), "My title")
+            "Hello there."
+        }
+        notes.record(NoteKind.Voice)
+        notes.stop()
+        runCurrent()
+        assertEquals("My title" to "Hello there.", notes.all.value!!.single().let { it.title to it.text })
+    }
+
+    @Test fun aFoundNoteIsKeptOnceOrPutAway() = runTest {
+        val notes = notes()
+        notes.keep(FoundNote("7", FoundKind.Reminder, "Call Ana", "Remind me to call Ana", 9))
+        notes.putAway(FoundNote("8", FoundKind.Idea, "A cake", "Idea: a cake", 9))
+        assertEquals(setOf("7", "8"), notes.handled.value)
+        val kept = notes.all.value!!.single()
+        assertEquals(listOf(NoteKind.Found, "Call Ana", "Remind me to call Ana", "7"), listOf(kept.kind, kept.title, kept.text, kept.source))
+    }
+
+    @Test fun aSearchLooksAtTitlesWordsAndNames() {
+        val meeting = Note("1", NoteKind.Meeting, "Standup", "", 5, lines = listOf(NoteLine(0, 0, 1, "Good morning"), NoteLine(1, 1, 2, "Hi")), names = mapOf(1 to "Ana"))
+        val other = Note("2", NoteKind.Voice, "Cake", "Lemons", 5)
+        fun found(query: String) = Notes.matching(listOf(meeting, other), query).map { it.id }
+        assertEquals(listOf("1"), found("ANA morning"))
+        assertEquals(listOf("2"), found(" lemon "))
+        assertEquals(listOf("1", "2"), found(" "))
+        assertTrue(found("ana lemon").isEmpty())
+    }
+
+    @Test fun aSecondTapOnRecordStartsNoSecondRecording() = runTest {
+        val notes = notes()
+        notes.record(NoteKind.Voice)
+        notes.record(NoteKind.Meeting)
+        assertEquals(1, shelf.notes.size)
+    }
+}

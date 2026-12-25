@@ -18,6 +18,14 @@ pub const ONNXRUNTIME: &str = "onnxruntime.dll";
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub const ONNXRUNTIME: &str = "libonnxruntime.so";
 
+/// transcribe.cpp, which runs the speaker model of the phone app.
+#[cfg(target_os = "macos")]
+pub const SPEAKERS: &str = "libtranscribe.dylib";
+#[cfg(target_os = "windows")]
+pub const SPEAKERS: &str = "transcribe.dll";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub const SPEAKERS: &str = "libtranscribe.so";
+
 /// Debug builds look in this folder first, so a test can use a downloaded copy.
 pub const DIR_ENV: &str = "HUSHPEN_TTS_RUNTIME_DIR";
 
@@ -31,9 +39,24 @@ pub fn onnxruntime_path() -> PathBuf {
     path_of(ONNXRUNTIME)
 }
 
+/// The library that tells speakers apart. A phone with a chip since about 2019 gets the faster
+/// one (see `mobile/build-core.sh`).
+pub fn speakers_path() -> PathBuf {
+    #[cfg(all(target_os = "android", target_arch = "aarch64"))]
+    if std::arch::is_aarch64_feature_detected!("dotprod")
+        && std::arch::is_aarch64_feature_detected!("fp16")
+    {
+        return path_of("libtranscribe_arm82.so");
+    }
+    path_of(SPEAKERS)
+}
+
 /// The first candidate for `name` that exists, else the last one (the load error then names
 /// the place the package should have filled).
 fn path_of(name: &str) -> PathBuf {
+    if cfg!(target_os = "android") {
+        return PathBuf::from(name);
+    }
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("hushpen-tts"));
     let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
     let dir = exe.parent().unwrap_or(Path::new("."));

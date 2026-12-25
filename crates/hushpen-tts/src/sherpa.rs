@@ -184,22 +184,23 @@ pub struct Api {
     version: String,
 }
 
+pub(crate) fn symbol_error(path: &Path, name: &str, error: &libloading::Error) -> String {
+    format!("{} has no {name}: {error}", path.display())
+}
+
 impl Api {
     pub fn open(path: &Path) -> Result<Self, String> {
         // SAFETY: opening the library runs its initializers. The package ships this library
         // from a pinned archive whose checksum it verified.
         let library = unsafe { Library::new(path) }
             .map_err(|error| format!("cannot open {}: {error}", path.display()))?;
-        let symbol_error = |name: &str, error: libloading::Error| {
-            format!("{} has no {name}: {error}", path.display())
-        };
         // SAFETY: every symbol is read with the signature that c-api.h of sherpa-onnx 2.0.0
         // gives it, and the version check below runs before any other call. The pointers stay
         // valid because the library is never closed.
         let api = unsafe {
             let version = *library
                 .get::<VersionFn>(b"SherpaOnnxGetVersionStr\0")
-                .map_err(|error| symbol_error("SherpaOnnxGetVersionStr", error))?;
+                .map_err(|error| symbol_error(path, "SherpaOnnxGetVersionStr", &error))?;
             let version = CStr::from_ptr(version()).to_string_lossy().into_owned();
             if version != VERSION {
                 return Err(format!(
@@ -211,7 +212,7 @@ impl Api {
                 ($name:literal) => {
                     *library
                         .get(concat!($name, "\0").as_bytes())
-                        .map_err(|error| symbol_error($name, error))?
+                        .map_err(|error| symbol_error(path, $name, &error))?
                 };
             }
             Self {
@@ -257,7 +258,7 @@ fn c_text(text: &str) -> Result<CString, String> {
     CString::new(text).map_err(|_| "a text holds a NUL byte".to_owned())
 }
 
-fn c_path(path: &Path) -> Result<CString, String> {
+pub(crate) fn c_path(path: &Path) -> Result<CString, String> {
     let text = path
         .to_str()
         .ok_or_else(|| format!("{} is not a UTF-8 path", path.display()))?;

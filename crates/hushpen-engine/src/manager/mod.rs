@@ -162,7 +162,8 @@ impl Manager {
             self.start_child();
         }
         loop {
-            let message = match self.next_wakeup() {
+            let due = self.next_wakeup();
+            let message = match due {
                 Some(at) => self
                     .receiver
                     .recv_timeout(at.saturating_duration_since(Instant::now())),
@@ -188,7 +189,7 @@ impl Manager {
                 self.broken = None;
                 self.stop();
             } else {
-                self.tick();
+                self.tick(due);
             }
         }
     }

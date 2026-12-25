@@ -7,7 +7,8 @@ use gpui_kit::{AnyElement, App};
 use hushpen_core::shortcut::Slot;
 
 pub fn keys_off(page: &Page, cx: &mut App) -> Option<AnyElement> {
-    panel::keys_off_row(page.shortcuts.as_ref()?, cx)
+    let button = super::open_permissions(page, "shortcut.permissions");
+    panel::keys_off_row(page.shortcuts.as_ref()?, button, cx)
 }
 
 pub fn slot(page: &Page, slot: Slot, cx: &mut App) -> Vec<AnyElement> {

@@ -111,6 +111,10 @@ impl AsrEngine for Cohere {
         crate::pageout::page_out(&self.weights)
     }
 
+    fn page_in(&self) {
+        crate::pageout::page_in(&self.weights);
+    }
+
     fn transcribe_stream(
         &mut self,
         source: &mut dyn PcmSource,
@@ -126,23 +130,27 @@ impl AsrEngine for Cohere {
         let mut segments = windows::Join::default();
         let mut texts = Vec::new();
         while let Some((window, pcm)) = input.next(cancel)? {
-            // SAFETY: the bounded window, language, and exclusive model are live throughout.
+            // SAFETY: the bounded window, language, cancel flag, and exclusive model are live
+            // throughout.
             let ptr = unsafe {
                 ffi::hushpen_cohere_transcribe(
                     self.model.as_ptr(),
                     pcm.as_ptr(),
                     pcm.len() as i32,
                     lang.as_ptr(),
+                    Some(crate::parakeet::abort_requested),
+                    std::sync::Arc::as_ptr(cancel.as_atomic()).cast_mut().cast(),
                 )
             };
+            // A cancel ends the call with no result.
+            if cancel.is_cancelled() {
+                return Err(EngineError::Cancelled);
+            }
             if ptr.is_null() {
                 return Err(EngineError::Failed(last_error()));
             }
             // SAFETY: the result is nul-terminated and owned by the model until the next call.
             let json = unsafe { CStr::from_ptr(ptr) }.to_string_lossy();
-            if cancel.is_cancelled() {
-                return Err(EngineError::Cancelled);
-            }
             let (text, words) = parse(&json)?;
             texts.push(text);
             segments.add(&window, words);

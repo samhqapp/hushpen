@@ -8,9 +8,9 @@ use hushpen_core::meeting;
 
 const DETECT: [(&str, &str); 4] = [
     ("off", "Off"),
-    ("careful", "Only clear commands"),
-    ("balanced", "Most commands"),
-    ("eager", "Every command"),
+    ("careful", "\u{201c}Take a note\u{201d}, then a pause"),
+    ("balanced", "\u{201c}Take a note\u{201d}, no pause needed"),
+    ("eager", "Also \u{201c}Remind me to\u{201d}"),
 ];
 
 const MODES: [(&str, &str); 3] = [
@@ -52,7 +52,8 @@ pub fn detect(page: &Page, cx: &mut App) -> AnyElement {
             Settings::set_note_detection,
         )
     });
-    let detail = "Say \u{201c}Take a note\u{201d} first, and the words are saved, not typed.";
+    let detail = "Start a dictation with these words to save it as a note. The text is then not \
+        typed.";
     page.menu(
         key,
         "Voice notes",
@@ -67,9 +68,11 @@ pub fn detect(page: &Page, cx: &mut App) -> AnyElement {
 fn calls_detail() -> &'static str {
     use hushpen_platform::keys::session::{Session, detect};
     if cfg!(target_os = "linux") && detect() == Session::Wayland {
-        "When an app uses the microphone for a call. Wayland can hide a call in a browser."
+        "When a call starts in an app such as Zoom. Wayland can hide a call in a browser. A \
+         recording stops after 2 hours and is deleted within 7 days. The transcript stays."
     } else {
-        "When another app uses the microphone for a call."
+        "When a call starts in an app such as Zoom. A recording stops after 2 hours and is \
+         deleted within 7 days. The transcript stays."
     }
 }
 
@@ -122,8 +125,8 @@ pub fn ignored(page: &Page, cx: &mut App) -> AnyElement {
     });
     page.menu(
         IGNORED_SETTING,
-        "Never ask for",
-        "Calls in these apps are never offered or recorded.",
+        "Never record calls in",
+        "Hushpen does not ask about calls in these apps.",
         value,
         slots::MEETINGS_IGNORED,
         menu,

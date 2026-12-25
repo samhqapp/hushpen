@@ -527,6 +527,8 @@ impl Worker {
         if let Some(engine) = held.engine.as_ref()
             && held.model.as_ref() == Some(&spec)
         {
+            // The system may have taken the pages of a model that sat idle.
+            engine.page_in();
             send(
                 &self.output,
                 &Event::Loaded {
@@ -548,6 +550,7 @@ impl Worker {
         *lock(&self.held_model) = None;
         match self.open(&spec) {
             Ok(loaded) => {
+                loaded.page_in();
                 let gpu = loaded.gpu_in_use();
                 held.engine = Some(loaded);
                 held.model = Some(spec);
@@ -808,11 +811,12 @@ mod tests {
     use std::io::PipeWriter;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    /// How often the fake loader loaded and the fake models paged out, and how many fake models
-    /// were alive at once.
+    /// How often the fake loader loaded and the fake models paged in and out, and how many fake
+    /// models were alive at once.
     #[derive(Default)]
     struct Counts {
         loads: AtomicUsize,
+        page_ins: AtomicUsize,
         page_outs: AtomicUsize,
         alive: AtomicUsize,
         most_alive: AtomicUsize,
@@ -856,6 +860,10 @@ mod tests {
         fn page_out(&mut self) -> std::io::Result<u64> {
             self.counts.page_outs.fetch_add(1, Ordering::SeqCst);
             Ok(1)
+        }
+
+        fn page_in(&self) {
+            self.counts.page_ins.fetch_add(1, Ordering::SeqCst);
         }
 
         fn transcribe_stream(
@@ -1224,6 +1232,18 @@ mod tests {
                 other => panic!("unexpected {other:?}"),
             }
         }
+        assert_eq!(session.finish(), 0);
+    }
+
+    #[test]
+    fn every_load_answers_with_the_model_in_memory() {
+        let mut session = Session::start(0);
+        session.load("ggml-tiny.en.bin");
+        assert_eq!(session.counts.page_ins.load(Ordering::SeqCst), 1);
+        session.send_load("ggml-tiny.en.bin", Idle::KEEP);
+        assert!(matches!(session.next(), Event::Loaded { ms: 0, .. }));
+        assert_eq!(session.loads(), 1);
+        assert_eq!(session.counts.page_ins.load(Ordering::SeqCst), 2);
         assert_eq!(session.finish(), 0);
     }
 

@@ -1,5 +1,124 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **A new Android app.** It looks and works like an iPhone app: the same lists,
+  switches, sheets, and page motion. On a tablet it has a tab bar at the top, a
+  sidebar, and a list beside the page.
+- **A new Android keyboard.** It has the iPhone's keys and colors in Light and
+  Dark, key previews, accents on long press, a space bar trackpad, a double
+  space period, and delete that speeds up to whole words. The bottom row is 123,
+  emoji, space, voice, and return. Hold the emoji key to switch to another
+  keyboard.
+- **iPad keys on Android tablets.** The keyboard has Tab, Caps Lock, Undo, and a
+  key that hides it. Pull a key down to type the small sign on it.
+- **Quick settings in the keyboard.** The gear opens them without leaving the
+  keyboard, and each change works at once. On Android, drag the tools to choose
+  which ones sit in the bar and in what order.
+- **Emoji and stickers.** The Android keyboard has an emoji panel with search,
+  skin tones, and recent emoji. Add your own pictures and GIFs as stickers. They
+  stay on the phone until you send one.
+- **Clipboard history.** The Android keyboard keeps copied text and pictures for
+  30 days, up to 200 items, and pinned ones until you delete them. It skips
+  passwords.
+- **More with your voice on Android.** Share an audio file to Hushpen to
+  transcribe it, change text by voice, and use the models of a paired computer or
+  an online service.
+- **A new iPhone and iPad keyboard.** It has the keys of Apple's keyboard on every
+  screen size, and a touch between two keys always types one of them. The bar
+  offers up to three words, and a space corrects a slip of one letter in English.
+  It also has an emoji panel with search, and undo and redo for what you type.
+- **Voice notes and meetings on phones.** The Android, iPhone, and iPad apps have
+  a Notes tab. Record a thought or a meeting of up to two hours, and the device
+  turns it into text. After one more download, a meeting shows who said what:
+  109 MB on Android, 22 MB on iPhone and iPad.
+- **Notes from what you dictate.** The phone apps notice English dictations such
+  as "Remind me to call Priya". iPhone and iPad keep them in Notes. Android asks
+  you first.
+- **Smaller voices for Read Aloud.** Phonon has 30 English voices in 72.5 MB. It
+  runs on computers, Android, iPhone, and iPad. Read Aloud is new on iPhone and
+  iPad.
+- **First steps in the phone apps.** The first start shows how to allow the
+  microphone, turn the keyboard on, and download a speech model. It ends with a
+  dictation to try.
+- **Rings for your dictation.** Stats on Android, iPhone, and iPad compare your
+  words, time saved, and days with a usual day, week, month, or year of yours. A
+  calendar shows your streak, and the trends cover 30 days.
+- **Search in Settings.** On Android and iPhone, a field at the top finds each
+  setting by its name.
+- **More speech models on Android.** Whisper Base, Small, and Large v3 Turbo,
+  Parakeet TDT CTC 110M, Parakeet v3, Cohere Transcribe 2 Nano, and Nemotron
+  Unified. Cohere Transcribe 2 Nano is the suggested model.
+
+### Improved
+
+- The Android keyboard loads the speech model as soon as it opens. A light moves
+  over the gray microphone until the model is in memory, then it turns blue. The
+  first dictation is as fast as the next one. You can speak before that: the
+  recording starts at once, and the text follows.
+- The speech model stays ready for 5 minutes after the Android keyboard closes,
+  or as long as you choose in Settings.
+- Speech takes less time on Android phones with a chip from about 2019 or later:
+  **1.6 s** for 5 seconds of speech on a Galaxy Tab S9 FE, down from **2.2 s**.
+- Speech and text cleanup are faster on Android phones with only two fast cores.
+  The slow cores no longer hold up the fast ones.
+- The iPhone app loads the speech model while you talk, so the text comes sooner.
+- A dictation on Android keeps going when the app restarts its text field, and
+  dictated text gets a space before and after it.
+- The Android keyboard says when another app uses the microphone and no sound
+  arrives.
+- Android Settings has a dictation language with your recent choices, cleanup
+  rules and presets, spoken punctuation, a writing style, a dictionary of words
+  to spell your way, and every keyboard option.
+- After a dictation on iPhone or iPad, the microphone stays ready for 5 minutes,
+  so the next dictation starts without a trip to Hushpen. You can also choose
+  15 minutes, an hour, or Off.
+- The iPhone keyboard's microphone is blue when you can speak, and gray with a
+  moving light while the speech model loads.
+- On a sideways iPhone, the keyboard's rows are as low as Apple's, so you see
+  more of your text.
+- The phone apps show the most used settings first. Rare ones are in a closed
+  Advanced group at the end of a page.
+- Phones no longer act as a server for other devices, and the desktop app no
+  longer offers them as one. An Android phone can still use the models of a paired
+  computer.
+
+### Fixed
+
+- Every key vibrates on Android phones. On Android 13 and later that includes
+  phones with touch vibration off in Android Settings.
+- Fast typing on Android no longer writes a second capital, as in "THe".
+- The Android keyboard starts with a capital letter in name fields, such as
+  First name in Contacts.
+- Dictation on a busy Android phone no longer loses words. The recorder now holds
+  up to 5 seconds of sound until the phone has time for it.
+- On phones, the next dictation, cleanup, or read aloud starts right after you
+  stop the one before. It could wait up to **30 seconds**.
+- On phones, speech that is being turned into text is no longer lost when the
+  phone pauses Hushpen in the background.
+- A failed download on a phone says why in plain words, such as too little free
+  space.
+- Cancelling speech with Cohere Transcribe on a computer without a GPU no longer
+  loads the model again.
+- Read aloud makes sound on Linux computers with an ARM processor. It downloads a
+  new voice file of 177 MB.
+- An iPhone with no speech model says so before it records, and shows where to
+  download one.
+- The iPhone app shows the keyboard as on right after you switch it on in iOS
+  Settings.
+- The Typing speed setting on iPhone and iPad shows its name and number on one
+  line.
+- With large text, the Models page on an iPhone no longer breaks a word in the
+  middle.
+- On iPhone and iPad, the question before you delete a dictation or clear the
+  history points at the button you tapped.
+- On an iPad, your words arrive in the text field even after another app crashed
+  with the Hushpen keyboard open.
+- The iPhone and iPad keyboard frees its memory when it closes. Before, it grew
+  by **2 to 3 MB** each time you opened it in an app.
+
 ## 2.7.2
 
 - The third-party notices show the license text of the crash and usage reporting library.

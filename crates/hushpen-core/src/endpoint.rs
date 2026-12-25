@@ -83,7 +83,7 @@ impl UrlError {
     /// The words the Settings view shows next to the code.
     pub fn reason(self) -> &'static str {
         match self {
-            UrlError::Empty => "Enter the address of the endpoint.",
+            UrlError::Empty => "Enter the address of the API service.",
             UrlError::Invalid => "The address is not a valid http or https URL.",
             UrlError::NeedsHttps => "Use https. Plain http works only for this computer.",
         }

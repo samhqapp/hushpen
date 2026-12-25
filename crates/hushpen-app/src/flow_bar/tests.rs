@@ -1243,10 +1243,7 @@ fn a_command_with_ai_off_says_what_it_needs(cx: &mut TestAppContext) {
     command_chord(cx, &bar, 11_000);
 
     assert_eq!(bar.state(cx), BarState::Blocked);
-    assert_eq!(
-        bar.props(cx).message,
-        "Command mode needs AI cleanup or the endpoint"
-    );
+    assert_eq!(bar.props(cx).message, "Turn on AI cleanup to edit by voice");
 }
 
 #[gpui_kit::test]

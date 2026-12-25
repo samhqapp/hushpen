@@ -241,6 +241,9 @@ jobs:
           sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
       - name: Build both phone ABIs and bindings
         run: bash mobile/build-core.sh android
+      - name: Test the Android version rules
+        working-directory: mobile/android
+        run: ./gradlew --no-daemon -p buildSrc test
       - name: Test and sign the APK
         working-directory: mobile/android
         env:
@@ -248,19 +251,25 @@ jobs:
           HUSHPEN_ANDROID_KEYSTORE: ${{ runner.temp }}/hushpen.jks
           HUSHPEN_ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           HUSHPEN_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          HUSHPEN_KLIPY_KEY: ${{ secrets.HUSHPEN_KLIPY_KEY }}
         run: |
           umask 077
           trap 'rm -f "$HUSHPEN_ANDROID_KEYSTORE"' EXIT
           printf '%s' "$ANDROID_KEYSTORE_B64" | base64 --decode > "$HUSHPEN_ANDROID_KEYSTORE"
-          ./gradlew --no-daemon testDebugUnitTest assembleRelease lintRelease
+          ./gradlew --no-daemon testDebugUnitTest assembleRelease lintRelease writeVersionCode
           apk="$HUSHPEN_ANDROID_BUILD_DIR/app/outputs/apk/release/app-release.apk"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep -F "versionName='$HUSHPEN_BUILD_VERSION'"
+          code="$(cat "$HUSHPEN_ANDROID_BUILD_DIR/app/outputs/version-code.txt")"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep -F "package: name='com.mandalsuraj.hushpen' versionCode='$code' "
           for abi in arm64-v8a x86_64; do
             unzip -l "$apk" "lib/$abi/libhushpen_mobile.so" | grep -F "lib/$abi/libhushpen_mobile.so"
             unzip -l "$apk" "lib/$abi/libc++_shared.so" | grep -F "lib/$abi/libc++_shared.so"
+            unzip -l "$apk" "lib/$abi/libtranscribe.so" | grep -F "lib/$abi/libtranscribe.so"
           done
+          unzip -l "$apk" lib/arm64-v8a/libhushpen_mobile_arm82.so | grep -F libhushpen_mobile_arm82.so
+          unzip -l "$apk" lib/arm64-v8a/libtranscribe_arm82.so | grep -F libtranscribe_arm82.so
           mkdir -p "$GITHUB_WORKSPACE/target/dist/android"
           cp "$apk" "$GITHUB_WORKSPACE/target/dist/android/Hushpen-$HUSHPEN_BUILD_VERSION-android.apk"
       - name: Keep the APK

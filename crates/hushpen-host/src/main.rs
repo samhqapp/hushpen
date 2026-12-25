@@ -1,5 +1,5 @@
 use hushpen_core::os::Os;
-use hushpen_core::remote::{Device, DeviceKind, Serves, UnloadRule};
+use hushpen_core::remote::{Device, Serves, UnloadRule};
 use hushpen_host::Workers;
 use hushpen_remote::{Identity, PairOffer, RemoteStream};
 use hushpen_store::secrets::Secrets;
@@ -44,7 +44,7 @@ fn run() -> io::Result<()> {
     }
     if args.iter().any(|arg| arg == "--help") {
         println!(
-            "hushpen-host [pair [--json] | clients | unpair KEY_ID] --data-dir ROOT [--listen IP:PORT] [--host NAME] [--name NAME] [--asr PATH] [--llm PATH] [--unload keep|idle:MINUTES|memory|open]"
+            "hushpen-host [pair [--json] | clients | unpair KEY_ID] --data-dir ROOT [--listen IP:PORT] [--host NAME] [--name NAME] [--asr PATH] [--llm PATH] [--unload keep|idle:MINUTES|memory]"
         );
         return Ok(());
     }
@@ -383,9 +383,9 @@ fn options(args: &[String]) -> io::Result<Options> {
 
 fn parse_rule(value: &str) -> io::Result<UnloadRule> {
     match value {
-        "keep" => Ok(UnloadRule::KeepLoaded),
+        // "open" was the Server mode rule. A service installed with it must still start (#186).
+        "keep" | "open" => Ok(UnloadRule::KeepLoaded),
         "memory" => Ok(UnloadRule::WhenMemoryLow),
-        "open" => Ok(UnloadRule::WhileServerModeOpen),
         value if value.starts_with("idle:") => value[5..]
             .parse::<u32>()
             .ok()
@@ -416,7 +416,6 @@ fn advertise(
     let device = Device {
         id: key_id(&identity.public()),
         name: options.name.clone(),
-        kind: DeviceKind::Server,
         os: Os::current(),
         serves: Serves {
             speech: true,
@@ -440,6 +439,7 @@ mod tests {
         assert!(options(&["--data-dir".into(), "relative".into()]).is_err());
         assert!(parse_rule("idle:0").is_err());
         assert!(parse_rule("idle:5").is_ok());
+        assert_eq!(parse_rule("open").unwrap(), UnloadRule::KeepLoaded);
     }
 
     #[test]

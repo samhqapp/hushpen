@@ -33,6 +33,19 @@ pub struct ModelDetails {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SpeechLanguage {
+    pub code: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ModelFacts {
+    pub languages: Vec<SpeechLanguage>,
+    pub ram_peak_bytes: u64,
+    pub streams: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Model {
     pub id: String,
     pub name: String,
@@ -40,6 +53,14 @@ pub struct Model {
     pub bytes: u64,
     pub recommended: bool,
     pub status: ModelStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct StoredModel {
+    pub id: String,
+    pub name: String,
+    pub bytes: u64,
+    pub modified_ms: i64,
 }
 
 #[uniffi::export(with_foreign)]
@@ -106,7 +127,25 @@ impl ModelRepository {
         })
     }
 
+    pub fn facts(&self, id: String) -> Option<ModelFacts> {
+        let entry = self.model(&id).ok()?;
+        let mut languages: Vec<_> = catalog::language_codes(entry.languages)
+            .into_iter()
+            .map(|code| SpeechLanguage {
+                code: code.into(),
+                name: hushpen_core::language::name(code).unwrap_or(code).into(),
+            })
+            .collect();
+        languages.sort_by(|a, b| (a.code != "en", &a.name).cmp(&(b.code != "en", &b.name)));
+        Some(ModelFacts {
+            languages,
+            ram_peak_bytes: entry.info.as_ref().map_or(0, |info| info.ram_peak_bytes),
+            streams: entry.id == catalog::SPEECH_UNIFIED,
+        })
+    }
+
     pub fn models(&self) -> Vec<Model> {
+        let recommended = catalog::phone_speech_default(self.physical_memory_bytes);
         let mut models: Vec<_> = catalog::phone_models(self.physical_memory_bytes)
             .into_iter()
             .map(|entry| {
@@ -120,8 +159,7 @@ impl ModelRepository {
                         ModelKind::Speech
                     },
                     bytes: entry.bytes(),
-                    // Phones keep Parakeet v3; Nemotron Unified is the desktop default only.
-                    recommended: entry.id == catalog::SPEECH_DEFAULT,
+                    recommended: entry.id == recommended,
                     status: match model_files::check(&self.path(entry), pin.bytes, &pin.sha256) {
                         Check::Missing => ModelStatus::Missing,
                         Check::Ready => ModelStatus::Ready,
@@ -170,7 +208,7 @@ impl ModelRepository {
             std::fs::metadata(&partial).map_or(0, |metadata| metadata.len().min(pin.bytes));
         let free = model_files::free_bytes(&self.data).map_err(MobileError::failed)?;
         if !model_files::has_room(free, pin.bytes - existing) {
-            return Err(MobileError::failed(hushpen_core::error::MODEL_NO_SPACE));
+            return Err(MobileError::coded(hushpen_core::error::MODEL_NO_SPACE, ""));
         }
         let policy = Policy::model_download();
         let downloader = download::Downloader::new(policy, Box::new(UreqFetcher::new(&policy)));
@@ -195,9 +233,7 @@ impl ModelRepository {
                     }
                 },
             )
-            .map_err(|failure| {
-                MobileError::failed(format!("{}: {}", failure.code, failure.detail))
-            })?;
+            .map_err(|failure| MobileError::coded(failure.code, &failure.detail))?;
         Ok(outcome == download::Outcome::Done)
     }
 
@@ -214,13 +250,43 @@ impl ModelRepository {
         if entry.kind != catalog::ModelKind::Speech {
             return Err(MobileError::invalid("choose a speech model for dictation"));
         }
-        selection_after_download(&self.models(), &current, &downloaded)
+        selection_after_download(
+            &self.models(),
+            &current,
+            &downloaded,
+            catalog::phone_speech_default(self.physical_memory_bytes),
+        )
     }
 
     pub fn verify(&self, id: String) -> Result<bool, MobileError> {
         let entry = self.model(&id)?;
         let _busy = self.begin()?;
         self.verify_entry(entry)
+    }
+
+    pub fn stored(&self) -> Vec<StoredModel> {
+        catalog::phone_models(self.physical_memory_bytes)
+            .into_iter()
+            .filter_map(|entry| {
+                let file = std::fs::metadata(self.path(entry)).ok()?;
+                Some(StoredModel {
+                    id: entry.id.clone(),
+                    name: entry.name.clone(),
+                    bytes: file.len(),
+                    modified_ms: file
+                        .modified()
+                        .ok()
+                        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map_or(0, |age| i64::try_from(age.as_millis()).unwrap_or(i64::MAX)),
+                })
+            })
+            .collect()
+    }
+
+    pub fn delete(&self, id: String) -> Result<(), MobileError> {
+        let entry = self.model(&id)?;
+        let _busy = self.begin()?;
+        model_files::remove(&self.path(entry)).map_err(MobileError::failed)
     }
 
     pub fn model_path(&self, id: String) -> Result<String, MobileError> {
@@ -237,6 +303,7 @@ fn selection_after_download(
     models: &[Model],
     current: &str,
     downloaded: &str,
+    default: &str,
 ) -> Result<String, MobileError> {
     use hushpen_core::models::{self, ModelState};
     if !models
@@ -247,7 +314,7 @@ fn selection_after_download(
             "the downloaded model has not passed verification",
         ));
     }
-    let current = models::effective(current, Some(catalog::SPEECH_DEFAULT));
+    let current = models::effective(current, Some(default));
     Ok(if models::should_adopt(
         catalog::ModelKind::Speech,
         downloaded,
@@ -353,20 +420,29 @@ mod tests {
                 .iter()
                 .map(|model| model.id.as_str())
                 .collect::<Vec<_>>(),
-            [catalog::SPEECH_DEFAULT, "base-q5_1", "small-q5_1", "system"]
-        );
-        assert_eq!(
-            models.iter().map(|model| model.status).collect::<Vec<_>>(),
             [
-                ModelStatus::Missing,
-                ModelStatus::Missing,
-                ModelStatus::Missing,
-                ModelStatus::System
+                "base-q5_1",
+                "tdt_ctc-110m-q8_0",
+                "small-q5_1",
+                catalog::PHONE_SPEECH_FALLBACK,
+                "system"
             ]
+        );
+        assert!(models.iter().all(|model| {
+            model.status == ModelStatus::System || model.status == ModelStatus::Missing
+        }));
+        assert_eq!(
+            models
+                .iter()
+                .filter(|model| model.recommended)
+                .map(|model| model.id.as_str())
+                .collect::<Vec<_>>(),
+            [catalog::PHONE_SPEECH_FALLBACK, "system"]
         );
         assert!(repository.model_path("../../outside".into()).is_err());
         assert!(repository.details("system".into()).is_none());
         let details = repository.details(catalog::SPEECH_DEFAULT.into()).unwrap();
+        assert!(repository.facts(catalog::SPEECH_NANO.into()).is_none());
         assert!((1..=5).contains(&details.speed) && (1..=5).contains(&details.accuracy));
         assert!(repository.download("s1-mini".into(), None).is_err());
     }
@@ -399,12 +475,71 @@ mod tests {
                 .is_err()
         );
         assert!(phone_model(catalog::LLM_CLEANUP).is_err());
-        let repository = ModelRepository::with_memory(root, 8_000_000_000).unwrap();
-        assert_eq!(repository.models().len(), 7);
+        for memory in [5_500_000_000, 8_000_000_000] {
+            let repository = ModelRepository::with_memory(root.clone(), memory).unwrap();
+            let models = repository.models();
+            assert_eq!(
+                models
+                    .iter()
+                    .map(|model| model.id.as_str())
+                    .collect::<Vec<_>>(),
+                [
+                    "base-q5_1",
+                    "tdt_ctc-110m-q8_0",
+                    "small-q5_1",
+                    "parakeet-v3-q4_k",
+                    "cohere-transcribe-2-nano-q8_0",
+                    "large-v3-turbo-q5_0",
+                    "nemotron-labs-unified-asr-0.6b-q8_0",
+                    "system",
+                    "s1-mini"
+                ]
+            );
+            assert_eq!(
+                models
+                    .iter()
+                    .find(|model| model.recommended)
+                    .map(|model| model.id.as_str()),
+                Some(catalog::PHONE_SPEECH_DEFAULT)
+            );
+            assert!(repository.model(catalog::LLM_GENERAL).is_err());
+            assert!(repository.model("cohere-transcribe-2-q4_k").is_err());
+        }
+    }
+
+    #[test]
+    fn facts_list_the_languages_memory_and_streaming_of_a_model() {
+        let directory = tempfile::tempdir().unwrap();
+        let repository = ModelRepository::with_memory(
+            directory.path().to_string_lossy().into_owned(),
+            5_500_000_000,
+        )
+        .unwrap();
+        let facts = |id: &str| repository.facts(id.into()).unwrap();
+        let codes = |id: &str| {
+            facts(id)
+                .languages
+                .into_iter()
+                .map(|language| language.code)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(codes("tdt_ctc-110m-q8_0"), ["en"]);
+        assert_eq!(codes(catalog::SPEECH_NANO).len(), 14);
+        assert_eq!(codes(catalog::SPEECH_DEFAULT).len(), 25);
+        let whisper = facts("base-q5_1");
+        assert_eq!(whisper.languages.len(), 100);
         assert_eq!(
-            repository.model(catalog::LLM_GENERAL).unwrap().kind,
-            catalog::ModelKind::Cleanup
+            (
+                whisper.languages[0].name.as_str(),
+                whisper.languages[1].name.as_str()
+            ),
+            ("English", "Afrikaans")
         );
+        assert_eq!(whisper.ram_peak_bytes, 380_000_000);
+        assert!(!whisper.streams);
+        assert!(facts(catalog::SPEECH_UNIFIED).streams);
+        assert!(repository.facts("system".into()).is_none());
+        assert!(repository.facts(catalog::LLM_GENERAL.into()).is_none());
     }
 
     #[test]
@@ -436,18 +571,65 @@ mod tests {
             model("base-q5_1", ModelStatus::Ready),
         ];
         assert_eq!(
-            selection_after_download(&rows, catalog::SPEECH_DEFAULT, "base-q5_1").unwrap(),
+            selection_after_download(
+                &rows,
+                catalog::SPEECH_DEFAULT,
+                "base-q5_1",
+                catalog::SPEECH_DEFAULT
+            )
+            .unwrap(),
             catalog::SPEECH_DEFAULT
         );
         assert_eq!(
-            selection_after_download(&rows, "base-q5_1", catalog::SPEECH_DEFAULT).unwrap(),
+            selection_after_download(
+                &rows,
+                "base-q5_1",
+                catalog::SPEECH_DEFAULT,
+                catalog::SPEECH_DEFAULT
+            )
+            .unwrap(),
             "base-q5_1"
         );
         rows[0].status = ModelStatus::Missing;
         assert_eq!(
-            selection_after_download(&rows, catalog::SPEECH_DEFAULT, "base-q5_1").unwrap(),
+            selection_after_download(
+                &rows,
+                catalog::SPEECH_DEFAULT,
+                "base-q5_1",
+                catalog::SPEECH_DEFAULT,
+            )
+            .unwrap(),
             "base-q5_1"
         );
-        assert!(selection_after_download(&rows, "base-q5_1", catalog::SPEECH_DEFAULT).is_err());
+        assert!(
+            selection_after_download(
+                &rows,
+                "base-q5_1",
+                catalog::SPEECH_DEFAULT,
+                catalog::SPEECH_DEFAULT
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn stored_models_are_listed_and_deleted_with_their_stamp() {
+        let directory = tempfile::tempdir().unwrap();
+        let repository =
+            ModelRepository::with_memory(directory.path().to_string_lossy().into(), 0).unwrap();
+        assert!(repository.stored().is_empty());
+        let entry = repository.model("base-q5_1").unwrap();
+        let path = repository.path(entry);
+        std::fs::write(&path, b"partial").unwrap();
+        std::fs::write(model_files::stamp_path(&path), b"{}").unwrap();
+        let stored = repository.stored();
+        assert_eq!(stored.len(), 1);
+        assert_eq!((stored[0].id.as_str(), stored[0].bytes), ("base-q5_1", 7));
+        assert!(stored[0].modified_ms > 0);
+        assert!(repository.delete("unknown".into()).is_err());
+        repository.delete("base-q5_1".into()).unwrap();
+        assert!(!path.exists() && !model_files::stamp_path(&path).exists());
+        assert!(repository.stored().is_empty());
+        repository.delete("base-q5_1".into()).unwrap();
     }
 }
