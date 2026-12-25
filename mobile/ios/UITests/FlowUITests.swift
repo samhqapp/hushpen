@@ -509,6 +509,8 @@ final class FlowUITests: XCTestCase {
         XCTAssertTrue(general.waitForExistence(timeout: 10))
         general.tap()
         let keyboard = settings.staticTexts["Keyboard"].firstMatch
+        // On a small iPhone the row is not there until the list has moved up.
+        if !keyboard.waitForExistence(timeout: 5) { settings.swipeUp() }
         XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
         keyboard.tap()
         let keyboards = settings.cells.containing(.staticText, identifier: "Keyboards").firstMatch
