@@ -684,12 +684,17 @@ fn kokoro_replaces_the_first_weights_it_shipped_with() {
         pin.sha256,
         "75635ea3b85a32d00094dcdd61a258aba87c160f7c264c304a7b3ae9d734195e"
     );
-    // The q8f16 weights a Mac used before the uint8 ones.
-    let pin = model.old_pin_of_size(86_033_585).unwrap();
-    assert_eq!(
-        pin.sha256,
-        "04c658aec1b6008857c2ad10f8c589d4180d0ec427e7e6118ceb487e215c3cd0"
-    );
+    // The q8f16 weights a Mac used before the uint8 ones. A data folder can move to any processor.
+    for processor in ["apple", "aarch64", "x86_64"] {
+        let catalog = Catalog::parse_for(EMBEDDED, processor).unwrap();
+        let entry = catalog.voice(crate::kokoro::MODEL_ID).unwrap();
+        let pin = entry.files[0].old_pin_of_size(86_033_585);
+        assert_eq!(
+            pin.map(|pin| pin.sha256.as_str()),
+            Some("04c658aec1b6008857c2ad10f8c589d4180d0ec427e7e6118ceb487e215c3cd0"),
+            "{processor}"
+        );
+    }
     assert_eq!(model.old_pin_of_size(model.bytes), None);
     assert!(
         entry.files[1..].iter().all(|file| file.replaces.is_empty()),

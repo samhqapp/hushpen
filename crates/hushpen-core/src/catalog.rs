@@ -155,6 +155,7 @@ pub struct ModelInfo {
     /// Approximate memory right after loading on an M4 Pro Mac with 24 GB and 8 threads.
     /// Speech uses resident memory with Metal; cleanup and voices use the larger of resident
     /// memory and physical footprint. Other computers and operating systems differ.
+    /// Kokoro has figures of its own for ARM Linux and x86-64.
     pub ram_idle_bytes: u64,
     /// Peak memory in the reference workload: the speech dictation benchmark, a cleanup of
     /// 500 words, or a paragraph read aloud. Longer jobs can use more.
