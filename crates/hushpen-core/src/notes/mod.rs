@@ -3,6 +3,7 @@
 
 pub mod intent;
 pub mod structure;
+pub mod when;
 
 pub use intent::{Config, Decision, Kind, Sensitivity, classify};
 pub use structure::{ActionItem, Draft, structure};

@@ -422,6 +422,7 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                 Rc::new(move || llm.loading())
             };
             controller.update(cx, |controller, cx| {
+                controller.watch_reminders(cx);
                 controller.attach_permissions(hushpen_platform::permissions::system(), cx);
                 controller.attach_ai_loading(Rc::clone(&llm_loading));
                 let ai_llm = Rc::clone(&ai_llm);
