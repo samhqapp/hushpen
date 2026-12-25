@@ -696,7 +696,13 @@ pub(super) fn render(
             role_row(palette, devices, draft, ModelKind::Speech, cx),
             role_row(palette, devices, draft, ModelKind::Cleanup, cx),
         ],
-        (!draft.provider.supports_speech()).then(|| "Claude does not offer speech-to-text".into()),
+        if !draft.provider.supports_speech() {
+            Some("Claude does not offer speech-to-text".into())
+        } else if !draft.speech.enabled && !draft.cleanup.enabled {
+            Some("Turn on at least one to continue.".into())
+        } else {
+            None
+        },
     ));
     let submit = |remove| {
         let devices = devices.clone();

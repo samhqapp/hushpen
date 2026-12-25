@@ -28,6 +28,8 @@ pub(crate) const PICKER_SLOTS: usize = 10;
 pub enum ModelsIntent {
     /// Add Device… in the picker: the Devices view with its Add Device sheet.
     AddDevice,
+    /// The Devices view, with the details of this device when it names one.
+    OpenDevices(Option<String>),
 }
 
 impl EventEmitter<ModelsIntent> for Models {}

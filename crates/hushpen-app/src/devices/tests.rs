@@ -452,6 +452,61 @@ fn share_opens_on_the_managed_server_row(cx: &mut TestAppContext) {
     frame(cx, &view);
     assert!(present(cx, &view, "devices.share.urls.update"));
     assert!(!present(cx, &view, "devices.share.add"));
+
+    // No address yet: the sheet reads the server again without closing.
+    view.devices.update(cx, |state, cx| {
+        state.share.status.as_mut().unwrap().urls.clear();
+        cx.notify();
+    });
+    frame(cx, &view);
+    click(cx, &view, "devices.share.check");
+    assert!(!present(cx, &view, "devices.share.urls.none"));
+    assert!(present(cx, &view, "devices.share.url.0"));
+
+    // A server that does not know the request is updated from Add a Device.
+    view.devices.update(cx, |state, cx| {
+        state.share.status = None;
+        state.share_set(true, Default::default(), cx);
+    });
+    frame(cx, &view);
+    click(cx, &view, "devices.share.outdated");
+    view.devices.update(cx, |state, _| {
+        assert!(matches!(state.sheet, Some(Sheet::Add(AddMethod::Remote))));
+    });
+}
+
+#[gpui_kit::test]
+fn an_empty_list_shows_add_without_a_pointer(cx: &mut TestAppContext) {
+    let view = screen(cx, &[]);
+    assert!(!present(cx, &view, "devices.device.this-computer.add"));
+    view.devices.update(cx, |state, cx| {
+        state
+            .remove_from_route(ModelKind::Speech, THIS_COMPUTER, cx)
+            .unwrap()
+    });
+    frame(cx, &view);
+    click(cx, &view, "devices.device.this-computer.add");
+    assert!(present(cx, &view, "devices.speech.this-computer"));
+    assert!(!present(cx, &view, "devices.device.this-computer.add"));
+}
+
+#[gpui_kit::test]
+fn a_failed_memory_reading_can_be_tried_again(cx: &mut TestAppContext) {
+    let view = screen(cx, &[("linux", Os::Linux)]);
+    // As Models opens it, without the window.
+    view.devices
+        .update(cx, |state, cx| state.open_detail_later("linux", cx));
+    frame(cx, &view);
+    assert!(present(cx, &view, "devices.memory.error"));
+    view.devices.update(cx, |state, cx| {
+        state.memory.error = Some("An old failure".into());
+        cx.notify();
+    });
+    frame(cx, &view);
+    click(cx, &view, "devices.memory.retry");
+    view.devices.update(cx, |state, _| {
+        assert_ne!(state.memory.error.as_deref(), Some("An old failure"));
+    });
 }
 
 #[gpui_kit::test]
@@ -1306,11 +1361,13 @@ fn online_cleanup_lists_free_models_and_joins_the_cleanup_route(cx: &mut TestApp
         view.devices
             .read_with(cx, |state, _| state.online.fetched_at > 0)
     );
-    // A key is still missing, so Add waits.
+    // A key is still missing, so Add waits and the sheet says for what.
     click(cx, &view, "devices.online.model.0");
+    assert!(present(cx, &view, "devices.online.service.help"));
     click(cx, &view, "devices.online.add");
     assert!(!view.devices.read_with(cx, |state, _| state.has_online()));
     type_online(cx, &view, |state| state.online_key.clone(), "sk-or-test");
+    assert!(!present(cx, &view, "devices.online.service.help"));
     click(cx, &view, "devices.online.add");
     let url = hushpen_core::endpoint::OPENROUTER_URL;
     assert_eq!(

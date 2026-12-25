@@ -110,7 +110,8 @@ pub(super) fn body(palette: Palette, devices: &Entity<Devices>, cx: &App) -> Vec
             None,
         ));
     }
-    let mut body = vec![sheet::section(palette, "online.service", service, None)];
+    let missing = state.draft_missing(cx).map(str::to_owned);
+    let mut body = vec![sheet::section(palette, "online.service", service, missing)];
     if openrouter {
         body.push(models_heading(palette, devices, state, cx));
         body.push(sheet::section(
@@ -312,7 +313,7 @@ pub(super) fn buttons(palette: Palette, devices: &Entity<Devices>, cx: &App) -> 
             if state.has_online() { "Save" } else { "Add" },
             Kind::Default,
             Some(&state.focus.get("online.add", cx)),
-            state.draft_ready(cx),
+            state.draft_missing(cx).is_none(),
             add,
         )
         .into_any_element(),

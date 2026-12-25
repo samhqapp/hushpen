@@ -377,7 +377,7 @@ fn route_section(
         rows.push(ui::notice_row(
             palette,
             hook::id("devices", &format!("{key}.empty")),
-            "No device runs this. Drag a device from Your devices here, or hover one and click + Add.".into(),
+            "No device runs this. Click + Add on a device below, or drag the device here.".into(),
             Notice::Info,
             None,
         ));
@@ -910,8 +910,16 @@ pub(super) fn device_status(
     let missing_cleanup =
         serves.cleanup && !state.settings.routes.cleanup.iter().any(|item| item == id);
     let width = px(size::DEVICE_STATUS_WIDTH);
+    // An empty list needs a device, so its + Add waits for no pointer and Tab reaches it.
+    let empty = |ids: &[String]| {
+        Route::new(ids.to_vec(), state.settings.no_local_models)
+            .ids()
+            .is_empty()
+    };
+    let needed = missing_speech && empty(&state.settings.routes.speech)
+        || missing_cleanup && empty(&state.settings.routes.cleanup);
     if !state.settings.enabled
-        || (!open && state.hovered_device.as_deref() != Some(id))
+        || (!open && !needed && state.hovered_device.as_deref() != Some(id))
         || !(missing_speech || missing_cleanup)
     {
         return status_cell(palette, &row, reading)
@@ -931,6 +939,8 @@ pub(super) fn device_status(
         .flex()
         .justify_end()
         .items_center()
+        .rounded(px(theme::radius::BUTTON))
+        .focus_visible(move |style| style.bg(palette.focus()))
         .cursor_pointer()
         .on_click({
             let (devices, id, focus) = (devices.clone(), id.to_owned(), focus.clone());

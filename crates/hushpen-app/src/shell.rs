@@ -348,6 +348,12 @@ impl Shell {
                         devices.update(cx, |devices, cx| devices.open_add(cx));
                     }
                 }
+                models::ModelsIntent::OpenDevices(device) => {
+                    shell.select(View::Devices, cx);
+                    if let (Some(devices), Some(id)) = (&shell.devices, device) {
+                        devices.update(cx, |devices, cx| devices.open_detail_later(id, cx));
+                    }
+                }
             },
         )
         .detach();
