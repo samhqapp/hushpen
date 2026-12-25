@@ -16,7 +16,10 @@ fn notices() -> String {
 }
 
 const SECTIONS: [(&str, &str); 21] = [
-    ("speaker-labels", "Speaker labels of the iPhone and iPad app"),
+    (
+        "speaker-labels",
+        "Speaker labels of the iPhone and iPad app",
+    ),
     ("whisper-cpp", "whisper.cpp"),
     ("llama-cpp", "llama.cpp"),
     ("ggml", "ggml"),
