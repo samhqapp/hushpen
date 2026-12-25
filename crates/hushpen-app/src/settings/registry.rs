@@ -147,6 +147,27 @@ impl Settings {
         cx.notify();
     }
 
+    pub fn set_note_detection(&mut self, level: &str, cx: &mut Context<Self>) {
+        self.set(crate::controller::NOTES_SETTING, json!(level), cx);
+        self.picker = None;
+        cx.notify();
+    }
+
+    pub fn set_meetings(&mut self, mode: &str, cx: &mut Context<Self>) {
+        self.set(crate::meetings::MODE_SETTING, json!(mode), cx);
+        self.picker = None;
+        cx.notify();
+    }
+
+    /// Adds a call app to the ones that are never asked about, or takes it out.
+    pub fn toggle_ignored_call(&mut self, app: &str, cx: &mut Context<Self>) {
+        let key = crate::meetings::IGNORED_SETTING;
+        let mut map = self.storage.settings.get(key).unwrap_or_else(|| json!({}));
+        map[app] = json!(map[app] != json!(true));
+        self.set(key, map, cx);
+        cx.notify();
+    }
+
     pub fn set_retention(&mut self, retention: &str, cx: &mut Context<Self>) {
         self.set("history.audioRetention", json!(retention), cx);
         self.picker = None;

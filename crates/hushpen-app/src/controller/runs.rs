@@ -79,6 +79,8 @@ pub(super) struct Run {
     pub prompt: Option<String>,
     /// The session ran in Command Mode.
     pub command: bool,
+    /// Whether the words become a note.
+    pub note: super::notes::Part,
     /// What the worker threads of this session learned.
     pub found: Arc<Mutex<Found>>,
     /// The row is saved, or the session left none. The entry goes once no newer session needs

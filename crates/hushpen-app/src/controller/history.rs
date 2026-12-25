@@ -128,7 +128,11 @@ impl Controller {
         code: Option<&'static str>,
         _cx: &mut Context<Self>,
     ) {
-        let (insert_outcome, target_app) = self.insert_summary(session, text.is_some());
+        let (insert_outcome, target_app) = if self.run_of(session).note.saved.is_some() {
+            ("note".to_owned(), None)
+        } else {
+            self.insert_summary(session, text.is_some())
+        };
         let field_ms = match &*self.last_insert.lock().unwrap_or_else(|p| p.into_inner()) {
             Some((owner, _, report)) if *owner == session => report.first_receipt_ms,
             _ => None,

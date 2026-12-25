@@ -84,6 +84,13 @@ impl Route {
         self.attach(next);
     }
 
+    /// Ends the running session and gives the stream back to `previous`, which loses nothing.
+    fn give_back(&self, previous: &Attachment) {
+        let mut session = lock(&self.session);
+        *session = Some((previous.tx.clone(), Arc::clone(&previous.sink)));
+        self.drop_tail(previous.id);
+    }
+
     fn drop_tail(&self, id: u64) {
         lock(&self.tails).retain(|(owner, _)| *owner != id);
     }
@@ -402,6 +409,14 @@ fn run(selection: &str, queue: &Receiver<Command>, phase: &Mutex<Phase>, factory
             }
             Ok(Command::Detach(_)) => {
                 if let Some(attachment) = attached.take() {
+                    if let Some(previous) = handed.pop() {
+                        // An older session, such as a recorded call, goes on hearing the
+                        // stream, so it takes it back.
+                        route.give_back(&previous);
+                        attached = Some(previous);
+                        let _ = attachment.done.send(());
+                        continue;
+                    }
                     let paused = stream.pause();
                     route.detach();
                     let unfit = match paused {

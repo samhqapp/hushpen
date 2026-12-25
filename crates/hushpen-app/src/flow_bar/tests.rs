@@ -1329,3 +1329,52 @@ fn a_shortcut_reading_wakes_the_sleeping_loop_when_it_starts_and_ends(cx: &mut T
         "the pill leaves once the reading ends"
     );
 }
+
+#[gpui_kit::test]
+fn a_saved_note_says_so_and_can_be_typed_instead(cx: &mut TestAppContext) {
+    let rig = rig(cx, &["base"], "base");
+    let inserter = FakeInserter::pasted_into("Mail", Chord::CtrlV);
+    attach_inserter(cx, &rig, &inserter);
+    let bar = bar_on(cx, rig);
+    // Also with the bar turned off: the words went somewhere else than the user looks.
+    bar.rig
+        .storage
+        .settings
+        .set("overlay.enabled", json!(false))
+        .unwrap();
+    let spoken = "Take a note, the door code changed.";
+    dictate(cx, &bar, outcome_text(spoken, "en"));
+    assert!(bar.tick(cx).is_some(), "the bar shows");
+    let ask = Ask::NoteSaved;
+    assert_eq!(bar.state(cx), BarState::Ask(ask));
+    bar.bar.update(cx, |bar, cx| bar.answer(ask, true, cx));
+    settle(cx, &bar.rig);
+    let typed = inserter.calls.lock().unwrap().clone();
+    assert_eq!(typed.len(), 1);
+    assert_eq!(typed[0].0, spoken);
+}
+
+#[gpui_kit::test]
+fn a_recorded_call_stays_on_the_bar_until_it_stops(cx: &mut TestAppContext) {
+    let bar = bar(cx, &["base"], "base");
+    let meetings = crate::meetings::testkit::service(cx, &bar.rig);
+    bar.bar
+        .update(cx, |bar, cx| bar.attach_meetings(meetings.clone(), cx));
+    bar.rig
+        .storage
+        .settings
+        .set("overlay.enabled", json!(false))
+        .unwrap();
+    bar.tick(cx);
+    assert!(bar.tick(cx).is_none(), "nothing to say yet");
+    meetings.update(cx, |meetings, cx| meetings.toggle(cx));
+    settle(cx, &bar.rig);
+    let BarState::Ask(ask @ Ask::Recording { .. }) = bar.state(cx) else {
+        panic!("the recording does not show")
+    };
+    assert!(bar.tick(cx).is_some());
+    bar.bar.update(cx, |bar, cx| bar.answer(ask, true, cx));
+    settle(cx, &bar.rig);
+    assert!(!meetings.read_with(cx, |meetings, _| meetings.recording()));
+    assert!(!matches!(bar.state(cx), BarState::Ask(_)));
+}

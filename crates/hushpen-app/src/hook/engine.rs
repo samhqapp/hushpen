@@ -151,9 +151,15 @@ mod tests {
 
     // A child that reads its input and never answers: the supervisor shows it as starting.
     fn silent_host() -> EngineHost {
+        // Windows' `sort` prints nothing before its input ends.
+        let (program, args) = if cfg!(windows) {
+            (r"C:\Windows\System32\sort.exe", vec![])
+        } else {
+            ("/bin/sh", vec!["-c", "cat >/dev/null"])
+        };
         let spec = ChildSpec {
-            program: "/bin/sh".into(),
-            args: vec![OsString::from("-c"), OsString::from("cat >/dev/null")],
+            program: program.into(),
+            args: args.into_iter().map(OsString::from).collect(),
         };
         let client = EngineClient::start(spec, Timing::default(), EngineLog::discard());
         EngineHost::from_client(client, PathBuf::from("/nowhere"))

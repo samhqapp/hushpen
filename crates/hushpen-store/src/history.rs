@@ -343,7 +343,7 @@ pub fn today(db: &Database) -> Result<i64> {
     )?)
 }
 
-fn in_savepoint<T>(
+pub(crate) fn in_savepoint<T>(
     db: &Database,
     work: impl FnOnce(&rusqlite::Connection) -> rusqlite::Result<T>,
 ) -> Result<T> {
@@ -529,7 +529,7 @@ pub fn page(db: &Database, query: &str, after: Option<&Cursor>, limit: usize) ->
     })
 }
 
-fn escape_like(text: &str) -> String {
+pub(crate) fn escape_like(text: &str) -> String {
     text.replace('\\', "\\\\")
         .replace('%', "\\%")
         .replace('_', "\\_")
@@ -615,6 +615,16 @@ pub fn set_final_text(db: &Database, id: &str, text: &str) -> Result<()> {
     db.connection().execute(
         "UPDATE transcript SET final_text = ?2 WHERE id = ?1",
         params![id, text],
+    )?;
+    Ok(())
+}
+
+/// Sets what became of the text of a row, such as after a note was typed after all.
+pub fn set_insert_outcome(db: &Database, id: &str, outcome: &str) -> Result<()> {
+    ensure_writable(db)?;
+    db.connection().execute(
+        "UPDATE transcript SET insert_outcome = ?2 WHERE id = ?1",
+        params![id, outcome],
     )?;
     Ok(())
 }

@@ -25,8 +25,8 @@ use windows::Win32::System::Ole::{CLIPBOARD_FORMAT, OleDuplicateData};
 use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_CONTROL};
 use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA,
-    GetWindowLongPtrW, GetWindowThreadProcessId, HWND_MESSAGE, MSG, PM_REMOVE, PeekMessageW,
-    RegisterClassW, SetWindowLongPtrW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_NCCREATE,
+    GetWindowLongPtrW, GetWindowThreadProcessId, HWND_MESSAGE, MSG, PM_NOREMOVE, PM_REMOVE,
+    PeekMessageW, RegisterClassW, SetWindowLongPtrW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_NCCREATE,
     WM_RENDERALLFORMATS, WM_RENDERFORMAT, WNDCLASSW,
 };
 use windows::core::w;
@@ -41,6 +41,14 @@ const RESTORE_TRIES: u32 = 200;
 /// After this long it has.
 const UNSEEN_READ_MS: u64 = 500;
 
+/// Hands over text that another program asks our window for. That program holds the clipboard open
+/// until it has the text, so a wait for the clipboard that does not answer never ends.
+fn answer(hwnd: HWND) {
+    let mut message = MSG::default();
+    // SAFETY: The call runs the sent messages of this thread's own window and removes no other.
+    let _ = unsafe { PeekMessageW(&mut message, Some(hwnd), 0, 0, PM_NOREMOVE) };
+}
+
 struct Open;
 impl Open {
     fn new(hwnd: HWND) -> Option<Self> {
@@ -53,6 +61,7 @@ impl Open {
             if unsafe { OpenClipboard(Some(hwnd)) }.is_ok() {
                 return Some(Self);
             }
+            answer(hwnd);
             std::thread::sleep(Duration::from_millis(5));
         }
         None
@@ -495,7 +504,7 @@ mod tests {
 
     /// Reads the clipboard as a target does.
     fn read(board: &Board) -> String {
-        let _open = Open::new(board.hwnd).unwrap();
+        let _open = Open::within(board.hwnd, RESTORE_TRIES).unwrap();
         // SAFETY: The clipboard is open and its text ends with a zero.
         unsafe {
             let global = HGLOBAL(GetClipboardData(UNICODE).unwrap().0);
@@ -507,14 +516,67 @@ mod tests {
         }
     }
 
+    /// The real clipboard, for one test at a time. What the user had copied comes back at the end,
+    /// also after a failed test.
+    struct Desk {
+        window: Board,
+        before: Vec<Format>,
+        _one: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Desk {
+        fn new() -> Self {
+            static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let one = ONE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let window = Board::new(Target::default());
+            let before = {
+                let _open = Open::within(window.hwnd, RESTORE_TRIES).unwrap();
+                save_open()
+            };
+            Self {
+                window,
+                before,
+                _one: one,
+            }
+        }
+    }
+
+    impl Drop for Desk {
+        fn drop(&mut self) {
+            if let Some(_open) = Open::within(self.window.hwnd, RESTORE_TRIES) {
+                restore_open(std::mem::take(&mut self.before));
+            }
+        }
+    }
+
+    /// A clipboard manager opens the clipboard and asks for our text while we want it back.
+    #[test]
+    fn a_program_that_reads_our_text_does_not_block_the_restore() {
+        let _desk = Desk::new();
+        let mut other = Board::new(Target::default());
+        other.write(Selection::Clipboard, "an old copy").unwrap();
+        let mut ours = Board::new(Target::default());
+        ours.snapshot(Selection::Clipboard);
+        ours.write(Selection::Clipboard, "dictated").unwrap();
+        let (opened, wait) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let manager = Board::new(Target::default());
+            let _open = Open::within(manager.hwnd, RESTORE_TRIES).unwrap();
+            opened.send(()).unwrap();
+            // SAFETY: The clipboard is open. The call waits until the owner gives the text.
+            unsafe { GetClipboardData(UNICODE) }.is_ok()
+        });
+        wait.recv().unwrap();
+        ours.restore(Selection::Clipboard, ());
+        assert!(reader.join().unwrap(), "the manager got the text");
+        assert_eq!(read(&ours), "an old copy");
+    }
+
     #[test]
     fn the_text_stays_ours_until_another_program_copies() {
         // One window plays Hushpen and one plays the other program, on the real clipboard.
+        let _desk = Desk::new();
         let mut other = Board::new(Target::default());
-        let before = {
-            let _open = Open::new(other.hwnd).unwrap();
-            save_open()
-        };
         other.write(Selection::Clipboard, "an old copy").unwrap();
         assert_eq!(read(&other), "an old copy");
 
@@ -532,9 +594,6 @@ mod tests {
         assert!(!ours.still_ours(Selection::Clipboard));
         ours.restore(Selection::Clipboard, ());
         assert_eq!(read(&other), "a new copy");
-
-        let _open = Open::new(other.hwnd).unwrap();
-        restore_open(before);
     }
 
     #[test]
