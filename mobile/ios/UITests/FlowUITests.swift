@@ -178,6 +178,25 @@ final class FlowUITests: XCTestCase {
         }
     }
 
+    /// Apple's rows are 40 points apart there, so more of the text stays in sight.
+    func testTheRowsAreLowOnASidewaysIPhone() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "An iPad's rows get higher sideways.")
+        openEditor()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let q = element("keyboard.key.q", in: editor), a = element("keyboard.key.a", in: editor)
+        let low = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in abs(a.frame.midY - q.frame.midY - 40) < 1 }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [low], timeout: 10), .completed, "the rows are \(a.frame.midY - q.frame.midY) apart")
+        attach(editor, name: "Sideways", keep: true)
+        let bar = element("keyboard.status", in: editor), top = bar.frame.minY
+        element("keyboard.emoji", in: editor).tap()
+        XCTAssertTrue(element("keyboard.letters", in: editor).waitForExistence(timeout: 5))
+        attach(editor, name: "Sideways emoji", keep: true)
+        element("keyboard.letters", in: editor).tap()
+        XCTAssertTrue(q.waitForExistence(timeout: 5))
+        XCTAssertEqual(bar.frame.minY, top, accuracy: 1)
+    }
+
     /// The row of results needs more room: the keyboard grows up, and its last row stays where it was.
     func testTheEmojiSearchFitsInTheKeyboard() {
         openEditor()
