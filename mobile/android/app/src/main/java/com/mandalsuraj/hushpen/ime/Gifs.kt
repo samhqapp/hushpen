@@ -82,6 +82,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -384,7 +385,7 @@ internal fun GifGrid(board: Board, model: KeyboardViewModel, words: String, modi
     }
     // A new search starts at its first GIF, the next page of the same search stays where it is.
     val scroll = remember(list.tiles.firstOrNull()) { LazyStaggeredGridState() }
-    LookAhead(model, scroll) { scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
+    LookAhead(model.gifs, scroll) { scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
     LazyVerticalStaggeredGrid(
         StaggeredGridCells.Adaptive(if (board.metrics.pad == null) 112.dp else 150.dp),
         modifier.fillMaxWidth().edgeFade(scroll).shimmer(list.tiles.isEmpty(), board.style.key.copy(alpha = .7f)),
@@ -395,7 +396,7 @@ internal fun GifGrid(board: Board, model: KeyboardViewModel, words: String, modi
         flingBehavior = appleFling(),
     ) {
         if (list.tiles.isEmpty()) items(24) { Empty(board, Modifier.fillMaxWidth().aspectRatio(EmptyShapes[it % EmptyShapes.size])) }
-        items(list.tiles, key = { it.gif.id }) { GifCell(board, model, it, Modifier.fillMaxWidth().aspectRatio(it.ratio)) }
+        items(list.tiles, key = { it.gif.id }) { GifCell(board, model.gifs, model.sending, model::sendGif, it, Modifier.fillMaxWidth().aspectRatio(it.ratio)) }
         if (list.page > 0 && list.loading) items(6) { Empty(board, Modifier.fillMaxWidth().aspectRatio(1.3f)) }
         if (note != null) item(span = StaggeredGridItemSpan.FullLine) { GifNote(board, note, true, model.gifs::again) }
     }
@@ -403,14 +404,14 @@ internal fun GifGrid(board: Board, model: KeyboardViewModel, words: String, modi
 
 /** The same in one row over the letters, while the search is typed. */
 @Composable
-internal fun GifStrip(board: Board, model: KeyboardViewModel, query: String, height: Dp) {
-    val list by model.gifs.list.collectAsState()
-    LaunchedEffect(query) { model.gifs.typed(query) }
+internal fun GifStrip(board: Board, gifs: Gifs, sending: StateFlow<String?>, onSend: (Gif) -> Unit, query: String, height: Dp) {
+    val list by gifs.list.collectAsState()
+    LaunchedEffect(query) { gifs.typed(query) }
     val note = note(list)
     Box(Modifier.fillMaxWidth().height(height), contentAlignment = Alignment.Center) {
-        if (list.tiles.isEmpty() && note != null) return@Box GifNote(board, note, list.problem != null, model.gifs::again)
+        if (list.tiles.isEmpty() && note != null) return@Box GifNote(board, note, list.problem != null, gifs::again)
         val scroll = remember(list.tiles.firstOrNull()) { LazyListState() }
-        LookAhead(model, scroll) { scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
+        LookAhead(gifs, scroll) { scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
         LazyRow(
             Modifier.fillMaxSize().edgeFade(scroll, vertical = false).shimmer(list.tiles.isEmpty(), board.style.key.copy(alpha = .7f)),
             state = scroll,
@@ -420,8 +421,9 @@ internal fun GifStrip(board: Board, model: KeyboardViewModel, query: String, hei
         ) {
             val shape = { ratio: Float -> Modifier.fillMaxHeight().aspectRatio(ratio, matchHeightConstraintsFirst = true) }
             if (list.tiles.isEmpty()) items(16) { Empty(board, shape(EmptyShapes[it % EmptyShapes.size])) }
-            items(list.tiles, key = { it.gif.id }) { GifCell(board, model, it, shape(it.ratio)) }
+            items(list.tiles, key = { it.gif.id }) { GifCell(board, gifs, sending, onSend, it, shape(it.ratio)) }
             if (list.page > 0 && list.loading) items(3) { Empty(board, shape(1.3f)) }
+            if (note != null) item { Box(Modifier.fillMaxHeight(), contentAlignment = Alignment.Center) { GifNote(board, note, true, gifs::again) } }
         }
     }
 }
@@ -435,8 +437,8 @@ private val EmptyShapes = listOf(1f, 1.5f, .8f, 1.2f, .9f, 1.7f, 1f, .8f, 1.3f)
 private fun note(list: GifList) = list.problem ?: if (list.tiles.isEmpty() && list.page > 0) "No GIFs Found" else null
 
 @Composable
-private fun LookAhead(model: KeyboardViewModel, scroll: Any, last: () -> Int?) {
-    LaunchedEffect(scroll) { snapshotFlow { last() ?: -1 }.collectLatest { model.gifs.ahead(it) } }
+private fun LookAhead(gifs: Gifs, scroll: Any, last: () -> Int?) {
+    LaunchedEffect(scroll) { snapshotFlow { last() ?: -1 }.collectLatest { gifs.ahead(it) } }
 }
 
 @Composable
@@ -465,14 +467,14 @@ private fun GifNote(board: Board, text: String, retry: Boolean, again: () -> Uni
 }
 
 @Composable
-private fun GifCell(board: Board, model: KeyboardViewModel, tile: GifTile, modifier: Modifier) {
-    val sending by model.sending.collectAsState()
+private fun GifCell(board: Board, gifs: Gifs, sending: StateFlow<String?>, onSend: (Gif) -> Unit, tile: GifTile, modifier: Modifier) {
+    val loading by sending.collectAsState()
     val touch = remember { MutableInteractionSource() }
     val pressed by touch.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) .95f else 1f, label = "press")
     val send = {
         board.feedback.key()
-        model.sendGif(tile.gif)
+        onSend(tile.gif)
     }
     Box(
         modifier
@@ -485,22 +487,22 @@ private fun GifCell(board: Board, model: KeyboardViewModel, tile: GifTile, modif
             .clearAndSetSemantics {
                 contentDescription = tile.gif.title.ifBlank { "GIF" }
                 role = Role.Button
-                if (sending == tile.gif.id) stateDescription = "Loading"
+                if (loading == tile.gif.id) stateDescription = "Loading"
                 onClick { send(); true }
             }
             .clickable(touch, indication = null, onClick = send),
         contentAlignment = Alignment.Center,
     ) {
-        Movie(model, tile)
-        if (sending == tile.gif.id) Sending()
+        Movie(gifs, tile)
+        if (loading == tile.gif.id) Sending()
     }
 }
 
 /** The blurred picture first, then the GIF over it. Android's render thread moves it, so typing and scrolling do not wait for it. */
 @Composable
-private fun Movie(model: KeyboardViewModel, tile: GifTile) {
-    val seen = remember(tile) { model.gifs.seen(tile.gif) }
-    val movie by produceState(seen, tile) { value = seen ?: model.gifs.movie(tile.gif) }
+private fun Movie(gifs: Gifs, tile: GifTile) {
+    val seen = remember(tile) { gifs.seen(tile.gif) }
+    val movie by produceState(seen, tile) { value = seen ?: gifs.movie(tile.gif) }
     val appear by animateFloatAsState(if (movie == null) 0f else 1f, tween(150), label = "gif")
     DisposableEffect(movie) {
         val film = movie as? AnimatedImageDrawable

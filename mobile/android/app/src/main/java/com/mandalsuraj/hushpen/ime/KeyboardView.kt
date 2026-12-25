@@ -252,7 +252,7 @@ private fun Keyboard(
                                 EmojiPanel(board, model, emoji, traits.learns, { model.letters(); panel = Panel.None }, Modifier.height(height))
                             shown == Panel.Emoji -> Column {
                                 val gifs = emoji.page == EmojiPage.Gifs
-                                if (gifs) GifStrip(board, model, emoji.query.orEmpty(), found)
+                                if (gifs) GifStrip(board, model.gifs, model.sending, model::sendGif, emoji.query.orEmpty(), found)
                                 else if (!beside) EmojiResults(board, model, emoji, traits.learns, Modifier.fillMaxWidth())
                                 KeyArea(board, model, state, prefs, if (gifs) SearchGifs else SearchDone, emoji::done, { show(Panel.Quick) }, voice = false)
                             }
