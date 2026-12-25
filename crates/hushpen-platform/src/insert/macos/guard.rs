@@ -50,7 +50,7 @@ impl Probe for MacProbe {
 
 /// The value of one accessibility attribute, or `None` when it has none, or the process may not
 /// use the accessibility API (the call then fails with `kAXErrorAPIDisabled`).
-pub(super) fn attribute(element: &CFType, name: &str) -> Option<CFType> {
+pub(crate) fn attribute(element: &CFType, name: &str) -> Option<CFType> {
     read_attribute(element, name).ok()
 }
 
@@ -88,7 +88,7 @@ pub(super) fn focused_element() -> Option<CFType> {
 }
 
 /// Sets how long calls on `element` wait for its app to answer.
-pub(super) fn with_timeout(element: &CFType, seconds: f32) {
+pub(crate) fn with_timeout(element: &CFType, seconds: f32) {
     // SAFETY: `element` is a live accessibility element.
     unsafe { AXUIElementSetMessagingTimeout(element.as_CFTypeRef(), seconds) };
 }

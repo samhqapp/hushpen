@@ -800,7 +800,10 @@ impl Job {
                 .map_err(|error| log::warn!("the voices were not told apart: {error}"))
                 .ok()
         };
-        let script = if let Some(path) = &self.them {
+        // Words from the computer make it a call. Without them it is people in one room, or a
+        // computer that gave no sound, and "You" would be wrong for everybody else.
+        let heard = them.iter().any(|line| !line.text.is_empty());
+        let script = if let Some(path) = self.them.as_ref().filter(|_| heard) {
             let turns = voices(Some(path), &speech).unwrap_or_default();
             let mut loud = self
                 .you

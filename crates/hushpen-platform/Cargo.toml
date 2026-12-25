@@ -41,8 +41,10 @@ block2.workspace = true
 core-foundation.workspace = true
 # `elcapitan` adds CGEventPostToPid, for keys sent to one app's process.
 core-graphics = { workspace = true, features = ["elcapitan"] }
+libc.workspace = true
 objc2.workspace = true
 objc2-app-kit.workspace = true
+objc2-core-audio.workspace = true
 objc2-core-graphics.workspace = true
 objc2-foundation.workspace = true
 objc2-service-management.workspace = true

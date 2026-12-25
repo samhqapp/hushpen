@@ -1,0 +1,325 @@
+//! The programs with a running recording stream in PipeWire, read with `pw-dump`. Titles of
+//! browser windows come from X11, so a native Wayland browser gives none.
+
+use super::tree::Tree;
+use crate::x11util::{fail, intern, with_x11};
+use hushpen_core::meeting::pipewire::{self, Graph};
+use hushpen_core::meeting::{Probe, Program, Snapshot, needs_titles};
+use std::collections::BTreeMap;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, Window};
+use x11rb::rust_connection::RustConnection;
+
+/// `pw-dump` costs about 10 ms of processor time, so not every second.
+const LOOK_EVERY: Duration = Duration::from_secs(3);
+/// How long it rests after `pw-dump` is missing or finds no server.
+const RETRY: Duration = Duration::from_secs(30);
+
+#[derive(Default)]
+pub struct LinuxProbe {
+    seen: Snapshot,
+    next: Option<Instant>,
+}
+
+impl Probe for LinuxProbe {
+    fn snapshot(&mut self) -> Snapshot {
+        if self.next.is_none_or(|next| Instant::now() >= next) {
+            let (seen, wait) = match graph() {
+                Some(graph) => (look(&graph), LOOK_EVERY),
+                None => (Snapshot::default(), RETRY),
+            };
+            self.seen = seen;
+            self.next = Some(Instant::now() + wait);
+        }
+        self.seen.clone()
+    }
+}
+
+// shortcut: no time limit; a PipeWire server that hangs stops all sound of the desktop anyway.
+pub fn graph() -> Option<Graph> {
+    let run = Command::new("pw-dump")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output();
+    match run {
+        Ok(run) if run.status.success() => pipewire::read(&run.stdout),
+        Ok(_) => None,
+        Err(error) => {
+            log::debug!("pw-dump did not run: {error}");
+            None
+        }
+    }
+}
+
+fn look(graph: &Graph) -> Snapshot {
+    let mut tree = Tree::default();
+    if graph.streams.iter().any(|stream| stream.input) {
+        for stream in &graph.streams {
+            add_with_parents(&mut tree, stream.pid);
+        }
+    }
+    let mut using_mic = programs(graph, &tree, std::process::id());
+    for program in &mut using_mic {
+        if needs_titles(&program.name) {
+            program.titles = titles(&mut tree, &program.name, program.process);
+        }
+    }
+    Snapshot {
+        using_mic,
+        in_call: false,
+    }
+}
+
+/// Puts a process and its parents into the tree, by their names in `/proc`.
+fn add_with_parents(tree: &mut Tree, mut id: u32) {
+    while id != 0 && !tree.processes.contains_key(&id) {
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{id}/stat")) else {
+            return;
+        };
+        let name = stat
+            .split_once('(')
+            .and_then(|(_, rest)| Some(rest.rsplit_once(')')?.0));
+        let (Some(name), Some(parent)) = (name, pipewire::parent_in_stat(&stat)) else {
+            return;
+        };
+        tree.processes.insert(id, (parent, name.to_owned()));
+        id = parent;
+    }
+}
+
+/// Whether the process `id` has the name a stream gave. A sandboxed program gives the id it has
+/// inside its sandbox, which is some other process outside.
+fn is_named(tree: &Tree, id: u32, binary: &str) -> bool {
+    // The kernel keeps 15 bytes of a name.
+    tree.name(id)
+        .is_some_and(|name| binary.as_bytes().starts_with(name.as_bytes()) && !name.is_empty())
+}
+
+/// One entry for each program that records, without this app.
+fn programs(graph: &Graph, tree: &Tree, own: u32) -> Vec<Program> {
+    let mut found: BTreeMap<&str, u32> = BTreeMap::new();
+    for stream in graph.streams.iter().filter(|stream| stream.input) {
+        let known = is_named(tree, stream.pid, &stream.binary);
+        if stream.binary.starts_with("hushpen") || (known && tree.is_under(stream.pid, own)) {
+            continue;
+        }
+        let process = if known { tree.root(stream.pid) } else { 0 };
+        let slot = found.entry(&stream.binary).or_default();
+        *slot = (*slot).max(process);
+    }
+    found
+        .into_iter()
+        .map(|(name, process)| Program {
+            name: name.to_owned(),
+            titles: Vec::new(),
+            playing: graph
+                .streams
+                .iter()
+                .any(|stream| !stream.input && stream.binary == name),
+            process,
+        })
+        .collect()
+}
+
+/// The titles of the windows of a program: those of its process, or those whose class names it,
+/// for a program in a sandbox.
+fn titles(tree: &mut Tree, binary: &str, process: u32) -> Vec<String> {
+    let binary = binary.to_lowercase();
+    with_x11(|conn, _, root| {
+        let atom = |name: &[u8]| intern(conn, name);
+        let (list, pid) = (atom(b"_NET_CLIENT_LIST")?, atom(b"_NET_WM_PID")?);
+        let (name, utf8) = (atom(b"_NET_WM_NAME")?, atom(b"UTF8_STRING")?);
+        let windows = conn
+            .get_property(false, root, list, AtomEnum::WINDOW, 0, 4_096)
+            .map_err(|e| fail("window list", e))?
+            .reply()
+            .map_err(|e| fail("window list", e))?;
+        let mut found = Vec::new();
+        for window in windows.value32().into_iter().flatten() {
+            let id = read(conn, window, pid, AtomEnum::CARDINAL.into())
+                .and_then(|bytes| Some(u32::from_ne_bytes(bytes.get(..4)?.try_into().ok()?)));
+            let ours = id.is_some_and(|id| {
+                add_with_parents(tree, id);
+                process != 0 && tree.is_under(id, process)
+            });
+            let named = || {
+                read(
+                    conn,
+                    window,
+                    AtomEnum::WM_CLASS.into(),
+                    AtomEnum::STRING.into(),
+                )
+                .is_some_and(|class| {
+                    String::from_utf8_lossy(&class)
+                        .to_lowercase()
+                        .contains(&binary)
+                })
+            };
+            if ours || named() {
+                let title = read(conn, window, name, utf8)
+                    .or_else(|| read(conn, window, AtomEnum::WM_NAME.into(), AtomEnum::ANY.into()));
+                if let Some(title) = title {
+                    found.push(String::from_utf8_lossy(&title).into_owned());
+                }
+            }
+        }
+        Ok(found)
+    })
+    .unwrap_or_else(|error| {
+        log::debug!("the window titles could not be read: {error}");
+        Vec::new()
+    })
+}
+
+/// A window property, or `None` when the window has none or is gone.
+fn read(conn: &RustConnection, window: Window, property: u32, kind: u32) -> Option<Vec<u8>> {
+    let reply = conn
+        .get_property(false, window, property, kind, 0, 1_024)
+        .ok()?
+        .reply()
+        .ok()?;
+    (!reply.value.is_empty()).then_some(reply.value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hushpen_core::meeting::{App, app_of};
+
+    const CALL: &[u8] = include_bytes!("../../../hushpen-core/src/meeting/pipewire_call.json");
+
+    fn tree(processes: &[(u32, u32, &str)]) -> Tree {
+        Tree {
+            processes: processes
+                .iter()
+                .map(|(id, parent, name)| (*id, (*parent, (*name).to_owned())))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_captured_dump_names_the_programs_that_record() {
+        let graph = pipewire::read(CALL).unwrap();
+        let tree = tree(&[(34, 1, "zoom"), (36, 1, "pacat")]);
+        let found = programs(&graph, &tree, 999);
+        let seen: Vec<_> = found
+            .iter()
+            .map(|p| (p.name.as_str(), p.playing, p.process))
+            .collect();
+        assert_eq!(seen, [("pacat", true, 36), ("zoom", true, 34)]);
+        assert_eq!(app_of(&found[1]), Some(App::Zoom));
+        assert_eq!(app_of(&found[0]), None);
+    }
+
+    #[test]
+    fn this_app_is_left_out_and_a_sandboxed_id_is_not_trusted() {
+        let graph = pipewire::read(CALL).unwrap();
+        // The test started the call program, as this app would start its own helper.
+        let own = programs(&graph, &tree(&[(34, 999, "zoom")]), 999);
+        assert_eq!(own.len(), 1, "only the recorder is left: {}", own.len());
+        // Process 34 is something else out here.
+        let boxed = programs(&graph, &tree(&[(34, 999, "systemd-oomd")]), 999);
+        assert_eq!(boxed.len(), 2);
+        assert!(boxed.iter().all(|program| program.process == 0));
+    }
+
+    fn process(name: &str) -> u32 {
+        std::fs::read_dir("/proc")
+            .unwrap()
+            .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
+            .find(|id: &u32| {
+                std::fs::read_to_string(format!("/proc/{id}/comm"))
+                    .is_ok_and(|comm| comm.trim() == name)
+            })
+            .unwrap_or_else(|| panic!("no program {name}"))
+    }
+
+    /// Puts a window with this title on the screen, as a window manager lists it.
+    fn window(conn: &RustConnection, root: Window, pid: u32, title: &str) {
+        use x11rb::connection::Connection as _;
+        use x11rb::protocol::xproto::{CreateWindowAux, PropMode, WindowClass};
+        use x11rb::wrapper::ConnectionExt as _;
+        let window = conn.generate_id().unwrap();
+        conn.create_window(
+            0,
+            window,
+            root,
+            0,
+            0,
+            10,
+            10,
+            0,
+            WindowClass::INPUT_OUTPUT,
+            0,
+            &CreateWindowAux::new(),
+        )
+        .unwrap();
+        let atom = |name: &[u8]| intern(conn, name).unwrap();
+        conn.change_property8(
+            PropMode::REPLACE,
+            window,
+            atom(b"_NET_WM_NAME"),
+            atom(b"UTF8_STRING"),
+            title.as_bytes(),
+        )
+        .unwrap();
+        conn.change_property32(
+            PropMode::REPLACE,
+            window,
+            atom(b"_NET_WM_PID"),
+            AtomEnum::CARDINAL,
+            &[pid],
+        )
+        .unwrap();
+        conn.change_property32(
+            PropMode::APPEND,
+            root,
+            atom(b"_NET_CLIENT_LIST"),
+            AtomEnum::WINDOW,
+            &[window],
+        )
+        .unwrap();
+        conn.flush().unwrap();
+    }
+
+    /// Needs, started by someone else, a real PipeWire server and an X server, a program `zoom`
+    /// that records and plays, a program `firefox` that records, and one that only plays.
+    #[test]
+    #[ignore = "needs a real PipeWire server with these programs"]
+    fn a_real_pipewire_names_the_call_programs() {
+        use x11rb::connection::Connection as _;
+        let (conn, screen) = x11rb::connect(None).unwrap();
+        let title = "Meet - abc-defg-hij \u{2014} Mozilla Firefox";
+        window(
+            &conn,
+            conn.setup().roots[screen].root,
+            process("firefox"),
+            title,
+        );
+        let seen = LinuxProbe::default().snapshot();
+        let found: Vec<_> = seen
+            .using_mic
+            .iter()
+            .map(|p| (app_of(p), p.name.as_str(), p.playing, p.process))
+            .collect();
+        println!("{found:?}");
+        assert_eq!(
+            found,
+            [
+                (Some(App::Meet), "firefox", false, process("firefox")),
+                (Some(App::Zoom), "zoom", true, process("zoom")),
+            ]
+        );
+        assert_eq!(seen.using_mic[0].titles, [title]);
+    }
+
+    #[test]
+    fn the_real_processes_lead_up_from_this_test() {
+        let mut tree = Tree::default();
+        let own = std::process::id();
+        add_with_parents(&mut tree, own);
+        assert!(tree.processes.len() > 1);
+        assert!(tree.is_under(own, own));
+    }
+}
