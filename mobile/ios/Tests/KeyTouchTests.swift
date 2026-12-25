@@ -3,132 +3,168 @@ import Foundation
 import XCTest
 @testable import Hushpen
 
+/// The fingers on the real board of an iPhone and of an iPad.
 @MainActor
 final class KeyTouchTests: XCTestCase {
-    private let h = KeyID.character("h")
-    private let i = KeyID.character("i")
+    private final class Box { var events: [KeyEvent] = [] }
 
-    /// Three cells side by side: h, i, delete.
-    private func tracker() -> (KeyTracker, typed: Box) {
+    private func board(_ width: CGFloat = 402, pad: Bool = false, page: KeyPage = .letters) -> (KeyTracker, Box) {
         let box = Box()
         let tracker = KeyTracker()
-        tracker.frames = [
-            h: CGRect(x: 0, y: 0, width: 40, height: 54),
-            i: CGRect(x: 40, y: 0, width: 40, height: 54),
-            .backspace: CGRect(x: 80, y: 0, width: 60, height: 54)
-        ]
-        tracker.onDown = { box.downs += 1 }
-        tracker.onType = { box.typed.append($0) }
+        let metrics = KeyMetrics.of(width: width, landscape: false, pad: pad)
+        tracker.caps = KeyboardLayout.caps(metrics, width: width, page: page)
+        tracker.board = CGRect(x: 2, y: -metrics.bar, width: width - 4, height: metrics.keysHeight + metrics.bar)
+        tracker.holdDelay = 0.05
+        tracker.onEvent = { event in
+            if case .down = event { return }
+            box.events.append(event)
+        }
+        tracker.choices = { $0.character.map { KeyboardLayout.choices(for: $0, upper: false) } ?? [] }
         return (tracker, box)
     }
 
-    final class Box {
-        var typed: [KeyID] = []
-        var downs = 0
+    private func center(_ key: KeyID, in tracker: KeyTracker) -> CGPoint {
+        let face = tracker.caps.first { $0.key == key }!.face
+        return CGPoint(x: face.midX, y: face.midY)
     }
 
-    func testLetterShowsCalloutAtTouchDownAndTypesAtTouchUp() {
-        let (tracker, box) = tracker()
-        tracker.down(1, at: CGPoint(x: 10, y: 10))
-        XCTAssertEqual(tracker.pressed, [h])
-        XCTAssertTrue(h.showsCallout)
-        XCTAssertEqual(box.downs, 1)
-        XCTAssertEqual(box.typed, [], "a letter must wait for touch-up")
-        tracker.up(1, at: CGPoint(x: 10, y: 10))
-        XCTAssertEqual(box.typed, [h])
-        XCTAssertTrue(tracker.pressed.isEmpty)
+    private func letter(_ text: String) -> KeyID { .character(text) }
+
+    func testALetterTypesAtTouchUp() {
+        let (keys, box) = board()
+        keys.down(1, at: center(letter("h"), in: keys))
+        XCTAssertEqual(keys.pressed, ["keyboard.key.h"])
+        XCTAssertEqual(box.events, [], "a letter waits for touch-up")
+        keys.up(1, at: center(letter("h"), in: keys))
+        XCTAssertEqual(box.events, [.press(letter("h"))])
+        XCTAssertTrue(keys.pressed.isEmpty)
     }
 
-    func testLetterTypesTheKeyUnderTheFingerAtTouchUp() {
-        let (tracker, box) = tracker()
-        tracker.down(1, at: CGPoint(x: 38, y: 10))
-        tracker.move(1, to: CGPoint(x: 45, y: 10))
-        XCTAssertEqual(tracker.pressed, [i])
-        tracker.up(1, at: CGPoint(x: 45, y: 10))
-        XCTAssertEqual(box.typed, [i])
+    func testAFingerThatSlidesTypesTheKeyUnderIt() {
+        let (keys, box) = board()
+        keys.down(1, at: center(letter("h"), in: keys))
+        keys.move(1, to: center(letter("j"), in: keys))
+        XCTAssertEqual(keys.pressed, ["keyboard.key.j"])
+        keys.up(1, at: center(letter("j"), in: keys))
+        XCTAssertEqual(box.events, [.press(letter("j"))])
     }
 
-    func testFingerOutsideEveryCellMeansTheNearestKey() {
-        let (tracker, box) = tracker()
-        tracker.down(1, at: CGPoint(x: 10, y: 10))
-        tracker.up(1, at: CGPoint(x: 70, y: -30))
-        XCTAssertEqual(box.typed, [i])
-        XCTAssertNil(tracker.key(at: CGPoint(x: 70, y: -30)))
+    func testTheNextKeyTypesTheOneBeforeSoFastTypingKeepsItsOrder() {
+        let (keys, box) = board()
+        keys.down(1, at: center(letter("h"), in: keys))
+        keys.down(2, at: center(letter("i"), in: keys))
+        XCTAssertEqual(box.events, [.press(letter("h"))])
+        XCTAssertEqual(keys.pressed, ["keyboard.key.i"], "the first key looks up again")
+        keys.up(2, at: center(letter("i"), in: keys))
+        keys.up(1, at: center(letter("h"), in: keys))
+        XCTAssertEqual(box.events, [.press(letter("h")), .press(letter("i"))], "each key types once")
     }
 
-    func testPeriodAndEmojiKeysTypeAtTouchUpWithoutCallout() {
-        let (tracker, box) = tracker()
-        tracker.frames[.period] = CGRect(x: 140, y: 0, width: 40, height: 54)
-        tracker.frames[.emoji] = CGRect(x: 180, y: 0, width: 40, height: 54)
-        for (point, key) in [(CGPoint(x: 150, y: 10), KeyID.period), (CGPoint(x: 190, y: 10), .emoji)] {
-            tracker.down(1, at: point)
-            XCTAssertEqual(tracker.pressed, [key])
-            XCTAssertFalse(key.showsCallout)
-            XCTAssertFalse(key.actsOnTouchDown)
-            XCTAssertEqual(box.typed.last == key, false, "waits for touch-up")
-            tracker.up(1, at: point)
+    func testAFingerBesideTheKeysMeansTheClosestOne() {
+        let (keys, box) = board()
+        keys.down(1, at: CGPoint(x: -3, y: 80))
+        keys.up(1, at: CGPoint(x: -3, y: 80))
+        XCTAssertEqual(box.events, [.press(letter("a"))])
+    }
+
+    func testACancelledTouchTypesNothing() {
+        let (keys, box) = board()
+        keys.down(1, at: center(letter("h"), in: keys))
+        keys.cancel(1)
+        XCTAssertEqual(box.events, [])
+        XCTAssertTrue(keys.pressed.isEmpty)
+    }
+
+    func testAHeldLetterOffersItsAccentsAndTheFingerPicksOne() async throws {
+        let (keys, box) = board()
+        let e = center(letter("e"), in: keys)
+        keys.down(1, at: e)
+        try await Task.sleep(for: .seconds(0.3))
+        XCTAssertEqual(box.events, [.accents])
+        let popup = try XCTUnwrap(keys.presses[1]?.popup)
+        XCTAssertEqual(popup.items[keys.presses[1]!.choice], "e", "the letter itself is chosen first")
+        let index = try XCTUnwrap(popup.items.firstIndex(of: "é"))
+        keys.up(1, at: CGPoint(x: popup.center(of: index).x, y: e.y))
+        XCTAssertEqual(box.events, [.accents, .text("é")])
+    }
+
+    func testAHeldSpaceBarMovesTheCursorAndTypesNoSpace() async throws {
+        let (keys, box) = board()
+        let space = center(.space, in: keys)
+        keys.down(1, at: space)
+        try await Task.sleep(for: .seconds(0.3))
+        XCTAssertEqual(keys.trackpad, 1)
+        keys.move(1, to: CGPoint(x: space.x + KeyTracker.cursorStep * 3 + 1, y: space.y - 40))
+        keys.move(1, to: CGPoint(x: space.x + KeyTracker.cursorStep + 1, y: space.y))
+        keys.up(1, at: CGPoint(x: space.x + KeyTracker.cursorStep + 1, y: space.y))
+        XCTAssertEqual(box.events, [.trackpad(true), .move(3), .move(-1), .trackpad(false)].map { $0 }, "\(box.events)")
+        XCTAssertNil(keys.trackpad)
+    }
+
+    func testShiftAndNumbersActAtOnceAndSlideOnToAKey() {
+        let (keys, box) = board()
+        keys.down(1, at: center(.shift, in: keys))
+        XCTAssertEqual(box.events, [.press(.shift)])
+        keys.up(1, at: center(letter("a"), in: keys))
+        XCTAssertEqual(box.events, [.press(.shift), .press(letter("a")), .released(.shift)])
+        box.events = []
+        keys.down(1, at: center(.symbols, in: keys))
+        keys.up(1, at: center(.symbols, in: keys))
+        XCTAssertEqual(box.events, [.press(.symbols)], "a tap stays on the numbers")
+    }
+
+    func testAHeldShiftServesEveryLetterOfTheOtherHand() {
+        let (keys, box) = board()
+        keys.down(1, at: center(.shift, in: keys))
+        for text in ["a", "b"] {
+            keys.down(2, at: center(letter(text), in: keys))
+            keys.up(2, at: center(letter(text), in: keys))
         }
-        XCTAssertEqual(box.typed, [.period, .emoji])
+        keys.up(1, at: center(.shift, in: keys))
+        XCTAssertEqual(box.events, [.press(.shift), .press(letter("a")), .press(letter("b")), .released(.shift)])
     }
 
-    func testCancelledTouchTypesNothing() {
-        let (tracker, box) = tracker()
-        tracker.down(1, at: CGPoint(x: 10, y: 10))
-        tracker.cancel(1)
-        XCTAssertEqual(box.typed, [])
-        XCTAssertTrue(tracker.pressed.isEmpty)
+    func testAnIPadKeyPulledDownTypesItsSign() {
+        let (keys, box) = board(834, pad: true)
+        let q = center(letter("q"), in: keys)
+        keys.down(1, at: q)
+        keys.move(1, to: CGPoint(x: q.x, y: q.y + 12))
+        XCTAssertGreaterThan(keys.presses[1]!.pull, 0)
+        keys.up(1, at: CGPoint(x: q.x, y: q.y + 40))
+        XCTAssertEqual(box.events, [.text("1")])
+        box.events = []
+        keys.down(1, at: q)
+        keys.up(1, at: CGPoint(x: q.x, y: q.y + 10))
+        XCTAssertEqual(box.events, [.press(letter("q"))], "a small slip stays the letter")
     }
 
-    func testTwoFingersTypeTwoKeys() {
-        let (tracker, box) = tracker()
-        tracker.down(1, at: CGPoint(x: 10, y: 10))
-        tracker.down(2, at: CGPoint(x: 50, y: 10))
-        XCTAssertEqual(tracker.pressed, [h, i])
-        tracker.up(2, at: CGPoint(x: 50, y: 10))
-        tracker.up(1, at: CGPoint(x: 10, y: 10))
-        XCTAssertEqual(box.typed, [i, h])
-    }
-
-    func testDeleteTypesAtTouchDownOnceAndNotAtTouchUp() {
-        let (tracker, box) = tracker()
-        tracker.down(1, at: CGPoint(x: 100, y: 10))
-        XCTAssertEqual(box.typed, [.backspace])
-        XCTAssertFalse(KeyID.backspace.showsCallout)
-        tracker.up(1, at: CGPoint(x: 100, y: 10))
-        XCTAssertEqual(box.typed, [.backspace])
-    }
-
-    func testDeleteRepeatsWhileHeldAndStopsAtTouchUp() async throws {
-        let (tracker, box) = tracker()
-        tracker.down(1, at: CGPoint(x: 100, y: 10))
-        try await Task.sleep(for: .seconds(BackspaceRepeat.startDelay - 0.2))
-        XCTAssertEqual(box.typed.count, 1, "no repeat before the start delay")
-        try await Task.sleep(for: .seconds(0.6))
-        XCTAssertGreaterThan(box.typed.count, 2, "repeats after the start delay")
-        tracker.up(1, at: CGPoint(x: 100, y: 10))
-        let stopped = box.typed.count
+    func testDeleteActsAtTouchDownRepeatsAndStops() async throws {
+        let (keys, box) = board()
+        let delete = center(.backspace, in: keys)
+        keys.down(1, at: delete)
+        XCTAssertEqual(box.events, [.press(.backspace)])
+        try await Task.sleep(for: .seconds(BackspaceRepeat.startDelay + 0.5))
+        XCTAssertGreaterThan(box.events.count, 2)
+        keys.up(1, at: delete)
+        let count = box.events.count
         try await Task.sleep(for: .seconds(0.4))
-        XCTAssertEqual(box.typed.count, stopped)
+        XCTAssertEqual(box.events.count, count)
+        XCTAssertEqual(BackspaceRepeat.interval(afterRepeats: 0), 0.1)
+        XCTAssertGreaterThan(BackspaceRepeat.interval(afterRepeats: BackspaceRepeat.letters), 0.1, "words go slower than letters")
     }
 
-    func testBackspaceRepeatStartsAtHalfASecondAndAccelerates() {
-        XCTAssertEqual(BackspaceRepeat.startDelay, 0.5)
-        let steps = (0..<60).map(BackspaceRepeat.interval(afterRepeats:))
-        XCTAssertEqual(steps.first, 0.1)
-        XCTAssertLessThan(steps.last!, steps.first!)
-        XCTAssertEqual(steps, steps.sorted(by: >), "the interval never grows")
-    }
-
-    /// The keys must press and release at once. The Keys section of the view has no animation, fade, or scale.
+    /// The keys press and release at once, as Apple's do. Only the letters fade when the space bar becomes a trackpad.
     func testKeyViewsHaveNoAnimationModifiers() throws {
-        let file = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Keyboard/KeyboardView.swift")
-        let source = try String(contentsOf: file, encoding: .utf8)
-        let section = try XCTUnwrap(source.components(separatedBy: "// MARK: - Keys").last)
-        for banned in [".animation(", "withAnimation", ".opacity(", ".scaleEffect(", ".transition(", "Animation", ".blur(", ".withAnimation"] {
+        let source = try String(contentsOf: sourceFile("Keyboard/KeysView.swift"), encoding: .utf8)
+        let section = try XCTUnwrap(source.components(separatedBy: "// MARK: - Keys").last?.components(separatedBy: "// MARK: - Trackpad").first)
+        for banned in [".animation(", "withAnimation", ".opacity(", ".scaleEffect(", ".transition(", "Animation", ".blur("] {
             XCTAssertFalse(section.contains(banned), "Keys section uses \(banned)")
         }
         XCTAssertTrue(section.contains("$0.animation = nil"), "the key area must strip inherited animations")
     }
+}
+
+/// A file of `mobile/ios`, for the tests that read the project itself.
+func sourceFile(_ path: String, from test: String = #filePath) -> URL {
+    URL(fileURLWithPath: test).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent(path)
 }

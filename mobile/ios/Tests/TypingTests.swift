@@ -1,0 +1,140 @@
+import Foundation
+import XCTest
+@testable import Hushpen
+
+final class TypingTests: XCTestCase {
+    func testCapitalsFollowTheField() {
+        for (text, capital) in [("", true), ("Hi. ", true), ("Hi.", false), ("Hi ", false), ("Really?) ", true), ("one\n", true), ("wow!\u{201D} ", true), ("3.5 ", false)] {
+            XCTAssertEqual(TypingRules.capital(before: text, .sentences), capital, text.debugDescription)
+        }
+        XCTAssertTrue(TypingRules.capital(before: nil, .sentences))
+        XCTAssertTrue(TypingRules.capital(before: "Jane ", .words))
+        XCTAssertFalse(TypingRules.capital(before: "Jane", .words))
+        XCTAssertTrue(TypingRules.capital(before: "x", .all))
+        XCTAssertFalse(TypingRules.capital(before: "", .none))
+    }
+
+    func testShiftTapsOnceTwiceAndLocks() {
+        var shift = ShiftKey()
+        shift.tap(at: 10)
+        XCTAssertEqual(shift.state, .once)
+        shift.typed()
+        XCTAssertEqual(shift.state, .off)
+        shift.tap(at: 20)
+        shift.tap(at: 20.2)
+        XCTAssertEqual(shift.state, .locked)
+        shift.typed()
+        shift.follow(capital: false)
+        XCTAssertEqual(shift.state, .locked, "the lock belongs to the user")
+        shift.tap(at: 30)
+        XCTAssertEqual(shift.state, .off)
+        shift.follow(capital: true)
+        shift.tap(at: 40)
+        XCTAssertEqual(shift.state, .off, "a tap takes the automatic capital away")
+    }
+
+    func testTwoSpacesEndASentenceOnlyAfterAWord() {
+        XCTAssertTrue(TypingRules.endsSentence(before: "Hello "))
+        XCTAssertTrue(TypingRules.endsSentence(before: "(yes) "))
+        for text in ["Hello. ", "Hello  ", "Hello", " ", "", "Hi, "] { XCTAssertFalse(TypingRules.endsSentence(before: text), text.debugDescription) }
+    }
+
+    func testSignsGoBackToTheLetters() {
+        XCTAssertTrue(TypingRules.returnsToLetters(typed: "'", signTyped: true))
+        XCTAssertTrue(TypingRules.returnsToLetters(typed: " ", signTyped: true))
+        XCTAssertFalse(TypingRules.returnsToLetters(typed: " ", signTyped: false))
+        XCTAssertFalse(TypingRules.returnsToLetters(typed: "7", signTyped: true))
+    }
+
+    func testAHeldDeleteTakesOneWord() {
+        for (text, count) in [("one two", 3), ("one two ", 4), ("don't", 5), ("wait...", 3), ("", 1), ("   ", 3)] {
+            XCTAssertEqual(TypingRules.wordLength(before: text), count, text.debugDescription)
+        }
+    }
+
+    // MARK: Words
+
+    @MainActor private struct Words: WordSource {
+        var known: Set<String> = ["the", "hello", "well", "were", "form", "from"]
+        var guessed = ["teh": ["the", "tech"], "helo": ["hello", "help"], "zzgh": ["laugh"], "hel": ["hey", "help"]]
+        func isWord(_ word: String) -> Bool { known.contains(word.lowercased()) }
+        func guesses(for word: String) -> [String] { guessed[word] ?? [] }
+        func completions(of word: String) -> [String] { known.filter { $0.hasPrefix(word) && $0 != word }.sorted() }
+        func replacement(for word: String) -> String? { word.lowercased() == "omw" ? "On my way!" : nil }
+    }
+
+    @MainActor func testOneSlipIsCorrectedAndKeepsItsCapital() {
+        func fix(_ word: String) -> String? { WordSuggestions.make(for: word, corrects: true, from: Words()).correction }
+        XCTAssertEqual(fix("teh"), "the")
+        XCTAssertEqual(fix("Helo"), "Hello")
+        XCTAssertEqual(fix("Hel"), "Help", "the start of an everyday word does not turn into another word")
+        XCTAssertEqual(fix("dont"), "don't")
+        XCTAssertEqual(fix("i"), "I")
+        XCTAssertEqual(fix("omw"), "On my way!")
+        XCTAssertNil(fix("zzgh"), "a guess that is far away waits in the bar")
+        for word in ["well", "were", "form", "iPhoen", "I", "I'm"] { XCTAssertNil(fix(word), word) }
+        XCTAssertNil(WordSuggestions.make(for: "teh", corrects: false, from: Words()).correction)
+    }
+
+    @MainActor func testTheBarOffersThreeWordsWithTheTypedOneAmongThem() {
+        let words = WordSuggestions.make(for: "teh", corrects: true, from: Words())
+        XCTAssertEqual(words.options.prefix(2), ["the", "teh"])
+        let th = WordSuggestions.make(for: "Th", corrects: true, from: Words())
+        XCTAssertEqual(th.options, ["Th", "The", "That"], "everyday words come first")
+        XCTAssertEqual(WordSuggestions.make(for: "", corrects: true, from: Words()), .none)
+    }
+
+    func testASlipIsOneFinger() {
+        for (from, to) in [("teh", "the"), ("helo", "hello"), ("helllo", "hello"), ("hrllo", "hello")] { XCTAssertTrue(WordSuggestions.slip(from: from, to: to), from) }
+        for (from, to) in [("hello", "hello"), ("hxlxo", "hello"), ("he", "hello")] { XCTAssertFalse(WordSuggestions.slip(from: from, to: to), from) }
+    }
+
+    // MARK: Emoji
+
+    func testTheEmojiListReadsAndSearches() throws {
+        let text = try String(contentsOf: sourceFile("../android/app/src/main/assets/emoji.txt"), encoding: .utf8)
+        let sections = EmojiBook.parse(text)
+        XCTAssertEqual(sections.map(\.title), ["Smileys & People", "Animals & Nature", "Food & Drink", "Activity", "Travel & Places", "Objects", "Symbols", "Flags"])
+        XCTAssertGreaterThan(sections.flatMap(\.emoji).count, 1_800)
+        // iOS 27 knows all but a few of the newest signs. The couples are drawn from two halves and must stay.
+        XCTAssertLessThan(sections.flatMap(\.emoji).filter { !EmojiBook.draws($0.text) }.count, 40)
+        for text in ["😀", "👩‍❤️‍👨", "👨‍👩‍👧", "🇨🇦", "1️⃣", "❤️"] { XCTAssertTrue(EmojiBook.draws(text), text) }
+        for text in ["\u{1FAFF}", "😀😀", "a"] { XCTAssertFalse(EmojiBook.draws(text), text) }
+        XCTAssertEqual(EmojiBook.search(sections, "pizza").first?.text, "🍕")
+        XCTAssertTrue(EmojiBook.search(sections, "Thumbs up").first?.text.hasPrefix("👍") == true)
+        XCTAssertEqual(EmojiBook.search(sections, "  ").count, 0)
+        let thumb = try XCTUnwrap(sections.flatMap(\.emoji).first { $0.text.hasPrefix("👍") })
+        XCTAssertEqual(thumb.variants.count, 6)
+        XCTAssertEqual(EmojiBook.adding("b", to: ["a", "b"]), ["b", "a"])
+    }
+
+    // MARK: Voice pill
+
+    func testTheVoicePillAlwaysHasALook() {
+        let now = Date()
+        func look(_ model: SpeechStatus.Model?, age: TimeInterval = 1, access: Bool = true, linked: Bool = true) -> VoicePillLook {
+            .resting(access: access, linked: linked, speech: model.map { SpeechStatus(model: $0, since: now.addingTimeInterval(-age)) }, now: now)
+        }
+        XCTAssertEqual(look(.ready), .ready)
+        XCTAssertEqual(look(nil), .ready, "an app that said nothing yet does not gray the pill")
+        XCTAssertEqual(look(.loading), .loading)
+        XCTAssertEqual(look(.loading, age: SpeechStatus.longestLoad + 1), .ready, "the shimmer ends when the app is gone")
+        XCTAssertEqual(look(.missing), .waiting)
+        XCTAssertEqual(look(.ready, access: false), .waiting)
+        XCTAssertEqual(look(.ready, linked: false), .waiting)
+    }
+
+    func testADictationStartsInPlaceOnlyWhileTheMicrophoneIsHeld() throws {
+        let now = Date()
+        var status = SpeechStatus(model: .ready, since: now, readyUntil: now.addingTimeInterval(60))
+        XCTAssertTrue(status.startsInPlace(now: now))
+        XCTAssertFalse(status.startsInPlace(now: now.addingTimeInterval(61)))
+        status.model = .missing
+        XCTAssertFalse(status.startsInPlace(now: now))
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "speech-status-test"))
+        defer { defaults.removePersistentDomain(forName: "speech-status-test") }
+        XCTAssertNil(SpeechStatus.read(defaults))
+        status.write(defaults)
+        XCTAssertEqual(SpeechStatus.read(defaults), status)
+    }
+}
