@@ -42,10 +42,17 @@ pub fn render(devices: &Entity<Devices>, window: &mut Window, cx: &mut App) -> O
     );
     let scroll = ui::scroll_handle(hook::id("devices", "sheet.place"), window, cx);
     let trap = devices.read(cx).focus.trap(cx);
-    let new_comparison = devices.read(cx).focus.confirmation.replace(false);
-    // Each new number starts on Cancel, even if Pair had focus on an earlier try.
+    // Remove Device asks in the last row, which a long sheet keeps below its edge.
+    let asked = window.use_keyed_state(hook::id("devices", "sheet.asked"), cx, |_, _| false);
+    let asking = devices.read(cx).forgetting;
+    if *asked.read(cx) != asking {
+        asked.update(cx, |asked, _| *asked = asking);
+        if asking {
+            scroll.scroll_to_bottom();
+        }
+    }
     let opened = window.use_keyed_state(hook::id("devices", "sheet.opened"), cx, |_, _| false);
-    if !*opened.read(cx) || new_comparison {
+    if !*opened.read(cx) {
         opened.update(cx, |opened, _| *opened = true);
         let done = devices.read(cx).focus.get(focus::DONE, cx);
         window.defer(cx, move |window, cx| window.focus(&done, cx));

@@ -1,27 +1,22 @@
-//! Add a Device: Nearby | Remote. Nearby lists the phones found on this network; picking one
-//! shows the pairing number both screens must match. Under the list, a QR and an eight-digit
-//! code pair a phone that is not listed. Remote lists the SSH and Tailscale machines and sets
+//! Add a Device: Remote | Online cleanup. Remote lists the SSH and Tailscale machines and sets
 //! one up over SSH, showing each step.
 
 use super::sheet::{self, Page};
 use super::{AddMethod, Devices, Request, focus};
 use crate::device_ssh::Step;
 use crate::hook;
-use crate::theme::{Palette, radius, size, space};
-use crate::ui::{self, Kind, Notice};
+use crate::theme::{Palette, size, space};
+use crate::ui::{self, Kind};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::{
-    AnyElement, App, Bounds, Entity, FontFeatures, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Point, Role, Size, StatefulInteractiveElement, Styled, canvas, div, fill, px,
-    rgb, svg,
+    AnyElement, App, Entity, InteractiveElement, IntoElement, ParentElement, Role,
+    StatefulInteractiveElement, Styled, div, px, svg,
 };
-use hushpen_core::remote::{PairFailure, Pairing, RemoteHost};
+use hushpen_core::remote::RemoteHost;
 use hushpen_store::settings::Transport;
-use std::sync::Arc;
 
-const METHODS: [(AddMethod, &str, &str); 3] = [
-    (AddMethod::Nearby, "nearby", "Nearby"),
+const METHODS: [(AddMethod, &str, &str); 2] = [
     (AddMethod::Remote, "remote", "Remote"),
     (AddMethod::Online, "online", "Online cleanup"),
 ];
@@ -36,11 +31,6 @@ const STEPS: [Step; 6] = [
     Step::Pairing,
 ];
 
-/// The modules of white a scanner needs around a QR code.
-const QUIET_ZONE: usize = 4;
-
-const KEY_HELP: &str = "Pairing saves a key on both devices, which encrypts what they send.";
-
 pub(super) fn render(
     palette: Palette,
     devices: &Entity<Devices>,
@@ -49,23 +39,13 @@ pub(super) fn render(
 ) -> Page {
     let state = devices.read(cx);
     let mut body = vec![methods(palette, devices, method, cx)];
-    let comparing =
-        method == AddMethod::Nearby && matches!(state.pairing, Pairing::Confirming { .. });
-    let failed = matches!(state.pairing, Pairing::Failed(_));
-    // A failed offer shows its reason beside the button that starts a new one.
-    if !(method == AddMethod::Nearby && failed) {
-        body.extend(sheet::notice(palette, state));
-    }
+    body.extend(sheet::notice(palette, state));
     match method {
-        AddMethod::Nearby if comparing => body.extend(compare(palette, devices, cx)),
-        AddMethod::Nearby => body.extend(nearby(palette, devices, cx)),
         AddMethod::Remote => body.extend(remote(palette, devices, cx)),
         AddMethod::Online => body.extend(super::online::body(palette, devices, cx)),
     }
     let online = method == AddMethod::Online;
-    let right = if comparing {
-        vec![cancel(palette, devices, cx), pair(palette, devices, cx)]
-    } else if online {
+    let right = if online {
         super::online::buttons(palette, devices, cx)
     } else {
         vec![sheet::done(palette, devices, cx)]
@@ -75,7 +55,7 @@ pub(super) fn render(
         subtitle: if online {
             "A server you own, or an online cleanup service.".into()
         } else {
-            "Nearby: a phone. Remote: your server. Online cleanup: an API service.".into()
+            "Pick where to look. Hushpen sets up what it finds.".into()
         },
         label: "Add a Device".into(),
         body,
@@ -86,12 +66,12 @@ pub(super) fn render(
     }
 }
 
-/// Nearby and Remote, centered over the groups. Picking the open tab looks again.
+/// Remote and Online cleanup, centered over the groups. Picking the open tab looks again.
 fn methods(palette: Palette, devices: &Entity<Devices>, method: AddMethod, cx: &App) -> AnyElement {
     let chosen = METHODS
         .iter()
         .find(|(each, ..)| *each == method)
-        .map_or("nearby", |(_, key, _)| *key);
+        .map_or("remote", |(_, key, _)| *key);
     let choices = METHODS.map(|(_, key, label)| (key, label));
     let devices = devices.clone();
     let focus = devices.read(cx).focus.get("method", cx);
@@ -113,7 +93,6 @@ fn methods(palette: Palette, devices: &Entity<Devices>, method: AddMethod, cx: &
                 devices.update(cx, |state, cx| {
                     if next == method {
                         match next {
-                            AddMethod::Nearby => state.request(Request::Discover, cx),
                             AddMethod::Remote => state.request(Request::Hosts, cx),
                             AddMethod::Online => state.refresh_models(true, cx),
                         }
@@ -126,85 +105,7 @@ fn methods(palette: Palette, devices: &Entity<Devices>, method: AddMethod, cx: &
         .into_any_element()
 }
 
-/// The phones found on this network, then the QR and the code for a phone that is not listed.
-fn nearby(palette: Palette, devices: &Entity<Devices>, cx: &App) -> Vec<AnyElement> {
-    let state = devices.read(cx);
-    let mut found = Vec::new();
-    for phone in &state.discovered {
-        let key = format!("add.found.{}", phone.device.id);
-        let selected = state
-            .selected_device
-            .as_ref()
-            .is_some_and(|device| device.id == phone.device.id);
-        let hostname = phone.hostname.trim_end_matches('.');
-        let (trailing, detail) = if selected {
-            (
-                ui::value(palette).child("Waiting…").into_any_element(),
-                "Pair on the phone to show the number".to_owned(),
-            )
-        } else {
-            let control = format!("{key}.pair");
-            let (devices, device) = (devices.clone(), phone.device.clone());
-            (
-                ui::button(
-                    palette,
-                    hook::id("devices", &control),
-                    "Pair…",
-                    Kind::Plain,
-                    Some(&state.focus.get(&control, cx)),
-                    !state.busy,
-                    move |_, cx| {
-                        devices.update(cx, |state, cx| {
-                            state.selected_device = Some(device.clone());
-                            cx.emit(Request::SelectNearby(device.id.clone()));
-                            cx.notify();
-                        })
-                    },
-                )
-                .into_any_element(),
-                format!("Found on this network · {hostname}"),
-            )
-        };
-        found.push(device_line(
-            palette,
-            &key,
-            IconName::Smartphone,
-            phone.device.name.clone(),
-            detail,
-            trailing,
-        ));
-    }
-    if found.is_empty() {
-        let devices = devices.clone();
-        let again = ui::button(
-            palette,
-            hook::id("devices", "discover"),
-            "Search Again",
-            Kind::Plain,
-            Some(&state.focus.get("discover", cx)),
-            !state.busy,
-            move |_, cx| devices.update(cx, |state, cx| state.request(Request::Discover, cx)),
-        );
-        found.push(ui::notice_row(
-            palette,
-            hook::id("devices", "add.found.empty"),
-            "No phones found.".into(),
-            Notice::Info,
-            Some(again.into_any_element()),
-        ));
-    }
-    vec![
-        sheet::section(
-            palette,
-            "add.found",
-            found,
-            Some("Open Server mode in Hushpen on the phone, and it appears in this list.".into()),
-        ),
-        fallback(palette, devices, cx),
-    ]
-}
-
-/// A found phone or a server: its icon, its name over where it was found, and an action.
+/// A machine: its icon, its name over where it was found, and an action.
 fn device_line(
     palette: Palette,
     key: &str,
@@ -225,260 +126,6 @@ fn device_line(
         ))
         .child(trailing)
         .into_any_element()
-}
-
-/// The QR and the code, always under the list. A failed or finished offer says why and offers
-/// a new one.
-fn fallback(palette: Palette, devices: &Entity<Devices>, cx: &App) -> AnyElement {
-    let state = devices.read(cx);
-    let rows = match &state.pairing {
-        Pairing::Offered { .. } if !state.qr.is_empty() => {
-            vec![qr_row(palette, devices, cx), code_row(palette, devices, cx)]
-        }
-        Pairing::Failed(failure) => {
-            let text = state.notice.clone().unwrap_or_else(|| match failure {
-                PairFailure::Expired => "The code expired. Show a new one.".into(),
-                _ => "The code stopped working. Show a new one.".into(),
-            });
-            let devices = devices.clone();
-            let again = ui::button(
-                palette,
-                hook::id("devices", "offer"),
-                "Show New Code",
-                Kind::Plain,
-                Some(&state.focus.get("offer", cx)),
-                !state.busy,
-                move |window, cx| {
-                    devices.update(cx, |state, cx| {
-                        state.request(
-                            Request::Offer {
-                                host: String::new(),
-                            },
-                            cx,
-                        );
-                        window.focus(&state.focus.get(focus::DONE, cx), cx);
-                    })
-                },
-            );
-            vec![ui::notice_row(
-                palette,
-                hook::id("devices", "add.code.failed"),
-                text,
-                Notice::Failure,
-                Some(again.into_any_element()),
-            )]
-        }
-        _ => vec![ui::notice_row(
-            palette,
-            hook::id("devices", "add.code.wait"),
-            "Getting the code ready…".into(),
-            Notice::Info,
-            None,
-        )],
-    };
-    sheet::section(palette, "add.code", rows, Some(KEY_HELP.into()))
-}
-
-/// The QR beside where to scan it, and how long and how often it works.
-fn qr_row(palette: Palette, devices: &Entity<Devices>, cx: &App) -> AnyElement {
-    let state = devices.read(cx);
-    let minutes = state.offer_minutes().unwrap_or(1).max(1);
-    let expiry = format!(
-        "It works once, for {minutes} {}.",
-        if minutes == 1 { "minute" } else { "minutes" }
-    );
-    let tries = format!(
-        "{} {} left.",
-        state.tries_left,
-        if state.tries_left == 1 {
-            "try"
-        } else {
-            "tries"
-        }
-    );
-    ui::row(palette)
-        .id(hook::id("devices", "add.code.row"))
-        .test_support()
-        .gap(px(space::LG))
-        .py(px(space::MD))
-        .child(qr(state.qr.clone()))
-        .child(
-            ui::text_column()
-                .gap(px(space::XS))
-                .child(ui::title(palette).child("Phone not listed? Scan this."))
-                .child(ui::secondary(palette).child("On the phone: Devices, Pair a Desktop."))
-                .child(
-                    ui::secondary(palette)
-                        .id(hook::id("devices", "add.code.expiry"))
-                        .test_support()
-                        .aria_label(expiry.clone())
-                        .child(expiry),
-                )
-                .child(
-                    ui::secondary(palette)
-                        .id(hook::id("devices", "add.code.tries"))
-                        .test_support()
-                        .aria_label(tries.clone())
-                        .child(tries),
-                ),
-        )
-        .into_any_element()
-}
-
-/// The eight digits to type on the phone, in two groups of four.
-fn code_row(palette: Palette, devices: &Entity<Devices>, cx: &App) -> AnyElement {
-    let code = devices.read(cx).code.clone();
-    let shown = match code.len() {
-        8 => format!("{} {}", &code[..4], &code[4..]),
-        _ => code,
-    };
-    ui::labeled_row(
-        palette,
-        hook::id("devices", "add.offer"),
-        "Or type the code",
-        Some("On the phone: Pair a Desktop, Type Code".into()),
-        ui::value(palette)
-            .id(hook::id("devices", "code"))
-            .test_support()
-            .aria_label(shown.clone())
-            .text_color(palette.label)
-            .font_weight(FontWeight::SEMIBOLD)
-            .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
-            .child(shown),
-    )
-}
-
-/// The number both screens show, under the phone that is pairing.
-fn compare(palette: Palette, devices: &Entity<Devices>, cx: &App) -> Vec<AnyElement> {
-    let state = devices.read(cx);
-    let Pairing::Confirming {
-        number,
-        computer_name,
-        local_confirmed,
-        ..
-    } = &state.pairing
-    else {
-        return Vec::new();
-    };
-    let shown = if number.len() == 6 {
-        format!("{} {}", &number[..3], &number[3..])
-    } else {
-        number.clone()
-    };
-    let detail = if *local_confirmed {
-        "Waiting for you to tap Pair on the phone"
-    } else {
-        "Compare the numbers, then tap Pair on both"
-    }
-    .to_owned();
-    let line = device_line(
-        palette,
-        "add.pairing",
-        IconName::Smartphone,
-        computer_name.clone(),
-        detail,
-        ui::value(palette).child("Pairing…").into_any_element(),
-    );
-    let big = ui::row(palette)
-        .id(hook::id("devices", "add.number.row"))
-        .test_support()
-        .flex_col()
-        .gap(px(space::SM))
-        .py(px(space::LG))
-        .child(
-            div()
-                .id(hook::id("devices", "number"))
-                .test_support()
-                .aria_label(shown.clone())
-                .text_size(px(size::PAIRING_NUMBER))
-                .font_weight(FontWeight::SEMIBOLD)
-                .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
-                .text_color(palette.label)
-                .child(shown),
-        )
-        .child(ui::secondary(palette).child("Must match the number on the phone."))
-        .into_any_element();
-    vec![
-        sheet::section(palette, "add.pairing.group", vec![line], None),
-        sheet::section(palette, "add.number", vec![big], Some(KEY_HELP.into())),
-    ]
-}
-
-fn cancel(palette: Palette, devices: &Entity<Devices>, cx: &App) -> AnyElement {
-    let state = devices.read(cx);
-    let devices = devices.clone();
-    ui::button(
-        palette,
-        hook::id("devices", "cancelPairing"),
-        "Cancel",
-        Kind::Plain,
-        Some(&state.focus.get(focus::DONE, cx)),
-        true,
-        move |_, cx| devices.update(cx, |state, cx| state.confirm(false, cx)),
-    )
-    .into_any_element()
-}
-
-/// Pair on this computer. It turns off after the tap, while the phone's answer is awaited.
-fn pair(palette: Palette, devices: &Entity<Devices>, cx: &App) -> AnyElement {
-    let state = devices.read(cx);
-    let waiting = matches!(
-        state.pairing,
-        Pairing::Confirming {
-            local_confirmed: true,
-            ..
-        }
-    );
-    let devices = devices.clone();
-    ui::button(
-        palette,
-        hook::id("devices", "pair"),
-        "Pair",
-        Kind::Default,
-        Some(&state.focus.get("pair", cx)),
-        !waiting,
-        move |_, cx| devices.update(cx, |state, cx| state.confirm(true, cx)),
-    )
-    .into_any_element()
-}
-
-/// The QR code of a pairing offer, in whole pixels per module, about `PAIRING_CODE` on a side.
-fn qr(modules: Vec<Vec<bool>>) -> impl IntoElement {
-    let side = modules.len() + 2 * QUIET_ZONE;
-    let cell = (size::PAIRING_CODE / side as f32).floor().max(2.0);
-    // Scanners read dark modules on white only, so the code keeps these colors in both
-    // appearances.
-    div()
-        .id(hook::id("devices", "qr"))
-        .test_support()
-        .role(Role::Image)
-        .aria_label("Pairing code")
-        .flex_none()
-        .size(px(cell * side as f32))
-        .rounded(px(radius::BUTTON))
-        .bg(rgb(0xffffff))
-        .child(
-            canvas(
-                |_, _, _| (),
-                move |bounds, _, window, _| {
-                    for (y, row) in modules.iter().enumerate() {
-                        for (x, dark) in row.iter().enumerate() {
-                            if *dark {
-                                let origin = Point::new(
-                                    bounds.origin.x + px((x + QUIET_ZONE) as f32 * cell),
-                                    bounds.origin.y + px((y + QUIET_ZONE) as f32 * cell),
-                                );
-                                window.paint_quad(fill(
-                                    Bounds::new(origin, Size::new(px(cell), px(cell))),
-                                    rgb(0x000000),
-                                ));
-                            }
-                        }
-                    }
-                },
-            )
-            .size_full(),
-        )
 }
 
 /// The SSH target of a machine: its alias, else its address.

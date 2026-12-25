@@ -12,7 +12,7 @@ use gpui_kit::{
     AnyElement, App, Entity, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
     px,
 };
-use hushpen_core::remote::{DeviceKind, UnloadKind, UnloadRule, allowed_rules};
+use hushpen_core::remote::{UnloadKind, UnloadRule, allowed_rules};
 use hushpen_store::settings::{RemoteDevice, Transport};
 
 /// The idle times the pop-up offers, as in the Engine settings.
@@ -31,10 +31,8 @@ pub(super) fn render(
     let name = device.device.name.clone();
     let mut body = Vec::new();
     body.extend(sheet::notice(palette, state));
-    if device.device.kind == DeviceKind::Server {
-        body.push(server::in_memory(palette, devices, device, cx));
-        body.extend(server::run_on_section(palette, devices, device, cx));
-    }
+    body.push(server::in_memory(palette, devices, device, cx));
+    body.extend(server::run_on_section(palette, devices, device, cx));
     body.push(unload_section(palette, devices, device, cx));
     body.push(facts(palette, devices, device, cx));
     body.push(rename(palette, devices, device, cx));
@@ -65,23 +63,20 @@ pub(super) fn render(
         )
         .into_any_element()
     });
-    let mut right = Vec::new();
-    if device.device.kind == DeviceKind::Server {
+    let share = {
         let (devices, id) = (devices.clone(), id.to_owned());
-        right.push(
-            ui::button(
-                palette,
-                hook::id("devices", "share"),
-                "Share…",
-                Kind::Plain,
-                Some(&state.focus.get("share", cx)),
-                !state.busy,
-                move |window, cx| devices.update(cx, |state, cx| state.open_share(&id, window, cx)),
-            )
-            .into_any_element(),
-        );
-    }
-    right.push(sheet::done(palette, devices, cx));
+        ui::button(
+            palette,
+            hook::id("devices", "share"),
+            "Share…",
+            Kind::Plain,
+            Some(&state.focus.get("share", cx)),
+            !state.busy,
+            move |window, cx| devices.update(cx, |state, cx| state.open_share(&id, window, cx)),
+        )
+        .into_any_element()
+    };
+    let right = vec![share, sheet::done(palette, devices, cx)];
     Some(Page {
         title: name.clone(),
         subtitle: about(device),
@@ -94,17 +89,13 @@ pub(super) fn render(
 
 /// What the device is and how this computer reaches it, such as "Linux server · through SSH".
 fn about(device: &RemoteDevice) -> String {
-    let kind = match device.device.kind {
-        DeviceKind::Phone => "phone",
-        DeviceKind::Server | DeviceKind::ThisComputer => "server",
-    };
     let way = match device.transport {
         Transport::Lan => "on this network",
         Transport::Tailscale => "on Tailscale",
         Transport::Ssh { tunnel: true, .. } => "through SSH",
         Transport::Ssh { .. } => "added over SSH",
     };
-    format!("{} {kind} · {way}", device.device.os.name())
+    format!("{} server · {way}", device.device.os.name())
 }
 
 fn rule_label(kind: UnloadKind) -> &'static str {
@@ -112,7 +103,6 @@ fn rule_label(kind: UnloadKind) -> &'static str {
         UnloadKind::KeepLoaded => "Keep in memory",
         UnloadKind::AfterIdle => "Unload when idle",
         UnloadKind::WhenMemoryLow => "Unload when memory is low",
-        UnloadKind::WhileServerModeOpen => "Only while Server mode is open",
     }
 }
 
@@ -134,23 +124,19 @@ fn unload_section(
 ) -> AnyElement {
     let state = devices.read(cx);
     let rule = device.unload_rule;
-    let server = device.device.kind == DeviceKind::Server;
     let footer = Some(
         "The list of devices says \u{201c}Models unloaded\u{201d} after this happens.".to_owned(),
     );
-    // On a server, Load before you speak takes the place of Keep in memory (D-59).
-    let mut rows = Vec::new();
-    if server {
-        rows.push(server::keep_row(palette, devices, device, cx));
-        if rule == UnloadRule::KeepLoaded {
-            rows.extend(server::kept_rows(palette, devices, cx));
-            return sheet::section(palette, "detail.unload", rows, footer);
-        }
+    // Load before you speak takes the place of Keep in memory (D-59).
+    let mut rows = vec![server::keep_row(palette, devices, device, cx)];
+    if rule == UnloadRule::KeepLoaded {
+        rows.extend(server::kept_rows(palette, devices, cx));
+        return sheet::section(palette, "detail.unload", rows, footer);
     }
     let allowed: Vec<UnloadKind> = allowed_rules(device.device.os)
         .iter()
         .copied()
-        .filter(|kind| !server || *kind != UnloadKind::KeepLoaded)
+        .filter(|kind| *kind != UnloadKind::KeepLoaded)
         .collect();
     let id = device.device.id.clone();
     let menu = (state.menu == Some(Picker::Rule)).then(|| {
@@ -165,7 +151,6 @@ fn unload_section(
                         _ => UnloadRule::AfterIdle(DEFAULT_IDLE),
                     },
                     UnloadKind::WhenMemoryLow => UnloadRule::WhenMemoryLow,
-                    UnloadKind::WhileServerModeOpen => UnloadRule::WhileServerModeOpen,
                 };
                 let (devices, id) = (devices.clone(), id.clone());
                 menu.option(

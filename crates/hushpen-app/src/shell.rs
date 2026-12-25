@@ -1046,6 +1046,11 @@ impl Shell {
                     .as_ref()
                     .and_then(|updater| updater::banner(updater, cx)),
             )
+            .children(
+                self.devices
+                    .as_ref()
+                    .and_then(|devices| crate::devices::panel::removed_banner(devices, cx)),
+            )
             .child(
                 div()
                     .id(hook::id("content", "scroll"))

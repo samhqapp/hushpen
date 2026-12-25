@@ -3867,7 +3867,6 @@ dependencies = [
  "log",
  "minisign-verify",
  "objc2-foundation 0.3.2",
- "qrcode",
  "raw-window-handle",
  "rcgen",
  "rfd",

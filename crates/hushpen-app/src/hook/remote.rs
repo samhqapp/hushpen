@@ -4,7 +4,7 @@ use super::{register_action, set_state_section};
 use crate::{remote_jobs, storage::Storage};
 use gpui_kit::App;
 use hushpen_core::os::Os;
-use hushpen_core::remote::{Device, DeviceKind, Serves, UnloadRule};
+use hushpen_core::remote::{Device, Serves, UnloadRule};
 use hushpen_store::settings::{RemoteDevice, Transport};
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -74,7 +74,6 @@ pub fn attach(cx: &mut App, storage: Rc<Storage>) {
                         device: Device {
                             id: id.clone(),
                             name,
-                            kind: DeviceKind::Server,
                             os: Os::Linux,
                             serves: Serves {
                                 speech: true,

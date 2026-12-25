@@ -266,6 +266,10 @@ pub fn phone_voices(physical_memory_bytes: u64) -> Vec<&'static ModelEntry> {
     embedded()
         .voice
         .iter()
+        // The ARM phone weights peak at 800 MB even when the Mac catalog uses smaller weights.
+        .filter(|entry| {
+            entry.id != crate::kokoro::MODEL_ID || memory >= 800_000_000 * PHONE_MEMORY_FACTOR
+        })
         .filter(|entry| fits_phone(entry, memory))
         .collect()
 }

@@ -5,9 +5,7 @@ use crate::{Error, Result};
 use hushpen_core::endpoint::check_url;
 use hushpen_core::online::EndpointProvider;
 use hushpen_core::os::Os;
-use hushpen_core::remote::{
-    Device, DeviceKind, ModelKind, ONLINE, Route, Serves, THIS_COMPUTER, UnloadRule,
-};
+use hushpen_core::remote::{Device, ModelKind, ONLINE, Route, Serves, THIS_COMPUTER, UnloadRule};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
@@ -273,13 +271,14 @@ impl RemoteDevice {
         json!({
             "id": self.device.id,
             "name": self.device.name,
-            "kind": match self.device.kind { DeviceKind::Phone => "phone", DeviceKind::Server => "server", DeviceKind::ThisComputer => "thisComputer" },
+            // Every device is a server. Older builds read the list only with this field.
+            "kind": "server",
             "os": match self.device.os { Os::Mac => "macos", Os::Linux => "linux", Os::Windows => "windows", Os::Ios => "ios", Os::Android => "android" },
             "serves": { "speech": self.device.serves.speech, "cleanup": self.device.serves.cleanup },
             "address": self.address,
             "staticPublicKey": self.static_public_key.to_vec(),
             "transport": match &self.transport { Transport::Lan => json!({"kind":"lan"}), Transport::Tailscale => json!({"kind":"tailscale"}), Transport::Ssh{host, tunnel} => json!({"kind":"ssh","host":host,"tunnel":tunnel}) },
-            "unloadRule": match self.unload_rule { UnloadRule::KeepLoaded => json!({"kind":"keepLoaded"}), UnloadRule::AfterIdle(minutes) => json!({"kind":"afterIdle","minutes":minutes}), UnloadRule::WhenMemoryLow => json!({"kind":"whenMemoryLow"}), UnloadRule::WhileServerModeOpen => json!({"kind":"whileServerModeOpen"}) },
+            "unloadRule": match self.unload_rule { UnloadRule::KeepLoaded => json!({"kind":"keepLoaded"}), UnloadRule::AfterIdle(minutes) => json!({"kind":"afterIdle","minutes":minutes}), UnloadRule::WhenMemoryLow => json!({"kind":"whenMemoryLow"}) },
             "speechModel": self.speech_model,
         })
     }
@@ -298,11 +297,9 @@ impl RemoteDevice {
         {
             return None;
         }
-        let kind = match text("kind")? {
-            "phone" => DeviceKind::Phone,
-            "server" => DeviceKind::Server,
-            _ => return None,
-        };
+        if text("kind")? != "server" {
+            return None;
+        }
         let os = match text("os")? {
             "macos" => Os::Mac,
             "linux" => Os::Linux,
@@ -355,12 +352,12 @@ impl RemoteDevice {
         };
         let unload = fields.get("unloadRule")?;
         let unload_rule = match unload.get("kind")?.as_str()? {
-            "keepLoaded" => UnloadRule::KeepLoaded,
+            // The second name is the Server mode rule of phones, which some files hold (#186).
+            "keepLoaded" | "whileServerModeOpen" => UnloadRule::KeepLoaded,
             "afterIdle" => {
                 UnloadRule::AfterIdle(u32::try_from(unload.get("minutes")?.as_u64()?).ok()?)
             }
             "whenMemoryLow" => UnloadRule::WhenMemoryLow,
-            "whileServerModeOpen" => UnloadRule::WhileServerModeOpen,
             _ => return None,
         };
         if !unload_rule.allowed_on(os) {
@@ -370,7 +367,6 @@ impl RemoteDevice {
             device: Device {
                 id: id.to_owned(),
                 name: name.to_owned(),
-                kind,
                 os,
                 serves,
             },
@@ -494,6 +490,51 @@ fn routes_json(routes: &Routes) -> Value {
 
 pub(super) fn sanitize_routes(value: &Value) -> Option<Value> {
     Some(routes_json(&parse_routes(value)?))
+}
+
+/// Phones no longer run models for a computer (#186). Takes the phones of a stored file out of
+/// its devices and routes, and keeps their names in `remote.removedPhones` for one notice. A
+/// route that only phones served goes back to this computer, so dictation keeps working.
+pub(super) fn drop_phones(stored: &mut Map<String, Value>) {
+    let Some(devices) = stored
+        .get_mut("remote.devices")
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    let (phones, servers): (Vec<Value>, Vec<Value>) = std::mem::take(devices)
+        .into_iter()
+        .partition(|device| device["kind"] == "phone");
+    *devices = servers;
+    if phones.is_empty() {
+        return;
+    }
+    let local = stored.get("remote.noLocalModels").and_then(Value::as_bool) != Some(true);
+    if let Some(routes) = stored.get_mut("remote.routes") {
+        for key in ["speech", "cleanup"] {
+            let Some(ids) = routes.get_mut(key).and_then(Value::as_array_mut) else {
+                continue;
+            };
+            let before = ids.len();
+            ids.retain(|id| !phones.iter().any(|phone| phone["id"] == *id));
+            if local && ids.is_empty() && before > 0 {
+                ids.push(THIS_COMPUTER.into());
+            }
+        }
+    }
+    let removed = stored
+        .entry("remote.removedPhones")
+        .or_insert_with(|| json!([]));
+    if let Some(removed) = removed.as_array_mut() {
+        removed.extend(phones.iter().map(|phone| {
+            json!(
+                phone["name"]
+                    .as_str()
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or("a phone")
+            )
+        }));
+    }
 }
 
 pub(super) fn normalize_routes(values: &mut Map<String, Value>) {

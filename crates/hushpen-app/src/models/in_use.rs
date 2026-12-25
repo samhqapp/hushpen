@@ -761,7 +761,6 @@ fn server_rows(
         UnloadRule::KeepLoaded => "Always loaded".to_owned(),
         UnloadRule::AfterIdle(count) => format!("Unloads after {} idle", minutes(count.into())),
         UnloadRule::WhenMemoryLow => "Unloads when memory is low".to_owned(),
-        UnloadRule::WhileServerModeOpen => "Loaded while Server mode is open".to_owned(),
     };
     vec![
         fact(

@@ -554,6 +554,12 @@ fn the_voice_models_are_kokoro_and_phonon_and_a_phone_gets_those_that_fit() {
     assert_eq!(ids(phone_voices(900_000_000)), [phonon]);
     // An unknown memory counts as 2.1 GB, which is too little for Kokoro.
     assert_eq!(ids(phone_voices(0)), [phonon]);
+    let minimum = match PROCESSOR {
+        "x86_64" => 2_520_000_000,
+        _ => 2_400_000_000,
+    };
+    assert_eq!(ids(phone_voices(minimum - 1)), [phonon]);
+    assert_eq!(ids(phone_voices(minimum)), [kokoro, phonon]);
     assert_eq!(ids(phone_voices(8_000_000_000)), [kokoro, phonon]);
 }
 
