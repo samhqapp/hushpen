@@ -6,7 +6,10 @@ use crate::x11util::{fail, intern, with_x11};
 use hushpen_core::meeting::pipewire::{self, Graph};
 use hushpen_core::meeting::{Probe, Program, Snapshot, needs_titles};
 use std::collections::BTreeMap;
+use std::io::Read as _;
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, Window};
 use x11rb::rust_connection::RustConnection;
@@ -15,6 +18,8 @@ use x11rb::rust_connection::RustConnection;
 const LOOK_EVERY: Duration = Duration::from_secs(3);
 /// How long it rests after `pw-dump` is missing or finds no server.
 const RETRY: Duration = Duration::from_secs(30);
+/// A wedged PipeWire daemon must never stall the UI or probe thread.
+const PW_DUMP_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 pub struct LinuxProbe {
@@ -36,20 +41,60 @@ impl Probe for LinuxProbe {
     }
 }
 
-// shortcut: no time limit on pw-dump, add one if a look ever hangs while sound still works.
-pub fn graph() -> Option<Graph> {
-    let run = Command::new("pw-dump")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output();
-    match run {
-        Ok(run) if run.status.success() => pipewire::read(&run.stdout),
-        Ok(_) => None,
-        Err(error) => {
-            log::debug!("pw-dump did not run: {error}");
-            None
-        }
+/// Whether PipeWire and `pw-dump` are reachable. Once seen, stays true; if missing (for example
+/// while PipeWire starts after login), checks again after [`RETRY`].
+pub fn supported() -> bool {
+    static STATE: Mutex<Option<(bool, Instant)>> = Mutex::new(None);
+    let mut state = STATE.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((yes, at)) = *state
+        && (yes || at.elapsed() < RETRY)
+    {
+        return yes;
     }
+    let yes = graph().is_some();
+    *state = Some((yes, Instant::now()));
+    yes
+}
+
+/// Runs `command` and returns its stdout if it succeeds within `timeout`. Drains stdout on a
+/// reader thread so large dumps cannot fill the pipe buffer, and kills the child on timeout.
+fn output_with_timeout(mut command: Command, timeout: Duration) -> Option<Vec<u8>> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdout = child.stdout.take()?;
+    let (tx, rx) = mpsc::channel();
+    let Ok(reader) = std::thread::Builder::new()
+        .name("hushpen-pw-dump".into())
+        .spawn(move || {
+            let mut bytes = Vec::new();
+            let result = stdout.read_to_end(&mut bytes).map(|_| bytes);
+            let _ = tx.send(result);
+        })
+    else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    };
+    let bytes = match rx.recv_timeout(timeout) {
+        Ok(Ok(bytes)) => bytes,
+        _ => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+    };
+    let status = child.wait().ok()?;
+    let _ = reader.join();
+    status.success().then_some(bytes)
+}
+
+pub fn graph() -> Option<Graph> {
+    let bytes = output_with_timeout(Command::new("pw-dump"), PW_DUMP_TIMEOUT)?;
+    pipewire::read(&bytes)
 }
 
 fn look(graph: &Graph) -> Snapshot {
@@ -122,10 +167,25 @@ fn programs(graph: &Graph, tree: &Tree, own: u32) -> Vec<Program> {
         .collect()
 }
 
+/// Whether an X11 `WM_CLASS` property belongs to `binary` (for sandboxed browsers whose PID is
+/// hidden). Strips packaging suffixes such as `-bin`, `-esr`, `-browser`, and `-stable`.
+fn wm_class_matches(class: &str, binary: &str) -> bool {
+    let class = class.to_ascii_lowercase();
+    let binary = binary.to_ascii_lowercase();
+    let stem = binary
+        .strip_suffix("-bin")
+        .or_else(|| binary.strip_suffix("-esr"))
+        .or_else(|| binary.strip_suffix("-browser"))
+        .or_else(|| binary.strip_suffix("-stable"))
+        .or_else(|| binary.strip_suffix("-beta"))
+        .or_else(|| binary.strip_suffix("-nightly"))
+        .unwrap_or(&binary);
+    !stem.is_empty() && (class.contains(&binary) || class.contains(stem))
+}
+
 /// The titles of the windows of a program: those of its process, or those whose class names it,
 /// for a program in a sandbox.
 fn titles(tree: &mut Tree, binary: &str, process: u32) -> Vec<String> {
-    let binary = binary.to_lowercase();
     with_x11(|conn, _, root| {
         let atom = |name: &[u8]| intern(conn, name);
         let (list, pid) = (atom(b"_NET_CLIENT_LIST")?, atom(b"_NET_WM_PID")?);
@@ -150,11 +210,7 @@ fn titles(tree: &mut Tree, binary: &str, process: u32) -> Vec<String> {
                     AtomEnum::WM_CLASS.into(),
                     AtomEnum::STRING.into(),
                 )
-                .is_some_and(|class| {
-                    String::from_utf8_lossy(&class)
-                        .to_lowercase()
-                        .contains(&binary)
-                })
+                .is_some_and(|class| wm_class_matches(&String::from_utf8_lossy(&class), binary))
             };
             if ours || named() {
                 let title = read(conn, window, name, utf8)
@@ -321,5 +377,40 @@ mod tests {
         add_with_parents(&mut tree, own);
         assert!(tree.processes.len() > 1);
         assert!(tree.is_under(own, own));
+    }
+
+    #[test]
+    fn wm_class_matches_sandboxed_browser_binary_suffixes() {
+        assert!(wm_class_matches("Navigator\0firefox\0", "firefox-bin"));
+        assert!(wm_class_matches("Navigator\0firefox\0", "firefox-esr"));
+        assert!(wm_class_matches(
+            "vivaldi-stable\0Vivaldi-stable\0",
+            "vivaldi-bin"
+        ));
+        assert!(wm_class_matches(
+            "chromium\0Chromium\0",
+            "chromium-browser"
+        ));
+        assert!(wm_class_matches(
+            "google-chrome\0Google-chrome\0",
+            "google-chrome-stable"
+        ));
+        assert!(!wm_class_matches("Navigator\0firefox\0", "chrome"));
+    }
+
+    #[test]
+    fn command_timeout_kills_a_hung_process_and_reads_a_fast_one() {
+        let mut fast = Command::new("sh");
+        fast.args(["-c", "printf '[]'"]);
+        assert_eq!(
+            output_with_timeout(fast, Duration::from_secs(2)).as_deref(),
+            Some(&b"[]"[..])
+        );
+
+        let mut slow = Command::new("sh");
+        slow.args(["-c", "exec sleep 30"]);
+        let started = Instant::now();
+        assert_eq!(output_with_timeout(slow, Duration::from_millis(150)), None);
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 }
