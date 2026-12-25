@@ -956,6 +956,11 @@ impl Shell {
         cx: &mut App,
     ) -> impl IntoElement {
         let view = self.active;
+        let quick = self
+            .settings
+            .as_ref()
+            .filter(|_| view == View::Home)
+            .map(|settings| settings::quick(settings, self.dictation.as_ref(), cx));
         let body = match (
             &self.mic,
             &self.models,
@@ -974,6 +979,7 @@ impl Shell {
                             .as_ref()
                             .map(|dictation| dictation::panel::render(dictation, shell, false, cx)),
                     )
+                    .children(quick)
                     .child(home.clone())
                     .into_any_element(),
                 None => placeholder(view, palette).into_any_element(),
@@ -1025,7 +1031,9 @@ impl Shell {
                 }
                 page.child(match &self.settings {
                     Some(settings) => {
-                        settings::render(settings, self.shortcuts.as_ref(), cx).into_any_element()
+                        let shortcuts = self.shortcuts.as_ref();
+                        settings::render(settings, shortcuts, self.dictation.as_ref(), cx)
+                            .into_any_element()
                     }
                     None => placeholder(view, palette).into_any_element(),
                 })

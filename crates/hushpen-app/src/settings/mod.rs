@@ -29,7 +29,7 @@ pub(crate) use ai::AiStatus;
 pub use data_folder::{MoveState, move_sheet};
 use login::LoginCache;
 pub use login::LoginToggle;
-pub(crate) use panel::{model_controls, render, search_field};
+pub(crate) use panel::{model_controls, quick, render, search_field};
 
 impl gpui_kit::EventEmitter<crate::views::View> for Settings {}
 pub(crate) use prompt::render as prompt_sheet;
@@ -79,7 +79,10 @@ pub(crate) mod slots {
     pub const NOTES: usize = 40;
     pub const MEETINGS: usize = 41;
     pub const MEETINGS_IGNORED: usize = 42;
-    pub const COUNT: usize = 43;
+    /// The button of the notice about the last change.
+    pub const NOTICE: usize = 43;
+    pub const QUICK_MODEL: usize = 44;
+    pub const COUNT: usize = 45;
     /// The options of the open picker. One picker is open at a time, so they share a pool.
     pub const OPTIONS: usize = 12;
 }
@@ -538,7 +541,8 @@ impl Settings {
         if row.advanced() && !self.storage.advanced_open(self.page.key()) {
             self.toggle_advanced(cx);
         }
-        self.reveal = Some(row);
+        // The language leads its page, above the list this scrolls to.
+        self.reveal = (row != search::RowId::Language).then_some(row);
         cx.notify();
     }
 
@@ -648,5 +652,7 @@ mod endpoint_tests;
 mod list_tests;
 #[cfg(test)]
 mod prompt_tests;
+#[cfg(test)]
+mod quick_tests;
 #[cfg(test)]
 mod tests;

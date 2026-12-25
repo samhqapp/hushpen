@@ -39,6 +39,8 @@ pub enum RowId {
     ReadAloud,
     CleanSelection,
     ResetShortcuts,
+    /// The page shows it in the Dictation group above the list, so only a search draws it.
+    Language,
     Microphone,
     InputGain,
     Enhance,
@@ -216,6 +218,13 @@ pub static ROWS: &[RowMeta] = &[
         "updates.shareUsage",
         "Share anonymous usage",
         &["privacy", "telemetry", "analytics", "statistics"],
+    ),
+    RowMeta::new(
+        Language,
+        Recording,
+        "dictation.language",
+        "Language",
+        &["spoken", "detect"],
     ),
     // The row keys keep their old section names: they are hook ids that scripts use.
     RowMeta::new(
@@ -724,6 +733,7 @@ mod tests {
             ]
         );
         assert_eq!(keys("blend"), ["readAloud.blend"]);
+        assert_eq!(keys("language"), ["dictation.language", "cleanup.ai"]);
         for alias in ["mute", "silence", "music", "pause"] {
             assert_eq!(keys(alias), ["audio.muteWhileDictating"]);
         }

@@ -5,6 +5,7 @@ use crate::models::{ModelState, Models};
 use gpui_kit::{App, Context, Entity};
 use hushpen_core::catalog::{Catalog, ModelEntry};
 use hushpen_core::endpoint::Preset;
+use hushpen_core::remote::ModelKind::Speech;
 use serde_json::json;
 use std::rc::Rc;
 
@@ -14,6 +15,12 @@ pub struct AiParts {
     pub catalog: &'static Catalog,
     /// Whether the model worker is loading the model right now.
     pub loading: Rc<dyn Fn() -> bool>,
+}
+
+/// See [`Settings::speech_choices`].
+pub(super) struct SpeechChoices {
+    pub current: Option<(String, String)>,
+    pub ready: Vec<(String, String)>,
 }
 
 /// What the cleanup model is doing, for the words under the AI model row.
@@ -41,6 +48,9 @@ impl AiStatus {
 }
 
 const AI_LOADING_POLL: std::time::Duration = std::time::Duration::from_millis(500);
+
+pub(super) const NO_AI_MODEL: &str =
+    "No AI model is available for this computer. Another device can run AI cleanup.";
 
 impl Settings {
     /// Where AI cleanup runs: `local` or `endpoint`.
@@ -138,7 +148,7 @@ impl Settings {
             return;
         }
         let Some(model) = self.ai_model() else {
-            self.notice = Some("No AI model is available for this computer.".into());
+            self.notice = Some(NO_AI_MODEL.into());
             cx.notify();
             return;
         };
@@ -155,6 +165,39 @@ impl Settings {
             }
         }
         self.picker = None;
+        cx.notify();
+    }
+
+    /// The speech model of this computer and the downloaded ones it can change to, as
+    /// `(id, name)`. `None` while a route sends every dictation to another device.
+    pub(super) fn speech_choices(&self, cx: &App) -> Option<SpeechChoices> {
+        let ai = self.ai.as_ref()?;
+        if !self.storage.settings.remote().local_allowed_for(Speech) {
+            return None;
+        }
+        let models = ai.models.read(cx);
+        let named = |row: &crate::models::Row| (row.entry.id.clone(), row.entry.name.clone());
+        Some(SpeechChoices {
+            current: models.usable().map(named),
+            ready: models
+                .rows()
+                .iter()
+                .filter(|row| row.state == ModelState::Ready)
+                .map(named)
+                .collect(),
+        })
+    }
+
+    /// Makes the downloaded model `id` the one a dictation uses.
+    pub fn set_speech_model(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.picker = None;
+        if let Some(ai) = &self.ai {
+            self.notice = ai
+                .models
+                .update(cx, |models, cx| models.select(id, cx))
+                .err()
+                .map(|reason| format!("The speech model could not be changed: {reason}"));
+        }
         cx.notify();
     }
 
