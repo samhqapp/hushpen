@@ -89,8 +89,10 @@ final class PhoneRepository: @unchecked Sendable {
     static func open() async throws -> PhoneRepository {
         try await Task.detached {
             let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-            let sessions = FileManager.default.temporaryDirectory.appendingPathComponent("dictation", isDirectory: true)
-            if FileManager.default.fileExists(atPath: sessions.path) { try FileManager.default.removeItem(at: sessions) }
+            // Recordings that are left when iOS ends the app.
+            for left in [FileManager.default.temporaryDirectory.appendingPathComponent("dictation", isDirectory: true), VoiceDraft.root] where FileManager.default.fileExists(atPath: left.path) {
+                try FileManager.default.removeItem(at: left)
+            }
             let repository = try PhoneRepository(data: base.appendingPathComponent("hushpen", isDirectory: true))
             #if DEBUG
             if let source = ProcessInfo.processInfo.environment["HUSHPEN_TEST_MODEL"] {

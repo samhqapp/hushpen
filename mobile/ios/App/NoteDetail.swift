@@ -275,9 +275,9 @@ private extension Array {
     subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 }
 
-/// Plays the recording of one note.
+/// Plays the recording of one note, or the clip that a voice is made from.
 @Observable @MainActor
-private final class NotePlayer {
+final class NotePlayer {
     private static let rates: [Float] = [1, 1.25, 1.5, 2]
     private(set) var ready = false
     private(set) var playing = false
