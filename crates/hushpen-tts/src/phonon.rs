@@ -104,6 +104,8 @@ const SEEK: usize = BLOCK / 2;
 /// moved by up to [`SEEK`] to where the two waves match best (WSOLA).
 fn stretch(samples: &[f32], speed: f32) -> Vec<f32> {
     let length = (samples.len() as f32 / speed) as usize;
+    // Silence after the end, or the last blocks have nothing to fade from and are left out.
+    let samples = [samples, &[0.0; 2 * BLOCK]].concat();
     let mut out = Vec::with_capacity(length + BLOCK);
     let mut next = 0;
     while out.len() < length {
@@ -112,7 +114,7 @@ fn stretch(samples: &[f32], speed: f32) -> Vec<f32> {
             break;
         };
         let from = place.saturating_sub(SEEK);
-        let to = (place + SEEK).min(samples.len().saturating_sub(BLOCK));
+        let to = (place + SEEK).min(samples.len() - 2 * BLOCK);
         let best = (from..=to)
             .map(|at| {
                 let block = &samples[at..at + BLOCK];
@@ -146,14 +148,13 @@ mod tests {
             .collect();
         for speed in [0.5, 0.8, 1.25, 2.0] {
             let out = stretch(&tone, speed);
-            let seconds = out.len() as f32 / SAMPLE_RATE as f32;
-            assert!((seconds - 2.0 / speed).abs() < 0.05, "{speed}: {seconds} s");
+            assert_eq!(out.len(), (tone.len() as f32 / speed) as usize, "{speed}");
             let rises = out.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
-            let pitch = rises as f32 / seconds;
+            let pitch = rises as f32 * SAMPLE_RATE as f32 / out.len() as f32;
             assert!((pitch - 200.0).abs() < 4.0, "{speed}: {pitch} Hz");
         }
         assert!(stretch(&[], 2.0).is_empty());
-        assert!(stretch(&[0.1; 10], 0.5).len() <= 20);
+        assert_eq!(stretch(&[0.1; 10], 0.5).len(), 20);
     }
 
     #[test]
