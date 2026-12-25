@@ -42,7 +42,9 @@ android {
     }
     signingConfigs {
         getByName("debug") {
-            storeFile = rootProject.layout.buildDirectory.file("signing/debug.keystore").get().asFile
+            // A new machine has no such key. Android then makes its own.
+            val key = rootProject.layout.buildDirectory.file("signing/debug.keystore").get().asFile
+            if (key.exists()) storeFile = key
         }
         if (signingPath.isPresent) {
             create("release") {
