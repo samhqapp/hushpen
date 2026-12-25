@@ -150,7 +150,10 @@ final class FlowUITests: XCTestCase {
         openEditor()
         let field = editor.textFields["editor.first"]
         let q = element("keyboard.key.q", in: editor).frame, a = element("keyboard.key.a", in: editor).frame
-        for (index, point) in [CGPoint(x: a.midX, y: (q.maxY + a.minY) / 2), CGPoint(x: a.minX / 3, y: a.midY)].enumerated() {
+        var gaps = [CGPoint(x: a.midX, y: (q.maxY + a.minY) / 2)]
+        // An iPad has the caps lock key beside the A.
+        if UIDevice.current.userInterfaceIdiom == .phone { gaps.append(CGPoint(x: a.minX / 3, y: a.midY)) }
+        for (index, point) in gaps.enumerated() {
             editor.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x, dy: point.y)).tap()
             let typed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in (field.value as? String)?.count == index + 1 }, object: nil)
             XCTAssertEqual(XCTWaiter().wait(for: [typed], timeout: 5), .completed, "nothing typed at \(point)")
@@ -200,15 +203,34 @@ final class FlowUITests: XCTestCase {
     /// The row of results needs more room: the keyboard grows up, and its last row stays where it was.
     func testTheEmojiSearchFitsInTheKeyboard() {
         openEditor()
-        let space = element("keyboard.space", in: editor), bar = element("keyboard.status", in: editor)
-        let bottom = space.frame.maxY, top = bar.frame.minY
+        let space = element("keyboard.space", in: editor), search = element("keyboard.search", in: editor)
+        let bottom = space.frame.maxY
         element("keyboard.emoji", in: editor).tap()
-        element("keyboard.search", in: editor).tap()
+        let top = search.frame.minY
+        search.tap()
         for key in ["c", "a", "t"] { element("keyboard.key.\(key)", in: editor).tap() }
         XCTAssertTrue(element("keyboard.emoji.🐱", in: editor).waitForExistence(timeout: 5))
         attach(editor, name: "Emoji search", keep: true)
         XCTAssertEqual(space.frame.maxY, bottom, accuracy: 1)
-        XCTAssertLessThan(bar.frame.minY, top - 40)
+        XCTAssertLessThan(search.frame.minY, top - 40)
+        element("keyboard.search.close", in: editor).tap()
+        let low = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in abs(search.frame.minY - top) < 1 }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [low], timeout: 5), .completed, "the field is at \(search.frame.minY) instead of \(top)")
+    }
+
+    /// The keys take their places as the screen begins to turn. They are those of a keyboard that never turned.
+    func testTheKeysAreInPlaceAfterATurn() {
+        openEditor()
+        let space = element("keyboard.space", in: editor), bar = element("keyboard.status", in: editor)
+        let key = space.frame, strip = bar.frame
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let wide = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in space.frame.width > key.width + 50 }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [wide], timeout: 10), .completed)
+        attach(editor, name: "Turned", keep: true)
+        XCUIDevice.shared.orientation = .portrait
+        let same = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in space.frame == key && bar.frame == strip }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [same], timeout: 10), .completed, "\(space.frame) and \(bar.frame) instead of \(key) and \(strip)")
     }
 
     func testLeftHandedSettingMirrorsTheStrip() {

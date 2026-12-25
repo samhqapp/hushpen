@@ -19,6 +19,10 @@ final class KeyboardController: UIInputViewController {
     /// Counts the host's text and cursor notices, so a cursor move shows whether the host answered.
     private var contextEvents = 0
     private var height: NSLayoutConstraint?
+    /// The size of the window that iOS keeps until the screen has turned.
+    private var turning: CGSize?
+    /// The keyboard's ground below that window, where iOS would show black.
+    private let ground = UIView()
     private let dictionary = SystemWords()
     private var suggesting: Task<Void, Never>?
     /// The text before the cursor that shift and the words were last set for.
@@ -94,10 +98,43 @@ final class KeyboardController: UIInputViewController {
     /// iPadOS can give the keyboard the width of an iPhone at any time, so the room decides, never the device.
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
+        if turning != nil, view.superview?.bounds.size != turning { fillWindow() }
         guard view.bounds.width > 0 else { return }
         let screen = view.window?.windowScene?.screen.bounds.size ?? .zero
         model.metrics = .of(width: view.bounds.width, landscape: screen.width > screen.height, pad: traitCollection.userInterfaceIdiom == .pad)
         model.insets = view.safeAreaInsets
+    }
+
+    /// iOS gives the window its new height only after the screen has turned, so the keys would jump then. They take
+    /// their last places as the turn begins.
+    override func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: { [weak self] _ in
+            guard let self, let window = view.superview?.bounds.size, let screen = view.window?.windowScene?.screen.bounds.size else { return }
+            // A keyboard beside the notch ends up with 75 pt free on each side. At first iOS can leave only 45.
+            let width = window.width < screen.width ? min(window.width, screen.width - 150) : window.width
+            turning = window
+            UIView.performWithoutAnimation {
+                self.view.frame = CGRect(x: 0, y: 0, width: width, height: self.model.height)
+                self.ground.backgroundColor = UIColor(Palette.ground)
+                // While it turns, the window is still up to 75 pt away from the screen's edges.
+                self.ground.frame = CGRect(x: -75, y: window.height, width: width + 150, height: max(0, self.model.height - window.height))
+                self.view.insertSubview(self.ground, at: 0)
+                self.view.layoutIfNeeded()
+            }
+        }, completion: { [weak self] _ in
+            let window = self?.turning
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                if let self, window != nil, self.turning == window { self.fillWindow() }
+            }
+        })
+    }
+
+    /// The turn is over.
+    private func fillWindow() {
+        turning = nil
+        ground.removeFromSuperview()
+        if let window = view.superview?.bounds { view.frame = window }
     }
 
     /// iOS keeps the input view of a closed keyboard in memory for good, so it must not hold the keys: 2 to 3 MB each time.
