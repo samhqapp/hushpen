@@ -145,15 +145,14 @@ impl SpeakerLabels {
     }
 }
 
-/// NVIDIA Nemotron 3 Diarization (OpenMDW License 1.1), converted for transcribe.cpp.
+/// NVIDIA Nemotron 3 Diarization (OpenMDW License 1.1), converted for transcribe.cpp, as the
+/// catalog pins it for every platform.
 fn files() -> Vec<ModelFile> {
-    vec![ModelFile {
-        file: MODEL.into(),
-        bytes: 108_664_384,
-        sha256: "8bb6dbb3de10c94f2b413e83e0219f6a7c4a86e3a9be3074e2b46e17b9770028".into(),
-        url: "https://huggingface.co/handy-computer/Nemotron-3-Diarization-gguf/resolve/dfb4385f5adcd8a108821404b787dbf3835b4590/Nemotron-3-Diarization-Q8_0.gguf".into(),
-        replaces: Vec::new(),
-    }]
+    let speakers = &hushpen_core::catalog::embedded().speakers;
+    speakers
+        .iter()
+        .flat_map(|entry| entry.files.clone())
+        .collect()
 }
 
 #[cfg(test)]
@@ -166,6 +165,8 @@ mod tests {
 
     #[test]
     fn the_model_is_a_pinned_download() {
+        assert_eq!(files().len(), 1);
+        assert_eq!(files()[0].file, MODEL);
         for file in files() {
             assert_eq!(file.sha256.len(), 64);
             assert!(file.bytes > 1_000_000);

@@ -306,6 +306,18 @@ fn a_line_takes_the_speaker_who_talks_most_in_it() {
 }
 
 #[test]
+fn a_turn_crosses_the_pipe_and_nothing_else_reads_as_one() {
+    let turn = Turn {
+        span: Span::new(80, 4_160),
+        speaker: 2,
+    };
+    assert_eq!(Turn::from_line(&turn.to_line()), Some(turn));
+    for line in ["turn 1 2", "turn 1 2 3 4", "turn a 2 3", "step 0.5", "done"] {
+        assert_eq!(Turn::from_line(line), None, "{line}");
+    }
+}
+
+#[test]
 fn names_are_one_line_and_an_empty_one_goes_back() {
     assert_eq!(default_name(0), "Speaker 1");
     assert_eq!(clean_name("  Ana\n Ruiz ").as_deref(), Some("Ana Ruiz"));

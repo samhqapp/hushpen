@@ -66,6 +66,8 @@ pub type Transfer =
 pub struct Machine {
     /// Opens a model's source page and its folder.
     pub opener: Rc<dyn Opener>,
+    /// Whether this install can run a speaker model. Without it, none is offered.
+    pub speakers: bool,
 }
 
 /// The slots of [`Row::focus`].
@@ -188,6 +190,7 @@ impl Models {
             .into_iter()
             .chain(offered)
             .chain(&catalog.voice)
+            .chain(catalog.speakers.iter().filter(|_| machine.speakers))
             .map(|entry| Row {
                 entry: entry.clone(),
                 state: ModelState::NotDownloaded,
@@ -265,6 +268,15 @@ impl Models {
         let start = self.rows.partition_point(|row| row.entry.kind < kind);
         let end = self.rows.partition_point(|row| row.entry.kind <= kind);
         (start, &self.rows[start..end])
+    }
+
+    /// The file of the speaker model, once it is downloaded and verified.
+    pub fn speaker_model(&self) -> Option<std::path::PathBuf> {
+        let (_, rows) = self.of_kind(ModelKind::Speakers);
+        let row = rows.iter().find(|row| row.state == ModelState::Ready)?;
+        files::paths(&self.storage.data, &row.entry)
+            .next()
+            .map(|(_, path)| path)
     }
 
     /// The speech models.
@@ -678,6 +690,7 @@ impl Models {
             "models": list(ModelKind::Speech),
             "llm_models": list(ModelKind::Cleanup),
             "voice_models": list(ModelKind::Voice),
+            "speaker_models": list(ModelKind::Speakers),
         })
     }
 }
@@ -821,6 +834,7 @@ impl Machine {
     pub(crate) fn test() -> Self {
         Self {
             opener: Rc::new(Opened::default()),
+            speakers: true,
         }
     }
 }

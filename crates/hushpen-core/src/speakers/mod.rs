@@ -18,6 +18,15 @@ pub use speech::SpeechFinder;
 /// The rate of every sample in this module.
 pub const RATE: u32 = 16_000;
 
+/// The library that runs a speaker model. `hushpen-tts` opens it, and the package puts it there.
+pub const LIBRARY: &str = if cfg!(target_os = "macos") {
+    "libtranscribe.dylib"
+} else if cfg!(target_os = "windows") {
+    "transcribe.dll"
+} else {
+    "libtranscribe.so"
+};
+
 /// A piece of the recording, in milliseconds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Span {
@@ -46,6 +55,25 @@ impl Span {
 pub struct Turn {
     pub span: Span,
     pub speaker: usize,
+}
+
+impl Turn {
+    /// The line in which `hushpen-tts --speakers` hands this turn to the app.
+    pub fn to_line(self) -> String {
+        let Span { start_ms, end_ms } = self.span;
+        format!("turn {start_ms} {end_ms} {}", self.speaker)
+    }
+
+    /// Reads [`Turn::to_line`]. `None` for any other line.
+    pub fn from_line(line: &str) -> Option<Self> {
+        let mut words = line.strip_prefix("turn ")?.split(' ');
+        let mut number = || words.next()?.parse::<u64>().ok();
+        let turn = Self {
+            span: Span::new(number()?, number()?),
+            speaker: usize::try_from(number()?).ok()?,
+        };
+        words.next().is_none().then_some(turn)
+    }
 }
 
 /// Turns a voice into numbers.

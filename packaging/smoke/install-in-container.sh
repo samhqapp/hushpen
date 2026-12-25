@@ -43,6 +43,7 @@ docker run --rm --name "${HUSHPEN_PKG_CONTAINER:-hushpen-build}" --platform "$pl
     for want in /usr/lib/hushpen/hushpen /usr/lib/hushpen/hushpen-asr /usr/lib/hushpen/hushpen-llm \
       /usr/lib/hushpen/hushpen-tts \
       /usr/lib/hushpen/libsherpa-onnx-c-api.so /usr/lib/hushpen/libonnxruntime.so /usr/bin/hushpen \
+      /usr/lib/hushpen/libtranscribe.so /usr/lib/hushpen/libggml.so /usr/lib/hushpen/libggml-base.so \
       /usr/share/applications/hushpen.desktop /usr/share/icons/hicolor/512x512/apps/hushpen.png \
       /usr/lib/hushpen/THIRD-PARTY-NOTICES.html; do
       echo "$files" | grep -qx "$want" || { echo "package lists no $want" >&2; exit 1; }
@@ -54,6 +55,6 @@ docker run --rm --name "${HUSHPEN_PKG_CONTAINER:-hushpen-build}" --platform "$pl
     [ "$(/usr/lib/hushpen/hushpen-asr --version)" = "hushpen-asr $VERSION" ]
     [ "$(/usr/lib/hushpen/hushpen-llm --version)" = "hushpen-llm $VERSION" ]
     [ "$(/usr/lib/hushpen/hushpen-tts --version)" = "hushpen-tts $VERSION" ]
-    [ "$(/usr/lib/hushpen/hushpen-tts --check-runtime)" = "$(printf "sherpa-onnx 2.0.0\nonnxruntime 1.28.2")" ]
+    [ "$(/usr/lib/hushpen/hushpen-tts --check-runtime)" = "$(printf "sherpa-onnx 2.0.0\nonnxruntime 1.28.2\ntranscribe 0.6.0")" ]
     echo "install ok"
   '

@@ -6,11 +6,14 @@
 //! exits; it opens no data folder and no socket.
 
 use crate::backend::{Backend, CancelFlag, LoadSpec, TtsEngine};
+use crate::diarize::{self, Diarizer, SAMPLE_RATE};
 use crate::kokoro::SherpaBackend;
 use crate::server::{ServerConfig, serve};
 use crate::{onnx, runtime};
 use hushpen_core::phonon;
+use hushpen_core::speakers::{Span, Turn};
 use hushpen_core::threads::auto_threads;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -22,13 +25,15 @@ use std::time::Instant;
 fn check_runtime() -> ExitCode {
     let sherpa = SherpaBackend::new(runtime::library_path()).api();
     let onnx = onnx::version(&runtime::onnxruntime_path());
-    match (sherpa, onnx) {
-        (Ok(api), Ok(onnx)) => {
+    let speakers = Diarizer::check(&runtime::speakers_path());
+    match (sherpa, onnx, speakers) {
+        (Ok(api), Ok(onnx), Ok(())) => {
             println!("sherpa-onnx {}", api.version());
             println!("onnxruntime {onnx}");
+            println!("transcribe {}", diarize::VERSION);
             ExitCode::SUCCESS
         }
-        (Err(problem), _) | (_, Err(problem)) => {
+        (Err(problem), _, _) | (_, Err(problem), _) | (_, _, Err(problem)) => {
             eprintln!("hushpen-tts: {problem}");
             ExitCode::FAILURE
         }
@@ -40,16 +45,75 @@ pub const SMOKE_TEXT: &str = "Hushpen reads your notes aloud on this computer. N
 write leaves it. The voice runs in a worker of its own, so a fault there never takes the app \
 down.";
 
+/// `--speakers <model> <recording>`: one recording, one process, so its memory is free again at
+/// the end and no voice waits for it. Every line goes to stdout: `step` while the model works,
+/// then each `turn` and `done`, or `error` and why. A broken pipe means the app is gone or has
+/// stopped waiting, and the work stops.
+fn tell_speakers(args: &[String]) -> ExitCode {
+    let mut out = std::io::stdout();
+    match speakers(args, &mut out) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(problem) => {
+            let _ = writeln!(out, "error {}", problem.replace('\n', " "));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn speakers(args: &[String], out: &mut impl Write) -> Result<(), String> {
+    let [model, recording] = args else {
+        return Err("--speakers needs a model and a recording".into());
+    };
+    let recording = Path::new(recording);
+    let failed = |error: hound::Error| format!("cannot read {}: {error}", recording.display());
+    let mut wav = hound::WavReader::open(recording).map_err(failed)?;
+    let spec = wav.spec();
+    if spec.sample_rate as usize != SAMPLE_RATE || spec.channels != 1 || spec.bits_per_sample != 16
+    {
+        return Err("the recording is not 16 kHz mono".into());
+    }
+    let length = u64::from(wav.duration());
+    let cpus = std::thread::available_parallelism().map_or(2, usize::from);
+    let threads = i32::try_from(auto_threads(cpus)).unwrap_or(1);
+    let mut diarizer = Diarizer::open(&runtime::speakers_path(), Path::new(model), threads)?;
+    let mut samples = wav.samples::<i16>();
+    // Read piece by piece, so a long meeting is never in memory at once.
+    let mut read = |block: &mut Vec<f32>| {
+        let before = block.len();
+        for sample in samples.by_ref().take(SAMPLE_RATE) {
+            block.push(f32::from(sample.map_err(failed)?) / 32_768.0);
+        }
+        Ok(block.len() > before)
+    };
+    let turns = diarizer
+        .turns(&mut read, length, &mut |part| {
+            writeln!(out, "step {part:.3}").is_ok()
+        })?
+        .ok_or("cancelled")?;
+    let sent = |error: std::io::Error| error.to_string();
+    for turn in turns {
+        let turn = Turn {
+            span: Span::new(turn.start_ms, turn.end_ms),
+            speaker: turn.speaker as usize,
+        };
+        writeln!(out, "{}", turn.to_line()).map_err(sent)?;
+    }
+    writeln!(out, "done").map_err(sent)
+}
+
 /// Runs the worker. `args` are the arguments after the program name.
 pub fn worker_main(args: &[String]) -> ExitCode {
-    crate::model_file::use_session_options();
     match args.first().map(String::as_str) {
         Some("--version") => {
             println!("hushpen-tts {}", hushpen_core::BUILD_VERSION);
             return ExitCode::SUCCESS;
         }
-        Some("--check-runtime") => return check_runtime(),
+        Some("--speakers") => return tell_speakers(&args[1..]),
         _ => {}
+    }
+    crate::model_file::use_session_options();
+    if args.first().is_some_and(|arg| arg == "--check-runtime") {
+        return check_runtime();
     }
     let smoke = match parse_args(args) {
         Ok(smoke) => smoke,
@@ -82,7 +146,7 @@ struct Smoke {
     out: Option<PathBuf>,
 }
 
-const USAGE: &str = "usage: hushpen-tts [--version] [--check-runtime] \
+const USAGE: &str = "usage: hushpen-tts [--version] [--check-runtime] [--speakers <model> <wav>] \
 [--smoke <model folder> [--threads N] [--voice ID] [--text TEXT] [--runs N] \
 [--out FILE.wav]]";
 

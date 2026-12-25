@@ -34,9 +34,10 @@ check_app() {
   [ -f "$app/Contents/MacOS/hushpen-tts" ]
   [ -f "$app/Contents/Frameworks/libsherpa-onnx-c-api.dylib" ]
   [ -f "$app/Contents/Frameworks/libonnxruntime.dylib" ]
+  [ -f "$app/Contents/Frameworks/libtranscribe.dylib" ]
   [ "$("$app/Contents/MacOS/hushpen-asr" --version)" = "hushpen-asr $version" ]
   [ "$("$app/Contents/MacOS/hushpen-tts" --version)" = "hushpen-tts $version" ]
-  [ "$("$app/Contents/MacOS/hushpen-tts" --check-runtime)" = "$(printf 'sherpa-onnx 2.0.0\nonnxruntime 1.28.2')" ]
+  [ "$("$app/Contents/MacOS/hushpen-tts" --check-runtime)" = "$(printf 'sherpa-onnx 2.0.0\nonnxruntime 1.28.2\ntranscribe 0.6.0')" ]
 }
 
 echo "==> zip"

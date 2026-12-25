@@ -3,13 +3,16 @@
 //!
 //! The rules live in `hushpen_core::meeting`. This part feeds them once a second, runs what
 //! they answer, and keeps the recording: the microphone and the sound of the call go into two
-//! files, so "You" and "Other person" need no voice model. Nothing is recorded before the user says
+//! files, so "You" and "Other person" need no voice model (the speaker model, when downloaded,
+//! tells apart the people of one side; see `voices`). Nothing is recorded before the user says
 //! yes, unless they chose Automatic. Window titles and words are never logged.
 
 mod recorder;
 mod voices;
 
 pub use recorder::{Heard, Recorder, Track, Tracks, Wanted, system_recorder};
+use voices::SpeakerModel;
+pub use voices::speaker_library;
 
 use crate::controller::{Blocker, CancelToken, Clock, Controller, monotonic_ms};
 use crate::hook;
@@ -560,6 +563,7 @@ impl Meetings {
             prompt: dictionary::prompt_for_model(&model, &entries),
             run: Arc::clone(&self.run),
             token: Arc::new(CancelToken::default()),
+            speakers: self.models.read(cx).speaker_model().map(SpeakerModel::new),
         };
         let id = meeting.id.clone();
         self.writing = Some((id.clone(), Arc::clone(&job.token)));
@@ -809,6 +813,8 @@ struct Job {
     prompt: Option<String>,
     run: ImportRunner,
     token: Arc<CancelToken>,
+    /// `None` while no speaker model is downloaded.
+    speakers: Option<SpeakerModel>,
 }
 
 impl Job {
@@ -823,7 +829,8 @@ impl Job {
         let (them, speech) = self.lines(self.them.as_deref())?;
         // The voices only number the speakers, so the words are kept without them.
         let voices = |path: Option<&Path>, speech: &[Span]| {
-            voices::turns(path?, speech, &|| self.token.is_cancelled())
+            let stop = || self.token.is_cancelled();
+            voices::who(self.speakers.as_ref(), path?, speech, &stop)
                 .map_err(|error| log::warn!("the voices were not told apart: {error}"))
                 .ok()
         };

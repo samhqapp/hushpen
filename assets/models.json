@@ -196,6 +196,28 @@
       "source_page": "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF"
     }
   ],
+  "speakers": [
+    {
+      "id": "nemotron-3-diarization-q8_0",
+      "kind": "speakers",
+      "name": "Nemotron 3 Diarization",
+      "new": true,
+      "file": "nemotron-3-diarization-q8_0.gguf",
+      "bytes": 108664384,
+      "sha256": "8bb6dbb3de10c94f2b413e83e0219f6a7c4a86e3a9be3074e2b46e17b9770028",
+      "url": "https://huggingface.co/handy-computer/Nemotron-3-Diarization-gguf/resolve/dfb4385f5adcd8a108821404b787dbf3835b4590/Nemotron-3-Diarization-Q8_0.gguf",
+      "license": "OpenMDW-1.1",
+      "languages": "multilingual",
+      "description": "Mixes up speakers far less than Hushpen does without it. Up to 8 voices.",
+      "speed": 4,
+      "accuracy": 4,
+      "quantization": "Q8_0",
+      "ram_idle_bytes": 140000000,
+      "ram_peak_bytes": 150000000,
+      "recommended_for": "Meetings with several people",
+      "source_page": "https://huggingface.co/handy-computer/Nemotron-3-Diarization-gguf"
+    }
+  ],
   "voice": [
     {
       "id": "kokoro-82m-int8",

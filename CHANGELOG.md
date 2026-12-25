@@ -4,6 +4,9 @@
 
 ### New
 
+- **Better speaker labels on a computer.** Download Nemotron 3 Diarization in
+  Models and meetings tell up to 8 voices apart with it. It runs on your
+  computer, and without it Hushpen compares how the voices sound, as before.
 - **A new Android app.** It looks and works like an iPhone app: the same lists,
   switches, sheets, and page motion. On a tablet it has a tab bar at the top, a
   sidebar, and a list beside the page.

@@ -35,7 +35,7 @@ The first build compiles whisper.cpp and llama.cpp, and takes several minutes.
 
 You get four programs in `target/release`: `hushpen`, `hushpen-asr` (the speech engine), `hushpen-llm` (the local AI cleanup model), and `hushpen-tts` (the voices for Read aloud). Keep them in one folder, with the small `ggml-silero-v5.1.2.bin` speech detector beside them. `hushpen` starts the other three from there.
 
-Read aloud with the Kokoro voice also needs the sherpa-onnx libraries next to `hushpen-tts` (in `Contents/Frameworks` of an `.app`). Fetch the pinned, checksummed copies with:
+Read aloud with the Kokoro voice also needs the sherpa-onnx libraries next to `hushpen-tts` (in `Contents/Frameworks` of an `.app`), and the speaker labels of a meeting need the transcribe.cpp libraries there. One command fetches the pinned, checksummed copies of both:
 
 ```sh
 cargo xtask tts-runtime --dir target/release
@@ -110,9 +110,12 @@ Fetch the pinned Windows speech DLLs with:
 cargo xtask tts-runtime --target windows-x64 --dir target/debug
 ```
 
-Keep all three DLLs beside `hushpen-tts.exe`: `sherpa-onnx-c-api.dll`,
-`onnxruntime.dll`, and `onnxruntime_providers_shared.dll`. Downloads verify
-the archive and each DLL by size and SHA-256.
+Keep every DLL beside `hushpen-tts.exe`: `sherpa-onnx-c-api.dll`,
+`onnxruntime.dll`, and `onnxruntime_providers_shared.dll` for Read aloud, and
+`transcribe.dll` with the `ggml*.dll` files for speaker labels. Downloads verify
+the archive and each DLL by size and SHA-256. The speaker DLLs need the Visual
+C++ runtime; where it is missing, Models offers no speaker model and meetings
+compare the voices by their sound.
 
 Windows stores data in the roaming AppData known folder under `Hushpen`.
 `HUSHPEN_DATA_DIR` and the saved folder choice still override it. API service
@@ -138,7 +141,10 @@ The rules live in `hushpen-core` with no system calls, so every platform can use
 - `meeting` decides when to offer a recording. It gets one `Snapshot` a second: the programs
   that hold the microphone. A new platform implements `hushpen_core::meeting::Probe`.
 - `speakers` finds the talk in a track and groups it by voice, with no model file. It keeps no
-  voice print.
+  voice print. On a computer with the speaker model downloaded, the app asks
+  `hushpen-tts --speakers <model> <recording>` who speaks when instead, and falls back to this
+  grouping when that fails. The library the model runs in brings its own ggml, so it lives in
+  that process and never in one with whisper.cpp.
 
 A recorded call is two files, the microphone and the sound of the call app, so "You" and "Them"
 are known before any grouping. Only Windows has the call detection and the second file today.

@@ -261,6 +261,7 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                     hushpen_core::catalog::embedded(),
                     models::Machine {
                         opener: Rc::new(SystemOpener),
+                        speakers: crate::meetings::speaker_library(),
                     },
                     models::production_transfer(),
                     models::thread_spawner(),
