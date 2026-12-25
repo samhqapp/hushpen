@@ -248,6 +248,8 @@ class KeyboardActions(
     val openSettings: () -> Unit,
     val openApp: () -> Unit,
     val pad: (PadKey) -> Unit = {},
+    /** Leaves the keyboard too, for the app's Models page. */
+    val openModels: () -> Unit = {},
 ) {
     /** The same keys, typing into a search field of the keyboard. The editor stays as it is. */
     fun into(field: () -> String, change: (String) -> Unit, done: () -> Unit) = KeyboardActions(
@@ -264,5 +266,6 @@ class KeyboardActions(
         openSettings = openSettings,
         openApp = openApp,
         pad = { if (it == PadKey.Hide) pad(it) },
+        openModels = openModels,
     )
 }

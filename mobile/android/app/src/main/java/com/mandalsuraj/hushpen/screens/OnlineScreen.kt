@@ -51,8 +51,14 @@ fun OnlineScreen(repository: PhoneRepository, onBack: (() -> Unit)?) {
         Notices(listOfNotNull(work.notice))
         ListGroup {
             toggle("Use Online Models", draft.enabled, "Off keeps everything on this $device") { save(draft.copy(enabled = it)) }
-            toggle("Speech", draft.useForSpeech, "Sends recordings to the server", enabled = draft.enabled) { save(draft.copy(useForSpeech = it)) }
-            toggle("Cleanup and Edits", draft.useForCleanup, "Sends dictated text to the server", enabled = draft.enabled) { save(draft.copy(useForCleanup = it)) }
+            fun note(on: Boolean, name: String, sends: String) = when {
+                !draft.enabled || !on -> sends
+                draft.baseUrl.isBlank() -> "Not used yet. Enter the server address below."
+                name.isBlank() -> "Not used yet. Enter a model name below."
+                else -> sends
+            }
+            toggle("Speech", draft.useForSpeech, note(draft.useForSpeech, draft.speechModel, "Sends recordings to the server"), enabled = draft.enabled) { save(draft.copy(useForSpeech = it)) }
+            toggle("Cleanup and Edits", draft.useForCleanup, note(draft.useForCleanup, draft.cleanupModel, "Sends dictated text to the server"), enabled = draft.enabled) { save(draft.copy(useForCleanup = it)) }
         }
         ListGroup("Server", "Works with servers that follow the OpenAI API. The address must use https. The key stays in private app storage on this $device.") {
             val plain = KeyboardOptions(autoCorrectEnabled = false)

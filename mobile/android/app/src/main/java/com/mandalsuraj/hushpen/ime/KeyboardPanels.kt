@@ -68,8 +68,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mandalsuraj.hushpen.DictationPrefs
+import com.mandalsuraj.hushpen.PhoneApplication
 import com.mandalsuraj.hushpen.R
+import com.mandalsuraj.hushpen.core.ModelKind
+import com.mandalsuraj.hushpen.core.ModelStatus
 import com.mandalsuraj.hushpen.core.SpeechLanguage
+import com.mandalsuraj.hushpen.data.cleanupMissing
+import com.mandalsuraj.hushpen.data.cleanupMissingChanges
 import com.mandalsuraj.hushpen.ime.clipboard.Clip
 import com.mandalsuraj.hushpen.ime.clipboard.ClipPolicy
 import com.mandalsuraj.hushpen.ui.Chevron
@@ -128,7 +133,7 @@ private fun PanelHeader(board: Board, title: String, back: (() -> Unit)?, close:
             if (back != null) RoundAction(board, "Back", R.drawable.f7_chevron_left, Modifier.offset(x = -Outward), back)
             Spacer(Modifier.weight(1f))
             action?.invoke(this)
-            RoundAction(board, "Back to the keys", R.drawable.f7_keyboard, Modifier.offset(x = Outward), close)
+            RoundAction(board, "Show the Keyboard", R.drawable.f7_keyboard, Modifier.offset(x = Outward), close)
         }
     }
 }
@@ -181,9 +186,16 @@ private fun ValueRow(board: Board, title: String, value: String, onClick: () -> 
     Chevron()
 }
 
+/** Leaves the keyboard for a page of the app. */
+@Composable
+private fun AppRow(board: Board, title: String, note: String? = null, open: () -> Unit) = PressRow(board, title, null, Role.Button, note, onClick = open) {
+    Icon(painterResource(R.drawable.f7_arrow_up_right_bold), contentDescription = null, tint = board.style.controls.tertiary, modifier = Modifier.size(15.dp))
+}
+
 /**
- * Live settings in the place of the keys: each change is saved and shows on the keyboard at once. The tray above holds
- * the tools that are not in the bar. On a tablet the groups stand side by side and nothing scrolls.
+ * Live settings in the place of the keys: each change is saved and shows on the keyboard at once. What changes from one
+ * dictation to the next is at the top, then the tray with the tools that are not in the bar, then the look of the keys.
+ * On a tablet the groups stand side by side under the tray.
  */
 @Composable
 private fun QuickPanel(
@@ -195,6 +207,12 @@ private fun QuickPanel(
     val languages by model.languages.collectAsState()
     val context = LocalContext.current
     val motor = remember(context) { KeyFeedback.motor(context) != null }
+    // shortcut: reads the repository past the view model, move both into KeyboardViewModel once #196 is merged
+    val repository = remember(context) { (context.applicationContext as PhoneApplication).repository }
+    val models by repository.models.collectAsState()
+    val chosen by repository.selectedModel.collectAsState()
+    val missing by remember(repository) { repository.cleanupMissingChanges() }.collectAsState(repository.cleanupMissing())
+    val offered = models.any { it.kind == ModelKind.CLEANUP }
     val scroll = rememberScrollState()
     val step = { by: Int ->
         board.feedback.key()
@@ -202,19 +220,19 @@ private fun QuickPanel(
     }
     val keys = @Composable {
         Group(board) {
+            SwitchRow(board, "Number Row", prefs.numberRow) { on -> model.update { it.copy(numberRow = on) } }
+            RowLine()
             SwitchRow(board, "Sound", prefs.sound) { on -> model.update { it.copy(sound = on) } }
             RowLine()
             SwitchRow(board, "Vibration", prefs.haptics && motor, if (motor) null else "No vibration motor", motor) { on -> model.update { it.copy(haptics = on) } }
-            RowLine()
-            if (board.metrics.pad == null) {
-                SwitchRow(board, "Key Preview", prefs.popups) { on -> model.update { it.copy(popups = on) } }
-                RowLine()
-            }
-            SwitchRow(board, "Number Row", prefs.numberRow) { on -> model.update { it.copy(numberRow = on) } }
         }
     }
     val look = @Composable {
         Group(board) {
+            ControlRow(board, "One-Handed") {
+                IosSegments(listOf(OneHanded.Left to "Left", OneHanded.Off to "Off", OneHanded.Right to "Right"), prefs.oneHanded, { side -> board.feedback.key(); model.update { it.copy(oneHanded = side) } }, Modifier.width(188.dp))
+            }
+            RowLine()
             ControlRow(board, "Height") {
                 Text("${prefs.heightStep + 1} of ${KeyboardPrefs.HeightSteps}", color = board.style.controls.secondary, fontSize = 16.sp)
                 Spacer(Modifier.width(10.dp))
@@ -224,41 +242,45 @@ private fun QuickPanel(
             ControlRow(board, "Theme") {
                 IosSegments(KeyboardTheme.entries.map { it to if (it == KeyboardTheme.System) "Auto" else it.name }, prefs.theme, { theme -> board.feedback.key(); model.update { it.copy(theme = theme) } }, Modifier.width(188.dp))
             }
-            RowLine()
-            ControlRow(board, "One-Handed") {
-                IosSegments(listOf(OneHanded.Left to "Left", OneHanded.Off to "Off", OneHanded.Right to "Right"), prefs.oneHanded, { side -> board.feedback.key(); model.update { it.copy(oneHanded = side) } }, Modifier.width(188.dp))
-            }
         }
     }
     val speech = @Composable {
         Group(board) {
-            SwitchRow(board, "AI Cleanup", cleanup) { model.setCleanup(it) }
+            SwitchRow(board, "AI Cleanup", cleanup, if (missing) (if (offered) "Needs a cleanup model" else "Too little memory for a cleanup model") else null) { model.setCleanup(it) }
             RowLine()
-            ValueRow(board, "Preset", presets.firstOrNull { it.id == dictation.profile }?.name ?: "General") { show(Panel.Presets) }
-            RowLine()
+            if (missing && offered) {
+                AppRow(board, "Download a Cleanup Model", open = board.actions.openModels)
+                RowLine()
+            }
             ValueRow(board, "Language", languageName(dictation.language, languages)) { show(Panel.Language) }
+            RowLine()
+            ValueRow(board, "Cleanup Preset", presets.firstOrNull { it.id == dictation.profile }?.name ?: "General") { show(Panel.Presets) }
+            RowLine()
+            AppRow(board, "Speech Model", models.firstOrNull { it.id == chosen && it.status == ModelStatus.READY }?.name ?: "None", board.actions.openModels)
         }
     }
     Column(
         Modifier.fillMaxSize().edgeFade(scroll).verticalScroll(scroll, enabled = drag.item == null, flingBehavior = appleFling()).padding(top = 2.dp, bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        if (!wide) speech()
         ToolTray(state, model, board, drag, prefs.pins, wide, run)
         if (wide) {
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.weight(1.1f)) { keys() }
+                Box(Modifier.weight(1.2f)) { speech() }
+                Box(Modifier.weight(1f)) { keys() }
                 Box(Modifier.weight(1.6f)) { look() }
-                Box(Modifier.weight(1.1f)) { speech() }
             }
         } else {
             keys()
             look()
-            speech()
         }
         Group(board) {
-            PressRow(board, "All Keyboard Settings", null, Role.Button, onClick = board.actions.openSettings) {
-                Icon(painterResource(R.drawable.f7_arrow_up_right_bold), contentDescription = null, tint = board.style.controls.tertiary, modifier = Modifier.size(15.dp))
+            if (board.metrics.pad == null) {
+                SwitchRow(board, "Key Preview", prefs.popups) { on -> model.update { it.copy(popups = on) } }
+                RowLine()
             }
+            AppRow(board, "All Keyboard Settings", open = board.actions.openSettings)
         }
     }
 }

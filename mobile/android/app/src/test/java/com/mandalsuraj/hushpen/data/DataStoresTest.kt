@@ -1,6 +1,9 @@
 package com.mandalsuraj.hushpen.data
 
 import com.mandalsuraj.hushpen.DictationPrefs
+import com.mandalsuraj.hushpen.core.Model
+import com.mandalsuraj.hushpen.core.ModelKind
+import com.mandalsuraj.hushpen.core.ModelStatus
 import com.mandalsuraj.hushpen.ime.FakePreferences
 import java.io.File
 import java.nio.file.Files
@@ -87,6 +90,26 @@ class DataStoresTest {
         assertEquals(ReadAloudPrefs(), ReadAloudPrefs.read(preferences))
         ReadAloudPrefs("chatterbox-nano", "", 1.25f).write(preferences.edit()).commit()
         assertEquals(ReadAloudPrefs("chatterbox-nano", "", 1.25f), ReadAloudPrefs.read(preferences))
+    }
+
+    @Test
+    fun aDownloadedVoiceModelReplacesOneThatIsNotThere() {
+        val prefs = ReadAloudPrefs("a", "a-voice", 1.25f)
+        assertEquals(prefs, prefs.among(emptyList()))
+        assertEquals(prefs, prefs.among(listOf("b", "a")))
+        assertEquals(ReadAloudPrefs("b", "", 1.25f), prefs.among(listOf("b")))
+    }
+
+    @Test
+    fun cleanupIsMissingOnlyWhileNothingCanDoIt() {
+        fun model(status: ModelStatus) = listOf(Model("c", "Cleanup", ModelKind.CLEANUP, 1uL, true, status))
+        val missing = model(ModelStatus.MISSING)
+        assertTrue(cleanupMissing(true, missing, "c", RemotePrefs(), OnlinePrefs()))
+        assertFalse(cleanupMissing(false, missing, "c", RemotePrefs(), OnlinePrefs()))
+        assertFalse("The list is not loaded yet.", cleanupMissing(true, emptyList(), "c", RemotePrefs(), OnlinePrefs()))
+        assertFalse(cleanupMissing(true, model(ModelStatus.READY), "c", RemotePrefs(), OnlinePrefs()))
+        assertFalse(cleanupMissing(true, missing, "c", RemotePrefs(true, "", "desk"), OnlinePrefs()))
+        assertFalse(cleanupMissing(true, missing, "c", RemotePrefs(), OnlinePrefs(true, "https://api.example.com/v1", "", "", "gpt", useForCleanup = true)))
     }
 
     @Test

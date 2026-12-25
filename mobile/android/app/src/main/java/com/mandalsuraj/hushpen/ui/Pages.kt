@@ -421,9 +421,12 @@ private fun PageTitle(title: String, above: String?) {
     }
 }
 
-/** A part of a settings page. Its rows are data, so a search can show single rows and they still work there. */
-class Section internal constructor(val header: String?, val footer: String?, internal val rows: List<GroupRow>) {
-    /** The rows with every word of [query] in their title, words or header, or null when there is none. */
+/**
+ * A part of a settings page. Its rows are data, so a search can show single rows and they still work there.
+ * A [collapsed] one is a single row with its header until a tap opens it in place.
+ */
+class Section internal constructor(val header: String?, val footer: String?, internal val rows: List<GroupRow>, internal val collapsed: Boolean = false) {
+    /** The rows with every word of [query] in their title, words or header, or null when there is none. They are always open. */
     fun matching(query: String): Section? {
         val asked = query.trim().split(' ').filter(String::isNotEmpty)
         val found = rows.filter { row -> asked.all { "${row.title} ${row.words} ${header.orEmpty()}".contains(it, ignoreCase = true) } }
@@ -431,12 +434,17 @@ class Section internal constructor(val header: String?, val footer: String?, int
     }
 }
 
+const val Advanced = "Advanced"
+
 class SectionsScope internal constructor() {
     internal val sections = mutableListOf<Section>()
 
-    fun section(header: String? = null, footer: String? = null, rows: GroupScope.() -> Unit) {
-        sections += Section(header, footer, GroupScope().apply(rows).rows)
+    fun section(header: String? = null, footer: String? = null, collapsed: Boolean = false, rows: GroupScope.() -> Unit) {
+        sections += Section(header, footer, GroupScope().apply(rows).rows, collapsed)
     }
+
+    /** The options few people change, at the end of a page and closed. */
+    fun advanced(rows: GroupScope.() -> Unit) = section(Advanced, collapsed = true, rows = rows)
 }
 
 fun sections(build: SectionsScope.() -> Unit): List<Section> = SectionsScope().apply(build).sections

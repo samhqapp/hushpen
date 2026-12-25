@@ -1,7 +1,13 @@
 package com.mandalsuraj.hushpen.data
 
 import android.content.SharedPreferences
+import com.mandalsuraj.hushpen.PhoneRepository
+import com.mandalsuraj.hushpen.core.Model
+import com.mandalsuraj.hushpen.core.ModelStatus
 import com.mandalsuraj.hushpen.core.OnlineEndpoint
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 class OnlineStore(private val preferences: SharedPreferences) {
     fun read() = OnlinePrefs(
@@ -35,6 +41,15 @@ fun OnlinePrefs.cleanupEndpoint() = takeIf { enabled && useForCleanup && baseUrl
 
 fun OnlinePrefs.missingModels(listed: List<String>) =
     if (listed.isEmpty()) emptyList() else listOf(speechModel, cleanupModel).filter { it.isNotBlank() && it !in listed }
+
+/** AI Cleanup is on, but nothing the keyboard can use does it. Android's own model works only while the app is on screen, so it does not count. */
+internal fun cleanupMissing(on: Boolean, models: List<Model>, chosen: String, remote: RemotePrefs, online: OnlinePrefs) =
+    on && models.isNotEmpty() && models.none { it.id == chosen && it.status == ModelStatus.READY } && remote.cleanupDesktop() == null && online.cleanupEndpoint() == null
+
+internal fun PhoneRepository.cleanupMissing() = cleanupMissing(cleanupEnabled.value, models.value, selectedCleanupModel.value, remote.value, online.value)
+
+internal fun PhoneRepository.cleanupMissingChanges(): Flow<Boolean> =
+    combine(cleanupEnabled, models, selectedCleanupModel, remote, online) { _, _, _, _, _ -> cleanupMissing() }.distinctUntilChanged()
 
 data class RemotePrefs(val enabled: Boolean = false, val speech: String = "", val cleanup: String = "") {
     fun speechDesktop() = speech.takeIf { enabled && it.isNotEmpty() }

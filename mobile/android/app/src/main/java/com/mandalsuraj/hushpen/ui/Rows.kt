@@ -1,6 +1,12 @@
 package com.mandalsuraj.hushpen.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -39,6 +45,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,6 +73,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -190,24 +198,43 @@ class GroupScope internal constructor() {
 
 private fun lineAt(icon: Int?) = if (icon == null) 0.dp else PastIcon
 
-/** One group of rows, with an optional gray title above and a note below. */
+/** One group of rows, with an optional gray title above and a note below. A [collapsed] one shows only its title until a tap opens it. */
 @Composable
-fun ListGroup(header: String? = null, footer: String? = null, build: GroupScope.() -> Unit) = ListGroup(Section(header, footer, GroupScope().apply(build).rows))
+fun ListGroup(header: String? = null, footer: String? = null, collapsed: Boolean = false, build: GroupScope.() -> Unit) = ListGroup(Section(header, footer, GroupScope().apply(build).rows, collapsed))
 
 @Composable
 fun ListGroup(section: Section) {
     val frame = LocalPageFrame.current
     Column(Modifier.padding(horizontal = frame.side).padding(bottom = 28.dp)) {
-        section.header?.let { GroupHeader(it) }
+        if (!section.collapsed) section.header?.let { GroupHeader(it) }
         Column(Modifier.fillMaxWidth().then(if (frame.list) Modifier else Modifier.clip(RoundedCornerShape(GroupRadius)).background(LocalIos.current.item))) {
-            section.rows.forEachIndexed { index, row ->
-                key(row.title) {
-                    row.content()
-                    if (index < section.rows.lastIndex && !frame.list) RowLine(frame.inset + row.line)
-                }
-            }
+            if (section.collapsed) Disclosure(section.header ?: Advanced) { GroupRows(section) } else GroupRows(section)
         }
         section.footer?.let { GroupFooter(it) }
+    }
+}
+
+@Composable
+private fun GroupRows(section: Section) {
+    val frame = LocalPageFrame.current
+    section.rows.forEachIndexed { index, row ->
+        key(row.title) {
+            row.content()
+            if (index < section.rows.lastIndex && !frame.list) RowLine(frame.inset + row.line)
+        }
+    }
+}
+
+/** A row that opens the [rows] below it in place, and closes them again. */
+@Composable
+private fun Disclosure(title: String, rows: @Composable () -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val turn by animateFloatAsState(if (open) 90f else 0f, tween(180), label = "disclosure")
+    ListRow(title, Modifier.clickable(role = Role.Button) { open = !open }.semantics { stateDescription = if (open) "Expanded" else "Collapsed" }) { Chevron(turn) }
+    // Outside the part that grows, which would cut it off: the line lies on the edge of the row above.
+    if (open && !LocalPageFrame.current.list) RowLine()
+    AnimatedVisibility(open, enter = expandVertically(tween(180), Alignment.Top) + fadeIn(tween(180)), exit = shrinkVertically(tween(180), Alignment.Top) + fadeOut(tween(180))) {
+        Column { rows() }
     }
 }
 

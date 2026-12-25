@@ -111,7 +111,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     private val local: LocalCleanup by localHolder
     private val remoteHolder = lazy { RemoteClient(dataDir.absolutePath) }
     private val remoteClient: RemoteClient by remoteHolder
-    private val speakerHolder = lazy { Speaker(dataDir.absolutePath) }
+    private val speakerHolder = lazy { Speaker.withMemory(dataDir.absolutePath, totalMemory) }
     private val speaker: Speaker by speakerHolder
     @Volatile private var player: PcmPlayer? = null
     private val onlineStore = OnlineStore(context.getSharedPreferences("online", Context.MODE_PRIVATE))

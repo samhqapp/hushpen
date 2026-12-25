@@ -17,6 +17,7 @@ import com.mandalsuraj.hushpen.PhoneRepository
 import com.mandalsuraj.hushpen.R
 import com.mandalsuraj.hushpen.core.VoiceChoice
 import com.mandalsuraj.hushpen.data.ReadAloudPrefs
+import com.mandalsuraj.hushpen.ui.Advanced
 import com.mandalsuraj.hushpen.ui.GlyphButton
 import com.mandalsuraj.hushpen.ui.ListGroup
 import com.mandalsuraj.hushpen.ui.ListRow
@@ -36,13 +37,20 @@ fun ReadAloudScreen(repository: PhoneRepository, onBack: (() -> Unit)?) {
     val device = deviceKind()
     var voices by remember { mutableStateOf<List<VoiceChoice>>(emptyList()) }
     var speaking by remember { mutableStateOf(false) }
-    var sample by rememberSaveable { mutableStateOf("Hushpen reads this aloud on your $device. Nothing you write leaves it.") }
-    val current = models.firstOrNull { it.id == prefs.model }
-    val ready = current?.ready == true
+    var sample by rememberSaveable { mutableStateOf("This is a test of the voice.") }
+    val downloaded = models.filter { it.ready }
+    val ready = downloaded.any { it.id == prefs.model }
+    // Decided once for each visit: the downloads come first only while there is no voice to use.
+    val downloadFirst = rememberSaveable(models.isEmpty()) { downloaded.isEmpty() }
     LaunchedEffect(Unit) { work.run { repository.loadVoices() } }
     LaunchedEffect(prefs.model) { work.run { voices = repository.voiceChoices(prefs.model) } }
     DisposableEffect(Unit) { onDispose { repository.stopSpeaking() } }
     fun save(next: ReadAloudPrefs) = work.run { repository.setReadAloud(next) }
+    // After a download or a delete, a voice model that is on the phone is in use without another tap.
+    LaunchedEffect(models) {
+        val next = prefs.among(downloaded.map { it.id })
+        if (next != prefs) save(next)
+    }
     fun speak() {
         if (speaking) return repository.stopSpeaking()
         speaking = true
@@ -55,9 +63,8 @@ fun ReadAloudScreen(repository: PhoneRepository, onBack: (() -> Unit)?) {
         }
     }
 
-    ListScreen("Read Aloud", onBack) {
-        Notices(listOfNotNull(work.notice))
-        ListGroup("Voice Model", "Natural English voices that run on this $device.") {
+    val downloads = @Composable {
+        ListGroup("Voice Model", "English voices. They run on this $device.") {
             models.forEach { model ->
                 val loading = download.modelId == model.id
                 val part = if (download.total > 0u && !download.verifying) download.done.toFloat() / download.total.toFloat() else null
@@ -79,16 +86,30 @@ fun ReadAloudScreen(repository: PhoneRepository, onBack: (() -> Unit)?) {
                     }
                 }
             }
-            if (current?.ready == true) danger("Delete Voice Model", "Delete ${current.name}?", "This frees ${sizeLabel(current.bytes)}. You can download it again.", "Delete") { work.run { repository.deleteVoice(current.id) } }
         }
-        ListGroup {
-            val choices = listOf(VoiceChoice("", "Default")) + voices
-            menu("Voice", choices, choices.firstOrNull { it.id == prefs.voice } ?: choices.first(), VoiceChoice::name) { save(prefs.copy(voice = it.id)) }
-            menu("Speed", ReadAloudPrefs.Speeds, prefs.speed, { "${"%.2f".format(it).trimEnd('0').trimEnd('.', ',')}\u00D7" }) { save(prefs.copy(speed = it)) }
-        }
-        ListGroup("Try It", if (ready) null else "Download the voice model to hear it.") {
+    }
+    val voice = @Composable {
+        ListGroup("Try It", if (ready) null else "Download a voice model to hear it.") {
             field("Text to read", sample, { sample = it.take(2000) }, "Type something", lines = 2, showLabel = false, modifier = Modifier.testTag("voice.sample"))
             button(if (speaking) "Stop" else "Speak", enabled = speaking || (ready && sample.isNotBlank()), spinner = speaking && !heard) { speak() }
+        }
+        ListGroup(footer = if (ready) null else "Each voice model has its own voices. Download one to choose a voice.") {
+            val choices = listOf(VoiceChoice("", "Default")) + voices
+            menu("Voice", choices, choices.firstOrNull { it.id == prefs.voice } ?: choices.first(), VoiceChoice::name, enabled = ready) { save(prefs.copy(voice = it.id)) }
+            menu("Speed", ReadAloudPrefs.Speeds, prefs.speed, { "${"%.2f".format(it).trimEnd('0').trimEnd('.', ',')}\u00D7" }) { save(prefs.copy(speed = it)) }
+        }
+    }
+
+    ListScreen("Read Aloud", onBack) {
+        Notices(listOfNotNull(work.notice))
+        // Nothing shows until the list is there, so no group changes its place.
+        if (models.isNotEmpty()) {
+            if (downloadFirst) downloads()
+            voice()
+            if (!downloadFirst) downloads()
+            if (downloaded.isNotEmpty()) ListGroup(Advanced, collapsed = true) {
+                downloaded.forEach { model -> danger("Delete ${model.name}", "Delete ${model.name}?", "This frees ${sizeLabel(model.bytes)}. You can download it again.", "Delete") { work.run { repository.deleteVoice(model.id) } } }
+            }
         }
     }
 }

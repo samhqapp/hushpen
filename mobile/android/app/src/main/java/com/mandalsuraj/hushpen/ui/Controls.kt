@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -260,10 +261,10 @@ fun RowLine(start: Dp = LocalPageFrame.current.inset, end: Dp = LocalPageFrame.c
     })
 }
 
-/** The arrow of a row that opens a page. Its ink ends where a value without an arrow would. */
+/** The arrow of a row that opens a page. Its ink ends where a value without an arrow would. A [turn] of 90 points it down. */
 @Composable
-fun Chevron() {
-    Icon(painterResource(R.drawable.f7_chevron_right_bold), contentDescription = null, tint = LocalIos.current.off, modifier = Modifier.offset(x = 1.6.dp).size(15.dp).mirrored())
+fun Chevron(turn: Float = 0f) {
+    Icon(painterResource(R.drawable.f7_chevron_right_bold), contentDescription = null, tint = LocalIos.current.off, modifier = Modifier.offset(x = 1.6.dp).size(15.dp).mirrored().rotate(turn))
 }
 
 /** Turns an arrow around in languages that read from the right. */
