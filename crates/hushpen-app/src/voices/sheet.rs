@@ -401,7 +401,9 @@ fn add_page(
     groups.push(
         ui::group(id("take"), palette, take_rows(palette, library, me, cx)).into_any_element(),
     );
-    groups.push(ui::group(id("text"), palette, text_rows(palette, library, me)).into_any_element());
+    groups.push(
+        ui::group(id("text"), palette, text_rows(palette, library, me, cx)).into_any_element(),
+    );
     // Last, beside the button that a refusal answers.
     if let Some(notice) = me.notice(cx) {
         let row = notice_row(palette, notice);
@@ -516,8 +518,8 @@ fn take_rows(
                     .flex()
                     .items_center()
                     .gap(px(space::SM))
-                    .child(play)
-                    .child(record),
+                    .child(record)
+                    .child(play),
             )
             .into_any_element(),
     ];
@@ -547,9 +549,12 @@ fn text_rows(
     palette: Palette,
     library: &Entity<VoiceLibrary>,
     me: &VoiceLibrary,
+    cx: &App,
 ) -> Vec<AnyElement> {
     let status = if me.hearing() {
         "Writing down the words\u{2026}"
+    } else if me.clip().is_none() && me.writes_words(cx) {
+        "Hushpen fills them in after the recording. Check every word"
     } else {
         "Exactly as they are said. They teach the voice how each sound is spoken"
     };
@@ -599,7 +604,7 @@ fn text_rows(
         palette,
         id("language.row"),
         "Language",
-        Some("The language of the recording, and the one the voice reads".to_owned()),
+        Some("Spoken in the recording and by the voice".to_owned()),
         ui::pop_up(
             palette,
             ui::PopUp {

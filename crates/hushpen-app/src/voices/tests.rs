@@ -224,6 +224,11 @@ fn a_short_recording_and_missing_words_say_what_to_do(cx: &mut TestAppContext) {
     let short = state(cx, &fixture);
     assert!(short["notice"].as_str().unwrap().contains("too short"));
     assert_eq!(short["clip"], Value::Null);
+    let can_save = |me: &VoiceLibrary, cx: &App| me.can_save(cx);
+    assert!(
+        fixture.library.read_with(cx, can_save),
+        "Create says what is missing"
+    );
     let save = |cx: &mut VisualTestContext| fixture.library.update(cx, |me, cx| me.save(cx));
     assert!(save(cx).unwrap_err().contains("choose a file"));
     load(cx, &fixture, 6.0);

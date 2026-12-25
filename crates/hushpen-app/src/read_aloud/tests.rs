@@ -272,7 +272,7 @@ fn a_voice_the_user_made_reads_first_in_the_menu_until_it_is_deleted(cx: &mut Te
         (&made["model"], &made["voice"]),
         (&json!("neutts"), &json!("v7"))
     );
-    assert_eq!(made["voices"][0]["group"], "French, your voice");
+    assert_eq!(made["voices"][0]["group"], "French, cloned");
     fixture
         .read
         .update(cx, |read, cx| read.preview(cx))

@@ -1144,6 +1144,27 @@ impl SpeechEngine for KokoroVoices {
     }
 }
 
+/// NeuTTS with all its own voices.
+struct NeuttsVoices;
+
+impl SpeechEngine for NeuttsVoices {
+    fn voices(&self) -> Result<Vec<Voice>, SpeechError> {
+        Ok(neutts::VOICES
+            .iter()
+            .map(|voice| Voice {
+                id: voice.id.into(),
+                name: voice.name.into(),
+                language: voice.language.into(),
+                quality: VoiceQuality::Default,
+            })
+            .collect())
+    }
+
+    fn speak(&self, _: &str, _: Option<&str>, _: f32) -> Result<Pcm, SpeechError> {
+        Err(SpeechError::failed("the scenes play no sound"))
+    }
+}
+
 fn queue_runner() -> ImportRunner {
     let calls = std::sync::atomic::AtomicUsize::new(0);
     Arc::new(move |_, progress, _| {
@@ -1729,7 +1750,7 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                                     storage: Rc::clone(&storage),
                                     kokoro: Arc::new(KokoroVoices),
                                     phonon: Arc::new(KokoroVoices),
-                                    neutts: Arc::new(KokoroVoices),
+                                    neutts: Arc::new(NeuttsVoices),
                                     spawn: models::thread_spawner(),
                                     silent: true,
                                 },

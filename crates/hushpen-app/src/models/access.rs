@@ -254,7 +254,7 @@ pub fn render(models: &Entity<Models>, window: &mut Window, cx: &mut App) -> Opt
         step(
             "terms.row",
             "1. Accept the terms",
-            "Sign in with a free Hugging Face account and accept them on the model's page",
+            "Sign in to Hugging Face and accept there",
             ui::button(
                 palette,
                 id("terms"),
@@ -286,9 +286,9 @@ pub fn render(models: &Entity<Models>, window: &mut Window, cx: &mut App) -> Opt
             id("token"),
             "3. Paste the token",
             if saved {
-                "A token is saved. A new one replaces it"
+                "Replaces the saved one"
             } else {
-                "Kept on this computer and sent only to Hugging Face"
+                "Sent only to Hugging Face"
             },
             field,
             None,

@@ -23,6 +23,7 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Window};
 use hushpen_audio::Player;
 use hushpen_audio::voice_clip::Clip;
+use hushpen_core::catalog::ModelKind;
 use hushpen_core::neutts::{self, CLIP_FILE, LANGUAGES, Reference};
 use hushpen_core::transcript::strip_blank_markers;
 use hushpen_engine::{ImportSpec, JobOutcome};
@@ -344,9 +345,17 @@ impl VoiceLibrary {
             .collect()
     }
 
-    /// Everything a voice needs is there, but for the words and the name, which Create checks.
+    /// A speech model is on this computer, so the words fill in after a recording.
+    pub fn writes_words(&self, cx: &App) -> bool {
+        let rows = self.models.read(cx).all_rows();
+        rows.iter()
+            .any(|row| row.entry.kind == ModelKind::Speech && row.state == ModelState::Ready)
+    }
+
+    /// The models are there and nothing runs. Create says when the recording, the words or the name
+    /// is missing.
     pub fn can_save(&self, cx: &App) -> bool {
-        self.clip.is_some() && self.work == Work::Idle && self.missing(cx).is_empty()
+        self.work == Work::Idle && self.missing(cx).is_empty()
     }
 
     fn add_row_focus(&mut self, cx: &mut Context<Self>) {

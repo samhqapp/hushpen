@@ -106,7 +106,7 @@ pub struct ReadFailed(pub String);
 pub struct NeuVoice {
     pub id: String,
     pub name: String,
-    /// `French, female`, or `French, your voice`.
+    /// `French, female`, or `French, cloned`.
     pub group: String,
     pub language: String,
 }
@@ -128,10 +128,7 @@ impl From<&VoiceEntry> for NeuVoice {
         Self {
             id: voice.id.clone(),
             name: voice.name.clone(),
-            group: format!(
-                "{}, your voice",
-                language::name(language).unwrap_or(language)
-            ),
+            group: format!("{}, cloned", language::name(language).unwrap_or(language)),
             language: language.clone(),
         }
     }
