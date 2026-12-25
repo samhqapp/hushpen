@@ -38,6 +38,10 @@
 - **Emoji and stickers.** The Android keyboard has an emoji panel with search,
   skin tones, and recent emoji. Add your own pictures and GIFs as stickers. They
   stay on the phone until you send one.
+- **GIF search in the Android keyboard.** The emoji panel has a GIF page that finds
+  GIFs on KLIPY. It is off until you turn it on, because KLIPY gets your search
+  words, your network address, and which GIFs you look at. While it is off,
+  nothing is sent.
 - **Clipboard history.** The Android keyboard keeps copied text and pictures for
   30 days, up to 200 items, and pinned ones until you delete them. It skips
   passwords.

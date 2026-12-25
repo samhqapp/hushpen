@@ -22,7 +22,7 @@ internal class PhoneMicrophone(context: Context, private val repository: PhoneRe
     override val silent: StateFlow<Boolean> = microphone.silent
 
     override suspend fun start(file: File, onEnd: () -> Unit) =
-        microphone.start(file, Wav.bytesFor(Notes.LONGEST_MS), MicSettings.of(repository.keyboardPrefs.value)) { onEnd() }
+        microphone.start(file, Wav.bytesFor(Notes.LONGEST_MS), MicSettings.of(repository.keyboardPrefs.value), lasting = true) { onEnd() }
 
     override suspend fun stop() { microphone.stop() }
 }

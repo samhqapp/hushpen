@@ -1,5 +1,6 @@
 package com.mandalsuraj.hushpen.notes
 
+import android.util.Log
 import androidx.compose.runtime.Immutable
 import com.mandalsuraj.hushpen.data.HistoryItem
 import java.io.File
@@ -171,10 +172,11 @@ class Notes(
     private suspend fun write(note: Note): Note {
         val wav = shelf.audio(note.id)
         check(wav.isFile) { "The recording was deleted." }
-        val lines = if (note.kind == NoteKind.Meeting && speech.canLabel()) byPerson(note, wav) else emptyList()
+        val turns = if (note.kind == NoteKind.Meeting && speech.canLabel()) turns(note, wav) else emptyList()
+        val lines = if (turns.isNullOrEmpty()) emptyList() else byPerson(note, wav, turns)
         val text = if (lines.isNotEmpty()) lines.joinToString("\n\n") { it.text } else speech.tidy(words(note, wav, listOf(Stretch(0, 0, note.durationMs))).single()).trim()
         check(text.isNotBlank()) { "No words were heard in this recording." }
-        return note.copy(state = NoteState.Done, title = titleFrom(text), text = text, lines = lines, problem = null)
+        return note.copy(state = NoteState.Done, title = titleFrom(text), text = text, lines = lines, problem = if (turns == null) NO_LABELS else null)
     }
 
     /** The person deleted the note while it was in work. */
@@ -207,13 +209,25 @@ class Notes(
         }
     }
 
-    private suspend fun byPerson(note: Note, wav: File): List<NoteLine> {
+    /** Null when the speaker model fails. What was said matters more than who said it, so the meeting is still transcribed. */
+    private suspend fun turns(note: Note, wav: File): List<Stretch>? {
         fun show(part: Float) { mutableProgress.value = NoteProgress(note.id, part, labeling = true) }
         show(0f)
-        val turns = speech.turns(wav) {
-            show(it)
-            wanted(note)
-        } ?: throw Deleted()
+        val turns = try {
+            speech.turns(wav) {
+                show(it)
+                wanted(note)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (problem: Exception) {
+            Log.w("Hushpen", "The speakers of a meeting were not labeled.", problem)
+            return null
+        }
+        return turns ?: throw Deleted()
+    }
+
+    private suspend fun byPerson(note: Note, wav: File, turns: List<Stretch>): List<NoteLine> {
         val parts = stretches(turns, note.durationMs)
         val texts = words(note, wav, covering(parts, note.durationMs))
         return joinLines(parts.zip(texts) { part, text -> NoteLine(part.speaker, part.startMs, part.endMs, text) })
@@ -264,6 +278,8 @@ class Notes(
         const val LEAST_MS = 600L
         /** Two hours, 230 MB on the disk. */
         const val LONGEST_MS = 2 * 60 * 60_000L
+        /** Stands on a meeting that has its words and not its speakers. */
+        const val NO_LABELS = "The speakers could not be labeled."
 
         fun matching(notes: List<Note>, query: String): List<Note> {
             val words = query.trim().split(' ').filter(String::isNotEmpty)
