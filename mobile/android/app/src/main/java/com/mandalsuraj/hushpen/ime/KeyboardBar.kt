@@ -66,13 +66,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mandalsuraj.hushpen.R
 import com.mandalsuraj.hushpen.ui.IosSpinner
+import com.mandalsuraj.hushpen.ui.evenDigits
 import com.mandalsuraj.hushpen.ui.readable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -101,7 +101,7 @@ internal fun strip(state: KeyboardState, passing: Boolean, search: Boolean): Str
 /** The row over the keys. The voice pill at its right end stays one node, so a hold keeps going while the rest swaps. */
 @Composable
 internal fun BoardBar(
-    session: Int,
+    opening: Opening,
     state: KeyboardState,
     prefs: KeyboardPrefs,
     model: KeyboardViewModel,
@@ -124,7 +124,7 @@ internal fun BoardBar(
         Modifier.fillMaxWidth().height(board.metrics.barHeight).padding(horizontal = board.metrics.edge),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Pages(session, strip(state, event != passed, search != null), fadeIn(tween(180, 100)), fadeOut(tween(150)), Modifier.weight(1f).fillMaxHeight()) { shown ->
+        Pages(opening, strip(state, event != passed, search != null), fadeIn(tween(180, 100)), fadeOut(tween(150)), Modifier.weight(1f).fillMaxHeight()) { shown ->
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 when (shown) {
                     Strip.Tools, Strip.Search -> {
@@ -258,7 +258,7 @@ private fun RowScope.Listening(model: KeyboardViewModel, style: KeyboardStyle) {
         horizontalArrangement = Arrangement.spacedBy(if (partial.isBlank()) 20.dp else 12.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Elapsed(style.hint, Modifier.rise(1))
+        Elapsed(model.since, style.hint, Modifier.rise(1))
         if (silent) {
             BarText(Silence.NOTICE, style.label, Modifier.weight(1f, fill = false))
         } else if (partial.isBlank()) {
@@ -273,9 +273,8 @@ private fun RowScope.Listening(model: KeyboardViewModel, style: KeyboardStyle) {
 }
 
 @Composable
-private fun Elapsed(color: Color, modifier: Modifier) {
-    val start = remember { SystemClock.elapsedRealtime() }
-    var seconds by remember { mutableLongStateOf(0L) }
+private fun Elapsed(start: Long, color: Color, modifier: Modifier) {
+    var seconds by remember { mutableLongStateOf((SystemClock.elapsedRealtime() - start) / 1000) }
     LaunchedEffect(start) {
         while (true) {
             val passed = SystemClock.elapsedRealtime() - start
@@ -283,11 +282,8 @@ private fun Elapsed(color: Color, modifier: Modifier) {
             delay(1000 - passed % 1000)
         }
     }
-    Text(
-        "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}", modifier, color = color, fontSize = 13.sp,
-        // Digits of one width, so nothing beside the clock moves.
-        style = TextStyle(fontFeatureSettings = "tnum"),
-    )
+    // Digits of one width, so nothing beside the clock moves.
+    Text(evenDigits("${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"), modifier, color = color, fontSize = 13.sp)
 }
 
 /** One blue line that swings with the voice. Without a [level] it rests at a low swing. */

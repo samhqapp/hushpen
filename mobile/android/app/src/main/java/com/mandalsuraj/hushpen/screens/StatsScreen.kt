@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mandalsuraj.hushpen.R
@@ -64,6 +65,7 @@ import com.mandalsuraj.hushpen.data.wordCount
 import com.mandalsuraj.hushpen.ui.Card
 import com.mandalsuraj.hushpen.ui.CardHeader
 import com.mandalsuraj.hushpen.ui.CardSide
+import com.mandalsuraj.hushpen.ui.GroupGap
 import com.mandalsuraj.hushpen.ui.IosSegments
 import com.mandalsuraj.hushpen.ui.ListScreen
 import com.mandalsuraj.hushpen.ui.LocalIos
@@ -81,7 +83,7 @@ fun StatsScreen(home: HomeViewModel, typingSpeed: Int) {
     val activity by home.activity.collectAsStateWithLifecycle()
     var range by rememberSaveable { mutableStateOf(StatsRange.Week) }
     ListScreen("Stats") {
-        Column(Modifier.padding(horizontal = CardSide).fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.padding(start = CardSide, end = CardSide, bottom = GroupGap).fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
             IosSegments(StatsRange.entries.map { it to it.title }, range, { range = it }, Modifier.widthIn(max = 480.dp).fillMaxWidth())
             activity?.let { all ->
                 val today = LocalDate.now()
@@ -150,6 +152,9 @@ internal fun Rings(summary: StatsSummary, modifier: Modifier, onStats: (() -> Un
     Text(explained, style = MaterialTheme.typography.bodySmall, color = ios.secondary, modifier = Modifier.padding(top = 12.dp))
 }
 
+/** Bold digits of this size stand closer in this font than Apple's do, a 2 and a 4 even touch. */
+private val DigitGap = .012.em
+
 /** A usual number is an average, so its thousands say enough. */
 private fun short(goal: Int) = if (goal < 10_000) "%,d".format(goal) else "%,dK".format((goal + 500) / 1000)
 
@@ -159,7 +164,7 @@ private fun Legend(rings: List<Ring>, modifier: Modifier) = Column(modifier, Arr
         Column(Modifier.semantics(mergeDescendants = true) { }) {
             Text(ring.name, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = ring.color, maxLines = 1)
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(ring.value, style = MaterialTheme.typography.titleLarge, maxLines = 1, modifier = Modifier.alignByBaseline())
+                Text(ring.value, style = MaterialTheme.typography.titleLarge, letterSpacing = DigitGap, maxLines = 1, modifier = Modifier.alignByBaseline())
                 Text(ring.goal, style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.alignByBaseline())
             }
         }
@@ -257,7 +262,7 @@ private fun TrendMark(trend: Trend, modifier: Modifier) = Row(modifier.semantics
         else Icon(painterResource(R.drawable.f7_chevron_right_bold), if (trend.up) "Up" else "Down", tint = color, modifier = Modifier.size(18.dp).rotate(if (trend.up) -90f else 90f))
     }
     Column {
-        Text(trend.text, style = MaterialTheme.typography.titleLarge, maxLines = 1)
+        Text(trend.text, style = MaterialTheme.typography.titleLarge, letterSpacing = DigitGap, maxLines = 1)
         Text(trend.name, style = MaterialTheme.typography.bodySmall, color = ios.secondary)
     }
 }

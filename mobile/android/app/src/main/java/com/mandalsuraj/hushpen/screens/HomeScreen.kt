@@ -76,6 +76,7 @@ fun HomeScreen(
     val activity by home.activity.collectAsStateWithLifecycle()
     val recent by home.recent.collectAsStateWithLifecycle()
     val storage by home.storage.collectAsStateWithLifecycle()
+    val loaded by home.loaded.collectAsStateWithLifecycle()
     val typingSpeed = settings.historyPrefs.collectAsStateWithLifecycle().value.typingSpeed
     val shelf by notes.state.collectAsStateWithLifecycle()
     val recording by notes.recording.collectAsStateWithLifecycle()
@@ -103,7 +104,7 @@ fun HomeScreen(
     }
 
     ListScreen("Home", above = dateLabel(context, System.currentTimeMillis()).uppercase()) {
-        CompositionLocalProvider(LocalPageFrame provides frame.copy(side = 0.dp, inset = 16.dp)) {
+        if (loaded && (catalog.isNotEmpty() || notice != null)) CompositionLocalProvider(LocalPageFrame provides frame.copy(side = 0.dp, inset = 16.dp)) {
             BoxWithConstraints(Modifier.padding(horizontal = CardSide)) {
                 // An upright tablet has one column, as our iPad app. A sideways one has the numbers in one row and two columns under it.
                 val wide = maxWidth > 900.dp
@@ -163,7 +164,7 @@ private fun Numbers(activity: List<Activity>, typingSpeed: Int, wide: Boolean, o
     val week = remember(activity, typingSpeed, today) { StatsSummary(activity, StatsRange.Week, typingSpeed = typingSpeed) }
     val streak = remember(activity, today) { Streak(activity) }
     if (wide) Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), Arrangement.spacedBy(12.dp)) {
-        Rings(week, Modifier.weight(2f).fillMaxHeight().testTag("home.rings"), onStats)
+        Rings(week, Modifier.weight(1f).fillMaxHeight().testTag("home.rings"), onStats)
         StreakCard(streak, Modifier.weight(1f).fillMaxHeight())
     } else {
         Rings(week, Modifier.testTag("home.rings"), onStats)

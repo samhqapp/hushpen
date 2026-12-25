@@ -78,16 +78,24 @@ class ImeTestActivity : ComponentActivity() {
             addView(otherEditor)
         })
         editor.requestFocus()
+        if (late && savedInstanceState != null) {
+            editor.isEnabled = false
+            editor.postDelayed({
+                editor.isEnabled = true
+                editor.requestFocus()
+                showKeyboard()
+            }, 700)
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && ::editor.isInitialized) {
-            editor.post {
-                if (editor.hasWindowFocus() && editor.hasFocus()) {
-                    getSystemService(InputMethodManager::class.java).showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT)
-                }
-            }
+        if (hasFocus && ::editor.isInitialized) editor.post(::showKeyboard)
+    }
+
+    private fun showKeyboard() {
+        if (editor.hasWindowFocus() && editor.hasFocus()) {
+            getSystemService(InputMethodManager::class.java).showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT)
         }
     }
 
@@ -99,5 +107,10 @@ class ImeTestActivity : ComponentActivity() {
     override fun onStop() {
         (application as PhoneApplication).repository.setActivityVisible(false)
         super.onStop()
+    }
+
+    companion object {
+        /** Whether a page that is built again chooses its field only a moment later, as some apps do. */
+        var late = false
     }
 }

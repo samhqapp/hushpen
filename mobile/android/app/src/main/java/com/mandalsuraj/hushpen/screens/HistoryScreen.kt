@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
@@ -50,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mandalsuraj.hushpen.R
@@ -80,11 +82,11 @@ import com.mandalsuraj.hushpen.ui.LocalPageFrame
 import com.mandalsuraj.hushpen.ui.MainButton
 import com.mandalsuraj.hushpen.ui.MenuItem
 import com.mandalsuraj.hushpen.ui.Notices
-import com.mandalsuraj.hushpen.ui.RowLine
 import com.mandalsuraj.hushpen.ui.Search
 import com.mandalsuraj.hushpen.ui.SignSize
 import com.mandalsuraj.hushpen.ui.WithActions
 import com.mandalsuraj.hushpen.ui.anchor
+import com.mandalsuraj.hushpen.ui.controlTint
 import com.mandalsuraj.hushpen.ui.noResults
 import com.mandalsuraj.hushpen.ui.rememberFlash
 import java.time.Instant
@@ -135,7 +137,7 @@ fun HistoryScreen(model: HistoryViewModel, open: String?, onOpen: (HistoryItem) 
             leading = if (!state.selecting) null else ({ GlassWord(if (state.selected.size == state.items.size) "None" else "All", onClick = model::selectAll) }),
             actions = {
                 if (state.selecting) {
-                    GlassButton(R.drawable.f7_checkmark, "Done", fill = LocalIos.current.tint, iconSize = SignSize, onClick = model::clearSelection)
+                    GlassButton(R.drawable.f7_checkmark, "Done", fill = controlTint(), iconSize = SignSize, onClick = model::clearSelection)
                 } else if (state.items.isNotEmpty()) {
                     ExportButton(model)
                     GlassWord("Select", onClick = model::select)
@@ -149,7 +151,7 @@ fun HistoryScreen(model: HistoryViewModel, open: String?, onOpen: (HistoryItem) 
                         dayLabel(context, entries.first().createdMs), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = LocalIos.current.secondary,
                         // Beside a page the cards have no color of their own, so the days stand in line with the texts.
                         modifier = Modifier.animateItem().padding(horizontal = CardSide + if (LocalPageFrame.current.list) 16.dp else 4.dp)
-                            .padding(top = if (index == 0) 0.dp else 10.dp, bottom = 8.dp).semantics { heading() },
+                            .padding(top = if (index == 0) 0.dp else 18.dp).semantics { heading() },
                     )
                 }
                 items(entries, key = { it.id }) { entry ->
@@ -184,7 +186,7 @@ private fun HistoryCard(entry: HistoryItem, selecting: Boolean, chosen: Boolean,
     val frame = LocalPageFrame.current
     Column(
         modifier
-            .padding(start = CardSide, end = CardSide, bottom = 8.dp)
+            .padding(start = CardSide, end = CardSide, top = 8.dp)
             .clip(EntryShape)
             .background(if (!frame.list) ios.item else if (open && !selecting) ios.sideChosen else Color.Transparent)
             .combinedClickable(onLongClick = onHold, onLongClickLabel = "Select", onClick = onClick)
@@ -217,7 +219,8 @@ internal fun RowScope.TextActions(enabled: Boolean, text: () -> String, question
     val anchor = remember { Anchor() }
     var asking by remember { mutableStateOf(false) }
     GlassButton(R.drawable.f7_square_arrow_up, "Share", enabled = enabled, size = ActionSize, iconSize = 24.dp) { shareText(context, text()) }
-    MainButton(if (copied.on) "Copied" else "Copy", Modifier.weight(1f).height(ActionSize).testTag("history.copy"), if (copied.on) R.drawable.f7_checkmark_bold else R.drawable.f7_doc_on_doc_bold, enabled = enabled) {
+    // Over its neighbors, so the shadow of the next one does not fall on the blue.
+    MainButton(if (copied.on) "Copied" else "Copy", Modifier.zIndex(1f).weight(1f).height(ActionSize).testTag("history.copy"), if (copied.on) R.drawable.f7_checkmark_bold else R.drawable.f7_doc_on_doc_bold, enabled = enabled) {
         copy(context, text())
         copied.show()
     }
@@ -254,14 +257,15 @@ fun EntryScreen(model: HistoryViewModel, id: String, models: List<Model>, onBack
             val side = Modifier.padding(horizontal = LocalPageFrame.current.side)
             if (changed) IosSegments(listOf(false to "Cleaned Up", true to "Original"), original, { original = it }, side.padding(top = 22.5.dp, bottom = 29.5.dp).fillMaxWidth())
             else Spacer(Modifier.height(12.dp))
-            Card(side) {
-                SelectionContainer(Modifier.padding(vertical = 4.dp)) { Text(shown, fontSize = 20.sp, lineHeight = 26.sp, modifier = Modifier.testTag("history.text")) }
-                Box(Modifier.padding(vertical = 12.dp)) { RowLine(0.dp, 0.dp) }
-                Text(entry.facts(took = true), style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary)
+            Card(side, inset = LocalPageFrame.current.inset) {
+                SelectionContainer(Modifier.padding(top = 7.dp, bottom = 16.dp)) { Text(shown, fontSize = 20.sp, lineHeight = 25.sp, modifier = Modifier.testTag("history.text")) }
+                // A line between two texts is finer and darker than one between two rows.
+                Box(Modifier.fillMaxWidth().height(with(LocalDensity.current) { 1.toDp() }).background(if (LocalIos.current.dark) Color(0x99545458) else Color(0x4A3C3C43)))
+                Text(entry.facts(took = true), style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary, modifier = Modifier.padding(top = 15.dp, bottom = 7.dp))
             }
             GroupFooter(
                 if (original && changed) "Exactly what the speech model heard." else if (entry.cleanup == "used") "Cleaned up with a model." else "Cleaned up with rules.",
-                side.padding(bottom = 28.dp),
+                side.padding(bottom = 36.dp),
             )
             ListGroup("Details") {
                 reading("Speech Model", models.firstOrNull { it.id == entry.model }?.name ?: entry.model?.takeIf(String::isNotEmpty) ?: "Unknown")

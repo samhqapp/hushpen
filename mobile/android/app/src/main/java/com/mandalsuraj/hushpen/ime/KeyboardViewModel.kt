@@ -49,6 +49,9 @@ data class KeyboardState(
     val shift: Boolean = false,
     val symbols: Boolean = false,
     val canUndo: Boolean = false,
+    /** Whether this keyboard changed the text of the field, and whether its Undo key was the last to do so. */
+    val changed: Boolean = false,
+    val undone: Boolean = false,
     val canDictate: Boolean = true,
     val capsLock: Boolean = false,
     val hasSelection: Boolean = false,
@@ -95,6 +98,11 @@ class KeyboardViewModel(
     private var insert: ((String) -> Boolean)? = null
     val inputOpen: Boolean get() = insert != null
     private var activeCapture: ULong? = null
+
+    /** When the microphone began to listen. */
+    var since = 0L
+        private set
+    private var closing: Job? = null
     private var stopping: Job? = null
     private var deadline: Job? = null
     private var autoShifted = false
@@ -102,7 +110,6 @@ class KeyboardViewModel(
     private var symbolTyped = false
     private var searching = false
     private var shiftAfterSearch = false
-    private var toStickers = false
     private var wanted = false
     private var release: Job? = null
     private var releasing: Job? = null
@@ -185,9 +192,20 @@ class KeyboardViewModel(
         mutableState.value = KeyboardState(canDictate = canDictate, canSpeak = state.value.canSpeak, speaking = state.value.speaking, noticed = state.value.noticed)
     }
 
-    /** Android says more than once that an input ends. Only the first time has something to close. */
-    fun closeInput() {
+    /**
+     * Android says more than once that an input ends. Only the first time has something to close. A field that may come
+     * back gets [grace] milliseconds for it, and [refreshInput] then goes on where it was.
+     */
+    fun closeInput(grace: Long = 0) {
+        closing?.cancel()
         if (!inputOpen && machine == null) return
+        if (grace > 0) {
+            closing = viewModelScope.launch {
+                delay(grace)
+                closeInput()
+            }
+            return
+        }
         insert = null
         endGifs()
         wanted = false
@@ -261,6 +279,7 @@ class KeyboardViewModel(
 
     /** Called when the same editor restarts input, so a running dictation keeps going. */
     fun refreshInput(canDictate: Boolean) {
+        closing?.cancel()
         if (state.value.canDictate != canDictate) mutableState.value = state.value.copy(canDictate = canDictate)
     }
 
@@ -302,18 +321,15 @@ class KeyboardViewModel(
         gifs.clear()
     }
 
-    /** Android's picture picker covers the keyboard, which then comes back with the stickers open. */
     fun addStickers() {
         try {
             context.startActivity(Intent(context, StickerPickerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            toStickers = true
         } catch (error: RuntimeException) {
             Log.w("Hushpen", "The picture picker did not open.", error)
             notice("The picture picker did not open.")
         }
     }
 
-    fun backToStickers(): Boolean = toStickers.also { toStickers = false }
     fun setCleanup(enabled: Boolean) = settle { repository.setCleanup(enabled) }
     fun selectPreset(id: String) = settle { repository.selectPreset(id) }
     fun setLanguage(code: String) = settle { repository.updateDictation { it.withLanguage(code) } }
@@ -457,6 +473,10 @@ class KeyboardViewModel(
         mutableState.value = mutableState.value.copy(canUndo = available)
     }
 
+    fun changed(undone: Boolean = false) {
+        mutableState.value = mutableState.value.copy(changed = true, undone = undone)
+    }
+
     fun notice(text: String) {
         mutableState.value = mutableState.value.copy(notice = text, noticed = state.value.noticed + 1)
     }
@@ -521,6 +541,7 @@ class KeyboardViewModel(
                     activeCapture = effect.session
                     if (settings.livePreview) lives[effect.session] = startLive(owner, effect.session, file)
                 }
+                since = SystemClock.elapsedRealtime()
             }
             is DictationEffect.StopCapture -> {
                 try {
@@ -573,6 +594,9 @@ class KeyboardViewModel(
             }
             is DictationEffect.StopLlm -> jobs.remove(effect.session)?.cancel()
             is DictationEffect.Insert -> {
+                // A field that closed for a turn of the screen may be back in a moment. Another one does not get the words.
+                closing?.join()
+                if (owner !== machine) return
                 val edit = takes[effect.session]?.edit
                 val inserted = !effect.copy && when {
                     edit == null -> insert?.invoke(effect.text) == true
@@ -587,7 +611,8 @@ class KeyboardViewModel(
                 dropAudio(effect.session)
                 val take = takes.remove(effect.session)
                 val text = effect.text
-                if (take != null && take.edit == null && effect.status == "done" && !text.isNullOrBlank()) {
+                // Words that the field refused are "failed" and still go into the history.
+                if (take != null && take.edit == null && effect.status != "cancelled" && !text.isNullOrBlank()) {
                     val stopped = take.stopped.takeIf { it > 0 } ?: take.started
                     val spoken = stopped - take.started
                     val took = SystemClock.elapsedRealtime() - stopped

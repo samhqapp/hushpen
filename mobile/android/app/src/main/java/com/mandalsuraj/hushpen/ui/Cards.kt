@@ -32,10 +32,14 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 
 /** A card's blue title with its symbol. [trailing] says what the card counts, with an arrow because it opens a page. */
 @Composable
@@ -51,11 +55,25 @@ fun CardHeader(icon: Int, title: String, modifier: Modifier = Modifier, trailing
     }
 }
 
+/** Digits of one width, as Apple sets them. The font's own 1 of that width stands on a foot, so the plain one gets the room at its sides. */
+fun evenDigits(number: String) = buildAnnotatedString {
+    number.forEach {
+        val style = when {
+            it == '1' -> SpanStyle(letterSpacing = .25.em)
+            it.isDigit() -> SpanStyle(fontFeatureSettings = "tnum")
+            // The font raises it between digits, but does not see them when each stands in a span of its own.
+            it == ':' -> SpanStyle(fontFeatureSettings = "case")
+            else -> SpanStyle()
+        }
+        withStyle(style) { append(it) }
+    }
+}
+
 /** The number a card is about, with its small gray unit. */
 @Composable
 fun BigNumber(value: String, unit: String? = null, modifier: Modifier = Modifier) {
     Row(modifier, Arrangement.spacedBy(5.dp)) {
-        Text(value, style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = "tnum"), maxLines = 1, modifier = Modifier.alignByBaseline())
+        Text(evenDigits(value), style = MaterialTheme.typography.displaySmall, maxLines = 1, modifier = Modifier.alignByBaseline())
         if (unit != null) Text(unit, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Normal, color = LocalIos.current.secondary, maxLines = 1, modifier = Modifier.alignByBaseline())
     }
 }

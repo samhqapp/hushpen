@@ -201,7 +201,7 @@ data class EnterKey(val description: String, val icon: Int, val action: Boolean 
 }
 
 @Immutable
-data class EditorTraits(val learns: Boolean = true, val session: Int = 0) {
+internal data class EditorTraits(val learns: Boolean = true, val opening: Opening = Opening()) {
     companion object {
         private val TextPasswords = setOf(
             InputType.TYPE_TEXT_VARIATION_PASSWORD, InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
@@ -220,7 +220,7 @@ data class EditorTraits(val learns: Boolean = true, val session: Int = 0) {
         fun learns(inputType: Int, imeOptions: Int): Boolean =
             !password(inputType) && imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0
 
-        fun of(info: EditorInfo, session: Int) = EditorTraits(learns(info.inputType, info.imeOptions), session)
+        fun of(info: EditorInfo, opening: Opening) = EditorTraits(learns(info.inputType, info.imeOptions), opening)
 
         fun tablet(smallestWidthDp: Int): Boolean = smallestWidthDp >= 600
     }

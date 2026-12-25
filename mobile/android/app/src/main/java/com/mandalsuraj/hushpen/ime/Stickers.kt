@@ -85,6 +85,9 @@ object Stickers {
         override fun sizeOf(key: String, value: ImageBitmap) = value.asAndroidBitmap().allocationByteCount
     }
 
+    /** The picture picker has just closed, so the keyboard opens with the stickers, as it was left. */
+    @Volatile internal var picked = false
+
     fun folder(context: Context) = File(context.filesDir, "stickers")
 
     /** The small picture of a sticker, when it is still in memory. */
@@ -180,6 +183,7 @@ class StickerPickerActivity : ComponentActivity() {
                 val text = if (failed == 1) "One picture could not be added." else "$failed pictures could not be added."
                 Toast.makeText(applicationContext, text, Toast.LENGTH_LONG).show()
             }
+            Stickers.picked = true
             finish()
         }
     }

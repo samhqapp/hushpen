@@ -18,6 +18,7 @@ on:
           - package-smoke
           - e2e
           - updater
+          - android
           - full
         default: gate
 
@@ -99,7 +100,7 @@ jobs:
         run: cargo xtask gate
 
   plan:
-    if: inputs.suite != 'gate' && inputs.suite != 'e2e' && inputs.suite != 'updater'
+    if: inputs.suite != 'gate' && inputs.suite != 'e2e' && inputs.suite != 'updater' && inputs.suite != 'android'
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
@@ -492,6 +493,85 @@ jobs:
         with:
           name: e2e-x64
           path: ${{ runner.temp }}/hushpen/slots/1/out
+          if-no-files-found: ignore
+
+  # The device tests of the Android app and keyboard, on the oldest Android they run on and on the newest.
+  android:
+    if: inputs.suite == 'android'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      CARGO_BUILD_JOBS: "4"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      HUSHPEN_MOBILE_CORE: ${{ github.workspace }}/target/mobile
+      HUSHPEN_ANDROID_BUILD_DIR: ${{ github.workspace }}/target/android-build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/crate-key
+        with:
+          key: ${{ secrets.SAMHQ_TELEMETRY_RS_KEY }}
+      - name: Free disk space for two Android systems
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Install the pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+          cache-on-failure: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Install the native build tools, the pinned Android SDK, and two Android systems
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends clang libclang-dev cmake libasound2-dev
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' emulator \
+            'system-images;android-29;default;x86_64' 'system-images;android-37.0;default;x86_64'
+      - name: Build both phone ABIs and bindings
+        run: bash mobile/build-core.sh android
+      - name: Build the app and its device tests
+        working-directory: mobile/android
+        run: ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest
+      - name: Fetch the Base Q5 model
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/ggml-base-q5_1.bin" \
+            https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin
+          echo "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898  $RUNNER_TEMP/ggml-base-q5_1.bin" | sha256sum -c -
+      - name: Device tests on Android 10 and Android 17
+        run: |
+          sudo chmod 666 /dev/kvm
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          failed=0
+          for api in 29 37.0; do
+            avd=$ANDROID_AVD_HOME/android-$api
+            mkdir -p "$avd.avd"
+            printf '%s\n' "path=$avd.avd" "target=android-$api" > "$avd.ini"
+            printf '%s\n' abi.type=x86_64 hw.cpu.arch=x86_64 hw.cpu.ncore=4 hw.ramSize=4096 hw.keyboard=yes tag.id=default \
+              hw.lcd.width=1080 hw.lcd.height=2424 hw.lcd.density=420 hw.gpu.enabled=yes disk.dataPartition.size=6G \
+              "image.sysdir.1=system-images/android-$api/default/x86_64/" > "$avd.avd/config.ini"
+            "$ANDROID_HOME/emulator/emulator" -avd "android-$api" -no-window -no-audio -no-boot-anim -no-snapshot \
+              -no-metrics -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator-$api.log" 2>&1 &
+            emulator=$!
+            if timeout 600 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'; then
+              mobile/android/device_tests.sh "$RUNNER_TEMP/ggml-base-q5_1.bin" || failed=1
+            else
+              failed=1
+              tail -40 "$RUNNER_TEMP/emulator-$api.log"
+            fi
+            kill "$emulator" || true
+            wait "$emulator" || true
+          done
+          exit $failed
+      - name: Keep the reports of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-device-tests
+          path: target/android-build/device-tests
           if-no-files-found: ignore
 
   # The self-update check from a test feed, on the x64 runner: two release builds with the
