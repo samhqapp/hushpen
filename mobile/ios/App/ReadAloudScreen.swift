@@ -78,7 +78,7 @@ final class ReadAloudModel {
         }
         do { _ = try await Task.detached { try speaker.download(id: id, progress: callback) }.value }
         catch {
-            let full = phoneError(error).contains("MODEL_NO_SPACE")
+            let full = "\(error)".contains("MODEL_NO_SPACE")
             fail(full ? "There is not enough free space for the voice model." : "The voice model could not be downloaded. Check the internet connection and try again.", error)
         }
         await refresh()
@@ -300,6 +300,8 @@ final class SpeechOutput: SpeechSink, @unchecked Sendable {
 }
 
 struct ReadAloudScreen: View {
+    /// Closes the microphone that waits for the keyboard. It would take the sound back, and the voice would stop.
+    let closeMicrophone: () -> Void
     private static let speeds = [0.75, 1, 1.25, 1.5]
     private let model = ReadAloudModel.shared
     @AppStorage("readAloud.voice") private var voice = ""
@@ -384,7 +386,10 @@ struct ReadAloudScreen: View {
             }
             .accessibilityIdentifier("readAloud.stop")
         } else if model.ready {
-            Button { model.speak(text, voice: chosenVoice.wrappedValue, speed: speed) } label: { Label("Play", systemImage: "play.fill") }
+            Button {
+                closeMicrophone()
+                model.speak(text, voice: chosenVoice.wrappedValue, speed: speed)
+            } label: { Label("Play", systemImage: "play.fill") }
                 .disabled(!hasText)
                 .accessibilityIdentifier("readAloud.play")
         } else if model.downloading != nil {

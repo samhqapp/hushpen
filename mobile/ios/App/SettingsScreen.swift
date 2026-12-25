@@ -171,7 +171,7 @@ struct SettingsScreen: View {
         }
         .containerValue(\.words, "Keyboard")
         Section {
-            NavigationLink { ReadAloudScreen() } label: { RowTitle(title: "Read Aloud", symbol: "speaker.wave.2") }
+            NavigationLink { ReadAloudScreen(closeMicrophone: runtime.dictation.endReady) } label: { RowTitle(title: "Read Aloud", symbol: "speaker.wave.2") }
                 .accessibilityIdentifier("settings.readAloud")
                 .containerValue(\.words, "Read Aloud voice text")
         }
