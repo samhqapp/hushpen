@@ -85,6 +85,8 @@ xn = "=0.2.16"
 
 # Audio.
 cpal = "=0.18.2"
+# The client cpal uses on Linux (version already locked).
+pulseaudio = "=0.3.1"
 hound = "=3.5.1"
 rubato = "=5.0.1"
 # Noise reduction for Audio enhance: RNNoise in pure Rust, without its command-line tool.
@@ -107,6 +109,10 @@ global-hotkey = "=0.8.0"
 objc2 = "=0.6.4"
 objc2-app-kit = "=0.3.2"
 objc2-application-services = "=0.3.2"
+# The calls on macOS: who uses the microphone, and the tap of the computer's sound (versions
+# already locked by cpal).
+objc2-core-audio = "=0.3.2"
+objc2-core-foundation = "=0.3.2"
 objc2-core-graphics = "=0.3.2"
 objc2-foundation = "=0.3.2"
 objc2-service-management = "=0.3.2"

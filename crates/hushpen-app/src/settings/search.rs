@@ -115,9 +115,11 @@ impl RowMeta {
         }
     }
 
-    /// Shows the row only where the platform can do what it says.
-    const fn only(self, here: bool) -> Self {
-        Self { here, ..self }
+    /// Whether this computer has the row. Calls need a system that can notice one, which is
+    /// known only while the app runs.
+    fn here(&self) -> bool {
+        let calls = matches!(self.id, RowId::Meetings | RowId::MeetingsIgnored);
+        self.here && (!calls || hushpen_platform::meeting_probe::supported())
     }
 
     const fn under(self, row: RowId) -> Self {
@@ -252,8 +254,7 @@ pub static ROWS: &[RowMeta] = &[
         "meetings.mode",
         "Record calls",
         MEETING,
-    )
-    .only(hushpen_platform::meeting_probe::supported()),
+    ),
     RowMeta::new(
         MeetingsIgnored,
         Recording,
@@ -261,8 +262,7 @@ pub static ROWS: &[RowMeta] = &[
         "Never record calls in",
         MEETING,
     )
-    .under(Meetings)
-    .only(hushpen_platform::meeting_probe::supported()),
+    .under(Meetings),
     RowMeta::new(
         HoldKey,
         Shortcuts,
@@ -651,7 +651,7 @@ pub fn visible(query: &str) -> Vec<RowId> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     let found: Vec<&RowMeta> = ROWS
         .iter()
-        .filter(|meta| meta.here && words.iter().all(|word| meta.finds(word)))
+        .filter(|meta| meta.here() && words.iter().all(|word| meta.finds(word)))
         .collect();
     ROWS.iter()
         .filter(|meta| {
@@ -677,7 +677,7 @@ mod tests {
 
     #[test]
     fn an_empty_query_shows_every_row_of_this_platform_in_page_order() {
-        let here = ROWS.iter().filter(|meta| meta.here).count();
+        let here = ROWS.iter().filter(|meta| meta.here()).count();
         assert_eq!(visible("   ").len(), here);
         let order: Vec<usize> = ROWS
             .iter()

@@ -6,6 +6,7 @@
 //! up once, and stays quiet for a while after it.
 
 mod detector;
+pub mod pipewire;
 mod prompt;
 pub mod script;
 
@@ -123,6 +124,7 @@ const MEETING_APPS: &[(&str, App)] = &[
     ("us.zoom.xos", App::Zoom),
     ("us.zoom.videomeetings", App::Zoom),
     ("teams", App::Teams),
+    ("teams-for-linux", App::Teams),
     ("ms-teams", App::Teams),
     ("ms-teams_modulehost", App::Teams),
     ("com.microsoft.teams", App::Teams),
@@ -153,6 +155,11 @@ const BROWSERS: &[&str] = &[
     "vivaldi",
     "arc",
     "chromium",
+    // Names on Linux.
+    "chromium-browser",
+    "firefox-bin",
+    "firefox-esr",
+    "vivaldi-bin",
     "com.google.chrome",
     "com.microsoft.edgemac",
     "org.mozilla.firefox",
@@ -268,6 +275,9 @@ mod tests {
             ("slack.exe", App::Slack),
             ("Discord.exe", App::Discord),
             ("CiscoCollabHost.exe", App::Webex),
+            ("zoom", App::Zoom),
+            ("teams-for-linux", App::Teams),
+            ("Discord", App::Discord),
         ] {
             assert_eq!(app_of(&program(name, &[])), Some(app), "{name}");
         }

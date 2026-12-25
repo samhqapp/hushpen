@@ -64,6 +64,18 @@ pub fn detect(page: &Page, cx: &mut App) -> AnyElement {
     )
 }
 
+/// Wayland shows no window titles of other apps, so a call in a web page can go unnoticed.
+fn calls_detail() -> &'static str {
+    use hushpen_platform::keys::session::{Session, detect};
+    if cfg!(target_os = "linux") && detect() == Session::Wayland {
+        "When a call starts in an app such as Zoom. Wayland can hide a call in a browser. A \
+         recording stops after 2 hours and is deleted within 7 days. The transcript stays."
+    } else {
+        "When a call starts in an app such as Zoom. A recording stops after 2 hours and is \
+         deleted within 7 days. The transcript stays."
+    }
+}
+
 pub fn meetings(page: &Page, cx: &mut App) -> AnyElement {
     let stored = page.settings.read(cx).stored_str(MODE_SETTING);
     let menu = page.picker_open(MODE_SETTING, cx).then(|| {
@@ -77,8 +89,7 @@ pub fn meetings(page: &Page, cx: &mut App) -> AnyElement {
     page.menu(
         MODE_SETTING,
         "Record calls",
-        "When a call starts in an app such as Zoom. A recording stops after 2 hours and is \
-         deleted within 7 days. The transcript stays.",
+        calls_detail(),
         label(&MODES, &stored, MODES[1].1),
         slots::MEETINGS,
         menu,

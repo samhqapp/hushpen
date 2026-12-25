@@ -141,10 +141,20 @@ The rules live in `hushpen-core` with no system calls, so every platform can use
   voice print.
 
 A recorded call is two files, the microphone and the sound of the call app, so "You" and "Them"
-are known before any grouping. Only Windows has the call detection and the second file today.
-Elsewhere a meeting can be recorded from the microphone.
+are known before any grouping.
 
-The Windows part reads which programs use the microphone and nothing else, except the titles of a
+| System | Who uses the microphone | Sound of the call |
+| --- | --- | --- |
+| Windows | WASAPI sessions | The call program, or the whole output |
+| Linux with PipeWire | `pw-dump` | The one stream of the call program, or the whole output |
+| macOS 14.6 and later | Core Audio process objects | The whole output (process tap) |
+
+Window titles come from the window system. A native Wayland browser shows none, so its calls are
+not noticed. Without PipeWire and `pw-dump`, or before macOS 14.6, no call is offered and a
+meeting is recorded from the microphone. macOS asks once to record the computer's sound; a user
+who says no gets a silent second file.
+
+The probe reads which programs use the microphone and nothing else, except the titles of a
 browser that holds it. The app logs neither titles nor words.
 
 ## Windows packages
