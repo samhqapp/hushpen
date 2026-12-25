@@ -8,8 +8,7 @@ use crate::theme::Palette;
 use crate::ui::{self, Notice};
 use gpui_kit::{AnyElement, App, Entity, IntoElement};
 
-const HELP: &str =
-    "Download at least one model to continue. The first one you download becomes the default.";
+const HELP: &str = "The first model you download becomes the default.";
 
 pub(super) fn view(
     palette: Palette,

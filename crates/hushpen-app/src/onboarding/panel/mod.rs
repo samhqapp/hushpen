@@ -203,11 +203,9 @@ fn header(palette: Palette, step: Step, mode: Mode, lost: bool) -> impl IntoElem
 
 fn step_detail(step: Step) -> &'static str {
     match step {
-        Step::Permissions => {
-            "Hushpen needs a few things from your system. Each line shows where it stands now."
-        }
+        Step::Permissions => "What Hushpen needs from this computer, and if it works now.",
         Step::MicTest => {
-            "Press Test, say a sentence, then press Stop. You will see the level move and then your words."
+            "Press Test, say a sentence, then press Stop. The bars move while you speak."
         }
         Step::Model => {
             "Hushpen turns speech into text on this computer with one model file, checked before use."

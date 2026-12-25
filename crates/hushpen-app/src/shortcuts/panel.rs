@@ -39,7 +39,7 @@ fn text_of(slot: Slot) -> (&'static str, &'static str) {
         Slot::Hold => ("Hold to dictate", "Hold this key while you speak."),
         Slot::HandsFree => (
             "Dictate without holding a key",
-            "Press once to start dictating. Press again to stop.",
+            "Use the shortcut to start dictating. Use it again to stop.",
         ),
         Slot::PasteLast => ("Paste last transcript", "Pastes your last dictation again."),
         Slot::Command => (

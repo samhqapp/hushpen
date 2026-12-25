@@ -75,8 +75,7 @@ pub(super) fn render(
         subtitle: if online {
             "A server you own, or an online cleanup service.".into()
         } else {
-            "Nearby: a phone on this network. Remote: your server, over SSH. Online cleanup: an API service."
-                .into()
+            "Nearby: a phone. Remote: your server. Online cleanup: an API service.".into()
         },
         label: "Add a Device".into(),
         body,

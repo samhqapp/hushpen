@@ -1603,7 +1603,7 @@ fn a_linux_start_with_no_microphone_reopens_the_permissions_step(cx: &mut TestAp
     });
 
     list_microphones(cx, &fixture, vec![device()]);
-    assert_eq!(row(cx, &fixture, "microphone"), RowState::Info);
+    assert_eq!(row(cx, &fixture, "microphone"), RowState::Ready);
     fixture.act(cx, |me, cx| me.advance(cx)).unwrap();
     assert_eq!(fixture.mode(cx), Mode::Hidden);
     assert_eq!(fixture.settings().values(), before);

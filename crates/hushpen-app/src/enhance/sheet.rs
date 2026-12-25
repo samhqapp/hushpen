@@ -209,7 +209,7 @@ fn tune_page(palette: Palette, tuning: &Entity<Tuning>, me: &Tuning, cx: &App) -
     let low_cut = slider(
         "lowCut",
         "Remove low rumble",
-        "Removes sound below this pitch.",
+        "Removes deeper sounds.",
         f32::from(values.low_cut_hz) / 200.0,
         hz_text(values.low_cut_hz),
         &focus.low_cut,

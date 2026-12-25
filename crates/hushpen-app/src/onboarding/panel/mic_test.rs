@@ -67,7 +67,8 @@ pub(super) fn view(
         ),
         None => (
             "idle",
-            "Words show here after the speech model is downloaded. The level works now.".to_owned(),
+            "Your words show here only after you download a speech model, in the next step."
+                .to_owned(),
             palette.label_secondary,
         ),
     };

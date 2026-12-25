@@ -404,14 +404,7 @@ fn microphone_check(os: Os, facts: &Facts) -> Check {
             "No microphone was found. Connect one to continue.",
         )
     } else {
-        (
-            if os == Os::Linux {
-                Status::Info
-            } else {
-                Status::Ready
-            },
-            "A microphone is ready.",
-        )
+        (Status::Ready, "A microphone is ready.")
     };
     Check {
         id: CheckId::Microphone,
@@ -658,7 +651,7 @@ mod tests {
             rows[0].detail,
             "Shortcuts in other apps and paste work only on X11, not on Wayland."
         );
-        assert_eq!(rows[1].status, Status::Info);
+        assert_eq!(rows[1].status, Status::Ready);
         assert_eq!(rows[2].status, Status::Info);
         assert!(checks_ready(&rows));
         facts.tray_watcher = true;
