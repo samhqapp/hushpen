@@ -42,6 +42,12 @@ pub fn render(
         cx,
     );
     let continue_focus = onboarding.read(cx).continue_focus.clone();
+    let back_focus = onboarding.read(cx).back_focus.clone();
+    let can_go_back = onboarding.read(cx).previous(cx).is_some();
+    let back = {
+        let onboarding = onboarding.clone();
+        move |_: &mut Window, cx: &mut App| onboarding.update(cx, |me, cx| me.back(cx))
+    };
     let body = match step {
         Step::Permissions => permissions::view(palette, onboarding, cx).into_any_element(),
         Step::MicTest => mic_test::view(palette, onboarding, cx).into_any_element(),
@@ -88,16 +94,55 @@ pub fn render(
                 )],
             )
         }))
-        .child(div().flex().justify_end().child(ui::button(
-            palette,
-            hook::id("onboarding", "continue"),
-            label,
-            Kind::Default,
-            Some(&continue_focus),
-            can_continue,
-            advance,
-        )));
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap(px(space::SM))
+                .children((!can_continue).then(|| {
+                    let text = first(step);
+                    ui::secondary(palette)
+                        .id(hook::id("onboarding", "first"))
+                        .test_support()
+                        .aria_label(text)
+                        .flex_1()
+                        .min_w_0()
+                        .child(text)
+                }))
+                .children((mode == Mode::Setup && step != Step::Permissions).then(|| {
+                    ui::button(
+                        palette,
+                        hook::id("onboarding", "back"),
+                        "Back",
+                        Kind::Plain,
+                        Some(&back_focus),
+                        can_go_back,
+                        back,
+                    )
+                }))
+                .child(ui::button(
+                    palette,
+                    hook::id("onboarding", "continue"),
+                    label,
+                    Kind::Default,
+                    Some(&continue_focus),
+                    can_continue,
+                    advance,
+                )),
+        );
     motion::arrive(page, arrival, motion::TRAVEL)
+}
+
+/// What Continue waits for.
+fn first(step: Step) -> &'static str {
+    match step {
+        Step::Permissions => "To continue, every item above must be ready.",
+        Step::MicTest => "To continue, press Test and speak.",
+        Step::Model => "To continue, download a speech model.",
+        Step::Practice => "To continue, dictate a few words.",
+        Step::Updates => "",
+    }
 }
 
 fn header(palette: Palette, step: Step, mode: Mode) -> impl IntoElement + use<> {
@@ -105,7 +150,8 @@ fn header(palette: Palette, step: Step, mode: Mode) -> impl IntoElement + use<> 
         (
             "Permissions changed".to_owned(),
             "Permissions".to_owned(),
-            "Hushpen lost something it was allowed to use before. Allow it again to go on."
+            "Your system no longer lets Hushpen use something it could use before. Allow it again \
+             to continue."
                 .to_owned(),
         )
     } else {
@@ -149,11 +195,9 @@ fn header(palette: Palette, step: Step, mode: Mode) -> impl IntoElement + use<> 
 
 fn step_detail(step: Step) -> &'static str {
     match step {
-        Step::Permissions => {
-            "Hushpen needs a few things from your system. Each line shows where it stands now."
-        }
+        Step::Permissions => "What Hushpen needs from this computer, and if it works now.",
         Step::MicTest => {
-            "Press Test, say a sentence, then press Stop. You will see the level move and then your words."
+            "Press Test, say a sentence, then press Stop. The bars move while you speak."
         }
         Step::Model => {
             "Hushpen turns speech into text on this computer with one model file, checked before use."

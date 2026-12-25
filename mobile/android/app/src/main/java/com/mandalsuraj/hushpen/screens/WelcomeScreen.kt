@@ -28,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -48,8 +49,11 @@ import com.mandalsuraj.hushpen.core.ModelKind
 import com.mandalsuraj.hushpen.core.ModelStatus
 import com.mandalsuraj.hushpen.ui.ListGroup
 import com.mandalsuraj.hushpen.ui.LocalIos
+import com.mandalsuraj.hushpen.ui.LocalPageFrame
 import com.mandalsuraj.hushpen.ui.MainButton
+import com.mandalsuraj.hushpen.ui.PageFrame
 import com.mandalsuraj.hushpen.ui.edgeFade
+import com.mandalsuraj.hushpen.ui.readable
 import com.mandalsuraj.hushpen.ui.tap
 
 /** The steps of the first launch, in their order. */
@@ -93,13 +97,13 @@ fun WelcomeScreen(onboarding: OnboardingViewModel, models: ModelsViewModel, acti
             Progress(step.ordinal, SetupStep.entries.size)
             AnimatedContent(step, Modifier.weight(1f).fillMaxWidth(), { fadeIn(tween(220, 90)) togetherWith fadeOut(tween(90)) }, label = "step") { shown ->
                 when (shown) {
-                    SetupStep.Microphone -> Step(R.drawable.f7_mic_fill, "Speak Instead of Typing", "Hushpen writes down what you say. It listens only while you dictate or record.", "Allow Microphone", actions.allowMicrophone, skip)
+                    SetupStep.Microphone -> Step(R.drawable.f7_mic_fill, "Allow the Microphone", "Hushpen turns your speech into text. It listens only while you dictate or record.", "Allow Microphone", actions.allowMicrophone, skip)
                     SetupStep.TurnOn -> Step(R.drawable.f7_keyboard, "Turn On the Keyboard", "Switch on Hushpen in Android's keyboard list, then come back. It works in every app.", "Open Keyboard List", actions.turnOnKeyboard, skip)
                     SetupStep.Switch -> Step(R.drawable.f7_globe, "Switch to Hushpen", "Choose Hushpen as your keyboard. You can switch back at any time.", "Choose Keyboard", actions.pickKeyboard, skip)
                     SetupStep.Model -> Step(
-                        R.drawable.f7_waveform, "Get a Speech Model", "${model?.let { "${it.name} turns" } ?: "A speech model turns"} your voice into text on this ${deviceKind()}, without the internet.",
+                        R.drawable.f7_waveform, "Download a Speech Model", "${model?.let { "${it.name} turns" } ?: "A speech model turns"} your voice into text on this ${deviceKind()}, without the internet.",
                         model?.let { "Download ${sizeLabel(it.bytes)}" } ?: "Loading", { model?.let { actions.beforeDownload(); models.download(it.id) } }, skip, enabled = model != null,
-                        problem = model?.let { status.failureFor(it.id)?.message },
+                        problem = model?.let { status.failureFor(it.id) }?.let { readable(it.message) },
                     )
                     SetupStep.TryIt -> Try(words, { words = it }, setup, ready, if (loading) modelState(model, download, status) else null, actions.pickKeyboard, onDone)
                 }
@@ -147,16 +151,19 @@ private fun Try(words: String, onWords: (String) -> Unit, setup: OnboardingState
     val able = setup.keyboardSelected && setup.microphoneGranted
     val text = when {
         able && ready -> "Tap the field, then the blue mic on the keyboard, and say a sentence."
-        able && loading != null -> "The speech model is on its way. Type a few words until it is here."
-        else -> "Type a few words. What you skipped waits on Home."
+        able && loading != null -> "The speech model is downloading. Type a few words while you wait."
+        else -> "Type a few words. You can finish the skipped steps on the Home page."
     }
     val scroll = rememberScrollState()
     Column(Modifier.weight(1f).fillMaxWidth().edgeFade(scroll).verticalScroll(scroll).padding(vertical = 24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
         Head(R.drawable.f7_quote_bubble, "Try It", text)
-        Column(Modifier.padding(top = 24.dp)) {
-            ListGroup(footer = loading?.let { "Speech model: $it" }) {
-                field("Try it", words, onWords, "Your first words", lines = 3, showLabel = false, modifier = Modifier.testTag("welcome.try"))
-                if (setup.keyboardEnabled && !setup.keyboardSelected) button("Switch Keyboard", onClick = onPicker)
+        // As wide as the button under it.
+        CompositionLocalProvider(LocalPageFrame provides PageFrame(side = 0.dp)) {
+            Column(Modifier.padding(top = 24.dp)) {
+                ListGroup(footer = loading?.let { "Speech model: $it" }) {
+                    field("Try it", words, onWords, "Type or dictate here", lines = 3, showLabel = false, modifier = Modifier.testTag("welcome.try"))
+                    if (setup.keyboardEnabled && !setup.keyboardSelected) button("Switch Keyboard", onClick = onPicker)
+                }
             }
         }
     }

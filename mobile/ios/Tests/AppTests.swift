@@ -51,7 +51,8 @@ final class AppTests: XCTestCase {
         do {
             try await repository.selectModel(id: "parakeet-v3-q4_k")
             XCTFail("A missing model must not become selected.")
-        } catch { XCTAssertEqual(phoneError(error), "the model has not passed verification") }
+        } catch { XCTAssertEqual(phoneError(error), "The model has not passed verification.") }
+        XCTAssertEqual(phoneError(MobileError.Failed(detail: "DOWNLOAD_FAILED: the connection closed")), "The connection closed.")
         XCTAssertEqual(repository.selectedModel, "")
     }
 
@@ -182,6 +183,33 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(saved["cleanup"] as? Bool, phone.nativeSystem.enabled)
     }
 
+    func testCleanupUsesTheDictionaryAndAFailedServerKeepsTheRuleText() async throws {
+        _ = try repository.words.add(phrase: "Hushpen", heardAs: "hush pen")
+        var cleaned = try await repository.cleanup(text: "i use hush pen")
+        XCTAssertTrue(cleaned.text.contains("Hushpen"))
+
+        try repository.setCleanup(true)
+        try repository.change { $0.server = ServerChoice(url: "http://127.0.0.1:9/v1", cleanupModel: "any", usesCleanup: true) }
+        cleaned = try await repository.cleanup(text: "i use hush pen")
+        XCTAssertTrue(cleaned.text.contains("Hushpen"))
+        XCTAssertNotEqual(cleaned.outcome, "used")
+    }
+
+    func testAServerForSpeechNeedsNoModelOnThePhone() throws {
+        XCTAssertFalse(repository.speechReady)
+        try repository.change { $0.server = ServerChoice(url: "https://example.com/v1", speechModel: "whisper-1", usesSpeech: true) }
+        XCTAssertTrue(repository.speechReady)
+    }
+
+    func testHistoryExportsEveryDictation() throws {
+        _ = try repository.history.save(entry: NewHistoryEntry(createdMs: 1_800_000_000_000, spokenMs: 1_000, tookMs: 1, rawText: "hi", text: "Hi there.", modelId: "base-q5_1", language: "en", cleanup: "off"))
+        let model = HistoryModel(repository: repository)
+        for format in HistoryExport.Format.allCases {
+            let file = try model.export(format).write(to: folder)
+            XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).contains("Hi there."), format.rawValue)
+        }
+    }
+
     func testUnavailableSystemCleanupKeepsRustRuleText() async throws {
         let system = repository.system
         let (rule, unavailable) = try await Task.detached {
@@ -204,6 +232,29 @@ final class AppTests: XCTestCase {
         defer { phone.engine.shutdown(); phone.localCleanup.shutdown() }
         XCTAssertEqual(phone.selectedCleanupModel, "s1-mini")
         XCTAssertFalse(phone.nativeSystem.enabled)
+    }
+
+    func testDamagedSettingsAreKeptAndTheAppStartsWithTheDefaults() async throws {
+        let config = folder.appendingPathComponent("damaged-settings/config", isDirectory: true)
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        let damaged = Data("{\"speechModel\":".utf8)
+        try damaged.write(to: config.appendingPathComponent("phone.json"))
+        for first in [true, false] {
+            let phone = try await Task.detached { try PhoneRepository(data: config.deletingLastPathComponent()) }.value
+            defer { phone.engine.shutdown(); phone.localCleanup.shutdown() }
+            XCTAssertEqual(phone.settingsDamaged, first, "the message shows once")
+            XCTAssertEqual(phone.selectedModel, "")
+            let kept = try FileManager.default.contentsOfDirectory(at: config, includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasPrefix("phone-damaged-") }
+            XCTAssertEqual(try kept.map { try Data(contentsOf: $0) }, [damaged], "nothing is deleted")
+        }
+    }
+
+    func testOnlyAShorterHistoryAsksBeforeItDeletes() {
+        XCTAssertTrue(HistoryModel.deletesMore(30, than: 0), "zero keeps everything")
+        XCTAssertTrue(HistoryModel.deletesMore(30, than: 90))
+        XCTAssertFalse(HistoryModel.deletesMore(90, than: 30))
+        XCTAssertFalse(HistoryModel.deletesMore(0, than: 30))
+        XCTAssertFalse(HistoryModel.deletesMore(30, than: 30))
     }
 
     func testSavedCleanupOutsideTheMemoryGateDoesNotBlockStartup() async throws {
@@ -241,10 +292,11 @@ final class AppTests: XCTestCase {
 
     func testKeyboardNoticesUsePlainWordsForEveryFailure() {
         XCTAssertEqual(keyboardNotice("ENGINE_NO_SPEECH"), "No speech heard")
-        XCTAssertEqual(keyboardNotice("ENGINE_CRASHED"), "Transcription failed. Open Hushpen to retry.")
+        XCTAssertEqual(keyboardNotice("ENGINE_CRASHED"), "Transcription failed. Dictate again.")
         XCTAssertEqual(keyboardNotice("ENGINE_NO_MODEL"), "Download a speech model in Hushpen.")
         XCTAssertEqual(keyboardNotice("CAPTURE_FAILED"), "Microphone stopped. Try again.")
-        XCTAssertEqual(keyboardNotice("BACKGROUND_TIME"), "Hushpen ran out of time. Try again.")
+        XCTAssertEqual(keyboardNotice("BACKGROUND_TIME"), "iOS stopped Hushpen before the text was ready. Try again.")
+        XCTAssertEqual(keyboardNotice("MICROPHONE_OFF"), "The microphone is off for Hushpen. Open Hushpen to allow it.")
         XCTAssertEqual(keyboardNotice("anything else"), "Dictation failed. Try again.")
     }
 

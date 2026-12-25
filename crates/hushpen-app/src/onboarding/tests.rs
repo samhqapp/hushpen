@@ -1440,6 +1440,12 @@ fn the_practice_step_passes_only_through_a_dictation_and_then_opens_the_keys(
     assert_eq!(fixture.gate(cx), KeyGate::Practice);
     assert!(!fixture.read(cx, |me, cx| me.can_continue(cx)));
     assert!(fixture.act(cx, |me, cx| me.advance(cx)).is_err());
+    // Back leads to the model step, where a missing speech model can be downloaded.
+    fixture.act(cx, |me, cx| me.back(cx));
+    assert_eq!(fixture.step(cx), Step::Model);
+    assert_eq!(fixture.gate(cx), KeyGate::Closed);
+    fixture.act(cx, |me, cx| me.advance(cx)).unwrap();
+    assert_eq!(fixture.step(cx), Step::Practice);
     say(&fixture.rig, outcome_text("the quick brown fox", "en"));
 
     hold(cx, &fixture, 1_000).unwrap();
@@ -1549,6 +1555,8 @@ fn a_lost_mac_grant_reopens_the_permissions_step_and_nothing_else_changes(cx: &m
         .system
         .set(Permission::InputMonitoring, Access::Granted);
     fixture.act(cx, |me, cx| me.refresh(cx));
+    // A microphone that is gone by then does not hold the page: the rest of the app needs none.
+    list_microphones(cx, &fixture, Vec::new());
     fixture.act(cx, |me, cx| me.advance(cx)).unwrap();
 
     assert_eq!(
@@ -1565,38 +1573,44 @@ fn a_lost_mac_grant_reopens_the_permissions_step_and_nothing_else_changes(cx: &m
     );
 }
 
-#[gpui_kit::test]
-fn a_linux_start_with_no_microphone_reopens_the_permissions_step(cx: &mut TestAppContext) {
+/// A missing device is not a lost permission: history, notes, and settings need no microphone.
+fn no_microphone_keeps_the_main_window(
+    cx: &mut TestAppContext,
+    platform: Platform,
+    access: Access,
+) {
     let rig = rig(cx, &["base"], "base");
     rig.storage
         .settings
         .set_internal(COMPLETED, json!(true))
         .unwrap();
-    let before = rig.storage.settings.values();
-    let fixture = start(
-        cx,
-        rig,
-        Platform::Linux,
-        FakeSystem::all(Access::NotApplicable),
-    );
-    assert_eq!(
-        fixture.mode(cx),
-        Mode::Hidden,
-        "until the microphones are listed"
-    );
+    let fixture = start(cx, rig, platform, FakeSystem::all(access));
 
     list_microphones(cx, &fixture, Vec::new());
 
-    assert_eq!(fixture.mode(cx), Mode::Repair);
-    assert_eq!(fixture.step(cx), Step::Permissions);
-    assert_eq!(row(cx, &fixture, "microphone"), RowState::NeedsAttention);
-    assert_eq!(fixture.settings().values(), before);
-
-    list_microphones(cx, &fixture, vec![device()]);
-    assert_eq!(row(cx, &fixture, "microphone"), RowState::Info);
-    fixture.act(cx, |me, cx| me.advance(cx)).unwrap();
     assert_eq!(fixture.mode(cx), Mode::Hidden);
-    assert_eq!(fixture.settings().values(), before);
+    assert!(
+        fixture
+            .rig
+            .controller
+            .read_with(cx, |controller, cx| controller.no_microphone(cx)),
+        "Home says why it cannot dictate"
+    );
+}
+
+#[gpui_kit::test]
+fn a_windows_start_with_no_microphone_stays_on_the_main_window(cx: &mut TestAppContext) {
+    no_microphone_keeps_the_main_window(cx, Platform::Windows, Access::Granted);
+}
+
+#[gpui_kit::test]
+fn a_linux_start_with_no_microphone_stays_on_the_main_window(cx: &mut TestAppContext) {
+    no_microphone_keeps_the_main_window(cx, Platform::Linux, Access::NotApplicable);
+}
+
+#[gpui_kit::test]
+fn a_mac_start_with_no_microphone_stays_on_the_main_window(cx: &mut TestAppContext) {
+    no_microphone_keeps_the_main_window(cx, Platform::Mac, Access::Granted);
 }
 
 #[gpui_kit::test]

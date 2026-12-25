@@ -27,7 +27,8 @@ pub struct Dictation {
     picker_open: bool,
     pub(crate) record_focus: FocusHandle,
     pub(crate) copy_focus: FocusHandle,
-    pub(crate) models_focus: FocusHandle,
+    /// The buttons of the notices: the blocker, the keys, and the language.
+    pub(crate) link_focus: [FocusHandle; 3],
     pub(crate) language_focus: FocusHandle,
     pub(crate) option_focus: Vec<FocusHandle>,
 }
@@ -52,7 +53,7 @@ impl Dictation {
             picker_open: false,
             record_focus: cx.focus_handle().tab_stop(true),
             copy_focus: cx.focus_handle().tab_stop(true),
-            models_focus: cx.focus_handle().tab_stop(true),
+            link_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             language_focus: cx.focus_handle().tab_stop(true),
             option_focus,
         }
@@ -152,6 +153,10 @@ impl Dictation {
     /// Why Home cannot start a recording, or `None` while it can.
     pub fn blocker(&self, cx: &gpui_kit::App) -> Option<Blocker> {
         self.controller.read(cx).blocker(cx)
+    }
+
+    pub fn no_microphone(&self, cx: &gpui_kit::App) -> bool {
+        self.controller.read(cx).no_microphone(cx)
     }
 
     pub fn can_record(&self, cx: &gpui_kit::App) -> bool {

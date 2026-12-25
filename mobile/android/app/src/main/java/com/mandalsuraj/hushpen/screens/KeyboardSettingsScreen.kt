@@ -78,36 +78,18 @@ internal fun keyboardSections(model: SettingsViewModel): List<Section> {
     val device = deviceKind()
     val update = { change: (KeyboardPrefs) -> KeyboardPrefs -> model.updateKeyboard(change); Unit }
     return sections {
-        section("Size and Layout") {
-            stepper("Height", List(KeyboardPrefs.HeightSteps) { it }, keys.heightStep, { "${it + 1} of ${KeyboardPrefs.HeightSteps}" }, words = "size tall") { step -> update { it.copy(heightStep = step) } }
-            toggle("Resize Handle", keys.resizeHandle, "Drag the top edge to resize", "height") { on -> update { it.copy(resizeHandle = on) } }
-            segments("One-Handed", listOf(OneHanded.Left to "Left", OneHanded.Off to "Off", OneHanded.Right to "Right"), keys.oneHanded) { side -> update { it.copy(oneHanded = side) } }
-            segments("Theme", KeyboardTheme.entries.map { it to if (it == KeyboardTheme.System) "Auto" else it.name }, keys.theme, "appearance color") { theme -> update { it.copy(theme = theme) } }
-            menu("Layout", KeyLayout.entries, keys.layout, { it.name.uppercase() }) { layout -> update { it.copy(layout = layout) } }
-            toggle("Number Row", keys.numberRow, "Digits above the letters") { on -> update { it.copy(numberRow = on) } }
-            toggle("Key Borders", keys.keyBorders) { on -> update { it.copy(keyBorders = on) } }
-        }
-        section("Typing", "Double-tap the space bar to write a period and a space. Hold the space bar and slide to move the cursor.") {
-            if (device == "phone") toggle("Key Preview", keys.popups, "A large letter above your finger", "character popup shows") { on -> update { it.copy(popups = on) } }
-            toggle("Auto-Capitalization", keys.autoCap) { on -> update { it.copy(autoCap = on) } }
-            toggle("Enable Caps Lock", keys.capsLock, words = "double tap shift") { on -> update { it.copy(capsLock = on) } }
-            toggle("\".\" Shortcut", keys.doubleSpace, words = "period double tap space") { on -> update { it.copy(doubleSpace = on) } }
-            toggle("Space Bar Trackpad", keys.trackpad, words = "cursor slide hold") { on -> update { it.copy(trackpad = on) } }
-            // The keys of a tablet show their second sign themselves, as on an iPad.
-            if (device == "phone") {
-                toggle(
-                    "Hold for Numbers", keys.numberHints && !keys.numberRow, if (keys.numberRow) "Off while the number row shows" else "On the letters of the top row",
-                    "hints long press digits", enabled = !keys.numberRow,
-                ) { on -> update { it.copy(numberHints = on) } }
-                toggle("Hold for Symbols", keys.symbolHints, "On the letters of the lower rows", "hints long press") { on -> update { it.copy(symbolHints = on) } }
-            }
-            slider("Long Press Delay", KeyboardPrefs.LongPressChoices, keys.longPressMs, { "$it ms" }, "hold time") { delay -> update { it.copy(longPressMs = delay) } }
-        }
         section("Sound and Vibration") {
             toggle("Key Sounds", keys.sound, "Silent while the $device is on vibrate", "click") { on -> update { it.copy(sound = on) } }
             slider("Sound Volume", KeyboardPrefs.VolumeChoices, keys.soundVolume, { "$it%" }, "click loud", enabled = keys.sound) { volume -> update { it.copy(soundVolume = volume) } }
             toggle("Vibration", keys.haptics && motor, if (motor) null else "This device has no vibration motor.", "haptic", enabled = motor) { on -> update { it.copy(haptics = on) } }
             segments("Strength", HapticStrength.entries.map { it to if (it == HapticStrength.Light) "Subtle" else it.name }, keys.hapticStrength, "vibration haptic", enabled = keys.haptics && motor) { strength -> update { it.copy(hapticStrength = strength) } }
+        }
+        section("Size and Layout") {
+            toggle("Number Row", keys.numberRow, "Digits above the letters") { on -> update { it.copy(numberRow = on) } }
+            segments("Theme", KeyboardTheme.entries.map { it to if (it == KeyboardTheme.System) "Auto" else it.name }, keys.theme, "appearance color") { theme -> update { it.copy(theme = theme) } }
+            stepper("Height", List(KeyboardPrefs.HeightSteps) { it }, keys.heightStep, { "${it + 1} of ${KeyboardPrefs.HeightSteps}" }, words = "size tall") { step -> update { it.copy(heightStep = step) } }
+            segments("One-Handed", listOf(OneHanded.Left to "Left", OneHanded.Off to "Off", OneHanded.Right to "Right"), keys.oneHanded) { side -> update { it.copy(oneHanded = side) } }
+            menu("Layout", KeyLayout.entries, keys.layout, { it.name.uppercase() }) { layout -> update { it.copy(layout = layout) } }
         }
         section("Tools in the Bar", "Drag a tool by its lines to change the order. In the keyboard, hold a tool and drag it.") {
             row("Tools in the Bar", "toolbar " + keys.pins.joinToString(" ") { it.label }) { PinnedTools(keys.pins) { pins -> update { it.copy(pins = pins) } } }
@@ -118,18 +100,39 @@ internal fun keyboardSections(model: SettingsViewModel): List<Section> {
             }
             button("Reset Toolbar", enabled = keys.pins != KeyboardPrefs.DefaultPins) { update { it.copy(pins = KeyboardPrefs.DefaultPins) } }
         }
+        section("Typing") {
+            toggle("Auto-Capitalization", keys.autoCap) { on -> update { it.copy(autoCap = on) } }
+            toggle("Suggestions", keys.suggestions, "Words from Android's spell checker over the keys", "predictive words spelling") { on -> update { it.copy(suggestions = on) } }
+            if (device == "phone") toggle("Key Preview", keys.popups, "A large letter above your finger", "character popup shows") { on -> update { it.copy(popups = on) } }
+            toggle("Double Space Types a Period", keys.doubleSpace, words = "\".\" shortcut double tap space bar") { on -> update { it.copy(doubleSpace = on) } }
+            toggle("Move the Cursor with the Space Bar", keys.trackpad, "Hold the space bar and slide", "trackpad") { on -> update { it.copy(trackpad = on) } }
+            toggle("Enable Caps Lock", keys.capsLock, words = "double tap shift") { on -> update { it.copy(capsLock = on) } }
+            // The keys of a tablet show their second sign themselves, as on an iPad.
+            if (device == "phone") {
+                toggle(
+                    "Hold for Numbers", keys.numberHints && !keys.numberRow, if (keys.numberRow) "Off while the number row shows" else "On the letters of the top row",
+                    "hints long press digits", enabled = !keys.numberRow,
+                ) { on -> update { it.copy(numberHints = on) } }
+                toggle("Hold for Symbols", keys.symbolHints, "On the letters of the lower rows", "hints long press") { on -> update { it.copy(symbolHints = on) } }
+            }
+        }
         section("Clipboard", "Keeps what you copy while Hushpen is your keyboard. Copied passwords are never kept. Pinned clips are never deleted automatically.") {
             toggle("Clipboard History", keys.clipboard) { on -> update { it.copy(clipboard = on) } }
             toggle("Save Images", keys.clipImages && keys.clipboard, words = "clipboard pictures", enabled = keys.clipboard) { on -> update { it.copy(clipImages = on) } }
-            menu("Keep at Most", KeyboardPrefs.ClipCountChoices, keys.clipMaxItems, { "$it Clips" }, words = "clipboard", enabled = keys.clipboard) { most -> update { it.copy(clipMaxItems = most) } }
-            menu("Delete After", KeyboardPrefs.ClipAgeChoices, keys.clipMaxAgeDays, ::ageLabel, words = "clipboard clear", enabled = keys.clipboard) { days -> update { it.copy(clipMaxAgeDays = days) } }
-            danger("Clear Clipboard History\u2026", "Clear clipboard history?", "Every saved clip is deleted, pinned ones too.", "Clear Clipboard") { model.clearClipboard() }
         }
         section("Emoji") {
             danger("Clear Recent Emoji", "Clear recent emoji?", null, "Clear", enabled = recentEmoji.isNotEmpty()) { model.clearRecentEmoji() }
         }
         if (GifSource.open != null) section("GIFs", GIF_NOTICE) {
             toggle("GIF Search", keys.gifs, words = "klipy emoji stickers") { on -> update { it.copy(gifs = on) } }
+        }
+        advanced {
+            toggle("Resize Handle", keys.resizeHandle, "Drag the top edge to resize", "size height") { on -> update { it.copy(resizeHandle = on) } }
+            toggle("Key Borders", keys.keyBorders, words = "layout") { on -> update { it.copy(keyBorders = on) } }
+            slider("Long Press Delay", KeyboardPrefs.LongPressChoices, keys.longPressMs, { "$it ms" }, "typing hold time") { delay -> update { it.copy(longPressMs = delay) } }
+            menu("Clips to Keep", KeyboardPrefs.ClipCountChoices, keys.clipMaxItems, { "$it Clips" }, words = "clipboard at most", enabled = keys.clipboard) { most -> update { it.copy(clipMaxItems = most) } }
+            menu("Delete Clips After", KeyboardPrefs.ClipAgeChoices, keys.clipMaxAgeDays, ::ageLabel, words = "clipboard clear", enabled = keys.clipboard) { days -> update { it.copy(clipMaxAgeDays = days) } }
+            danger("Clear Clipboard History\u2026", "Clear clipboard history?", "Every saved clip is deleted, pinned ones too.", "Clear Clipboard") { model.clearClipboard() }
         }
     }
 }

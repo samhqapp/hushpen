@@ -32,6 +32,15 @@ windows-core.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 cpal = { workspace = true, features = ["pulseaudio"] }
+# The record stream on one program's sound, which cpal cannot ask for.
+futures = { workspace = true, features = ["executor"] }
+pulseaudio.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-core-audio.workspace = true
+objc2-core-foundation.workspace = true
+objc2-foundation.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

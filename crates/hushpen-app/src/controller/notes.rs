@@ -26,6 +26,20 @@ pub(super) const SAVED_MS: u64 = 8_000;
 pub(super) const KEEP_MS: u64 = 8_000;
 /// How long that question waits for the model. After it, the bar asks without an answer.
 pub(super) const CHECK_MS: u64 = 2_000;
+/// How late a reminder may be.
+const REMINDER_LOOK: Duration = Duration::from_secs(15);
+
+/// The time the words ask for, as Unix milliseconds. The words speak of the wall clock of
+/// this computer.
+fn remind_at(spoken: &str, now_ms: i64) -> Option<i64> {
+    use hushpen_platform::local_time::utc_offset_seconds;
+    let now = now_ms.div_euclid(1000);
+    let wall = now + utc_offset_seconds(now);
+    let asked = notes::when::when(spoken, wall)?;
+    // The offset of the asked day, so a change of daylight saving in between counts.
+    let offset = utc_offset_seconds(asked - utc_offset_seconds(now));
+    Some((asked - offset) * 1000)
+}
 
 /// What the notes add to one session.
 #[derive(Default)]
@@ -197,7 +211,10 @@ impl Controller {
 
     fn write_note(&mut self, capture: &Capture, spoken: &str, source: &str) -> Option<String> {
         let draft = structure(capture.kind, &capture.body);
-        let made = note::Note::new(draft, spoken, source, history::now_ms());
+        let mut made = note::Note::new(draft, spoken, source, history::now_ms());
+        if made.kind == Kind::Reminder {
+            made.remind_at = remind_at(spoken, made.created_at);
+        }
         if let Err(error) = note::save(&self.storage.database, &made, &[]) {
             log::error!("{HISTORY_WRITE_FAILED} the note was not saved: {error}");
             hook::record_event("note", "write-failed");
@@ -245,6 +262,53 @@ impl Controller {
     }
 
     /// One tick: ends an offer that ran out or that a new dictation made stale.
+    /// Shows the reminders whose time has come, also those of a time when Hushpen was closed,
+    /// and looks again every few seconds for as long as the app runs. A clock, not one long
+    /// timer: a computer that slept would wake with the timer still waiting.
+    pub fn watch_reminders(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(due) =
+                    this.update(cx, |me, cx| me.take_due_reminders(history::now_ms(), cx))
+                else {
+                    break;
+                };
+                for note in due {
+                    cx.background_executor()
+                        .spawn(async move {
+                            if let Err(error) =
+                                hushpen_platform::notify::show("Reminder", &note.title)
+                            {
+                                log::warn!("the reminder could not be shown: {error}");
+                            }
+                        })
+                        .detach();
+                }
+                cx.background_executor().timer(REMINDER_LOOK).await;
+            }
+        })
+        .detach();
+    }
+
+    /// The due reminders, each marked as shown first, so one can never repeat every few
+    /// seconds. One that cannot be marked (a read-only file, a data folder move) waits.
+    pub(super) fn take_due_reminders(
+        &mut self,
+        now_ms: i64,
+        cx: &mut Context<Self>,
+    ) -> Vec<note::Note> {
+        let db = &self.storage.database;
+        let mut due = note::due(db, now_ms).unwrap_or_else(|error| {
+            log::warn!("reminders could not be read: {error}");
+            Vec::new()
+        });
+        due.retain(|one| note::reminded(db, &one.id).is_ok());
+        if !due.is_empty() {
+            self.notes_changed(cx);
+        }
+        due
+    }
+
     pub(super) fn watch_notes(&mut self, cx: &mut Context<Self>) {
         // "Undo paste" and "Add word?" come first, and the question waits for them.
         let waits = self.undo.is_some() || self.learning_asks();

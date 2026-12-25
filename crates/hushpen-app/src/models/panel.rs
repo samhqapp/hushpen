@@ -11,10 +11,10 @@ use crate::ui::{self, Kind, Notice};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::{
-    AnyElement, App, Background, Bounds, Entity, FocusHandle, Font, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Pixels, Rgba, Role, SharedString, StatefulInteractiveElement,
-    Styled, TextAlign, TextRun, Window, canvas, div, fill, font, linear_color_stop,
-    linear_gradient, point, px,
+    AnyElement, App, Background, Bounds, Context, Entity, FocusHandle, Font, FontWeight,
+    InteractiveElement, IntoElement, ParentElement, Pixels, Rgba, Role, SharedString,
+    StatefulInteractiveElement, Styled, TextAlign, TextRun, Window, canvas, div, fill, font,
+    linear_color_stop, linear_gradient, point, px,
 };
 use hushpen_core::catalog::{Languages, ModelKind};
 use hushpen_core::remote::THIS_COMPUTER;
@@ -121,13 +121,14 @@ fn section_text(kind: ModelKind) -> (&'static str, &'static str) {
     match kind {
         ModelKind::Speech => (
             "Speech to Text",
-            "Cohere Transcribe 2 Nano is the default. Parakeet TDT-CTC 110M is the small pick for English. Nemotron Unified types as you talk. Use Whisper for other languages or translation.",
+            "Turns your speech into text. Each model says which languages it supports and if it can translate.",
         ),
         ModelKind::Cleanup => (
             "Text cleanup",
-            "Fixes grammar and punctuation when AI cleanup is on. Choose the model in Settings.",
+            "Fixes grammar and punctuation when AI cleanup is on.",
         ),
         ModelKind::Voice => ("Text to Speech", "Reads text and files aloud."),
+        ModelKind::Speakers => ("Speaker labels", "Tells who said what in a meeting."),
     }
 }
 
@@ -167,7 +168,9 @@ pub fn render(
         sections.retain(|(_, views)| !views.is_empty());
         (
             sections,
-            models.notice().map(|notice| notice.message.clone()),
+            models
+                .notice()
+                .map(|notice| (notice.message.clone(), notice.retry.is_some())),
             query,
             models.search.clear.clone(),
             !models.all_rows().is_empty(),
@@ -194,7 +197,7 @@ pub fn render(
     if let Some((name, phase)) = &server {
         page = page.children(server_notice(palette, models, name, phase));
     }
-    if let Some(message) = notice {
+    if let Some((message, retry)) = notice {
         page = page.child(ui::group(
             hook::id("models", "notices"),
             palette,
@@ -203,7 +206,7 @@ pub fn render(
                 hook::id("models", "notice"),
                 message,
                 Notice::Alert,
-                None,
+                Some(notice_buttons(palette, models, retry)),
             )],
         ));
     }
@@ -308,6 +311,29 @@ fn device_picker(palette: Palette, models: &Entity<Models>, cx: &App) -> AnyElem
     )
 }
 
+/// The buttons of the view's notice: Try Again for a failed download, and Dismiss.
+fn notice_buttons(palette: Palette, models: &Entity<Models>, retry: bool) -> AnyElement {
+    let button = |key: &str, label: &'static str, press: fn(&mut Models, &mut Context<Models>)| {
+        let models = models.clone();
+        ui::button(
+            palette,
+            hook::id("models", key),
+            label,
+            Kind::Plain,
+            None,
+            true,
+            move |_, cx| models.update(cx, press),
+        )
+    };
+    div()
+        .flex_none()
+        .flex()
+        .gap(px(space::SM))
+        .children(retry.then(|| button("notice.retry", "Try Again", Models::retry_download)))
+        .child(button("notice.dismiss", "Dismiss", Models::dismiss_notice))
+        .into_any_element()
+}
+
 /// The row over the list of a server: it reads the list, or it did not answer, with Try Again.
 fn server_notice(
     palette: Palette,
@@ -326,7 +352,7 @@ fn server_notice(
             let models = models.clone();
             (
                 format!(
-                    "{name} did not answer. It may be asleep or offline. The list shows what {name} had last time."
+                    "{name} did not answer. It may be in sleep mode or switched off. The list shows the models {name} had when it last answered."
                 ),
                 Notice::Failure,
                 Some(
@@ -734,11 +760,13 @@ fn model_row(palette: Palette, models: &Entity<Models>, view: RowView, place: Pl
     let word =
         match view.busy {
             Some(busy) => Some((busy.to_owned(), palette.label_secondary)),
-            // The cleanup model AI cleanup uses is "In use"; a speech default has its badge instead.
+            // The model of AI cleanup is "Used for cleanup", of read aloud "In use"; a speech
+            // default has its badge instead.
             None => state_word(palette, view.state, view.default, view.updating).and_then(
                 |(text, tone)| match view.kind {
                     ModelKind::Speech if text == "Default" => None,
                     ModelKind::Speech => Some((text, tone)),
+                    ModelKind::Cleanup => Some((text.replace("Default", "Used for cleanup"), tone)),
                     _ => Some((text.replace("Default", "In use"), tone)),
                 },
             ),
@@ -985,7 +1013,7 @@ pub(super) fn state_word(
         ModelState::Verifying => Some(("Checking".to_owned(), palette.label_secondary)),
         ModelState::Ready if default => Some(("Default".to_owned(), palette.label_secondary)),
         ModelState::Ready => None,
-        ModelState::Failed => Some(("Failed verification".to_owned(), palette.error)),
+        ModelState::Failed => Some(("File damaged".to_owned(), palette.error)),
     }
 }
 
@@ -1057,12 +1085,19 @@ fn button(
                 if models.remote().is_some() {
                     return;
                 }
-                let _ = match action {
+                let done = match action {
                     Action::Download => models.download(&id, cx),
                     Action::Cancel => models.cancel(&id, cx),
                     Action::SetDefault => models.select(&id, cx),
                     Action::Delete => models.delete(&id, cx),
                 };
+                // A refused download has set its own notice.
+                if let Err(error) = done
+                    && models.notice().is_none()
+                {
+                    models.set_notice("MODEL_ACTION_FAILED", error);
+                    cx.notify();
+                }
             });
         }
     };
@@ -1099,6 +1134,7 @@ pub(super) fn section_names(kind: ModelKind) -> &'static [&'static str] {
         ModelKind::Speech => &["speech to text", "speech recognition"],
         ModelKind::Cleanup => &["text cleanup"],
         ModelKind::Voice => &["text to speech", "voices"],
+        ModelKind::Speakers => &["speaker labels", "meetings"],
     }
 }
 

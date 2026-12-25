@@ -23,6 +23,12 @@ use gpui_kit::{
 };
 use std::rc::Rc;
 
+/// The menu's shadow. A menu at a window edge keeps this room free, so no part of it is cut.
+const SHADOW_BLUR: f32 = space::MD;
+const SHADOW_DOWN: f32 = space::XS;
+/// What gpui-base's `Popup` keeps between a button's menu and a window edge.
+const POPUP_WINDOW_MARGIN: f32 = 8.0;
+
 type Close = Rc<dyn Fn(&mut App)>;
 type Choose = Rc<dyn Fn(&mut Window, &mut App)>;
 type CustomQuery = Box<dyn Fn(String, &mut Window, &mut App)>;
@@ -111,7 +117,12 @@ impl Menu {
         gpui_kit::deferred(
             gpui_kit::anchored()
                 .position(position)
-                .snap_to_window()
+                .snap_to_window_with_margin(gpui_kit::Edges {
+                    top: px(SHADOW_BLUR - SHADOW_DOWN),
+                    right: px(SHADOW_BLUR),
+                    bottom: px(SHADOW_BLUR + SHADOW_DOWN),
+                    left: px(SHADOW_BLUR),
+                })
                 .child(host),
         )
         .into_any_element()
@@ -487,12 +498,14 @@ impl RenderOnce for Host {
             state: state.clone(),
             width,
         });
-        host.on_key_down(keys(&menu, &focus, &scroll, search.clone()))
-            .content(motion::arrive(
-                panel(palette, menu, &focus, &scroll, search, fixed_width),
-                arrival,
-                -motion::TRAVEL,
-            ))
+        // A menu pushed up by the bottom edge keeps the room of its shadow: `Popup` keeps 8 pt
+        // by itself, and the padding adds the rest.
+        let keys = keys(&menu, &focus, &scroll, search.clone());
+        let surface = div()
+            .pb(px(SHADOW_BLUR + SHADOW_DOWN - POPUP_WINDOW_MARGIN))
+            .child(panel(palette, menu, &focus, &scroll, search, fixed_width));
+        host.on_key_down(keys)
+            .content(motion::arrive(surface, arrival, -motion::TRAVEL))
     }
 }
 
@@ -684,8 +697,8 @@ fn panel(
         })
         .shadow(vec![BoxShadow {
             color: palette.shadow.into(),
-            offset: point(px(0.0), px(space::XS)),
-            blur_radius: px(space::MD),
+            offset: point(px(0.0), px(SHADOW_DOWN)),
+            blur_radius: px(SHADOW_BLUR),
             spread_radius: px(0.0),
             inset: false,
         }])

@@ -94,7 +94,10 @@ fn a_hint_fixes_only_its_own_row(cx: &mut TestAppContext) {
             window.find(id).label().map(str::to_owned)
         })
         .unwrap();
-    assert_eq!(label.as_deref(), Some("cloud \u{2192} Claude?"));
+    assert_eq!(
+        label.as_deref(),
+        Some("Write \u{201c}Claude\u{201d} instead of \u{201c}cloud\u{201d}?")
+    );
 
     click(cx, &view, &format!("history.suggestion.add.{}", hint.id));
 

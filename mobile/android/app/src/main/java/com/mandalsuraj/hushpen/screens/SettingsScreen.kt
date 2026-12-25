@@ -16,16 +16,18 @@ import com.mandalsuraj.hushpen.R
 import com.mandalsuraj.hushpen.core.ModelKind
 import com.mandalsuraj.hushpen.core.ModelStatus
 import com.mandalsuraj.hushpen.data.HistoryPrefs
+import com.mandalsuraj.hushpen.ime.languageName
 import com.mandalsuraj.hushpen.ui.GroupScope
 import com.mandalsuraj.hushpen.ui.IosAlert
 import com.mandalsuraj.hushpen.ui.ListRow
 import com.mandalsuraj.hushpen.ui.LocalIos
 import com.mandalsuraj.hushpen.ui.PastIcon
 import com.mandalsuraj.hushpen.ui.ReadyMark
+import com.mandalsuraj.hushpen.ui.SectionsScope
 import com.mandalsuraj.hushpen.ui.SettingsPage
 import com.mandalsuraj.hushpen.ui.sections
 
-/** The Settings tab in the iPhone app's order. A search also finds the rows of the Keyboard and Dictation pages. [open] is the page beside the list. */
+/** The Settings tab: what is used most at the top, and what few people change closed at the end. A search also finds the rows of the Keyboard and Dictation pages. [open] is the page beside the list. */
 @Composable
 fun SettingsScreen(model: SettingsViewModel, onboarding: OnboardingViewModel, actions: SetupActions, open: Screen?, onOpen: (Screen) -> Unit, onLicenses: () -> Unit) {
     val setup by onboarding.state.collectAsStateWithLifecycle()
@@ -37,57 +39,77 @@ fun SettingsScreen(model: SettingsViewModel, onboarding: OnboardingViewModel, ac
     val selected by model.selectedModel.collectAsStateWithLifecycle()
     val presets by model.presets.collectAsStateWithLifecycle()
     val storage by model.storageBytes.collectAsStateWithLifecycle()
+    val languages by model.speechLanguages.collectAsStateWithLifecycle()
+    val missing by model.needsCleanupModel.collectAsStateWithLifecycle()
     val notice by model.notice.collectAsStateWithLifecycle()
     var shorter by remember { mutableStateOf<Int?>(null) }
     val speech = models.filter { it.kind == ModelKind.SPEECH }
     // No name until the model is on the phone, and nothing at all while the list loads.
     val current = speech.firstOrNull { it.id == selected && it.status == ModelStatus.READY }?.name ?: "None".takeIf { speech.isNotEmpty() }
     val device = deviceKind()
+    val keyboardReady = setup.keyboardEnabled && setup.keyboardSelected
+    val offered = models.any { it.kind == ModelKind.CLEANUP }
+    val cleanupNote = when {
+        missing && offered -> "Needs a cleanup model. Until you download one, only Tidy with Rules runs."
+        missing -> "This $device has too little memory for a cleanup model. A computer or a server can do it: see Remote Devices and Online Models under Advanced."
+        available -> "Uses Android's built-in AI model while Hushpen is on screen, and the downloaded cleanup model in other apps."
+        else -> "Uses the downloaded cleanup model."
+    }
+
+    // At the top until both work. After that there is nothing to do here, so it goes down the page.
+    fun SectionsScope.setupRows() = section("Setup") {
+        permission("Microphone", R.drawable.f7_mic, if (setup.microphoneGranted) "Allowed" else "Allow", setup.microphoneGranted, actions.allowMicrophone)
+        permission(
+            "Hushpen Keyboard", R.drawable.f7_keyboard, if (!setup.keyboardEnabled) "Turn On" else if (!setup.keyboardSelected) "Switch" else "On",
+            keyboardReady, if (setup.keyboardEnabled) actions.pickKeyboard else actions.turnOnKeyboard,
+        )
+    }
 
     val page = sections {
-        section("Keyboard") {
-            permission("Microphone", R.drawable.f7_mic, if (setup.microphoneGranted) "Allowed" else "Allow", setup.microphoneGranted, actions.allowMicrophone)
-            permission(
-                "Hushpen Keyboard", R.drawable.f7_keyboard,
-                if (!setup.keyboardEnabled) "Turn On" else if (!setup.keyboardSelected) "Switch" else "On",
-                setup.keyboardEnabled && setup.keyboardSelected,
-                if (setup.keyboardEnabled) actions.pickKeyboard else actions.turnOnKeyboard,
-            )
-            link("Keyboard Settings", icon = R.drawable.f7_gear_alt, open = open == Screen.Keyboard) { onOpen(Screen.Keyboard) }
-            link("Dictation", icon = R.drawable.f7_waveform, open = open == Screen.Dictation) { onOpen(Screen.Dictation) }
-        }
-        section("Models") {
+        val works = setup.microphoneGranted && keyboardReady
+        if (!works) setupRows()
+        section {
+            link("Language", languageName(dictation.language, languages), words = "speech dictation", icon = R.drawable.ms_translate, open = open == Screen.Language) { onOpen(Screen.Language) }
             link("Models", current, words = "speech text cleanup download", icon = R.drawable.f7_cube_box, open = open == Screen.Models) { onOpen(Screen.Models) }
-            link("Read Aloud", words = "voices speed speak", icon = R.drawable.f7_speaker_2, open = open == Screen.ReadAloud) { onOpen(Screen.ReadAloud) }
-            link("Online Models", words = "server endpoint api key", icon = R.drawable.f7_globe, open = open == Screen.Online) { onOpen(Screen.Online) }
-            link("Remote Devices", words = "computer desktop pair", icon = R.drawable.f7_desktopcomputer, open = open == Screen.Remote) { onOpen(Screen.Remote) }
+            link("Keyboard Settings", icon = R.drawable.f7_gear_alt, open = open == Screen.Keyboard) { onOpen(Screen.Keyboard) }
+            link("Dictation", words = "microphone", icon = R.drawable.f7_waveform, open = open == Screen.Dictation) { onOpen(Screen.Dictation) }
         }
-        section("Cleanup", "Rules always run on this $device. The preset guides the cleanup model.") {
-            toggle("AI Cleanup", cleanup, if (available) "Uses the system model first." else "Uses a downloaded cleanup model. Choose one in Models.", icon = R.drawable.f7_text_badge_checkmark) { model.setCleanup(it) }
-            link("Preset", presets.firstOrNull { it.id == dictation.profile }?.name, words = "style prompt", icon = R.drawable.f7_text_quote, open = open == Screen.Presets) { onOpen(Screen.Presets) }
+        section("Cleanup", "The rules run on this $device without AI. AI Cleanup follows the chosen preset.") {
+            toggle("AI Cleanup", cleanup, cleanupNote, icon = R.drawable.f7_text_badge_checkmark) { model.setCleanup(it) }
+            if (missing && offered) link("Download a Cleanup Model", words = "ai", icon = R.drawable.f7_arrow_down_circle) { onOpen(Screen.Models) }
+            link("Cleanup Preset", presets.firstOrNull { it.id == dictation.profile }?.name, words = "style prompt", icon = R.drawable.f7_text_quote, open = open == Screen.Presets) { onOpen(Screen.Presets) }
+            link("Dictionary", words = "names terms words spelling", icon = R.drawable.f7_book, open = open == Screen.Dictionary) { onOpen(Screen.Dictionary) }
             toggle("Tidy with Rules", dictation.rules, "Removes fillers and repeats, adds capitals and periods", icon = R.drawable.f7_textformat) { on -> model.updateDictation { it.copy(rules = on) } }
             toggle(
-                "Spoken Punctuation", dictation.spokenPunctuation && dictation.rules, "Say \"comma\" or \"new line\"",
-                icon = R.drawable.f7_quote_bubble, enabled = dictation.rules,
+                "Spoken Punctuation", dictation.spokenPunctuation && dictation.rules, if (dictation.rules) "Say \"comma\" or \"new line\"" else "Needs Tidy with Rules",
+                "comma new line", R.drawable.f7_quote_bubble, enabled = dictation.rules,
             ) { on -> model.updateDictation { it.copy(spokenPunctuation = on) } }
-            link("Dictionary", words = "names terms words spelling", icon = R.drawable.f7_book, open = open == Screen.Dictionary) { onOpen(Screen.Dictionary) }
+        }
+        section {
+            link("Read Aloud", words = "voices speed speak models", icon = R.drawable.f7_speaker_2, open = open == Screen.ReadAloud) { onOpen(Screen.ReadAloud) }
         }
         section("History", "History stays on this $device and is never sent anywhere.") {
             menu("Keep History", HistoryPrefs.KeepChoices, history.keepDays, ::keepLabel, icon = R.drawable.f7_clock) { days ->
                 if (days != 0 && (history.keepDays == 0 || days < history.keepDays)) shorter = days else model.updateHistory { it.copy(keepDays = days) }
             }
-            link("Storage", if (storage > 0) sizeLabel(storage.toULong()) else null, words = "space cache audio delete", icon = R.drawable.f7_tray, open = open == Screen.Storage) { onOpen(Screen.Storage) }
-            danger("Clear History\u2026", "Clear all history?", "Every dictation is removed from this $device. This cannot be undone.", "Clear History") { model.clearHistory() }
+            link("Storage", if (storage > 0) sizeLabel(storage.toULong()) else null, words = "space cache audio delete models", icon = R.drawable.f7_tray, open = open == Screen.Storage) { onOpen(Screen.Storage) }
         }
-        section("Stats", "The words you type in a minute. Stats compares your dictations with it for the time saved.") {
+        section("Stats", "Your typing speed in words per minute. Stats uses it to work out the time dictation saved you.") {
             stepper("Typing Speed", HistoryPrefs.SpeedChoices, history.typingSpeed, { "$it" }, "words a minute time saved", R.drawable.f7_timer) { speed -> model.updateHistory { it.copy(typingSpeed = speed) } }
         }
+        if (works) setupRows()
         section("About", "Hushpen is licensed under AGPL-3.0-or-later.") {
             link("Open-Source Licenses", icon = R.drawable.f7_doc_text, onClick = onLicenses)
             reading("Version", BuildConfig.VERSION_NAME, icon = R.drawable.f7_info_circle)
         }
+        advanced {
+            link("Remote Devices", words = "computer desktop pair", icon = R.drawable.f7_desktopcomputer, open = open == Screen.Remote) { onOpen(Screen.Remote) }
+            link("Online Models", words = "server endpoint api key", icon = R.drawable.f7_globe, open = open == Screen.Online) { onOpen(Screen.Online) }
+            danger("Clear History\u2026", "Clear all history?", "Every dictation is removed from this $device. This cannot be undone.", "Clear History") { model.clearHistory() }
+        }
     }
-    SettingsPage("Settings", onBack = null, page, others = keyboardSections(model) + dictationSections(model) { onOpen(Screen.Language) }, notice)
+    // The Language row is on this page already.
+    SettingsPage("Settings", onBack = null, page, others = keyboardSections(model) + dictationSections(model, onLanguage = null), notice)
 
     // The question Apple's Messages asks before a shorter time deletes what is older.
     val days = remember(shorter != null) { shorter ?: 0 }

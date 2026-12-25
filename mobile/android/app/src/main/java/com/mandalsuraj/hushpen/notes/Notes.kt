@@ -19,7 +19,7 @@ import kotlinx.coroutines.withContext
 
 /** What turns a recording into text. The app's models do it, and tests have their own. */
 interface NoteSpeech {
-    /** The words of a recording of any length. */
+    /** The words of a short part of a recording. */
     suspend fun transcribe(wav: File): String
     suspend fun tidy(text: String): String
     /** Whether the model that tells speakers apart is on the device. */
@@ -170,9 +170,9 @@ class Notes(
 
     private suspend fun write(note: Note): Note {
         val wav = shelf.audio(note.id)
-        check(wav.isFile) { "The recording is gone." }
+        check(wav.isFile) { "The recording was deleted." }
         val lines = if (note.kind == NoteKind.Meeting && speech.canLabel()) byPerson(note, wav) else emptyList()
-        val text = if (lines.isNotEmpty()) lines.joinToString("\n\n") { it.text } else speech.tidy(speech.transcribe(wav).trim()).trim()
+        val text = if (lines.isNotEmpty()) lines.joinToString("\n\n") { it.text } else speech.tidy(words(note, wav, listOf(Stretch(0, 0, note.durationMs))).single()).trim()
         check(text.isNotBlank()) { "No words were heard in this recording." }
         return note.copy(state = NoteState.Done, title = titleFrom(text), text = text, lines = lines, problem = null)
     }
@@ -180,31 +180,44 @@ class Notes(
     /** The person deleted the note while it was in work. */
     private class Deleted : Exception()
 
+    private fun wanted(note: Note) = mutableAll.value.orEmpty().any { it.id == note.id }
+
+    /** The words of each stretch, read in short parts: a dictation has to wait for the part in work. */
+    private suspend fun words(note: Note, wav: File, stretches: List<Stretch>): List<String> {
+        val total = stretches.sumOf { it.endMs - it.startMs }.coerceAtLeast(1)
+        var done = 0L
+        val part = File(wav.parentFile, "${note.id}-part.wav")
+        try {
+            return stretches.map { stretch ->
+                val heard = mutableListOf<String>()
+                var from = stretch.startMs
+                while (from < stretch.endMs) {
+                    if (!wanted(note)) throw Deleted()
+                    mutableProgress.value = NoteProgress(note.id, done.toFloat() / total, labeling = false)
+                    val until = if (stretch.endMs - from <= PART_MS) stretch.endMs else Wav.pause(wav, from + PART_MS / 2, from + PART_MS)
+                    Wav.cut(wav, from, until, part)
+                    heard += speech.transcribe(part).trim()
+                    done += until - from
+                    from = until
+                }
+                heard.filter(String::isNotEmpty).joinToString(" ")
+            }
+        } finally {
+            part.delete()
+        }
+    }
+
     private suspend fun byPerson(note: Note, wav: File): List<NoteLine> {
-        fun wanted() = mutableAll.value.orEmpty().any { it.id == note.id }
-        fun show(part: Float, labeling: Boolean) { mutableProgress.value = NoteProgress(note.id, part, labeling) }
-        show(0f, labeling = true)
+        fun show(part: Float) { mutableProgress.value = NoteProgress(note.id, part, labeling = true) }
+        show(0f)
         val turns = speech.turns(wav) {
-            show(it, labeling = true)
-            wanted()
+            show(it)
+            wanted(note)
         } ?: throw Deleted()
         val parts = stretches(turns, note.durationMs)
-        val heard = covering(parts, note.durationMs)
-        val total = heard.sumOf { it.endMs - it.startMs }.coerceAtLeast(1)
-        var done = 0L
-        val cut = File(wav.parentFile, "${note.id}-part.wav")
-        try {
-            return joinLines(parts.zip(heard) { part, whole ->
-                if (!wanted()) throw Deleted()
-                show(done.toFloat() / total, labeling = false)
-                Wav.cut(wav, whole.startMs, whole.endMs, cut)
-                val text = speech.transcribe(cut).trim()
-                done += whole.endMs - whole.startMs
-                NoteLine(part.speaker, part.startMs, part.endMs, text)
-            }).map { it.copy(text = speech.tidy(it.text).trim()) }.filter { it.text.isNotEmpty() }
-        } finally {
-            cut.delete()
-        }
+        val texts = words(note, wav, covering(parts, note.durationMs))
+        return joinLines(parts.zip(texts) { part, text -> NoteLine(part.speaker, part.startMs, part.endMs, text) })
+            .map { it.copy(text = speech.tidy(it.text).trim()) }.filter { it.text.isNotEmpty() }
     }
 
     /** Transcribes a recording again, as after a failure or when the speaker model has arrived. */
@@ -245,6 +258,8 @@ class Notes(
     }
 
     companion object {
+        /** The longest part. A mid-range tablet (Galaxy Tab S9 FE) reads it in about 6 s. */
+        private const val PART_MS = 20_000L
         /** A tap on record and stop right after it is a mistake, not a note. */
         const val LEAST_MS = 600L
         /** Two hours, 230 MB on the disk. */

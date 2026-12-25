@@ -182,8 +182,10 @@ fn each_page_shows_only_its_own_sections_and_names_the_others(cx: &mut TestAppCo
         label(cx, &shown, "settings.recording.heading").as_deref(),
         Some("Recording")
     );
-    assert!(has(cx, &shown, "settings.audio.maxMinutes"));
     assert!(has(cx, &shown, "settings.storage.retention"));
+    assert!(!has(cx, &shown, "settings.audio.maxMinutes"));
+    click(cx, &shown, "settings.advanced.rows.toggle");
+    assert!(has(cx, &shown, "settings.audio.maxMinutes"));
     click(cx, &shown, "sidebar.settings.advanced");
     assert!(
         top(cx, &shown, "settings.engine.heading") < top(cx, &shown, "settings.storage.heading")

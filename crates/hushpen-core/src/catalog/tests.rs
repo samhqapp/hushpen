@@ -51,7 +51,7 @@ fn phone_models_use_physical_memory_and_keep_the_desktop_catalog() {
         let pinned = match entry.kind {
             ModelKind::Speech => embedded().whisper(&entry.id),
             ModelKind::Cleanup => embedded().llm(&entry.id),
-            ModelKind::Voice => None,
+            ModelKind::Voice | ModelKind::Speakers => None,
         };
         assert!(std::ptr::eq(entry, pinned.unwrap()));
     }
@@ -143,6 +143,7 @@ fn every_embedded_model_has_its_kind_and_its_details() {
             ModelKind::Speech => &embedded().whisper,
             ModelKind::Cleanup => &embedded().llm,
             ModelKind::Voice => &embedded().voice,
+            ModelKind::Speakers => &embedded().speakers,
         };
         assert!(!list.is_empty(), "{kind:?}");
         for entry in list {
@@ -156,7 +157,7 @@ fn every_embedded_model_has_its_kind_and_its_details() {
             assert!(info.ram_peak_bytes >= info.ram_idle_bytes, "{}", entry.id);
             assert!(
                 [
-                    "F16", "Q5_0", "Q5_1", "Q4_K", "Q4_K_M", "Q8_0", "INT8", "Q8F16"
+                    "F16", "Q5_0", "Q5_1", "Q4_K", "Q4_K_M", "Q8", "Q8_0", "INT8", "Q8F16"
                 ]
                 .contains(&info.quantization.as_str()),
                 "{} has an unknown quantization",
@@ -177,7 +178,7 @@ fn every_embedded_model_has_its_kind_and_its_details() {
                 entry.id
             );
             // Kokoro's weights come from its source page, its voices and tokens from
-            // sherpa-onnx's export of the same model (D-28).
+            // sherpa-onnx's export of the same model (D-28). Phonon's voices have their own page.
             let sherpa = "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0/";
             for file in &entry.files {
                 let repo = info
@@ -185,7 +186,8 @@ fn every_embedded_model_has_its_kind_and_its_details() {
                     .trim_start_matches("https://huggingface.co");
                 let kokoro = entry.id == crate::kokoro::MODEL_ID && file.url.starts_with(sherpa);
                 assert!(
-                    (file.url.contains(repo) || kokoro) && file.url.contains("/resolve/"),
+                    (file.url.contains(repo) || kokoro || file.url.starts_with(PHONON_VOICES))
+                        && file.url.contains("/resolve/"),
                     "{} is not from its source page",
                     file.file
                 );
@@ -534,14 +536,82 @@ fn the_kokoro_pins(processor: &str, weights: &str, bytes: u64, sha256: &str) {
 }
 
 #[test]
-fn kokoro_is_the_only_voice_model() {
-    let ids: Vec<_> = embedded()
-        .voice
-        .iter()
-        .map(|entry| entry.id.as_str())
-        .collect();
-    assert_eq!(ids, [crate::kokoro::MODEL_ID]);
+fn the_voice_models_are_kokoro_and_phonon_and_a_phone_gets_those_that_fit() {
+    let ids = |entries: Vec<&ModelEntry>| -> Vec<String> {
+        entries.into_iter().map(|entry| entry.id.clone()).collect()
+    };
+    let (kokoro, phonon) = (crate::kokoro::MODEL_ID, crate::phonon::MODEL_ID);
+    assert_eq!(ids(embedded().voice.iter().collect()), [kokoro, phonon]);
+    for entry in &embedded().voice {
+        assert!(crate::tts_protocol::TtsEngine::of_model(&entry.id).is_some());
+    }
+    assert_eq!(ids(phone_voices(899_999_999)), [""; 0]);
+    assert_eq!(ids(phone_voices(900_000_000)), [phonon]);
+    // An unknown memory counts as 2.1 GB, which is too little for Kokoro.
+    assert_eq!(ids(phone_voices(0)), [phonon]);
+    let minimum = match PROCESSOR {
+        "x86_64" => 2_520_000_000,
+        _ => 2_400_000_000,
+    };
+    assert_eq!(ids(phone_voices(minimum - 1)), [phonon]);
+    assert_eq!(ids(phone_voices(minimum)), [kokoro, phonon]);
+    assert_eq!(ids(phone_voices(8_000_000_000)), [kokoro, phonon]);
 }
+
+/// Sizes and hashes from the downloaded files, the same as the Hugging Face API gives.
+#[test]
+fn the_phonon_model_is_pinned_and_stays_under_200_mb() {
+    let entry = embedded().voice(crate::phonon::MODEL_ID).unwrap();
+    assert_eq!(entry.license, "Apache-2.0");
+    assert!(!entry.default);
+    let model = [
+        (
+            crate::phonon::WEIGHTS_FILE,
+            64_512_352,
+            "a7d9aad2cd6dc66473f24a08bc6d2939030ef4d751ef82349361fbef3272dbae",
+        ),
+        (
+            crate::phonon::CONFIG_FILE,
+            4_634,
+            "b5d0f88353638370d94035b7d73d7d6577c0554d78f8d7ecfd40490aae39ae85",
+        ),
+        (
+            crate::phonon::TOKENIZER_FILE,
+            277_967,
+            "691a00068fa7b989f2f3e5ae5daa2d1a5bb319f2d5360deafcfb19a8bb6e7936",
+        ),
+    ];
+    let (files, voices) = entry.files.split_at(model.len());
+    for (file, (name, bytes, sha256)) in files.iter().zip(model) {
+        assert_eq!(
+            (file.file.as_str(), file.bytes, file.sha256.as_str()),
+            (name, bytes, sha256)
+        );
+        assert_eq!(
+            file.url,
+            format!(
+                "https://huggingface.co/gradium/phonon-31m-en/resolve/\
+                 a924866d9e6e2ad91fc3c797d3ef28587f021026/{name}"
+            )
+        );
+    }
+    // Every voice of the menu has its file, in the same order.
+    let names: Vec<_> = voices.iter().map(|file| file.file.clone()).collect();
+    let menu: Vec<_> = crate::phonon::VOICES.iter().map(|v| v.file()).collect();
+    assert_eq!(names, menu);
+    let mut hashes: Vec<_> = voices.iter().map(|file| &file.sha256).collect();
+    hashes.sort();
+    hashes.dedup();
+    assert_eq!(hashes.len(), voices.len(), "each voice has its own file");
+    for file in voices {
+        assert_eq!((file.bytes, file.sha256.len()), (256_136, 64));
+        assert!(file.url.starts_with(PHONON_VOICES), "{}", file.url);
+    }
+    assert_eq!(entry.bytes(), 72_479_033);
+}
+
+const PHONON_VOICES: &str = "https://huggingface.co/gradium/phonon-voices/resolve/\
+                             6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/";
 
 #[test]
 fn a_voice_model_needs_its_kind_its_files_and_a_safe_folder() {

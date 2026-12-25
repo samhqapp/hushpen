@@ -47,13 +47,13 @@ impl Candidate {
             + (self.gain - auto.gain).abs() / 0.25
     }
 
-    /// The setting in a few words, such as `Low cut 80 Hz, bass -6 dB`. `gain` is the boost the
-    /// user has now; a boost is named only when it differs.
+    /// The setting in a few words, such as `Rumble removed below 80 Hz, bass -6 dB`. `gain` is
+    /// the boost the user has now; a boost is named only when it differs.
     pub fn describe(&self, gain: f32) -> String {
         let enhance = self.enhance;
         let mut parts = Vec::new();
         if enhance.low_cut_hz > 0 {
-            parts.push(format!("low cut {} Hz", enhance.low_cut_hz));
+            parts.push(format!("rumble removed below {} Hz", enhance.low_cut_hz));
         }
         if enhance.bass_db != 0.0 {
             parts.push(format!("bass {}", signed_db(enhance.bass_db)));
@@ -300,7 +300,7 @@ mod tests {
     fn a_setting_reads_as_a_few_words() {
         assert_eq!(
             Candidate::auto(1.5).describe(1.5),
-            "Low cut 80 Hz, bass -6 dB"
+            "Rumble removed below 80 Hz, bass -6 dB"
         );
         let other = Candidate {
             enhance: Enhance {

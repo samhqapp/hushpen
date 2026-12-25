@@ -8,6 +8,9 @@ import android.os.SystemClock
 import com.mandalsuraj.hushpen.core.SpeechSink
 
 data class ReadAloudPrefs(val model: String = DefaultModel, val voice: String = "", val speed: Float = 1f) {
+    /** Takes the first of the downloaded models when the chosen one is not among them. Each model has its own voices. */
+    fun among(downloaded: List<String>) = if (downloaded.isEmpty() || model in downloaded) this else copy(model = downloaded.first(), voice = "")
+
     internal fun write(editor: SharedPreferences.Editor): SharedPreferences.Editor = editor
         .putString("readAloud.model", model)
         .putString("readAloud.voice", voice)

@@ -17,8 +17,9 @@ struct StorageScreen: View {
 
     var body: some View {
         List {
-            let notices = [models.notice, notes.notice].filter { !$0.isEmpty }
-            if !notices.isEmpty { Section { ForEach(notices, id: \.self) { NoticeRow(text: $0) } } }
+            if !models.notice.isEmpty { Section { NoticeRow(text: models.notice) { models.notice = "" } } }
+            if !notes.speakerNotice.isEmpty { Section { NoticeRow(text: notes.speakerNotice) { notes.speakerNotice = "" } } }
+            if !notes.notice.isEmpty { Section { NoticeRow(text: notes.notice) { notes.notice = "" } } }
             Section { LabeledContent("Used by Hushpen", value: sizeLabel(total)).font(.headline) }
             Section("Models") {
                 ForEach(stored, id: \.id) { model in

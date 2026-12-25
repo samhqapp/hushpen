@@ -1,10 +1,143 @@
 //! Reads the voices out of a recorded track. A long meeting is never in memory at once.
+//!
+//! A downloaded speaker model tells who speaks when, in a `hushpen-tts` process of its own: its
+//! library brings another copy of ggml than the speech engine, so the app cannot hold it. Without
+//! the model, and when it fails, the voices are compared by their sound.
 
+use crate::worker_bin::worker_path;
 use hound::WavReader;
-use hushpen_core::speakers::{RATE, Span, SpeechFinder, Turn, diarize, voice_print::VoicePrint};
+use hushpen_core::speakers::{
+    LIBRARY, RATE, Span, SpeechFinder, Turn, diarize, voice_print::VoicePrint,
+};
 use std::fs::File;
-use std::io::BufReader;
-use std::path::Path;
+use std::io::{BufRead as _, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::{Duration, Instant};
+
+/// The longest silence of the model's process before it counts as stuck. It writes a line a few
+/// times a second once the model is loaded.
+const STALL: Duration = Duration::from_secs(60);
+/// How often a cancel is looked for while the model works.
+const LOOK_EVERY: Duration = Duration::from_millis(200);
+
+/// The speaker model and the program that runs it.
+pub struct SpeakerModel {
+    program: PathBuf,
+    model: PathBuf,
+}
+
+fn worker() -> PathBuf {
+    worker_path("hushpen-tts", "HUSHPEN_TTS_BIN")
+}
+
+impl SpeakerModel {
+    pub fn new(model: PathBuf) -> Self {
+        Self {
+            program: worker(),
+            model,
+        }
+    }
+
+    /// Who speaks when in the whole track; nobody after a stop.
+    fn turns(
+        &self,
+        track: &Path,
+        stop: &dyn Fn() -> bool,
+        stall: Duration,
+    ) -> Result<Vec<Turn>, String> {
+        let mut command = Command::new(&self.program);
+        command
+            .arg("--speakers")
+            .arg(&self.model)
+            .arg(track)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            // CREATE_NO_WINDOW: a worker of the windowless app opens no console window.
+            use std::os::windows::process::CommandExt as _;
+            command.creation_flags(0x0800_0000);
+        }
+        let mut child = command
+            .spawn()
+            .map_err(|error| format!("it did not start: {error}"))?;
+        let heard = listen(&mut child, stop, stall);
+        if !matches!(heard, Ok(Some(_))) {
+            let _ = child.kill();
+        }
+        let _ = child.wait();
+        heard.map(Option::unwrap_or_default)
+    }
+}
+
+/// Reads the answer of the model's process. `None` after a stop.
+fn listen(
+    child: &mut Child,
+    stop: &dyn Fn() -> bool,
+    stall: Duration,
+) -> Result<Option<Vec<Turn>>, String> {
+    let output = child.stdout.take().ok_or("it has no output")?;
+    let (send, lines) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("hushpen-speakers".into())
+        .spawn(move || {
+            for line in BufReader::new(output).lines().map_while(Result::ok) {
+                if send.send(line).is_err() {
+                    break;
+                }
+            }
+        })
+        .map_err(|error| error.to_string())?;
+    let mut turns = Vec::new();
+    let mut last = Instant::now();
+    loop {
+        if stop() {
+            return Ok(None);
+        }
+        match lines.recv_timeout(LOOK_EVERY) {
+            Ok(line) if line == "done" => return Ok(Some(turns)),
+            Ok(line) => {
+                if let Some(why) = line.strip_prefix("error ") {
+                    return Err(why.to_owned());
+                }
+                turns.extend(Turn::from_line(&line));
+                last = Instant::now();
+            }
+            Err(RecvTimeoutError::Timeout) if last.elapsed() < stall => {}
+            Err(RecvTimeoutError::Timeout) => return Err("it stopped answering".into()),
+            Err(RecvTimeoutError::Disconnected) => return Err("it ended early".into()),
+        }
+    }
+}
+
+/// Whether this install can run a speaker model: its library is beside the worker, and on Windows
+/// the Visual C++ runtime that the library needs is installed.
+pub fn speaker_library() -> bool {
+    let worker = worker();
+    let Some(beside) = worker.parent() else {
+        return false;
+    };
+    let mut folders = vec![beside.to_owned()];
+    if cfg!(target_os = "macos") {
+        folders.push(beside.join("../Frameworks"));
+    }
+    #[cfg(debug_assertions)]
+    folders.extend(std::env::var_os("HUSHPEN_TTS_RUNTIME_DIR").map(PathBuf::from));
+    let runtime = || {
+        let system = std::env::var_os("SystemRoot").map(PathBuf::from);
+        ["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"]
+            .iter()
+            .all(|name| {
+                system
+                    .as_ref()
+                    .is_some_and(|root| root.join("System32").join(name).is_file())
+            })
+    };
+    folders.iter().any(|folder| folder.join(LIBRARY).is_file()) && (!cfg!(windows) || runtime())
+}
 
 /// Samples read at once: one second.
 const BLOCK: usize = RATE as usize;
@@ -101,12 +234,26 @@ pub fn copy(from: &Path, span: Span, to: &Path) -> Result<(), hound::Error> {
     out.finalize()
 }
 
-/// Who speaks when. `stop` is asked between the pieces; a stopped search finds nobody.
-pub fn turns(
+/// Who speaks when: by the speaker model where there is one, and else, or when it fails, by the
+/// sound of the voices. A stopped search finds nobody.
+pub fn who(
+    model: Option<&SpeakerModel>,
     path: &Path,
     speech: &[Span],
     stop: &dyn Fn() -> bool,
 ) -> Result<Vec<Turn>, hound::Error> {
+    if let Some(model) = model.filter(|_| !speech.is_empty()) {
+        match model.turns(path, stop, STALL) {
+            Ok(turns) if !turns.is_empty() => return Ok(turns),
+            Ok(_) => {}
+            Err(why) => log::warn!("the speaker model failed, so the voices are compared: {why}"),
+        }
+    }
+    turns(path, speech, stop)
+}
+
+/// Who speaks when by the sound of the voices. `stop` is asked between the pieces.
+fn turns(path: &Path, speech: &[Span], stop: &dyn Fn() -> bool) -> Result<Vec<Turn>, hound::Error> {
     let mut track = open(path)?;
     let sound = |span| {
         if stop() {
@@ -178,6 +325,80 @@ mod tests {
                 Span::new(120_000, 150_250)
             ]
         );
+    }
+
+    /// A model process that is a shell script.
+    #[cfg(unix)]
+    fn model(dir: &Path, script: &str) -> SpeakerModel {
+        use std::os::unix::fs::PermissionsExt as _;
+        let program = dir.join("speakers.sh");
+        std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        SpeakerModel {
+            program,
+            model: dir.join("model.gguf"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_model_tells_the_turns_and_any_failure_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let (dir, go) = (dir.path(), || false);
+        let turns = |script: &str| model(dir, script).turns(dir, &go, Duration::from_millis(500));
+        let said = turns(
+            "echo load_backend: a library talks; echo step 0.5; \
+             echo turn 0 900 0; echo turn 900 2000 1; echo done",
+        );
+        assert_eq!(
+            said.unwrap(),
+            [
+                Turn {
+                    span: Span::new(0, 900),
+                    speaker: 0
+                },
+                Turn {
+                    span: Span::new(900, 2_000),
+                    speaker: 1
+                }
+            ]
+        );
+        assert_eq!(
+            turns("echo error no library; exit 1").unwrap_err(),
+            "no library"
+        );
+        assert_eq!(
+            turns("echo turn 0 900 0; exit 134").unwrap_err(),
+            "it ended early"
+        );
+        assert_eq!(turns("exec sleep 30").unwrap_err(), "it stopped answering");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_ends_the_model_and_a_broken_model_leaves_the_voices_compared() {
+        let dir = tempfile::tempdir().unwrap();
+        let slow = model(dir.path(), "exec sleep 30");
+        let started = Instant::now();
+        assert_eq!(slow.turns(dir.path(), &|| true, STALL).unwrap(), []);
+        assert!(started.elapsed() < Duration::from_secs(10));
+
+        let track = dir.path().join("a.wav");
+        hushpen_audio::write_wav(&track, RATE, &vec![0.1; 32_000]).unwrap();
+        let speech = [Span::new(0, 2_000)];
+        let compared = turns(&track, &speech, &|| false).unwrap();
+        assert!(!compared.is_empty());
+        for broken in [
+            model(dir.path(), "exit 1"),
+            model(dir.path(), "echo done"),
+            SpeakerModel {
+                program: dir.path().join("none"),
+                model: track.clone(),
+            },
+        ] {
+            let found = who(Some(&broken), &track, &speech, &|| false).unwrap();
+            assert_eq!(found, compared);
+        }
     }
 
     #[test]

@@ -27,6 +27,12 @@ interface SettingsData {
     val selectedModel: StateFlow<String>
     val presets: StateFlow<List<CleanupPreset>>
     val recentEmoji: StateFlow<List<String>>
+
+    /** AI Cleanup is on, but nothing the keyboard can use does it. */
+    val needsCleanupModel: StateFlow<Boolean>
+
+    /** A computer or a server does speech, so Live Text has nothing to show. */
+    val remoteSpeech: StateFlow<Boolean>
     suspend fun setCleanup(enabled: Boolean)
     suspend fun updateKeyboard(change: (KeyboardPrefs) -> KeyboardPrefs)
     suspend fun updateDictation(change: (DictationPrefs) -> DictationPrefs)
@@ -42,6 +48,8 @@ interface SettingsData {
 data class MicTest(val line: String = "Talk normally for about 7 seconds.", val running: Boolean = false)
 
 class SettingsViewModel(private val repository: SettingsData) : ViewModel() {
+    val needsCleanupModel = repository.needsCleanupModel
+    val remoteSpeech = repository.remoteSpeech
     val cleanupEnabled = repository.cleanupEnabled
     val systemAvailable = repository.systemAvailable
     val keyboardPrefs = repository.keyboardPrefs

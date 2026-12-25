@@ -14,6 +14,7 @@ struct NoteDetail: View {
     @State private var title = ""
     @State private var editing = false
     @State private var deleting = false
+    @State private var rereading = false
     @State private var copied = false
     @State private var naming: Int?
     @State private var name = ""
@@ -112,13 +113,13 @@ struct NoteDetail: View {
         case .recording: EmptyView()
         case .waiting:
             if !speechReady {
-                Button(action: showModels) { RowTitle(title: "Get a speech model", symbol: "arrow.down.circle", detail: "The recording is safe. It becomes text once you have a model.") }
+                Button(action: showModels) { RowTitle(title: "Download a speech model", symbol: "arrow.down.circle", detail: "The recording is kept. It is transcribed after that.") }
                     .buttonStyle(.plain)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     ProgressView(value: notes.findingSpeakers && notes.working == id ? nil : note.progress)
-                    Text(notes.findingSpeakers && notes.working == id ? "Finding out who speaks" : "Turning speech into text. Keep Hushpen open.")
+                    Text(notes.findingSpeakers && notes.working == id ? "Detecting the speakers" : "Turning speech into text. Keep Hushpen open.")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 .accessibilityElement(children: .combine)
@@ -126,11 +127,29 @@ struct NoteDetail: View {
             }
         case .failed:
             VStack(alignment: .leading, spacing: 12) {
-                NoticeRow(text: "The text did not work out. The recording is safe.")
+                NoticeRow(text: "Transcription failed. The recording is kept.")
                 Button("Try Again", systemImage: "arrow.clockwise") { notes.retry(id) }.buttonStyle(.glassProminent).accessibilityIdentifier("note.retry")
             }
         case .done:
             if note.parts.isEmpty { Text("No speech was heard in this recording.").foregroundStyle(.secondary) }
+            else if note.kind == .meeting, note.speakers.isEmpty, note.hasAudio, !editing, NotesModel.labelsSpeakers { addSpeakers }
+        }
+    }
+
+    /// A meeting that was read without the speaker model.
+    @ViewBuilder private var addSpeakers: some View {
+        if !notes.speakersReady {
+            Button(action: showModels) { RowTitle(title: "Download the speaker model", symbol: "arrow.down.circle", detail: "This meeting has no speaker labels. Download the model, then open this meeting again to add them.") }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else if speechReady {
+            Button { rereading = true } label: { RowTitle(title: "Add speaker labels", symbol: "person.2", detail: "This meeting has no speaker labels.") }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("note.addSpeakers")
+                .confirmationDialog("Transcribe this meeting again?", isPresented: $rereading, titleVisibility: .visible) {
+                    Button("Transcribe Again", role: .destructive) { notes.transcribeAgain(id) }
+                } message: { Text("Hushpen makes the text again from the recording, with speaker labels. Changes you made to the text are lost.") }
         }
     }
 

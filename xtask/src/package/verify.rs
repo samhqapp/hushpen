@@ -86,7 +86,7 @@ fn check_version_line(binary: &Path, version: &str, problems: &mut Vec<String>) 
     }
 }
 
-/// The sherpa-onnx libraries of the package are the pinned release files. A deb, rpm, or tar.gz
+/// The libraries of the voice worker are the pinned release files. A deb, rpm, or tar.gz
 /// holds them byte for byte. The macOS bundle signs them again and the AppImage tool strips and
 /// patches them, so there `rewritten` names the pinned copies, and their machine code must match.
 fn check_tts_libs(
@@ -95,7 +95,7 @@ fn check_tts_libs(
     rewritten: Option<&Path>,
     problems: &mut Vec<String>,
 ) {
-    for lib in crate::tts_runtime::archive_for(target).libs {
+    for lib in crate::tts_runtime::libs(target) {
         let path = dir.join(lib.name);
         let same = match rewritten {
             Some(pinned) => crate::tts_runtime::same_code(&path, &pinned.join(lib.name)),
@@ -120,9 +120,10 @@ fn check_tts_runtime(dir: &Path, problems: &mut Vec<String>) {
             problems,
             text.trim()
                 == format!(
-                    "sherpa-onnx {}\nonnxruntime {}",
+                    "sherpa-onnx {}\nonnxruntime {}\ntranscribe {}",
                     crate::tts_runtime::SHERPA_VERSION,
-                    crate::tts_runtime::ONNXRUNTIME_VERSION
+                    crate::tts_runtime::ONNXRUNTIME_VERSION,
+                    crate::tts_runtime::TRANSCRIBE_VERSION
                 ),
             format!("hushpen-tts --check-runtime printed {:?}", text.trim()),
         ),
@@ -171,7 +172,7 @@ fn verify_tar(
         "install-kind",
         "icons/512x512.png",
     ];
-    for lib in crate::tts_runtime::archive_for(target).libs {
+    for lib in crate::tts_runtime::libs(target) {
         wanted.push(lib.name);
     }
     for file in wanted {
@@ -735,12 +736,17 @@ fn verify_app_bundle(
             format!("Info.plist {key} is {got:?}, not {want:?}"),
         );
     }
-    let mic = plist_value(&plist, "NSMicrophoneUsageDescription").unwrap_or_default();
-    need(
-        &mut problems,
-        !mic.trim().is_empty(),
-        "Info.plist has no NSMicrophoneUsageDescription",
-    );
+    for key in [
+        "NSMicrophoneUsageDescription",
+        "NSAudioCaptureUsageDescription",
+    ] {
+        let text = plist_value(&plist, key).unwrap_or_default();
+        need(
+            &mut problems,
+            !text.trim().is_empty(),
+            format!("Info.plist has no {key}"),
+        );
+    }
     need(
         &mut problems,
         app.join("Contents/Resources").join(NOTICES).is_file(),

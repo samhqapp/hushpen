@@ -67,6 +67,22 @@ impl MobileError {
             detail: detail.to_string(),
         }
     }
+
+    /// The code stays in front: the apps see from it whether a new try can help, and take it off
+    /// before a person reads the rest.
+    pub(crate) fn coded(code: &str, detail: &str) -> Self {
+        use hushpen_core::error::{
+            ENGINE_CRASHED, MODEL_HASH_MISMATCH, MODEL_NO_SPACE, TTS_CRASHED,
+        };
+        let words = match code {
+            ENGINE_CRASHED => "Speech recognition stopped. Try again.",
+            TTS_CRASHED => "Read aloud stopped. Try again.",
+            MODEL_HASH_MISMATCH => "The downloaded file is damaged. Try again.",
+            MODEL_NO_SPACE => "There is not enough free space for this download.",
+            _ => detail,
+        };
+        Self::failed(format!("{code}: {words}"))
+    }
 }
 
 impl std::fmt::Display for MobileError {

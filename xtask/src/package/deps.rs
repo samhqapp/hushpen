@@ -52,7 +52,13 @@ const LIBS: &[Lib] = &[
 
 /// Libraries the package itself ships beside the voice worker, which opens them with dlopen
 /// from its own folder. No system package provides them.
-const SHIPPED: &[&str] = &["libonnxruntime.so", "libsherpa-onnx-c-api.so"];
+const SHIPPED: &[&str] = &[
+    "libonnxruntime.so",
+    "libsherpa-onnx-c-api.so",
+    "libtranscribe.so",
+    "libggml.so",
+    "libggml-base.so",
+];
 
 /// Libraries every libc-based system has; they need no package line.
 const BASE: &[&str] = &[

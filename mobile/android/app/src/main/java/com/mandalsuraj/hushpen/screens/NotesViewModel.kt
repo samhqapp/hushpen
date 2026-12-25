@@ -33,7 +33,7 @@ interface NotesData {
     val progress: StateFlow<NoteProgress?>
     val level: StateFlow<Float>
     val silent: StateFlow<Boolean>
-    /** The model that tells speakers apart. */
+    /** The model that labels the speakers. */
     val labels: StateFlow<SpeakerModel>
     suspend fun resume()
     suspend fun history(): List<HistoryItem>

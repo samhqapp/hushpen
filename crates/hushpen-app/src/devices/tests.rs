@@ -1,7 +1,8 @@
 use super::*;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Role, TestAppContext, WindowOptions};
-use hushpen_core::remote::{DeviceKind, PairFailure, Serves, THIS_COMPUTER};
+use hushpen_core::os::Os;
+use hushpen_core::remote::{Serves, THIS_COMPUTER};
 use std::sync::Arc;
 
 fn rig(cx: &mut TestAppContext) -> (tempfile::TempDir, Rc<Storage>, Entity<Devices>) {
@@ -30,26 +31,21 @@ fn rig(cx: &mut TestAppContext) -> (tempfile::TempDir, Rc<Storage>, Entity<Devic
     (dir, storage, devices.unwrap())
 }
 
-fn phone(id: &str, os: Os) -> RemoteDevice {
+fn host(id: &str, os: Os) -> RemoteDevice {
     RemoteDevice {
         device: Device {
             id: id.into(),
             name: id.into(),
-            kind: DeviceKind::Phone,
             os,
             serves: Serves {
                 speech: true,
                 cleanup: true,
             },
         },
-        address: "phone.invalid:7342".into(),
+        address: "server.invalid:7342".into(),
         static_public_key: [1; 32],
         transport: Transport::Lan,
-        unload_rule: if os == Os::Ios {
-            UnloadRule::WhileServerModeOpen
-        } else {
-            UnloadRule::KeepLoaded
-        },
+        unload_rule: UnloadRule::KeepLoaded,
         speech_model: None,
     }
 }
@@ -59,9 +55,9 @@ fn switches_routes_and_forgetting_persist_without_changing_off_defaults(cx: &mut
     let (_dir, storage, devices) = rig(cx);
     assert!(!storage.settings.remote().enabled);
     devices.update(cx, |state, cx| {
-        state.add_paired(phone("android", Os::Android), cx).unwrap();
-        state.add_paired(phone("ios", Os::Ios), cx).unwrap();
-        assert!(!state.settings.enabled);
+        state.add_paired(host("android", Os::Android), cx).unwrap();
+        state.add_paired(host("ios", Os::Ios), cx).unwrap();
+        assert!(state.settings.enabled, "adding a device turns this on");
         state
             .move_device(ModelKind::Speech, "android", true, cx)
             .unwrap();
@@ -98,12 +94,12 @@ fn switches_routes_and_forgetting_persist_without_changing_off_defaults(cx: &mut
 fn route_edits_keep_pairings_and_the_other_route(cx: &mut TestAppContext) {
     let (_dir, storage, devices) = rig(cx);
     devices.update(cx, |state, cx| {
-        state.add_paired(phone("ios", Os::Ios), cx).unwrap();
+        state.add_paired(host("ios", Os::Ios), cx).unwrap();
         state
             .remove_from_route(ModelKind::Speech, "ios", cx)
             .unwrap();
         let saved = storage.settings.remote();
-        assert_eq!(saved.devices, [phone("ios", Os::Ios)]);
+        assert_eq!(saved.devices, [host("ios", Os::Ios)]);
         assert_eq!(saved.routes.speech, [THIS_COMPUTER]);
         assert_eq!(saved.routes.cleanup, ["ios", THIS_COMPUTER]);
         state
@@ -129,10 +125,10 @@ fn route_edits_keep_pairings_and_the_other_route(cx: &mut TestAppContext) {
 fn device_edits_reject_invalid_names_rules_and_replaced_pins(cx: &mut TestAppContext) {
     let (_dir, storage, devices) = rig(cx);
     devices.update(cx, |state, cx| {
-        state.add_paired(phone("ios", Os::Ios), cx).unwrap();
+        state.add_paired(host("ios", Os::Ios), cx).unwrap();
         assert!(state.rename("ios", " ", cx).is_err());
-        assert!(state.unload("ios", UnloadRule::KeepLoaded, cx).is_err());
-        let mut replacement = phone("ios", Os::Ios);
+        assert!(state.unload("ios", UnloadRule::WhenMemoryLow, cx).is_err());
+        let mut replacement = host("ios", Os::Ios);
         replacement.static_public_key = [2; 32];
         assert!(state.add_paired(replacement, cx).is_err());
         state.rename("ios", "Phone", cx).unwrap();
@@ -140,18 +136,14 @@ fn device_edits_reject_invalid_names_rules_and_replaced_pins(cx: &mut TestAppCon
     let saved = storage.settings.remote();
     assert_eq!(saved.devices[0].device.name, "Phone");
     assert_eq!(saved.devices[0].static_public_key, [1; 32]);
-    assert_eq!(
-        saved.devices[0].unload_rule,
-        UnloadRule::WhileServerModeOpen
-    );
+    assert_eq!(saved.devices[0].unload_rule, UnloadRule::KeepLoaded);
 }
 
 #[gpui_kit::test]
 fn re_adding_an_ssh_host_replaces_its_old_key(cx: &mut TestAppContext) {
     let (_dir, storage, devices) = rig(cx);
     let server = |id: &str, key: u8| {
-        let mut device = phone(id, Os::Linux);
-        device.device.kind = DeviceKind::Server;
+        let mut device = host(id, Os::Linux);
         device.static_public_key = [key; 32];
         device.transport = Transport::Ssh {
             host: "lin1".into(),
@@ -171,85 +163,27 @@ fn re_adding_an_ssh_host_replaces_its_old_key(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn closing_clears_pairing_and_snapshot_never_contains_the_offer(cx: &mut TestAppContext) {
+fn closing_stops_the_setup_and_clears_its_steps(cx: &mut TestAppContext) {
     let (_dir, _storage, devices) = rig(cx);
     devices.update(cx, |state, cx| {
-        state.set_offer(
-            "secret-pairing-payload".into(),
-            vec![vec![true]],
-            "12345678".into(),
-            now() + 60,
-            cx,
-        );
-        let snapshot = state.snapshot().to_string();
-        assert!(!snapshot.contains("secret-pairing-payload") && !snapshot.contains("12345678"));
-        // Looking for phones leaves the offer up; any other request replaces it.
-        state.request(Request::Discover, cx);
-        assert!(matches!(state.pairing, Pairing::Offered { .. }));
-        state.request(Request::Probe, cx);
-        assert_eq!(state.pairing, Pairing::Idle);
-        assert!(state.qr.is_empty() && state.code.is_empty());
-        state.set_offer(
-            "new-payload".into(),
-            vec![vec![true]],
-            "87654321".into(),
-            now() + 60,
-            cx,
-        );
         state.busy = true;
         state.progress.push("working".into());
         state.close(cx);
         assert!(!state.busy);
         assert!(state.progress.is_empty());
-        assert_eq!(state.pairing, Pairing::Idle);
-        assert!(state.qr.is_empty() && state.code.is_empty());
     });
 }
 
 #[gpui_kit::test]
-fn the_number_needs_pair_here_and_cancel_shows_the_offer_again(cx: &mut TestAppContext) {
-    let (_dir, _storage, devices) = rig(cx);
-    devices.update(cx, |state, cx| {
-        state.set_offer(
-            "payload".into(),
-            vec![vec![true]],
-            "12345678".into(),
-            now() + 60,
-            cx,
-        );
-        state.set_confirming("482913".into(), "MacBook Pro".into(), cx);
-        assert!(matches!(
-            state.pairing,
-            Pairing::Confirming {
-                local_confirmed: false,
-                ..
-            }
-        ));
-        state.confirm(true, cx);
-        assert!(matches!(
-            state.pairing,
-            Pairing::Confirming {
-                local_confirmed: true,
-                ..
-            }
-        ));
-        state.pairing = Pairing::Idle;
-        state.set_offer(
-            "payload".into(),
-            vec![vec![true]],
-            "12345678".into(),
-            now() + 60,
-            cx,
-        );
-        state.set_confirming("111222".into(), "MacBook Pro".into(), cx);
-        state.confirm(false, cx);
-        assert!(matches!(state.pairing, Pairing::Offered { .. }));
-        state.attempt_failed("That code did not match.".into(), 2, None, cx);
-        assert_eq!(state.tries_left, 2);
-        state.expired(cx);
-        assert_eq!(state.pairing, Pairing::Failed(PairFailure::Expired));
-        assert!(state.qr.is_empty() && state.code.is_empty());
-    });
+fn the_removed_phone_notice_goes_for_good_with_ok(cx: &mut TestAppContext) {
+    let view = screen_after(cx, &[], &["Pixel 10", "My iPhone"]);
+    assert!(present(cx, &view, "devices.removed"));
+    click(cx, &view, "devices.removed.ok");
+    assert!(!present(cx, &view, "devices.removed"));
+    assert_eq!(
+        view.storage.settings.get("remote.removedPhones"),
+        Some(serde_json::json!([]))
+    );
 }
 
 /// Devices open in a window of the app's size, with the shell around them and remote use on.
@@ -261,6 +195,11 @@ struct Screen {
 }
 
 fn screen(cx: &mut TestAppContext, paired: &[(&str, Os)]) -> Screen {
+    screen_after(cx, paired, &[])
+}
+
+/// `screen` on settings that an update left with the names of removed phones.
+fn screen_after(cx: &mut TestAppContext, paired: &[(&str, Os)], removed: &[&str]) -> Screen {
     let dir = tempfile::tempdir().unwrap();
     let storage = Rc::new(
         crate::storage::open(
@@ -268,6 +207,10 @@ fn screen(cx: &mut TestAppContext, paired: &[(&str, Os)]) -> Screen {
         )
         .unwrap(),
     );
+    storage
+        .settings
+        .set_internal("remote.removedPhones", serde_json::json!(removed))
+        .unwrap();
     let mut devices = None;
     let handle: gpui_kit::AnyWindowHandle = cx.update(|cx| {
         gpui_kit::init(cx);
@@ -299,7 +242,7 @@ fn screen(cx: &mut TestAppContext, paired: &[(&str, Os)]) -> Screen {
     devices.update(cx, |state, cx| {
         state.set_enabled(true, cx).unwrap();
         for (id, os) in paired {
-            state.add_paired(phone(id, *os), cx).unwrap();
+            state.add_paired(host(id, *os), cx).unwrap();
         }
     });
     let view = Screen {
@@ -365,112 +308,34 @@ fn existing_host_failure_wraps_and_marks_pairing(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn enter_on_the_initial_sheet_focus_never_approves_pairing(cx: &mut TestAppContext) {
+fn a_failed_setup_can_run_again_or_go_back_to_the_list(cx: &mut TestAppContext) {
+    use crate::device_ssh::Step;
     let view = screen(cx, &[]);
+    let fail = |cx: &mut TestAppContext| {
+        view.devices.update(cx, |state, cx| {
+            state.set_progress(vec![Step::Connecting.label().into()], cx);
+            state.failed("SSH setup timed out.".into(), cx);
+        });
+        frame(cx, &view);
+    };
     view.devices.update(cx, |state, cx| {
-        state.open_add(cx);
-        state.set_offer(
-            "payload".into(),
-            vec![vec![true]],
-            "12345678".into(),
-            now() + 60,
-            cx,
-        );
+        state.select_method(AddMethod::Remote, cx);
+        state.request(Request::SetupSsh { host: "box".into() }, cx);
     });
     frame(cx, &view);
-    let answers = Rc::new(std::cell::RefCell::new(Vec::new()));
-    let received = Rc::clone(&answers);
-    cx.update(|cx| {
-        cx.subscribe(&view.devices, move |_, request, _| {
-            if let Request::Confirm { accept, .. } = request {
-                received.borrow_mut().push(*accept);
-            }
-        })
-        .detach()
-    });
-    view.devices.update(cx, |state, cx| {
-        state.set_confirming("482913".into(), "Actual phone".into(), cx)
-    });
-    frame(cx, &view);
-    cx.update_window(view.handle, |_, window, cx| {
-        assert_eq!(window.find("devices.pair").focused(), Some(false));
-        window.press("enter", cx);
-    })
-    .unwrap();
-    frame(cx, &view);
-    assert!(!answers.borrow().contains(&true));
-    assert!(view.devices.read_with(cx, |state, _| !matches!(
-        state.pairing,
-        Pairing::Confirming {
-            local_confirmed: true,
-            ..
-        }
-    )));
-}
+    assert!(!present(cx, &view, "devices.add.retry"), "setup still runs");
 
-#[gpui_kit::test]
-fn a_new_number_drops_the_previous_pair_button_focus(cx: &mut TestAppContext) {
-    let view = screen(cx, &[]);
-    view.devices.update(cx, |state, cx| {
-        state.open_add(cx);
-        state.set_offer(
-            "payload".into(),
-            vec![vec![true]],
-            "12345678".into(),
-            now() + 60,
-            cx,
-        );
-        state.set_confirming("482913".into(), "Actual phone".into(), cx);
+    fail(cx);
+    click(cx, &view, "devices.add.retry");
+    view.devices.read_with(cx, |state, _| {
+        assert!(state.busy);
+        assert_eq!(state.notice, None);
     });
-    frame(cx, &view);
-    cx.update_window(view.handle, |_, window, cx| {
-        let pair = view.devices.read(cx).focus.get("pair", cx);
-        window.focus(&pair, cx);
-    })
-    .unwrap();
-    frame(cx, &view);
-    cx.update_window(view.handle, |_, window, _| {
-        assert_eq!(window.find("devices.pair").focused(), Some(true))
-    })
-    .unwrap();
-    view.devices.update(cx, |state, cx| {
-        state.attempt_failed("Cancelled".into(), 3, Some("482913"), cx);
-        state.set_confirming("482913".into(), "Actual phone".into(), cx);
-    });
-    frame(cx, &view);
-    cx.update_window(view.handle, |_, window, cx| {
-        assert_eq!(window.find("devices.pair").focused(), Some(false));
-        window.press("enter", cx);
-    })
-    .unwrap();
-    frame(cx, &view);
-    assert!(view.devices.read_with(cx, |state, _| !matches!(
-        state.pairing,
-        Pairing::Confirming {
-            local_confirmed: true,
-            ..
-        }
-    )));
-}
 
-#[gpui_kit::test]
-fn a_code_failure_does_not_replace_the_active_number(cx: &mut TestAppContext) {
-    let (_dir, _storage, devices) = rig(cx);
-    devices.update(cx, |state, cx| {
-        state.set_offer(
-            "payload".into(),
-            vec![vec![true]],
-            "12345678".into(),
-            now() + 60,
-            cx,
-        );
-        state.set_confirming("482913".into(), "Actual phone".into(), cx);
-        state.attempt_failed("That code did not match.".into(), 2, None, cx);
-        assert_eq!(state.tries_left, 2);
-        state.attempt_failed("Pairing did not finish.".into(), 3, None, cx);
-        assert_eq!(state.tries_left, 2);
-        assert!(matches!(&state.pairing, Pairing::Confirming { number, .. } if number == "482913"));
-    });
+    fail(cx);
+    click(cx, &view, "devices.add.back");
+    assert!(!present(cx, &view, "devices.add.step.0"));
+    assert!(present(cx, &view, "devices.host"));
 }
 
 #[gpui_kit::test]
@@ -502,7 +367,7 @@ fn the_arrows_move_a_device_in_one_route_and_stop_at_the_ends(cx: &mut TestAppCo
         );
         assert_eq!(
             window.find("devices.cleanup.this-computer.status").label(),
-            Some("Fallback")
+            Some("Backup")
         );
     })
     .unwrap();
@@ -556,9 +421,7 @@ pub(super) fn fixture_reply(
 fn share_opens_on_the_managed_server_row(cx: &mut TestAppContext) {
     let view = screen(cx, &[]);
     view.devices.update(cx, |state, cx| {
-        let mut server = phone("desk", Os::Linux);
-        server.device.kind = DeviceKind::Server;
-        state.add_paired(server, cx).unwrap();
+        state.add_paired(host("desk", Os::Linux), cx).unwrap();
     });
     frame(cx, &view);
     click(cx, &view, "devices.device.desk.share");
@@ -971,7 +834,7 @@ fn a_release_in_the_near_half_of_the_next_row_leaves_the_order(cx: &mut TestAppC
 
 #[gpui_kit::test]
 fn route_rows_name_the_model_each_device_runs(cx: &mut TestAppContext) {
-    let view = screen(cx, &[("android", Os::Android), ("ios", Os::Ios)]);
+    let view = screen(cx, &[("linux", Os::Linux)]);
     let catalog = hushpen_core::catalog::embedded();
     let local_speech = catalog.chosen_speech("").map(|entry| entry.name.clone());
     let local_cleanup = catalog
@@ -983,16 +846,9 @@ fn route_rows_name_the_model_each_device_runs(cx: &mut TestAppContext) {
         })
         .unwrap()
     };
-    assert_eq!(model("devices.speech.android.model"), local_speech);
+    assert_eq!(model("devices.speech.linux.model"), local_speech);
     assert_eq!(model("devices.speech.this-computer.model"), local_speech);
-    assert_eq!(
-        model("devices.cleanup.android.model").as_deref(),
-        Some("Gemini Nano")
-    );
-    assert_eq!(
-        model("devices.cleanup.ios.model").as_deref(),
-        Some("Apple Intelligence")
-    );
+    assert_eq!(model("devices.cleanup.linux.model"), local_cleanup);
     assert_eq!(model("devices.cleanup.this-computer.model"), local_cleanup);
 }
 
@@ -1095,7 +951,7 @@ fn disabling_local_models_hides_the_local_cleanup_options(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-fn the_page_takes_no_input_while_remote_use_is_off(cx: &mut TestAppContext) {
+fn only_adding_a_device_works_while_remote_use_is_off(cx: &mut TestAppContext) {
     let view = screen(cx, &[("android", Os::Android)]);
     view.devices
         .update(cx, |state, cx| state.set_enabled(false, cx).unwrap());
@@ -1103,7 +959,9 @@ fn the_page_takes_no_input_while_remote_use_is_off(cx: &mut TestAppContext) {
     click(cx, &view, "devices.noLocal");
     assert!(!view.storage.settings.remote().no_local_models);
     click(cx, &view, "devices.add");
-    assert!(view.devices.read_with(cx, |state, _| state.sheet.is_none()));
+    assert!(view.devices.read_with(cx, |state, _| state.sheet.is_some()));
+    view.devices.update(cx, |state, cx| state.close(cx));
+    frame(cx, &view);
     click(cx, &view, "devices.enabled");
     assert!(view.storage.settings.remote().enabled);
     click(cx, &view, "devices.noLocal");
@@ -1112,28 +970,25 @@ fn the_page_takes_no_input_while_remote_use_is_off(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_details_offer_only_the_unload_rules_the_system_allows(cx: &mut TestAppContext) {
-    let view = screen(cx, &[("android", Os::Android), ("ios", Os::Ios)]);
-    details(cx, &view, "ios");
+    let view = screen(cx, &[("linux", Os::Linux), ("mac", Os::Mac)]);
+    details(cx, &view, "mac");
+    click(cx, &view, "devices.keep");
     click(cx, &view, "devices.rule");
     assert!(
         !present(cx, &view, "devices.rule.list"),
-        "an iPhone has one rule"
+        "a Mac server has one rule"
     );
-    details(cx, &view, "android");
+    details(cx, &view, "linux");
+    click(cx, &view, "devices.keep");
+    assert!(present(cx, &view, "devices.idleTime"));
     click(cx, &view, "devices.rule");
-    for option in [
-        "devices.rule.KeepLoaded",
-        "devices.rule.AfterIdle",
-        "devices.rule.WhenMemoryLow",
-        "devices.rule.WhileServerModeOpen",
-    ] {
+    for option in ["devices.rule.AfterIdle", "devices.rule.WhenMemoryLow"] {
         assert!(present(cx, &view, option), "{option}");
     }
-    assert!(!present(cx, &view, "devices.idleTime"));
-    click(cx, &view, "devices.rule.AfterIdle");
+    click(cx, &view, "devices.rule.WhenMemoryLow");
     let saved = view.storage.settings.remote();
-    assert_eq!(saved.devices[0].unload_rule, UnloadRule::AfterIdle(15));
-    assert!(present(cx, &view, "devices.idleTime"));
+    assert_eq!(saved.devices[0].unload_rule, UnloadRule::WhenMemoryLow);
+    assert!(!present(cx, &view, "devices.idleTime"));
 }
 
 #[gpui_kit::test]
@@ -1192,7 +1047,7 @@ fn every_sheet_node_reports_its_focus(cx: &mut TestAppContext) {
     };
     check(cx, &view, "page");
     attach_online(&view, cx);
-    for method in [AddMethod::Nearby, AddMethod::Online, AddMethod::Remote] {
+    for method in [AddMethod::Online, AddMethod::Remote] {
         view.devices
             .update(cx, |state, cx| state.select_method(method, cx));
         frame(cx, &view);

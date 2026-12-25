@@ -35,7 +35,7 @@ The first build compiles whisper.cpp and llama.cpp, and takes several minutes.
 
 You get four programs in `target/release`: `hushpen`, `hushpen-asr` (the speech engine), `hushpen-llm` (the local AI cleanup model), and `hushpen-tts` (the voices for Read aloud). Keep them in one folder, with the small `ggml-silero-v5.1.2.bin` speech detector beside them. `hushpen` starts the other three from there.
 
-Read aloud with the Kokoro voice also needs the sherpa-onnx libraries next to `hushpen-tts` (in `Contents/Frameworks` of an `.app`). Fetch the pinned, checksummed copies with:
+Read aloud with the Kokoro voice also needs the sherpa-onnx libraries next to `hushpen-tts` (in `Contents/Frameworks` of an `.app`), and the speaker labels of a meeting need the transcribe.cpp libraries there. One command fetches the pinned, checksummed copies of both:
 
 ```sh
 cargo xtask tts-runtime --dir target/release
@@ -102,7 +102,7 @@ Remove the copy when GPUI does all of this itself.
 
 Inference defaults to CPU, with `GGML_NATIVE=OFF` and an AVX2/FMA/F16C/BMI2
 baseline. Setup and the app both say so on a processor without AVX2. The `vulkan` feature in the engine and LLM crates is optional and
-off by default. Windows supports Unload; it does not support Page out.
+off by default. Windows supports Unload; it does not support Move to disk.
 
 Fetch the pinned Windows speech DLLs with:
 
@@ -110,21 +110,24 @@ Fetch the pinned Windows speech DLLs with:
 cargo xtask tts-runtime --target windows-x64 --dir target/debug
 ```
 
-Keep all three DLLs beside `hushpen-tts.exe`: `sherpa-onnx-c-api.dll`,
-`onnxruntime.dll`, and `onnxruntime_providers_shared.dll`. Downloads verify
-the archive and each DLL by size and SHA-256.
+Keep every DLL beside `hushpen-tts.exe`: `sherpa-onnx-c-api.dll`,
+`onnxruntime.dll`, and `onnxruntime_providers_shared.dll` for Read aloud, and
+`transcribe.dll` with the `ggml*.dll` files for speaker labels. Downloads verify
+the archive and each DLL by size and SHA-256. The speaker DLLs need the Visual
+C++ runtime; where it is missing, Models offers no speaker model and meetings
+compare the voices by their sound.
 
 Windows stores data in the roaming AppData known folder under `Hushpen`.
-`HUSHPEN_DATA_DIR` and the saved folder choice still override it. Endpoint
+`HUSHPEN_DATA_DIR` and the saved folder choice still override it. API service
 keys and the single-instance pipe allow only the current user. Text for an
 app with higher privileges stays on the clipboard with an administrator
 notice. A green runner proves builds and unit tests, not interactive
 behavior on Windows hardware.
 
-Onboarding and Settings show Microphone, Admin apps, and Global keys.
+Onboarding and Settings show Microphone, Admin apps, and Shortcuts in other apps.
 Microphone consent reads the current user's privacy settings, including
 desktop-app access. Open Settings opens `ms-settings:privacy-microphone`.
-The hook row offers Retry when global keys are unavailable. Only microphone
+The hook row offers Retry when shortcuts in other apps are unavailable. Only microphone
 readiness blocks Continue on Windows.
 
 ## Notes, calls, and speakers
@@ -138,13 +141,26 @@ The rules live in `hushpen-core` with no system calls, so every platform can use
 - `meeting` decides when to offer a recording. It gets one `Snapshot` a second: the programs
   that hold the microphone. A new platform implements `hushpen_core::meeting::Probe`.
 - `speakers` finds the talk in a track and groups it by voice, with no model file. It keeps no
-  voice print.
+  voice print. On a computer with the speaker model downloaded, the app asks
+  `hushpen-tts --speakers <model> <recording>` who speaks when instead, and falls back to this
+  grouping when that fails. The library the model runs in brings its own ggml, so it lives in
+  that process and never in one with whisper.cpp.
 
 A recorded call is two files, the microphone and the sound of the call app, so "You" and "Them"
-are known before any grouping. Only Windows has the call detection and the second file today.
-Elsewhere a meeting can be recorded from the microphone.
+are known before any grouping.
 
-The Windows part reads which programs use the microphone and nothing else, except the titles of a
+| System | Who uses the microphone | Sound of the call |
+| --- | --- | --- |
+| Windows | WASAPI sessions | The call program, or the whole output |
+| Linux with PipeWire | `pw-dump` | The one stream of the call program, or the whole output |
+| macOS 14.6 and later | Core Audio process objects | The whole output (process tap) |
+
+Window titles come from the window system. A native Wayland browser shows none, so its calls are
+not noticed. Without PipeWire and `pw-dump`, or before macOS 14.6, no call is offered and a
+meeting is recorded from the microphone. macOS asks once to record the computer's sound; a user
+who says no gets a silent second file.
+
+The probe reads which programs use the microphone and nothing else, except the titles of a
 browser that holds it. The app logs neither titles nor words.
 
 ## Windows packages
@@ -188,7 +204,7 @@ workspace tests, dependency checks, and all four program version checks.
 
 ## Linux notes
 
-- Hushpen needs X11 for global keys and paste. On Wayland, onboarding and Settings explain this limit; microphone setup can continue.
+- Hushpen needs X11 for shortcuts in other apps and paste. On Wayland, onboarding and Settings explain this limit; microphone setup can continue.
 - It needs a Vulkan or OpenGL driver to draw the window. On Debian and Ubuntu, `mesa-vulkan-drivers` or `libgl1-mesa-dri` is enough.
 - The tray needs a StatusNotifier host. Without one, onboarding and Settings show an information row.
 

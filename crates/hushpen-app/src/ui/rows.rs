@@ -343,7 +343,7 @@ pub fn press_row<F: Fn(&mut Window, &mut App) + 'static>(
         .aria_label(label)
         // The room the old 2 px focus ring took, so the row keeps its height.
         .py(px(space::SM));
-    if enabled {
+    let element = if enabled {
         let on_click = move |_: &ClickEvent, window: &mut Window, cx: &mut App| press(window, cx);
         element
             .track_focus(focus)
@@ -353,5 +353,6 @@ pub fn press_row<F: Fn(&mut Window, &mut App) + 'static>(
             .on_click(on_click)
     } else {
         element.text_color(palette.label_tertiary)
-    }
+    };
+    super::announced(element, !enabled)
 }

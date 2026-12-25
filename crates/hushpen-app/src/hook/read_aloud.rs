@@ -35,9 +35,22 @@ pub fn attach(cx: &mut App, read: Entity<ReadAloud>) {
     );
     let _ = register_action(
         cx,
+        "read-model",
+        "Pick the voice model. Args: {\"model\": \"phonon\"}, or \"kokoro\".",
+        {
+            let read = read.clone();
+            move |cx, args| {
+                let model = text_arg(&args, "model")?.to_owned();
+                read.update(cx, |read, cx| read.set_model(&model, cx))?;
+                Ok(json!({"model": model}))
+            }
+        },
+    );
+    let _ = register_action(
+        cx,
         "read-voice",
-        "Pick the Kokoro voice by id. Args: {\"id\": \"af_heart\"}. The ids are in `hookctl \
-         state` section `read.voices`.",
+        "Pick a voice of the voice model by id. Args: {\"id\": \"af_heart\"}. The ids are in \
+         `hookctl state` section `read.voices`.",
         {
             let read = read.clone();
             move |cx, args| {

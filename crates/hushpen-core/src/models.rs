@@ -63,7 +63,10 @@ impl ModelState {
     pub fn selection_notice(self, kind: ModelKind, name: &str) -> Option<Notice> {
         (kind == ModelKind::Speech && self == Self::Failed).then(|| Notice {
             code: MODEL_HASH_MISMATCH,
-            message: format!("{name} failed verification and cannot be used. Download it again."),
+            message: format!(
+                "The file of {name} is damaged and cannot be used. Download it again."
+            ),
+            retry: None,
         })
     }
 }
@@ -72,6 +75,15 @@ impl ModelState {
 pub struct Notice {
     pub code: &'static str,
     pub message: String,
+    /// What Try Again downloads, when the notice is about a download that failed.
+    pub retry: Option<Retry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Retry {
+    pub id: String,
+    /// The download ran on the picked server, not on this computer.
+    pub server: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -282,6 +294,7 @@ fn notice_for_failure(code: &'static str, name: &str) -> Notice {
             _ => DOWNLOAD_FAILED,
         },
         message,
+        retry: None,
     }
 }
 

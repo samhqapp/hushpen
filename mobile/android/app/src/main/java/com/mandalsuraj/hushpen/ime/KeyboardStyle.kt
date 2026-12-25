@@ -283,7 +283,7 @@ internal data class KeyMetrics(
 
         /** From this width the quick settings stand in columns, and this is how high they are then. */
         val Columns = 800.dp
-        val ColumnsHeight = 306.dp
+        val ColumnsHeight = 356.dp
 
         /** On a phone they are this much higher than the keys. They never cover more of the screen than [TallestBoard]. */
         val PanelRoom = 300.dp

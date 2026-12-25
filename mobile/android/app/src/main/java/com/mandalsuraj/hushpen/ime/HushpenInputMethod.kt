@@ -98,6 +98,40 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         })[KeyboardViewModel::class.java]
         model.editor = this
         model.clipboard.start()
+        offers = WordOffers(this) { word, words -> if (word == offeredFor) model.setWords(words) }
+    }
+
+    private lateinit var offers: WordOffers
+    private var offeredFor = ""
+
+    /** Asks the spell checker about the word that [before] ends with, where the field and the settings allow it. */
+    private fun suggest(before: String?) {
+        val info = currentInputEditorInfo
+        val allowed = model.prefs.value.suggestions && info != null && !around.selected && suggestable(info.inputType, info.imeOptions)
+        offeredFor = if (allowed) wordAtEnd(before.orEmpty()) else ""
+        offers.ask(offeredFor)
+    }
+
+    private fun pickWord(word: String) {
+        val connection = currentInputConnection ?: return
+        val typed = wordAtEnd(textBefore(WORD_LOOKBACK).orEmpty())
+        // The cursor can have moved since the words were offered.
+        if (typed.isEmpty() || typed != offeredFor || selecting()) return
+        receipt = null
+        lastSpace = 0L
+        connection.beginBatchEdit()
+        // With the cursor inside a word, the rest of that word goes too.
+        val rest = textAfter(WORD_LOOKBACK).orEmpty().takeWhile { it.isLetter() || it == '\'' || it == '\u2019' }
+        delete(typed.length)
+        if (rest.isNotEmpty()) {
+            around.forget()
+            connection.deleteSurroundingText(0, rest.length)
+        }
+        commit("$word ")
+        connection.endBatchEdit()
+        model.typed(" ")
+        model.setUndo(false)
+        follow()
     }
 
     /** As on iOS, the app stays in view on a phone held sideways. */
@@ -136,8 +170,8 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
                 type = ::type, space = ::space, backspace = ::backspace, deleteWord = ::deleteWord, enter = ::enter,
                 moveCursor = ::moveCursor, otherKeyboards = ::otherKeyboards, switchTo = ::switchTo, showKeyboardPicker = ::showKeyboardPicker,
                 undo = ::undo, openSettings = { open(MainActivity.OPEN_KEYBOARD_SETTINGS) },
-                openApp = { open(if (model.state.value.notice == NO_MICROPHONE) Intent.ACTION_MAIN else DownloadService.OPEN_MODELS) },
-                pad = ::pad,
+                openApp = { open(pageFor(model.state.value.notice) ?: Intent.ACTION_MAIN) },
+                pad = ::pad, openModels = { open(DownloadService.OPEN_MODELS) }, pickWord = ::pickWord,
             )
             setContent { HushpenKeyboard(model, enterKey.value, actions, traits.value, ::tintBars) { cover = it } }
         }
@@ -203,7 +237,8 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         if (!back) field = info.packageName to info.inputType
         // Every opening shows the letters first, also in the field it was closed in.
         val same = restarting || back
-        traits.value = EditorTraits.of(info, if (same) traits.value.opening else Opening())
+        val stickers = Stickers.back()
+        traits.value = EditorTraits.of(info, if (same) traits.value.opening else Opening(stickers))
         if (model.inputOpen) model.refreshInput(allowsDictation(info))
         else model.openInput(allowsDictation(info), ::insertDictation)
         life.handleLifecycleEvent(Lifecycle.Event.ON_START)
@@ -213,7 +248,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         model.setSelection(around.selected)
         model.clipboard.start()
         model.warm()
-        if (!same && model.prefs.value.autoStart && model.state.value.canDictate && model.state.value.phase == "idle") model.toggle()
+        if (!same && !stickers && model.prefs.value.autoStart && model.state.value.canDictate && model.state.value.phase == "idle") model.toggle()
     }
 
     override fun onTrimMemory(level: Int) {
@@ -234,6 +269,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
     override fun onFinishInput() {
         closeInput()
         receipt = null
+        suggest(null)
         super.onFinishInput()
     }
 
@@ -244,6 +280,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         if (receipt?.let { around.start != it.end || around.selected } == true) receipt = null
         model.setUndo(receipt != null)
         model.setSelection(around.selected)
+        if (around.selected) suggest(null)
         if (around.change != known && !around.selected) follow()
     }
 
@@ -252,12 +289,16 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         question?.cancel()
         val info = currentInputEditorInfo ?: return
         val known = around.before(WORD_LOOKBACK)
-        if (known != null || !readable(info)) return model.autoShift(known != null && info.capitalAfter(known))
+        if (known != null || !readable(info)) {
+            suggest(known)
+            return model.autoShift(known != null && info.capitalAfter(known))
+        }
         val connection = currentInputConnection ?: return
         val since = around.change
         question = lifecycleScope.launch {
             val before = withContext(asking) { connection.getTextBeforeCursor(TextAround.ASK, 0) }
             around.learnBefore(before, since)
+            if (since == around.change) suggest(before?.toString())
             model.autoShift(before != null && info.capitalAfter(before))
         }
     }
@@ -550,6 +591,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
 
     override fun onDestroy() {
         model.editor = null
+        offers.close()
         viewModelStore.clear()
         life.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         super.onDestroy()

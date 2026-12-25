@@ -150,7 +150,10 @@ final class FlowUITests: XCTestCase {
         openEditor()
         let field = editor.textFields["editor.first"]
         let q = element("keyboard.key.q", in: editor).frame, a = element("keyboard.key.a", in: editor).frame
-        for (index, point) in [CGPoint(x: a.midX, y: (q.maxY + a.minY) / 2), CGPoint(x: a.minX / 3, y: a.midY)].enumerated() {
+        var gaps = [CGPoint(x: a.midX, y: (q.maxY + a.minY) / 2)]
+        // An iPad has the caps lock key beside the A.
+        if UIDevice.current.userInterfaceIdiom == .phone { gaps.append(CGPoint(x: a.minX / 3, y: a.midY)) }
+        for (index, point) in gaps.enumerated() {
             editor.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x, dy: point.y)).tap()
             let typed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in (field.value as? String)?.count == index + 1 }, object: nil)
             XCTAssertEqual(XCTWaiter().wait(for: [typed], timeout: 5), .completed, "nothing typed at \(point)")
@@ -178,24 +181,63 @@ final class FlowUITests: XCTestCase {
         }
     }
 
+    /// Apple's rows are 40 points apart there, so more of the text stays in sight.
+    func testTheRowsAreLowOnASidewaysIPhone() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "An iPad's rows get higher sideways.")
+        openEditor()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let q = element("keyboard.key.q", in: editor), a = element("keyboard.key.a", in: editor)
+        let low = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in abs(a.frame.midY - q.frame.midY - 40) < 1 }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [low], timeout: 10), .completed, "the rows are \(a.frame.midY - q.frame.midY) apart")
+        attach(editor, name: "Sideways", keep: true)
+        let bar = element("keyboard.status", in: editor), top = bar.frame.minY
+        element("keyboard.emoji", in: editor).tap()
+        XCTAssertTrue(element("keyboard.letters", in: editor).waitForExistence(timeout: 5))
+        attach(editor, name: "Sideways emoji", keep: true)
+        element("keyboard.letters", in: editor).tap()
+        XCTAssertTrue(q.waitForExistence(timeout: 5))
+        XCTAssertEqual(bar.frame.minY, top, accuracy: 1)
+    }
+
     /// The row of results needs more room: the keyboard grows up, and its last row stays where it was.
     func testTheEmojiSearchFitsInTheKeyboard() {
         openEditor()
-        let space = element("keyboard.space", in: editor), bar = element("keyboard.status", in: editor)
-        let bottom = space.frame.maxY, top = bar.frame.minY
+        let space = element("keyboard.space", in: editor), search = element("keyboard.search", in: editor)
+        let bottom = space.frame.maxY
         element("keyboard.emoji", in: editor).tap()
-        element("keyboard.search", in: editor).tap()
+        let top = search.frame.minY
+        search.tap()
         for key in ["c", "a", "t"] { element("keyboard.key.\(key)", in: editor).tap() }
         XCTAssertTrue(element("keyboard.emoji.🐱", in: editor).waitForExistence(timeout: 5))
         attach(editor, name: "Emoji search", keep: true)
         XCTAssertEqual(space.frame.maxY, bottom, accuracy: 1)
-        XCTAssertLessThan(bar.frame.minY, top - 40)
+        XCTAssertLessThan(search.frame.minY, top - 40)
+        element("keyboard.search.close", in: editor).tap()
+        let low = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in abs(search.frame.minY - top) < 1 }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [low], timeout: 5), .completed, "the field is at \(search.frame.minY) instead of \(top)")
+    }
+
+    /// The keys take their places as the screen begins to turn. They are those of a keyboard that never turned.
+    func testTheKeysAreInPlaceAfterATurn() {
+        openEditor()
+        let space = element("keyboard.space", in: editor), bar = element("keyboard.status", in: editor)
+        let key = space.frame, strip = bar.frame
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let wide = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in space.frame.width > key.width + 50 }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [wide], timeout: 10), .completed)
+        attach(editor, name: "Turned", keep: true)
+        XCUIDevice.shared.orientation = .portrait
+        let same = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in space.frame == key && bar.frame == strip }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [same], timeout: 10), .completed, "\(space.frame) and \(bar.frame) instead of \(key) and \(strip)")
     }
 
     func testLeftHandedSettingMirrorsTheStrip() {
         phone.tab("Settings").tap()
         let row = phone.switches["settings.leftHanded"]
-        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        XCTAssertTrue(phone.navigationBars["Settings"].waitForExistence(timeout: 10))
+        scroll(to: row)
         // The row can wrap the switch; the switch itself takes the tap.
         let toggle = row.switches.firstMatch.exists ? row.switches.firstMatch : row
         if toggle.value as? String == "1" { toggle.tap() }
@@ -207,7 +249,7 @@ final class FlowUITests: XCTestCase {
         let hint = element("keyboard.mic", in: editor)
         XCTAssertTrue(hint.waitForExistence(timeout: 15))
         XCTAssertGreaterThan(hint.frame.minX, element("keyboard.edit.undo", in: editor).frame.maxX, "dictation on the right by default")
-        phone.activate()
+        phone.comeToFront()
         phone.tab("Settings").tap()
         toggle.tap()
         for _ in 0..<10 where toggle.value as? String != "1" { sleep(1) }
@@ -219,7 +261,7 @@ final class FlowUITests: XCTestCase {
         for _ in 0..<30 where hint.frame.minX > undo.frame.minX { sleep(1) }
         XCTAssertLessThan(hint.frame.maxX, undo.frame.minX, "dictation on the left when mirrored")
         attach(editor, name: "Left-handed rest", keep: true)
-        phone.activate()
+        phone.comeToFront()
         phone.tab("Settings").tap()
         toggle.tap()
     }
@@ -292,7 +334,7 @@ final class FlowUITests: XCTestCase {
         editor.activate()
         waitForText("Download a speech model", id: "keyboard.status", in: editor, timeout: 10)
         attach(editor, name: "The keyboard says so too", keep: true)
-        phone.activate()
+        phone.comeToFront()
         way.tap()
         XCTAssertTrue(phone.navigationBars["Models"].waitForExistence(timeout: 10))
         attach(phone, name: "Models from the dictation page", keep: true)
@@ -321,11 +363,17 @@ final class FlowUITests: XCTestCase {
         expectKeyboardOn()
     }
 
+    /// The rows are at the top while a part of the setup is missing, and under Advanced once all of it is done.
     private func expectKeyboardOn() {
-        for state in ["Keyboard On", "Full Access Allowed"] {
-            let mark = phone.descendants(matching: .any).matching(NSPredicate(format: "label == %@", state)).firstMatch
-            XCTAssertTrue(mark.waitForExistence(timeout: 10), state)
+        let marks = ["Keyboard On", "Full Access Allowed"].map { state in
+            phone.descendants(matching: .any).matching(NSPredicate(format: "label == %@", state)).firstMatch
         }
+        if !element("onboarding.keyboard", in: phone).waitForExistence(timeout: 5) {
+            let advanced = element("settings.advanced", in: phone)
+            scroll(to: advanced)
+            advanced.tap()
+        }
+        for mark in marks { scroll(to: mark) }
     }
 
     func testCancelDoesNotInsertText() {
@@ -349,6 +397,24 @@ final class FlowUITests: XCTestCase {
         attach(editor, name: "Listening", keep: true)
         finish.tap()
         waitForInsertion(in: editor.textFields["editor.first"])
+    }
+
+    func testStopOnHomeTurnsTheWaitingMicrophoneOff() {
+        let stop = element("home.stopMicrophone", in: phone)
+        XCTAssertFalse(stop.exists, "no microphone is open yet")
+        testKeyboardStopsBackgroundFlowWithoutOpeningTheApp()
+        phone.activate()
+        // The dictation opened its own page over Home.
+        if element("dictation.close", in: phone).waitForExistence(timeout: 5) { element("dictation.close", in: phone).tap() }
+        XCTAssertTrue(stop.waitForExistence(timeout: 10), "the microphone waits, so Home offers Stop")
+        attach(phone, name: "Home with Stop", keep: true)
+        stop.tap()
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
+        attach(phone, name: "Home after Stop", keep: true)
+        // Without the waiting microphone the keyboard's tap opens the app again.
+        editor.activate()
+        element("keyboard.mic", in: editor).tap()
+        XCTAssertTrue(phone.wait(for: .runningForeground, timeout: 10))
     }
 
     /// The keyboard's process outlives an app that dies, and iOS does not tell the keyboard that was open there.
@@ -441,7 +507,8 @@ final class FlowUITests: XCTestCase {
     }
 
     private func useKeyboard() {
-        let globe = editor.buttons.matching(NSPredicate(format: "(label == %@ OR label BEGINSWITH[c] %@) AND identifier != %@", "Emoji", "Next keyboard", "keyboard.next")).firstMatch
+        // Our own keys have the same labels, and names that begin with "keyboard.".
+        let globe = editor.buttons.matching(NSPredicate(format: "(label == %@ OR label BEGINSWITH[c] %@) AND NOT identifier BEGINSWITH %@", "Emoji", "Next keyboard", "keyboard.")).firstMatch
         // Without a globe our own keyboard is on its way: its first start after an install can take longer than 2 s.
         if !element("keyboard.status", in: editor).waitForExistence(timeout: 2), globe.waitForExistence(timeout: 5) {
             globe.press(forDuration: 1)
@@ -461,6 +528,8 @@ final class FlowUITests: XCTestCase {
         XCTAssertTrue(general.waitForExistence(timeout: 10))
         general.tap()
         let keyboard = settings.staticTexts["Keyboard"].firstMatch
+        // On a small iPhone the row is not there until the list has moved up.
+        if !keyboard.waitForExistence(timeout: 5) { settings.swipeUp() }
         XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
         keyboard.tap()
         let keyboards = settings.cells.containing(.staticText, identifier: "Keyboards").firstMatch

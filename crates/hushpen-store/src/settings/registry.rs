@@ -178,6 +178,8 @@ pub(super) static REGISTRY: &[Spec] = &[
     spec!("remote.enabled", Kind::Bool, |_| json!(false)),
     spec!("remote.noLocalModels", Kind::Bool, |_| json!(false)),
     spec!("remote.devices", Kind::RemoteDevices, |_| json!([])),
+    // Names of phones that left the devices and still wait for their one notice (#186).
+    spec!(internal "remote.removedPhones", Kind::TextList(128), |_| json!([])),
     spec!("remote.endpoints", Kind::RemoteEndpoints, |_| json!([])),
     spec!("remote.routes", Kind::RemoteRoutes, |_| json!({
         "speech": [hushpen_core::remote::THIS_COMPUTER],
@@ -315,6 +317,18 @@ pub(super) static REGISTRY: &[Spec] = &[
     ),
     spec!("files.language", Kind::Language, |_| json!("auto")),
     spec!("files.translate", Kind::Bool, |_| json!(false)),
+    // The voice model that reads aloud. Not `readAloud.engine`: old files hold retired values there.
+    spec!(
+        "readAloud.model",
+        Kind::Choice(&["kokoro", "phonon"]),
+        |_| json!("kokoro")
+    ),
+    // The Phonon voice, by id. Empty is the model's default voice.
+    spec!(
+        "readAloud.voice.phonon",
+        Kind::OptionalText(256),
+        |_| json!("")
+    ),
     // The Kokoro voice, by id. Empty is the model's default voice.
     spec!(
         "readAloud.voice.kokoro",
@@ -385,6 +399,8 @@ pub(super) static REGISTRY: &[Spec] = &[
     spec!(internal "ui.lastSettingsPage", Kind::Choice(SETTINGS_PAGES), |_| json!("general")),
     spec!(internal "ui.modelsInUseExpanded", Kind::Bool, |_| json!(false)),
     spec!(internal "ui.cleanupProfileCards", Kind::BoolMap, |_| json!({})),
+    // The pages whose Advanced rows are open, by page key.
+    spec!(internal "ui.advancedOpen", Kind::BoolMap, |_| json!({})),
     spec!(internal "ui.keepOnlineDevice", Kind::Bool, |_| json!(false)),
     spec!(internal "ui.windowHeight", Kind::Int(600, 4000), |_| json!(600)),
     spec!(internal "ui.aboutWindowPos", Kind::Position, |_| Value::Null),
@@ -549,10 +565,12 @@ mod tests {
         assert_eq!(sanitize("files.mode", json!("import")), None);
         assert_eq!(sanitize("files.language", json!("es")), Some(json!("es")));
         assert_eq!(sanitize("files.language", json!("xx")), None);
-        assert!(
-            find("readAloud.engine").is_none(),
-            "Kokoro is the only engine"
+        assert!(find("readAloud.engine").is_none(), "a retired key");
+        assert_eq!(
+            sanitize("readAloud.model", json!("phonon")),
+            Some(json!("phonon"))
         );
+        assert_eq!(sanitize("readAloud.model", json!("chatterbox-turbo")), None);
         assert_eq!(sanitize("readAloud.speed", json!(2.5)), None);
         assert_eq!(sanitize("readAloud.speed", json!(0.5)), Some(json!(0.5)));
         assert_eq!(sanitize("readAloud.format", json!("mp3")), None);

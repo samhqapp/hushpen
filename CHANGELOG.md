@@ -4,6 +4,16 @@
 
 ### New
 
+- **Word suggestions on the Android keyboard.** Up to three words from the
+  phone's spell checker show over the keys. Turn them off in Keyboard Settings.
+- **More of Hushpen on the iPhone.** A custom dictionary, cleanup presets, your
+  own server, pairing with a computer by its code, history export, and editing
+  selected text by voice.
+- **Try Again where things stopped.** A failed model download and a failed
+  setup of a remote computer can be run again or closed.
+- **Better speaker labels on a computer.** Download Nemotron 3 Diarization in
+  Models and meetings tell up to 8 voices apart with it. It runs on your
+  computer, and without it Hushpen compares how the voices sound, as before.
 - **A new Android app.** It looks and works like an iPhone app: the same lists,
   switches, sheets, and page motion. On a tablet it has a tab bar at the top, a
   sidebar, and a list beside the page.
@@ -24,8 +34,25 @@
   30 days, up to 200 items, and pinned ones until you delete them. It skips
   passwords.
 - **More with your voice on Android.** Share an audio file to Hushpen to
-  transcribe it, change text by voice, listen to text with Kokoro voices, and
-  use the models of a paired computer or an online service.
+  transcribe it, change text by voice, and use the models of a paired computer or
+  an online service.
+- **A new iPhone and iPad keyboard.** It has the keys of Apple's keyboard on every
+  screen size, and a touch between two keys always types one of them. The bar
+  offers up to three words, and a space corrects a slip of one letter in English.
+  It also has an emoji panel with search, and undo and redo for what you type.
+- **Voice notes and meetings on phones.** The Android, iPhone, and iPad apps have
+  a Notes tab. Record a thought or a meeting of up to two hours, and the device
+  turns it into text. After one more download, a meeting shows who said what:
+  109 MB on Android, 22 MB on iPhone and iPad.
+- **Notes from what you dictate.** The phone apps notice English dictations such
+  as "Remind me to call Priya". iPhone and iPad keep them in Notes. Android asks
+  you first.
+- **Smaller voices for Read Aloud.** Phonon has 30 English voices in 72.5 MB. It
+  runs on computers, Android, iPhone, and iPad. Read Aloud is new on iPhone and
+  iPad.
+- **First steps in the phone apps.** The first start shows how to allow the
+  microphone, turn the keyboard on, and download a speech model. It ends with a
+  dictation to try.
 - **Rings for your dictation.** Stats on Android, iPhone, and iPad compare your
   words, time saved, and days with a usual day, week, month, or year of yours. A
   calendar shows your streak, and the trends cover 30 days.
@@ -50,11 +77,28 @@
 - The iPhone app loads the speech model while you talk, so the text comes sooner.
 - A dictation on Android keeps going when the app restarts its text field, and
   dictated text gets a space before and after it.
+- The Android keyboard says when another app uses the microphone and no sound
+  arrives.
 - Android Settings has a dictation language with your recent choices, cleanup
   rules and presets, spoken punctuation, a writing style, a dictionary of words
   to spell your way, and every keyboard option.
-- Phones no longer act as a server for other devices. An Android phone can still
-  use the models of a paired computer.
+- After a dictation on iPhone or iPad, the microphone stays ready for 5 minutes,
+  so the next dictation starts without a trip to Hushpen. You can also choose
+  15 minutes, an hour, or Off. A red Stop button on Home turns the waiting
+  microphone off.
+- Keyboard vibration on iPhone has four settings: Off, Light, Medium, and Strong.
+  Medium is the default and is softer than before.
+- The iPhone keyboard's tools and microphone button keep some room from the top
+  edge.
+- The iPhone keyboard's microphone is blue when you can speak, and gray with a
+  moving light while the speech model loads.
+- On a sideways iPhone, the keyboard's rows are as low as Apple's, so you see
+  more of your text.
+- The phone apps show the most used settings first. Rare ones are in a closed
+  Advanced group at the end of a page.
+- Phones no longer act as a server for other devices, and the desktop app no
+  longer offers them as one. An Android phone can still use the models of a paired
+  computer.
 
 ### Fixed
 
@@ -65,6 +109,14 @@
   First name in Contacts.
 - Dictation on a busy Android phone no longer loses words. The recorder now holds
   up to 5 seconds of sound until the phone has time for it.
+- On phones, the next dictation, cleanup, or read aloud starts right after you
+  stop the one before. It could wait up to **30 seconds**.
+- On phones, speech that is being turned into text is no longer lost when the
+  phone pauses Hushpen in the background.
+- A failed download on a phone says why in plain words, such as too little free
+  space.
+- Cancelling speech with Cohere Transcribe on a computer without a GPU no longer
+  loads the model again.
 - Read aloud makes sound on Linux computers with an ARM processor. It downloads a
   new voice file of 177 MB.
 - An iPhone with no speech model says so before it records, and shows where to

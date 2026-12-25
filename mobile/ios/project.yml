@@ -54,9 +54,10 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: com.mandalsuraj.hushpen.dictate
             CFBundleURLSchemes: [hushpen]
-        NSMicrophoneUsageDescription: Hushpen records your speech to turn it into text on this phone.
+        NSMicrophoneUsageDescription: Hushpen records your speech to turn it into text on this device.
         NSSupportsLiveActivities: true
         UIBackgroundModes: [audio]
+        NSLocalNetworkUsageDescription: Hushpen connects to the computer or server that you pair or enter in Settings.
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
     entitlements:
@@ -139,6 +140,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.mandalsuraj.hushpen.KeyboardTestHost
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
   HushpenUITests:
     type: bundle.ui-testing
     platform: iOS

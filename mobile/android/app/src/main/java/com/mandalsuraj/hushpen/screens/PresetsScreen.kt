@@ -53,10 +53,14 @@ fun PresetsScreen(repository: PhoneRepository, onBack: (() -> Unit)?) {
         }
     }
 
-    ListScreen("Preset", onBack, actions = { GlassButton(R.drawable.f7_plus, "New Preset", Modifier.testTag("presets.add")) { editing = NewPreset.id } }) {
+    // Decided once, so the switch stays while it is used and the list does not move.
+    val offersCleanup = rememberSaveable { !cleanup }
+
+    ListScreen("Cleanup Preset", onBack, actions = { GlassButton(R.drawable.f7_plus, "New Preset", Modifier.testTag("presets.add")) { editing = NewPreset.id } }) {
         Notices(listOfNotNull(work.notice))
+        if (offersCleanup) ListGroup { toggle("AI Cleanup", cleanup, "Presets work when this is on") { on -> work.run { repository.setCleanup(on) } } }
         val (ready, own) = presets.partition { it.builtIn }
-        val note = if (cleanup) "Cleanup follows the chosen preset. A preset of your own needs a cleanup model that takes instructions." else "Turn on AI Cleanup in Settings to use a preset."
+        val note = "AI Cleanup follows the chosen preset. A preset of your own needs a cleanup model that takes instructions."
         ListGroup(footer = note.takeIf { own.isEmpty() }) { choices(ready) }
         if (own.isNotEmpty()) ListGroup("Your Presets", note) { choices(own) }
     }

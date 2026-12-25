@@ -99,6 +99,8 @@ data class PageFrame(
     val side: Dp = 16.dp,
     /** From a group's edge to its text. */
     val inset: Dp = 16.dp,
+    /** From a group to what follows it. */
+    val after: Dp = GroupGap,
     /** The room a bar over all columns takes above the page's own bar. */
     val top: Dp = 0.dp,
     /** The room the floating tab bar takes at the bottom. */
@@ -132,8 +134,8 @@ private val SearchRoom = BarRow + 20.dp
 /** From the edge to a card. On a tablet the groups of settings begin a little further in, as on an iPad. */
 val CardSide = 16.dp
 
-/** What a page says in its middle when it has nothing to show. */
-class Empty(val icon: Int, val title: String, val text: String)
+/** What a page says in its middle when it has nothing to show, and a button for the next step when there is one. */
+class Empty(val icon: Int, val title: String, val text: String, val action: Pair<String, () -> Unit>? = null)
 
 /**
  * One page: groups under a large title that moves into the bar when it scrolls away.
@@ -417,14 +419,17 @@ private fun titleHeight(first: Boolean): Dp {
 @Composable
 private fun PageTitle(title: String, above: String?) {
     Column(Modifier.fillMaxHeight().padding(aroundTitle(above != null)), verticalArrangement = Arrangement.Center) {
-        if (above != null) Text(above, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = LocalIos.current.secondary)
+        if (above != null) Text(above, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = LocalIos.current.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(title, style = MaterialTheme.typography.displaySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
     }
 }
 
-/** A part of a settings page. Its rows are data, so a search can show single rows and they still work there. */
-class Section internal constructor(val header: String?, val footer: String?, internal val rows: List<GroupRow>) {
-    /** The rows with every word of [query] in their title, words or header, or null when there is none. */
+/**
+ * A part of a settings page. Its rows are data, so a search can show single rows and they still work there.
+ * A [collapsed] one is a single row with its header until a tap opens it in place.
+ */
+class Section internal constructor(val header: String?, val footer: String?, internal val rows: List<GroupRow>, internal val collapsed: Boolean = false) {
+    /** The rows with every word of [query] in their title, words or header, or null when there is none. They are always open. */
     fun matching(query: String): Section? {
         val asked = query.trim().split(' ').filter(String::isNotEmpty)
         val found = rows.filter { row -> asked.all { "${row.title} ${row.words} ${header.orEmpty()}".contains(it, ignoreCase = true) } }
@@ -432,12 +437,17 @@ class Section internal constructor(val header: String?, val footer: String?, int
     }
 }
 
+const val Advanced = "Advanced"
+
 class SectionsScope internal constructor() {
     internal val sections = mutableListOf<Section>()
 
-    fun section(header: String? = null, footer: String? = null, rows: GroupScope.() -> Unit) {
-        sections += Section(header, footer, GroupScope().apply(rows).rows)
+    fun section(header: String? = null, footer: String? = null, collapsed: Boolean = false, rows: GroupScope.() -> Unit) {
+        sections += Section(header, footer, GroupScope().apply(rows).rows, collapsed)
     }
+
+    /** The options few people change, at the end of a page and closed. */
+    fun advanced(rows: GroupScope.() -> Unit) = section(Advanced, collapsed = true, rows = rows)
 }
 
 fun sections(build: SectionsScope.() -> Unit): List<Section> = SectionsScope().apply(build).sections
@@ -449,7 +459,7 @@ fun SettingsPage(title: String, onBack: (() -> Unit)?, sections: List<Section>, 
     val shown = if (query.isBlank()) sections else (sections + others).mapNotNull { it.matching(query) }
     ListScreen(title, onBack, search = Search(query) { query = it }, empty = if (shown.isEmpty()) noResults(query) else null) {
         notice?.let { Notices(listOf(it)) }
-        shown.forEach { ListGroup(it) }
+        shown.forEachIndexed { index, section -> ListGroup(section, lone = index > 0 && (section.header == null || section.collapsed)) }
     }
 }
 
@@ -463,5 +473,6 @@ fun EmptyText(empty: Empty, modifier: Modifier = Modifier) {
         Icon(painterResource(empty.icon), contentDescription = null, tint = ios.secondary, modifier = Modifier.size(47.dp))
         Text(empty.title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 18.5.dp))
         Text(empty.text, fontSize = 20.sp, lineHeight = 25.sp, color = ios.secondary, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 3.5.dp))
+        empty.action?.let { (title, onClick) -> MainButton(title, Modifier.padding(top = 20.dp), onClick = onClick) }
     }
 }

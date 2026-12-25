@@ -869,7 +869,6 @@ mod tests {
             device: remote::Device {
                 id: "box".into(),
                 name: "box".into(),
-                kind: remote::DeviceKind::Server,
                 os: hushpen_core::os::Os::Linux,
                 serves: remote::Serves {
                     speech: true,

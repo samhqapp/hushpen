@@ -6,6 +6,7 @@
 //! up once, and stays quiet for a while after it.
 
 mod detector;
+pub mod pipewire;
 mod prompt;
 pub mod script;
 
@@ -120,9 +121,11 @@ impl App {
 /// Programs that use the microphone only for a call.
 const MEETING_APPS: &[(&str, App)] = &[
     ("zoom", App::Zoom),
+    ("zoom.real", App::Zoom),
     ("us.zoom.xos", App::Zoom),
     ("us.zoom.videomeetings", App::Zoom),
     ("teams", App::Teams),
+    ("teams-for-linux", App::Teams),
     ("ms-teams", App::Teams),
     ("ms-teams_modulehost", App::Teams),
     ("com.microsoft.teams", App::Teams),
@@ -136,6 +139,8 @@ const MEETING_APPS: &[(&str, App)] = &[
     ("discordptb", App::Discord),
     ("discordcanary", App::Discord),
     ("com.hnc.discord", App::Discord),
+    ("com.hnc.discordptb", App::Discord),
+    ("com.hnc.discordcanary", App::Discord),
     ("webex", App::Webex),
     ("webexmta", App::Webex),
     ("ciscocollabhost", App::Webex),
@@ -153,12 +158,30 @@ const BROWSERS: &[&str] = &[
     "vivaldi",
     "arc",
     "chromium",
+    // Names on Linux.
+    "google-chrome",
+    "google-chrome-stable",
+    "brave-browser",
+    "chromium-browser",
+    "firefox-bin",
+    "firefox-esr",
+    "vivaldi-bin",
+    // Bundle ids on macOS.
     "com.google.chrome",
+    "com.google.chrome.beta",
+    "com.google.chrome.canary",
+    "org.chromium.chromium",
     "com.microsoft.edgemac",
+    "com.microsoft.edgemac.beta",
     "org.mozilla.firefox",
+    "org.mozilla.firefoxdeveloperedition",
+    "org.mozilla.nightly",
     "com.brave.browser",
+    "com.brave.browser.beta",
     "com.apple.safari",
+    "com.apple.safaritechnologypreview",
     "com.apple.webkit.gpu",
+    "com.apple.webkit.webcontent",
     "com.vivaldi.vivaldi",
     "company.thebrowser.browser",
     "com.operasoftware.opera",
@@ -200,7 +223,9 @@ fn call_in(title: &str) -> Option<App> {
         .strip_prefix('(')
         .and_then(|rest| rest.split_once(") "))
     {
-        Some((count, rest)) if count.chars().all(|c| c.is_ascii_digit()) => rest,
+        Some((count, rest)) if !count.is_empty() && count.chars().all(|c| c.is_ascii_digit()) => {
+            rest
+        }
         _ => title.as_str(),
     };
     let named = |name: &str| {
@@ -212,13 +237,26 @@ fn call_in(title: &str) -> Option<App> {
     };
     if named("meet") || named("google meet") {
         Some(App::Meet)
-    } else if title.contains("| microsoft teams") || named("microsoft teams") {
+    } else if title == "microsoft teams"
+        || title.contains("| microsoft teams")
+        || named("microsoft teams")
+    {
         Some(App::Teams)
-    } else if named("zoom meeting") || named("zoom") {
+    } else if title == "zoom meeting"
+        || title == "zoom workplace"
+        || named("zoom meeting")
+        || named("zoom workplace")
+        || named("zoom")
+    {
         Some(App::Zoom)
-    } else if named("webex") || named("cisco webex meetings") {
+    } else if title == "cisco webex meetings"
+        || named("webex")
+        || named("cisco webex meetings")
+    {
         Some(App::Webex)
-    } else if title.contains(" - slack") && title.contains("huddle") {
+    } else if (title.contains(" - slack") || title.contains(" | slack"))
+        && title.contains("huddle")
+    {
         Some(App::Slack)
     } else if named("discord") || title.contains("| discord") {
         Some(App::Discord)
@@ -263,11 +301,18 @@ mod tests {
         for (name, app) in [
             ("Zoom.exe", App::Zoom),
             ("us.zoom.xos", App::Zoom),
+            ("zoom.real", App::Zoom),
             ("ms-teams.exe", App::Teams),
             ("ms-teams_modulehost.exe", App::Teams),
+            ("com.microsoft.teams2", App::Teams),
             ("slack.exe", App::Slack),
             ("Discord.exe", App::Discord),
+            ("com.hnc.discordptb", App::Discord),
+            ("com.hnc.discordcanary", App::Discord),
             ("CiscoCollabHost.exe", App::Webex),
+            ("zoom", App::Zoom),
+            ("teams-for-linux", App::Teams),
+            ("Discord", App::Discord),
         ] {
             assert_eq!(app_of(&program(name, &[])), Some(app), "{name}");
         }
@@ -277,9 +322,15 @@ mod tests {
     fn a_browser_is_a_call_only_by_its_title() {
         for (title, app) in [
             ("Meet - abc-defg-hij - Google Chrome", App::Meet),
+            ("Meet - abc-defg-hij", App::Meet),
             ("(3) Meet – Weekly sync — Mozilla Firefox", App::Meet),
             ("Weekly sync | Microsoft Teams - Microsoft Edge", App::Teams),
+            ("Microsoft Teams", App::Teams),
             ("Zoom Meeting - Google Chrome", App::Zoom),
+            ("Zoom Meeting", App::Zoom),
+            ("Zoom Workplace - Google Chrome", App::Zoom),
+            ("Cisco Webex Meetings", App::Webex),
+            ("Huddle | #general | Slack - Google Chrome", App::Slack),
             ("#general | My server | Discord - Brave", App::Discord),
         ] {
             assert_eq!(
@@ -288,11 +339,28 @@ mod tests {
                 "{title}"
             );
         }
+        for browser in [
+            "com.apple.Safari",
+            "com.apple.WebKit.GPU",
+            "com.apple.WebKit.WebContent",
+            "com.google.Chrome.beta",
+            "org.mozilla.firefoxdeveloperedition",
+            "google-chrome-stable",
+            "brave-browser",
+        ] {
+            assert!(needs_titles(browser), "{browser}");
+            assert_eq!(
+                app_of(&program(browser, &["Meet - abc-defg-hij"])),
+                Some(App::Meet),
+                "{browser}"
+            );
+        }
         for title in [
             "Meet the team - Google Chrome",
             "Meeting notes - Google Docs - Google Chrome",
             "Zoom lenses for beginners - Google Chrome",
             "(new) Meet - abc",
+            "() Meet - abc",
             "Google Search - Google Chrome",
             "",
         ] {

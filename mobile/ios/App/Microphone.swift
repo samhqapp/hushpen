@@ -55,7 +55,7 @@ final class Microphone {
     func open() throws {
         guard !isOpen else { return }
         guard AVAudioApplication.shared.recordPermission == .granted else {
-            throw MobileError.Failed(detail: "Allow the microphone in Settings.")
+            throw MobileError.Failed(detail: microphoneOffNotice)
         }
         let audio = AVAudioSession.sharedInstance()
         // Mixing keeps the app that is typed into from ending the session with its own sound. Headphones stay on A2DP:

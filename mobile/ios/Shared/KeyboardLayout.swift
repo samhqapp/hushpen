@@ -64,16 +64,25 @@ struct KeyMetrics: Equatable, Sendable {
     var showsCallouts: Bool { !isPad }
     var rows: Int { board == .padFull ? 5 : 4 }
     var keysHeight: CGFloat { row * CGFloat(rows) }
-    /// The space under the tools, so they stand 3 points under the top edge. iOS adds an empty strip of 17 points over
-    /// the keyboard after a trip to another app, which no keyboard can remove or draw in (FB21449121).
-    var barFoot: CGFloat { board == .phone ? 8 : 0 }
+    /// The room between the top edge and the tools of an iPhone, which shows nothing of its own up there. An iPad's
+    /// taller bar already leaves it. iOS adds an empty strip of 17 points over the keyboard after a trip to another app,
+    /// which no keyboard can remove or draw in (FB21449121).
+    var barTop: CGFloat {
+        switch board {
+        case .phone: 8
+        case .phoneWide: 4
+        default: 0
+        }
+    }
+    /// The space under the tools.
+    var barFoot: CGFloat { board == .phone ? 4 : 0 }
     /// The height of a tool. One that reaches over the top edge gets a wrong place on the screen, so VoiceOver misses it.
-    var tool: CGFloat { bar - barFoot }
+    var tool: CGFloat { bar - barTop - barFoot }
     /// The bar over the keys: the suggestions and the voice pill.
     var bar: CGFloat {
         switch board {
-        case .phone: 48
-        case .phoneWide: 40
+        case .phone: 52
+        case .phoneWide: 44
         default: 52
         }
     }

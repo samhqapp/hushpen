@@ -69,13 +69,15 @@ final class KeyboardModel {
 
     /// Dictate on the left, the tools on the right.
     var leftHanded = false
-    var haptics = true
+    var haptics = HapticStrength.medium
     var cleanup = false
     var suggests = true
     var corrects = true
     var gifsAllowed = false
     var canUndoEdit = false
     var canRedoEdit = false
+    /// The field has selected text, so Edit by voice shows.
+    var hasSelection = false
     /// The microphone level, 0...1, while the app listens.
     var level = 0.0
     /// When the take began; the strip counts from here.
@@ -173,8 +175,7 @@ final class KeyboardModel {
 
     func keyFeedback() { controller?.keyFeedback() }
 
-    /// The keys that do not type a sign feel a little heavier.
-    func keyFeedback(for key: KeyID) { controller?.keyFeedback(strong: key.character == nil && key != .space) }
+    func keyFeedback(for key: KeyID) { controller?.keyFeedback(HapticTap(key)) }
 
     /// The capital that the text asks for. A finger on shift knows better.
     func follow(capital: Bool) {
@@ -220,6 +221,13 @@ final class KeyboardModel {
         gifs.allowed = gifsAllowed && fullAccess
     }
 
+    /// Taps once, so the new strength is felt.
+    func setHaptics(_ strength: HapticStrength) {
+        KeyboardSetting.defaults?.set(strength.rawValue, forKey: KeyboardSetting.hapticsKey)
+        readSettings()
+        controller?.keyFeedback()
+    }
+
     /// Saves one of the keyboard's own settings and uses it at once.
     func set(_ on: Bool, for key: String) {
         KeyboardSetting.defaults?.set(on, forKey: key)
@@ -232,7 +240,9 @@ final class KeyboardModel {
     func cancel() { controller?.cancel() }
     func stop() { controller?.stop() }
     func explainAccess() { controller?.explainAccess() }
+    func retry() { controller?.retry() }
     func startInPlace(orOpen open: @escaping (URL) -> Void) { controller?.startInPlace(orOpen: open) }
+    func editByVoice(orOpen open: @escaping (URL) -> Void) { controller?.editByVoice(open: open) }
     func copy() { controller?.copyRescuedText() }
     func dismiss() { controller?.dismissFailure() }
     func undoEdit() { controller?.undoEdit() }

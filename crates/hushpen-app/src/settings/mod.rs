@@ -26,7 +26,7 @@ use std::sync::Arc;
 
 pub use ai::AiParts;
 pub(crate) use ai::AiStatus;
-pub use data_folder::MoveState;
+pub use data_folder::{MoveState, move_sheet};
 use login::LoginCache;
 pub use login::LoginToggle;
 pub(crate) use panel::{model_controls, render, search_field};
@@ -72,10 +72,14 @@ pub(crate) mod slots {
     pub const PROMPT: usize = 34;
     pub const SHARE_USAGE: usize = 35;
     pub const LOAD_BEFORE_SPEAK: usize = 36;
-    pub const NOTES: usize = 37;
-    pub const MEETINGS: usize = 38;
-    pub const MEETINGS_IGNORED: usize = 39;
-    pub const COUNT: usize = 40;
+    /// The button of a notice about a missing permission; a page shows one at most.
+    pub const PERMISSIONS: usize = 37;
+    pub const ADVANCED: usize = 38;
+    pub const CLEANUP_SOURCE: usize = 39;
+    pub const NOTES: usize = 40;
+    pub const MEETINGS: usize = 41;
+    pub const MEETINGS_IGNORED: usize = 42;
+    pub const COUNT: usize = 43;
     /// The options of the open picker. One picker is open at a time, so they share a pool.
     pub const OPTIONS: usize = 12;
 }
@@ -185,14 +189,14 @@ impl Section {
     pub fn title(self) -> &'static str {
         match self {
             Section::General => "General",
-            Section::FlowBar => "Flow bar",
+            Section::FlowBar => "Dictation bar",
             Section::Updates => "Updates",
             Section::Recording => "Recording",
             Section::Shortcuts => "Shortcuts",
             Section::Audio => "Audio",
             Section::ReadAloud => "Read aloud",
             Section::Cleanup => "Cleanup",
-            Section::Engine => "Engine",
+            Section::Engine => "Speech engine",
             Section::Storage => "Storage",
         }
     }
@@ -229,8 +233,8 @@ impl Section {
         match self {
             Section::Shortcuts => Some("Click a shortcut, then press the keys. Esc cancels."),
             Section::ReadAloud => Some(
-                "The read-aloud shortcut and Manual > Read aloud use this voice. Kokoro runs on \
-                 this computer.",
+                "The read-aloud shortcut and the Read aloud tab on Home use this voice. Both voice \
+                 models run on this computer.",
             ),
             Section::Cleanup => None,
             Section::Engine => Some("GPU and thread changes reload the speech model."),
@@ -277,6 +281,9 @@ pub struct Settings {
     /// The prompt sheet, which the Prompt row of Cleanup opens.
     pub(crate) prompt: prompt::PromptSheet,
     in_flight: Option<InFlight>,
+    move_progress: Arc<hushpen_store::data_move::Progress>,
+    /// The move sheet's focus trap and Stop button.
+    move_focus: [FocusHandle; 2],
 }
 
 /// How the app hands over to a fresh copy after the move.
@@ -351,6 +358,8 @@ impl Settings {
             read_aloud: None,
             prompt,
             in_flight: None,
+            move_progress: Default::default(),
+            move_focus: [cx.focus_handle(), cx.focus_handle().tab_stop(true)],
         };
         me.refresh_login(cx);
         me
@@ -497,6 +506,12 @@ impl Settings {
         cx.notify();
     }
 
+    /// Opens or folds the Advanced rows of the page.
+    pub fn toggle_advanced(&mut self, cx: &mut Context<Self>) {
+        self.storage.toggle_advanced(self.page.key());
+        cx.notify();
+    }
+
     /// A search hit: clears the search, opens the page of `row`, and scrolls the row into view.
     pub fn open_hit(&mut self, row: search::RowId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(meta) = search::ROWS.iter().find(|meta| meta.id == row) else {
@@ -516,6 +531,9 @@ impl Settings {
             return;
         }
         self.open_page(meta.section.page(), cx);
+        if row.advanced() && !self.storage.advanced_open(self.page.key()) {
+            self.toggle_advanced(cx);
+        }
         self.reveal = Some(row);
         cx.notify();
     }
@@ -612,6 +630,7 @@ impl Settings {
             "move": match &self.move_state {
                 MoveState::Idle => json!({"state": "idle"}),
                 MoveState::Choosing => json!({"state": "choosing"}),
+                MoveState::Moving => json!({"state": "moving"}),
                 MoveState::Failed(code) => json!({"state": "failed", "error": code}),
                 MoveState::Restarting => json!({"state": "restarting"}),
             },

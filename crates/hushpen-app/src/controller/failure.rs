@@ -41,7 +41,7 @@ pub(crate) fn failure_for(code: &str) -> (&'static str, &'static str) {
         ),
         INSERT_SECURE_FIELD => (
             INSERT_SECURE_FIELD,
-            "Secure input is on, so Hushpen did not paste. Your clipboard is unchanged. Use Paste last transcript in another field.",
+            "An app is protecting a password or other secret text, so Hushpen did not paste. Your clipboard is unchanged. Use Paste last transcript in another field.",
         ),
         INSERT_KEYBOARD_GRABBED => (
             INSERT_KEYBOARD_GRABBED,
@@ -55,11 +55,11 @@ pub(crate) fn failure_for(code: &str) -> (&'static str, &'static str) {
         error::READ_NO_SELECTION => (error::READ_NO_SELECTION, "Select text first"),
         error::COMMAND_NEEDS_AI => (
             error::COMMAND_NEEDS_AI,
-            "Command mode needs AI cleanup or the endpoint",
+            "Turn on AI cleanup to edit by voice",
         ),
         error::COMMAND_NEEDS_GENERAL_MODEL => (
             error::COMMAND_NEEDS_GENERAL_MODEL,
-            "Command mode needs Qwen3.5 2B. Choose it in Settings > Cleanup.",
+            "Choose Qwen3.5 2B in Models to edit by voice",
         ),
         error::LLM_TIMEOUT => (
             error::LLM_TIMEOUT,

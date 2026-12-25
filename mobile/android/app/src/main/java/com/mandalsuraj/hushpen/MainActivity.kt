@@ -170,10 +170,9 @@ class MainActivity : ComponentActivity() {
             val split = LocalRoom.current == Room.Split
             val list: (@Composable () -> Unit)? = when {
                 !split -> null
-                // The row that is marked is the page beside the list, or the page that one opened.
-                tab == Tab.Settings -> ({ SettingsList(nav, actions, generateSequence(screen) { it.parent }.firstOrNull { it.depth == 1 } ?: Screen.Keyboard) })
+                tab == Tab.Settings -> ({ SettingsList(nav, actions, nav.row(screen).takeIf { it.depth > 0 } ?: Screen.Keyboard) })
                 tab == Tab.Notes -> ({ NotesList(nav, actions, entry?.arguments?.getString("id") ?: newestNote()) })
-                tab == Tab.History -> ({ HistoryScreen(history, entry?.arguments?.getString("id") ?: newest()) { nav.open(Tab.History, Screen.Entry, it.id) } })
+                tab == Tab.History -> ({ HistoryScreen(history, entry?.arguments?.getString("id") ?: newest(), keyboardStep(actions)) { nav.open(Tab.History, Screen.Entry, it.id) } })
                 else -> null
             }
             SplitView(list) { Routes(nav, actions) }
@@ -202,30 +201,40 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun setupActions(): SetupActions {
         val asked = remember { longArrayOf(0) }
-        val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val next = remember { arrayOfNulls<() -> Unit>(1) }
+        val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answers ->
             refreshSetup()
+            val start = next[0]
+            next[0] = null
+            if (allowed(Manifest.permission.RECORD_AUDIO)) start?.invoke()
             // After two refusals Android says no at once and shows nothing, so the app's own page in Settings opens.
-            if (!granted && SystemClock.elapsedRealtime() - asked[0] < 400) {
+            else if (Manifest.permission.RECORD_AUDIO in answers && SystemClock.elapsedRealtime() - asked[0] < 400) {
                 runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))) }
             }
         }
-        val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
         return remember {
+            fun ask(wanted: List<String>) {
+                asked[0] = SystemClock.elapsedRealtime()
+                permissions.launch(wanted.toTypedArray())
+            }
+            fun notices() = if (Build.VERSION.SDK_INT >= 33 && !allowed(Manifest.permission.POST_NOTIFICATIONS)) listOf(Manifest.permission.POST_NOTIFICATIONS) else emptyList()
             SetupActions(
-                allowMicrophone = {
-                    asked[0] = SystemClock.elapsedRealtime()
-                    microphone.launch(Manifest.permission.RECORD_AUDIO)
-                },
+                allowMicrophone = { ask(listOf(Manifest.permission.RECORD_AUDIO)) },
                 turnOnKeyboard = { runCatching { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) } },
                 pickKeyboard = { getSystemService(InputMethodManager::class.java).showInputMethodPicker() },
-                beforeDownload = {
-                    if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                        notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                beforeDownload = { notices().takeIf { it.isNotEmpty() }?.let(::ask) },
+                beforeRecording = { start ->
+                    val wanted = listOf(Manifest.permission.RECORD_AUDIO).filterNot(::allowed) + notices()
+                    if (wanted.isEmpty()) start() else {
+                        next[0] = start
+                        ask(wanted)
                     }
                 },
             )
         }
     }
+
+    private fun allowed(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
     /** Every tab can hold every page, so a page opens on top of the one that asked for it. */
     @Composable
@@ -237,7 +246,8 @@ class MainActivity : ComponentActivity() {
             val (to, new) = targetState.place()
             // Beside a list the tab's own page counts as the first detail page.
             fun level(screen: Screen) = if (pane) maxOf(screen.depth, 1) else screen.depth
-            return if (from == to) level(new).compareTo(level(old)) else 0
+            val chosen = pane && new.depth > 1 && nav.row(new) == new // A tap in the list changes the page and slides nothing.
+            return if (from == to && !chosen) level(new).compareTo(level(old)) else 0
         }
         // A tap takes the page off the stack before it moves. While a finger pulls it back, it is still on the stack.
         fun <T> AnimatedContentTransitionScope<NavBackStackEntry>.back(threshold: T?): FiniteAnimationSpec<T> {
@@ -285,8 +295,9 @@ class MainActivity : ComponentActivity() {
     private fun Page(nav: NavHostController, actions: SetupActions, tab: Tab, screen: Screen, id: String?) {
         val pane = LocalPageFrame.current.pane
         val back = dropUnlessResumed { nav.popBackStack() }
-        // The first page beside a list has nothing to go back to.
-        val onBack = back.takeIf { !pane || screen.depth > 1 }
+        // The first page beside a list has nothing to go back to. On its way out a page is no longer on the stack, so this is asked once.
+        val first = remember { nav.row(screen) == screen }
+        val onBack = back.takeIf { !pane || !first }
         val open: (Screen) -> Unit = { nav.navigate(route(tab, it)) { launchSingleTop = true } }
         when (screen) {
             Screen.Home -> {
@@ -295,7 +306,7 @@ class MainActivity : ComponentActivity() {
             }
             Screen.Notes -> if (pane) NewestNote(nav, actions) else NotesList(nav, actions, open = null)
             Screen.Note -> Note(nav, actions, id.orEmpty(), onBack)
-            Screen.History -> if (pane) Newest(nav) else HistoryScreen(history, open = null) { nav.open(tab, Screen.Entry, it.id) }
+            Screen.History -> if (pane) Newest(nav) else HistoryScreen(history, open = null, keyboardStep(actions)) { nav.open(tab, Screen.Entry, it.id) }
             Screen.Stats -> {
                 val prefs by settings.historyPrefs.collectAsStateWithLifecycle()
                 StatsScreen(home, prefs.typingSpeed)
@@ -306,7 +317,7 @@ class MainActivity : ComponentActivity() {
             Screen.Keyboard -> KeyboardSettingsScreen(settings, { open(Screen.Language) }, onBack)
             Screen.Dictation -> DictationScreen(settings, { open(Screen.Language) }, onBack)
             Screen.Language -> LanguageScreen(settings, onBack)
-            Screen.ReadAloud -> ReadAloudScreen(repository, onBack)
+            Screen.ReadAloud -> ReadAloudScreen(repository, app.downloads, actions.beforeDownload, onBack)
             Screen.Online -> OnlineScreen(repository, onBack)
             Screen.Remote -> RemoteScreen(repository, onBack)
             Screen.Presets -> PresetsScreen(repository, onBack)
@@ -336,9 +347,13 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun NotesList(nav: NavHostController, actions: SetupActions, open: String?) {
+    private fun NotesList(nav: NavHostController, actions: SetupActions, open: String?) = NotesScreen(notes, models, open, actions) { nav.open(Tab.Notes, Screen.Note, it.id) }
+
+    /** What still keeps a new user from the first dictation, or null once the keyboard is chosen. */
+    @Composable
+    private fun keyboardStep(actions: SetupActions): Pair<String, () -> Unit>? {
         val setup by onboarding.state.collectAsStateWithLifecycle()
-        NotesScreen(notes, open, actions.allowMicrophone.takeIf { !setup.microphoneGranted }) { nav.open(Tab.Notes, Screen.Note, it.id) }
+        return if (!setup.keyboardEnabled) "Turn On the Keyboard" to actions.turnOnKeyboard else if (!setup.keyboardSelected) "Switch to Hushpen" to actions.pickKeyboard else null
     }
 
     @Composable
@@ -352,7 +367,7 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Note(nav: NavHostController, actions: SetupActions, id: String, onBack: (() -> Unit)?) =
-        NoteScreen(notes, models, id, actions, onBack) { if (nav.currentBackStackEntry.place().second == Screen.Note) nav.popBackStack() }
+        NoteScreen(notes, models, id, actions, { nav.navigate(route(nav.currentBackStackEntry.place().first, Screen.Models)) { launchSingleTop = true } }, onBack) { if (nav.currentBackStackEntry.place().second == Screen.Note) nav.popBackStack() }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -363,6 +378,7 @@ class MainActivity : ComponentActivity() {
         when (intent?.action) {
             DownloadService.OPEN_MODELS -> pending = Screen.Models
             OPEN_KEYBOARD_SETTINGS -> pending = Screen.Keyboard
+            OPEN_READ_ALOUD -> pending = Screen.ReadAloud
             RecordingService.OPEN_NOTES -> pending = Screen.Notes
         }
     }
@@ -402,12 +418,13 @@ class MainActivity : ComponentActivity() {
         val enabled = inputMethods.enabledInputMethodList.any { ComponentName(it.packageName, it.serviceName) == ownId }
         val selected = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
             ?.let(ComponentName::unflattenFromString) == ownId
-        onboarding.update(checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED, enabled, selected)
+        onboarding.update(allowed(Manifest.permission.RECORD_AUDIO), enabled, selected)
     }
 
     companion object {
         private const val WELCOME = "welcome"
         const val OPEN_KEYBOARD_SETTINGS = "com.mandalsuraj.hushpen.OPEN_KEYBOARD_SETTINGS"
+        const val OPEN_READ_ALOUD = "com.mandalsuraj.hushpen.OPEN_READ_ALOUD"
     }
 }
 
@@ -450,9 +467,12 @@ private fun NavHostController.choose(tab: Tab) {
     }
 }
 
+/** The page whose row is marked in the list beside the open [screen]. */
+private fun NavHostController.row(screen: Screen) = screen.row(previousBackStackEntry.place().second)
+
 /** Opens a page right above the tab's own page, in place of what was open there. */
 private fun NavHostController.open(tab: Tab, screen: Screen, id: String? = null) {
     val current = currentBackStackEntry
-    if (current.place() == tab to screen && current?.arguments?.getString("id") == id) return
+    if (current.place() == tab to screen && row(screen) == screen && current?.arguments?.getString("id") == id) return
     navigate(route(tab, screen, id)) { popUpTo(route(tab, tab.root)) }
 }

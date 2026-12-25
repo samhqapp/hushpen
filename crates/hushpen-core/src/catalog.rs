@@ -74,10 +74,17 @@ pub enum ModelKind {
     Cleanup,
     /// A voice model for Read aloud (`models/tts/<id>/`).
     Voice,
+    /// A model that tells the speakers of a meeting apart (`models/speakers/<file>`).
+    Speakers,
 }
 
 impl ModelKind {
-    pub const ALL: [ModelKind; 3] = [ModelKind::Speech, ModelKind::Cleanup, ModelKind::Voice];
+    pub const ALL: [ModelKind; 4] = [
+        ModelKind::Speech,
+        ModelKind::Cleanup,
+        ModelKind::Voice,
+        ModelKind::Speakers,
+    ];
 
     /// The value of the entry's `kind` field.
     pub fn key(self) -> &'static str {
@@ -85,6 +92,7 @@ impl ModelKind {
             ModelKind::Speech => "speech",
             ModelKind::Cleanup => "cleanup",
             ModelKind::Voice => "voice",
+            ModelKind::Speakers => "speakers",
         }
     }
 
@@ -94,6 +102,7 @@ impl ModelKind {
             ModelKind::Speech => "whisper",
             ModelKind::Cleanup => "llm",
             ModelKind::Voice => "voice",
+            ModelKind::Speakers => "speakers",
         }
     }
 }
@@ -219,6 +228,7 @@ pub struct Catalog {
     /// The AI cleanup models. The file name is `<id>.gguf`, which is where the worker looks.
     pub llm: Vec<ModelEntry>,
     pub voice: Vec<ModelEntry>,
+    pub speakers: Vec<ModelEntry>,
 }
 
 /// The suggested cleanup model: small and fast, English only, cleanup only.
@@ -249,18 +259,35 @@ fn phone_memory(physical_memory_bytes: u64) -> u64 {
     }
 }
 
-/// Phone models allowed by the physical memory reported by the platform, in bytes.
+fn fits_phone(entry: &ModelEntry, memory: u64) -> bool {
+    entry
+        .info
+        .as_ref()
+        .is_none_or(|info| memory >= info.ram_peak_bytes.saturating_mul(PHONE_MEMORY_FACTOR))
+}
+
+/// The Read aloud voice models allowed by the physical memory of the phone, in bytes.
+pub fn phone_voices(physical_memory_bytes: u64) -> Vec<&'static ModelEntry> {
+    let memory = phone_memory(physical_memory_bytes);
+    embedded()
+        .voice
+        .iter()
+        // The ARM phone weights peak at 800 MB even when the Mac catalog uses smaller weights.
+        .filter(|entry| {
+            entry.id != crate::kokoro::MODEL_ID || memory >= 800_000_000 * PHONE_MEMORY_FACTOR
+        })
+        .filter(|entry| fits_phone(entry, memory))
+        .collect()
+}
+
+/// Speech and cleanup models allowed by the physical memory reported by the platform, in bytes.
 pub fn phone_models(physical_memory_bytes: u64) -> Vec<&'static ModelEntry> {
     let catalog = embedded();
     let memory = phone_memory(physical_memory_bytes);
     PHONE_SPEECH
         .into_iter()
         .filter_map(|id| catalog.whisper(id))
-        .filter(|entry| {
-            entry.info.as_ref().is_none_or(|info| {
-                memory >= info.ram_peak_bytes.saturating_mul(PHONE_MEMORY_FACTOR)
-            })
-        })
+        .filter(|entry| fits_phone(entry, memory))
         .chain(
             (memory >= PHONE_CLEANUP_MEMORY)
                 .then(|| catalog.llm(LLM_CLEANUP))
@@ -321,6 +348,7 @@ impl Catalog {
             whisper: parse_list(&root, ModelKind::Speech, schema)?,
             llm: parse_list(&root, ModelKind::Cleanup, schema)?,
             voice: parse_list(&root, ModelKind::Voice, schema)?,
+            speakers: parse_list(&root, ModelKind::Speakers, schema)?,
         };
         if let Some(entry) = catalog.llm.iter().find(|entry| {
             entry
@@ -340,7 +368,7 @@ impl Catalog {
             }
             let place = |file: &ModelFile| match entry.kind {
                 ModelKind::Voice => format!("{}/{}", entry.id, file.file),
-                ModelKind::Speech | ModelKind::Cleanup => file.file.clone(),
+                ModelKind::Speech | ModelKind::Cleanup | ModelKind::Speakers => file.file.clone(),
             };
             if let Some(file) = entry.files.iter().find(|f| !places.insert(place(f))) {
                 return Err(format!("the file `{}` is listed twice", file.file));
@@ -349,9 +377,13 @@ impl Catalog {
         Ok(catalog)
     }
 
-    /// Every model, speech first, then cleanup, then voice.
+    /// Every model, speech first, then cleanup, then voice, then speakers.
     pub fn models(&self) -> impl Iterator<Item = &ModelEntry> {
-        self.whisper.iter().chain(&self.llm).chain(&self.voice)
+        self.whisper
+            .iter()
+            .chain(&self.llm)
+            .chain(&self.voice)
+            .chain(&self.speakers)
     }
 
     pub fn whisper(&self, id: &str) -> Option<&ModelEntry> {
@@ -410,6 +442,7 @@ pub fn embedded() -> &'static Catalog {
             whisper: Vec::new(),
             llm: Vec::new(),
             voice: Vec::new(),
+            speakers: Vec::new(),
         })
     })
 }

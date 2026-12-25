@@ -80,7 +80,7 @@ class ShareActivity : ComponentActivity() {
         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) cursor.getString(0) else null
         }
-    }.getOrNull() ?: uri.lastPathSegment ?: "Audio file"
+    }.getOrNull() ?: uri.lastPathSegment?.takeIf { '.' in it } ?: "Audio file" // Android's own list of sounds ends in a number.
 
     private fun openModels() {
         startActivity(Intent(this, MainActivity::class.java).setAction(DownloadService.OPEN_MODELS))

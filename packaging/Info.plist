@@ -4,6 +4,8 @@
 <dict>
   <key>NSMicrophoneUsageDescription</key>
   <string>Hushpen records your voice for transcription on this Mac or a device you choose.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Hushpen records the sound of a call you choose to record, so the transcript has both sides.</string>
   <key>NSLocalNetworkUsageDescription</key>
   <string>Hushpen connects to devices you choose for speech recognition and text cleanup.</string>
   <key>LSUIElement</key>

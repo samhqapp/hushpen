@@ -144,10 +144,10 @@ internal fun Rings(summary: StatsSummary, modifier: Modifier, onStats: (() -> Un
     }
     val period = summary.range.title.lowercase()
     val explained = when {
-        usual != null -> "A full ring is your usual $period."
-        summary.sessions == 0 -> "Dictate something and your rings fill."
-        summary.range == StatsRange.Day -> "Tomorrow the rings compare with today."
-        else -> "Next $period the rings compare with this one."
+        usual != null -> "A ring is full when you reach your average $period."
+        summary.sessions == 0 -> "No dictations in this period yet."
+        summary.range == StatsRange.Day -> "From tomorrow, each ring compares the day with today."
+        else -> "From next $period, each ring compares it with this $period."
     }
     Text(explained, style = MaterialTheme.typography.bodySmall, color = ios.secondary, modifier = Modifier.padding(top = 12.dp))
 }
@@ -201,7 +201,7 @@ private fun MonthOfRings(all: List<Activity>, today: LocalDate, modifier: Modifi
     val before = month.start.get(WeekFields.of(Locale.getDefault()).dayOfWeek()) - 1
     val small = MaterialTheme.typography.labelSmall
     CardHeader(R.drawable.f7_flame, month.start.format(DateTimeFormatter.ofPattern("LLLL")))
-    UnderHeader(if (streak == 0) "Dictate to start a streak" else if (streak == 1) "1 day in a row" else "$streak days in a row")
+    UnderHeader(if (streak == 0) "No days in a row yet" else if (streak == 1) "1 day in a row" else "$streak days in a row")
     Column(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth().clearAndSetSemantics { }) {
             repeat(7) { place ->
@@ -247,7 +247,7 @@ private fun UnderHeader(text: String) = Text(text, style = MaterialTheme.typogra
 @Composable
 private fun Trends(trends: List<Trend>) = Card {
     CardHeader(R.drawable.f7_chart_bar, "Trends")
-    UnderHeader(if (trends.all { it.up == null }) "The last 30 days" else "The last 30 days against the 30 before")
+    UnderHeader(if (trends.all { it.up == null }) "The last 30 days" else "The last 30 days compared with the 30 days before")
     trends.chunked(if (LocalRoom.current == Room.Phone) 2 else 4).forEach { line ->
         Row(Modifier.fillMaxWidth().padding(top = 14.dp), Arrangement.spacedBy(12.dp)) { line.forEach { TrendMark(it, Modifier.weight(1f)) } }
     }

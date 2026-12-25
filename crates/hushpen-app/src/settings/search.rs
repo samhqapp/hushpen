@@ -10,11 +10,19 @@ impl RowId {
     pub(super) fn destination(self) -> Option<crate::views::View> {
         use crate::views::View;
         match self {
-            AiModel | IdlePolicy | IdleMinutes => Some(View::Models),
+            IdlePolicy | IdleMinutes => Some(View::Models),
             AiSource | EndpointPreset | EndpointUrl | EndpointModel | EndpointKey
             | EndpointTest => Some(View::Devices),
             _ => None,
         }
+    }
+
+    /// Whether the row sits in the folded Advanced rows at the bottom of its page.
+    pub(super) fn advanced(self) -> bool {
+        matches!(
+            self,
+            FlowBarIdle | MaxLength | ResetShortcuts | Enhance | Blend
+        )
     }
 }
 
@@ -41,10 +49,12 @@ pub enum RowId {
     Voice,
     ReadSpeed,
     ReadPreview,
+    Blend,
     Rules,
     SpokenPunctuation,
     AiCleanup,
     AiSource,
+    AiWhere,
     AiModel,
     EndpointPreset,
     EndpointUrl,
@@ -105,9 +115,11 @@ impl RowMeta {
         }
     }
 
-    /// Shows the row only where the platform can do what it says.
-    const fn only(self, here: bool) -> Self {
-        Self { here, ..self }
+    /// Whether this computer has the row. Calls need a system that can notice one, which is
+    /// known only while the app runs.
+    fn here(&self) -> bool {
+        let calls = matches!(self.id, RowId::Meetings | RowId::MeetingsIgnored);
+        self.here && (!calls || hushpen_platform::meeting_probe::supported())
     }
 
     const fn under(self, row: RowId) -> Self {
@@ -160,22 +172,22 @@ pub static ROWS: &[RowMeta] = &[
         ShowFlowBar,
         FlowBar,
         "flowbar.enabled",
-        "Show the flow bar",
-        &["overlay", "pill", "hud", "floating"],
+        "Show the dictation bar",
+        &["overlay", "pill", "hud", "floating", "flow bar"],
     ),
     RowMeta::new(
         FlowBarIdle,
         FlowBar,
         "flowbar.idle",
-        "Show when idle",
-        &["overlay", "always", "visible"],
+        "Show between dictations",
+        &["overlay", "always", "visible", "idle", "flow bar"],
     ),
     RowMeta::new(
         FlowBarPosition,
         FlowBar,
         "flowbar.position",
         "Position",
-        &["overlay", "top", "bottom", "place"],
+        &["overlay", "top", "bottom", "place", "flow bar"],
     ),
     RowMeta::new(
         UpdateCheck,
@@ -242,17 +254,15 @@ pub static ROWS: &[RowMeta] = &[
         "meetings.mode",
         "Record calls",
         MEETING,
-    )
-    .only(hushpen_platform::meeting_probe::supported()),
+    ),
     RowMeta::new(
         MeetingsIgnored,
         Recording,
         "meetings.ignored",
-        "Never ask for",
+        "Never record calls in",
         MEETING,
     )
-    .under(Meetings)
-    .only(hushpen_platform::meeting_probe::supported()),
+    .under(Meetings),
     RowMeta::new(
         HoldKey,
         Shortcuts,
@@ -264,21 +274,21 @@ pub static ROWS: &[RowMeta] = &[
         HandsFree,
         Shortcuts,
         "shortcut.handsFree",
-        "Hands-free",
-        SHORTCUT,
+        "Dictate without holding a key",
+        &[
+            "shortcut",
+            "hotkey",
+            "keyboard",
+            "key",
+            "disable",
+            "hands-free",
+        ],
     ),
     RowMeta::new(
         PasteLast,
         Shortcuts,
         "shortcut.pasteLast",
         "Paste last transcript",
-        SHORTCUT,
-    ),
-    RowMeta::new(
-        CommandMode,
-        Shortcuts,
-        "shortcut.command",
-        "Command mode",
         SHORTCUT,
     ),
     RowMeta::new(
@@ -314,6 +324,21 @@ pub static ROWS: &[RowMeta] = &[
         ],
     ),
     RowMeta::new(
+        CommandMode,
+        Shortcuts,
+        "shortcut.command",
+        "Edit by voice",
+        &[
+            "shortcut",
+            "hotkey",
+            "keyboard",
+            "key",
+            "disable",
+            "command mode",
+            "selected text",
+        ],
+    ),
+    RowMeta::new(
         ResetShortcuts,
         Shortcuts,
         "shortcut.reset",
@@ -328,28 +353,12 @@ pub static ROWS: &[RowMeta] = &[
         &["mic", "input", "device", "recording"],
     ),
     RowMeta::new(
-        InputGain,
-        Audio,
-        "audio.inputGain",
-        "Input boost",
-        &[
-            "mic",
-            "microphone",
-            "input",
-            "gain",
-            "boost",
-            "volume",
-            "louder",
-            "quiet",
-            "level",
-        ],
-    ),
-    RowMeta::new(
         Enhance,
         Audio,
         "audio.enhance",
-        "Audio enhance",
+        "Clearer speech",
         &[
+            "audio enhance",
             "enhance",
             "equalizer",
             "eq",
@@ -383,6 +392,23 @@ pub static ROWS: &[RowMeta] = &[
         &["cue", "volume", "loud", "beep", "sound"],
     ),
     RowMeta::new(
+        InputGain,
+        Audio,
+        "audio.inputGain",
+        "Microphone boost",
+        &[
+            "mic",
+            "microphone",
+            "input",
+            "gain",
+            "boost",
+            "volume",
+            "louder",
+            "quiet",
+            "level",
+        ],
+    ),
+    RowMeta::new(
         Voice,
         super::Section::ReadAloud,
         "readAloud.voice",
@@ -394,10 +420,9 @@ pub static ROWS: &[RowMeta] = &[
             "tts",
             "text to speech",
             "kokoro",
+            "phonon",
+            "model",
             "voice",
-            "blend",
-            "mix",
-            "weight",
             "accent",
             "american",
             "british",
@@ -435,18 +460,18 @@ pub static ROWS: &[RowMeta] = &[
         ],
     ),
     RowMeta::new(
+        Blend,
+        super::Section::ReadAloud,
+        "readAloud.blend",
+        "Mix voices",
+        &["read aloud", "blend", "mix", "weight"],
+    ),
+    RowMeta::new(
         Rules,
         Cleanup,
         "cleanup.rules",
         "Clean up text",
         &["filler", "um", "stutter", "rules", "format"],
-    ),
-    RowMeta::new(
-        SpokenPunctuation,
-        Cleanup,
-        "cleanup.spokenPunctuation",
-        "Spoken punctuation",
-        &["comma", "period", "question mark", "new line"],
     ),
     RowMeta::new(
         AiCleanup,
@@ -459,8 +484,15 @@ pub static ROWS: &[RowMeta] = &[
         AiSource,
         Cleanup,
         "cleanup.provider",
-        "AI source",
-        &["provider", "llm", "local", "endpoint", "server"],
+        "Where AI cleanup runs",
+        &[
+            "ai source",
+            "provider",
+            "llm",
+            "local",
+            "endpoint",
+            "server",
+        ],
     ),
     RowMeta::new(
         AiModel,
@@ -473,7 +505,7 @@ pub static ROWS: &[RowMeta] = &[
         EndpointPreset,
         Cleanup,
         "cleanup.endpointPreset",
-        "Endpoint",
+        "API service",
         ENDPOINT,
     )
     .under(AiSource),
@@ -517,6 +549,20 @@ pub static ROWS: &[RowMeta] = &[
         &["endpoint", "check", "connection"],
     )
     .under(AiSource),
+    RowMeta::new(
+        SpokenPunctuation,
+        Cleanup,
+        "cleanup.spokenPunctuation",
+        "Spoken punctuation",
+        &["comma", "period", "question mark", "new line"],
+    ),
+    RowMeta::new(
+        AiWhere,
+        Cleanup,
+        "cleanup.where",
+        "Device for AI cleanup",
+        &[],
+    ),
     RowMeta::new(
         Profile,
         Cleanup,
@@ -565,7 +611,7 @@ pub static ROWS: &[RowMeta] = &[
         IdlePolicy,
         Engine,
         "engine.idlePolicy",
-        "When idle",
+        "When the model is not used",
         &[
             "memory",
             "ram",
@@ -577,6 +623,7 @@ pub static ROWS: &[RowMeta] = &[
             "keep",
             "load before you speak",
             "preload",
+            "when idle",
         ],
     ),
     RowMeta::new(
@@ -604,7 +651,7 @@ pub fn visible(query: &str) -> Vec<RowId> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     let found: Vec<&RowMeta> = ROWS
         .iter()
-        .filter(|meta| meta.here && words.iter().all(|word| meta.finds(word)))
+        .filter(|meta| meta.here() && words.iter().all(|word| meta.finds(word)))
         .collect();
     ROWS.iter()
         .filter(|meta| {
@@ -630,7 +677,7 @@ mod tests {
 
     #[test]
     fn an_empty_query_shows_every_row_of_this_platform_in_page_order() {
-        let here = ROWS.iter().filter(|meta| meta.here).count();
+        let here = ROWS.iter().filter(|meta| meta.here()).count();
         assert_eq!(visible("   ").len(), here);
         let order: Vec<usize> = ROWS
             .iter()
@@ -676,7 +723,7 @@ mod tests {
                 "engine.idlePolicy"
             ]
         );
-        assert_eq!(keys("blend"), ["readAloud.voice"]);
+        assert_eq!(keys("blend"), ["readAloud.blend"]);
         for alias in ["mute", "silence", "music", "pause"] {
             assert_eq!(keys(alias), ["audio.muteWhileDictating"]);
         }
@@ -698,10 +745,13 @@ mod tests {
 
     #[test]
     fn a_section_title_shows_the_whole_section() {
-        assert_eq!(
-            keys("flow bar"),
-            ["flowbar.enabled", "flowbar.idle", "flowbar.position"]
-        );
+        for query in ["dictation bar", "flow bar"] {
+            assert_eq!(
+                keys(query),
+                ["flowbar.enabled", "flowbar.idle", "flowbar.position"],
+                "{query}"
+            );
+        }
     }
 
     #[test]

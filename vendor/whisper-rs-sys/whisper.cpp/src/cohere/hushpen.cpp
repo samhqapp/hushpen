@@ -48,6 +48,17 @@ struct hushpen_cohere_model {
     std::string result;
 };
 
+namespace {
+// The Rust cancellation flag behind data is borrowed for one call only.
+struct AbortScope {
+    cohere_v2_context* ctx;
+    AbortScope(cohere_v2_context* ctx, ggml_abort_callback abort, void* data) : ctx(ctx) {
+        cohere_v2_set_abort(ctx, abort, data);
+    }
+    ~AbortScope() { cohere_v2_set_abort(ctx, nullptr, nullptr); }
+};
+}
+
 extern "C" hushpen_cohere_model* hushpen_cohere_load(const char* path, bool use_gpu, int threads) {
     return guarded([&]() -> hushpen_cohere_model* {
         if (!path || threads < 1) {
@@ -86,12 +97,13 @@ extern "C" bool hushpen_cohere_supports(hushpen_cohere_model* model, const char*
 extern "C" const char* hushpen_cohere_error(void) { return error_text[0] ? error_text : nullptr; }
 
 extern "C" const char* hushpen_cohere_transcribe(hushpen_cohere_model* model, const float* pcm, int n,
-                                                 const char* lang) {
+                                                 const char* lang, ggml_abort_callback abort, void* abort_data) {
     return guarded([&]() -> const char* {
         if (!model || n < 0 || (n && !pcm)) {
             fail("Invalid Cohere audio buffer");
             return nullptr;
         }
+        const AbortScope scope(model->ctx, abort, abort_data);
         cohere_v2_result* r = cohere_v2_transcribe_ex(model->ctx, pcm, n, lang ? lang : "auto", "verbatim");
         if (!r) {
             fail("Cohere Transcribe returned no result");

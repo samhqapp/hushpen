@@ -11,12 +11,6 @@ struct PhoneSnapshot: Sendable {
     let details: [String: ModelDetails]
 }
 
-private struct PhoneSettings: Codable {
-    var speechModel = ""
-    var cleanup = false
-    var cleanupModel: String?
-}
-
 final class PhoneRepository: @unchecked Sendable {
     let catalog: ModelRepository
     let engine: Engine
@@ -24,7 +18,17 @@ final class PhoneRepository: @unchecked Sendable {
     let localCleanup: LocalCleanup
     let nativeSystem: NativeSystemLlm
     let history: History
+    /// The person's own words. The core has a `Dictionary` class, which hides Swift's here.
+    let words: Dictionary
+    let remote: RemoteClient
+    /// The presets the core brings.
+    let builtInPresets: [Preset]
+    /// Edit by voice asks Apple's model also while Text Cleanup is off.
+    let editNative = NativeSystemLlm(enabled: true)
+    private let editSystem: SystemCleanup
     let data: URL
+    /// The settings could not be read at this start. The file was kept under another name, and the defaults are in use.
+    let settingsDamaged: Bool
     private let settingsURL: URL
     private var settings: PhoneSettings
     private let lock = NSLock()
@@ -33,11 +37,19 @@ final class PhoneRepository: @unchecked Sendable {
     init(data: URL, physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) throws {
         self.data = data
         settingsURL = data.appendingPathComponent("config/phone.json")
+        var saved: PhoneSettings?
+        var damaged = false
         if FileManager.default.fileExists(atPath: settingsURL.path) {
-            settings = try JSONDecoder().decode(PhoneSettings.self, from: Data(contentsOf: settingsURL))
-        } else {
-            settings = PhoneSettings()
+            // A locked phone does not let the app read the file. That is no damage, so the error goes on.
+            let file = try Data(contentsOf: settingsURL)
+            saved = try? JSONDecoder().decode(PhoneSettings.self, from: file)
+            if saved == nil {
+                try FileManager.default.moveItem(at: settingsURL, to: data.appendingPathComponent("config/phone-damaged-\(UUID().uuidString).json"))
+                damaged = true
+            }
         }
+        settings = saved ?? PhoneSettings()
+        settingsDamaged = damaged
         try FileManager.default.createDirectory(at: settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         var privateData = data
         var values = URLResourceValues()
@@ -57,7 +69,11 @@ final class PhoneRepository: @unchecked Sendable {
         system.setLocal(local: settings.cleanup ? localCleanup : nil)
         try Self.protectHistory(in: data)
         history = try History(dataDir: data.path)
+        words = try Dictionary(dataDir: data.path)
         try Self.protectHistory(in: data)
+        remote = try RemoteClient(dataDir: data.path)
+        builtInPresets = cleanupProfiles().map { Preset(id: $0.key, name: $0.label, prompt: $0.prompt) }
+        editSystem = SystemCleanup(system: editNative)
     }
 
     /// Dictation text is private. A dictation can finish while the phone is locked (the app keeps recording in the
@@ -108,8 +124,78 @@ final class PhoneRepository: @unchecked Sendable {
         lock.withLock { settings.cleanupModel ?? "" }
     }
 
+    var choices: PhoneSettings { lock.withLock { settings } }
+
+    /// Changes the saved choices. Nothing changes when `body` or the save throws.
+    func change(_ body: (inout PhoneSettings) throws -> Void) throws {
+        try lock.withLock {
+            var next = settings
+            try body(&next)
+            try save(next)
+        }
+    }
+
+    /// A paired computer or a server turns speech into text, so the phone needs no speech model.
+    var speechElsewhere: Bool {
+        let chosen = choices
+        return chosen.computer?.speech != nil || chosen.server?.speech != nil
+    }
+
     /// Whether a dictation can become text. It looks at sizes and saved checks only, so it can run just before a recording.
-    var speechReady: Bool { catalog.models().contains { $0.id == selectedModel && $0.status == .ready } }
+    var speechReady: Bool { speechElsewhere || catalog.models().contains { $0.id == selectedModel && $0.status == .ready } }
+
+    /// Turns a recording into text where the person chose: on a paired computer, on their server, or here.
+    private func heard(_ wav: URL, keepLoaded: Bool) throws -> Transcript {
+        let chosen = choices
+        // A computer is asked for a model by name, also on a phone that has none itself.
+        let model = !chosen.speechModel.isEmpty ? chosen.speechModel
+            : catalog.models().first { $0.kind == .speech && $0.recommended }?.id ?? ""
+        let prompt = words.prompt(modelId: model)
+        if let computer = chosen.computer?.speech {
+            return try remote.transcribe(id: computer, wavPath: wav.path, modelId: model, language: nil, prompt: prompt)
+        }
+        if let server = chosen.server, let name = server.speech {
+            let endpoint = OnlineEndpoint(baseUrl: server.url, apiKey: server.key, model: name)
+            return try onlineTranscribe(endpoint: endpoint, wavPath: wav.path, language: nil, prompt: prompt)
+        }
+        return try speech.withLock {
+            defer {
+                if !keepLoaded {
+                    do { try engine.unload() }
+                    catch { Logger(subsystem: "com.mandalsuraj.hushpen", category: "Dictation").error("Speech model could not unload: \(error.localizedDescription, privacy: .public)") }
+                }
+            }
+            try Task.checkCancellation()
+            try engine.load(modelId: model)
+            try Task.checkCancellation()
+            return try engine.transcribeWith(wavPath: wav.path, language: nil, prompt: prompt)
+        }
+    }
+
+    /// The text where the edit of `text` by the spoken `instruction` is. It asks the phone first, then the paired
+    /// computer, then the person's own server, and only those that are turned on.
+    func rewrite(_ text: String, instruction: String) async throws -> String {
+        try await Task.detached { [self] in
+            let chosen = choices
+            let edits = selectedCleanupModel != "s1-mini" && localCleanup.ready()
+            editSystem.setLocal(local: edits ? localCleanup : nil)
+            var done = try editSystem.rewrite(text: text, instruction: instruction)
+            if done.outcome != "used", let computer = chosen.computer?.cleanup {
+                done = (try? remote.rewrite(id: computer, text: text, instruction: instruction)) ?? done
+            }
+            if done.outcome != "used", let server = chosen.server, let name = server.cleanup {
+                let endpoint = OnlineEndpoint(baseUrl: server.url, apiKey: server.key, model: name)
+                done = try onlineRewrite(endpoint: endpoint, text: text, instruction: instruction)
+            }
+            switch done.outcome {
+            case "used": return words.apply(text: done.text)
+            case "guard_rejected": throw MobileError.Failed(detail: "The edit changed too much, so the text was kept.")
+            case "timeout": throw MobileError.Failed(detail: "The edit took too long.")
+            case "error": throw MobileError.Failed(detail: "The edit failed.")
+            default: throw MobileError.Failed(detail: "No model here can edit text. Download one in Models, or pick a computer or a server.")
+            }
+        }.value
+    }
 
     func snapshot() async -> PhoneSnapshot {
         await Task.detached { [self] in
@@ -189,6 +275,7 @@ final class PhoneRepository: @unchecked Sendable {
     /// Loads the speech model while the person still speaks, so the text comes sooner. `transcribe` waits for this and
     /// then loads again: free when it worked, and the place that reports the error when it did not.
     func prepareSpeech() async {
+        guard !speechElsewhere else { return }
         await Task.detached { [self] in
             speech.withLock {
                 do { try engine.load(modelId: selectedModel) }
@@ -203,12 +290,10 @@ final class PhoneRepository: @unchecked Sendable {
             let wav = FileManager.default.temporaryDirectory.appendingPathComponent("part-\(UUID().uuidString).wav")
             defer { try? FileManager.default.removeItem(at: wav) }
             guard try Recording.cut(recording, part, to: wav) else { return "" }
-            return try speech.withLock {
-                try engine.load(modelId: selectedModel)
-                return try engine.transcribe(wavPath: wav.path, language: nil).text
-            }
+            return try heard(wav, keepLoaded: true).text
         }.value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard clean, !raw.isEmpty else { return raw }
+        guard !raw.isEmpty else { return raw }
+        guard clean else { return words.apply(text: raw) }
         return (try? await cleanup(text: raw).text) ?? raw
     }
 
@@ -219,29 +304,42 @@ final class PhoneRepository: @unchecked Sendable {
 
     func transcribe(wav: URL) async throws -> Transcript {
         try Task.checkCancellation()
-        let task = Task.detached { [self] in
-            try speech.withLock {
-                defer {
-                    do { try engine.unload() }
-                    catch { Logger(subsystem: "com.mandalsuraj.hushpen", category: "Dictation").error("Speech model could not unload: \(error.localizedDescription, privacy: .public)") }
-                }
-                try Task.checkCancellation()
-                try engine.load(modelId: selectedModel)
-                try Task.checkCancellation()
-                return try engine.transcribe(wavPath: wav.path, language: nil)
-            }
-        }
+        let task = Task.detached { [self] in try heard(wav, keepLoaded: false) }
         return try await withTaskCancellationHandler {
             try await task.value
-        } onCancel: { [engine] in
+        } onCancel: { [engine, remote] in
             task.cancel()
             engine.cancel()
+            remote.cancel()
         }
     }
 
+    /// Rules, then the chosen preset on the paired computer, the person's server or the phone, then their words.
+    /// A computer or server that fails leaves the text of the rules.
     func cleanup(text: String) async throws -> CleanupResult {
         try await Task.detached { [self] in
-            try cleanText(raw: text, system: nativeSystem.enabled ? system : nil)
+            let chosen = choices
+            let plan = chosen.plan(builtIns: builtInPresets)
+            let options = CleanupOptions(rules: true, spokenPunctuation: true, profile: plan.profile)
+            func rules(_ outcome: String? = nil) throws -> CleanupResult {
+                var result = try cleanTextPrompted(raw: text, system: nil, options: options, prompt: "")
+                if let outcome { result.outcome = outcome }
+                return result
+            }
+            var result: CleanupResult
+            if !nativeSystem.enabled {
+                result = try rules()
+            } else if let computer = chosen.computer?.cleanup {
+                result = try (try? remote.cleanup(id: computer, raw: text, options: options, prompt: plan.prompt)) ?? rules("error")
+            } else if let server = chosen.server, let name = server.cleanup {
+                let endpoint = OnlineEndpoint(baseUrl: server.url, apiKey: server.key, model: name)
+                let keep = try words.list().map(\.phrase)
+                result = try (try? onlineCleanup(endpoint: endpoint, raw: text, options: options, prompt: plan.prompt, keep: keep)) ?? rules("error")
+            } else {
+                result = try cleanTextPrompted(raw: text, system: system, options: options, prompt: plan.prompt)
+            }
+            result.text = words.apply(text: result.text)
+            return result
         }.value
     }
 
@@ -263,10 +361,13 @@ final class PhoneRepository: @unchecked Sendable {
     }
 }
 
+/// The core's words as a plain sentence, without the code that some of them start with.
 func phoneError(_ error: Error) -> String {
     switch error {
-    case let MobileError.InvalidInput(detail), let MobileError.Failed(detail): detail
-    default: error.localizedDescription
+    case let MobileError.InvalidInput(detail), let MobileError.Failed(detail):
+        let words = detail.replacing(#/^[A-Z_]+: /#, with: "")
+        return words.prefix(1).uppercased() + words.dropFirst() + (words.last.map(".!?".contains) == true ? "" : ".")
+    default: return error.localizedDescription
     }
 }
 

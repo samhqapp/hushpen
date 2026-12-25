@@ -1,5 +1,5 @@
 #!/bin/bash
-# Devices navigation, saved intents, authenticated pairing, and QR cancellation.
+# Devices navigation, saved intents, and authenticated pairing.
 . /harness/slot/lib.sh
 . /harness/slot/dictate-lib.sh
 set +x
@@ -139,24 +139,6 @@ snapshot devices-forgotten
 device_is '.devices | length' 1 || failures+="the forgotten device stayed saved; "
 device_state '.routes | [.speech[], .cleanup[]] | all(. != "phase2-one")' >/dev/null || failures+="the forgotten device stayed in a route; "
 check_failures "devices saved details" "rename and idle time survived a restart; forgetting removed the device from both routes" "$failures"
-
-failures=""
-device_action '{"op":"add"}' || failures+="Add device failed; "
-snapshot devices-add
-device_action '{"op":"offer","host":"127.0.0.1"}' || failures+="QR offer did not start; "
-wait_until 10 device_is '.pairing' offered || failures+="QR offer did not become ready; "
-reveal devices.qr || failures+="the QR could not scroll fully into view; "
-snapshot devices-qr
-if command -v zbarimg >/dev/null; then
-  decoded=$(zbarimg --quiet --raw "$RUN_OUT/devices-qr.png" 2>/dev/null)
-  jq -e 'type == "object" and .version == 2 and (.host | type == "string") and (.port | type == "number" and . > 0 and . <= 65535) and (.key | type == "string" and length == 44) and (.token | type == "string" and length == 44) and (.expires | type == "number" and . > now) and (has("code") | not)' <<<"$decoded" >/dev/null || failures+="the visible QR did not decode to a key-pinning payload; "
-  unset decoded
-fi
-real_click devices.close || failures+="the QR close control could not be clicked; "
-wait_until 5 device_is '.pairing' idle || failures+="closing left the pairing offer active; "
-device_is '.sheet' closed || failures+="closing left Add device open; "
-snapshot devices-qr-closed
-check_failures "devices pairing QR" "the QR offer was visible and closing Add device cancelled it" "$failures"
 
 failures=""
 pair_host 3 tailscale-127.0.0.1-47333 'Address host' tailscale || failures+="address validation or pairing failed; "

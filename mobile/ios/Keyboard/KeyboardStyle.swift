@@ -15,6 +15,8 @@ extension Color {
 
 /// Colors read from Apple's iOS 27 keyboard. Letters and function keys have the same fill there.
 enum Palette {
+    /// Behind the keys, where iOS paints nothing itself.
+    static let ground = Color(light: 0xE1E2E8, dark: 0x212121)
     static let key = Color(light: 0xFFFFFF, dark: 0x464646)
     /// A letter under a finger. An iPhone also shows it bigger over the key, an iPad does not.
     static let keyPressed = Color(light: 0xDDDDDD, dark: 0x696969)

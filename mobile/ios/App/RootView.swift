@@ -4,7 +4,7 @@ struct RootView: View {
     enum Tab: Hashable { case home, notes, history, stats, settings }
     /// What lies over the tabs. Only one at a time, so a link can never open under another page.
     enum Cover: String, Identifiable {
-        case onboarding, dictation, recorder
+        case onboarding, practice, dictation, recorder
         var id: String { rawValue }
     }
 
@@ -15,11 +15,18 @@ struct RootView: View {
     @Binding var incomingURL: URL?
     @Environment(\.scenePhase) private var phase
     @AppStorage("keepHistoryDays") private var keepDays = 0
+    @AppStorage(KeyboardSetting.readyMinutesKey, store: KeyboardSetting.defaults) private var readyMinutes = KeyboardSetting.readyDefault
     @State private var tab = Tab.home
     @State private var settingsPath: [Route] = []
     @State private var notesPath: [UUID] = []
     @State private var cover: Cover?
     @State private var closing: Cover?
+
+    /// Opens the text field of the first steps again. Nil until a dictation can work.
+    private var practice: (() -> Void)? {
+        guard runtime.onboarding.setupDone, runtime.models.speechReady else { return nil }
+        return { cover = .practice }
+    }
 
     var body: some View {
         TabView(selection: $tab) {
@@ -30,6 +37,7 @@ struct RootView: View {
                         showStats: { tab = .stats },
                         showHistory: { tab = .history },
                         showModels: { showSettings([.models]) },
+                        practice: practice,
                         record: record
                     )
                     .routes(runtime)
@@ -42,11 +50,11 @@ struct RootView: View {
             }
             SwiftUI.Tab("History", systemImage: "clock", value: Tab.history) {
                 NavigationStack {
-                    HistoryScreen(history: runtime.history, models: runtime.models, notes: runtime.notes)
+                    HistoryScreen(history: runtime.history, models: runtime.models, notes: runtime.notes, practice: practice)
                 }
             }
             SwiftUI.Tab("Stats", systemImage: "chart.bar", value: Tab.stats) {
-                NavigationStack { StatsScreen(history: runtime.history) }
+                NavigationStack { StatsScreen(history: runtime.history, practice: practice) }
             }
             SwiftUI.Tab("Settings", systemImage: "gearshape", value: Tab.settings) {
                 NavigationStack(path: $settingsPath) {
@@ -57,6 +65,8 @@ struct RootView: View {
         }
         .onAppear { updateScene() }
         .onChange(of: phase) { _, _ in updateScene() }
+        // Off closes a microphone that waits now, and another time starts from now.
+        .onChange(of: readyMinutes) { runtime.dictation.touched() }
         .onChange(of: incomingURL, initial: true) { _, url in
             guard let url else { return }
             incomingURL = nil
@@ -77,6 +87,8 @@ struct RootView: View {
                     UserDefaults.standard.set(true, forKey: Self.onboardedKey)
                     self.cover = nil
                 }
+            case .practice:
+                OnboardingScreen(onboarding: runtime.onboarding, models: runtime.models, practiceOnly: true) { self.cover = nil }
             case .dictation:
                 DictationScreen(model: runtime.dictation, close: { self.cover = nil }, showModels: { showSettings([.models]) })
             case .recorder:
@@ -97,11 +109,11 @@ struct RootView: View {
     private func open(_ url: URL) {
         if url.host() == KeyboardSetting.page.host() { return showSettings([]) }
         if runtime.notes.current != nil {
-            runtime.dictation.refuse(url: url, "Hushpen is recording. Stop that first.")
+            runtime.dictation.refuse(url: url, "Hushpen is recording a voice note or meeting. Finish it first.")
             return
         }
-        // The first steps end with a dictation into their own field, so they stay in front.
-        if cover != .onboarding { cover = .dictation }
+        // The first steps and Try Dictation have their own field for the text, so they stay in front.
+        if cover != .onboarding && cover != .practice { cover = .dictation }
         Task { await runtime.dictation.open(url: url) }
     }
 
@@ -131,6 +143,7 @@ struct RootView: View {
 
     private func updateScene() {
         runtime.repository.nativeSystem.foreground = phase == .active
+        runtime.repository.editNative.foreground = phase == .active
         if phase == .active {
             runtime.onboarding.refresh()
             runtime.notes.process()

@@ -104,7 +104,7 @@ impl Engine {
             })
             .wait_timeout(Duration::from_secs(120))
             .ok_or_else(|| MobileError::failed("speech model load timed out"))?
-            .map_err(|failure| MobileError::failed(failure.detail))?;
+            .map_err(|failure| MobileError::coded(&failure.code, &failure.detail))?;
         *lock(&self.model) = Some(model_id);
         Ok(())
     }
@@ -277,7 +277,9 @@ fn outcome_within(job: &JobHandle, timeout: Duration) -> Result<Transcript, Mobi
             audio_ms: done.audio_ms,
         }),
         Some(JobOutcome::Cancelled) => Err(MobileError::failed("dictation cancelled")),
-        Some(JobOutcome::Failed(failure)) => Err(MobileError::failed(failure.detail)),
+        Some(JobOutcome::Failed(failure)) => {
+            Err(MobileError::coded(&failure.code, &failure.detail))
+        }
         None => {
             job.cancel();
             Err(MobileError::failed("dictation timed out"))
@@ -383,7 +385,7 @@ mod tests {
         );
         assert!(engine.finish_live(job + 1).is_err());
         let failure = engine.finish_live(job).unwrap_err();
-        assert_eq!(failure.to_string(), "no model is loaded");
+        assert_eq!(failure.to_string(), "ENGINE_NO_MODEL: no model is loaded");
         assert!(engine.unload().is_ok());
         let job = engine
             .start_live(path, None, None, Arc::new(Heard))

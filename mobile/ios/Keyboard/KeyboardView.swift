@@ -9,7 +9,7 @@ struct KeyboardView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Bar(model: model).padding(.bottom, model.metrics.barFoot).frame(height: model.metrics.bar)
+            Bar(model: model).padding(.top, model.metrics.barTop).padding(.bottom, model.metrics.barFoot).frame(height: model.metrics.bar)
             if model.query != nil {
                 SearchResults(model: model).frame(height: model.resultsHeight)
             }
@@ -18,7 +18,8 @@ struct KeyboardView: View {
                 if model.panel == .keys || model.query != nil {
                     KeysView(model: model)
                 } else {
-                    panel.transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    // As one group, or the categories stand still while the rest slides in.
+                    panel.geometryGroup().transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
             }
             .frame(height: model.metrics.keysHeight)
@@ -105,6 +106,7 @@ private struct Bar: View {
 private struct Strip: View {
     let pill: KeyboardPill
     let model: KeyboardModel
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         switch pill {
@@ -162,7 +164,7 @@ private struct Strip: View {
                 Text("Keyboard Settings").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.label).lineLimit(1)
                 Spacer(minLength: 0)
             }
-        } else if model.words != .none {
+        } else if model.words != .none && !model.hasSelection {
             WordsRow(model: model)
         } else {
             HStack(spacing: model.metrics.isPad ? 10 : 4) {
@@ -170,6 +172,9 @@ private struct Strip: View {
                 tool("gearshape", label: "Keyboard settings", id: "keyboard.settings") { model.open(.settings) }
                 tool("arrow.uturn.backward", label: "Undo typing", id: "keyboard.edit.undo", enabled: model.canUndoEdit, action: model.undoEdit)
                 tool("arrow.uturn.forward", label: "Redo typing", id: "keyboard.edit.redo", enabled: model.canRedoEdit, action: model.redoEdit)
+                if model.hasSelection && model.fullAccess {
+                    tool("wand.and.stars", label: "Edit by voice", id: "keyboard.edit.voice") { model.editByVoice { openURL($0) } }
+                }
                 if !model.leftHanded { Spacer(minLength: 0) }
             }
         }
@@ -273,6 +278,7 @@ private struct SearchField: View {
                     Image(systemName: "magnifyingglass").font(.system(size: 15)).foregroundStyle(.secondary)
                     HStack(spacing: 1) {
                         if words.isEmpty, typing { caret }
+                        // KLIPY requires these two words (docs.klipy.com/attribution).
                         Text(words.isEmpty ? (model.panel == .gifs ? "Search KLIPY" : "Search Emoji") : words)
                             .foregroundStyle(words.isEmpty ? Color.secondary : Palette.label)
                             .lineLimit(1)
@@ -286,6 +292,8 @@ private struct SearchField: View {
                 .frame(height: 36)
                 .background(Palette.field, in: Capsule())
                 .contentShape(Capsule())
+                // A button lets go with an animation of its own. The field would slide in after the keyboard has grown.
+                .transaction { $0.animation = nil }
             }
             .buttonStyle(.plain)
             .accessibilityLabel(model.panel == .gifs ? "Search KLIPY" : "Search Emoji")
@@ -409,7 +417,7 @@ struct DictateLink<Label: View>: View {
             } else if let url = model.url {
                 Link(destination: url) { label }.accessibilityLabel("Dictate")
             } else {
-                label.accessibilityLabel("Dictation unavailable")
+                Button(action: model.retry) { label }.accessibilityLabel("Dictate")
             }
         }
         .accessibilityIdentifier(id)
@@ -462,14 +470,19 @@ private struct QuickSettings: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
-                toggle("Suggestions", "text.word.spacing", on: model.suggests, key: KeyboardSetting.suggestionsKey)
-                toggle("Auto-Correction", "textformat.abc.dottedunderline", on: model.corrects, key: KeyboardSetting.correctionKey)
+                if !model.fullAccess {
+                    Text("These switches need Full Access: \(KeyboardSetting.accessPath).")
+                        .font(.system(size: 14)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 12)
+                }
                 toggle("Text Cleanup", "wand.and.sparkles", on: model.cleanup, key: KeyboardSetting.cleanupKey)
                 // An iPad has no motor.
-                if UIDevice.current.userInterfaceIdiom == .phone {
-                    toggle("Vibration", "iphone.radiowaves.left.and.right", on: model.haptics, key: KeyboardSetting.hapticsKey)
-                }
-                toggle("Microphone on the Left", "hand.point.left", on: model.leftHanded, key: KeyboardSetting.leftHandedKey)
+                if UIDevice.current.userInterfaceIdiom == .phone { vibration }
+                toggle("Suggestions", "text.word.spacing", on: model.suggests, key: KeyboardSetting.suggestionsKey)
+                toggle("Auto-Correction", "textformat.abc.dottedunderline", on: model.corrects, key: KeyboardSetting.correctionKey)
+                toggle("Left-handed keyboard", "hand.point.left", on: model.leftHanded, key: KeyboardSetting.leftHandedKey)
                 Link(destination: KeyboardSetting.page) {
                     HStack(spacing: 12) {
                         icon("gearshape")
@@ -500,6 +513,23 @@ private struct QuickSettings: View {
 
     private func icon(_ name: String) -> some View {
         Image(systemName: name).font(.system(size: 17)).foregroundStyle(Palette.blue).frame(width: 26).accessibilityHidden(true)
+    }
+
+    private var vibration: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                icon("iphone.radiowaves.left.and.right")
+                Text("Vibration").foregroundStyle(Palette.label)
+            }
+            Picker("Vibration", selection: Binding(get: { model.haptics }, set: { model.setHaptics($0) })) {
+                ForEach(HapticStrength.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .accessibilityIdentifier("keyboard.settings.\(KeyboardSetting.hapticsKey)")
+        }
+        .padding(.vertical, 10)
+        .overlay(alignment: .bottom) { Divider().padding(.leading, 38) }
     }
 
     private func toggle(_ title: String, _ symbol: String, on: Bool, key: String) -> some View {

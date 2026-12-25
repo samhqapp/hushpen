@@ -35,12 +35,15 @@ enum class Screen(val title: String, val parent: Screen? = null) {
     ReadAloud("Read Aloud", Settings),
     Online("Online Models", Settings),
     Remote("Remote Devices", Settings),
-    Presets("Preset", Settings),
+    Presets("Cleanup Preset", Settings),
     Dictionary("Dictionary", Settings),
     Storage("Storage", Settings);
 
     /** 0 for a tab's own page, 1 for the pages it opens, and so on. */
     val depth: Int get() = parent?.let { it.depth + 1 } ?: 0
+
+    /** The page whose row is marked in the list of a split view: this one when the list opened it, else the one [below], which did. */
+    fun row(below: Screen) = if (depth > 1 && below.depth == 1) below else this
 
     /** The pages of one note and one dictation say which one in their route. */
     val hasId get() = this == Note || this == Entry
@@ -49,8 +52,14 @@ enum class Screen(val title: String, val parent: Screen? = null) {
     val hidesTabs get() = this == Models || hasId
 }
 
-/** What the setup rows on Home and in Settings do. [beforeDownload] asks for Android's notice permission once. */
-class SetupActions(val allowMicrophone: () -> Unit, val turnOnKeyboard: () -> Unit, val pickKeyboard: () -> Unit, val beforeDownload: () -> Unit)
+/**
+ * What the setup rows on Home and in Settings do. [beforeDownload] asks for Android's notice permission once. [beforeRecording]
+ * asks for that and for the microphone, and then does what it was given as soon as the microphone is allowed.
+ */
+class SetupActions(
+    val allowMicrophone: () -> Unit, val turnOnKeyboard: () -> Unit, val pickKeyboard: () -> Unit, val beforeDownload: () -> Unit,
+    val beforeRecording: (start: () -> Unit) -> Unit,
+)
 
 @Composable
 internal fun deviceKind() = if (LocalConfiguration.current.smallestScreenWidthDp >= 600) "tablet" else "phone"

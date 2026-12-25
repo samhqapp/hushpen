@@ -19,6 +19,10 @@ final class KeyboardController: UIInputViewController {
     /// Counts the host's text and cursor notices, so a cursor move shows whether the host answered.
     private var contextEvents = 0
     private var height: NSLayoutConstraint?
+    /// The size of the window that iOS keeps until the screen has turned.
+    private var turning: CGSize?
+    /// The keyboard's ground below that window, where iOS would show black.
+    private let ground = UIView()
     private let dictionary = SystemWords()
     private var suggesting: Task<Void, Never>?
     /// The text before the cursor that shift and the words were last set for.
@@ -47,13 +51,13 @@ final class KeyboardController: UIInputViewController {
 
     /// The accents opened, or the space bar became a trackpad.
     func tick() {
-        if model.haptics { motor.play(.tick) }
+        motor.play(.tick, model.haptics)
     }
 
     /// The motor goes before the click, so it is felt as the finger lands. The click honors the user's Keyboard Clicks
     /// setting.
-    func keyFeedback(strong: Bool = false) {
-        if model.haptics { motor.play(strong ? .strong : .letter) }
+    func keyFeedback(_ tap: HapticTap = .character) {
+        motor.play(tap, model.haptics)
         UIDevice.current.playInputClick()
     }
 
@@ -94,10 +98,50 @@ final class KeyboardController: UIInputViewController {
     /// iPadOS can give the keyboard the width of an iPhone at any time, so the room decides, never the device.
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
+        if turning != nil, view.superview?.bounds.size != turning { fillWindow() }
         guard view.bounds.width > 0 else { return }
         let screen = view.window?.windowScene?.screen.bounds.size ?? .zero
         model.metrics = .of(width: view.bounds.width, landscape: screen.width > screen.height, pad: traitCollection.userInterfaceIdiom == .pad)
         model.insets = view.safeAreaInsets
+    }
+
+    /// The width of the keyboard after the last turn to the side. iPhones differ in it, and iOS tells it only after the turn.
+    private static let widthKey = "sidewaysWidth"
+
+    /// iOS gives the window its new height only after the screen has turned, so the keys would jump then. They take
+    /// their last places as the turn begins.
+    override func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: { [weak self] _ in
+            guard let self, let window = view.superview?.bounds.size, let screen = view.window?.windowScene?.screen.bounds.size else { return }
+            // Beside the notch iOS can first leave only 45 pt free on each side. Most iPhones end up with 75, the largest with 117.
+            let known = UserDefaults.standard.double(forKey: Self.widthKey)
+            let width = window.width < screen.width ? min(window.width, known > 0 ? known : screen.width - 150) : window.width
+            turning = window
+            UIView.performWithoutAnimation {
+                self.view.frame = CGRect(x: 0, y: 0, width: width, height: self.model.height)
+                self.ground.backgroundColor = UIColor(Palette.ground)
+                // While it turns, the window is still up to 117 pt away from the screen's edges.
+                self.ground.frame = CGRect(x: -120, y: window.height, width: width + 240, height: max(0, self.model.height - window.height))
+                self.view.insertSubview(self.ground, at: 0)
+                self.view.layoutIfNeeded()
+            }
+        }, completion: { [weak self] _ in
+            let window = self?.turning
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                guard let self else { return }
+                if window != nil, self.turning == window { self.fillWindow() }
+                guard let screen = self.view.window?.windowScene?.screen.bounds.size, screen.width > screen.height else { return }
+                UserDefaults.standard.set(Double(self.view.bounds.width), forKey: Self.widthKey)
+            }
+        })
+    }
+
+    /// The turn is over.
+    private func fillWindow() {
+        turning = nil
+        ground.removeFromSuperview()
+        if let window = view.superview?.bounds { view.frame = window }
     }
 
     /// iOS keeps the input view of a closed keyboard in memory for good, so it must not hold the keys: 2 to 3 MB each time.
@@ -156,7 +200,7 @@ final class KeyboardController: UIInputViewController {
         view.window?.gestureRecognizers?.forEach { $0.delaysTouchesBegan = false }
         // UIKit promises the window here, not in viewWillAppear.
         refresh()
-        if model.haptics { motor.start() }
+        if model.haptics != .off { motor.start() }
         touch()
     }
 
@@ -179,6 +223,7 @@ final class KeyboardController: UIInputViewController {
 
     override func textDidChange(_ textInput: (any UITextInput)?) {
         super.textDidChange(textInput)
+        model.hasSelection = textDocumentProxy.selectedText?.isEmpty == false
         contextEvents += 1
         dropStaleHistory()
         refreshSoon()
@@ -188,6 +233,7 @@ final class KeyboardController: UIInputViewController {
 
     override func selectionDidChange(_ textInput: (any UITextInput)?) {
         super.selectionDidChange(textInput)
+        model.hasSelection = textDocumentProxy.selectedText?.isEmpty == false
         contextEvents += 1
         dropStaleHistory()
         refreshSoon()
@@ -298,12 +344,18 @@ final class KeyboardController: UIInputViewController {
                     watch()
                     return
                 case .pending:
+                    // An edit that never started must not take over the next dictation.
+                    if let selection = current.selection, model.pill != .starting, textDocumentProxy.selectedText != selection {
+                        model.url = try store.begin().url
+                        settle()
+                        return
+                    }
                     model.url = current.url
                     // The app was asked to start and has not answered yet.
                     if current.command != .record || model.pill != .starting { settle() }
                     return
                 case .completed:
-                    try deliver(current.id, from: store)
+                    try deliver(current.id, from: store, replacing: current.selection)
                 case .failed:
                     // The next session replaces the failed one, so the reason shows once.
                     model.url = try store.begin().url
@@ -323,15 +375,21 @@ final class KeyboardController: UIInputViewController {
     }
 
     /// iOS lets a keyboard reach its app only with Full Access.
-    func explainAccess() { showFailure("To dictate, allow Full Access for Hushpen in Settings.") }
+    func explainAccess() { showFailure("To dictate: \(KeyboardSetting.accessPath).", for: 12) }
+
+    /// A tap on the microphone while no session could be made.
+    func retry() {
+        refresh()
+        if model.url == nil, model.pill == .idle { showFailure("The keyboard could not reach Hushpen. Close the keyboard and open it again.") }
+    }
 
     /// Shows why a dictation made no text. The notice has no button, so it leaves by itself.
-    private func showFailure(_ message: String) {
+    private func showFailure(_ message: String, for seconds: Double = 6) {
         failure = message
         model.pill = .notice(message)
         expiry?.cancel()
         expiry = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(6))
+            try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled, let self, self.failure == message else { return }
             self.failure = nil
             if self.model.pill == .notice(message) { self.model.pill = .idle }
@@ -358,15 +416,21 @@ final class KeyboardController: UIInputViewController {
             heartbeat = value
         } catch {
             // iOS denies shared-container writes while Full Access is off.
-            if hasFullAccess { model.pill = .notice("Keyboard status could not be shared. Reopen the keyboard.") }
+            if hasFullAccess { model.pill = .notice("The keyboard could not save its state. Close the keyboard and open it again.") }
         }
     }
 
     /// Inserts finished text at the cursor the field has now. The session is consumed first so a
     /// second refresh cannot insert it again.
-    private func deliver(_ id: UUID, from store: FlowSessionStore) throws {
+    private func deliver(_ id: UUID, from store: FlowSessionStore, replacing selection: String?) throws {
         guard let text = try store.consume(id: id) else { return }
         let proxy = textDocumentProxy
+        // An edit goes over the text it was made from, or it is only copied.
+        if let selection, proxy.selectedText != selection {
+            rescued = text
+            model.pill = .pasteFailed(copied: copyToPasteboard(text))
+            return
+        }
         let check = InsertionCheck(start: proxyContext)
         let replaced = proxy.selectedText ?? ""
         delivering = true
@@ -697,6 +761,20 @@ final class KeyboardController: UIInputViewController {
                 self.model.pill = .idle
                 open(session.url)
             }
+        } catch { model.pill = .notice(error.localizedDescription) }
+    }
+
+    /// Starts a dictation whose words say how to change the selected text.
+    func editByVoice(open: @escaping (URL) -> Void) {
+        guard let selection = textDocumentProxy.selectedText, !selection.isEmpty else { return }
+        do {
+            guard let store, model.pill != .starting else { return }
+            let session = try store.begin()
+            try store.edit(id: session.id, selection: selection)
+            model.url = session.url
+            if model.speech?.startsInPlace() == true { startInPlace(orOpen: open) } else { open(session.url) }
+        } catch FlowSessionError.invalidText {
+            showFailure("The selected text is too long to edit.")
         } catch { model.pill = .notice(error.localizedDescription) }
     }
 

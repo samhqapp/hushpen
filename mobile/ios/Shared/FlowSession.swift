@@ -21,6 +21,8 @@ struct FlowSession: Codable, Equatable {
     var command: FlowSessionCommand?
     /// Plain words for the keyboard when the state is `failed`.
     var message: String?
+    /// Edit by voice: the selected text that the spoken words change. Nil for a dictation.
+    var selection: String? = nil
 
     var url: URL {
         URL(string: "hushpen://dictate?session=\(id.uuidString)")!
@@ -34,10 +36,10 @@ enum FlowSessionError: LocalizedError {
         switch self {
         case .unavailable: "Allow Full Access for the Hushpen keyboard."
         case .invalidURL: "This dictation link is not valid."
-        case .stale: "This dictation session has ended. Start again from the keyboard."
-        case .wrongState: "This dictation session is no longer waiting."
+        case .stale: "This dictation has ended. Start again from the keyboard."
+        case .wrongState: "This dictation was already started or ended. Start again from the keyboard."
         case .invalidText: "The dictation text is empty or too long."
-        case .damaged: "The dictation session could not be read. Start again from the keyboard."
+        case .damaged: "The dictation could not be read. Start again from the keyboard."
         }
     }
 }
@@ -80,6 +82,22 @@ final class FlowSessionStore: @unchecked Sendable {
         }
     }
 
+    /// Longer selections would not fit the session file.
+    static let selectionLimit = 100_000
+
+    /// Makes the pending session an edit of `selection`.
+    func edit(id: UUID, selection: String, now: Date = Date()) throws {
+        guard !selection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              selection.utf8.count <= Self.selectionLimit else { throw FlowSessionError.invalidText }
+        try transaction { stored in
+            guard var session = stored, session.id == id, Self.isLive(session, now: now)
+            else { throw FlowSessionError.stale }
+            guard session.state == .pending else { throw FlowSessionError.wrongState }
+            session.selection = selection
+            stored = session
+        }
+    }
+
     /// Asks the app to start without being opened. It answers by turning the session into `recording`.
     func startInPlace(id: UUID, now: Date = Date()) throws {
         try transaction { stored in
@@ -107,7 +125,7 @@ final class FlowSessionStore: @unchecked Sendable {
             // The 10 minutes count from the start of recording, not from when the keyboard opened.
             session = FlowSession(
                 id: session.id, createdAt: now, expiresAt: now.addingTimeInterval(Self.lifetime),
-                state: .recording
+                state: .recording, selection: session.selection
             )
             stored = session
             return session

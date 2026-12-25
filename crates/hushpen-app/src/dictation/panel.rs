@@ -2,6 +2,7 @@
 
 use super::{Dictation, Phase};
 use crate::hook;
+use crate::settings::SettingsPage;
 use crate::shell::Shell;
 use crate::theme::{self, BODY, Palette, StyledType, size, space};
 use crate::ui::{self, Kind, Notice};
@@ -34,9 +35,12 @@ struct Snapshot {
     codes: Vec<&'static str>,
 }
 
+/// Record, what stops it, the transcript and the language. Without `all` it is the short form at
+/// the top of Home: no language, and a transcript only once there is one.
 pub fn render(
     dictation: &Entity<Dictation>,
     shell: &Entity<Shell>,
+    all: bool,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
     let view = {
@@ -57,10 +61,19 @@ pub fn render(
             (None, None) => String::new(),
         };
         let notice = match (me.notice(cx), blocker) {
-            (Some(notice), _) if phase != Phase::Listening => Some((notice.message.clone(), false)),
+            (Some(notice), _) if phase != Phase::Listening => Some((
+                notice.message.clone(),
+                notice.code == hushpen_core::error::COMMAND_NEEDS_GENERAL_MODEL,
+            )),
             (_, Some(blocker)) if !phase.busy() => Some((blocker.message, blocker.models_link)),
+            _ if me.no_microphone(cx) && !phase.busy() => Some((
+                "No microphone was found. Connect one to dictate.".into(),
+                false,
+            )),
             _ => None,
         };
+        // Stop stays usable while listening; a start needs a microphone.
+        let can_record = me.can_record(cx) && (phase == Phase::Listening || !me.no_microphone(cx));
         let preparing = phase == Phase::Transcribing && me.preparing_ai(cx);
         Snapshot {
             phase,
@@ -68,7 +81,7 @@ pub fn render(
             status: if preparing {
                 "Preparing the AI model".into()
             } else {
-                status_text(phase, me.can_record(cx))
+                status_text(phase, can_record)
             },
             transcript: me.transcript(cx).to_owned(),
             show_transcript: !(phase == Phase::Failed
@@ -76,8 +89,10 @@ pub fn render(
                 && me.transcript(cx).is_empty()),
             notice,
             keys_notice: me.keys_notice(cx).map(str::to_owned),
-            language_notice: me.language_notice(cx),
-            can_record: me.can_record(cx),
+            language_notice: me.language_notice(cx).or(off
+                .is_some()
+                .then_some("For another language, choose another speech model in Models.")),
+            can_record,
             language,
             detail,
             picker_open: me.picker_open(),
@@ -85,12 +100,12 @@ pub fn render(
             codes: me.picker_codes(),
         }
     };
-    let (record_focus, copy_focus, models_focus, language_focus, option_focus) = {
+    let (record_focus, copy_focus, link_focus, language_focus, option_focus) = {
         let me = dictation.read(cx);
         (
             me.record_focus.clone(),
             me.copy_focus.clone(),
-            me.models_focus.clone(),
+            me.link_focus.clone(),
             me.language_focus.clone(),
             me.option_focus.clone(),
         )
@@ -99,21 +114,45 @@ pub fn render(
     let palette = theme::palette(cx);
     let mut rows: Vec<AnyElement> =
         vec![header(palette, dictation, &view, &record_focus, &copy_focus).into_any_element()];
+    let [models_focus, keys_focus, language_link_focus] = &link_focus;
     if let Some((message, link)) = view.notice.clone() {
-        rows.push(notice_row(palette, shell, message, link, &models_focus));
+        rows.push(ui::notice_row(
+            palette,
+            hook::id("home", "notice"),
+            message,
+            Notice::Alert,
+            link.then(|| open_models(palette, shell, "notice.models", models_focus)),
+        ));
     }
     if let Some(message) = view.keys_notice.clone() {
+        let shell = shell.clone();
+        let open = ui::button(
+            palette,
+            hook::id("home", "keys-notice.permissions"),
+            "Open Permissions",
+            Kind::Plain,
+            Some(keys_focus),
+            true,
+            move |_, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.open_settings(SettingsPage::Permissions, cx)
+                })
+            },
+        );
         // Why the global keys are off is plain information, not an error.
         rows.push(ui::notice_row(
             palette,
             hook::id("home", "keys-notice"),
             message,
             Notice::Info,
-            None,
+            Some(open.into_any_element()),
         ));
     }
-    if view.show_transcript {
+    if view.show_transcript && (all || !view.transcript.is_empty()) {
         rows.push(transcript_row(palette, &view).into_any_element());
+    }
+    if !all {
+        return ui::group(hook::id("home", "dictation"), palette, rows);
     }
     rows.push(
         language_row(palette, dictation, &view, &language_focus, &option_focus).into_any_element(),
@@ -124,7 +163,12 @@ pub fn render(
             hook::id("home", "language-notice"),
             message.to_owned(),
             Notice::Info,
-            None,
+            Some(open_models(
+                palette,
+                shell,
+                "language-notice.models",
+                language_link_focus,
+            )),
         ));
     }
     ui::group(hook::id("home", "dictation"), palette, rows)
@@ -217,38 +261,26 @@ fn header(
     ))
 }
 
-fn notice_row(
+/// The button of a notice whose fix is in Models.
+fn open_models(
     palette: Palette,
     shell: &Entity<Shell>,
-    message: String,
-    models_link: bool,
+    id: &str,
     focus: &FocusHandle,
 ) -> AnyElement {
-    let open = {
-        let shell = shell.clone();
-        move |_: &mut Window, cx: &mut App| {
-            shell.update(cx, |shell, cx| shell.select(View::Models, cx));
-        }
-    };
-    let link = models_link.then(|| {
-        ui::button(
-            palette,
-            hook::id("home", "notice.models"),
-            "Open Models",
-            Kind::Plain,
-            Some(focus),
-            true,
-            open,
-        )
-        .into_any_element()
-    });
-    ui::notice_row(
+    let shell = shell.clone();
+    ui::button(
         palette,
-        hook::id("home", "notice"),
-        message,
-        Notice::Alert,
-        link,
+        hook::id("home", id),
+        "Open Models",
+        Kind::Plain,
+        Some(focus),
+        true,
+        move |_, cx| {
+            shell.update(cx, |shell, cx| shell.select(View::Models, cx));
+        },
     )
+    .into_any_element()
 }
 
 /// The transcript, or the placeholder that says what happens now. The block is centered in the

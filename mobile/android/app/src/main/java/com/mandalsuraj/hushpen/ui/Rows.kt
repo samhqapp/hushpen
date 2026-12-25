@@ -1,6 +1,12 @@
 package com.mandalsuraj.hushpen.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -34,15 +40,18 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentDataType
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -62,16 +71,20 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDataType
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -201,24 +214,47 @@ private val Sentences = KeyboardOptions(capitalization = KeyboardCapitalization.
 
 private fun lineAt(icon: Int?) = if (icon == null) 0.dp else PastIcon
 
-/** One group of rows, with an optional gray title above and a note below. A group is [lone] when it has no title and is not the first on its page. */
+/**
+ * One group of rows, with an optional gray title above and a note below. A group is [lone] when it has no title and is not the first on its page.
+ * A [collapsed] one shows only its title until a tap opens it.
+ */
 @Composable
-fun ListGroup(header: String? = null, footer: String? = null, lone: Boolean = false, build: GroupScope.() -> Unit) = ListGroup(Section(header, footer, GroupScope().apply(build).rows), lone)
+fun ListGroup(header: String? = null, footer: String? = null, lone: Boolean = false, collapsed: Boolean = false, build: GroupScope.() -> Unit) =
+    ListGroup(Section(header, footer, GroupScope().apply(build).rows, collapsed), lone || collapsed)
 
 @Composable
 fun ListGroup(section: Section, lone: Boolean = false) {
     val frame = LocalPageFrame.current
-    Column(Modifier.padding(frame.side, if (lone) LoneGap else 0.dp, frame.side, if (section.footer == null) GroupGap else NoteGap)) {
-        section.header?.let { GroupHeader(it) }
+    Column(Modifier.padding(frame.side, if (lone) LoneGap else 0.dp, frame.side, if (section.footer == null) frame.after else NoteGap)) {
+        if (!section.collapsed) section.header?.let { GroupHeader(it) }
         Column(Modifier.fillMaxWidth().then(if (frame.list) Modifier else Modifier.clip(RoundedCornerShape(GroupRadius)).background(LocalIos.current.item))) {
-            section.rows.forEachIndexed { index, row ->
-                key(row.title) {
-                    row.content()
-                    if (index < section.rows.lastIndex && !frame.list) RowLine(frame.inset + row.line)
-                }
-            }
+            if (section.collapsed) Disclosure(section.header ?: Advanced) { GroupRows(section) } else GroupRows(section)
         }
         section.footer?.let { GroupFooter(it) }
+    }
+}
+
+@Composable
+private fun GroupRows(section: Section) {
+    val frame = LocalPageFrame.current
+    section.rows.forEachIndexed { index, row ->
+        key(row.title) {
+            row.content()
+            if (index < section.rows.lastIndex && !frame.list) RowLine(frame.inset + row.line)
+        }
+    }
+}
+
+/** A row that opens the [rows] below it in place, and closes them again. */
+@Composable
+private fun Disclosure(title: String, rows: @Composable () -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val turn by animateFloatAsState(if (open) 90f else 0f, tween(180), label = "disclosure")
+    ListRow(title, Modifier.clickable(role = Role.Button) { open = !open }.semantics { stateDescription = if (open) "Expanded" else "Collapsed" }) { Chevron(turn) }
+    // Outside the part that grows, which would cut it off: the line lies on the edge of the row above.
+    if (open && !LocalPageFrame.current.list) RowLine()
+    AnimatedVisibility(open, enter = expandVertically(tween(180), Alignment.Top) + fadeIn(tween(180)), exit = shrinkVertically(tween(180), Alignment.Top) + fadeOut(tween(180))) {
+        Column { rows() }
     }
 }
 
@@ -368,8 +404,22 @@ internal fun PlainField(
     actions: KeyboardActions = KeyboardActions.Default, hintColor: Color = LocalIos.current.tertiary, enabled: Boolean = true,
 ) {
     val ios = LocalIos.current
+    // The cursor of a field that opens by itself stands behind the words, as on an iPhone. Given only the text, Compose puts it before them.
+    var held by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    val shown = held.copy(text = value)
+    SideEffect { held = shown }
     BasicTextField(
-        value, onValue, modifier.semantics { contentDescription = label }, enabled,
+        shown, { next ->
+            val typed = next.text != held.text
+            held = next
+            if (typed) onValue(next.text)
+        },
+        modifier.semantics {
+            contentDescription = label
+            // Else Android's autofill opens a popup over the page, even at a search. Only a key may come from a password app.
+            if (!secret) contentDataType = ContentDataType.None
+        },
+        enabled,
         textStyle = LocalTextStyle.current.copy(color = ios.label),
         cursorBrush = SolidColor(ios.tint),
         singleLine = lines == 1, minLines = lines, maxLines = if (lines == 1) 1 else 12,
@@ -485,8 +535,8 @@ fun NoticeRow(text: String) {
     }
 }
 
-/** Rust errors arrive as `detail=<text>`; show them as a plain sentence. */
+/** Rust errors arrive as `detail=<text>`, some with a code before the words; show them as a plain sentence. */
 fun readable(message: String): String {
-    val text = message.removePrefix("detail=").trim().replaceFirstChar { it.uppercase() }
+    val text = message.removePrefix("detail=").replaceFirst(Regex("^[A-Z_]+: "), "").trim().replaceFirstChar { it.uppercase() }
     return if (text.endsWith('.') || text.endsWith('!') || text.endsWith('?')) text else "$text."
 }

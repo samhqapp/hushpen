@@ -20,15 +20,14 @@ pub(super) fn view(
     onboarding: &Entity<Onboarding>,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
-    let (test, meter, focus, models_ready, default_name) = {
+    let (test, meter, focus, models_ready, mic) = {
         let me = onboarding.read(cx);
-        let mic = me.mic.read(cx);
         (
             me.mic_test().clone(),
-            mic.meter(),
+            me.mic.read(cx).meter(),
             me.mic_focus.clone(),
             me.model_ready(cx),
-            mic.default_name().map(str::to_owned),
+            me.mic.clone(),
         )
     };
     let listening = test.phase == MicPhase::Listening;
@@ -36,12 +35,9 @@ pub(super) fn view(
     let label = if listening { "Stop" } else { "Test" };
     let status = match test.phase {
         MicPhase::Listening => "Listening".to_owned(),
-        MicPhase::Checking => "Reading your words".to_owned(),
+        MicPhase::Checking => "Turning your speech into text".to_owned(),
         MicPhase::Idle if test.passed => "Passed".to_owned(),
-        MicPhase::Idle => default_name.map_or_else(
-            || "Default microphone".to_owned(),
-            |name| format!("Default: {name}"),
-        ),
+        MicPhase::Idle => "The microphone Hushpen records from.".to_owned(),
     };
     let toggle = {
         let onboarding = onboarding.clone();
@@ -71,7 +67,8 @@ pub(super) fn view(
         ),
         None => (
             "idle",
-            "Words show here after the speech model is downloaded. The level works now.".to_owned(),
+            "Your words show here only after you download a speech model, in the next step."
+                .to_owned(),
             palette.label_secondary,
         ),
     };
@@ -88,6 +85,11 @@ pub(super) fn view(
             ui::title(palette).child("Microphone"),
             Some(status.into_any_element()),
         )
+        .child(crate::mic::panel::picker(
+            &mic,
+            test.phase == MicPhase::Idle,
+            cx,
+        ))
         .child(ui::button(
             palette,
             hook::id("onboarding", "mic.test"),

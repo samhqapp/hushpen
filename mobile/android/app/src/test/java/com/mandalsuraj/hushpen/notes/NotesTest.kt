@@ -91,6 +91,25 @@ class NotesTest {
         assertNull(notes.progress.value)
     }
 
+    @Test fun aLongRecordingIsReadInShortParts() = runTest {
+        val notes = notes(Mic(45_000))
+        val parts = mutableListOf<Long>()
+        val done = mutableListOf<Float>()
+        speech.text = {
+            parts += Wav.durationMs(it)
+            done += notes.progress.value!!.part
+            "Part ${parts.size}."
+        }
+        notes.record(NoteKind.Voice)
+        notes.stop()
+        runCurrent()
+        assertTrue("$parts", parts.size > 2 && parts.all { it <= 20_000 })
+        assertEquals(45_000L, parts.sum())
+        assertEquals(parts.indices.joinToString(" ") { "Part ${it + 1}." }, notes.all.value!!.single().text)
+        assertEquals("each part adds to what is done", done.distinct().sorted(), done)
+        assertEquals(listOf("${shelf.notes.keys.single()}.wav"), folder.root.list()!!.toList())
+    }
+
     @Test fun aRecordingThatWasCutOffByTheEndOfTheAppIsPickedUp() = runTest {
         shelf.put(Note("old", NoteKind.Voice, "", "", 5, state = NoteState.Recording))
         shelf.audio("old").writeBytes(Microphone.wavHeader(0) + ByteArray(3_000 * 32))

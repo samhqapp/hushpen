@@ -94,8 +94,8 @@ final class DictationModel {
         if !busy { showReady() }
     }
 
-    /// The keyboard is in use. The end of a running dictation starts the time anew by itself.
-    private func touched() {
+    /// The keyboard is in use, or the person chose another time or Off. The end of a running dictation does the same by itself.
+    func touched() {
         if readyUntil != nil, !busy { rest() }
     }
 
@@ -119,6 +119,17 @@ final class DictationModel {
         }
         guard !busy else { return }
         activity.end()
+        microphone.release()
+    }
+
+    /// The app holds the microphone: it listens, or waits for the keyboard.
+    var microphoneOn: Bool { readyUntil != nil || state == "listening" }
+
+    /// The person turns the microphone off now, so the orange dot goes. Words that were spoken still become text.
+    func stopMicrophone() {
+        if state == "listening" { send(.toggle) }
+        endReady()
+        // `endReady` leaves a running dictation its microphone. The take is closed by now, so nothing needs it.
         microphone.release()
     }
 
@@ -163,7 +174,7 @@ final class DictationModel {
             if needsModel { abort(failure: keyboardNotice("ENGINE_NO_MODEL")); return }
             if AVAudioApplication.shared.recordPermission != .granted {
                 guard await AVAudioApplication.requestRecordPermission() else {
-                    throw MobileError.Failed(detail: "Allow the microphone in Settings.")
+                    throw MobileError.Failed(detail: microphoneOffNotice)
                 }
             }
             guard flow?.id == requested.id else { return }
@@ -179,7 +190,7 @@ final class DictationModel {
             send(.toggle)
         } catch {
             notice = phoneError(error)
-            abort(failure: keyboardNotice(""))
+            abort(failure: keyboardNotice(notice == microphoneOffNotice ? "MICROPHONE_OFF" : ""))
         }
     }
 
@@ -243,7 +254,7 @@ final class DictationModel {
             catch { return }
             guard let self, !Task.isCancelled, let flow = self.flow else { return }
             if flow.expiresAt <= Date() {
-                self.notice = "This dictation session expired. Start again from the keyboard."
+                self.notice = "This dictation took too long and was stopped. Start again from the keyboard."
                 self.abort()
                 return
             }
@@ -387,6 +398,23 @@ final class DictationModel {
             }
         case let .clean(session, raw):
             let token = generation
+            if let selection = flow?.selection {
+                // The spoken words are the instruction. A failed edit must never put them over the selected text.
+                jobs[session] = Task { [weak self, repository] in
+                    do {
+                        let edited = try await repository.rewrite(selection, instruction: raw)
+                        guard let self, self.generation == token, !Task.isCancelled else { return }
+                        self.notes[session]?.cleanup = "used"
+                        self.send(.cleaned(session: session, text: edited))
+                    } catch {
+                        guard let self, self.generation == token, !Task.isCancelled else { return }
+                        let words = phoneError(error)
+                        self.notice = words
+                        self.abort(failure: words)
+                    }
+                }
+                return
+            }
             jobs[session] = Task { [weak self, repository] in
                 do {
                     let cleaned = try await repository.cleanup(text: raw)
@@ -406,7 +434,7 @@ final class DictationModel {
         case let .stopLlm(session):
             jobs.removeValue(forKey: session)?.cancel()
         case let .insert(session, text, copy):
-            guard let flow, !copy else { throw MobileError.Failed(detail: "This keyboard session cannot receive text.") }
+            guard let flow, !copy else { throw MobileError.Failed(detail: "The keyboard cannot take this text. Start again from the keyboard.") }
             try store.complete(id: flow.id, text: text)
             result = text
             notice = "Return to your previous app. The text goes in at the cursor."
@@ -487,10 +515,11 @@ private struct RunNotes {
 func keyboardNotice(_ code: String) -> String {
     switch code {
     case "ENGINE_NO_SPEECH": "No speech heard"
-    case "ENGINE_CRASHED": "Transcription failed. Open Hushpen to retry."
+    case "ENGINE_CRASHED": "Transcription failed. Dictate again."
     case "ENGINE_NO_MODEL": "Download a speech model in Hushpen."
     case "CAPTURE_FAILED": "Microphone stopped. Try again."
-    case "BACKGROUND_TIME": "Hushpen ran out of time. Try again."
+    case "MICROPHONE_OFF": "The microphone is off for Hushpen. Open Hushpen to allow it."
+    case "BACKGROUND_TIME": "iOS stopped Hushpen before the text was ready. Try again."
     default: "Dictation failed. Try again."
     }
 }

@@ -11,7 +11,7 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{Sizable, Size};
 use gpui_kit::gpui::accesskit::Toggled;
 use gpui_kit::{
-    App, Bounds, ClickEvent, Div, Entity, FocusHandle, Focusable as _, InteractiveElement,
+    App, Bounds, ClickEvent, Div, Element, Entity, FocusHandle, Focusable as _, InteractiveElement,
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels,
     RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Window, div, px, relative,
     svg,
@@ -134,7 +134,7 @@ fn push_button<F: Fn(&mut Window, &mut App) + 'static>(
                     .text_color(text),
             );
     }
-    element.child(label)
+    super::announced(element.child(label), !enabled)
 }
 
 /// A button that is one 16 px icon with no fill until hovered, as high as a push button. The
@@ -296,7 +296,7 @@ fn icon_frame<F: Fn(&mut Window, &mut App) + 'static>(
         .size(px(size::BUTTON_HEIGHT))
         .rounded(px(radius::BUTTON));
     let element = super::tooltip(element, tooltip);
-    if enabled {
+    let element = if enabled {
         let on_click = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
             cx.stop_propagation();
             press(window, cx)
@@ -309,7 +309,8 @@ fn icon_frame<F: Fn(&mut Window, &mut App) + 'static>(
             .on_click(on_click)
     } else {
         element
-    }
+    };
+    super::announced(element, !enabled)
 }
 
 /// The focus fill of a switch or a slider reaches this far outside the track. The control is
@@ -368,32 +369,47 @@ pub fn switch<F: Fn(&mut Window, &mut App) + 'static>(
                 )
                 .child(knob.ml(px(at * (size::SWITCH_WIDTH - size::SWITCH_HEIGHT))))
         };
-        let mut element = div()
-            .id(id)
-            .test_support()
-            .role(Role::Switch)
-            .aria_toggled(if on { Toggled::True } else { Toggled::False })
-            .aria_label(format!("{label}, {}", if on { "on" } else { "off" }))
-            .flex_none()
-            .flex()
-            .items_center()
-            .p(px(FOCUS_OUTSET))
-            .relative()
-            .left(px(FOCUS_OUTSET))
-            .rounded(px(radius::FULL))
-            .opacity(if enabled { 1.0 } else { 0.5 })
-            .child(track);
+        let mut element = switch_frame(palette, id, label, on, enabled, &focus).child(track);
         if enabled {
             let on_click =
                 move |_: &ClickEvent, window: &mut Window, cx: &mut App| toggle(window, cx);
-            element = element
-                .track_focus(&focus)
-                .cursor_pointer()
-                .focus_visible(move |style| style.bg(palette.focus()))
-                .on_click(on_click);
+            element.element = element.element.cursor_pointer().on_click(on_click);
         }
         element
     })
+}
+
+/// The switch without its track and click: what carries the role, the state, and the focus.
+pub(crate) fn switch_frame(
+    palette: Palette,
+    id: SharedString,
+    label: &'static str,
+    on: bool,
+    enabled: bool,
+    focus: &FocusHandle,
+) -> super::announced::Announced<
+    impl Element + StatefulInteractiveElement + ParentElement + Styled + use<>,
+> {
+    let mut element = div()
+        .id(id)
+        .test_support()
+        .role(Role::Switch)
+        .aria_toggled(if on { Toggled::True } else { Toggled::False })
+        .aria_label(format!("{label}, {}", if on { "on" } else { "off" }))
+        .flex_none()
+        .flex()
+        .items_center()
+        .p(px(FOCUS_OUTSET))
+        .relative()
+        .left(px(FOCUS_OUTSET))
+        .rounded(px(radius::FULL))
+        .opacity(if enabled { 1.0 } else { 0.5 });
+    if enabled {
+        element = element
+            .track_focus(focus)
+            .focus_visible(move |style| style.bg(palette.focus()));
+    }
+    super::announced(element, !enabled)
 }
 
 /// How far Left or Right moves a slider: one 5% step.
@@ -668,7 +684,7 @@ pub(super) fn menu_button<F: Fn(&mut Window, &mut App) + 'static>(
             .focus_visible(move |style| style.bg(palette.focus()))
             .on_click(on_click);
     }
-    element
+    super::announced(element, !enabled)
 }
 
 /// A text field on the control fill, as high as a push button so one row of both aligns. It has

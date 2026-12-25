@@ -1,17 +1,27 @@
 import SwiftUI
 
 /// The first steps: the microphone, the keyboard, a speech model, and a first dictation. Every step can wait.
+/// Try Dictation opens only the last one.
 struct OnboardingScreen: View {
     enum Step: Int, CaseIterable { case welcome, microphone, keyboard, model, practice }
 
     let onboarding: OnboardingModel
     let models: ModelsModel
+    let practiceOnly: Bool
     let finish: () -> Void
-    @State private var step = Step.welcome
+    @State private var step: Step
     @State private var text = ""
     @FocusState private var typing: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
+
+    init(onboarding: OnboardingModel, models: ModelsModel, practiceOnly: Bool = false, finish: @escaping () -> Void) {
+        self.onboarding = onboarding
+        self.models = models
+        self.practiceOnly = practiceOnly
+        self.finish = finish
+        _step = State(initialValue: practiceOnly ? .practice : .welcome)
+    }
 
     private var speech: Model? {
         let all = models.models.filter { $0.kind == .speech }
@@ -46,7 +56,7 @@ struct OnboardingScreen: View {
     private var top: some View {
         HStack {
             ZStack {
-                if step != .welcome {
+                if step != .welcome && !practiceOnly {
                     Button { go(-1) } label: { Image(systemName: "chevron.left").font(.headline).frame(width: 44, height: 44).contentShape(Rectangle()) }
                         .accessibilityLabel("Back")
                 }
@@ -62,6 +72,8 @@ struct OnboardingScreen: View {
             }
             .accessibilityElement()
             .accessibilityLabel("Step \(step.rawValue + 1) of \(Step.allCases.count)")
+            .opacity(practiceOnly ? 0 : 1)
+            .accessibilityHidden(practiceOnly)
             Spacer()
             Color.clear.frame(width: 44, height: 44)
         }
@@ -74,14 +86,14 @@ struct OnboardingScreen: View {
             VStack(spacing: 32) {
                 hero("waveform", "Welcome to Hushpen", "Speak instead of typing, in every app.")
                 VStack(alignment: .leading, spacing: 22) {
-                    point("keyboard", "A keyboard with a voice", "Tap the blue button, speak, and the text appears where you type.")
-                    point("person.2", "Notes and meetings", "Record a thought or a whole meeting and read it afterwards.")
-                    point("lock", "On this \(deviceKind)", "Your speech becomes text here. No account, no server.")
+                    point("keyboard", "A keyboard that types what you say", "Tap the blue microphone button above the keys, speak, and the text appears where you type.")
+                    point("person.2", "Notes and meetings", "Record a voice note or a meeting and get the text.")
+                    point("lock", "Your speech stays on this \(deviceKind)", "This \(deviceKind) turns it into text. You need no account.")
                 }
             }
         case .microphone:
             VStack(spacing: 32) {
-                hero("mic", "Let Hushpen hear you", "The microphone is on only while you dictate or record. iOS shows an orange dot whenever it is.")
+                hero("mic", "Allow the microphone", "Hushpen records only while you dictate or record a note. After a dictation the microphone stays ready for \(KeyboardSetting.readyDefault) minutes, and you can turn that off in Settings. iOS shows an orange dot while the microphone is on.")
                 if onboarding.microphoneGranted { done("The microphone is allowed.") }
                 if onboarding.microphone == "Denied" { NoticeRow(text: "The microphone is off for Hushpen. You can allow it in Settings.") }
             }
@@ -100,15 +112,15 @@ struct OnboardingScreen: View {
             }
         case .model:
             VStack(spacing: 32) {
-                hero("arrow.down.circle", "Get a speech model", "It turns your speech into text on this \(deviceKind). You download it once.")
+                hero("arrow.down.circle", "Download a speech model", "It turns your speech into text on this \(deviceKind). You download it once.")
                 modelCard
-                if !models.notice.isEmpty { NoticeRow(text: models.notice) }
+                if !models.notice.isEmpty { NoticeRow(text: models.notice) { models.notice = "" } }
             }
         case .practice:
             if canPractice {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("Try it").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                    Text("Hold the globe key and choose Hushpen. Then tap the blue button and say something.")
+                    Text("Try Dictation").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                    Text("Hold the globe key and choose Hushpen. Then tap the blue microphone button above the keys and speak.")
                         .foregroundStyle(.secondary)
                     TextField("Your words appear here", text: $text, axis: .vertical)
                         .lineLimit(3...6)
@@ -122,8 +134,8 @@ struct OnboardingScreen: View {
                 .onAppear { typing = true }
             } else {
                 VStack(spacing: 32) {
-                    hero("hand.thumbsup", downloading ? "Almost there" : "You can finish later", downloading
-                        ? "The speech model is still downloading. Keep Hushpen open until it is done."
+                    hero("hand.thumbsup", downloading ? "The speech model is still downloading" : "You can finish later", downloading
+                        ? "Keep Hushpen open until it is done."
                         : "Home shows what is still missing.")
                     if downloading { modelCard }
                 }
@@ -187,7 +199,7 @@ struct OnboardingScreen: View {
                 Text(speechPurpose(speech)).font(.subheadline).foregroundStyle(.secondary)
                 if models.downloading == speech.id {
                     ProgressView(value: models.verifying || models.total == 0 ? nil : Double(models.progress) / Double(models.total))
-                    Text(models.verifying ? "Checking the file" : "\(sizeLabel(models.progress)) of \(sizeLabel(models.total))")
+                    Text(models.verifying ? "Verifying the file" : "\(sizeLabel(models.progress)) of \(sizeLabel(models.total))")
                         .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
                 }
             }

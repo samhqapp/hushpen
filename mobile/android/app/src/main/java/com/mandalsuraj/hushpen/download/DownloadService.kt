@@ -18,6 +18,7 @@ import com.mandalsuraj.hushpen.MainActivity
 import com.mandalsuraj.hushpen.PhoneApplication
 import com.mandalsuraj.hushpen.R
 import com.mandalsuraj.hushpen.SPEAKER_LABELS
+import com.mandalsuraj.hushpen.notes.RecordingService
 import com.mandalsuraj.hushpen.screens.sizeLabel
 import com.mandalsuraj.hushpen.ui.readable
 import kotlinx.coroutines.CoroutineScope
@@ -42,7 +43,7 @@ class DownloadService : Service() {
         super.onCreate()
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "Model downloads", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Progress of speech and cleanup model downloads"
+                description = "Progress of speech, cleanup and voice model downloads"
                 setSound(null, null)
                 enableVibration(false)
             }
@@ -77,7 +78,8 @@ class DownloadService : Service() {
         }
     }
 
-    private fun nameOf(id: String) = if (id == SPEAKER_LABELS) "Speaker labels" else app.repository.models.value.firstOrNull { it.id == id }?.name ?: id
+    private fun nameOf(id: String) = if (id == SPEAKER_LABELS) "Speaker labels" else app.repository.models.value.firstOrNull { it.id == id }?.name
+        ?: app.repository.voiceModels.value.firstOrNull { it.id == id }?.name ?: id
 
     private fun failed(failure: DownloadFailure) {
         val name = nameOf(failure.modelId)
@@ -88,15 +90,16 @@ class DownloadService : Service() {
                 .setContentTitle("$name did not download")
                 .setContentText(readable(failure.message))
                 .setAutoCancel(true)
-                .setContentIntent(openModels())
+                .setContentIntent(openPage(failure.modelId))
                 .build(),
         )
     }
 
-    private fun openModels(): PendingIntent = PendingIntent.getActivity(
+    /** The page that shows this download. */
+    private fun openPage(id: String?): PendingIntent = PendingIntent.getActivity(
         this,
         0,
-        Intent(this, MainActivity::class.java).setAction(OPEN_MODELS).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        Intent(this, MainActivity::class.java).setAction(pageActionFor(id, id != null && app.repository.isVoice(id))).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
@@ -141,7 +144,7 @@ class DownloadService : Service() {
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_PROGRESS)
             .apply { if (Build.VERSION.SDK_INT >= 31) setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE) }
-            .setContentIntent(openModels())
+            .setContentIntent(openPage(status.modelId))
             .addAction(
                 Notification.Action.Builder(
                     android.graphics.drawable.Icon.createWithResource(this, R.drawable.ms_close),
@@ -178,5 +181,11 @@ class DownloadService : Service() {
         private const val FAILED = 7344
 
         fun startIntent(context: Context, id: String): Intent = Intent(context, DownloadService::class.java).setAction(START).putExtra(MODEL, id)
+
+        internal fun pageActionFor(id: String?, voice: Boolean): String = when {
+            id == SPEAKER_LABELS -> RecordingService.OPEN_NOTES
+            voice -> MainActivity.OPEN_READ_ALOUD
+            else -> OPEN_MODELS
+        }
     }
 }

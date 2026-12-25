@@ -2,7 +2,7 @@
 //! the queue with a row for each file. Files dropped anywhere on the window land here.
 
 use super::item::BUTTONS;
-use super::{Import, Item, Menu, SUPPORTED, State};
+use super::{Import, ImportRequest, Item, Menu, SUPPORTED, State};
 use crate::files::DROP_GROUP;
 use crate::files::extras::{self, QuickLook};
 use crate::history::playback::clock;
@@ -55,6 +55,7 @@ struct Snapshot {
     translate_off: Option<&'static str>,
     choose_focus: FocusHandle,
     clear_focus: FocusHandle,
+    models_focus: FocusHandle,
     language_focus: FocusHandle,
     translate_focus: FocusHandle,
     option_focus: Vec<FocusHandle>,
@@ -107,6 +108,7 @@ fn snapshot(import: &Entity<Import>, cx: &App) -> Snapshot {
         translate_off: view.translate_off_reason(cx),
         choose_focus: view.choose_focus.clone(),
         clear_focus: view.clear_focus.clone(),
+        models_focus: view.models_focus.clone(),
         language_focus: view.language_focus.clone(),
         translate_focus: view.translate_focus.clone(),
         option_focus: view.option_focus.clone(),
@@ -288,16 +290,37 @@ fn stack(palette: Palette, count: usize) -> impl IntoElement {
 
 /// Model, Language, and Translate to English, for the files that start next.
 fn option_rows(palette: Palette, import: &Entity<Import>, view: &Snapshot) -> Vec<AnyElement> {
+    let open_models = {
+        let import = import.clone();
+        move |_: &mut Window, cx: &mut App| {
+            import.update(cx, |_, cx| cx.emit(ImportRequest::OpenModels))
+        }
+    };
     let mut rows = vec![ui::labeled_row(
         palette,
         hook::id("import", "model"),
         "Model",
-        Some("Change it in Models".to_owned()),
-        ui::value(palette)
-            .id(hook::id("import", "model.value"))
-            .test_support()
-            .aria_label(view.model.clone())
-            .child(view.model.clone()),
+        None,
+        div()
+            .flex()
+            .items_center()
+            .gap(px(space::SM))
+            .child(
+                ui::value(palette)
+                    .id(hook::id("import", "model.value"))
+                    .test_support()
+                    .aria_label(view.model.clone())
+                    .child(view.model.clone()),
+            )
+            .child(ui::button(
+                palette,
+                hook::id("import", "models"),
+                "Open Models",
+                Kind::Plain,
+                Some(&view.models_focus),
+                true,
+                open_models,
+            )),
     )];
     let toggle_language = {
         let import = import.clone();
@@ -343,17 +366,15 @@ fn option_rows(palette: Palette, import: &Entity<Import>, view: &Snapshot) -> Ve
         &view.translate_focus,
         toggle,
     );
-    let switch = match view.translate_off {
-        Some(why) => ui::tooltip(div().id(hook::id("import", "translate.why")), why)
-            .child(switch)
-            .into_any_element(),
-        None => switch.into_any_element(),
-    };
     rows.push(ui::labeled_row(
         palette,
         hook::id("import", "translate.row"),
         "Translate to English",
-        Some("Writes English text from any spoken language".to_owned()),
+        Some(
+            view.translate_off
+                .unwrap_or("Writes English text from any spoken language")
+                .to_owned(),
+        ),
         switch,
     ));
     rows
@@ -751,7 +772,7 @@ fn format_detail(format: Format) -> &'static str {
         Format::Txt => "Plain text",
         Format::Srt => "Subtitles with times",
         Format::Vtt => "Web subtitles with times",
-        Format::Json => "Every detail, for other apps",
+        Format::Json => "All data with times, for other programs",
     }
 }
 

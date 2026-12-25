@@ -104,6 +104,28 @@ pub fn page_in(ranges: &[Range<usize>]) {
 #[cfg(not(any(target_os = "android", all(test, target_os = "linux"))))]
 pub fn page_in(_ranges: &[Range<usize>]) {}
 
+/// Reads the model file on a thread of its own, for an engine that only mapped it: on the CPU
+/// the first dictation then finds it in the file cache and does not wait for the disk. The
+/// cache stays reclaimable, so no other program is pushed out of memory for it. Linux and
+/// Windows only; a Mac runs these models on the GPU, and a load on Android ends with [`page_in`].
+pub fn read_ahead(path: &Path) {
+    if cfg!(any(target_os = "linux", target_os = "windows")) {
+        let path = path.to_path_buf();
+        let spawned = std::thread::Builder::new()
+            .name("model-read-ahead".into())
+            .spawn(move || {
+                let read = std::fs::File::open(&path)
+                    .and_then(|mut file| std::io::copy(&mut file, &mut std::io::sink()));
+                if let Err(error) = read {
+                    eprintln!("engine: read ahead failed: {error}");
+                }
+            });
+        if let Err(error) = spawned {
+            eprintln!("engine: read ahead failed: {error}");
+        }
+    }
+}
+
 /// Drops the file cache of a model whose weights now sit in GPU memory. On Jetson's shared
 /// memory a CUDA allocation does not take file cache back, so the next load failed with RAM
 /// still "available". Pages the model still maps stay.

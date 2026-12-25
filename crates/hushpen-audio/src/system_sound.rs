@@ -1,19 +1,43 @@
 //! The sound the computer plays, for the other side of a call.
 //!
-//! On Windows it comes from one program and its children, or from the whole output when Windows
-//! cannot single the program out. Other systems have no source yet, and a meeting then records
-//! the microphone only.
+//! On Windows it comes from one program and its children, and on Linux from the one stream a
+//! program plays; both fall back to the whole output. macOS records the whole output. A system
+//! that cannot do it records the microphone only.
 
-use crate::capture::{EventSink, Msg};
+use crate::capture::{CaptureEvent, EventSink, Msg};
 use crate::error::CaptureError;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{self, Sender};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
-#[cfg(target_os = "windows")]
-#[path = "system_sound/windows.rs"]
+#[cfg_attr(target_os = "windows", path = "system_sound/windows.rs")]
+#[cfg_attr(target_os = "linux", path = "system_sound/linux.rs")]
+#[cfg_attr(target_os = "macos", path = "system_sound/macos.rs")]
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 mod platform;
+
+/// The phones have no way to record their own sound.
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+mod platform {
+    use super::*;
+
+    pub(super) fn supported() -> bool {
+        false
+    }
+
+    pub(super) fn record(
+        _program: Option<u32>,
+        _tx: &Sender<Msg>,
+        _stop: &AtomicBool,
+        _opened: &Sender<Result<Scope, CaptureError>>,
+    ) -> Result<(), CaptureError> {
+        Err(CaptureError::unavailable(
+            "this system does not record its own sound",
+        ))
+    }
+}
 
 /// What a recording of the computer's sound holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,8 +59,8 @@ impl Scope {
 }
 
 /// Whether this system can record its own sound.
-pub const fn supported() -> bool {
-    cfg!(target_os = "windows")
+pub fn supported() -> bool {
+    platform::supported()
 }
 
 /// Runs until it is dropped.
@@ -56,7 +80,7 @@ impl Drop for SystemSound {
 
 /// Opens the sound of `program`, or of the whole computer when there is no program or it does
 /// not open.
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg(any(target_os = "windows", test))]
 fn first_that_opens<T>(
     program: Option<u32>,
     mut open: impl FnMut(Scope) -> Result<T, CaptureError>,
@@ -71,29 +95,18 @@ fn first_that_opens<T>(
 }
 
 /// Starts to send the sound to `tx` and returns what it records.
-#[cfg(target_os = "windows")]
 pub(crate) fn start(
     program: Option<u32>,
     tx: Sender<Msg>,
     sink: EventSink,
 ) -> Result<(SystemSound, Scope), CaptureError> {
-    use crate::capture::CaptureEvent;
-    use std::sync::mpsc;
-    use std::time::Duration;
-
     let stop = Arc::new(AtomicBool::new(false));
     let stopped = Arc::clone(&stop);
     let (opened, answer) = mpsc::channel();
     let thread = std::thread::Builder::new()
         .name("hushpen-system-sound".into())
         .spawn(move || {
-            let run = || {
-                let _com = platform::Com::new()?;
-                let (stream, scope) = first_that_opens(program, platform::open)?;
-                let _ = opened.send(Ok(scope));
-                platform::run(stream, scope, &tx, &stopped)
-            };
-            if let Err(error) = run() {
+            if let Err(error) = platform::record(program, &tx, &stopped, &opened) {
                 // Before the start the caller hears it; after it, the session does.
                 if opened.send(Err(error.clone())).is_err() {
                     sink(CaptureEvent::Error(error));
@@ -108,17 +121,6 @@ pub(crate) fn start(
         .recv_timeout(Duration::from_secs(5))
         .map_err(|_| CaptureError::unavailable("the computer's sound did not open"))??;
     Ok((sound, scope))
-}
-
-#[cfg(not(target_os = "windows"))]
-pub(crate) fn start(
-    _program: Option<u32>,
-    _tx: Sender<Msg>,
-    _sink: EventSink,
-) -> Result<(SystemSound, Scope), CaptureError> {
-    Err(CaptureError::unavailable(
-        "this system does not record its own sound",
-    ))
 }
 
 #[cfg(test)]

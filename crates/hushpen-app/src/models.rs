@@ -27,7 +27,7 @@ use hushpen_core::catalog::{Catalog, Languages, ModelEntry, ModelKind};
 use hushpen_core::error::{DOWNLOAD_FAILED, MODEL_HOST_BLOCKED};
 use hushpen_core::error::{MODEL_HASH_MISMATCH, MODEL_NO_SPACE};
 use hushpen_core::models::{self as policy, Completion, Downloads};
-pub use hushpen_core::models::{ModelState, Notice};
+pub use hushpen_core::models::{ModelState, Notice, Retry};
 use hushpen_store::model_files;
 pub use remote::ModelsIntent;
 use serde_json::{Value, json};
@@ -66,6 +66,8 @@ pub type Transfer =
 pub struct Machine {
     /// Opens a model's source page and its folder.
     pub opener: Rc<dyn Opener>,
+    /// Whether this install can run a speaker model. Without it, none is offered.
+    pub speakers: bool,
 }
 
 /// The slots of [`Row::focus`].
@@ -188,6 +190,7 @@ impl Models {
             .into_iter()
             .chain(offered)
             .chain(&catalog.voice)
+            .chain(catalog.speakers.iter().filter(|_| machine.speakers))
             .map(|entry| Row {
                 entry: entry.clone(),
                 state: ModelState::NotDownloaded,
@@ -265,6 +268,15 @@ impl Models {
         let start = self.rows.partition_point(|row| row.entry.kind < kind);
         let end = self.rows.partition_point(|row| row.entry.kind <= kind);
         (start, &self.rows[start..end])
+    }
+
+    /// The file of the speaker model, once it is downloaded and verified.
+    pub fn speaker_model(&self) -> Option<std::path::PathBuf> {
+        let (_, rows) = self.of_kind(ModelKind::Speakers);
+        let row = rows.iter().find(|row| row.state == ModelState::Ready)?;
+        files::paths(&self.storage.data, &row.entry)
+            .next()
+            .map(|(_, path)| path)
     }
 
     /// The speech models.
@@ -397,6 +409,7 @@ impl Models {
                     if state == ModelState::Failed {
                         let message = failure_text(&self.rows[index].entry);
                         self.set_notice(MODEL_HASH_MISMATCH, message);
+                        self.offer_retry(&id);
                     }
                     hook::record_event("models", &format!("verified {id} ready={ready}"));
                     self.load_active();
@@ -450,6 +463,7 @@ impl Models {
         }
         if let Some(notice) = done.notice {
             self.notice = Some(notice);
+            self.offer_retry(id);
         }
         if done.adopt {
             self.adopt(index);
@@ -465,7 +479,44 @@ impl Models {
     }
 
     fn set_notice(&mut self, code: &'static str, message: String) {
-        self.notice = Some(Notice { code, message });
+        self.notice = Some(Notice {
+            code,
+            message,
+            retry: None,
+        });
+    }
+
+    /// Puts Try Again on the notice: it downloads `id` on this computer.
+    fn offer_retry(&mut self, id: &str) {
+        if let Some(notice) = &mut self.notice {
+            notice.retry = Some(Retry {
+                id: id.to_owned(),
+                server: false,
+            });
+        }
+    }
+
+    pub fn dismiss_notice(&mut self, cx: &mut Context<Self>) {
+        self.notice = None;
+        cx.notify();
+    }
+
+    /// Try Again on a failed download. A download that is refused again shows why.
+    pub fn retry_download(&mut self, cx: &mut Context<Self>) {
+        let Some(retry) = self.notice.take().and_then(|notice| notice.retry) else {
+            return;
+        };
+        let done = match (retry.server, self.remote().is_some()) {
+            (false, _) => self.download(&retry.id, cx),
+            (true, true) => self.remote_download(&retry.id, cx),
+            (true, false) => Ok(()),
+        };
+        if let Err(error) = done
+            && self.notice.is_none()
+        {
+            self.set_notice("MODEL_ACTION_FAILED", error);
+        }
+        cx.notify();
     }
 
     /// A speech model that just finished downloading becomes the default while no other model
@@ -541,6 +592,7 @@ impl Models {
             && !model_files::has_room(free, needed)
         {
             self.set_notice(MODEL_NO_SPACE, no_space_text(&entry.name, needed, free));
+            self.offer_retry(id);
             hook::record_event("models", &format!("no space {id}"));
             cx.notify();
             return Err(format!("{MODEL_NO_SPACE}: {id} needs {needed} bytes"));
@@ -678,6 +730,7 @@ impl Models {
             "models": list(ModelKind::Speech),
             "llm_models": list(ModelKind::Cleanup),
             "voice_models": list(ModelKind::Voice),
+            "speaker_models": list(ModelKind::Speakers),
         })
     }
 }
@@ -772,7 +825,7 @@ fn sweep_retired_speech(storage: &Storage, catalog: &Catalog) {
 /// What a failed row says. The view notice shows the full text.
 pub fn failure_text(entry: &ModelEntry) -> String {
     format!(
-        "{} failed verification: what is on disk is not the pinned {} download, so it is never used. Download it again to replace it.",
+        "The file of {} on this computer does not match the expected {} download, so Hushpen does not use it. Download it again.",
         entry.name,
         panel::format_size(entry.bytes())
     )
@@ -821,6 +874,7 @@ impl Machine {
     pub(crate) fn test() -> Self {
         Self {
             opener: Rc::new(Opened::default()),
+            speakers: true,
         }
     }
 }

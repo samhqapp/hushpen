@@ -464,7 +464,7 @@ fn metadata_keeps_only_the_wait_and_detail_explains_each_stage() {
         [
             ("You spoke", "2.0 s"),
             ("Speech-to-text", "0.3 s (15% of wait)"),
-            ("Text cleanup (LLM)", "1.6 s (80% of wait)"),
+            ("AI cleanup", "1.6 s (80% of wait)"),
             ("Network transfer", "0.1 s (5% of wait)"),
             ("Total wait", "2.0 s after you stopped speaking"),
         ]
@@ -999,7 +999,7 @@ fn the_recording_buttons_are_icons_with_a_tooltip_and_a_name(cx: &mut TestAppCon
         cx,
         &[
             ("history.export", "Export", "Export"),
-            ("history.reprocess", "Reprocess", "Reprocess"),
+            ("history.reprocess", "Transcribe again", "Transcribe again"),
             ("history.delete", "Delete transcript", "Delete"),
         ],
     );

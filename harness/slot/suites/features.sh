@@ -301,6 +301,8 @@ hook_action history-close >/dev/null
 open_view settings
 hclick sidebar.settings.readAloud || failures+="could not reach the Read aloud page; "
 sleep 0.5
+hclick settings.advanced.rows.toggle || failures+="could not open Advanced; "
+sleep 0.4
 shot feat-08-read-aloud-settings
 for id in settings.readAloud.voice settings.readAloud.blend.0 settings.readAloud.blendWeight.0 \
   settings.readAloud.add settings.readAloud.speed settings.readAloud.preview; do

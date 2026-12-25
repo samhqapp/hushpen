@@ -29,6 +29,9 @@ final class NotesModel {
     /// From 0 to 1 while the speaker model downloads.
     private(set) var speakerDownload: Double?
     var notice = ""
+    /// About the speaker model. It shows on the pages of the models, not on those of the notes.
+    var speakerNotice = ""
+    static var labelsSpeakers: Bool { UserDefaults.standard.object(forKey: speakerLabelsKey) as? Bool ?? true }
 
     init(repository: PhoneRepository) throws {
         self.repository = repository
@@ -147,6 +150,14 @@ final class NotesModel {
         process()
     }
 
+    /// Makes the text of a finished note anew, for a meeting that was read before the speaker model was there. The old
+    /// text goes, so the page asks first.
+    func transcribeAgain(_ id: UUID) {
+        guard note(id)?.state == .done, store.audio(id) != nil else { return }
+        change(id) { $0.parts = []; $0.state = .waiting }
+        process()
+    }
+
     /// False when the work has to stop for now.
     private func read(_ id: UUID) async -> Bool {
         guard let audio = store.audio(id) else {
@@ -209,8 +220,9 @@ final class NotesModel {
 
     private func plan(_ id: UUID, _ audio: URL) async -> [Note.Part] {
         guard let note = note(id) else { return [] }
-        var turns: [SpeakerTurn] = []
-        if note.kind == .meeting, speakersReady, UserDefaults.standard.object(forKey: Self.speakerLabelsKey) as? Bool ?? true {
+        // The phone core has a type of the same name.
+        var turns: [Speakers.SpeakerTurn] = []
+        if note.kind == .meeting, speakersReady, Self.labelsSpeakers {
             findingSpeakers = true
             defer { findingSpeakers = false }
             do { turns = try await speakerModel.turns(in: audio) }
@@ -290,19 +302,19 @@ final class NotesModel {
     func downloadSpeakers() async {
         guard speakerDownload == nil else { return }
         speakerDownload = 0
-        notice = ""
+        speakerNotice = ""
         defer { speakerDownload = nil }
         do {
             try await speakerModel.download { fraction in Task { @MainActor [weak self] in
                 guard let self, let shown = self.speakerDownload else { return }
                 self.speakerDownload = max(shown, fraction)
             } }
-        } catch { notice = "The speaker model did not download. Check your connection and try again." }
+        } catch { speakerNotice = "The speaker model did not download. Check your connection and try again." }
         speakersReady = speakerModel.ready
     }
 
     func deleteSpeakers() {
-        do { try speakerModel.delete() } catch { notice = error.localizedDescription }
+        do { try speakerModel.delete() } catch { speakerNotice = error.localizedDescription }
         speakersReady = speakerModel.ready
     }
 }

@@ -88,9 +88,11 @@ memory.
 Notes (`notes/`) are recordings of up to two hours: a thought, or a meeting. The
 app writes a note to its database before the first sound, records in a
 microphone foreground service, and turns one recording after the other into
-text. A recording that was cut off is picked up at the next start. Notes are
-also offered from the dictations that read like one, such as "remind me to"
-(`NoteFinder.kt`: rules on the device, English only). Nothing becomes a note
+text. It reads them in parts of at most 20 seconds that end at a pause, so a
+dictation from the keyboard can go first (`SpeechTurns.kt`): the part it stops is
+read again after it. A recording that was cut off is picked up at the next start.
+Notes are also offered from the dictations that read like one, such as "remind me
+to" (`NoteFinder.kt`: rules on the device, English only). Nothing becomes a note
 without a tap on Keep.
 
 Speaker labels need one more model, which the person gets from a meeting's page:
@@ -288,6 +290,7 @@ time again. The session mixes with other apps and allows vibration; without that
 iOS mutes the vibration of every keyboard while a microphone is open.
 The keyboard vibrates through Core Haptics (`Keyboard/KeyHaptics.swift`), because
 iOS 27.3 drops the `UIFeedbackGenerator` taps of a keyboard extension on an iPhone.
+The strength of each kind of key is in `Shared/HapticStrength.swift`.
 ActivityKit lifecycle logic
 tracks the active flow and ends at completion, cancellation, failure, or expiry.
 The embedded ActivityConfiguration widget defines its display. Display on a

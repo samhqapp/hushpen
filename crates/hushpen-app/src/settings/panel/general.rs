@@ -21,7 +21,11 @@ pub fn start_hidden(page: &Page, cx: &mut App) -> AnyElement {
     page.toggle(
         "general.startHidden",
         "Start hidden",
-        "A start at login shows only the tray icon.",
+        if cfg!(target_os = "macos") {
+            "When Hushpen starts at login, it shows only its menu bar icon."
+        } else {
+            "When Hushpen starts at login, it shows only its tray icon."
+        },
         on,
         slots::HIDDEN,
         Settings::toggle_start_hidden,

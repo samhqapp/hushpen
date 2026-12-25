@@ -208,7 +208,7 @@ impl ModelRepository {
             std::fs::metadata(&partial).map_or(0, |metadata| metadata.len().min(pin.bytes));
         let free = model_files::free_bytes(&self.data).map_err(MobileError::failed)?;
         if !model_files::has_room(free, pin.bytes - existing) {
-            return Err(MobileError::failed(hushpen_core::error::MODEL_NO_SPACE));
+            return Err(MobileError::coded(hushpen_core::error::MODEL_NO_SPACE, ""));
         }
         let policy = Policy::model_download();
         let downloader = download::Downloader::new(policy, Box::new(UreqFetcher::new(&policy)));
@@ -233,9 +233,7 @@ impl ModelRepository {
                     }
                 },
             )
-            .map_err(|failure| {
-                MobileError::failed(format!("{}: {}", failure.code, failure.detail))
-            })?;
+            .map_err(|failure| MobileError::coded(failure.code, &failure.detail))?;
         Ok(outcome == download::Outcome::Done)
     }
 

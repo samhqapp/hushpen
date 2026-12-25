@@ -56,21 +56,14 @@ impl Onboarding {
     }
 
     pub(super) fn mic_changed(&mut self, cx: &mut Context<Self>) {
-        let (listed, none, loudest, listening) = {
+        // A missing microphone is not a lost permission: Home says so, and nothing reopens here.
+        let (loudest, listening) = {
             let mic = self.mic.read(cx);
             (
-                mic.listed(),
-                mic.devices().is_empty(),
                 mic.meter().into_iter().fold(0.0_f32, f32::max),
                 mic.state() == CaptureState::Listening,
             )
         };
-        if self.waiting_for_mic && listed {
-            self.waiting_for_mic = false;
-            if none {
-                self.reopen_for_repair(cx);
-            }
-        }
         if self.mic_test.phase == MicPhase::Listening {
             self.mic_test.peak = self.mic_test.peak.max(loudest);
             if !listening {

@@ -74,36 +74,39 @@ pub fn render(models: &Entity<Models>, window: &mut Window, cx: &mut App) -> Opt
             },
         )
     });
-    let facts = vec![
-        fact(
-            palette,
-            "languages",
-            "Languages",
-            languages_text(row.entry.languages).to_owned(),
-        ),
-        fact(
+    let mut facts = vec![fact(
+        palette,
+        "languages",
+        "Languages",
+        languages_text(row.entry.languages).to_owned(),
+    )];
+    // No benchmark page rates the speaker model, so its sheet claims no rating.
+    if row.entry.kind != ModelKind::Speakers {
+        facts.push(fact(
             palette,
             "accuracy",
             "Accuracy",
             info.as_ref().map(|i| scale(i.accuracy, ACCURACY)),
-        ),
-        fact(
+        ));
+        facts.push(fact(
             palette,
             "speed",
             "Speed",
             info.as_ref().map(|i| scale(i.speed, SPEED)),
-        ),
+        ));
+    }
+    facts.extend([
         fact(
             palette,
             "quantization",
-            "Quantization",
+            "Compression",
             info.as_ref().map(|i| quantization_text(&i.quantization)),
         ),
         fact(palette, "memory", "Memory", info.as_ref().map(memory_text)),
         fact(palette, "size", "Size on disk", size_text(row)),
         fact(palette, "license", "License", row.entry.license.clone()),
         fact(palette, "status", "Status", status),
-    ];
+    ]);
     let files = vec![
         source_row(palette, models, info.as_ref(), &focus.source),
         ui::fact_row(
@@ -125,7 +128,7 @@ pub fn render(models: &Entity<Models>, window: &mut Window, cx: &mut App) -> Opt
             palette,
             hook::id("models", "sheet.row.checksum"),
             hook::id("models", "sheet.checksum"),
-            "SHA-256",
+            "Checksum (SHA-256)",
             Some(checksum_text(row).replace('\n', ", ")),
             Some(sheet_button(
                 palette,

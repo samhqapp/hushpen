@@ -43,6 +43,10 @@ const WAIT_MS: u32 = 100;
 /// How often the default output is looked up, to follow a headset that connects.
 const DEVICE_POLL: Duration = Duration::from_secs(1);
 
+pub(super) fn supported() -> bool {
+    true
+}
+
 fn failed(error: windows::core::Error) -> CaptureError {
     CaptureError::unavailable(format!("the computer's sound: {error}"))
 }
@@ -232,8 +236,21 @@ fn packet_clock() -> u64 {
     (i128::from(count) * 10_000_000 / i128::from(frequency.max(1))) as u64
 }
 
+/// Opens the program's sound or the whole output on this thread, and records until `stop`.
+pub(super) fn record(
+    program: Option<u32>,
+    tx: &Sender<Msg>,
+    stop: &AtomicBool,
+    opened: &Sender<Result<Scope, CaptureError>>,
+) -> Result<(), CaptureError> {
+    let _com = Com::new()?;
+    let (stream, scope) = super::first_that_opens(program, open)?;
+    let _ = opened.send(Ok(scope));
+    run(stream, scope, tx, stop)
+}
+
 /// Sends every packet until `stop`. An output that goes away or changes is opened again.
-pub(super) fn run(
+fn run(
     mut stream: Stream,
     scope: Scope,
     tx: &Sender<Msg>,

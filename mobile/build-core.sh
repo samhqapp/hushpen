@@ -129,7 +129,7 @@ android() {
   # (`coreFor` in PhoneApplication.kt).
   # GGML_LLAMAFILE stays off: it saves another 18% on equal cores, but it gives every thread the same share of the
   # work, so the slow cores of a phone would hold up the fast ones.
-  # shortcut: chips since about 2022 also have i8mm; add a third library when one of them shows that it is worth 29 MB.
+  # shortcut: chips since about 2022 also have i8mm; add a third library when one of them shows that it is worth 39 MB.
   GGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16 cargo ndk -t arm64-v8a -P 29 --link-libcxx-shared -o "$out/android/arm82" \
     build --locked --profile arm82 --config 'profile.arm82.inherits="release"' -p hushpen-mobile --lib
   mv "$out/android/arm82/arm64-v8a/libhushpen_mobile.so" "$out/android/jniLibs/arm64-v8a/libhushpen_mobile_arm82.so"

@@ -1,6 +1,18 @@
 import Foundation
 import FoundationModels
 
+let systemModelName = "Apple's on-device AI model"
+
+/// Why Apple's model does not work here, and what to do. Nil when it works, also while Text Cleanup is off.
+@MainActor func systemModelProblem() -> String? {
+    switch SystemLanguageModel.default.availability {
+    case .available: nil
+    case .unavailable(.appleIntelligenceNotEnabled): "Turn on Apple Intelligence in the Settings app."
+    case .unavailable(.modelNotReady): "iOS is still downloading it. Try again later."
+    default: "This \(deviceKind) does not have it. Use a downloaded cleanup model."
+    }
+}
+
 final class NativeSystemLlm: SystemLlm, @unchecked Sendable {
     private let lock = NSLock()
     private var enabledValue: Bool

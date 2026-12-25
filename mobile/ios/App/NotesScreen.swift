@@ -14,10 +14,10 @@ struct NotesScreen: View {
 
     var body: some View {
         List {
-            if !notes.notice.isEmpty { Section { NoticeRow(text: notes.notice) } }
+            if !notes.notice.isEmpty { Section { NoticeRow(text: notes.notice) { notes.notice = "" } } }
             if !speechReady, notes.notes.contains(where: { $0.state == .waiting }) {
                 Section {
-                    Button(action: showModels) { RowTitle(title: "Get a speech model", symbol: "arrow.down.circle", detail: "Your recordings become text once you have one.") }
+                    Button(action: showModels) { RowTitle(title: "Download a speech model", symbol: "arrow.down.circle", detail: "Your recordings are transcribed after that.") }
                         .foregroundStyle(.primary)
                 }
             }
@@ -119,8 +119,8 @@ private struct NoteRow: View {
     @ViewBuilder private var status: some View {
         switch note.state {
         case .waiting where working: Text("Turning speech into text").font(.subheadline).foregroundStyle(.secondary)
-        case .waiting, .recording: Text("Waiting to become text").font(.subheadline).foregroundStyle(.secondary)
-        case .failed: Text("No text yet. Open to try again.").font(.subheadline).foregroundStyle(.orange)
+        case .waiting, .recording: Text("Not transcribed yet").font(.subheadline).foregroundStyle(.secondary)
+        case .failed: Text("Transcription failed. Open to try again.").font(.subheadline).foregroundStyle(.orange)
         case .done:
             if let line = snippet { Text(line).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
         }

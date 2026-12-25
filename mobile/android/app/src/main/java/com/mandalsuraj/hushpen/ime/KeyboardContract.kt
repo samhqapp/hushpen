@@ -22,6 +22,7 @@ data class KeyboardPrefs(
     val popups: Boolean = true,
     val autoCap: Boolean = true,
     val doubleSpace: Boolean = true,
+    val suggestions: Boolean = true,
     val capsLock: Boolean = true,
     val trackpad: Boolean = true,
     val numberHints: Boolean = false,
@@ -73,6 +74,7 @@ data class KeyboardPrefs(
         .putBoolean("kb.popups", popups)
         .putBoolean("kb.autoCap", autoCap)
         .putBoolean("kb.doubleSpace", doubleSpace)
+        .putBoolean("kb.suggestions", suggestions)
         .putBoolean("kb.capsLock", capsLock)
         .putBoolean("kb.trackpad", trackpad)
         .putBoolean("kb.numberHints", numberHints)
@@ -132,6 +134,7 @@ data class KeyboardPrefs(
                 popups = flag("kb.popups", d.popups),
                 autoCap = flag("kb.autoCap", d.autoCap),
                 doubleSpace = flag("kb.doubleSpace", d.doubleSpace),
+                suggestions = flag("kb.suggestions", d.suggestions),
                 capsLock = flag("kb.capsLock", d.capsLock),
                 trackpad = flag("kb.trackpad", d.trackpad),
                 numberHints = flag("kb.numberHints", d.numberHints),
@@ -248,6 +251,10 @@ class KeyboardActions(
     val openSettings: () -> Unit,
     val openApp: () -> Unit,
     val pad: (PadKey) -> Unit = {},
+    /** Leaves the keyboard too, for the app's Models page. */
+    val openModels: () -> Unit = {},
+    /** A tapped suggestion takes the place of the word at the cursor. */
+    val pickWord: (String) -> Unit = {},
 ) {
     /** The same keys, typing into a search field of the keyboard. The editor stays as it is. */
     fun into(field: () -> String, change: (String) -> Unit, done: () -> Unit) = KeyboardActions(
@@ -264,5 +271,6 @@ class KeyboardActions(
         openSettings = openSettings,
         openApp = openApp,
         pad = { if (it == PadKey.Hide) pad(it) },
+        openModels = openModels,
     )
 }

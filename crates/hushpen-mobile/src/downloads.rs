@@ -67,7 +67,7 @@ impl Downloads {
         let needed: u64 = missing.iter().map(|file| file.bytes).sum();
         let free = model_files::free_bytes(data).map_err(MobileError::failed)?;
         if !model_files::has_room(free, needed) {
-            return Err(MobileError::failed(hushpen_core::error::MODEL_NO_SPACE));
+            return Err(MobileError::coded(hushpen_core::error::MODEL_NO_SPACE, ""));
         }
         let mut before = total - needed;
         let policy = Policy::model_download();
@@ -95,9 +95,7 @@ impl Downloads {
                         }
                     },
                 )
-                .map_err(|failure| {
-                    MobileError::failed(format!("{}: {}", failure.code, failure.detail))
-                })?;
+                .map_err(|failure| MobileError::coded(failure.code, &failure.detail))?;
             if outcome != download::Outcome::Done {
                 return Ok(false);
             }

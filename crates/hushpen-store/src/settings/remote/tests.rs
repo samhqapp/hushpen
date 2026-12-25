@@ -1,13 +1,12 @@
 use super::*;
 use crate::secrets::Secrets;
 
-fn phone() -> RemoteDevice {
+fn server() -> RemoteDevice {
     RemoteDevice {
         device: Device {
             id: "pixel".into(),
-            name: "Pixel 10".into(),
-            kind: DeviceKind::Phone,
-            os: Os::Android,
+            name: "Lab server".into(),
+            os: Os::Linux,
             serves: Serves {
                 speech: true,
                 cleanup: true,
@@ -159,7 +158,7 @@ fn devices_routes_and_private_identity_survive_a_restart() {
     let settings = SettingsStore::open(root.path()).unwrap();
     let mut remote = RemoteSettings {
         enabled: true,
-        devices: vec![phone()],
+        devices: vec![server()],
         ..RemoteSettings::default()
     };
     remote.routes.speech = vec![THIS_COMPUTER.into(), "pixel".into(), "pixel".into()];
@@ -176,7 +175,7 @@ fn devices_routes_and_private_identity_survive_a_restart() {
     let settings = SettingsStore::open(root.path()).unwrap();
     let remote = settings.remote();
     assert!(remote.enabled);
-    assert_eq!(remote.devices, [phone()]);
+    assert_eq!(remote.devices, [server()]);
     assert_eq!(remote.routes.speech, [THIS_COMPUTER, "pixel"]);
     assert_eq!(remote.routes.cleanup, ["pixel"]);
     let secrets = Secrets::open(root.path()).unwrap();
@@ -213,7 +212,7 @@ fn devices_routes_and_private_identity_survive_a_restart() {
 
 #[test]
 fn each_transport_and_platform_rule_round_trips_and_unsupported_rules_are_refused() {
-    let mut device = phone();
+    let mut device = server();
     for transport in [
         Transport::Lan,
         Transport::Tailscale,
@@ -232,7 +231,7 @@ fn each_transport_and_platform_rule_round_trips_and_unsupported_rules_are_refuse
         (Os::Mac, UnloadRule::KeepLoaded),
         (Os::Windows, UnloadRule::AfterIdle(5)),
         (Os::Linux, UnloadRule::WhenMemoryLow),
-        (Os::Ios, UnloadRule::WhileServerModeOpen),
+        (Os::Ios, UnloadRule::KeepLoaded),
     ] {
         device.device.os = os;
         device.unload_rule = rule;
@@ -241,8 +240,64 @@ fn each_transport_and_platform_rule_round_trips_and_unsupported_rules_are_refuse
             Some(device.clone())
         );
     }
-    device.unload_rule = UnloadRule::KeepLoaded;
+    device.unload_rule = UnloadRule::WhenMemoryLow;
     assert_eq!(RemoteDevice::from_json(&device.to_json()), None);
+}
+
+#[test]
+fn a_stored_phone_leaves_with_its_routes_and_the_rest_of_the_file_still_opens() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("settings.json");
+    let phone = |id: &str, name: &str, os: &str, rule: &str| {
+        let mut value = server().to_json();
+        value["id"] = json!(id);
+        value["name"] = json!(name);
+        value["kind"] = json!("phone");
+        value["os"] = json!(os);
+        value["unloadRule"] = json!({"kind": rule});
+        value
+    };
+    let mut desk = server().to_json();
+    desk["id"] = json!("desk");
+    desk["unloadRule"] = json!({"kind": "whileServerModeOpen"});
+    std::fs::write(
+        &path,
+        json!({"schemaVersion": 10, "values": {
+            "audio.inputGain": 1.25,
+            "remote.enabled": true,
+            "remote.devices": [
+                phone("iphone", "My iPhone", "ios", "whileServerModeOpen"),
+                desk,
+                phone("pixel", "Pixel 10", "android", "keepLoaded"),
+            ],
+            "remote.routes": {"speech": ["iphone", "desk"], "cleanup": ["pixel", "iphone"]},
+        }})
+        .to_string(),
+    )
+    .unwrap();
+
+    for _ in 0..2 {
+        let settings = SettingsStore::open(root.path()).unwrap();
+        let remote = settings.remote();
+        assert!(remote.enabled);
+        assert_eq!(settings.get("audio.inputGain"), Some(json!(1.25)));
+        assert_eq!(remote.devices.len(), 1);
+        assert_eq!(remote.devices[0].device.id, "desk");
+        assert_eq!(remote.devices[0].unload_rule, UnloadRule::KeepLoaded);
+        assert_eq!(remote.routes.speech, ["desk"]);
+        // Only phones cleaned up, so this computer does again.
+        assert_eq!(remote.routes.cleanup, [THIS_COMPUTER]);
+        assert_eq!(
+            settings.get("remote.removedPhones"),
+            Some(json!(["My iPhone", "Pixel 10"]))
+        );
+    }
+    let settings = SettingsStore::open(root.path()).unwrap();
+    settings
+        .set_internal("remote.removedPhones", json!([]))
+        .unwrap();
+    let reopened = SettingsStore::open(root.path()).unwrap();
+    assert_eq!(reopened.get("remote.removedPhones"), Some(json!([])));
 }
 
 #[test]
@@ -251,7 +306,7 @@ fn an_invalid_device_change_keeps_existing_pins_and_routes() {
     let settings = SettingsStore::open(root.path()).unwrap();
     let valid = RemoteSettings {
         enabled: true,
-        devices: vec![phone()],
+        devices: vec![server()],
         ..RemoteSettings::default()
     };
     settings.set_remote(&valid).unwrap();
@@ -277,9 +332,9 @@ fn an_invalid_device_change_keeps_existing_pins_and_routes() {
     for address in ["100.64.0.1:6745", "pixel.tailnet.ts.net:6745", "[::1]:6745"] {
         assert!(valid_address(address), "{address}");
     }
-    let duplicate = json!([phone().to_json(), phone().to_json()]);
+    let duplicate = json!([server().to_json(), server().to_json()]);
     assert!(settings.set("remote.devices", duplicate).is_err());
-    let mut json = phone().to_json();
+    let mut json = server().to_json();
     json["os"] = json!("unknown");
     assert!(
         settings
@@ -328,7 +383,7 @@ fn an_explicit_empty_route_survives_restart_and_remote_mode_changes() {
 
 #[test]
 fn public_device_json_drops_private_fields_and_routes_drop_unknown_or_unsupported_devices() {
-    let mut device = phone();
+    let mut device = server();
     device.device.serves.cleanup = false;
     let mut value = device.to_json();
     value["privateKey"] = json!("must not be saved");
