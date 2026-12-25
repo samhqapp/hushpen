@@ -138,6 +138,26 @@ fn settings_id(name: &str) -> SharedString {
     hook::id("settings", name)
 }
 
+/// The button of a notice about a missing permission.
+fn open_permissions(page: &Page, id: &str) -> AnyElement {
+    let settings = page.settings.clone();
+    ui::button(
+        page.palette,
+        settings_id(id),
+        "Open Permissions",
+        Kind::Plain,
+        Some(&page.focus[slots::PERMISSIONS]),
+        true,
+        move |window, cx| {
+            settings.update(cx, |me, cx| {
+                me.search_for("", window, cx);
+                me.open_page(SettingsPage::Permissions, cx);
+            })
+        },
+    )
+    .into_any_element()
+}
+
 /// The rows of the Read aloud page, drawn by Read aloud itself so the Manual view shows the
 /// same voice. Preview carries the last error of a read.
 fn read_aloud_rows(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
@@ -148,6 +168,7 @@ fn read_aloud_rows(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
     let palette = page.palette;
     match row {
         RowId::Voice => crate::read_aloud::panel::voice_rows(palette, &read, SCOPE, cx),
+        RowId::Blend => crate::read_aloud::panel::blend_rows(palette, &read, SCOPE, cx),
         RowId::ReadSpeed => vec![crate::read_aloud::panel::speed_row(
             palette, &read, SCOPE, cx,
         )],
@@ -166,6 +187,15 @@ fn read_aloud_rows(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
 /// The lines a row draws: none when it does not apply, such as the endpoint fields while AI
 /// cleanup runs on this computer.
 fn rows_of(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
+    let on = |key: &str| page.settings.read(cx).stored_bool(key);
+    let applies = match row {
+        RowId::FlowBarIdle | RowId::FlowBarPosition => on("overlay.enabled"),
+        RowId::CueVolume => on("audio.cueSounds"),
+        _ => true,
+    };
+    if !applies {
+        return Vec::new();
+    }
     match row {
         RowId::LaunchAtLogin => vec![general::launch_at_login(page, cx)],
         RowId::StartHidden => vec![general::start_hidden(page, cx)],
@@ -180,9 +210,16 @@ fn rows_of(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
         RowId::ResetShortcuts => shortcuts::reset(page, cx),
         RowId::Microphone => {
             let mic = page.settings.read(cx).mic.clone();
-            crate::mic::panel::rows(&mic, cx)
+            let denied = mic
+                .read(cx)
+                .notice()
+                .is_some_and(|notice| notice.code == hushpen_core::error::MIC_PERMISSION);
+            let button = denied.then(|| open_permissions(page, "mic.permissions"));
+            crate::mic::panel::rows(&mic, button, cx)
         }
-        RowId::Voice | RowId::ReadSpeed | RowId::ReadPreview => read_aloud_rows(row, page, cx),
+        RowId::Voice | RowId::ReadSpeed | RowId::ReadPreview | RowId::Blend => {
+            read_aloud_rows(row, page, cx)
+        }
         RowId::InputGain => vec![audio::input_gain(page, cx)],
         RowId::Enhance => vec![audio::enhance(page, cx)],
         RowId::MuteOutput => vec![audio::mute_output(page, cx)],
@@ -193,6 +230,7 @@ fn rows_of(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
         RowId::SpokenPunctuation => vec![cleanup::spoken_punctuation(page, cx)],
         RowId::AiCleanup => vec![cleanup::ai_cleanup(page, cx)],
         RowId::AiSource => vec![cleanup::ai_source(page, cx)],
+        RowId::AiWhere => vec![cleanup::ai_where(page, cx)],
         RowId::AiModel => cleanup::ai_model(page, cx),
         RowId::EndpointPreset => endpoint::preset(page, cx),
         RowId::EndpointUrl => endpoint::url(page, cx),
@@ -241,7 +279,11 @@ pub(crate) fn model_controls(
     let notice = me.notice.clone();
     let mut rows: Vec<_> = ROWS
         .iter()
-        .filter(|meta| meta.id.destination() == Some(view))
+        .filter(|meta| {
+            // The cleanup model shows on the Cleanup page and among the models.
+            meta.id.destination() == Some(view)
+                || (view == crate::views::View::Models && meta.id == RowId::AiModel)
+        })
         .filter(|meta| {
             !memory_already_visible || !matches!(meta.id, RowId::IdlePolicy | RowId::IdleMinutes)
         })
@@ -259,9 +301,9 @@ pub(crate) fn model_controls(
         ));
     }
     let title = if view == crate::views::View::Models {
-        "Local models"
+        "Models on this computer"
     } else {
-        "Cleanup source"
+        "AI cleanup"
     };
     (!rows.is_empty()).then(|| {
         ui::titled_section(
@@ -315,6 +357,8 @@ pub fn render(
             }
         }
     }
+    // The rows few people change, folded at the bottom of the page. A search shows them in place.
+    let mut advanced = Vec::new();
     for section in Section::ALL {
         if !searching && section.page() != shown_page {
             continue;
@@ -322,6 +366,11 @@ pub fn render(
         let mut rows = Vec::new();
         for meta in ROWS.iter().filter(|meta| meta.section == section) {
             if visible.contains(&meta.id) && meta.id.destination().is_none() {
+                let rows = if meta.id.advanced() && !searching {
+                    &mut advanced
+                } else {
+                    &mut rows
+                };
                 let mut lines = rows_of(meta.id, &page, cx);
                 if reveal == Some(meta.id) && !lines.is_empty() {
                     let first = lines.remove(0);
@@ -342,6 +391,17 @@ pub fn render(
             let titled = searching || section.title() != shown_page.title();
             sections.push(section_of(palette, section, rows, titled, link.flatten()));
         }
+    }
+    if !advanced.is_empty() {
+        let toggle = settings.clone();
+        sections.push(ui::advanced(
+            palette,
+            settings_id("advanced.rows"),
+            settings.read(cx).storage.advanced_open(shown_page.key()),
+            &page.focus[slots::ADVANCED],
+            advanced,
+            move |cx| toggle.update(cx, |me, cx| me.toggle_advanced(cx)),
+        ));
     }
     let permissions = settings
         .read(cx)

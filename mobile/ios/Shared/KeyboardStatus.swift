@@ -36,6 +36,8 @@ enum KeyboardSetting {
     static let correctionKey = "keyboardCorrection"
     static let gifsKey = "gifSearch"
     static let gifsNotice = "Shows GIFs from KLIPY. KLIPY gets your search words, your network address and which GIFs you look at, and may use them for ads. Nothing is sent while this is off."
+    /// A keyboard without Full Access cannot open Settings, so its texts give the whole way.
+    static let accessPath = "Settings > General > Keyboard > Keyboards > Hushpen > Allow Full Access"
     static let readyMinutesKey = "readyMinutes"
     /// Opens the app on its Settings page.
     static let page = URL(string: "hushpen://settings")!

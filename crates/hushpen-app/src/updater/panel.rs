@@ -138,7 +138,7 @@ pub fn banner(updater: &Entity<Updater>, cx: &mut App) -> Option<AnyElement> {
         ),
         BannerKind::Notice => (
             format!("Version {version} is available"),
-            "Your installer owns updates. The release page has the download.".to_owned(),
+            "Hushpen cannot update this install. Get it from the release page.".to_owned(),
             vec![
                 not_now,
                 primary("banner.notes", "Open release page", Updater::open_notes),

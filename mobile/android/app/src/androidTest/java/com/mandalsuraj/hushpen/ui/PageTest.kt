@@ -40,6 +40,18 @@ class PageTest {
         compose.runOnIdle { assertEquals(1, taps) }
     }
 
+    @Test fun aClosedSectionOpensInPlaceAndASearchFindsItsRows() {
+        val page = sections { advanced { button("Rare") { taps++ } } }
+        compose.setContent { HushpenTheme { ListScreen("Page", { }) { page.forEach { ListGroup(it) } } } }
+        compose.onNodeWithText("Rare").assertDoesNotExist()
+        compose.onNodeWithText(Advanced).performClick()
+        compose.onNodeWithText("Rare").performClick()
+        compose.runOnIdle { assertEquals(1, taps) }
+        compose.onNodeWithText(Advanced).performClick()
+        compose.onNodeWithText("Rare").assertDoesNotExist()
+        assertEquals(false, page.single().matching("rare")?.collapsed)
+    }
+
     @Test fun aTapOnTheOpenTabGoesToTheTop() {
         val tabs = listOf("One", "Two").map { TabItem(it, R.drawable.f7_clock, R.drawable.f7_clock, chosen = it == "One") { } }
         compose.setContent { HushpenTheme { AppFrame(tabs, tabBar = true) { Rows(onBack = null) } } }

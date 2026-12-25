@@ -34,10 +34,10 @@ enum FlowSessionError: LocalizedError {
         switch self {
         case .unavailable: "Allow Full Access for the Hushpen keyboard."
         case .invalidURL: "This dictation link is not valid."
-        case .stale: "This dictation session has ended. Start again from the keyboard."
-        case .wrongState: "This dictation session is no longer waiting."
+        case .stale: "This dictation has ended. Start again from the keyboard."
+        case .wrongState: "This dictation was already started or ended. Start again from the keyboard."
         case .invalidText: "The dictation text is empty or too long."
-        case .damaged: "The dictation session could not be read. Start again from the keyboard."
+        case .damaged: "The dictation could not be read. Start again from the keyboard."
         }
     }
 }

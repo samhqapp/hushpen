@@ -25,9 +25,9 @@ const ANIMATION_KEY: &str = "about.animation";
 
 /// The line under the name.
 pub const TAGLINE: &str = if matches!(hushpen_core::os::Os::current(), hushpen_core::os::Os::Mac) {
-    "Private dictation that stays on this Mac"
+    "Dictation that runs on this Mac"
 } else {
-    "Private dictation that stays on this computer"
+    "Dictation that runs on this computer"
 };
 
 /// The footer line.

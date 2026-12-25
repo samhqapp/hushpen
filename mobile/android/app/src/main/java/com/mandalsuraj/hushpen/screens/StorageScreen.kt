@@ -93,7 +93,7 @@ fun StorageScreen(model: StorageViewModel, onBack: (() -> Unit)?) {
                 )
             }
             if (visible.isNotEmpty()) item(key = "note") {
-                GroupFooter("Models download again when you choose them. History, audio and clipboard items are gone for good.", Modifier.padding(horizontal = LocalPageFrame.current.side))
+                GroupFooter("You can download models again. Deleted history, audio and clipboard items cannot be restored.", Modifier.padding(horizontal = LocalPageFrame.current.side))
             }
         }
     }

@@ -4,6 +4,7 @@
 use super::{Menu, ReadAloud, weight_position};
 use crate::hook;
 use crate::theme::{self, Palette, radius, size, space};
+use crate::tts_host::VoiceModel;
 use crate::ui::{self, Kind, Notice};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::input::Textarea;
@@ -13,6 +14,7 @@ use gpui_kit::{
 };
 use hushpen_core::kokoro::search::{self as voice_search, Query};
 use hushpen_core::kokoro::{KokoroVoice, MIX_MAX_VOICES, VOICES};
+use hushpen_core::phonon::{self, PhononVoice};
 use hushpen_speech::{MAX_SPEED, MIN_SPEED};
 
 /// The hook scope of the Manual view.
@@ -22,7 +24,18 @@ pub fn render(read: &Entity<ReadAloud>, cx: &mut App) -> impl IntoElement + use<
     let palette = theme::palette(cx);
     let mut rows = voice_rows(palette, read, SCOPE, cx);
     rows.push(speed_row(palette, read, SCOPE, cx));
-    rows.push(format_row(palette, read, cx));
+    let mut advanced = blend_rows(palette, read, SCOPE, cx);
+    advanced.push(format_row(palette, read, cx));
+    let toggle = read.clone();
+    let view = read.read(cx);
+    let advanced = ui::advanced(
+        palette,
+        hook::id(SCOPE, "advanced"),
+        view.advanced_open(),
+        &view.focus.advanced,
+        advanced,
+        move |cx| toggle.update(cx, |read, cx| read.toggle_advanced(cx)),
+    );
     let mut page = div()
         .flex()
         .flex_col()
@@ -40,14 +53,15 @@ pub fn render(read: &Entity<ReadAloud>, cx: &mut App) -> impl IntoElement + use<
             palette,
             hook::id(SCOPE, "voice.heading"),
             "Voice",
-            ui::group(hook::id(SCOPE, "voice"), palette, rows),
+            ui::group(hook::id(SCOPE, "voice.group"), palette, rows),
             None,
         ));
     let notices = notice_rows(palette, read, SCOPE, cx);
     if !notices.is_empty() {
         page = page.child(ui::group(hook::id(SCOPE, "notices"), palette, notices));
     }
-    page
+    // The same gap above Advanced as on the pages of Settings.
+    page.child(div().pt(px(space::XXL - space::MD)).child(advanced))
 }
 
 /// The last error and the last export, each a row.
@@ -131,8 +145,7 @@ fn text_group(palette: Palette, read: &Entity<ReadAloud>, cx: &App) -> impl Into
     )
 }
 
-/// Why Kokoro cannot speak with a way to Models, the voice, then the blend: the weight of the
-/// voice, each voice blended in with its weight, and Add Voice.
+/// Why the voice model cannot speak, with a way out, then the model and its voice.
 pub fn voice_rows(
     palette: Palette,
     read: &Entity<ReadAloud>,
@@ -142,32 +155,186 @@ pub fn voice_rows(
     let view = read.read(cx);
     let mut rows = Vec::new();
     if let Some(why) = view.unavailable() {
-        let button = view.needs_model().then(|| {
+        let needs_model = view.needs_model();
+        let (id, label) = match (needs_model, view.updating()) {
+            (true, true) => ("models", "Open Models"),
+            (true, false) => ("models", "Download in Models"),
+            (false, _) => ("retry", "Try Again"),
+        };
+        let button = {
             let read = read.clone();
             ui::button(
                 palette,
-                hook::id(scope, "models"),
-                if view.updating() {
-                    "Open Models"
-                } else {
-                    "Download in Models"
-                },
+                hook::id(scope, id),
+                label,
                 Kind::Plain,
                 Some(&view.focus.models),
                 true,
                 move |_: &mut Window, cx: &mut App| {
-                    read.update(cx, |read, cx| read.open_models(cx))
+                    read.update(cx, |read, cx| {
+                        if needs_model {
+                            read.open_models(cx);
+                        } else {
+                            read.refresh(cx);
+                        }
+                    })
                 },
             )
-            .into_any_element()
-        });
+        };
         rows.push(ui::notice_row(
             palette,
             hook::id(scope, "unavailable"),
             why,
             Notice::Alert,
-            button,
+            Some(button.into_any_element()),
         ));
+    }
+    let model = view.model();
+    let menu = (view.menu() == Some(Menu::Model)).then(|| model_menu(read, scope, model, view));
+    rows.push(ui::labeled_row(
+        palette,
+        hook::id(scope, "model.row"),
+        "Voice model",
+        Some(model_detail(model).to_owned()),
+        ui::pop_up(
+            palette,
+            ui::PopUp {
+                id: hook::id(scope, "model"),
+                label: "Voice model",
+                current: model.name().to_owned(),
+                enabled: true,
+                focus: &view.focus.model,
+                menu,
+            },
+            toggle(read, Menu::Model),
+        ),
+    ));
+    let open = view.menu() == Some(Menu::Voice);
+    let (current, group, menu) = match model {
+        VoiceModel::Kokoro => {
+            let voice = view.voice();
+            let options = &view.focus.options;
+            let menu = open.then(|| voice_menu(read, scope, Menu::Voice, voice, &[], options));
+            // The rows of the mix sit under Advanced, so the voice says that it is mixed.
+            let detail = match view.mix().filter(|_| !view.blend().is_empty()) {
+                Some(mix) => {
+                    let parts: Vec<_> = mix
+                        .parts
+                        .iter()
+                        .map(|(each, share)| format!("{} {share}%", each.name()))
+                        .collect();
+                    format!("Mixed: {}", parts.join(", "))
+                }
+                None => voice.group().to_owned(),
+            };
+            (voice.name(), detail, menu)
+        }
+        VoiceModel::Phonon => {
+            let voice = view.phonon_voice();
+            let menu = open.then(|| phonon_menu(read, scope, voice, &view.focus.options));
+            (voice.name.to_owned(), voice.group.to_owned(), menu)
+        }
+    };
+    rows.push(ui::labeled_row(
+        palette,
+        hook::id(scope, "voice.row"),
+        "Voice",
+        Some(group),
+        ui::pop_up(
+            palette,
+            ui::PopUp {
+                id: hook::id(scope, "voice"),
+                label: "Voice",
+                current,
+                enabled: true,
+                focus: &view.focus.voice,
+                menu,
+            },
+            toggle(read, Menu::Voice),
+        ),
+    ));
+    rows
+}
+
+/// What sets the two voice models apart, in one line.
+fn model_detail(model: VoiceModel) -> &'static str {
+    match model {
+        VoiceModel::Kokoro => "Voices can be mixed",
+        VoiceModel::Phonon => "Smaller download, uses less memory",
+    }
+}
+
+fn model_menu(
+    read: &Entity<ReadAloud>,
+    scope: &str,
+    chosen: VoiceModel,
+    view: &ReadAloud,
+) -> ui::Menu {
+    let close = read.clone();
+    let list = ui::Menu::new(hook::id(scope, "model.list"), move |cx| {
+        close.update(cx, |read, cx| read.close_menu(cx))
+    });
+    VoiceModel::ALL
+        .into_iter()
+        .zip(&view.focus.options)
+        .fold(list, |list, (model, focus)| {
+            let read = read.clone();
+            list.option(
+                hook::id(scope, &format!("model.option.{}", model.key())),
+                model.name(),
+                Some(model_detail(model).to_owned()),
+                model == chosen,
+                focus,
+                move |_, cx| {
+                    // Each key is one the setting takes.
+                    let _ = read.update(cx, |read, cx| read.set_model(model.key(), cx));
+                },
+            )
+        })
+}
+
+fn phonon_menu(
+    read: &Entity<ReadAloud>,
+    scope: &str,
+    chosen: &PhononVoice,
+    focus: &[FocusHandle],
+) -> ui::Menu {
+    let close = read.clone();
+    let list = ui::Menu::new(hook::id(scope, "voice.list"), move |cx| {
+        close.update(cx, |read, cx| read.close_menu(cx))
+    });
+    phonon::VOICES
+        .iter()
+        .zip(focus)
+        .enumerate()
+        .fold(list, |list, (index, (voice, focus))| {
+            let read = read.clone();
+            list.option(
+                hook::indexed(scope, "voice.option", index),
+                voice.name,
+                Some(voice.group.to_owned()),
+                voice == chosen,
+                focus,
+                move |_, cx| {
+                    // Each id comes from the voices the setter checks against.
+                    let _ = read.update(cx, |read, cx| read.set_voice(voice.id, cx));
+                },
+            )
+        })
+}
+
+/// The mix of Kokoro voices: the weight of the voice, each voice mixed in with its weight, and
+/// Add Voice. Phonon has none.
+pub fn blend_rows(
+    palette: Palette,
+    read: &Entity<ReadAloud>,
+    scope: &str,
+    cx: &App,
+) -> Vec<AnyElement> {
+    let view = read.read(cx);
+    let mut rows = Vec::new();
+    if view.model() != VoiceModel::Kokoro {
+        return rows;
     }
     let voice = view.voice();
     let blend = view.blend();
@@ -178,26 +345,6 @@ pub fn voice_rows(
             .and_then(|parts| parts.iter().find(|(each, _)| *each == of))
             .map_or(100, |(_, share)| *share)
     };
-    let menu = (view.menu() == Some(Menu::Voice))
-        .then(|| voice_menu(read, scope, Menu::Voice, voice, &[], &view.focus.options));
-    rows.push(ui::labeled_row(
-        palette,
-        hook::id(scope, "voice.row"),
-        "Voice",
-        Some(voice.group().to_owned()),
-        ui::pop_up(
-            palette,
-            ui::PopUp {
-                id: hook::id(scope, "voice"),
-                label: "Voice",
-                current: voice.name(),
-                enabled: true,
-                focus: &view.focus.voice,
-                menu,
-            },
-            toggle(read, Menu::Voice),
-        ),
-    ));
     if !blend.is_empty() {
         let weight = view.weight();
         rows.push(ui::slider_row(
@@ -205,7 +352,7 @@ pub fn voice_rows(
             &format!("{} is {}% of the voice", voice.name(), share_of(voice)),
             ui::Slider {
                 id: hook::id(scope, "weight"),
-                label: "Weight",
+                label: "Amount",
                 position: weight_position(weight),
                 reading: format!("{weight}"),
                 focus: &view.focus.weight,
@@ -251,7 +398,7 @@ pub fn voice_rows(
                 palette,
                 ui::PopUp {
                     id: hook::indexed(scope, "blend", index),
-                    label: "Blend with",
+                    label: "Mix with",
                     current: each.name(),
                     enabled: true,
                     focus: pick,
@@ -271,7 +418,7 @@ pub fn voice_rows(
         rows.push(ui::labeled_row(
             palette,
             hook::indexed(scope, "blend.row", index),
-            "Blend with",
+            "Mix with",
             Some(each.group().to_owned()),
             controls,
         ));
@@ -280,7 +427,7 @@ pub fn voice_rows(
             &format!("{} is {}% of the voice", each.name(), share_of(each)),
             ui::Slider {
                 id: hook::indexed(scope, "blendWeight", index),
-                label: "Weight",
+                label: "Amount",
                 position: weight_position(*weight),
                 reading: format!("{weight}"),
                 focus: slider,
@@ -299,12 +446,11 @@ pub fn voice_rows(
     rows.push(ui::labeled_row(
         palette,
         hook::id(scope, "add.row"),
-        "Blend voices",
+        "Mix voices",
         Some(match more {
-            0 => "The blend is full".to_owned(),
-            _ if blend.is_empty() => format!("Mix up to {more} more voices into this one"),
-            1 => "1 more voice fits".to_owned(),
-            _ => format!("{more} more voices fit"),
+            0 => format!("{MIX_MAX_VOICES} voices is the most a mix can have"),
+            1 => "You can add 1 more voice".to_owned(),
+            _ => format!("You can add {more} more voices"),
         }),
         ui::button(
             palette,
@@ -369,7 +515,7 @@ pub fn preview_row(
         Some(if previewing {
             "Playing\u{2026}".to_owned()
         } else {
-            "Hear the voice and the speed as they are set".to_owned()
+            "Reads a short sample with this voice and speed".to_owned()
         }),
         ui::button(
             palette,
@@ -407,7 +553,7 @@ fn format_row(palette: Palette, read: &Entity<ReadAloud>, cx: &App) -> AnyElemen
         palette,
         hook::id(SCOPE, "format.row"),
         "Format",
-        Some("For Export Audio".to_owned()),
+        Some("The file type Export Audio saves".to_owned()),
         ui::pop_up(
             palette,
             ui::PopUp {

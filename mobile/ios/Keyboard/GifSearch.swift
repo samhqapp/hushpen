@@ -24,7 +24,7 @@ enum GifError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .unreachable: "KLIPY did not answer. Check your connection."
+        case .unreachable: "The GIF service did not answer. Check your connection."
         case .refused: "GIF search is not available right now."
         case .failed: "The GIFs did not load."
         case let .busy(seconds): "Too many searches. Try again in \(seconds < 90 ? "\(seconds) seconds" : "\((seconds + 59) / 60) minutes")."

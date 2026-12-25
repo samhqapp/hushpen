@@ -206,6 +206,29 @@ final class AppTests: XCTestCase {
         XCTAssertFalse(phone.nativeSystem.enabled)
     }
 
+    func testDamagedSettingsAreKeptAndTheAppStartsWithTheDefaults() async throws {
+        let config = folder.appendingPathComponent("damaged-settings/config", isDirectory: true)
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        let damaged = Data("{\"speechModel\":".utf8)
+        try damaged.write(to: config.appendingPathComponent("phone.json"))
+        for first in [true, false] {
+            let phone = try await Task.detached { try PhoneRepository(data: config.deletingLastPathComponent()) }.value
+            defer { phone.engine.shutdown(); phone.localCleanup.shutdown() }
+            XCTAssertEqual(phone.settingsDamaged, first, "the message shows once")
+            XCTAssertEqual(phone.selectedModel, "")
+            let kept = try FileManager.default.contentsOfDirectory(at: config, includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasPrefix("phone-damaged-") }
+            XCTAssertEqual(try kept.map { try Data(contentsOf: $0) }, [damaged], "nothing is deleted")
+        }
+    }
+
+    func testOnlyAShorterHistoryAsksBeforeItDeletes() {
+        XCTAssertTrue(HistoryModel.deletesMore(30, than: 0), "zero keeps everything")
+        XCTAssertTrue(HistoryModel.deletesMore(30, than: 90))
+        XCTAssertFalse(HistoryModel.deletesMore(90, than: 30))
+        XCTAssertFalse(HistoryModel.deletesMore(0, than: 30))
+        XCTAssertFalse(HistoryModel.deletesMore(30, than: 30))
+    }
+
     func testSavedCleanupOutsideTheMemoryGateDoesNotBlockStartup() async throws {
         for memory: UInt64 in [0, 3_000_000_000, 6_000_000_000] {
             let root = folder.appendingPathComponent("memory-\(memory)", isDirectory: true)
@@ -241,10 +264,11 @@ final class AppTests: XCTestCase {
 
     func testKeyboardNoticesUsePlainWordsForEveryFailure() {
         XCTAssertEqual(keyboardNotice("ENGINE_NO_SPEECH"), "No speech heard")
-        XCTAssertEqual(keyboardNotice("ENGINE_CRASHED"), "Transcription failed. Open Hushpen to retry.")
+        XCTAssertEqual(keyboardNotice("ENGINE_CRASHED"), "Transcription failed. Dictate again.")
         XCTAssertEqual(keyboardNotice("ENGINE_NO_MODEL"), "Download a speech model in Hushpen.")
         XCTAssertEqual(keyboardNotice("CAPTURE_FAILED"), "Microphone stopped. Try again.")
-        XCTAssertEqual(keyboardNotice("BACKGROUND_TIME"), "Hushpen ran out of time. Try again.")
+        XCTAssertEqual(keyboardNotice("BACKGROUND_TIME"), "iOS stopped Hushpen before the text was ready. Try again.")
+        XCTAssertEqual(keyboardNotice("MICROPHONE_OFF"), "The microphone is off for Hushpen. Open Hushpen to allow it.")
         XCTAssertEqual(keyboardNotice("anything else"), "Dictation failed. Try again.")
     }
 

@@ -210,7 +210,9 @@ impl Devices {
             add_route_menu: None,
             context_menu: None,
             focus: focus::Focus::default(),
-            host: cx.new(|cx| InputState::new(window, cx).placeholder("build-box.lan")),
+            host: cx.new(|cx| {
+                InputState::new(window, cx).placeholder("server.example.com or 192.168.1.20")
+            }),
             search: cx.new(|cx| InputState::new(window, cx).placeholder("Search")),
             visible: false,
             reprobe: None,
@@ -1047,6 +1049,8 @@ impl Devices {
             }
         }
         next.devices.push(device);
+        // Someone who adds a device wants to use it.
+        next.enabled = true;
         self.save(next, cx)?;
         self.busy = false;
         self.close(cx);

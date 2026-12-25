@@ -81,7 +81,7 @@ pub fn render(about: &Entity<About>, cx: &mut App) -> impl IntoElement + use<> {
             palette,
             hook::id("about", "animation"),
             "Animation",
-            "The glow behind the icon breathes slowly.",
+            "The glow behind the icon slowly fades in and out.",
             animates,
             &focus[ANIMATION_SLOT],
             move |cx| about.update(cx, |me, cx| me.set_animation(!animates, cx)),
@@ -131,7 +131,7 @@ pub fn render(about: &Entity<About>, cx: &mut App) -> impl IntoElement + use<> {
     page.child(ui::titled_section(
         palette,
         hook::id("about", "facts.heading"),
-        "This install",
+        "This copy of Hushpen",
         ui::group(hook::id("about", "facts"), palette, facts),
         None,
     ))

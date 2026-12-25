@@ -772,7 +772,7 @@ fn sweep_retired_speech(storage: &Storage, catalog: &Catalog) {
 /// What a failed row says. The view notice shows the full text.
 pub fn failure_text(entry: &ModelEntry) -> String {
     format!(
-        "{} failed verification: what is on disk is not the pinned {} download, so it is never used. Download it again to replace it.",
+        "The file of {} on this computer does not match the expected {} download, so Hushpen does not use it. Download it again.",
         entry.name,
         panel::format_size(entry.bytes())
     )

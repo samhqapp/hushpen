@@ -799,7 +799,7 @@ impl Controller {
             return Some(if problem.unsupported_cpu {
                 Blocker {
                     code: ENGINE_LOAD_FAILED,
-                    message: "This computer's processor is not supported. Hushpen needs a processor with AVX2, FMA, F16C, and BMI2."
+                    message: "This computer's processor is not supported. Hushpen needs a processor with AVX2, FMA, F16C, and BMI2. You can use a speech model on another computer: add it in Devices."
                         .into(),
                     models_link: false,
                 }

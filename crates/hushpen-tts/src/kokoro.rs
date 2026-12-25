@@ -1,6 +1,7 @@
-//! The Kokoro model on sherpa-onnx: the worker's real backend.
+//! The Kokoro model on sherpa-onnx: the worker's real backend. It hands Phonon models to
+//! [`crate::phonon`], which needs no library.
 
-use crate::backend::{Backend, CancelFlag, JobError, LoadError, LoadSpec, Session};
+use crate::backend::{Backend, CancelFlag, JobError, LoadError, LoadSpec, Session, TtsEngine};
 use crate::clean::Cleaner;
 use crate::g2p::G2p;
 use crate::g2p::oov::NeuralOov;
@@ -48,6 +49,9 @@ impl SherpaBackend {
 
 impl Backend for SherpaBackend {
     fn load(&self, spec: &LoadSpec) -> Result<Box<dyn Session>, LoadError> {
+        if spec.engine == TtsEngine::Phonon {
+            return crate::phonon::load(spec);
+        }
         let failed = |detail: String| LoadError { detail };
         if let Some(missing) = FILES.iter().find(|file| !spec.dir.join(file).is_file()) {
             return Err(failed(format!("{} has no {missing}", spec.dir.display())));
@@ -221,7 +225,6 @@ impl Session for KokoroSession {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::TtsEngine;
     use std::time::Duration;
 
     #[test]

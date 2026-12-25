@@ -39,7 +39,7 @@ const STEPS: [Step; 6] = [
 /// The modules of white a scanner needs around a QR code.
 const QUIET_ZONE: usize = 4;
 
-const KEY_HELP: &str = "Pairing keeps a key on both sides, so every frame is encrypted.";
+const KEY_HELP: &str = "Pairing saves a key on both devices, which encrypts what they send.";
 
 pub(super) fn render(
     palette: Palette,
@@ -75,7 +75,7 @@ pub(super) fn render(
         subtitle: if online {
             "A server you own, or an online cleanup service.".into()
         } else {
-            "Pick where to look. Hushpen sets up what it finds.".into()
+            "Nearby: a phone. Remote: your server. Online cleanup: an API service.".into()
         },
         label: "Add a Device".into(),
         body,
@@ -101,7 +101,7 @@ fn methods(palette: Palette, devices: &Entity<Devices>, method: AddMethod, cx: &
         .child(ui::segmented(
             palette,
             hook::id("devices", "method"),
-            "Where to look",
+            "Kind of device to add",
             &choices,
             size::SEGMENT_WIDTH,
             chosen,
@@ -162,7 +162,7 @@ fn nearby(palette: Palette, devices: &Entity<Devices>, cx: &App) -> Vec<AnyEleme
                     },
                 )
                 .into_any_element(),
-                format!("Hushpen found · {hostname}"),
+                format!("Found on this network · {hostname}"),
             )
         };
         found.push(device_line(
@@ -198,7 +198,7 @@ fn nearby(palette: Palette, devices: &Entity<Devices>, cx: &App) -> Vec<AnyEleme
             palette,
             "add.found",
             found,
-            Some("Open Server mode on a phone. It shows here.".into()),
+            Some("Open Server mode in Hushpen on the phone, and it appears in this list.".into()),
         ),
         fallback(palette, devices, cx),
     ]
@@ -587,7 +587,7 @@ fn remote(palette: Palette, devices: &Entity<Devices>, cx: &App) -> Vec<AnyEleme
     let help = if shown.is_empty() && !hidden.is_empty() {
         format!("No machines match \"{}\".", query.trim())
     } else {
-        "From ~/.ssh/config and tailscale status. A machine in both shows once.".into()
+        "From your SSH config and Tailscale. A machine in both is listed once.".into()
     };
     let list = sheet::section(palette, "add.hosts", rows, Some(help));
     if state.hosts.is_empty() {
@@ -686,6 +686,6 @@ fn steps(palette: Palette, state: &Devices) -> AnyElement {
         palette,
         "add.steps",
         rows,
-        Some("The host listens on port 47321. Audio uses the pairing key, not SSH.".into()),
+        Some("The server uses port 47321. The pairing key, not SSH, encrypts the audio.".into()),
     )
 }

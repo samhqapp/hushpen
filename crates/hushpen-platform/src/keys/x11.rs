@@ -183,7 +183,7 @@ impl X11Keys {
         if version.major_version < 2 {
             return Err(Unavailable::new(
                 Reason::Unsupported,
-                "This X server has no XInput2, so global keys are off.",
+                "This X server has no XInput2, so shortcuts are off.",
             ));
         }
         let mask = xinput::EventMask {

@@ -130,7 +130,7 @@ fun trends(activity: List<Activity>, now: ZonedDateTime = ZonedDateTime.now()): 
 
     val last = stretch(tomorrow)
     val before = stretch(tomorrow.minusDays(30))
-    return listOf("Words a day", "Dictations a day", "Words a minute", "Seconds each").mapIndexed { index, name -> Trend(name, last[index], before[index]) }
+    return listOf("Words a day", "Dictations a day", "Words a minute", "Seconds per dictation").mapIndexed { index, name -> Trend(name, last[index], before[index]) }
 }
 
 /** Days in a row with at least one dictation, counted back from today, or from yesterday while today is empty. */

@@ -22,10 +22,10 @@ impl Step {
     pub fn label(self) -> &'static str {
         match self {
             Self::Connecting => "Connect to the server",
-            Self::Downloading => "Copy the model host",
+            Self::Downloading => "Copy the Hushpen server program",
             Self::Verifying => "Check the download",
-            Self::Installing => "Install the model host",
-            Self::Starting => "Start the model host",
+            Self::Installing => "Install the Hushpen server program",
+            Self::Starting => "Start the Hushpen server program",
             Self::Pairing => "Pair this computer",
         }
     }
@@ -454,18 +454,18 @@ fn exit_message(code: i32) -> &'static str {
         12 => {
             "The server needs a writable drive other than the system drive for model data. Mount one, or set HUSHPEN_DATA_DIR in ~/.config/hushpen-host/environment on the server, then try again."
         }
-        13 => "The model host download was damaged. Try again.",
+        13 => "The download of the Hushpen server program was damaged. Try again.",
         14 => {
             "The hushpen-host service is masked on the server. Run `systemctl --user unmask hushpen-host` there, then try again."
         }
         15 => {
-            "The model host did not start. Run `journalctl --user -u hushpen-host` on the server to see why, then try again."
+            "The Hushpen server program did not start. Run `journalctl --user -u hushpen-host` on the server to see why, then try again."
         }
         16 => {
             "Port 47321 on the server is used by another program. Stop that program, then try again."
         }
         17 => {
-            "Could not download the model host for this version. Check that the server can reach GitHub, or install hushpen-host on the server first."
+            "Could not download the Hushpen server program for this version. Check that the server can reach GitHub, or install hushpen-host on the server first."
         }
         255 => NO_SSH,
         _ => {
@@ -511,7 +511,7 @@ fn receive(
         // Hosts before D-57 print `uri` and `otp`, which this app cannot pair with.
         let bootstrap = value["offer"].as_str().ok_or_else(|| {
             invalid(
-                "The model host for this Hushpen version is older than this app and cannot pair. Install a Hushpen build that includes the host files, then add the server again.",
+                "The Hushpen server program for this version is older than this app and cannot pair. Install a Hushpen build that includes the server files, then add the server again.",
             )
         })?;
         hushpen_remote::PairOffer::from_bootstrap(bootstrap)
@@ -559,7 +559,7 @@ sum=$(awk -v name="$name" '$2 == name {print $1}' "$stage/SHA256SUMS")
                 ),
             )
         }
-        _ => return Err(invalid("The model host source is invalid.")),
+        _ => return Err(invalid("The source of the Hushpen server program is invalid.")),
     };
     Ok(format!(
         r#"set -eu
@@ -814,7 +814,7 @@ mod tests {
         assert!(exit_message(16).contains("Port 47321"));
         assert_eq!(
             exit_message(17),
-            "Could not download the model host for this version. Check that the server can reach GitHub, or install hushpen-host on the server first."
+            "Could not download the Hushpen server program for this version. Check that the server can reach GitHub, or install hushpen-host on the server first."
         );
         assert!(exit_message(255).contains("ssh <host>"));
     }

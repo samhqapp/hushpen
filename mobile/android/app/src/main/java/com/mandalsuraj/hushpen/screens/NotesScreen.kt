@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -47,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mandalsuraj.hushpen.R
+import com.mandalsuraj.hushpen.SpeakerModel
 import com.mandalsuraj.hushpen.data.spokenLabel
 import com.mandalsuraj.hushpen.ime.Silence
 import com.mandalsuraj.hushpen.notes.FoundKind
@@ -78,17 +80,17 @@ import kotlinx.coroutines.flow.StateFlow
 /** So many found notes show before "Show All". */
 private const val FOUND_AT_FIRST = 3
 
-/**
- * Records a voice note or a meeting, offers the notes found among the dictations, and lists all that were kept.
- * [onMicrophone] is null once Hushpen may use the microphone, and asks for it before.
- */
+/** Records a voice note or a meeting, offers the notes found among the dictations, and lists all that were kept. */
 @Composable
-fun NotesScreen(model: NotesViewModel, open: String?, onMicrophone: (() -> Unit)?, onOpen: (Note) -> Unit) {
+fun NotesScreen(model: NotesViewModel, models: ModelsViewModel, open: String?, actions: SetupActions, onOpen: (Note) -> Unit) {
+    val labels by model.labels.collectAsStateWithLifecycle()
     val state by model.state.collectAsStateWithLifecycle()
     val recording by model.recording.collectAsStateWithLifecycle()
     val progress by model.progress.collectAsStateWithLifecycle()
     val notice by model.notice.collectAsStateWithLifecycle()
     var allFound by rememberSaveable { mutableStateOf(false) }
+    // Decided once for each visit, so nothing moves up when the download ends.
+    val offerLabels = rememberSaveable(labels.bytes > 0) { labels.missing }
     val searching = state.query.isNotBlank()
     val side = Modifier.padding(horizontal = CardSide)
 
@@ -101,14 +103,11 @@ fun NotesScreen(model: NotesViewModel, open: String?, onMicrophone: (() -> Unit)
         if (!searching) item(key = "record") {
             val now = recording
             if (now != null) RecordingCard(now, model.level, model.silent, { model.stop() }, { model.discard() }, side)
-            else Row(side.fillMaxWidth().height(IntrinsicSize.Max), Arrangement.spacedBy(12.dp)) {
-                fun begin(kind: NoteKind) { if (onMicrophone != null) onMicrophone() else model.record(kind) }
-                RecordCard(R.drawable.f7_mic_fill, "Voice Note", "Speak a thought", "notes.voice") { begin(NoteKind.Voice) }
-                RecordCard(R.drawable.f7_person_2, "Meeting", "With who said what", "notes.meeting") { begin(NoteKind.Meeting) }
-            }
+            else RecordCards(labels, side) { kind -> actions.beforeRecording { model.record(kind) } }
         }
+        if (offerLabels && !searching) item(key = "labels") { Box(Modifier.padding(top = 12.dp)) { GetLabels(labels, models, explained = false, actions.beforeDownload) } }
         if (state.found.isNotEmpty()) {
-            item(key = "found") { NotesTitle("Found in Dictations", if (state.found.size <= FOUND_AT_FIRST) null else if (allFound) "Show Less" else "Show All") { allFound = !allFound } }
+            item(key = "found") { NotesTitle("Dictations That Look Like Notes", if (state.found.size <= FOUND_AT_FIRST) null else if (allFound) "Show Less" else "Show All") { allFound = !allFound } }
             val shown = if (allFound) state.found else state.found.take(FOUND_AT_FIRST)
             items(shown.size, key = { "found:${shown[it].id}" }) { index ->
                 val found = shown[index]
@@ -119,7 +118,7 @@ fun NotesScreen(model: NotesViewModel, open: String?, onMicrophone: (() -> Unit)
         if (state.loaded && !searching && !(none && recording != null)) item(key = "yours") { NotesTitle("Your Notes") }
         if (state.loaded && !searching && none && recording == null) item(key = "none") {
             Card(side.testTag("notes.none")) {
-                Text("Record a voice note or a meeting. Hushpen writes down what was said.", style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary)
+                Text("Record a voice note or a meeting. Hushpen transcribes it.", style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary)
             }
         }
         items(state.notes.size, key = { state.notes[it].id }) { index ->
@@ -135,6 +134,13 @@ private fun NotesTitle(text: String, action: String? = null, onAction: () -> Uni
         Text(text, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).semantics { heading() })
         if (action != null) Text(action, color = LocalIos.current.tint, maxLines = 1, modifier = Modifier.padding(start = 12.dp).tap(onClick = onAction))
     }
+}
+
+/** The two buttons that start a recording, on this page and on Home. */
+@Composable
+internal fun RecordCards(labels: SpeakerModel, modifier: Modifier = Modifier, onRecord: (NoteKind) -> Unit) = Row(modifier.fillMaxWidth().height(IntrinsicSize.Max), Arrangement.spacedBy(12.dp)) {
+    RecordCard(R.drawable.f7_mic_fill, "Voice Note", "Record yourself", "notes.voice") { onRecord(NoteKind.Voice) }
+    RecordCard(R.drawable.f7_person_2, "Meeting", if (labels.missing) "Without speaker labels" else "Labels each speaker", "notes.meeting") { onRecord(NoteKind.Meeting) }
 }
 
 @Composable
@@ -170,7 +176,7 @@ internal fun RecordingCard(recording: Recording, level: StateFlow<Float>, silent
         GlassButton(R.drawable.f7_trash, "Discard Recording", Modifier.anchor(anchor), tint = ios.red, size = 50.dp, iconSize = 22.dp) { asking = true }
         MainButton("Stop", Modifier.weight(1f).height(50.dp).testTag("notes.stop"), R.drawable.f7_stop_fill, ios.red, onClick = onStop)
     }
-    IosConfirm(asking, anchor, "Discard this recording?", "It cannot be brought back.", "Discard", onDiscard) { asking = false }
+    IosConfirm(asking, anchor, "Discard this recording?", "This cannot be undone.", "Discard", onDiscard) { asking = false }
 }
 
 /** "4:05", and "1:02:09" from an hour on. */
@@ -282,7 +288,7 @@ internal fun Note.stateLabel(progress: NoteProgress?): String? = when (state) {
     NoteState.Recording -> "Recording"
     NoteState.Waiting -> if (progress == null) "Waiting" else {
         val percent = (progress.part * 100).toInt().takeIf { it > 0 }?.let { " $it%" }.orEmpty()
-        if (progress.labeling) "Telling speakers apart$percent" else "Writing down$percent"
+        if (progress.labeling) "Labeling speakers$percent" else "Transcribing$percent"
     }
-    NoteState.Failed -> if (text.isBlank()) "Not written down" else null
+    NoteState.Failed -> if (text.isBlank()) "Not transcribed" else null
 }

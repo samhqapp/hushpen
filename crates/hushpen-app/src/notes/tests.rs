@@ -15,10 +15,15 @@ struct Page {
     rig: Rig,
     handle: AnyWindowHandle,
     notes: Entity<Notes>,
+    shell: Entity<Shell>,
 }
 
 fn open(cx: &mut TestAppContext) -> Page {
-    let rig = rig(cx, &["base"], "base");
+    open_with(cx, &["base"])
+}
+
+fn open_with(cx: &mut TestAppContext, models: &[&str]) -> Page {
+    let rig = rig(cx, models, "base");
     let meetings = service(cx, &rig);
     cx.update(gpui_kit::init);
     let (handle, shell) = cx.update(|cx| {
@@ -46,7 +51,12 @@ fn open(cx: &mut TestAppContext) -> Page {
         shell.attach_notes(notes.clone(), cx);
         shell.select(View::Notes, cx);
     });
-    let page = Page { rig, handle, notes };
+    let page = Page {
+        rig,
+        handle,
+        notes,
+        shell,
+    };
     page.frame(cx);
     page
 }
@@ -260,6 +270,33 @@ fn a_meeting_is_deleted_only_after_a_question(cx: &mut TestAppContext) {
     page.click(cx, "notes.delete.confirm");
     assert!(!there(&page));
     assert!(page.present(cx, "notes.list"));
+}
+
+/// Every state of a meeting has the button that moves it on.
+#[gpui_kit::test]
+fn an_open_meeting_says_what_it_waits_for_and_has_the_button_for_it(cx: &mut TestAppContext) {
+    let page = open_with(cx, &[]);
+    let id = page.add_meeting(cx, "Budget call", 1_000);
+    page.click(cx, "notes.row.0");
+    assert!(!page.present(cx, "notes.status"));
+    let turn = |cx: &mut TestAppContext, state: State| {
+        let db = &page.rig.storage.database;
+        let mut meeting = meeting::get(db, &id).unwrap().unwrap();
+        meeting.state = state;
+        meeting::save(db, &meeting).unwrap();
+        page.changed(cx);
+    };
+    turn(cx, State::Recording);
+    assert!(page.present(cx, "notes.stop"));
+    turn(cx, State::Failed);
+    assert!(page.present(cx, "notes.retry") && !page.present(cx, "notes.stop"));
+
+    // Without a speech model the button leads to Models.
+    turn(cx, State::Waiting);
+    let shown = |cx: &mut TestAppContext| page.shell.read_with(cx, |shell, _| shell.active());
+    assert_eq!(shown(cx), View::Notes);
+    page.click(cx, "notes.models");
+    assert_eq!(shown(cx), View::Models);
 }
 
 #[gpui_kit::test]

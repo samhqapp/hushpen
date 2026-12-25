@@ -273,6 +273,7 @@ private struct SearchField: View {
                     Image(systemName: "magnifyingglass").font(.system(size: 15)).foregroundStyle(.secondary)
                     HStack(spacing: 1) {
                         if words.isEmpty, typing { caret }
+                        // KLIPY requires these two words (docs.klipy.com/attribution).
                         Text(words.isEmpty ? (model.panel == .gifs ? "Search KLIPY" : "Search Emoji") : words)
                             .foregroundStyle(words.isEmpty ? Color.secondary : Palette.label)
                             .lineLimit(1)
@@ -409,7 +410,7 @@ struct DictateLink<Label: View>: View {
             } else if let url = model.url {
                 Link(destination: url) { label }.accessibilityLabel("Dictate")
             } else {
-                label.accessibilityLabel("Dictation unavailable")
+                Button(action: model.retry) { label }.accessibilityLabel("Dictate")
             }
         }
         .accessibilityIdentifier(id)
@@ -462,14 +463,21 @@ private struct QuickSettings: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
+                if !model.fullAccess {
+                    Text("These switches need Full Access: \(KeyboardSetting.accessPath).")
+                        .font(.system(size: 14)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 12)
+                }
+                toggle("Text Cleanup", "wand.and.sparkles", on: model.cleanup, key: KeyboardSetting.cleanupKey)
                 toggle("Suggestions", "text.word.spacing", on: model.suggests, key: KeyboardSetting.suggestionsKey)
                 toggle("Auto-Correction", "textformat.abc.dottedunderline", on: model.corrects, key: KeyboardSetting.correctionKey)
-                toggle("Text Cleanup", "wand.and.sparkles", on: model.cleanup, key: KeyboardSetting.cleanupKey)
                 // An iPad has no motor.
                 if UIDevice.current.userInterfaceIdiom == .phone {
                     toggle("Vibration", "iphone.radiowaves.left.and.right", on: model.haptics, key: KeyboardSetting.hapticsKey)
                 }
-                toggle("Microphone on the Left", "hand.point.left", on: model.leftHanded, key: KeyboardSetting.leftHandedKey)
+                toggle("Left-handed keyboard", "hand.point.left", on: model.leftHanded, key: KeyboardSetting.leftHandedKey)
                 Link(destination: KeyboardSetting.page) {
                     HStack(spacing: 12) {
                         icon("gearshape")

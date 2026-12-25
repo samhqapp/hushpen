@@ -71,7 +71,7 @@ impl Unavailable {
     pub fn wayland() -> Self {
         Self::new(
             Reason::Wayland,
-            "Not available on Wayland. Global keys and paste need an X11 session.",
+            "Not available on Wayland. Shortcuts in other apps and paste work only on X11.",
         )
     }
 }
@@ -184,7 +184,7 @@ fn start(bindings: Bindings, sink: Sink, record: RecordSink) -> Result<GlobalKey
         session::Session::NoDisplay => {
             return Err(Unavailable::new(
                 Reason::NoDisplay,
-                "No X display is available, so global keys are off.",
+                "No X display is available, so shortcuts are off.",
             ));
         }
         session::Session::X11 => {}
@@ -212,6 +212,6 @@ fn start(bindings: Bindings, sink: Sink, record: RecordSink) -> Result<GlobalKey
 fn start(_bindings: Bindings, _sink: Sink, _record: RecordSink) -> Result<GlobalKeys, Unavailable> {
     Err(Unavailable::new(
         Reason::Unsupported,
-        "Global keys are not available on this system.",
+        "Shortcuts in other apps are not available on this system.",
     ))
 }
