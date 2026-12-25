@@ -726,7 +726,8 @@ private fun RowScope.SpaceKey(board: Board, weight: Float) {
             board.actions.space()
         },
         track = { touch, id -> trackSpace(board, touch, id) },
-    ) {}
+        // The space bar of an iPad is empty.
+    ) { if (board.metrics.pad == null) KeyLabel("space", board.style.label, board.metrics.wordSize) }
 }
 
 @Composable
