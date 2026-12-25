@@ -108,7 +108,7 @@ final class VoiceDraft {
 
     /// Fills in the words when a speech model is there. Words that the person typed before or meanwhile stay.
     private func listen(_ url: URL, _ repository: PhoneRepository) async {
-        guard words.isEmpty || filled, repository.speechReady else { return }
+        guard words.isEmpty || filled, repository.speechHere else { return }
         listening = true
         defer { if file == url || file == nil { listening = false } }
         let before = words
@@ -116,7 +116,8 @@ final class VoiceDraft {
         defer { try? FileManager.default.removeItem(at: speech) }
         do {
             try await Task.detached { try Recording.forSpeech(url, to: speech) }.value
-            let heard = try await repository.transcribe(wav: speech)
+            // A dictation may go to a computer or a server. The recording of a voice stays here.
+            let heard = try await repository.transcribe(wav: speech, onlyHere: true)
             let text = heard.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard file == url, words == before, !text.isEmpty else { return }
             words = text
@@ -185,7 +186,7 @@ struct CloneVoiceScreen: View {
             case .failure(let error): draft.clipNotice = error.localizedDescription
             }
         }
-        .onAppear { speechReady = repository.speechReady }
+        .onAppear { speechReady = repository.speechHere }
         .onDisappear { draft.leave() }
     }
 
