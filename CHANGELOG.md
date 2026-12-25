@@ -90,6 +90,8 @@
   Medium is the default and is softer than before.
 - The iPhone keyboard's tools and microphone button keep some room from the top
   edge.
+- The iPhone keyboard's keys sit closer to the globe, the space bar is empty as on
+  Apple's keyboard, and the keys let the color behind them through.
 - The iPhone keyboard's microphone is blue when you can speak, and gray with a
   moving light while the speech model loads.
 - On a sideways iPhone, the keyboard's rows are as low as Apple's, so you see

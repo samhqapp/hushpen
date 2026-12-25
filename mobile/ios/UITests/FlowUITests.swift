@@ -167,18 +167,29 @@ final class FlowUITests: XCTestCase {
         func tools(_ name: String) -> CGFloat {
             sleep(1)
             attach(editor, name: name, keep: true)
-            return space.frame.maxY - element("keyboard.settings", in: editor).frame.midY
+            return space.frame.maxY - element("keyboard.mic", in: editor).frame.midY
         }
         let fresh = tools("Without a strip"), bottom = space.frame.maxY
         XCTAssertLessThan(fresh, 300, "iOS lost the place of the tools")
+        func check(_ name: String) {
+            XCTAssertTrue(space.waitForExistence(timeout: 10))
+            XCTAssertEqual(tools(name), fresh, accuracy: 1, name)
+            XCTAssertEqual(space.frame.maxY, bottom, accuracy: 1, "\(name): iOS lost the place of the keys")
+        }
+        element("keyboard.key.h", in: editor).tap()
+        check("With text")
+        element("keyboard.backspace", in: editor).tap()
+        check("Empty again")
         for round in 1...2 {
             phone.activate()
             sleep(1)
             editor.activate()
-            XCTAssertTrue(space.waitForExistence(timeout: 10))
-            XCTAssertEqual(tools("With a strip \(round)"), fresh, accuracy: 1)
-            XCTAssertEqual(space.frame.maxY, bottom, accuracy: 1, "iOS lost the place of the keys")
+            check("With a strip \(round)")
         }
+        element("keyboard.key.h", in: editor).tap()
+        check("With a strip and text")
+        editor.textFields["editor.second"].tap()
+        check("In another field")
     }
 
     /// Apple's rows are 40 points apart there, so more of the text stays in sight.

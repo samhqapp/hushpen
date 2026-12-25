@@ -13,19 +13,19 @@ struct KeyboardView: View {
             if model.query != nil {
                 SearchResults(model: model).frame(height: model.resultsHeight)
             }
-            ZStack {
+            ZStack(alignment: .top) {
                 // The callout of a top-row key rises into the bar, so the keys draw above it.
                 if model.panel == .keys || model.query != nil {
                     KeysView(model: model)
                 } else {
                     // As one group, or the categories stand still while the rest slides in.
-                    panel.geometryGroup().transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    panel.geometryGroup().frame(height: model.metrics.keysHeight + min(0, model.metrics.bottom))
+                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
             }
-            .frame(height: model.metrics.keysHeight)
+            .frame(height: model.metrics.keysHeight + model.metrics.bottom, alignment: .top)
             .animation(.snappy(duration: 0.26), value: model.panel)
             .zIndex(1)
-            Color.clear.frame(height: model.metrics.bottom)
         }
         // iOS can give the keyboard more height than it asked for. The tools stay at the top edge.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

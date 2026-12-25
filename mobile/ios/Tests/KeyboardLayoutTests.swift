@@ -83,6 +83,19 @@ final class KeyboardLayoutTests: XCTestCase {
         XCTAssertEqual(phone.bar, 52)
     }
 
+    /// iOS leaves about 31 points between an iPhone's last keys and its globe, so the keys add none of their own. The
+    /// shadow under a key is one point high.
+    func testTheLastKeysEndAtTheLowerEdgeOfAnIPhone() {
+        for screen in screens {
+            let m = metrics(screen), end = m.keysHeight + m.bottom
+            for field in [KeyField.text, .email, .url, .web] {
+                let low = KeyboardLayout.caps(m, width: screen.width, field: field).map(\.face.maxY).max()!
+                XCTAssertGreaterThanOrEqual(end - low, 1, "\(screen.name): the edge cuts the keys")
+                if m.board == .phone { XCTAssertEqual(end - low, 1, accuracy: 0.01, "\(screen.name): a dead gap under the keys") }
+            }
+        }
+    }
+
     /// Apple's bottom row on an iPhone: 123, emoji, space, return. No period and no microphone between the keys.
     func testTheIPhoneBottomRow() {
         let m = KeyMetrics.of(width: 390, landscape: false, pad: false)

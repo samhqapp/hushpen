@@ -65,8 +65,9 @@ struct KeyMetrics: Equatable, Sendable {
     var rows: Int { board == .padFull ? 5 : 4 }
     var keysHeight: CGFloat { row * CGFloat(rows) }
     /// The room between the top edge and the tools of an iPhone, which shows nothing of its own up there. An iPad's
-    /// taller bar already leaves it. iOS adds an empty strip of 17 points over the keyboard after a trip to another app,
-    /// which no keyboard can remove or draw in (FB21449121).
+    /// taller bar already leaves it. iOS adds an empty strip of 17 points over the keyboard, once the app that is typed in
+    /// has loaded Apple's own keyboard: after that keyboard was open there, or after a trip to another app. The strip is a
+    /// view of that app, so no keyboard can remove it, draw in it, or tell that it is there (FB21449121).
     var barTop: CGFloat {
         switch board {
         case .phone: 8
@@ -86,8 +87,16 @@ struct KeyMetrics: Equatable, Sendable {
         default: 52
         }
     }
-    /// The space under the space bar. iOS puts its own globe row close below on an iPhone.
-    var bottom: CGFloat { board == .phone ? 6 : 2 }
+    /// The space under the last row. iOS leaves its own space over the globe of an iPhone, so the last keys end one point,
+    /// their shadow, over the edge of the keyboard. That is as close to the globe as a keyboard can get, because iOS cuts
+    /// off what lies outside. On its side an iPhone has the globe beside the keys, and they end where Apple's do.
+    var bottom: CGFloat {
+        switch board {
+        case .phone: 1 - rowGap / 2
+        case .phoneWide: -1
+        default: 2
+        }
+    }
 
     /// iPadOS gives the small floating keyboard the width of an iPhone, so the width decides, not the device.
     static func of(width: CGFloat, landscape: Bool, pad: Bool) -> KeyMetrics {
