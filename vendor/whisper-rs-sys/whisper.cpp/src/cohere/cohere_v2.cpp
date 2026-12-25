@@ -604,11 +604,10 @@ bool compute(cohere_v2_context* c, ggml_cgraph* gf, const char* what) {
 
 bool run(cohere_v2_context* c, ggml_cgraph* gf, const char* what) {
     // CRISPASR_SCHED_PROFILE=1: per-node wall-clock profile of every graph (relative hotspots only).
-    if (core_sched_prof::compute(c->sched, gf, what) != GGML_STATUS_SUCCESS) {
+    const ggml_status status = core_sched_prof::compute(c->sched, gf, what);
+    if (status != GGML_STATUS_SUCCESS && status != GGML_STATUS_ABORTED)
         fprintf(stderr, "%s: %s compute failed\n", kTag, what);
-        return false;
-    }
-    return true;
+    return status == GGML_STATUS_SUCCESS;
 }
 
 void get(ggml_cgraph* gf, const char* name, float* dst, size_t n) {
@@ -2420,6 +2419,10 @@ extern "C" void cohere_v2_free(struct cohere_v2_context* c) {
     if (c->backend)
         ggml_backend_free(c->backend);
     delete c;
+}
+
+extern "C" void cohere_v2_set_abort(struct cohere_v2_context* c, bool (*abort)(void* data), void* data) {
+    ggml_backend_cpu_set_abort_callback(c->backend_cpu, abort, data);
 }
 
 extern "C" void cohere_v2_set_beam_size(struct cohere_v2_context* c, int beam_size) {

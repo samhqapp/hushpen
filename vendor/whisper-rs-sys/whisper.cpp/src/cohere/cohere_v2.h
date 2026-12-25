@@ -68,6 +68,8 @@ struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct cohere_v2_c
 void cohere_v2_result_free(struct cohere_v2_result* r);
 char* cohere_v2_transcribe(struct cohere_v2_context* ctx, const float* samples, int n_samples, const char* language);
 
+// Hushpen: asked between the steps of a graph on the CPU. True ends the running call with NULL.
+void cohere_v2_set_abort(struct cohere_v2_context* ctx, bool (*abort)(void* data), void* data);
 void cohere_v2_set_beam_size(struct cohere_v2_context* ctx, int beam_size); // <= 1: greedy
 bool cohere_v2_is_supported_language(struct cohere_v2_context* ctx, const char* language);
 int cohere_v2_n_enc_layers(struct cohere_v2_context* ctx);
