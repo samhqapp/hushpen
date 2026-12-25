@@ -533,6 +533,15 @@ jobs:
             'system-images;android-29;default;x86_64' 'system-images;android-37.0;default;x86_64'
       - name: Build both phone ABIs and bindings
         run: bash mobile/build-core.sh android
+      # With these files as HUSHPEN_MOBILE_CORE, any machine can build the app without the NDK.
+      - name: Keep the phone core for a day
+        uses: actions/upload-artifact@v4
+        with:
+          name: phone-core
+          path: |
+            target/mobile/android/jniLibs
+            target/mobile/bindings/kotlin
+          retention-days: 1
       - name: Build the app and its device tests
         working-directory: mobile/android
         run: ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest
