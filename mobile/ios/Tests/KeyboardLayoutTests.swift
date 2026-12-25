@@ -83,6 +83,25 @@ final class KeyboardLayoutTests: XCTestCase {
         XCTAssertEqual(phone.bar, 52)
     }
 
+    /// After a trip to another app iOS puts 17 points over the keyboard. The bar gives them back, and the keys stay.
+    func testTheBarMakesUpForTheStrip() {
+        for width in [390.0, 402, 440] {
+            let plain = KeyMetrics.of(width: width, landscape: false, pad: false)
+            var low = plain
+            low.underStrip = true
+            XCTAssertEqual(low.height + 17, plain.height, accuracy: 1)
+            XCTAssertGreaterThanOrEqual(low.tool, 34, "the voice pill fits")
+            // Back from another app, then opened again there.
+            XCTAssertTrue(plain.hasStrip(openedAt: plain.height, hostReturned: true))
+            XCTAssertTrue(plain.hasStrip(openedAt: low.height, hostReturned: false))
+            // An app that has just started, and one that was not left with the keyboard open.
+            XCTAssertFalse(plain.hasStrip(openedAt: plain.keysHeight, hostReturned: true))
+            XCTAssertFalse(plain.hasStrip(openedAt: plain.height, hostReturned: false))
+        }
+        let pad = KeyMetrics.of(width: 834, landscape: false, pad: true)
+        XCTAssertFalse(pad.hasStrip(openedAt: pad.height, hostReturned: true))
+    }
+
     /// iOS leaves about 31 points between an iPhone's last keys and its globe, so the keys add none of their own. The
     /// shadow under a key is one point high.
     func testTheLastKeysEndAtTheLowerEdgeOfAnIPhone() {

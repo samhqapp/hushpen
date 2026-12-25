@@ -214,7 +214,7 @@ private struct Strip: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Palette.blue)
                 .padding(.horizontal, 8)
-                .frame(minWidth: 44, minHeight: 40)
+                .frame(minWidth: 44, minHeight: model.metrics.tool)
                 .contentShape(Rectangle())
         }
         .buttonStyle(TapStyle(onPress: model.keyFeedback))
@@ -228,7 +228,7 @@ private struct Strip: View {
                 .foregroundStyle(Palette.label)
                 .frame(width: 34, height: 34)
                 .glassEffect(.regular.tint(Palette.buttonTint).interactive(), in: Circle())
-                .contentShape(Circle().inset(by: -3)) // no higher than `KeyMetrics.tool`
+                .contentShape(Circle().inset(by: (34 - model.metrics.tool) / 2))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -304,7 +304,7 @@ private struct SearchField: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 18))
                         .foregroundStyle(.secondary)
-                        .frame(width: 36, height: 40)
+                        .frame(width: 36, height: model.metrics.tool)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(TapStyle(onPress: model.keyFeedback))

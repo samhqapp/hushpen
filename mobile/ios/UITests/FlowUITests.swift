@@ -160,26 +160,38 @@ final class FlowUITests: XCTestCase {
         }
     }
 
-    /// After a trip to another app iOS adds an empty strip over the keyboard. VoiceOver must still find the tools.
-    func testTheToolsKeepTheirPlaceAfterAnotherApp() {
+    /// After a trip to another app iOS adds an empty strip over the keyboard. The bar makes up for it, so the keyboard
+    /// stays as tall as it was, its keys stay, and VoiceOver still finds the tools.
+    func testTheKeyboardKeepsItsHeightAfterAnotherApp() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "An iPad's bar never changes.")
         openEditor()
-        let space = element("keyboard.space", in: editor)
-        func tools(_ name: String) -> CGFloat {
-            sleep(1)
-            attach(editor, name: name, keep: true)
-            return space.frame.maxY - element("keyboard.mic", in: editor).frame.midY
-        }
-        let fresh = tools("Without a strip"), bottom = space.frame.maxY
-        XCTAssertLessThan(fresh, 300, "iOS lost the place of the tools")
+        // The first opening after an install can be slow. A new start of the app has no strip either way.
+        editor.terminate()
+        openEditor()
+        let space = element("keyboard.space", in: editor), tools = element("keyboard.status", in: editor)
+        func height() -> Double { Double(element("editor.keyboard", in: editor).label) ?? 0 }
+        XCTAssertTrue(space.waitForExistence(timeout: 10))
+        sleep(1)
+        let fresh = height(), bottom = space.frame.maxY
+        XCTAssertGreaterThan(fresh, 200)
+        attach(editor, name: "Without a strip", keep: true)
         func check(_ name: String) {
             XCTAssertTrue(space.waitForExistence(timeout: 10))
-            XCTAssertEqual(tools(name), fresh, accuracy: 1, name)
+            sleep(1)
+            attach(editor, name: name, keep: true)
+            XCTAssertEqual(height(), fresh, accuracy: 1.1, name)
             XCTAssertEqual(space.frame.maxY, bottom, accuracy: 1, "\(name): iOS lost the place of the keys")
+            XCTAssertEqual(bottom - tools.frame.midY, 230, accuracy: 20, "\(name): iOS lost the place of the tools")
         }
         element("keyboard.key.h", in: editor).tap()
         check("With text")
         element("keyboard.backspace", in: editor).tap()
         check("Empty again")
+        startFromKeyboard()
+        editor.activate()
+        check("Listening, back from the app")
+        element("keyboard.cancel", in: editor).tap()
+        check("Back from the app")
         for round in 1...2 {
             phone.activate()
             sleep(1)
@@ -190,6 +202,9 @@ final class FlowUITests: XCTestCase {
         check("With a strip and text")
         editor.textFields["editor.second"].tap()
         check("In another field")
+        editor.terminate()
+        openEditor()
+        check("The app has started again")
     }
 
     /// Apple's rows are 40 points apart there, so more of the text stays in sight.

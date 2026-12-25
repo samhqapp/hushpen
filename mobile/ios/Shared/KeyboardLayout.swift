@@ -58,31 +58,48 @@ struct KeyMetrics: Equatable, Sendable {
     let hint: CGFloat
     /// From the outer lower corner of an iPad key to its icon.
     let corner: CGSize
+    /// iOS has put its empty strip over the keyboard, so the bar is lower by about as much.
+    var underStrip = false
 
     var isPad: Bool { ![.phone, .phoneWide].contains(board) }
     /// Letters grow over a finger on an iPhone only.
     var showsCallouts: Bool { !isPad }
     var rows: Int { board == .padFull ? 5 : 4 }
     var keysHeight: CGFloat { row * CGFloat(rows) }
+    var height: CGFloat { bar + keysHeight + bottom }
+
+    /// Whether iOS has its strip over a keyboard that opens at this height.
+    /// shortcut: a strip that came from Apple's own keyboard stays unseen until the app is left once. Remove all of this
+    /// when iOS no longer adds the strip (FB21449121).
+    func hasStrip(openedAt height: CGFloat, hostReturned: Bool) -> Bool {
+        guard !isPad else { return false }
+        // The app was left with this keyboard open. An app that is only starting opens it at the height of Apple's keys.
+        if hostReturned, height > keysHeight + 10 { return true }
+        // The low bar was needed in this app before, and the strip stays until the app quits.
+        var low = self
+        low.underStrip = true
+        return board == .phone && abs(height - low.height) < 1
+    }
+
     /// The room between the top edge and the tools of an iPhone, which shows nothing of its own up there. An iPad's
     /// taller bar already leaves it. iOS adds an empty strip of 17 points over the keyboard, once the app that is typed in
     /// has loaded Apple's own keyboard: after that keyboard was open there, or after a trip to another app. The strip is a
-    /// view of that app, so no keyboard can remove it, draw in it, or tell that it is there (FB21449121).
+    /// view of that app, so no keyboard can remove it or draw in it (FB21449121). The bar makes up for it instead.
     var barTop: CGFloat {
         switch board {
-        case .phone: 8
+        case .phone: underStrip ? 0 : 8
         case .phoneWide: 4
         default: 0
         }
     }
     /// The space under the tools.
-    var barFoot: CGFloat { board == .phone ? 4 : 0 }
+    var barFoot: CGFloat { board == .phone && !underStrip ? 4 : 0 }
     /// The height of a tool. One that reaches over the top edge gets a wrong place on the screen, so VoiceOver misses it.
     var tool: CGFloat { bar - barTop - barFoot }
     /// The bar over the keys: the suggestions and the voice pill.
     var bar: CGFloat {
         switch board {
-        case .phone: 52
+        case .phone: underStrip ? 36 : 52
         case .phoneWide: 44
         default: 52
         }

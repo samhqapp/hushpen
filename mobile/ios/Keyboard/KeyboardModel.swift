@@ -107,7 +107,7 @@ final class KeyboardModel {
         return panel == .gifs ? 96 : 50
     }
 
-    var height: CGFloat { metrics.bar + resultsHeight + metrics.keysHeight + metrics.bottom }
+    var height: CGFloat { metrics.height + resultsHeight }
 
     // MARK: Keys
 

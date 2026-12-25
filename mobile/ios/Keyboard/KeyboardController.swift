@@ -9,6 +9,12 @@ final class KeyboardController: UIInputViewController {
     private var history = EditHistory()
     private var visible = false
     private var hostActive = true
+    /// A keyboard was still open when its app was left. The next one can load after iOS tells that the app is back.
+    private static var leftOpen = false
+    private var hostReturned = false
+    /// The height iOS opens the keyboard with: the last one it had in this app, or Apple's in an app that has not shown it.
+    private var openedAt: CGFloat?
+    private var underStrip = false
     private var delivering = false
     private var insertion: (document: UUID?, text: String, context: String, replaced: String)?
     private var rescued: String?
@@ -101,7 +107,10 @@ final class KeyboardController: UIInputViewController {
         if turning != nil, view.superview?.bounds.size != turning { fillWindow() }
         guard view.bounds.width > 0 else { return }
         let screen = view.window?.windowScene?.screen.bounds.size ?? .zero
-        model.metrics = .of(width: view.bounds.width, landscape: screen.width > screen.height, pad: traitCollection.userInterfaceIdiom == .pad)
+        let pad = traitCollection.userInterfaceIdiom == .pad
+        var metrics = KeyMetrics.of(width: view.bounds.width, landscape: screen.width > screen.height, pad: pad)
+        metrics.underStrip = underStrip && !pad
+        model.metrics = metrics
         model.insets = view.safeAreaInsets
     }
 
@@ -187,12 +196,26 @@ final class KeyboardController: UIInputViewController {
     }
 
     @objc private func resumeHost() {
+        // No pause came first, so this keyboard opened while the app was still on its way back.
+        if hostActive { hostReturned = true }
         hostActive = true
+        findStrip()
         if viewIfLoaded?.window != nil { startRefreshing() }
+    }
+
+    /// iOS never tells about the strip, but it leaves two signs: see `KeyMetrics.hasStrip`.
+    private func findStrip() {
+        guard !underStrip, let openedAt, model.metrics.hasStrip(openedAt: openedAt, hostReturned: hostReturned) else { return }
+        underStrip = true
+        view.setNeedsLayout()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        openedAt = view.superview?.bounds.height
+        if Self.leftOpen { hostReturned = true }
+        Self.leftOpen = false
+        findStrip()
         // The strip's mic hint is our dictation control, so iOS must not draw its own below the keyboard. The flag
         // only reaches the system once the keyboard is attached to the field, so viewDidLoad is too early.
         hasDictationKey = true
@@ -207,6 +230,7 @@ final class KeyboardController: UIInputViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         visible = false
+        if !hostActive { Self.leftOpen = true }
         motor.stop()
         model.keys.cancelAll()
         model.open(.keys)
