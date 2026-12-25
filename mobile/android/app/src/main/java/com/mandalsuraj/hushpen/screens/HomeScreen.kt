@@ -1,7 +1,5 @@
 package com.mandalsuraj.hushpen.screens
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -25,14 +23,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mandalsuraj.hushpen.DownloadState
@@ -45,7 +40,6 @@ import com.mandalsuraj.hushpen.data.HistoryItem
 import com.mandalsuraj.hushpen.data.StatsRange
 import com.mandalsuraj.hushpen.data.StatsSummary
 import com.mandalsuraj.hushpen.data.Streak
-import com.mandalsuraj.hushpen.data.wordCount
 import com.mandalsuraj.hushpen.download.DownloadStatus
 import com.mandalsuraj.hushpen.notes.Note
 import com.mandalsuraj.hushpen.notes.NoteProgress
@@ -53,7 +47,6 @@ import com.mandalsuraj.hushpen.ui.BigNumber
 import com.mandalsuraj.hushpen.ui.Card
 import com.mandalsuraj.hushpen.ui.CardHeader
 import com.mandalsuraj.hushpen.ui.CardSide
-import com.mandalsuraj.hushpen.ui.CopyButton
 import com.mandalsuraj.hushpen.ui.GroupGap
 import com.mandalsuraj.hushpen.ui.ListGroup
 import com.mandalsuraj.hushpen.ui.ListScreen
@@ -218,26 +211,15 @@ private fun PartTitle(text: String, action: String? = null, onAction: () -> Unit
 
 @Composable
 private fun Recent(entries: List<HistoryItem>, onEntry: (HistoryItem) -> Unit, onAll: () -> Unit) {
-    val ios = LocalIos.current
-    val context = LocalContext.current
     PartTitle("Recent", "See All".takeIf { entries.isNotEmpty() }, onAll)
     if (entries.isEmpty()) Card {
-        Text("Dictations you make with the Hushpen keyboard appear here. They stay on this ${deviceKind()}.", style = MaterialTheme.typography.bodyMedium, color = ios.secondary)
-    }
-    entries.forEach { entry ->
-        Column(Modifier.fillMaxWidth().clip(EntryShape).background(ios.item).clickable(role = Role.Button) { onEntry(entry) }.padding(horizontal = 16.dp, vertical = 14.dp)) {
-            Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                Text(timeLabel(context, entry.createdMs), style = MaterialTheme.typography.bodyMedium, color = ios.secondary, modifier = Modifier.weight(1f))
-                Text(wordCount(entry.words), style = MaterialTheme.typography.bodyMedium, color = ios.secondary)
-                CopyButton { copy(context, entry.text) }
-            }
-            Text(entry.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
-        }
+        Text("Dictations you make with the Hushpen keyboard appear here. They stay on this ${deviceKind()}.", style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary)
     }
 }
 
 /** A field to try the keyboard in, right after setup or at any time. */
 @Composable
+    entries.forEach { entry -> HistoryCard(entry) { onEntry(entry) } }
 private fun TryIt(selected: Boolean, onPicker: () -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
     PartTitle("Try It")

@@ -13,10 +13,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -140,15 +140,13 @@ private fun NotesTitle(text: String, action: String? = null, onAction: () -> Uni
 @Composable
 internal fun RecordCards(labels: SpeakerModel, modifier: Modifier = Modifier, onRecord: (NoteKind) -> Unit) = Row(modifier.fillMaxWidth().height(IntrinsicSize.Max), Arrangement.spacedBy(12.dp)) {
     RecordCard(R.drawable.f7_mic_fill, "Voice Note", "Record yourself", "notes.voice") { onRecord(NoteKind.Voice) }
-    RecordCard(R.drawable.f7_person_2, "Meeting", if (labels.missing) "Without speaker labels" else "Labels each speaker", "notes.meeting") { onRecord(NoteKind.Meeting) }
+    RecordCard(R.drawable.f7_person_2_fill, "Meeting", if (labels.missing) "Without speaker labels" else "Labels each speaker", "notes.meeting") { onRecord(NoteKind.Meeting) }
 }
 
 @Composable
 private fun RowScope.RecordCard(icon: Int, title: String, text: String, tag: String, onClick: () -> Unit) = Card(Modifier.weight(1f).fillMaxHeight().testTag(tag), onClick) {
     val ios = LocalIos.current
-    // The microphone is narrower than its picture. This puts its edge over the text.
-    val inset = if (icon == R.drawable.f7_mic_fill) (-6).dp else 0.dp
-    Icon(painterResource(icon), contentDescription = null, tint = ios.tint, modifier = Modifier.offset(x = inset).size(28.dp))
+    Box(Modifier.size(40.dp).background(ios.tint, CircleShape), Alignment.Center) { Icon(painterResource(icon), contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp)) }
     Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
     Text(text, style = MaterialTheme.typography.bodySmall, color = ios.secondary, modifier = Modifier.padding(top = 2.dp))
 }

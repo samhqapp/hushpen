@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -94,7 +95,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
 
-/** The rounding of one dictation's card, on this page and on Home. */
+/** The rounding of the card of a dictation or a note. */
 internal val EntryShape = RoundedCornerShape(20.dp)
 
 /**
@@ -158,7 +159,10 @@ fun HistoryScreen(model: HistoryViewModel, open: String?, step: Pair<String, () 
                     )
                 }
                 items(entries, key = { it.id }) { entry ->
-                    HistoryCard(entry, state.selecting, entry.id in state.selected, entry.id == open, Modifier.animateItem(), { if (state.selecting) model.toggle(entry.id) else onOpen(entry) }) { model.toggle(entry.id) }
+                    HistoryCard(
+                        entry, Modifier.animateItem().padding(start = CardSide, end = CardSide, top = 8.dp),
+                        state.selecting, entry.id in state.selected, entry.id == open, { model.toggle(entry.id) },
+                    ) { if (state.selecting) model.toggle(entry.id) else onOpen(entry) }
                 }
             }
             if (state.loaded && !state.end) item(key = "more") {
@@ -183,16 +187,17 @@ private fun ExportButton(model: HistoryViewModel) {
  * Beside a page on a tablet the cards lie on the sidebar color, and the open one is marked.
  */
 @Composable
-private fun HistoryCard(entry: HistoryItem, selecting: Boolean, chosen: Boolean, open: Boolean, modifier: Modifier, onClick: () -> Unit, onHold: () -> Unit) {
+internal fun HistoryCard(
+    entry: HistoryItem, modifier: Modifier = Modifier, selecting: Boolean = false, chosen: Boolean = false, open: Boolean = false, onHold: (() -> Unit)? = null, onClick: () -> Unit,
+) {
     val ios = LocalIos.current
     val context = LocalContext.current
     val frame = LocalPageFrame.current
     Column(
         modifier
-            .padding(start = CardSide, end = CardSide, top = 8.dp)
             .clip(EntryShape)
             .background(if (!frame.list) ios.item else if (open && !selecting) ios.sideChosen else Color.Transparent)
-            .combinedClickable(onLongClick = onHold, onLongClickLabel = "Select", onClick = onClick)
+            .combinedClickable(role = Role.Button, onLongClick = onHold, onLongClickLabel = "Select", onClick = onClick)
             .semantics { if (selecting) selected = chosen }
             .testTag("history.${entry.id}")
             .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 13.dp),
