@@ -55,6 +55,7 @@ fn open(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
                     storage: Rc::clone(&storage),
                     kokoro: Arc::new(Mute),
                     phonon: Arc::new(Mute),
+                    neutts: Arc::new(Mute),
                     spawn: idle,
                     silent: true,
                 },

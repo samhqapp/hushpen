@@ -80,8 +80,9 @@ pub fn render(models: &Entity<Models>, window: &mut Window, cx: &mut App) -> Opt
         "Languages",
         languages_text(row.entry.languages).to_owned(),
     )];
-    // No benchmark page rates the speaker model, so its sheet claims no rating.
-    if row.entry.kind != ModelKind::Speakers {
+    // No benchmark page rates the speaker model or a part of a voice model, so their sheets claim
+    // no rating.
+    if !matches!(row.entry.kind, ModelKind::Speakers | ModelKind::VoiceExtra) {
         facts.push(fact(
             palette,
             "accuracy",
@@ -107,6 +108,28 @@ pub fn render(models: &Entity<Models>, window: &mut Window, cx: &mut App) -> Opt
         fact(palette, "license", "License", row.entry.license.clone()),
         fact(palette, "status", "Status", status),
     ]);
+    if row.entry.gated {
+        let saved = me.has_token();
+        facts.push(ui::fact_row(
+            palette,
+            hook::id("models", "sheet.row.token"),
+            hook::id("models", "sheet.token"),
+            "Hugging Face token",
+            Some(if saved { "Saved" } else { "Not saved" }.to_owned()),
+            Some(sheet_button(
+                palette,
+                models,
+                "token.change",
+                if saved {
+                    "Change\u{2026}"
+                } else {
+                    "Add\u{2026}"
+                },
+                &focus.token,
+                |models, cx| models.change_token(cx),
+            )),
+        ));
+    }
     let files = vec![
         source_row(palette, models, info.as_ref(), &focus.source),
         ui::fact_row(

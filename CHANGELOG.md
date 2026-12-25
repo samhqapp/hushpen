@@ -4,6 +4,13 @@
 
 ### New
 
+- **Read aloud in your own voice.** Record one or two sentences or choose an
+  audio file, and NeuTTS Mini 1 reads in that voice. The recording and the voice
+  stay on your device. It needs one more download of 49 MB.
+- **Read aloud in 9 languages.** NeuTTS Mini 1 has 22 voices in English, French,
+  German, Spanish, Portuguese, Italian, Korean, Chinese, and Japanese, in 79 MB.
+  Japanese needs one more download. Its maker asks you to accept its terms on
+  Hugging Face first, and Hushpen shows the steps.
 - **Word suggestions on the Android keyboard.** Up to three words from the
   phone's spell checker show over the keys. Turn them off in Keyboard Settings.
 - **More of Hushpen on the iPhone.** A custom dictionary, cleanup presets, your

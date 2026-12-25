@@ -38,7 +38,7 @@ pub use system_llm::{
     CleanupOptions, CleanupProfile, CleanupResult, SystemCleanup, SystemLlm, clean_text,
     clean_text_prompted, clean_text_with, cleanup_profiles, valid_cleanup_prompt,
 };
-pub use voice::{Speaker, SpeechSink, VoiceChoice, VoiceModel};
+pub use voice::{ClonedVoice, NewVoice, Speaker, SpeechSink, VoiceChoice, VoiceClip, VoiceModel};
 
 uniffi::setup_scaffolding!();
 
@@ -72,11 +72,15 @@ impl MobileError {
     /// before a person reads the rest.
     pub(crate) fn coded(code: &str, detail: &str) -> Self {
         use hushpen_core::error::{
-            ENGINE_CRASHED, MODEL_HASH_MISMATCH, MODEL_NO_SPACE, TTS_CRASHED,
+            ENGINE_CRASHED, MODEL_ACCESS_NEEDED, MODEL_HASH_MISMATCH, MODEL_NO_SPACE, TTS_CRASHED,
         };
         let words = match code {
             ENGINE_CRASHED => "Speech recognition stopped. Try again.",
             TTS_CRASHED => "Read aloud stopped. Try again.",
+            MODEL_ACCESS_NEEDED => {
+                "Hugging Face did not accept the token. Check that you accepted the terms on the \
+                 model's page with the same account, and that the token can read."
+            }
             MODEL_HASH_MISMATCH => "The downloaded file is damaged. Try again.",
             MODEL_NO_SPACE => "There is not enough free space for this download.",
             _ => detail,

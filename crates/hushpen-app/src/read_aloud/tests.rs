@@ -82,6 +82,7 @@ struct Fixture {
     storage: Rc<Storage>,
     kokoro: Arc<FakeVoice>,
     phonon: Arc<FakeVoice>,
+    neutts: Arc<FakeVoice>,
     work: Work,
     folder: tempfile::TempDir,
 }
@@ -105,10 +106,20 @@ fn open_with(cx: &mut TestAppContext, kokoro: Arc<FakeVoice>) -> (Fixture, &mut 
     };
     let window = cx.add_empty_window();
     let phonon = FakeVoice::new(Ok(Vec::new()));
+    let english = |voice: &NeuTtsVoice| Voice {
+        id: voice.id.into(),
+        name: voice.name.into(),
+        language: voice.language.into(),
+        quality: VoiceQuality::Default,
+    };
+    // As without the Japanese add-on.
+    let spoken = neutts::VOICES.iter().filter(|voice| voice.language != "ja");
+    let neutts = FakeVoice::new(Ok(spoken.map(english).collect()));
     let parts = Parts {
         storage: Rc::clone(&storage),
         kokoro: Arc::clone(&kokoro) as Arc<dyn SpeechEngine>,
         phonon: Arc::clone(&phonon) as Arc<dyn SpeechEngine>,
+        neutts: Arc::clone(&neutts) as Arc<dyn SpeechEngine>,
         spawn,
         silent: true,
     };
@@ -118,6 +129,7 @@ fn open_with(cx: &mut TestAppContext, kokoro: Arc<FakeVoice>) -> (Fixture, &mut 
         storage,
         kokoro,
         phonon,
+        neutts,
         work,
         folder,
     };
@@ -226,6 +238,67 @@ fn phonon_reads_with_its_own_voice_and_kokoro_keeps_its_choice(cx: &mut TestAppC
         .update(cx, |read, cx| read.set_model("kokoro", cx))
         .unwrap();
     assert_eq!(state(cx, &fixture)["spoken_voice"], "bf_emma");
+}
+
+#[gpui_kit::test]
+fn a_voice_the_user_made_reads_first_in_the_menu_until_it_is_deleted(cx: &mut TestAppContext) {
+    let (fixture, cx) = open(cx);
+    fixture
+        .read
+        .update(cx, |read, cx| read.set_model("neutts", cx))
+        .unwrap();
+    run_all(cx, &fixture);
+    let stock = state(cx, &fixture);
+    assert_eq!(stock["spoken_voice"], neutts::DEFAULT_VOICE);
+    let voices = stock["voices"].as_array().unwrap();
+    assert!(voices.iter().all(|voice| voice["id"] != "kenji"));
+
+    let own = VoiceEntry {
+        id: "v7".into(),
+        name: "Zoé".into(),
+        created_ms: 7,
+        duration_ms: 6_000,
+        reference: neutts::Reference::new("Bonjour à tous.", "fr").unwrap(),
+    };
+    fixture.read.update(cx, |read, cx| {
+        read.set_model("kokoro", cx).unwrap();
+        read.set_own_voices(vec![own], cx);
+        assert!(read.use_own("v8", cx).is_err());
+        read.use_own("v7", cx).unwrap();
+    });
+    run_all(cx, &fixture);
+    let made = state(cx, &fixture);
+    assert_eq!(
+        (&made["model"], &made["voice"]),
+        (&json!("neutts"), &json!("v7"))
+    );
+    assert_eq!(made["voices"][0]["group"], "French, cloned");
+    fixture
+        .read
+        .update(cx, |read, cx| read.preview(cx))
+        .unwrap();
+    run_all(cx, &fixture);
+    type_text(cx, &fixture, "Salut.");
+    fixture.read.update(cx, |read, cx| read.play(cx)).unwrap();
+    run_all(cx, &fixture);
+    let texts: Vec<String> = {
+        let spoken = fixture.neutts.spoken.lock().unwrap();
+        assert!(spoken.iter().all(|(_, id, _)| id.as_deref() == Some("v7")));
+        spoken.iter().map(|(text, ..)| text.clone()).collect()
+    };
+    assert!(neutts::sample("fr").starts_with(&texts[0]), "{texts:?}");
+    let row = history::newest(&fixture.storage.database).unwrap().unwrap();
+    assert_eq!(row.source_name.as_deref(), Some("Zoé"));
+    assert_eq!(row.language_requested.as_deref(), Some("fr"));
+
+    fixture
+        .read
+        .update(cx, |read, cx| read.set_own_voices(Vec::new(), cx));
+    assert_eq!(
+        fixture.storage.settings.get(NEUTTS_VOICE_SETTING),
+        Some(json!(""))
+    );
+    assert_eq!(state(cx, &fixture)["spoken_voice"], neutts::DEFAULT_VOICE);
 }
 
 #[gpui_kit::test]

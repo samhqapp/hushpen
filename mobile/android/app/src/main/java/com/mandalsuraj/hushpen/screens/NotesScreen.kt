@@ -153,7 +153,10 @@ private fun RowScope.RecordCard(icon: Int, title: String, text: String, tag: Str
 
 /** The recording in work: how long it is, how loud it is right now, and the ways to end it. */
 @Composable
-internal fun RecordingCard(recording: Recording, level: StateFlow<Float>, silent: StateFlow<Boolean>, onStop: () -> Unit, onDiscard: () -> Unit, modifier: Modifier = Modifier) = Card(modifier.testTag("notes.recording")) {
+internal fun RecordingCard(
+    recording: Recording, level: StateFlow<Float>, silent: StateFlow<Boolean>, onStop: () -> Unit, onDiscard: () -> Unit, modifier: Modifier = Modifier,
+    title: String = if (recording.kind == NoteKind.Meeting) "Recording Meeting" else "Recording Voice Note",
+) = Card(modifier.testTag("notes.recording")) {
     val ios = LocalIos.current
     val anchor = remember { Anchor() }
     var asking by remember { mutableStateOf(false) }
@@ -164,7 +167,7 @@ internal fun RecordingCard(recording: Recording, level: StateFlow<Float>, silent
             delay(250)
         }
     }
-    CardHeader(R.drawable.f7_mic_fill, if (recording.kind == NoteKind.Meeting) "Recording Meeting" else "Recording Voice Note")
+    CardHeader(R.drawable.f7_mic_fill, title)
     Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
         Text(clock(seconds), style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = "tnum"), maxLines = 1, modifier = Modifier.testTag("notes.clock"))
         if (nothing) Text(Silence.NOTICE, style = MaterialTheme.typography.bodySmall, color = ios.orange, modifier = Modifier.weight(1f))

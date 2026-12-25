@@ -23,6 +23,9 @@ pub const MIC_UNAVAILABLE: &str = "MIC_UNAVAILABLE";
 pub const MIC_BUSY: &str = "MIC_BUSY";
 pub const MODEL_HASH_MISMATCH: &str = "MODEL_HASH_MISMATCH";
 pub const MODEL_HOST_BLOCKED: &str = "MODEL_HOST_BLOCKED";
+/// Hugging Face wants an access token for this model, or the one it got is not allowed: the
+/// account has not accepted the model's terms, or the token is wrong.
+pub const MODEL_ACCESS_NEEDED: &str = "MODEL_ACCESS_NEEDED";
 /// The disk has less free space than a model download needs, plus 10%.
 pub const MODEL_NO_SPACE: &str = "MODEL_NO_SPACE";
 /// The system refused to open a model's source page or its folder.

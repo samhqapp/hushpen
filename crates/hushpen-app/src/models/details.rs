@@ -12,6 +12,8 @@ pub struct SheetFocus {
     pub source: FocusHandle,
     pub show: FocusHandle,
     pub copy: FocusHandle,
+    /// Add or change the Hugging Face token of a model with terms.
+    pub token: FocusHandle,
     pub delete: FocusHandle,
     pub done: FocusHandle,
 }
@@ -24,6 +26,7 @@ impl SheetFocus {
             source: stop(cx),
             show: stop(cx),
             copy: stop(cx),
+            token: stop(cx),
             delete: stop(cx),
             done: stop(cx),
         }

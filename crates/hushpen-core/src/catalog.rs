@@ -4,7 +4,8 @@
 //! when it matches its entry here. Schema 2 adds each model's kind and the details the Models view
 //! shows; a schema 1 file, without them, still parses. A file may list the earlier pins it
 //! `replaces`, so the app updates an old copy instead of calling it damaged. An entry may give
-//! other values for one [`PROCESSOR`] under `processors`: Kokoro does (see `kokoro`).
+//! other values for one [`PROCESSOR`] under `processors`: Kokoro does (see `kokoro`). An entry with
+//! `only` is in the catalog of that processor alone.
 
 use serde_json::Value;
 use std::collections::HashSet;
@@ -29,6 +30,9 @@ pub enum Languages {
     European,
     /// The 14 languages of Cohere Transcribe 2.
     Cohere,
+    /// The 9 languages of NeuTTS Mini 1.
+    NeuTts,
+    Japanese,
 }
 
 /// The languages NVIDIA Parakeet v3 can recognize. It always detects among these.
@@ -78,15 +82,18 @@ pub enum ModelKind {
     Cleanup,
     /// A voice model for Read aloud (`models/tts/<id>/`).
     Voice,
+    /// A part of NeuTTS that only some people need (in the folder of [`crate::neutts::MODEL_ID`]).
+    VoiceExtra,
     /// A model that tells the speakers of a meeting apart (`models/speakers/<file>`).
     Speakers,
 }
 
 impl ModelKind {
-    pub const ALL: [ModelKind; 4] = [
+    pub const ALL: [ModelKind; 5] = [
         ModelKind::Speech,
         ModelKind::Cleanup,
         ModelKind::Voice,
+        ModelKind::VoiceExtra,
         ModelKind::Speakers,
     ];
 
@@ -96,6 +103,7 @@ impl ModelKind {
             ModelKind::Speech => "speech",
             ModelKind::Cleanup => "cleanup",
             ModelKind::Voice => "voice",
+            ModelKind::VoiceExtra => "voice_extra",
             ModelKind::Speakers => "speakers",
         }
     }
@@ -106,6 +114,7 @@ impl ModelKind {
             ModelKind::Speech => "whisper",
             ModelKind::Cleanup => "llm",
             ModelKind::Voice => "voice",
+            ModelKind::VoiceExtra => "voice_extras",
             ModelKind::Speakers => "speakers",
         }
     }
@@ -114,6 +123,8 @@ impl ModelKind {
 /// One pinned file of a model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelFile {
+    /// The name in the model's folder. In a list of files it can be in a folder of its own there,
+    /// such as `japanese/sys.dic`.
     pub file: String,
     pub bytes: u64,
     /// Lower-case hex.
@@ -182,6 +193,9 @@ pub struct ModelEntry {
     pub default: bool,
     /// `"new": true`: a newly added model; Models shows a New badge when it has no other badge.
     pub new: bool,
+    /// `"gated": true`: Hugging Face gives the files only to an account that accepted the terms
+    /// on the model's page, so a download needs that account's access token.
+    pub gated: bool,
     /// `None` in a schema 1 catalog.
     pub info: Option<ModelInfo>,
 }
@@ -192,6 +206,14 @@ impl ModelEntry {
         self.files.iter().map(|file| file.bytes).sum()
     }
 
+    /// The model's folder in `models/tts/`, for a voice model or a part of one.
+    pub fn voice_folder(&self) -> &str {
+        match self.kind {
+            ModelKind::VoiceExtra => crate::neutts::MODEL_ID,
+            _ => &self.id,
+        }
+    }
+
     pub fn supports_language(&self, code: &str) -> bool {
         code == "auto"
             || match self.languages {
@@ -199,6 +221,8 @@ impl ModelEntry {
                 Languages::English => code == "en",
                 Languages::European => PARAKEET_LANGUAGES.contains(&code),
                 Languages::Cohere => COHERE_LANGUAGES.contains(&code),
+                Languages::NeuTts => crate::neutts::LANGUAGES.contains(&code),
+                Languages::Japanese => code == "ja",
             }
     }
 
@@ -232,6 +256,7 @@ pub struct Catalog {
     /// The AI cleanup models. The file name is `<id>.gguf`, which is where the worker looks.
     pub llm: Vec<ModelEntry>,
     pub voice: Vec<ModelEntry>,
+    pub voice_extras: Vec<ModelEntry>,
     pub speakers: Vec<ModelEntry>,
 }
 
@@ -284,6 +309,14 @@ pub fn phone_voices(physical_memory_bytes: u64) -> Vec<&'static ModelEntry> {
         .collect()
 }
 
+/// The parts of NeuTTS a phone offers: all of them where the voice model fits.
+pub fn phone_voice_extras(physical_memory_bytes: u64) -> Vec<&'static ModelEntry> {
+    let offered = phone_voices(physical_memory_bytes)
+        .iter()
+        .any(|entry| entry.id == crate::neutts::MODEL_ID);
+    embedded().voice_extras.iter().filter(|_| offered).collect()
+}
+
 /// Speech and cleanup models allowed by the physical memory reported by the platform, in bytes.
 pub fn phone_models(physical_memory_bytes: u64) -> Vec<&'static ModelEntry> {
     let catalog = embedded();
@@ -317,6 +350,8 @@ pub fn language_codes(languages: Languages) -> Vec<&'static str> {
         Languages::English => vec!["en"],
         Languages::European => PARAKEET_LANGUAGES.to_vec(),
         Languages::Cohere => COHERE_LANGUAGES.to_vec(),
+        Languages::NeuTts => crate::neutts::LANGUAGES.to_vec(),
+        Languages::Japanese => vec!["ja"],
     }
 }
 
@@ -343,15 +378,18 @@ impl Catalog {
         let mut root: Value = serde_json::from_str(json).map_err(|error| error.to_string())?;
         let schema = root.get("schema").and_then(Value::as_u64).unwrap_or(1);
         for kind in ModelKind::ALL {
-            let list = root.get_mut(kind.list()).and_then(Value::as_array_mut);
-            for item in list.into_iter().flatten() {
-                use_values_for(processor, item);
+            if let Some(list) = root.get_mut(kind.list()).and_then(Value::as_array_mut) {
+                list.retain(|item| item.get("only").is_none_or(|only| only == processor));
+                for item in list {
+                    use_values_for(processor, item);
+                }
             }
         }
         let catalog = Self {
             whisper: parse_list(&root, ModelKind::Speech, schema)?,
             llm: parse_list(&root, ModelKind::Cleanup, schema)?,
             voice: parse_list(&root, ModelKind::Voice, schema)?,
+            voice_extras: parse_list(&root, ModelKind::VoiceExtra, schema)?,
             speakers: parse_list(&root, ModelKind::Speakers, schema)?,
         };
         if let Some(entry) = catalog.llm.iter().find(|entry| {
@@ -371,7 +409,9 @@ impl Catalog {
                 return Err(format!("duplicate model id `{}`", entry.id));
             }
             let place = |file: &ModelFile| match entry.kind {
-                ModelKind::Voice => format!("{}/{}", entry.id, file.file),
+                ModelKind::Voice | ModelKind::VoiceExtra => {
+                    format!("{}/{}", entry.voice_folder(), file.file)
+                }
                 ModelKind::Speech | ModelKind::Cleanup | ModelKind::Speakers => file.file.clone(),
             };
             if let Some(file) = entry.files.iter().find(|f| !places.insert(place(f))) {
@@ -381,12 +421,13 @@ impl Catalog {
         Ok(catalog)
     }
 
-    /// Every model, speech first, then cleanup, then voice, then speakers.
+    /// Every model, in the order of [`ModelKind::ALL`].
     pub fn models(&self) -> impl Iterator<Item = &ModelEntry> {
         self.whisper
             .iter()
             .chain(&self.llm)
             .chain(&self.voice)
+            .chain(&self.voice_extras)
             .chain(&self.speakers)
     }
 
@@ -409,6 +450,10 @@ impl Catalog {
 
     pub fn voice(&self, id: &str) -> Option<&ModelEntry> {
         self.voice.iter().find(|entry| entry.id == id)
+    }
+
+    pub fn voice_extra(&self, id: &str) -> Option<&ModelEntry> {
+        self.voice_extras.iter().find(|entry| entry.id == id)
     }
 
     /// The AI cleanup models, best first: [`LLM_CLEANUP`], then [`LLM_GENERAL`]. Every machine
@@ -446,6 +491,7 @@ pub fn embedded() -> &'static Catalog {
             whisper: Vec::new(),
             llm: Vec::new(),
             voice: Vec::new(),
+            voice_extras: Vec::new(),
             speakers: Vec::new(),
         })
     })
@@ -502,10 +548,14 @@ fn parse_entry(item: &Value, kind: ModelKind, schema: u64) -> Result<ModelEntry,
         None if schema >= DETAILS_SCHEMA => return Err(format!("model `{id}` needs a `kind`")),
         _ => {}
     }
-    let files = if kind == ModelKind::Voice {
+    let files = if matches!(kind, ModelKind::Voice | ModelKind::VoiceExtra) {
         parse_files(item, &id)?
     } else {
-        vec![parse_file(item, &id)?]
+        let file = parse_file(item, &id)?;
+        if !is_safe_name(&file.file) {
+            return Err(format!("model `{id}` has an unsafe file name"));
+        }
+        vec![file]
     };
     Ok(ModelEntry {
         kind,
@@ -518,6 +568,7 @@ fn parse_entry(item: &Value, kind: ModelKind, schema: u64) -> Result<ModelEntry,
             .and_then(Value::as_bool)
             .unwrap_or(false),
         new: item.get("new").and_then(Value::as_bool).unwrap_or(false),
+        gated: item.get("gated").and_then(Value::as_bool).unwrap_or(false),
         info: if schema >= DETAILS_SCHEMA {
             Some(parse_info(item, &id)?)
         } else {
@@ -544,11 +595,14 @@ fn parse_files(item: &Value, id: &str) -> Result<Vec<ModelFile>, String> {
     Ok(files)
 }
 
-/// The pinned file fields of model `id`: a safe name, a size, a sha256, and a URL.
+/// The pinned file fields of model `id`: a safe name or path, a size, a sha256, and a URL.
 fn parse_file(item: &Value, id: &str) -> Result<ModelFile, String> {
     let OldPin { bytes, sha256 } = parse_pin(item, id)?;
     let file = text(item, "file")?;
-    if !is_safe_name(&file) {
+    if !file
+        .split('/')
+        .all(|part| !part.is_empty() && is_safe_name(part))
+    {
         return Err(format!("model `{id}` has an unsafe file name"));
     }
     let replaces = item
@@ -642,6 +696,8 @@ fn parse_languages(item: &Value, id: &str) -> Result<Languages, String> {
         "english" => Ok(Languages::English),
         "european" => Ok(Languages::European),
         "cohere" => Ok(Languages::Cohere),
+        "neutts" => Ok(Languages::NeuTts),
+        "japanese" => Ok(Languages::Japanese),
         other => Err(format!("model `{id}` has unknown languages `{other}`")),
     }
 }

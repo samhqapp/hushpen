@@ -80,6 +80,17 @@ enum Recording {
         return loudest > silence
     }
 
+    /// Copies a short recording at 16 kHz, the only rate that the speech engine reads.
+    static func forSpeech(_ url: URL, to target: URL) throws {
+        let source = try AVAudioFile(forReading: url)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: source.processingFormat, frameCapacity: AVAudioFrameCount(source.length)) else { throw CocoaError(.fileReadUnknown) }
+        try source.read(into: buffer)
+        let tap = MicrophoneTap()
+        try tap.begin(url: target, longest: longest)
+        tap.receive(buffer)
+        tap.end()
+    }
+
     /// Writes the small copy that is kept: AAC, about 14 MB an hour.
     static func shrink(_ url: URL, to target: URL) throws {
         let source = try AVAudioFile(forReading: url)

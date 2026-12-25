@@ -575,6 +575,427 @@
           "url": "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/CF0NgaMwHMMrHZn0.safetensors"
         }
       ]
+    },
+    {
+      "id": "neutts-mini-1-q8_0",
+      "kind": "voice",
+      "name": "NeuTTS Mini 1",
+      "new": true,
+      "gated": true,
+      "license": "NeuTTS Open License 1.1",
+      "languages": "neutts",
+      "description": "A small voice model for 9 languages. It can also clone a voice.",
+      "speed": 5,
+      "accuracy": 4.5,
+      "quantization": "Q8_0",
+      "ram_idle_bytes": 160000000,
+      "ram_peak_bytes": 260000000,
+      "recommended_for": "Reading aloud in 9 languages, or in your own voice",
+      "source_page": "https://huggingface.co/neuphonic/neutts-mini-1",
+      "files": [
+        {
+          "file": "neutts-backbone-q8_0.gguf",
+          "bytes": 54083840,
+          "sha256": "03385d49ed39ff33cb560cb996b4d687c2bd504d9f9cc4bc1e829ee6deb7c119",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-backbone-q8_0.gguf"
+        },
+        {
+          "file": "neutts-decoder-q8_0.gguf",
+          "bytes": 24452704,
+          "sha256": "3d08dd4dc9ba827b15aa14dc6e3f84bf5fee78d72f4e70ceb204090025bdc72d",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.gguf"
+        }
+      ]
+    }
+  ],
+  "voice_extras": [
+    {
+      "id": "neutts-voice-encoder-q8_0",
+      "kind": "voice_extra",
+      "name": "NeuTTS Voice Encoder",
+      "new": true,
+      "gated": true,
+      "license": "Apache-2.0",
+      "languages": "neutts",
+      "description": "NeuTTS Mini 1 needs it to clone a voice from a short recording.",
+      "speed": 4,
+      "accuracy": 4,
+      "quantization": "Q8_0",
+      "ram_idle_bytes": 210000000,
+      "ram_peak_bytes": 320000000,
+      "recommended_for": "Cloning a voice",
+      "source_page": "https://huggingface.co/neuphonic/neutts-mini-1",
+      "files": [
+        {
+          "file": "neutts-voice-encoder-q8_0.gguf",
+          "bytes": 49207712,
+          "sha256": "716fae94ff76eabd4dca162e6b07f37f4c8b020478bf67ee84dc0b7f9a7a4f08",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-voice-encoder-q8_0.gguf"
+        }
+      ]
+    },
+    {
+      "id": "neutts-japanese",
+      "kind": "voice_extra",
+      "name": "Japanese for NeuTTS",
+      "new": true,
+      "gated": true,
+      "license": "BSD-3-Clause",
+      "languages": "japanese",
+      "description": "The dictionary NeuTTS Mini 1 needs to read Japanese.",
+      "speed": 4,
+      "accuracy": 4,
+      "quantization": "None",
+      "ram_idle_bytes": 110000000,
+      "ram_peak_bytes": 110000000,
+      "recommended_for": "Reading aloud in Japanese",
+      "source_page": "https://huggingface.co/neuphonic/neutts-mini-1",
+      "files": [
+        {
+          "file": "japanese/COPYING",
+          "bytes": 5865,
+          "sha256": "f4eca42ebd930e2c6e57fca58319d989bebcd1510cb7714b149c50f5425135ea",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/japanese/COPYING"
+        },
+        {
+          "file": "japanese/char.bin",
+          "bytes": 262496,
+          "sha256": "888ee94c5a8a7a26d24ab3f1b7155441351954fd51ea06b4a2f78bd742492b2f",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/japanese/char.bin"
+        },
+        {
+          "file": "japanese/left-id.def",
+          "bytes": 77672,
+          "sha256": "db1adac8a7f9e5854cd82ea044c85115249206c8181b9d88cf92ae2ee5e87b84",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/japanese/left-id.def"
+        },
+        {
+          "file": "japanese/matrix.bin",
+          "bytes": 3792262,
+          "sha256": "62fd16b4f64c851d5dc352ef0d5740c5fc83ddc7c203b2b0b1fc5271969a14ce",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/japanese/matrix.bin"
+        },
+        {
+          "file": "japanese/pos-id.def",
+          "bytes": 1923,
+          "sha256": "3460aa742053085af47cdfc889a1e0e6f557e89b406e501ba81c9ccc286de0c7",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/japanese/pos-id.def"
+        },
+        {
+          "file": "japanese/rewrite.def",
+          "bytes": 7457,
+          "sha256": "7f7c8dfbfe24092e8a149a9b6e0a3a7f1c2cf37d6c3dc29d1cccc6c004da9c1c",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/japanese/rewrite.def"
+        },
+        {
+          "file": "japanese/right-id.def",
+          "bytes": 77672,
+          "sha256": "db1adac8a7f9e5854cd82ea044c85115249206c8181b9d88cf92ae2ee5e87b84",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/japanese/right-id.def"
+        },
+        {
+          "file": "japanese/sys.dic",
+          "bytes": 103073776,
+          "sha256": "ca57d9029691a70a5dfb99afc2844180256161d7130da65b1a867510e129b9a6",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/japanese/sys.dic"
+        },
+        {
+          "file": "japanese/unk.dic",
+          "bytes": 5690,
+          "sha256": "ce97851ecda075914fa3ffe7294a1ab34ee4f6d56ba6bf9197d74143b5dffbfe",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/japanese/unk.dic"
+        }
+      ]
+    },
+    {
+      "id": "neutts-neural-engine",
+      "kind": "voice_extra",
+      "name": "Neural Engine for NeuTTS",
+      "new": true,
+      "gated": true,
+      "only": "apple",
+      "license": "NeuTTS Open License 1.1",
+      "languages": "neutts",
+      "description": "Lets NeuTTS Mini 1 start speaking sooner on the Neural Engine of this device.",
+      "speed": 5,
+      "accuracy": 4.5,
+      "quantization": "Q8_0",
+      "ram_idle_bytes": 180000000,
+      "ram_peak_bytes": 260000000,
+      "recommended_for": "iPhones since 2021 and Macs with an M2 or later",
+      "source_page": "https://huggingface.co/neuphonic/neutts-mini-1",
+      "files": [
+        {
+          "file": "neutts-backbone-q8_0.prefill.mlmodelc/analytics/coremldata.bin",
+          "bytes": 243,
+          "sha256": "6b24c6dc41a8f7f69edd5d2da456a59ff666cfdc7df42d8771cf9bd5b6723347",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-backbone-q8_0.prefill.mlmodelc/analytics/coremldata.bin"
+        },
+        {
+          "file": "neutts-backbone-q8_0.prefill.mlmodelc/coremldata.bin",
+          "bytes": 674,
+          "sha256": "2dc9daf2cb70f6216559fb04bf622ef28b1f54c09f5b70fce9af24b1e064e409",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-backbone-q8_0.prefill.mlmodelc/coremldata.bin"
+        },
+        {
+          "file": "neutts-backbone-q8_0.prefill.mlmodelc/metadata.json",
+          "bytes": 14719,
+          "sha256": "c0ad327935c5b6fd65c970c2dee848bc33182ed02a4caee000d85965e130c7a6",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-backbone-q8_0.prefill.mlmodelc/metadata.json"
+        },
+        {
+          "file": "neutts-backbone-q8_0.prefill.mlmodelc/model.mil",
+          "bytes": 1127683,
+          "sha256": "0989bdd63998aaca7fd92670e4af8cbb0ee1ed9d549ed889d5fc6f3bddf19ba4",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-backbone-q8_0.prefill.mlmodelc/model.mil"
+        },
+        {
+          "file": "neutts-backbone-q8_0.prefill.mlmodelc/weights/weight.bin",
+          "bytes": 56896320,
+          "sha256": "ebbf029e1ea9be9fba60c12e8b8f895e8e3caf299ab5e5e7da9e15f2160a9b56",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-backbone-q8_0.prefill.mlmodelc/weights/weight.bin"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanet1.mlmodelc/analytics/coremldata.bin",
+          "bytes": 243,
+          "sha256": "8b98d6a60a9583e365e569c22d09d9756a09a98785930565b9a8d91e26cd4117",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanet1.mlmodelc/analytics/coremldata.bin"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanet1.mlmodelc/coremldata.bin",
+          "bytes": 934,
+          "sha256": "025d3a9154c718c7f686c461b17069583c70e419e1f1a037a55a58e02a84ce12",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanet1.mlmodelc/coremldata.bin"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanet1.mlmodelc/metadata.json",
+          "bytes": 12610,
+          "sha256": "9e0add74a868c68c3867788e88de5f078a1f6dc285d6b3a88753719e4c953114",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanet1.mlmodelc/metadata.json"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanet1.mlmodelc/model.mil",
+          "bytes": 124477,
+          "sha256": "961ae0c0140e3f872beb158cde7f4a2af131bb1ad15f14f7027b8d050671b339",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanet1.mlmodelc/model.mil"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanet1.mlmodelc/weights/weight.bin",
+          "bytes": 7822144,
+          "sha256": "74946fb20cc51d0cdc2d9234df35a7e5aef7b968eec78b470a7f92a049459cbd",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanet1.mlmodelc/weights/weight.bin"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanet2.mlmodelc/analytics/coremldata.bin",
+          "bytes": 243,
+          "sha256": "b5b7837fcd8b233d8bc6cb76a34ad20a48f2da3130081a03a3a0531ebc2bef47",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanet2.mlmodelc/analytics/coremldata.bin"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanet2.mlmodelc/coremldata.bin",
+          "bytes": 934,
+          "sha256": "9417c45f268d5f79c8e02bf61eed2286892bda8c32d36aa8bac65b7a07d9a3a9",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanet2.mlmodelc/coremldata.bin"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanet2.mlmodelc/metadata.json",
+          "bytes": 12610,
+          "sha256": "6e223783e05e315dccb078b2f0b7edfc7bc1d4acc75154c22612747190c9a35b",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanet2.mlmodelc/metadata.json"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanet2.mlmodelc/model.mil",
+          "bytes": 124540,
+          "sha256": "e5d58a3d6f6f6273a3f00af73aafe53f85c5933c86cc4b897c46615b2d01e952",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanet2.mlmodelc/model.mil"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanet2.mlmodelc/weights/weight.bin",
+          "bytes": 7822144,
+          "sha256": "74946fb20cc51d0cdc2d9234df35a7e5aef7b968eec78b470a7f92a049459cbd",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanet2.mlmodelc/weights/weight.bin"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanet4.mlmodelc/analytics/coremldata.bin",
+          "bytes": 243,
+          "sha256": "7f80d31ddae50c322927ad7a5bd20cf7f95571c257de133e66b2dca3aee3d26a",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanet4.mlmodelc/analytics/coremldata.bin"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanet4.mlmodelc/coremldata.bin",
+          "bytes": 934,
+          "sha256": "e8b9ee6e28edc674e56b3a38a871f57e7313a27c3b136c5fc19426ea1a7158cc",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanet4.mlmodelc/coremldata.bin"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanet4.mlmodelc/metadata.json",
+          "bytes": 12610,
+          "sha256": "c2fab494f444de03abcc4d41842dada6d9c32f1ad7148674fa724579d3105b04",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanet4.mlmodelc/metadata.json"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanet4.mlmodelc/model.mil",
+          "bytes": 124609,
+          "sha256": "6bf4f1a805ad780f18be2f3e7d2d73d9d245e22f7ca89a1b2909c1fface042f5",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanet4.mlmodelc/model.mil"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanet4.mlmodelc/weights/weight.bin",
+          "bytes": 7822144,
+          "sha256": "74946fb20cc51d0cdc2d9234df35a7e5aef7b968eec78b470a7f92a049459cbd",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanet4.mlmodelc/weights/weight.bin"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanet8.mlmodelc/analytics/coremldata.bin",
+          "bytes": 243,
+          "sha256": "2b436d0a47c2360f0ec6b3f697347e1a906eb6c534839a68da796ee4db9fb93a",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanet8.mlmodelc/analytics/coremldata.bin"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanet8.mlmodelc/coremldata.bin",
+          "bytes": 934,
+          "sha256": "2324941749ccdfd780e1ab2ae853a4f2f6c075efb7e71f5b2d70b96e6eee9b21",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanet8.mlmodelc/coremldata.bin"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanet8.mlmodelc/metadata.json",
+          "bytes": 12614,
+          "sha256": "56c309f03b0c8697e447307298b3c336a3c2e30454608b52cc43a7f24de67555",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanet8.mlmodelc/metadata.json"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanet8.mlmodelc/model.mil",
+          "bytes": 124758,
+          "sha256": "a8f0d5d46c4605b9268ea0e5dbeed09a279782034923d0ccb1c7b9851a482b87",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanet8.mlmodelc/model.mil"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanet8.mlmodelc/weights/weight.bin",
+          "bytes": 7822144,
+          "sha256": "74946fb20cc51d0cdc2d9234df35a7e5aef7b968eec78b470a7f92a049459cbd",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanet8.mlmodelc/weights/weight.bin"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanetp1.mlmodelc/analytics/coremldata.bin",
+          "bytes": 243,
+          "sha256": "644f4b9a5f9fdc3b4047acf1e3b7e204ceb4456a47d0f71521673854e6b9d842",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanetp1.mlmodelc/analytics/coremldata.bin"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanetp1.mlmodelc/coremldata.bin",
+          "bytes": 934,
+          "sha256": "025d3a9154c718c7f686c461b17069583c70e419e1f1a037a55a58e02a84ce12",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanetp1.mlmodelc/coremldata.bin"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanetp1.mlmodelc/metadata.json",
+          "bytes": 12639,
+          "sha256": "5018d3c79d35b3db8a27505624afc86a7cc3a18cbaacf14fd718ff4aa56c2639",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanetp1.mlmodelc/metadata.json"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanetp1.mlmodelc/model.mil",
+          "bytes": 216047,
+          "sha256": "998db9a130d0d15515997997960128e725bd1d32f06927d310423848b00d88ab",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanetp1.mlmodelc/model.mil"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanetp1.mlmodelc/weights/weight.bin",
+          "bytes": 7822144,
+          "sha256": "74946fb20cc51d0cdc2d9234df35a7e5aef7b968eec78b470a7f92a049459cbd",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanetp1.mlmodelc/weights/weight.bin"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanetp2.mlmodelc/analytics/coremldata.bin",
+          "bytes": 243,
+          "sha256": "ab127ef8f1820c1a30ff5c0eca49925223d4e2586504e303b00672ec1b96d08c",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanetp2.mlmodelc/analytics/coremldata.bin"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanetp2.mlmodelc/coremldata.bin",
+          "bytes": 934,
+          "sha256": "9417c45f268d5f79c8e02bf61eed2286892bda8c32d36aa8bac65b7a07d9a3a9",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanetp2.mlmodelc/coremldata.bin"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanetp2.mlmodelc/metadata.json",
+          "bytes": 12639,
+          "sha256": "e19a3882f333bf4d90f4745664f56481ec32a635a0d9cc46a9918169b30c7b77",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanetp2.mlmodelc/metadata.json"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanetp2.mlmodelc/model.mil",
+          "bytes": 216201,
+          "sha256": "7acd655465c08d7968008c799e7919c431909aa1814ea7cc4307255a652147f8",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanetp2.mlmodelc/model.mil"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanetp2.mlmodelc/weights/weight.bin",
+          "bytes": 7822144,
+          "sha256": "74946fb20cc51d0cdc2d9234df35a7e5aef7b968eec78b470a7f92a049459cbd",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanetp2.mlmodelc/weights/weight.bin"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanetp4.mlmodelc/analytics/coremldata.bin",
+          "bytes": 243,
+          "sha256": "1aa88cbed0d16996cc51c6acb9dffca5fa28d7c724fb1f0334c0b694d3aea65b",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanetp4.mlmodelc/analytics/coremldata.bin"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanetp4.mlmodelc/coremldata.bin",
+          "bytes": 934,
+          "sha256": "e8b9ee6e28edc674e56b3a38a871f57e7313a27c3b136c5fc19426ea1a7158cc",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanetp4.mlmodelc/coremldata.bin"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanetp4.mlmodelc/metadata.json",
+          "bytes": 12639,
+          "sha256": "1069175826bd1709d5a85df868ac287b7bfa15e6c810f8588fb24540f2d71c53",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanetp4.mlmodelc/metadata.json"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanetp4.mlmodelc/model.mil",
+          "bytes": 216361,
+          "sha256": "f31d15e59da0c319bf6df5e0c33041412867a772943f42f0129fe45dea36e35b",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanetp4.mlmodelc/model.mil"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanetp4.mlmodelc/weights/weight.bin",
+          "bytes": 7822144,
+          "sha256": "74946fb20cc51d0cdc2d9234df35a7e5aef7b968eec78b470a7f92a049459cbd",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanetp4.mlmodelc/weights/weight.bin"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanetp8.mlmodelc/analytics/coremldata.bin",
+          "bytes": 243,
+          "sha256": "b4bbd78ca648cbc2f977f5b3c8d437df923963be8de5dd869263ae3db2ea19e1",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanetp8.mlmodelc/analytics/coremldata.bin"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanetp8.mlmodelc/coremldata.bin",
+          "bytes": 934,
+          "sha256": "2324941749ccdfd780e1ab2ae853a4f2f6c075efb7e71f5b2d70b96e6eee9b21",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanetp8.mlmodelc/coremldata.bin"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanetp8.mlmodelc/metadata.json",
+          "bytes": 12643,
+          "sha256": "442c610b72f5e5f411f0983671fc29f57ae81b518495679c216ac9d5ce8b152b",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanetp8.mlmodelc/metadata.json"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanetp8.mlmodelc/model.mil",
+          "bytes": 216705,
+          "sha256": "72587dce61b8b3fd243097bc4c3d91498c114cde679b6db45a9899a3dc7c5986",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanetp8.mlmodelc/model.mil"
+        },
+        {
+          "file": "neutts-decoder-q8_0.seanetp8.mlmodelc/weights/weight.bin",
+          "bytes": 7822144,
+          "sha256": "74946fb20cc51d0cdc2d9234df35a7e5aef7b968eec78b470a7f92a049459cbd",
+          "url": "https://huggingface.co/neuphonic/neutts-mini-1/resolve/0d00c58515ae2063ef41a9781a64005a0bab6ed0/neutts-decoder-q8_0.seanetp8.mlmodelc/weights/weight.bin"
+        }
+      ]
     }
   ]
 }

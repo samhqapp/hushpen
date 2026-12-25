@@ -23,6 +23,7 @@ use crate::theme::{self, BODY, Palette, StyledType, TOOLBAR_TITLE, chrome, radiu
 use crate::ui;
 use crate::updater::{self, Updater};
 use crate::views::View;
+use crate::voices::VoiceLibrary;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, ExternalPaths, FocusHandle,
@@ -59,6 +60,7 @@ pub struct Shell {
     notes: Option<Entity<Notes>>,
     history: Option<Entity<History>>,
     files: Option<Entity<Files>>,
+    voices: Option<Entity<VoiceLibrary>>,
     shortcuts: Option<Entity<Shortcuts>>,
     settings: Option<Entity<Settings>>,
     about: Option<Entity<About>>,
@@ -100,6 +102,7 @@ impl Shell {
             notes: None,
             history: None,
             files: None,
+            voices: None,
             shortcuts: None,
             settings: None,
             about: None,
@@ -267,12 +270,28 @@ impl Shell {
         if let Some(read) = read {
             cx.subscribe(&read, |shell, _, request: &ReadRequest, cx| match request {
                 ReadRequest::OpenModels => shell.select(View::Models, cx),
+                ReadRequest::OpenVoices => shell.open_voices(cx),
                 ReadRequest::Saved => shell.history_changed(cx),
             })
             .detach();
         }
         self.files = Some(files);
         cx.notify();
+    }
+
+    /// Shows the voices the user made over Read aloud, in the Manual view and in Settings.
+    pub fn attach_voices(&mut self, voices: Entity<VoiceLibrary>, cx: &mut Context<Self>) {
+        cx.observe(&voices, |_, _, cx| cx.notify()).detach();
+        self.voices = Some(voices);
+    }
+
+    fn open_voices(&mut self, cx: &mut Context<Self>) {
+        let back = self
+            .read_aloud(cx)
+            .map(|read| read.read(cx).focus.own.clone());
+        if let Some(voices) = &self.voices {
+            voices.update(cx, |voices, cx| voices.open(back, cx));
+        }
     }
 
     /// Read aloud of the Manual view, when the window gave it a text area.
@@ -404,7 +423,13 @@ impl Shell {
             }
             // A tray action can leave Models while a details sheet is open.
             if let Some(models) = &self.models {
-                models.update(cx, |models, cx| models.dismiss_details(cx));
+                models.update(cx, |models, cx| {
+                    models.dismiss_details(cx);
+                    models.dismiss_access(cx);
+                });
+            }
+            if let Some(voices) = &self.voices {
+                voices.update(cx, |voices, cx| voices.dismiss(cx));
             }
             if let Some(devices) = &self.devices {
                 devices.update(cx, |devices, cx| {
@@ -1191,6 +1216,15 @@ impl Render for Shell {
                     .settings
                     .as_ref()
                     .and_then(|settings| crate::settings::move_sheet(settings, window, cx))
+                    // A model with terms can be asked for in any view.
+                    .or_else(|| models::access::render(self.models.as_ref()?, window, cx))
+                    .or_else(|| {
+                        let voices = self
+                            .voices
+                            .as_ref()
+                            .filter(|_| matches!(self.active, View::Manual | View::Settings))?;
+                        crate::voices::sheet::render(voices, window, cx)
+                    })
                     .or_else(|| {
                         self.models
                             .as_ref()

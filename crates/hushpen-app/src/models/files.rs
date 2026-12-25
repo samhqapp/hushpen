@@ -16,7 +16,9 @@ pub(super) fn folder(data: &DataDir, entry: &ModelEntry) -> PathBuf {
     match entry.kind {
         ModelKind::Speech => data.whisper_models_dir(),
         ModelKind::Cleanup => data.llm_models_dir(),
-        ModelKind::Voice => data.tts_models_dir().join(&entry.id),
+        ModelKind::Voice | ModelKind::VoiceExtra => {
+            data.tts_models_dir().join(entry.voice_folder())
+        }
         ModelKind::Speakers => data.speaker_models_dir(),
     }
 }
@@ -76,10 +78,13 @@ pub(super) fn missing_specs(data: &DataDir, entry: &ModelEntry) -> Vec<Spec> {
 }
 
 /// `<file>.download`, with the model id in front for a voice model: two voice folders may
-/// hold a file of the same name, such as `tokenizer.json`.
+/// hold a file of the same name, such as `tokenizer.json`. A file in a folder of the model has
+/// the folder in its name.
 fn partial_name(entry: &ModelEntry, file: &ModelFile) -> String {
     match entry.kind {
-        ModelKind::Voice => format!("{}.{}.download", entry.id, file.file),
+        ModelKind::Voice | ModelKind::VoiceExtra => {
+            format!("{}.{}.download", entry.id, file.file.replace('/', "."))
+        }
         ModelKind::Speech | ModelKind::Cleanup | ModelKind::Speakers => {
             format!("{}.download", file.file)
         }
@@ -132,8 +137,21 @@ pub(super) fn run_download(
 
 /// Deletes every file of `entry` with its stamp, then a voice model's emptied folder.
 pub(super) fn remove(data: &DataDir, entry: &ModelEntry) -> std::io::Result<()> {
+    if entry.kind == ModelKind::VoiceExtra {
+        let names = entry.files.iter().map(|file| file.file.as_str());
+        return model_files::remove_all(&folder(data, entry), names);
+    }
     for (_, path) in paths(data, entry) {
         model_files::remove(&path)?;
+    }
+    if entry.id == hushpen_core::neutts::MODEL_ID {
+        // What the worker wrote beside the model goes with it. The extras have gone before.
+        for name in hushpen_core::neutts::WORKER_FOLDERS {
+            match std::fs::remove_dir_all(folder(data, entry).join(name)) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+        }
     }
     if entry.kind == ModelKind::Voice {
         // The worker's loadable copy of the weights goes with them.

@@ -36,7 +36,7 @@ pub fn attach(cx: &mut App, read: Entity<ReadAloud>) {
     let _ = register_action(
         cx,
         "read-model",
-        "Pick the voice model. Args: {\"model\": \"phonon\"}, or \"kokoro\".",
+        "Pick the voice model. Args: {\"model\": \"phonon\"}, or \"kokoro\" or \"neutts\".",
         {
             let read = read.clone();
             move |cx, args| {

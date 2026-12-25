@@ -47,6 +47,16 @@ final class PhoneChoicesTests: XCTestCase {
         XCTAssertNil(server.speech)
     }
 
+    func testTheRecordingOfAVoiceStaysOnThePhone() {
+        var settings = PhoneSettings()
+        settings.speechModel = "base-q5_1"
+        settings.server = ServerChoice(url: "https://example.com/v1", speechModel: "whisper", usesSpeech: true)
+        settings.computer = ComputerChoice(speech: "a", cleanup: nil)
+        XCTAssertNil(settings.onThisPhone.server)
+        XCTAssertNil(settings.onThisPhone.computer)
+        XCTAssertEqual(settings.onThisPhone.speechModel, "base-q5_1")
+    }
+
     func testForgettingAComputerTakesItOutOfBothParts() {
         let choice = ComputerChoice(speech: "a", cleanup: "b")
         XCTAssertEqual(choice.without("a"), ComputerChoice(speech: nil, cleanup: "b"))

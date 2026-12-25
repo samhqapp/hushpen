@@ -222,4 +222,6 @@ The first build takes several minutes. See [docs/building.md](docs/building.md) 
 
 ## License
 
-Free software under the [AGPL-3.0-or-later](LICENSE).
+Free software under the [AGPL-3.0-or-later](LICENSE). The NeuTTS library (`libneutts`) and
+its voices and word lists in [`crates/hushpen-tts/data/neutts`](crates/hushpen-tts/data/neutts)
+are not: they are under the [NeuTTS Open License 1.1](packaging/licenses/manual/neutts_open_license_1.1.txt).

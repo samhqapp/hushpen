@@ -79,7 +79,7 @@ class DownloadService : Service() {
     }
 
     private fun nameOf(id: String) = if (id == SPEAKER_LABELS) "Speaker labels" else app.repository.models.value.firstOrNull { it.id == id }?.name
-        ?: app.repository.voiceModels.value.firstOrNull { it.id == id }?.name ?: id
+        ?: app.repository.voiceModel(id)?.name ?: id
 
     private fun failed(failure: DownloadFailure) {
         val name = nameOf(failure.modelId)

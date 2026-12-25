@@ -54,7 +54,7 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: com.mandalsuraj.hushpen.dictate
             CFBundleURLSchemes: [hushpen]
-        NSMicrophoneUsageDescription: Hushpen records your speech to turn it into text on this device.
+        NSMicrophoneUsageDescription: Hushpen records your speech on this device to turn it into text, or to make a voice for Read Aloud when you clone one.
         NSSupportsLiveActivities: true
         UIBackgroundModes: [audio]
         NSLocalNetworkUsageDescription: Hushpen connects to the computer or server that you pair or enter in Settings.
@@ -67,6 +67,11 @@ targets:
     dependencies:
       - framework: ${HUSHPEN_MOBILE_CORE}/ios/HushpenCore.xcframework
         embed: false
+      # The core opens it at run time, so nothing links it.
+      - framework: ${HUSHPEN_MOBILE_CORE}/ios/NeuTTS.xcframework
+        embed: true
+        link: false
+        codeSign: true
       - package: Speakers
       - target: HushpenKeyboard
         embed: true
