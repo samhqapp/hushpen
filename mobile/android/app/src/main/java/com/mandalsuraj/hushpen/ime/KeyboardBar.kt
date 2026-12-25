@@ -101,7 +101,7 @@ internal fun strip(state: KeyboardState, passing: Boolean, search: Boolean): Str
 /** The row over the keys. The voice pill at its right end stays one node, so a hold keeps going while the rest swaps. */
 @Composable
 internal fun BoardBar(
-    session: Int,
+    opening: Opening,
     state: KeyboardState,
     prefs: KeyboardPrefs,
     model: KeyboardViewModel,
@@ -124,7 +124,7 @@ internal fun BoardBar(
         Modifier.fillMaxWidth().height(board.metrics.barHeight).padding(horizontal = board.metrics.edge),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Pages(session, strip(state, event != passed, search != null), fadeIn(tween(180, 100)), fadeOut(tween(150)), Modifier.weight(1f).fillMaxHeight()) { shown ->
+        Pages(opening, strip(state, event != passed, search != null), fadeIn(tween(180, 100)), fadeOut(tween(150)), Modifier.weight(1f).fillMaxHeight()) { shown ->
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 when (shown) {
                     Strip.Tools, Strip.Search -> {
@@ -257,7 +257,7 @@ private fun RowScope.Listening(model: KeyboardViewModel, style: KeyboardStyle) {
         horizontalArrangement = Arrangement.spacedBy(if (partial.isBlank()) 20.dp else 12.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Elapsed(style.hint, Modifier.rise(1))
+        Elapsed(model.since, style.hint, Modifier.rise(1))
         if (partial.isBlank()) {
             Wave(model.level, style.tint, Modifier.rise(2))
         } else {
@@ -270,9 +270,8 @@ private fun RowScope.Listening(model: KeyboardViewModel, style: KeyboardStyle) {
 }
 
 @Composable
-private fun Elapsed(color: Color, modifier: Modifier) {
-    val start = remember { SystemClock.elapsedRealtime() }
-    var seconds by remember { mutableLongStateOf(0L) }
+private fun Elapsed(start: Long, color: Color, modifier: Modifier) {
+    var seconds by remember { mutableLongStateOf((SystemClock.elapsedRealtime() - start) / 1000) }
     LaunchedEffect(start) {
         while (true) {
             val passed = SystemClock.elapsedRealtime() - start

@@ -427,9 +427,72 @@ class KeyboardSmokeTest {
                 expectText(scenario, "hi")
                 assertTrue("The pin must survive rotation.", reveal("Clipboard").isVisibleToUser)
             } finally {
-                instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_0)
-                instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_UNFREEZE)
+                straighten()
             }
+        }
+    }
+
+    private fun straighten() {
+        instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_0)
+        instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_UNFREEZE)
+        // Right after a turn the keyboard takes the field of the next test for this one.
+        SystemClock.sleep(10_500)
+    }
+
+    @Test fun aTurnKeepsTheDictationAndTheOpenPage() = withPrefs({ it.copy(micMode = MicMode.TapOnly, autoStart = false, cue = false) }) {
+        enableKeyboard()
+        useSpeechModel()
+        openEditor().use { scenario ->
+            fun page(): ImeTestActivity {
+                lateinit var page: ImeTestActivity
+                scenario.onActivity { page = it }
+                return page
+            }
+            fun turn(rotation: Int, late: Boolean) {
+                val before = page()
+                ImeTestActivity.late = late
+                assertTrue(instrumentation.uiAutomation.setRotation(rotation))
+                waitFor("the page built again") { page().let { it !== before && it.keyboardUp } }
+                // Longer than a field gets to come back.
+                SystemClock.sleep(5_500)
+            }
+            try {
+                click("Voice")
+                reveal("Dictation: listening")
+                turn(UiAutomation.ROTATION_FREEZE_90, late = true)
+                assertEquals("listening", phase())
+                click("Voice")
+                waitFor("the words", 450_000) { page().editor.text.isNotEmpty() }
+                click("Emoji")
+                reveal("Search Emoji")
+                turn(UiAutomation.ROTATION_FREEZE_0, late = false)
+                assertTrue("The emoji are still open.", find("Search Emoji") != null)
+            } finally {
+                ImeTestActivity.late = false
+                straighten()
+            }
+        }
+    }
+
+    /** A turn gives the field a moment to come back. The microphone must not wait for it any longer. */
+    @Test fun aFieldThatDoesNotComeBackClosesTheKeyboardForGood() {
+        lateinit var keyboard: KeyboardViewModel
+        val store = ViewModelStore()
+        instrumentation.runOnMainSync {
+            keyboard = KeyboardViewModel(app, app.repository)
+            store.put("keyboard", keyboard)
+            keyboard.openInput(canDictate = true) { false }
+            keyboard.closeInput(grace = 600)
+            keyboard.refreshInput(canDictate = true)
+        }
+        try {
+            SystemClock.sleep(1_000)
+            assertTrue("This field was back in time.", keyboard.inputOpen)
+            instrumentation.runOnMainSync { keyboard.closeInput(grace = 600) }
+            assertTrue("This one still has time.", keyboard.inputOpen)
+            waitFor("a closed keyboard", 3_000) { !keyboard.inputOpen }
+        } finally {
+            instrumentation.runOnMainSync { store.clear() }
         }
     }
 

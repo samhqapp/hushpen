@@ -97,6 +97,11 @@ class KeyboardViewModel(
     private var insert: ((String) -> Boolean)? = null
     val inputOpen: Boolean get() = insert != null
     private var activeCapture: ULong? = null
+
+    /** When the microphone began to listen. */
+    var since = 0L
+        private set
+    private var closing: Job? = null
     private var stopping: Job? = null
     private var deadline: Job? = null
     private var autoShifted = false
@@ -186,9 +191,20 @@ class KeyboardViewModel(
         mutableState.value = KeyboardState(canDictate = canDictate, canSpeak = state.value.canSpeak, speaking = state.value.speaking, noticed = state.value.noticed)
     }
 
-    /** Android says more than once that an input ends. Only the first time has something to close. */
-    fun closeInput() {
+    /**
+     * Android says more than once that an input ends. Only the first time has something to close. A field that may come
+     * back gets [grace] milliseconds for it, and [refreshInput] then goes on where it was.
+     */
+    fun closeInput(grace: Long = 0) {
+        closing?.cancel()
         if (!inputOpen && machine == null) return
+        if (grace > 0) {
+            closing = viewModelScope.launch {
+                delay(grace)
+                closeInput()
+            }
+            return
+        }
         insert = null
         endGifs()
         wanted = false
@@ -262,6 +278,7 @@ class KeyboardViewModel(
 
     /** Called when the same editor restarts input, so a running dictation keeps going. */
     fun refreshInput(canDictate: Boolean) {
+        closing?.cancel()
         if (state.value.canDictate != canDictate) mutableState.value = state.value.copy(canDictate = canDictate)
     }
 
@@ -523,6 +540,7 @@ class KeyboardViewModel(
                     activeCapture = effect.session
                     if (settings.livePreview) lives[effect.session] = startLive(owner, effect.session, file)
                 }
+                since = SystemClock.elapsedRealtime()
             }
             is DictationEffect.StopCapture -> {
                 try {
@@ -575,6 +593,9 @@ class KeyboardViewModel(
             }
             is DictationEffect.StopLlm -> jobs.remove(effect.session)?.cancel()
             is DictationEffect.Insert -> {
+                // A field that closed for a turn of the screen may be back in a moment. Another one does not get the words.
+                closing?.join()
+                if (owner !== machine) return
                 val edit = takes[effect.session]?.edit
                 val inserted = !effect.copy && when {
                     edit == null -> insert?.invoke(effect.text) == true

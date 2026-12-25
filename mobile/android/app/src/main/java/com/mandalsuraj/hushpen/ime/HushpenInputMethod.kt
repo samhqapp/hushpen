@@ -5,6 +5,7 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.ComponentCallbacks2
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Build
 import android.os.SystemClock
 import android.inputmethodservice.InputMethodService
@@ -81,6 +82,10 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
     private var lastSpace = 0L
     private var cover = 0
 
+    /** The app and the kind of text of the field the keyboard was last open in, and until when it may come back. */
+    private var field: Pair<String?, Int>? = null
+    private var rebuiltBy = 0L
+
     override fun onCreate() {
         super.onCreate()
         saved.performAttach()
@@ -156,10 +161,35 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
             around.learnAfter(EditorInfoCompat.getInitialTextAfterCursor(attribute, TextAround.ASK, 0), around.change)
         }
         lastSpace = 0L
-        // A restart is the same editor reconnecting. Keep a running dictation alive through it.
-        if (restarting && model.inputOpen) model.refreshInput(allowsDictation(attribute))
-        else model.openInput(allowsDictation(attribute), ::insertDictation)
+        when {
+            // Nothing is decided yet: the field comes in a moment, or the time for it runs out.
+            returns(attribute) && attribute.inputType == InputType.TYPE_NULL -> Unit
+            // The same editor connects again. Keep a running dictation alive through it.
+            model.inputOpen && (restarting || returns(attribute)) -> {
+                // The page is back. Its keyboard may still go down and up once.
+                if (!restarting) rebuiltBy = minOf(rebuiltBy, SystemClock.uptimeMillis() + RETURN_MS)
+                model.refreshInput(allowsDictation(attribute))
+            }
+            else -> model.openInput(allowsDictation(attribute), ::insertDictation)
+        }
     }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        if (isInputViewShown) rebuiltBy = SystemClock.uptimeMillis() + REBUILD_MS
+        super.onConfigurationChanged(newConfig)
+    }
+
+    /**
+     * When the screen turns, or changes between Light and Dark, the app builds its page again: its field closes and
+     * opens, and Android takes it for a new one. The keyboard goes on as if nothing had closed. Some apps choose the
+     * field only a moment after the page is back, and the page has none until then.
+     */
+    private fun returns(info: EditorInfo): Boolean =
+        rebuilding() && field?.first == info.packageName && (info.inputType == InputType.TYPE_NULL || info.inputType == field?.second)
+
+    private fun rebuilding() = SystemClock.uptimeMillis() < rebuiltBy
+
+    private fun closeInput() = model.closeInput(if (rebuilding()) RETURN_MS else 0)
 
     private fun allowsDictation(attribute: EditorInfo): Boolean = !EditorTraits.password(attribute.inputType)
 
@@ -169,11 +199,13 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         enterKey.value = EnterKey.of(info)
+        val back = returns(info)
+        if (!back) field = info.packageName to info.inputType
         // Every opening shows the letters first, also in the field it was closed in.
-        traits.value = EditorTraits.of(info, traits.value.session + if (restarting) 0 else 1)
-        if (!model.inputOpen) {
-            model.openInput(allowsDictation(info), ::insertDictation)
-        }
+        val same = restarting || back
+        traits.value = EditorTraits.of(info, if (same) traits.value.opening else Opening())
+        if (model.inputOpen) model.refreshInput(allowsDictation(info))
+        else model.openInput(allowsDictation(info), ::insertDictation)
         life.handleLifecycleEvent(Lifecycle.Event.ON_START)
         life.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         model.autoShift(info.isText && info.initialCapsMode != 0)
@@ -181,7 +213,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         model.setSelection(around.selected)
         model.clipboard.start()
         model.warm()
-        if (!restarting && model.prefs.value.autoStart && model.state.value.canDictate && model.state.value.phase == "idle") model.toggle()
+        if (!same && model.prefs.value.autoStart && model.state.value.canDictate && model.state.value.phase == "idle") model.toggle()
     }
 
     override fun onTrimMemory(level: Int) {
@@ -194,13 +226,13 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         if (life.currentState.isAtLeast(Lifecycle.State.STARTED)) life.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
         model.clipboard.trim()
         Stickers.trim()
-        model.closeInput()
+        closeInput()
         receipt = null
         super.onFinishInputView(finishingInput)
     }
 
     override fun onFinishInput() {
-        model.closeInput()
+        closeInput()
         receipt = null
         super.onFinishInput()
     }
@@ -505,6 +537,12 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
 
     private companion object {
         const val DOUBLE_SPACE_MS = 600L
+
+        /** A slow phone needs seconds to build a page again: 6 s were measured. */
+        const val REBUILD_MS = 10_000L
+
+        /** How long a field that closed then has to come back. The microphone can stay on this long without a keyboard. */
+        const val RETURN_MS = 5_000L
 
         /** How much of the text before a dictation Undo compares. */
         const val RECEIPT = 32
