@@ -11,9 +11,9 @@
 
 use super::{KokoroVoice, VOICES};
 
-/// What the picker lists under the search field.
-pub const HINT: &str = "@a  >=b  b-  @female  @male  @us  @uk";
-pub const PLACEHOLDER: &str = "Search or @a, >=b, @uk";
+/// The line under the search field, about the letter behind each voice.
+pub const HINT: &str = "A is the best quality, F the worst.";
+pub const PLACEHOLDER: &str = "Name, accent or gender";
 
 /// A grade as a number: the letter times three plus the sign, so `F-` is 0, `B-` 9, `A` 13.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -121,6 +121,9 @@ impl Query {
                     Some(grade) => Test::Exact(grade),
                     None => Test::Tag(rest.to_owned()),
                 });
+            } else if token == "male" {
+                // As a word it would also match every "female".
+                tests.push(Test::Tag(token));
             } else {
                 match Grade::parse(&token) {
                     // A bare grade that no voice spells, such as `b-` or `f`.
@@ -271,8 +274,9 @@ mod tests {
     fn words_match_the_name_accent_and_gender() {
         assert_eq!(ids("george"), ["bm_george"]);
         assert_eq!(ids("british").len(), 8);
-        // A word is part of the text, and "female" holds "male": the tag tells them apart.
-        assert_eq!(ids("british male").len(), 8);
+        // "female" holds "male", but the word finds the male voices only.
+        assert_eq!(ids("british male").len(), 4);
+        assert_eq!(ids("british female").len(), 4);
         assert_eq!(ids("@uk @male").len(), 4);
         assert_eq!(ids("en-gb").len(), 8);
     }

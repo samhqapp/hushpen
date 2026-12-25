@@ -54,6 +54,7 @@ fn open(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
                 ReadParts {
                     storage: Rc::clone(&storage),
                     kokoro: Arc::new(Mute),
+                    phonon: Arc::new(Mute),
                     spawn: idle,
                     silent: true,
                 },
@@ -259,9 +260,11 @@ fn a_read_aloud_menu_floats_over_the_page_and_esc_closes_it(cx: &mut TestAppCont
     use gpui_kit::px;
 
     let (_fixture, handle) = read_aloud_window(cx);
-    cx.update_window(handle, |_, window, cx| window.click("read.format", cx))
-        .unwrap();
-    frame(cx, handle);
+    for id in ["read.advanced.toggle", "read.format"] {
+        cx.update_window(handle, |_, window, cx| window.click(id, cx))
+            .unwrap();
+        frame(cx, handle);
+    }
     let (row, option) = cx
         .update_window(handle, |_, window, _| {
             (
