@@ -782,7 +782,8 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         val source = File(folder, "${UUID.randomUUID()}.$extension")
         val wav = File(folder, "${source.nameWithoutExtension}-16k.wav")
         try {
-            context.contentResolver.openInputStream(uri)?.use { input -> source.outputStream().use(input::copyTo) }
+            // Android's own words for a file that was not handed over name packages and addresses.
+            runCatching { context.contentResolver.openInputStream(uri)?.use { input -> source.outputStream().use(input::copyTo) } }.getOrNull()
                 ?: error("The shared file could not be opened.")
             val prompt = dictionary.prompt(model)
             turns.read(again = false) {
