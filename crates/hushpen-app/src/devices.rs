@@ -105,6 +105,8 @@ pub struct Devices {
     /// Phones that left the list because they no longer run models, until the notice is read.
     pub removed_phones: Vec<String>,
     pub progress: Vec<String>,
+    /// The machine of the last server setup, which Try Again sets up again.
+    setup_host: Option<String>,
     pub busy: bool,
     pub notice: Option<String>,
     pub menu: Option<Picker>,
@@ -179,6 +181,7 @@ impl Devices {
             hosts: Vec::new(),
             sheet: None,
             progress: Vec::new(),
+            setup_host: None,
             busy: false,
             notice: None,
             menu: None,
@@ -829,7 +832,29 @@ impl Devices {
         self.notice = None;
         self.busy = !matches!(request, Request::Probe | Request::Cancel);
         self.progress.clear();
+        if let Request::SetupSsh { host } = &request {
+            self.setup_host = Some(host.clone());
+        }
         cx.emit(request);
+        cx.notify();
+    }
+
+    /// A server setup stopped, and its steps still show.
+    pub fn setup_failed(&self) -> bool {
+        !self.busy && !self.progress.is_empty() && self.notice.is_some()
+    }
+
+    /// Try Again after a failed server setup.
+    pub fn retry_setup(&mut self, cx: &mut Context<Self>) {
+        if let Some(host) = self.setup_host.clone() {
+            self.request(Request::SetupSsh { host }, cx);
+        }
+    }
+
+    /// Back from a failed server setup to the list of machines.
+    pub fn show_hosts(&mut self, cx: &mut Context<Self>) {
+        self.progress.clear();
+        self.notice = None;
         cx.notify();
     }
 

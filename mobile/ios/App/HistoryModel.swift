@@ -1,5 +1,7 @@
+import CoreTransferable
 import Foundation
 import Observation
+import UniformTypeIdentifiers
 
 /// The dictations this phone kept, newest first, read from the phone's own history database.
 @Observable @MainActor
@@ -51,6 +53,11 @@ final class HistoryModel {
         } catch { notice = phoneError(error) }
     }
 
+    /// Every dictation as a file. It is written only once a share target asks for it.
+    func export(_ format: HistoryExport.Format) -> HistoryExport {
+        HistoryExport(history: repository.history, format: format)
+    }
+
     func delete(_ id: String) async {
         do {
             try await Task.detached { [repository] in try repository.history.delete(id: id) }.value
@@ -77,6 +84,36 @@ final class HistoryModel {
         do { try await Task.detached { [repository] in try repository.history.prune(beforeMs: before) }.value }
         catch { notice = phoneError(error) }
         await refresh()
+    }
+}
+
+struct HistoryExport: Transferable {
+    enum Format: String, CaseIterable {
+        case txt, csv, json
+
+        var title: String {
+            switch self {
+            case .txt: "Text"
+            case .csv: "CSV"
+            case .json: "JSON"
+            }
+        }
+
+        var fileName: String { "Hushpen history.\(rawValue)" }
+    }
+
+    let history: History
+    let format: Format
+
+    /// Writes the file into `folder` and returns it.
+    func write(to folder: URL = FileManager.default.temporaryDirectory) throws -> URL {
+        let file = folder.appendingPathComponent(format.fileName)
+        _ = try history.export(format: format.rawValue, path: file.path)
+        return file
+    }
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .data) { (export: HistoryExport) in SentTransferredFile(try export.write()) }
     }
 }
 

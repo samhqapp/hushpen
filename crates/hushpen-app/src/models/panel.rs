@@ -11,10 +11,10 @@ use crate::ui::{self, Kind, Notice};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::{
-    AnyElement, App, Background, Bounds, Entity, FocusHandle, Font, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Pixels, Rgba, Role, SharedString, StatefulInteractiveElement,
-    Styled, TextAlign, TextRun, Window, canvas, div, fill, font, linear_color_stop,
-    linear_gradient, point, px,
+    AnyElement, App, Background, Bounds, Context, Entity, FocusHandle, Font, FontWeight,
+    InteractiveElement, IntoElement, ParentElement, Pixels, Rgba, Role, SharedString,
+    StatefulInteractiveElement, Styled, TextAlign, TextRun, Window, canvas, div, fill, font,
+    linear_color_stop, linear_gradient, point, px,
 };
 use hushpen_core::catalog::{Languages, ModelKind};
 use hushpen_core::remote::THIS_COMPUTER;
@@ -168,7 +168,9 @@ pub fn render(
         sections.retain(|(_, views)| !views.is_empty());
         (
             sections,
-            models.notice().map(|notice| notice.message.clone()),
+            models
+                .notice()
+                .map(|notice| (notice.message.clone(), notice.retry.is_some())),
             query,
             models.search.clear.clone(),
             !models.all_rows().is_empty(),
@@ -195,7 +197,7 @@ pub fn render(
     if let Some((name, phase)) = &server {
         page = page.children(server_notice(palette, models, name, phase));
     }
-    if let Some(message) = notice {
+    if let Some((message, retry)) = notice {
         page = page.child(ui::group(
             hook::id("models", "notices"),
             palette,
@@ -204,7 +206,7 @@ pub fn render(
                 hook::id("models", "notice"),
                 message,
                 Notice::Alert,
-                None,
+                Some(notice_buttons(palette, models, retry)),
             )],
         ));
     }
@@ -307,6 +309,29 @@ fn device_picker(palette: Palette, models: &Entity<Models>, cx: &App) -> AnyElem
         },
         toggle,
     )
+}
+
+/// The buttons of the view's notice: Try Again for a failed download, and Dismiss.
+fn notice_buttons(palette: Palette, models: &Entity<Models>, retry: bool) -> AnyElement {
+    let button = |key: &str, label: &'static str, press: fn(&mut Models, &mut Context<Models>)| {
+        let models = models.clone();
+        ui::button(
+            palette,
+            hook::id("models", key),
+            label,
+            Kind::Plain,
+            None,
+            true,
+            move |_, cx| models.update(cx, press),
+        )
+    };
+    div()
+        .flex_none()
+        .flex()
+        .gap(px(space::SM))
+        .children(retry.then(|| button("notice.retry", "Try Again", Models::retry_download)))
+        .child(button("notice.dismiss", "Dismiss", Models::dismiss_notice))
+        .into_any_element()
 }
 
 /// The row over the list of a server: it reads the list, or it did not answer, with Try Again.

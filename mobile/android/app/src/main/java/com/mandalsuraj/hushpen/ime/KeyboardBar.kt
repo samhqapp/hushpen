@@ -90,7 +90,7 @@ private const val PASSING_MS = 4_000L
 private const val RESTING_WAVE = .2f
 internal val FlowPhases = setOf("listening", "transcribing", "cleaning", "inserting", "cancelled")
 
-internal enum class Strip { Tools, Search, Listening, Working, Cancelled, Inserted, Notice }
+internal enum class Strip { Tools, Words, Search, Listening, Working, Cancelled, Inserted, Notice }
 
 /** What the bar shows left of the voice pill. [passing] is true for a few seconds after a result or notice. */
 internal fun strip(state: KeyboardState, passing: Boolean, search: Boolean): Strip = when {
@@ -100,6 +100,7 @@ internal fun strip(state: KeyboardState, passing: Boolean, search: Boolean): Str
     passing && (state.phase == "failed" || barNotice(state.notice) != null) -> Strip.Notice
     passing && state.phase == "done" -> Strip.Inserted
     search -> Strip.Search
+    state.words.isNotEmpty() && !state.hasSelection -> Strip.Words
     else -> Strip.Tools
 }
 
@@ -139,6 +140,19 @@ internal fun BoardBar(
                             board, if (panel == Panel.Quick) R.drawable.f7_gear_alt_fill else R.drawable.f7_gear_alt, "Keyboard settings",
                             on = panel == Panel.Quick, onClick = quick,
                         )
+                    }
+                    Strip.Words -> state.words.forEach { word ->
+                        Box(
+                            Modifier.weight(1f).fillMaxHeight()
+                                .actionSemantics(word, true) { board.actions.pickWord(word) }
+                                .clickable(role = Role.Button) {
+                                    board.feedback.key()
+                                    board.actions.pickWord(word)
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(word, color = style.label, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                     Strip.Listening -> {
                         RoundAction(board, "Cancel", R.drawable.f7_xmark, Modifier.rise(0), model::cancel)

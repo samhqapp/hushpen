@@ -183,6 +183,33 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(saved["cleanup"] as? Bool, phone.nativeSystem.enabled)
     }
 
+    func testCleanupUsesTheDictionaryAndAFailedServerKeepsTheRuleText() async throws {
+        _ = try repository.words.add(phrase: "Hushpen", heardAs: "hush pen")
+        var cleaned = try await repository.cleanup(text: "i use hush pen")
+        XCTAssertTrue(cleaned.text.contains("Hushpen"))
+
+        try repository.setCleanup(true)
+        try repository.change { $0.server = ServerChoice(url: "http://127.0.0.1:9/v1", cleanupModel: "any", usesCleanup: true) }
+        cleaned = try await repository.cleanup(text: "i use hush pen")
+        XCTAssertTrue(cleaned.text.contains("Hushpen"))
+        XCTAssertNotEqual(cleaned.outcome, "used")
+    }
+
+    func testAServerForSpeechNeedsNoModelOnThePhone() throws {
+        XCTAssertFalse(repository.speechReady)
+        try repository.change { $0.server = ServerChoice(url: "https://example.com/v1", speechModel: "whisper-1", usesSpeech: true) }
+        XCTAssertTrue(repository.speechReady)
+    }
+
+    func testHistoryExportsEveryDictation() throws {
+        _ = try repository.history.save(entry: NewHistoryEntry(createdMs: 1_800_000_000_000, spokenMs: 1_000, tookMs: 1, rawText: "hi", text: "Hi there.", modelId: "base-q5_1", language: "en", cleanup: "off"))
+        let model = HistoryModel(repository: repository)
+        for format in HistoryExport.Format.allCases {
+            let file = try model.export(format).write(to: folder)
+            XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).contains("Hi there."), format.rawValue)
+        }
+    }
+
     func testUnavailableSystemCleanupKeepsRustRuleText() async throws {
         let system = repository.system
         let (rule, unavailable) = try await Task.detached {

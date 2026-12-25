@@ -102,6 +102,7 @@ internal fun keyboardSections(model: SettingsViewModel): List<Section> {
         }
         section("Typing") {
             toggle("Auto-Capitalization", keys.autoCap) { on -> update { it.copy(autoCap = on) } }
+            toggle("Suggestions", keys.suggestions, "Words from Android's spell checker over the keys", "predictive words spelling") { on -> update { it.copy(suggestions = on) } }
             if (device == "phone") toggle("Key Preview", keys.popups, "A large letter above your finger", "character popup shows") { on -> update { it.copy(popups = on) } }
             toggle("Double Space Types a Period", keys.doubleSpace, words = "\".\" shortcut double tap space bar") { on -> update { it.copy(doubleSpace = on) } }
             toggle("Move the Cursor with the Space Bar", keys.trackpad, "Hold the space bar and slide", "trackpad") { on -> update { it.copy(trackpad = on) } }

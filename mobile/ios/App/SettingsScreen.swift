@@ -136,6 +136,12 @@ struct SettingsScreen: View {
             NavigationLink(value: Route.models) { Reading(title: "Cleanup model", symbol: "cpu", value: cleanupName) }
                 .accessibilityIdentifier("settings.cleanupModel")
                 .containerValue(\.words, "Cleanup model AI download")
+            NavigationLink { PresetsScreen(repository: runtime.repository) } label: { RowTitle(title: "Cleanup Preset", symbol: "text.quote") }
+                .accessibilityIdentifier("settings.preset")
+                .containerValue(\.words, "Cleanup Preset profile style prompt")
+            NavigationLink { DictionaryScreen(repository: runtime.repository) } label: { RowTitle(title: "Dictionary", symbol: "character.book.closed") }
+                .accessibilityIdentifier("settings.dictionary")
+                .containerValue(\.words, "Dictionary words names spelling")
         } header: {
             Text("Cleanup")
         } footer: {
@@ -239,6 +245,12 @@ struct SettingsScreen: View {
                     .accessibilityIdentifier("settings.gifs")
                     .containerValue(\.words, "Keyboard GIF search KLIPY")
             }
+            NavigationLink { ComputerScreen(repository: runtime.repository) } label: { RowTitle(title: "Paired Computer", symbol: "desktopcomputer") }
+                .accessibilityIdentifier("settings.computer")
+                .containerValue(\.words, "Paired Computer pairing remote devices")
+            NavigationLink { ServerScreen(repository: runtime.repository) } label: { RowTitle(title: "Your Server", symbol: "server.rack") }
+                .accessibilityIdentifier("settings.server")
+                .containerValue(\.words, "Your Server online models custom endpoint API key")
             let problem = systemModelProblem()
             LabeledContent {
                 Text(problem == nil ? "Available" : "Unavailable").foregroundStyle(.secondary)

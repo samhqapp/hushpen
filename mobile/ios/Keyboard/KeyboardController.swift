@@ -223,6 +223,7 @@ final class KeyboardController: UIInputViewController {
 
     override func textDidChange(_ textInput: (any UITextInput)?) {
         super.textDidChange(textInput)
+        model.hasSelection = textDocumentProxy.selectedText?.isEmpty == false
         contextEvents += 1
         dropStaleHistory()
         refreshSoon()
@@ -232,6 +233,7 @@ final class KeyboardController: UIInputViewController {
 
     override func selectionDidChange(_ textInput: (any UITextInput)?) {
         super.selectionDidChange(textInput)
+        model.hasSelection = textDocumentProxy.selectedText?.isEmpty == false
         contextEvents += 1
         dropStaleHistory()
         refreshSoon()
@@ -342,12 +344,18 @@ final class KeyboardController: UIInputViewController {
                     watch()
                     return
                 case .pending:
+                    // An edit that never started must not take over the next dictation.
+                    if let selection = current.selection, model.pill != .starting, textDocumentProxy.selectedText != selection {
+                        model.url = try store.begin().url
+                        settle()
+                        return
+                    }
                     model.url = current.url
                     // The app was asked to start and has not answered yet.
                     if current.command != .record || model.pill != .starting { settle() }
                     return
                 case .completed:
-                    try deliver(current.id, from: store)
+                    try deliver(current.id, from: store, replacing: current.selection)
                 case .failed:
                     // The next session replaces the failed one, so the reason shows once.
                     model.url = try store.begin().url
@@ -414,9 +422,15 @@ final class KeyboardController: UIInputViewController {
 
     /// Inserts finished text at the cursor the field has now. The session is consumed first so a
     /// second refresh cannot insert it again.
-    private func deliver(_ id: UUID, from store: FlowSessionStore) throws {
+    private func deliver(_ id: UUID, from store: FlowSessionStore, replacing selection: String?) throws {
         guard let text = try store.consume(id: id) else { return }
         let proxy = textDocumentProxy
+        // An edit goes over the text it was made from, or it is only copied.
+        if let selection, proxy.selectedText != selection {
+            rescued = text
+            model.pill = .pasteFailed(copied: copyToPasteboard(text))
+            return
+        }
         let check = InsertionCheck(start: proxyContext)
         let replaced = proxy.selectedText ?? ""
         delivering = true
@@ -747,6 +761,20 @@ final class KeyboardController: UIInputViewController {
                 self.model.pill = .idle
                 open(session.url)
             }
+        } catch { model.pill = .notice(error.localizedDescription) }
+    }
+
+    /// Starts a dictation whose words say how to change the selected text.
+    func editByVoice(open: @escaping (URL) -> Void) {
+        guard let selection = textDocumentProxy.selectedText, !selection.isEmpty else { return }
+        do {
+            guard let store, model.pill != .starting else { return }
+            let session = try store.begin()
+            try store.edit(id: session.id, selection: selection)
+            model.url = session.url
+            if model.speech?.startsInPlace() == true { startInPlace(orOpen: open) } else { open(session.url) }
+        } catch FlowSessionError.invalidText {
+            showFailure("The selected text is too long to edit.")
         } catch { model.pill = .notice(error.localizedDescription) }
     }
 

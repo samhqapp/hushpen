@@ -4,6 +4,13 @@
 
 ### New
 
+- **Word suggestions on the Android keyboard.** Up to three words from the
+  phone's spell checker show over the keys. Turn them off in Keyboard Settings.
+- **More of Hushpen on the iPhone.** A custom dictionary, cleanup presets, your
+  own server, pairing with a computer by its code, history export, and editing
+  selected text by voice.
+- **Try Again where things stopped.** A failed model download and a failed
+  setup of a remote computer can be run again or closed.
 - **Better speaker labels on a computer.** Download Nemotron 3 Diarization in
   Models and meetings tell up to 8 voices apart with it. It runs on your
   computer, and without it Hushpen compares how the voices sound, as before.

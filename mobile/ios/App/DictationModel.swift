@@ -398,6 +398,23 @@ final class DictationModel {
             }
         case let .clean(session, raw):
             let token = generation
+            if let selection = flow?.selection {
+                // The spoken words are the instruction. A failed edit must never put them over the selected text.
+                jobs[session] = Task { [weak self, repository] in
+                    do {
+                        let edited = try await repository.rewrite(selection, instruction: raw)
+                        guard let self, self.generation == token, !Task.isCancelled else { return }
+                        self.notes[session]?.cleanup = "used"
+                        self.send(.cleaned(session: session, text: edited))
+                    } catch {
+                        guard let self, self.generation == token, !Task.isCancelled else { return }
+                        let words = phoneError(error)
+                        self.notice = words
+                        self.abort(failure: words)
+                    }
+                }
+                return
+            }
             jobs[session] = Task { [weak self, repository] in
                 do {
                     let cleaned = try await repository.cleanup(text: raw)
