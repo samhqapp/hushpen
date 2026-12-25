@@ -43,6 +43,10 @@ const WAIT_MS: u32 = 100;
 /// How often the default output is looked up, to follow a headset that connects.
 const DEVICE_POLL: Duration = Duration::from_secs(1);
 
+pub(super) fn supported() -> bool {
+    true
+}
+
 fn failed(error: windows::core::Error) -> CaptureError {
     CaptureError::unavailable(format!("the computer's sound: {error}"))
 }

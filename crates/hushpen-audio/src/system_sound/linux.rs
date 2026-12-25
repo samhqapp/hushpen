@@ -7,9 +7,10 @@ use crate::error::CaptureError;
 use hushpen_core::meeting::pipewire::{self, Graph};
 use pulseaudio::{Client, RecordStream, protocol};
 use std::ffi::CString;
+use std::io::Read as _;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
 const RATE: u32 = 48_000;
@@ -19,6 +20,12 @@ const FRAGMENT: u32 = RATE / 50 * CHANNELS as u32 * 4;
 const WAIT: Duration = Duration::from_millis(100);
 /// How often it looks for another stream of the call, or another default output.
 const POLL: Duration = Duration::from_secs(1);
+/// A wedged PipeWire daemon must never block stop/quit indefinitely.
+const PW_DUMP_TIMEOUT: Duration = Duration::from_secs(2);
+
+pub(super) fn supported() -> bool {
+    true
+}
 
 fn failed(error: impl std::fmt::Display) -> CaptureError {
     CaptureError::unavailable(format!("the computer's sound: {error}"))
@@ -66,15 +73,46 @@ fn is_under(mut id: u32, ancestor: u32) -> bool {
     false
 }
 
+/// Runs `command` and returns its stdout if it succeeds within `timeout`. Drains stdout on a
+/// reader thread so large dumps cannot fill the pipe buffer, and kills the child on timeout.
+fn output_with_timeout(mut command: Command, timeout: Duration) -> Option<Vec<u8>> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdout = child.stdout.take()?;
+    let (tx, rx) = mpsc::channel();
+    let Ok(reader) = std::thread::Builder::new()
+        .name("hushpen-pw-dump".into())
+        .spawn(move || {
+            let mut bytes = Vec::new();
+            let result = stdout.read_to_end(&mut bytes).map(|_| bytes);
+            let _ = tx.send(result);
+        })
+    else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    };
+    let bytes = match rx.recv_timeout(timeout) {
+        Ok(Ok(bytes)) => bytes,
+        _ => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+    };
+    let status = child.wait().ok()?;
+    let _ = reader.join();
+    status.success().then_some(bytes)
+}
+
 /// What to record now, or `None` without PipeWire, `pw-dump`, or an output.
 fn look(program: Option<u32>) -> Option<Want> {
-    let run = Command::new("pw-dump")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()
-        .filter(|run| run.status.success())?;
-    want(&pipewire::read(&run.stdout)?, program, is_under)
+    let bytes = output_with_timeout(Command::new("pw-dump"), PW_DUMP_TIMEOUT)?;
+    want(&pipewire::read(&bytes)?, program, is_under)
 }
 
 struct Stream {
@@ -200,5 +238,21 @@ mod tests {
         let parent = std::os::unix::process::parent_id();
         assert!(is_under(own, own) && is_under(own, parent));
         assert!(!is_under(parent, own));
+    }
+
+    #[test]
+    fn command_timeout_kills_a_hung_process_and_reads_a_fast_one() {
+        let mut fast = Command::new("sh");
+        fast.args(["-c", "printf '[]'"]);
+        assert_eq!(
+            output_with_timeout(fast, Duration::from_secs(2)).as_deref(),
+            Some(&b"[]"[..])
+        );
+
+        let mut slow = Command::new("sh");
+        slow.args(["-c", "exec sleep 30"]);
+        let started = Instant::now();
+        assert_eq!(output_with_timeout(slow, Duration::from_millis(150)), None);
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 }
