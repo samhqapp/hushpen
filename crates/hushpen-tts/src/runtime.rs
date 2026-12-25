@@ -18,14 +18,6 @@ pub const ONNXRUNTIME: &str = "onnxruntime.dll";
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub const ONNXRUNTIME: &str = "libonnxruntime.so";
 
-/// transcribe.cpp, which runs the speaker model of the phone app.
-#[cfg(target_os = "macos")]
-pub const SPEAKERS: &str = "libtranscribe.dylib";
-#[cfg(target_os = "windows")]
-pub const SPEAKERS: &str = "transcribe.dll";
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-pub const SPEAKERS: &str = "libtranscribe.so";
-
 /// Debug builds look in this folder first, so a test can use a downloaded copy.
 pub const DIR_ENV: &str = "HUSHPEN_TTS_RUNTIME_DIR";
 
@@ -48,7 +40,7 @@ pub fn speakers_path() -> PathBuf {
     {
         return path_of("libtranscribe_arm82.so");
     }
-    path_of(SPEAKERS)
+    path_of(hushpen_core::speakers::LIBRARY)
 }
 
 /// The first candidate for `name` that exists, else the last one (the load error then names

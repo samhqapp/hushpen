@@ -96,7 +96,15 @@ impl Api {
                     path.display()
                 ));
             }
-            Ok(Self {
+            // Left alone, the library writes to stderr; its errors come back as statuses.
+            let log_set: unsafe extern "C" fn(Option<unsafe extern "C" fn()>, *mut c_void) =
+                symbol!("transcribe_log_set");
+            log_set(None, std::ptr::null_mut());
+            // The desktop release keeps its code for each processor in files beside the library.
+            // This loads them; where they are built in, as on a phone, it does nothing.
+            let init: unsafe extern "C" fn() -> i32 = symbol!("transcribe_init_backends_default");
+            let ready = init();
+            let api = Self {
                 status_string: symbol!("transcribe_status_string"),
                 load: symbol!("transcribe_model_load_file"),
                 free: symbol!("transcribe_model_free"),
@@ -111,7 +119,10 @@ impl Api {
                 count: symbol!("transcribe_diarize_n_segments"),
                 segment_init: symbol!("transcribe_speaker_segment_init"),
                 segment: symbol!("transcribe_diarize_get_segment"),
-            })
+            };
+            // It also fails when no processor code is beside the library.
+            api.check("the speaker library did not start", ready)?;
+            Ok(api)
         }
     }
 
@@ -133,6 +144,11 @@ pub struct Diarizer {
 }
 
 impl Diarizer {
+    /// Opens the library alone, to see that a package carries all of it.
+    pub fn check(library: &Path) -> Result<(), String> {
+        Api::open(library).map(drop)
+    }
+
     pub fn open(library: &Path, model: &Path, threads: i32) -> Result<Self, String> {
         let api = Api::open(library)?;
         let path = c_path(model)?;

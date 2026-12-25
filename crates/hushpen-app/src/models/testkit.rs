@@ -73,6 +73,7 @@ pub(super) fn rig(
     let opened = Rc::new(Opened::default());
     let machine = Machine {
         opener: opened.clone(),
+        speakers: true,
     };
     let models = cx.new(|cx| {
         Models::new(

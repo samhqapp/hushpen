@@ -17,6 +17,7 @@ pub(super) fn folder(data: &DataDir, entry: &ModelEntry) -> PathBuf {
         ModelKind::Speech => data.whisper_models_dir(),
         ModelKind::Cleanup => data.llm_models_dir(),
         ModelKind::Voice => data.tts_models_dir().join(&entry.id),
+        ModelKind::Speakers => data.speaker_models_dir(),
     }
 }
 
@@ -79,7 +80,9 @@ pub(super) fn missing_specs(data: &DataDir, entry: &ModelEntry) -> Vec<Spec> {
 fn partial_name(entry: &ModelEntry, file: &ModelFile) -> String {
     match entry.kind {
         ModelKind::Voice => format!("{}.{}.download", entry.id, file.file),
-        ModelKind::Speech | ModelKind::Cleanup => format!("{}.download", file.file),
+        ModelKind::Speech | ModelKind::Cleanup | ModelKind::Speakers => {
+            format!("{}.download", file.file)
+        }
     }
 }
 

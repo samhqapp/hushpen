@@ -128,6 +128,7 @@ fn section_text(kind: ModelKind) -> (&'static str, &'static str) {
             "Fixes grammar and punctuation when AI cleanup is on.",
         ),
         ModelKind::Voice => ("Text to Speech", "Reads text and files aloud."),
+        ModelKind::Speakers => ("Speaker labels", "Tells who said what in a meeting."),
     }
 }
 
@@ -1108,6 +1109,7 @@ pub(super) fn section_names(kind: ModelKind) -> &'static [&'static str] {
         ModelKind::Speech => &["speech to text", "speech recognition"],
         ModelKind::Cleanup => &["text cleanup"],
         ModelKind::Voice => &["text to speech", "voices"],
+        ModelKind::Speakers => &["speaker labels", "meetings"],
     }
 }
 

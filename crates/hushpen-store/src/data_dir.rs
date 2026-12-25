@@ -230,6 +230,12 @@ impl DataDir {
         self.root.join("models").join("tts")
     }
 
+    /// Where the models that tell the speakers of a meeting apart live. The folder is created by
+    /// the model manager.
+    pub fn speaker_models_dir(&self) -> PathBuf {
+        self.root.join("models").join("speakers")
+    }
+
     /// Where `ggml-<id>.bin` speech models live. The folder is created by the model manager.
     pub fn whisper_models_dir(&self) -> PathBuf {
         self.root.join("models").join("whisper")

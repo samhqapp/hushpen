@@ -78,10 +78,17 @@ pub enum ModelKind {
     Cleanup,
     /// A voice model for Read aloud (`models/tts/<id>/`).
     Voice,
+    /// A model that tells the speakers of a meeting apart (`models/speakers/<file>`).
+    Speakers,
 }
 
 impl ModelKind {
-    pub const ALL: [ModelKind; 3] = [ModelKind::Speech, ModelKind::Cleanup, ModelKind::Voice];
+    pub const ALL: [ModelKind; 4] = [
+        ModelKind::Speech,
+        ModelKind::Cleanup,
+        ModelKind::Voice,
+        ModelKind::Speakers,
+    ];
 
     /// The value of the entry's `kind` field.
     pub fn key(self) -> &'static str {
@@ -89,6 +96,7 @@ impl ModelKind {
             ModelKind::Speech => "speech",
             ModelKind::Cleanup => "cleanup",
             ModelKind::Voice => "voice",
+            ModelKind::Speakers => "speakers",
         }
     }
 
@@ -98,6 +106,7 @@ impl ModelKind {
             ModelKind::Speech => "whisper",
             ModelKind::Cleanup => "llm",
             ModelKind::Voice => "voice",
+            ModelKind::Speakers => "speakers",
         }
     }
 }
@@ -223,6 +232,7 @@ pub struct Catalog {
     /// The AI cleanup models. The file name is `<id>.gguf`, which is where the worker looks.
     pub llm: Vec<ModelEntry>,
     pub voice: Vec<ModelEntry>,
+    pub speakers: Vec<ModelEntry>,
 }
 
 /// The suggested cleanup model: small and fast, English only, cleanup only.
@@ -342,6 +352,7 @@ impl Catalog {
             whisper: parse_list(&root, ModelKind::Speech, schema)?,
             llm: parse_list(&root, ModelKind::Cleanup, schema)?,
             voice: parse_list(&root, ModelKind::Voice, schema)?,
+            speakers: parse_list(&root, ModelKind::Speakers, schema)?,
         };
         if let Some(entry) = catalog.llm.iter().find(|entry| {
             entry
@@ -361,7 +372,7 @@ impl Catalog {
             }
             let place = |file: &ModelFile| match entry.kind {
                 ModelKind::Voice => format!("{}/{}", entry.id, file.file),
-                ModelKind::Speech | ModelKind::Cleanup => file.file.clone(),
+                ModelKind::Speech | ModelKind::Cleanup | ModelKind::Speakers => file.file.clone(),
             };
             if let Some(file) = entry.files.iter().find(|f| !places.insert(place(f))) {
                 return Err(format!("the file `{}` is listed twice", file.file));
@@ -370,9 +381,13 @@ impl Catalog {
         Ok(catalog)
     }
 
-    /// Every model, speech first, then cleanup, then voice.
+    /// Every model, speech first, then cleanup, then voice, then speakers.
     pub fn models(&self) -> impl Iterator<Item = &ModelEntry> {
-        self.whisper.iter().chain(&self.llm).chain(&self.voice)
+        self.whisper
+            .iter()
+            .chain(&self.llm)
+            .chain(&self.voice)
+            .chain(&self.speakers)
     }
 
     pub fn whisper(&self, id: &str) -> Option<&ModelEntry> {
@@ -431,6 +446,7 @@ pub fn embedded() -> &'static Catalog {
             whisper: Vec::new(),
             llm: Vec::new(),
             voice: Vec::new(),
+            speakers: Vec::new(),
         })
     })
 }

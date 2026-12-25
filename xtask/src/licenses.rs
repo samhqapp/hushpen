@@ -191,7 +191,7 @@ pub const SECTIONS: &[Section] = &[
     Section {
         id: "speaker-models",
         title: "Speaker label model",
-        note: "The model the phone app downloads on request to tell the voices of a meeting apart: Nemotron 3 Diarization by NVIDIA (https://huggingface.co/nvidia/Nemotron-3-Diarization), OpenMDW License Agreement 1.1, in the Q8_0 conversion by handy-computer. It runs in transcribe.cpp (https://github.com/handy-computer/transcribe.cpp), MIT license. The runtime license, the converter's notice, and the model license follow.",
+        note: "The model Hushpen downloads on request to tell the voices of a meeting apart: Nemotron 3 Diarization by NVIDIA (https://huggingface.co/nvidia/Nemotron-3-Diarization), OpenMDW License Agreement 1.1, in the Q8_0 conversion by handy-computer. It runs in transcribe.cpp (https://github.com/handy-computer/transcribe.cpp), MIT license, which Hushpen ships with its own copy of ggml. The runtime license, the converter's notice, and the model license follow.",
         texts: &[
             "packaging/licenses/manual/mit-transcribe-cpp.txt",
             "packaging/licenses/manual/nemotron-3-diarization.txt",

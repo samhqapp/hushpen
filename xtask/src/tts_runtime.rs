@@ -1,10 +1,11 @@
-//! `cargo xtask tts-runtime [--target <t>] [--dir <dir>]`: fetches the sherpa-onnx libraries
-//! that the `hushpen-tts` worker opens at run time.
+//! `cargo xtask tts-runtime [--target <t>] [--dir <dir>]`: fetches the libraries that the
+//! `hushpen-tts` worker opens at run time: sherpa-onnx for the voices, and transcribe.cpp for
+//! the speaker labels of a meeting.
 //!
-//! The worker builds without sherpa-onnx and nothing downloads at build time. The release
-//! archives of one pinned version are fetched here, each with its size and sha256, and every
-//! library taken out of an archive is checked against its own pinned digest. `cargo xtask
-//! package` calls [`ensure`] for its target, so a package can only ship the pinned files.
+//! The worker builds without them and nothing downloads at build time. The release archives of
+//! one pinned version are fetched here, each with its size and sha256, and every library taken
+//! out of an archive is checked against its own pinned digest. `cargo xtask package` calls
+//! [`ensure`] for its target, so a package can only ship the pinned files.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,13 +27,22 @@ pub struct Lib {
     pub sha256: &'static str,
 }
 
-/// A pinned release archive: the libraries the worker needs out of its `lib/` folder.
-/// The cxx API library of the same folder is not shipped; nothing calls it.
+/// The transcribe.cpp release whose C API the worker knows (see its `diarize` module). Its
+/// libraries keep the code for each processor apart; the Vulkan one is not shipped, and neither
+/// is the cxx API library of sherpa-onnx, which nothing calls.
+pub const TRANSCRIBE_VERSION: &str = "0.6.0";
+const TRANSCRIBE_RELEASE: &str =
+    "https://github.com/handy-computer/transcribe.cpp/releases/download/v0.6.0";
+
+/// A pinned release archive and the libraries the worker needs out of it.
 pub struct Archive {
     pub target: Target,
+    pub release: &'static str,
     pub file: &'static str,
     pub bytes: u64,
     pub sha256: &'static str,
+    /// Where the libraries are inside the archive.
+    pub folder: &'static str,
     pub libs: &'static [Lib],
 }
 
@@ -44,12 +54,14 @@ const fn lib(name: &'static str, bytes: u64, sha256: &'static str) -> Lib {
     }
 }
 
-const ARCHIVES: [Archive; 4] = [
+const ARCHIVES: [Archive; 8] = [
     Archive {
         target: Target::MacosArm64,
+        release: RELEASE,
         file: "sherpa-onnx-v2.0.0-osx-arm64-shared-lib.tar.bz2",
         bytes: 8_704_036,
         sha256: "a28dfdbf62677f712f29116271880a2552c09b6f06b485e6dad64ea56ad9fffe",
+        folder: "sherpa-onnx-v2.0.0-osx-arm64-shared-lib/lib",
         libs: &[
             lib(
                 "libsherpa-onnx-c-api.dylib",
@@ -65,9 +77,11 @@ const ARCHIVES: [Archive; 4] = [
     },
     Archive {
         target: Target::LinuxX64,
+        release: RELEASE,
         file: "sherpa-onnx-v2.0.0-linux-x64-shared-lib.tar.bz2",
         bytes: 9_690_703,
         sha256: "e95f0bb7dbf838d45b0c2831be780b5236fa4c2f891e8bc95b1859dd3311d392",
+        folder: "sherpa-onnx-v2.0.0-linux-x64-shared-lib/lib",
         libs: &[
             lib(
                 "libsherpa-onnx-c-api.so",
@@ -83,9 +97,11 @@ const ARCHIVES: [Archive; 4] = [
     },
     Archive {
         target: Target::LinuxArm64,
+        release: RELEASE,
         file: "sherpa-onnx-v2.0.0-linux-aarch64-shared-cpu-lib.tar.bz2",
         bytes: 12_468_072,
         sha256: "833848c29192f137ced0cd9670699e5ad5ad524dead39baa4925c0e1d52275d0",
+        folder: "sherpa-onnx-v2.0.0-linux-aarch64-shared-cpu-lib/lib",
         libs: &[
             lib(
                 "libsherpa-onnx-c-api.so",
@@ -101,9 +117,11 @@ const ARCHIVES: [Archive; 4] = [
     },
     Archive {
         target: Target::WindowsX64,
+        release: RELEASE,
         file: "sherpa-onnx-v2.0.0-win-x64-shared-MT-Release-lib.tar.bz2",
         bytes: 7_878_613,
         sha256: "7a83c48e6c07754028d99e8304da42e184b12223b9a4d15d0e0fd4b707d1cff5",
+        folder: "sherpa-onnx-v2.0.0-win-x64-shared-MT-Release-lib/lib",
         libs: &[
             lib(
                 "sherpa-onnx-c-api.dll",
@@ -122,13 +140,282 @@ const ARCHIVES: [Archive; 4] = [
             ),
         ],
     },
+    Archive {
+        target: Target::MacosArm64,
+        release: TRANSCRIBE_RELEASE,
+        file: "transcribe-native-0.6.0-macos-arm64-metal.tar.gz",
+        bytes: 2_823_711,
+        sha256: "fd0449374270bf29e38669dbb503d9ab646b0ee6f04a6fff208f2e76c41bde2a",
+        folder: "transcribe-native-macos-arm64-metal",
+        libs: &[
+            lib(
+                "libtranscribe.dylib",
+                2_131_104,
+                "210a84a56b5541a6c7180cd644c97ff0366ed563ec0b1f6f47fe1287e497bea3",
+            ),
+            lib(
+                "libggml.dylib",
+                72_976,
+                "9c8788ee3bf70bce6fcdaac3f7857a21ceb51a75cf7f96bef005d9efc31327e2",
+            ),
+            lib(
+                "libggml-base.dylib",
+                691_520,
+                "4ddd148cde174dd8f40c326ec81e1e372acdf719f05a933d7e61b4bc5f0a727c",
+            ),
+            lib(
+                "libggml-cpu.dylib",
+                934_816,
+                "de4e9eeb20f2fba16342332fd962edab619e2569e08ab242a194f133f3ef4ddd",
+            ),
+            lib(
+                "libggml-metal.dylib",
+                6_040_848,
+                "cd8fb672ad573d4f51e7cf026c6ec6529ae08a22e6c4393fbcd7c74b26f8445e",
+            ),
+        ],
+    },
+    Archive {
+        target: Target::LinuxX64,
+        release: TRANSCRIBE_RELEASE,
+        file: "transcribe-native-0.6.0-linux-x86_64-cpu-vulkan.tar.gz",
+        bytes: 22_614_272,
+        sha256: "6c5825c73f98f7413c66450fabb31e9c3213434f9491356aa78e09ea8964da6d",
+        folder: "transcribe-native-linux-x86_64-cpu-vulkan",
+        libs: &[
+            lib(
+                "libtranscribe.so",
+                3_130_856,
+                "3db83a5f0e13455a3523d21933c985b3d6b4984ec4def9f2f8138d4620ffbfcf",
+            ),
+            lib(
+                "libggml.so",
+                220_776,
+                "33d3f90688fc5438b54c9e8068725879eb6a4fd0617d845e601b6f4524f79536",
+            ),
+            lib(
+                "libggml-base.so",
+                857_936,
+                "7869e9bb3f918e543228b3b192ac228e4a02dd41f31a84a9abd9d8b3cd97930e",
+            ),
+            lib(
+                "libggml-cpu-alderlake.so",
+                1_335_368,
+                "d44678a4d2b8ecdd2cdb21219fa74bae9da33da0a0558bede2911ed6864a3db3",
+            ),
+            lib(
+                "libggml-cpu-cannonlake.so",
+                1_523_784,
+                "b7d2fd4e7a0c41b9875ebc5d7019b06c1d76032e35084deef4832e1f03c833f6",
+            ),
+            lib(
+                "libggml-cpu-cascadelake.so",
+                1_536_072,
+                "836d8d74d354dccfaaa7e76a1cc8a6bc78cfa5ca914c2a31f77ad64b3a8a2fd1",
+            ),
+            lib(
+                "libggml-cpu-cooperlake.so",
+                1_536_072,
+                "eb3a3688b4da149bbb68f38da0790efeb1b7bd9cbf73bbb237f11762a483fe23",
+            ),
+            lib(
+                "libggml-cpu-haswell.so",
+                1_335_368,
+                "a0733a2a7fc2921bb93c24f241cf1dab26bcef7b50b83e322ede751d3ff5ad10",
+            ),
+            lib(
+                "libggml-cpu-icelake.so",
+                1_536_072,
+                "fda61b36a7e3b061fa64e0cf32b65bc1b0b3e915dcfe3705111d2d4f9e3193d8",
+            ),
+            lib(
+                "libggml-cpu-ivybridge.so",
+                1_265_736,
+                "e668bcb790574ceb819e70e8e200a7022c3ab34eb7bbdeef29532ffbfbbed48a",
+            ),
+            lib(
+                "libggml-cpu-piledriver.so",
+                1_261_640,
+                "54b06c91eb8b915b28bb4d8502647db48ba70dad85d1425c15c57f0fa9f749ab",
+            ),
+            lib(
+                "libggml-cpu-sandybridge.so",
+                1_249_352,
+                "5c5a4fcba5c2635ff22d99022e5b62862142b320621b179cf33d235f2b6e62c3",
+            ),
+            lib(
+                "libggml-cpu-sapphirerapids.so",
+                1_818_920,
+                "37604fb8df5b50751f99b09d23549cfe77efc512527d3bf7eb3ff07465db6f06",
+            ),
+            lib(
+                "libggml-cpu-skylakex.so",
+                1_527_880,
+                "d0c9e442ff57eeb61e753fa990a4e21f053b744817cd76be8396d3b9eb6f67a4",
+            ),
+            lib(
+                "libggml-cpu-sse42.so",
+                946_248,
+                "6bece7bd519ddc86a792867badd23737435485cbf28a5e8dcbfcfd737ac50f1c",
+            ),
+            lib(
+                "libggml-cpu-x64.so",
+                921_672,
+                "bb0b773429822a14d9dfc4c522a2aadbb2e3990dbcc6cd2c241612331a2bcb53",
+            ),
+            lib(
+                "libggml-cpu-zen4.so",
+                1_536_072,
+                "a641dcbdfcee68ff9538869f88e6277ce06bafff581196c2ae9a5f66a8859157",
+            ),
+        ],
+    },
+    Archive {
+        target: Target::LinuxArm64,
+        release: TRANSCRIBE_RELEASE,
+        file: "transcribe-native-0.6.0-linux-aarch64-cpu-vulkan.tar.gz",
+        bytes: 18_271_700,
+        sha256: "22f68478b923c78cb3a9bd2e7a014dc3f978397db81cffc379d47c53299184f4",
+        folder: "transcribe-native-linux-aarch64-cpu-vulkan",
+        libs: &[
+            lib(
+                "libtranscribe.so",
+                2_627_120,
+                "4a1bcb4ccebdf974f2eabb4c506d6b644bd0c107bb8fbe1e9ae27f57144dc157",
+            ),
+            lib(
+                "libggml.so",
+                266_024,
+                "0fc2eee5d550965d0cdb5cb22c1654b03da6dadb9abb5848a1c00c8a9174eabf",
+            ),
+            lib(
+                "libggml-base.so",
+                857_944,
+                "9917647b0307f2d2a0754cf045480fd375db7a55033cbaa2518fd8d30a01f94b",
+            ),
+            lib(
+                "libggml-cpu-armv8.0_1.so",
+                987_216,
+                "d8006e001a85437e2aacaa132fa1fbe7fe5d593d5fce9be9adf5bc4317108ed0",
+            ),
+            lib(
+                "libggml-cpu-armv8.2_1.so",
+                987_200,
+                "cd8028167818e07f7339207411b7519eb869dc7353f655c5864085505daeb184",
+            ),
+            lib(
+                "libggml-cpu-armv8.2_2.so",
+                987_200,
+                "289a2433382a947b81c0d410cd91dfe903a2ba7ddfc5987621faa6f57199e4e8",
+            ),
+            lib(
+                "libggml-cpu-armv8.2_3.so",
+                987_192,
+                "05fc01039ccb73cbea9f040b6868a9ef2bac05d9ee810ba711a7e3e4ae67cf1b",
+            ),
+            lib(
+                "libggml-cpu-armv8.6_1.so",
+                987_192,
+                "671a3ef2a088d3595f78ba2c5629fab30052bc84f6d8b1bdb1f09fc4db0e1236",
+            ),
+            lib(
+                "libggml-cpu-armv8.6_2.so",
+                987_192,
+                "0c381e7fef95133349c928f1b22efe5915a9ce168f3fbfcba0e68f161252c65e",
+            ),
+            lib(
+                "libggml-cpu-armv9.2_1.so",
+                1_052_728,
+                "95efd3d79dcfb32fb585788a48948c30afa094386fa4a32a180aac55d7e26cd7",
+            ),
+            lib(
+                "libggml-cpu-armv9.2_2.so",
+                1_052_728,
+                "6669af0a3150e8bc87336bdbf5768fdd1e21e40bcd70ed0798fd21f14e6e9096",
+            ),
+        ],
+    },
+    Archive {
+        target: Target::WindowsX64,
+        release: TRANSCRIBE_RELEASE,
+        file: "transcribe-native-0.6.0-windows-x86_64-cpu-vulkan.tar.gz",
+        bytes: 18_044_508,
+        sha256: "d30604227513b5b6545544940806379b5d4e2349efd47265d4db6611cdab453f",
+        folder: "transcribe-native-windows-x86_64-cpu-vulkan",
+        libs: &[
+            lib(
+                "transcribe.dll",
+                2_636_288,
+                "5b6e946a852b995b1e2454c105bc418a5af30628e203d83e57ab4e6a55b852e7",
+            ),
+            lib(
+                "ggml.dll",
+                61_440,
+                "c2e0953c4ec01f71a0dfb991382d8c2d240a63ade24ec390d36dfb3319fe495a",
+            ),
+            lib(
+                "ggml-base.dll",
+                712_192,
+                "1b654f23ed4e0a931966564eae842cbc592baa99ff186abf3c1f79faa472ba9c",
+            ),
+            lib(
+                "ggml-cpu-alderlake.dll",
+                1_114_624,
+                "7f403f19221aec401ac729d56b92a2e81ed349dc5cd85e155dd07b1fe5f7f269",
+            ),
+            lib(
+                "ggml-cpu-cannonlake.dll",
+                1_232_896,
+                "9213efa90456d00d7b638a19809ced43f1a0b3e2de76170a7483336e925e18d5",
+            ),
+            lib(
+                "ggml-cpu-cascadelake.dll",
+                1_235_456,
+                "fe92aafc4d3070afcb7e3880fafa746e8e2bbd309daddf27ae35e379b3feefc1",
+            ),
+            lib(
+                "ggml-cpu-haswell.dll",
+                1_116_160,
+                "45b56ae5547a86bb27ac4298fae6cb1a9444be6975fe99198192636b0ecd201e",
+            ),
+            lib(
+                "ggml-cpu-icelake.dll",
+                1_235_456,
+                "1c085e030e136b525521b595f98219a2704f9e93526b67de673016e2d40ae3ba",
+            ),
+            lib(
+                "ggml-cpu-sandybridge.dll",
+                1_094_144,
+                "5e9f9f9245db70a63aaf5fdfa7459ea66d46f7bb23083b871484e2fcdbe15858",
+            ),
+            lib(
+                "ggml-cpu-skylakex.dll",
+                1_232_896,
+                "f3742dd33d3546df7d54bf19202190dbf38d8269646bc0e840d7b655f5781cf8",
+            ),
+            lib(
+                "ggml-cpu-sse42.dll",
+                861_184,
+                "db4ff45b3fd9fa8b8f371760cdb98aed53a3141c77e7b53b1938239979061a81",
+            ),
+            lib(
+                "ggml-cpu-x64.dll",
+                862_208,
+                "c636957d6b10291e8af897e33328534d5ae39fef4abbf5629da22143aa8de3eb",
+            ),
+        ],
+    },
 ];
 
-pub fn archive_for(target: Target) -> &'static Archive {
+fn archives(target: Target) -> impl Iterator<Item = &'static Archive> {
     ARCHIVES
         .iter()
-        .find(|archive| archive.target == target)
-        .expect("every packaging target has a runtime archive")
+        .filter(move |archive| archive.target == target)
+}
+
+/// Every library a package of `target` ships for the worker.
+pub fn libs(target: Target) -> impl Iterator<Item = &'static Lib> {
+    archives(target).flat_map(|archive| archive.libs)
 }
 
 /// The folder the packaging step reads the libraries of `target` from.
@@ -138,11 +425,7 @@ pub fn dir(target_dir: &Path, target: Target) -> PathBuf {
 
 /// The library files of one target inside `dir`.
 pub fn libs_in(dir: &Path, target: Target) -> Vec<PathBuf> {
-    archive_for(target)
-        .libs
-        .iter()
-        .map(|lib| dir.join(lib.name))
-        .collect()
+    libs(target).map(|lib| dir.join(lib.name)).collect()
 }
 
 /// The file at `path` is the pinned library: right size, right sha256.
@@ -222,22 +505,24 @@ pub fn same_code(packaged: &Path, pinned: &Path) -> Result<bool, String> {
     Ok(code_section(&packaged) == Some(pinned_code))
 }
 
-/// Makes sure `dir` holds the pinned libraries of `target`, downloading the archive when one
-/// is missing or does not match. Returns `true` when a download ran.
+/// Makes sure `dir` holds the pinned libraries of `target`, downloading an archive when one of
+/// its libraries is missing or does not match. Returns `true` when a download ran.
 pub fn ensure(dir: &Path, target: Target) -> Result<bool, String> {
-    let archive = archive_for(target);
-    let mut ready = true;
-    for (path, lib) in libs_in(dir, target).iter().zip(archive.libs) {
-        if !matches_pinned(path, lib)? {
-            ready = false;
-            break;
+    let mut downloaded = false;
+    for archive in archives(target) {
+        let mut ready = true;
+        for lib in archive.libs {
+            if !matches_pinned(&dir.join(lib.name), lib)? {
+                ready = false;
+                break;
+            }
+        }
+        if !ready {
+            fetch(dir, archive)?;
+            downloaded = true;
         }
     }
-    if ready {
-        return Ok(false);
-    }
-    fetch(dir, archive)?;
-    Ok(true)
+    Ok(downloaded)
 }
 
 fn fetch(dir: &Path, archive: &Archive) -> Result<(), String> {
@@ -256,13 +541,13 @@ fn fetch(dir: &Path, archive: &Archive) -> Result<(), String> {
 
 fn fetch_into(dir: &Path, scratch: &Path, archive: &Archive) -> Result<(), String> {
     let package = scratch.join(archive.file);
-    let url = format!("{RELEASE}/{}", archive.file);
+    let url = format!("{}/{}", archive.release, archive.file);
     run_tool(
         Command::new("curl")
             .args(["-fsSL", "--retry", "3", "-o"])
             .arg(&package)
             .arg(&url),
-        "curl sherpa-onnx",
+        "curl a voice worker library",
     )?;
     let size = fs::metadata(&package)
         .map_err(|e| format!("cannot stat {}: {e}", package.display()))?
@@ -275,20 +560,17 @@ fn fetch_into(dir: &Path, scratch: &Path, archive: &Archive) -> Result<(), Strin
             archive.file, archive.bytes, archive.sha256
         ));
     }
+    // tar tells bzip2 from gzip by itself when it reads.
     run_tool(
         crate::package::archive_tool()?
-            .arg("-xjf")
+            .arg("-xf")
             .arg(&package)
             .arg("-C")
             .arg(scratch),
-        "tar -xjf sherpa-onnx",
+        "tar -xf a voice worker library",
     )?;
-    let top = archive
-        .file
-        .strip_suffix(".tar.bz2")
-        .ok_or("the archive name lost its .tar.bz2 suffix")?;
     for lib in archive.libs {
-        let extracted = scratch.join(top).join("lib").join(lib.name);
+        let extracted = scratch.join(archive.folder).join(lib.name);
         let to = dir.join(lib.name);
         copy(&extracted, &to)?;
         if !matches_pinned(&to, lib)? {
@@ -299,7 +581,8 @@ fn fetch_into(dir: &Path, scratch: &Path, archive: &Archive) -> Result<(), Strin
         }
     }
     println!(
-        "tts-runtime: sherpa-onnx {SHERPA_VERSION} for {} is in {}",
+        "tts-runtime: {} for {} is in {}",
+        archive.file,
         archive.target.name(),
         dir.display()
     );
@@ -350,34 +633,33 @@ mod tests {
 
     #[test]
     fn every_target_has_its_runtime_libraries() {
-        for target in [Target::MacosArm64, Target::LinuxX64, Target::LinuxArm64] {
-            let archive = archive_for(target);
-            assert!(archive.file.ends_with(".tar.bz2"));
-            assert_eq!(archive.sha256.len(), 64);
-            let names: Vec<&str> = archive.libs.iter().map(|lib| lib.name).collect();
-            assert_eq!(names.len(), 2);
-            assert!(names[0].starts_with("libsherpa-onnx-c-api."));
-            assert!(names[1].starts_with("libonnxruntime."));
-            let extension = if target.is_linux() { "so" } else { "dylib" };
-            assert!(names.iter().all(|name| name.ends_with(extension)));
+        for (target, extension, voice, speakers) in [
+            (Target::MacosArm64, ".dylib", "lib", "lib"),
+            (Target::LinuxX64, ".so", "lib", "lib"),
+            (Target::LinuxArm64, ".so", "lib", "lib"),
+            (Target::WindowsX64, ".dll", "", ""),
+        ] {
+            assert_eq!(archives(target).count(), 2);
+            assert!(archives(target).all(|archive| archive.sha256.len() == 64));
+            let names: Vec<&str> = libs(target).map(|lib| lib.name).collect();
+            for wanted in [
+                format!("{voice}sherpa-onnx-c-api{extension}"),
+                format!("{voice}onnxruntime{extension}"),
+                format!("{speakers}transcribe{extension}"),
+                format!("{speakers}ggml{extension}"),
+                format!("{speakers}ggml-base{extension}"),
+            ] {
+                assert!(names.contains(&wanted.as_str()), "{target:?} {wanted}");
+            }
+            assert!(names.iter().any(|name| name.contains("ggml-cpu")));
+            assert!(!names.iter().any(|name| name.contains("vulkan")));
+            assert!(libs(target).all(|lib| lib.bytes > 0 && lib.sha256.len() == 64));
+            // One folder holds them all, so no two may share a name.
+            let mut distinct = names.clone();
+            distinct.sort_unstable();
+            distinct.dedup();
+            assert_eq!(distinct.len(), names.len());
         }
-        let windows = archive_for(Target::WindowsX64);
-        assert_eq!(windows.sha256.len(), 64);
-        let names: Vec<&str> = windows.libs.iter().map(|lib| lib.name).collect();
-        assert_eq!(
-            names,
-            [
-                "sherpa-onnx-c-api.dll",
-                "onnxruntime.dll",
-                "onnxruntime_providers_shared.dll"
-            ]
-        );
-        assert!(
-            windows
-                .libs
-                .iter()
-                .all(|lib| lib.bytes > 0 && lib.sha256.len() == 64)
-        );
     }
 
     #[test]
@@ -386,12 +668,13 @@ mod tests {
         assert_eq!(dir, Path::new("/t/tts-runtime/linux-arm64"));
         let libs = libs_in(&dir, Target::LinuxArm64);
         assert_eq!(
-            libs,
+            libs[..2],
             [
                 dir.join("libsherpa-onnx-c-api.so"),
                 dir.join("libonnxruntime.so")
             ]
         );
+        assert!(libs.contains(&dir.join("libtranscribe.so")));
     }
 
     #[test]
