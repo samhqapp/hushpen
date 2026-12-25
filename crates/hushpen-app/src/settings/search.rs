@@ -737,7 +737,10 @@ mod tests {
             ]
         );
         assert_eq!(keys("blend"), ["readAloud.blend"]);
-        assert_eq!(keys("language"), ["dictation.language", "cleanup.ai"]);
+        assert_eq!(
+            keys("language"),
+            ["dictation.language", "readAloud.voice", "cleanup.ai"]
+        );
         for alias in ["mute", "silence", "music", "pause"] {
             assert_eq!(keys(alias), ["audio.muteWhileDictating"]);
         }

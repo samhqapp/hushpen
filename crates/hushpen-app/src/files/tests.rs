@@ -269,7 +269,7 @@ fn a_read_aloud_menu_floats_over_the_page_and_esc_closes_it(cx: &mut TestAppCont
             (
                 window.find("read.model.row").bounds(),
                 window.find("read.model.option.kokoro"),
-                window.find("read.model.option.phonon"),
+                window.find("read.model.option.neutts"),
             )
         })
         .unwrap();
