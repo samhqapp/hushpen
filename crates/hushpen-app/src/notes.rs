@@ -76,7 +76,7 @@ pub struct Focus {
     pub back: FocusHandle,
     pub copy: FocusHandle,
     pub delete: FocusHandle,
-    /// The button beside what an open meeting waits for.
+    /// The button beside what an open meeting waits for, or beside the problem over the list.
     pub next: FocusHandle,
     pub confirm: FocusHandle,
     pub cancel: FocusHandle,
