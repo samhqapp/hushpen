@@ -18,7 +18,8 @@ struct KeyboardView: View {
                 if model.panel == .keys || model.query != nil {
                     KeysView(model: model)
                 } else {
-                    panel.transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    // As one group, or the categories stand still while the rest slides in.
+                    panel.geometryGroup().transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
             }
             .frame(height: model.metrics.keysHeight)
@@ -287,6 +288,8 @@ private struct SearchField: View {
                 .frame(height: 36)
                 .background(Palette.field, in: Capsule())
                 .contentShape(Capsule())
+                // A button lets go with an animation of its own. The field would slide in after the keyboard has grown.
+                .transaction { $0.animation = nil }
             }
             .buttonStyle(.plain)
             .accessibilityLabel(model.panel == .gifs ? "Search KLIPY" : "Search Emoji")
