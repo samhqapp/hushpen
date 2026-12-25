@@ -8,7 +8,7 @@ use crate::capture::{CaptureEvent, EventSink, Msg};
 use crate::error::CaptureError;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -57,6 +57,10 @@ impl Scope {
         }
     }
 }
+
+/// How long the sound may take to open. The first time, macOS can hold it until the user answers
+/// its question, and the time until then is silence in the file.
+const OPEN_WAIT: Duration = Duration::from_secs(if cfg!(target_os = "macos") { 60 } else { 5 });
 
 /// Whether this system can record its own sound.
 pub fn supported() -> bool {
@@ -113,14 +117,27 @@ pub(crate) fn start(
                 }
             }
         })?;
-    let sound = SystemSound {
+    let mut sound = SystemSound {
         stop,
         thread: Some(thread),
     };
-    let scope = answer
-        .recv_timeout(Duration::from_secs(5))
-        .map_err(|_| CaptureError::unavailable("the computer's sound did not open"))??;
+    let scope = wait(&mut sound, &answer, OPEN_WAIT)?;
     Ok((sound, scope))
+}
+
+/// Waits until the sound is open. A thread that is still busy then ends by itself: a join would
+/// hold the microphone's side of the recording as well.
+fn wait(
+    sound: &mut SystemSound,
+    answer: &Receiver<Result<Scope, CaptureError>>,
+    limit: Duration,
+) -> Result<Scope, CaptureError> {
+    answer.recv_timeout(limit).unwrap_or_else(|_| {
+        sound.thread = None;
+        Err(CaptureError::unavailable(
+            "the computer's sound did not open",
+        ))
+    })
 }
 
 #[cfg(test)]
@@ -139,6 +156,24 @@ mod tests {
         });
         assert_eq!(found.unwrap(), ("output", Scope::Computer));
         assert_eq!(tried, [Scope::Program(7), Scope::Computer]);
+    }
+
+    #[test]
+    fn a_sound_that_hangs_while_it_opens_is_left_to_end_by_itself() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (answered, question) = mpsc::channel::<()>();
+        let (_opened, answer) = mpsc::channel();
+        let mut sound = SystemSound {
+            stop: Arc::clone(&stop),
+            thread: Some(std::thread::spawn(move || {
+                let _ = question.recv();
+            })),
+        };
+        assert!(wait(&mut sound, &answer, Duration::from_millis(10)).is_err());
+        // A join would never come back: the question is still open.
+        drop(sound);
+        assert!(stop.load(Ordering::SeqCst));
+        drop(answered);
     }
 
     #[test]
