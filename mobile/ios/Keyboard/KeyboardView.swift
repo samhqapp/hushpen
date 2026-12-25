@@ -106,6 +106,7 @@ private struct Bar: View {
 private struct Strip: View {
     let pill: KeyboardPill
     let model: KeyboardModel
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         switch pill {
@@ -163,7 +164,7 @@ private struct Strip: View {
                 Text("Keyboard Settings").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.label).lineLimit(1)
                 Spacer(minLength: 0)
             }
-        } else if model.words != .none {
+        } else if model.words != .none && !model.hasSelection {
             WordsRow(model: model)
         } else {
             HStack(spacing: model.metrics.isPad ? 10 : 4) {
@@ -171,6 +172,9 @@ private struct Strip: View {
                 tool("gearshape", label: "Keyboard settings", id: "keyboard.settings") { model.open(.settings) }
                 tool("arrow.uturn.backward", label: "Undo typing", id: "keyboard.edit.undo", enabled: model.canUndoEdit, action: model.undoEdit)
                 tool("arrow.uturn.forward", label: "Redo typing", id: "keyboard.edit.redo", enabled: model.canRedoEdit, action: model.redoEdit)
+                if model.hasSelection && model.fullAccess {
+                    tool("wand.and.stars", label: "Edit by voice", id: "keyboard.edit.voice") { model.editByVoice { openURL($0) } }
+                }
                 if !model.leftHanded { Spacer(minLength: 0) }
             }
         }

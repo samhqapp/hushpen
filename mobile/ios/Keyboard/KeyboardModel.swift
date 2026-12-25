@@ -76,6 +76,8 @@ final class KeyboardModel {
     var gifsAllowed = false
     var canUndoEdit = false
     var canRedoEdit = false
+    /// The field has selected text, so Edit by voice shows.
+    var hasSelection = false
     /// The microphone level, 0...1, while the app listens.
     var level = 0.0
     /// When the take began; the strip counts from here.
@@ -234,6 +236,7 @@ final class KeyboardModel {
     func explainAccess() { controller?.explainAccess() }
     func retry() { controller?.retry() }
     func startInPlace(orOpen open: @escaping (URL) -> Void) { controller?.startInPlace(orOpen: open) }
+    func editByVoice(orOpen open: @escaping (URL) -> Void) { controller?.editByVoice(open: open) }
     func copy() { controller?.copyRescuedText() }
     func dismiss() { controller?.dismissFailure() }
     func undoEdit() { controller?.undoEdit() }

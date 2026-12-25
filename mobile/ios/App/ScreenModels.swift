@@ -58,10 +58,12 @@ final class ModelsModel {
         }
     }
 
-    var speechReady: Bool { models.contains { $0.id == selectedModel && $0.status == .ready } }
+    var speechReady: Bool { speechElsewhere || models.contains { $0.id == selectedModel && $0.status == .ready } }
+    private var speechElsewhere = false
 
     func refresh() async {
         let value = await repository.snapshot()
+        speechElsewhere = repository.speechElsewhere
         models = value.models
         details = value.details
         selectedModel = value.selectedModel

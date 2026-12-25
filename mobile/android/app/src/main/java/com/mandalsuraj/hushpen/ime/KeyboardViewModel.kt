@@ -60,6 +60,8 @@ data class KeyboardState(
     val canSpeak: Boolean = true,
     val voice: Voice = Voice.Cold,
     val voiceNote: String = "",
+    /** Suggestions for the word at the cursor. */
+    val words: List<String> = emptyList(),
 )
 
 class KeyboardViewModel(
@@ -470,6 +472,10 @@ class KeyboardViewModel(
         symbolTyped = current.symbols && text != " "
         mutableState.value = current.copy(shift = false, canUndo = false, symbols = current.symbols && !letters)
         lastShiftTap = 0L
+    }
+
+    fun setWords(words: List<String>) {
+        mutableState.value = mutableState.value.copy(words = words)
     }
 
     fun setUndo(available: Boolean) {

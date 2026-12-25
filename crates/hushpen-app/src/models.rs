@@ -27,7 +27,7 @@ use hushpen_core::catalog::{Catalog, Languages, ModelEntry, ModelKind};
 use hushpen_core::error::{DOWNLOAD_FAILED, MODEL_HOST_BLOCKED};
 use hushpen_core::error::{MODEL_HASH_MISMATCH, MODEL_NO_SPACE};
 use hushpen_core::models::{self as policy, Completion, Downloads};
-pub use hushpen_core::models::{ModelState, Notice};
+pub use hushpen_core::models::{ModelState, Notice, Retry};
 use hushpen_store::model_files;
 pub use remote::ModelsIntent;
 use serde_json::{Value, json};
@@ -409,6 +409,7 @@ impl Models {
                     if state == ModelState::Failed {
                         let message = failure_text(&self.rows[index].entry);
                         self.set_notice(MODEL_HASH_MISMATCH, message);
+                        self.offer_retry(&id);
                     }
                     hook::record_event("models", &format!("verified {id} ready={ready}"));
                     self.load_active();
@@ -462,6 +463,7 @@ impl Models {
         }
         if let Some(notice) = done.notice {
             self.notice = Some(notice);
+            self.offer_retry(id);
         }
         if done.adopt {
             self.adopt(index);
@@ -477,7 +479,44 @@ impl Models {
     }
 
     fn set_notice(&mut self, code: &'static str, message: String) {
-        self.notice = Some(Notice { code, message });
+        self.notice = Some(Notice {
+            code,
+            message,
+            retry: None,
+        });
+    }
+
+    /// Puts Try Again on the notice: it downloads `id` on this computer.
+    fn offer_retry(&mut self, id: &str) {
+        if let Some(notice) = &mut self.notice {
+            notice.retry = Some(Retry {
+                id: id.to_owned(),
+                server: false,
+            });
+        }
+    }
+
+    pub fn dismiss_notice(&mut self, cx: &mut Context<Self>) {
+        self.notice = None;
+        cx.notify();
+    }
+
+    /// Try Again on a failed download. A download that is refused again shows why.
+    pub fn retry_download(&mut self, cx: &mut Context<Self>) {
+        let Some(retry) = self.notice.take().and_then(|notice| notice.retry) else {
+            return;
+        };
+        let done = match (retry.server, self.remote().is_some()) {
+            (false, _) => self.download(&retry.id, cx),
+            (true, true) => self.remote_download(&retry.id, cx),
+            (true, false) => Ok(()),
+        };
+        if let Err(error) = done
+            && self.notice.is_none()
+        {
+            self.set_notice("MODEL_ACTION_FAILED", error);
+        }
+        cx.notify();
     }
 
     /// A speech model that just finished downloading becomes the default while no other model
@@ -553,6 +592,7 @@ impl Models {
             && !model_files::has_room(free, needed)
         {
             self.set_notice(MODEL_NO_SPACE, no_space_text(&entry.name, needed, free));
+            self.offer_retry(id);
             hook::record_event("models", &format!("no space {id}"));
             cx.notify();
             return Err(format!("{MODEL_NO_SPACE}: {id} needs {needed} bytes"));

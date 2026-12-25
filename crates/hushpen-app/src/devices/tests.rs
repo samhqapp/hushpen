@@ -308,6 +308,37 @@ fn existing_host_failure_wraps_and_marks_pairing(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_failed_setup_can_run_again_or_go_back_to_the_list(cx: &mut TestAppContext) {
+    use crate::device_ssh::Step;
+    let view = screen(cx, &[]);
+    let fail = |cx: &mut TestAppContext| {
+        view.devices.update(cx, |state, cx| {
+            state.set_progress(vec![Step::Connecting.label().into()], cx);
+            state.failed("SSH setup timed out.".into(), cx);
+        });
+        frame(cx, &view);
+    };
+    view.devices.update(cx, |state, cx| {
+        state.select_method(AddMethod::Remote, cx);
+        state.request(Request::SetupSsh { host: "box".into() }, cx);
+    });
+    frame(cx, &view);
+    assert!(!present(cx, &view, "devices.add.retry"), "setup still runs");
+
+    fail(cx);
+    click(cx, &view, "devices.add.retry");
+    view.devices.read_with(cx, |state, _| {
+        assert!(state.busy);
+        assert_eq!(state.notice, None);
+    });
+
+    fail(cx);
+    click(cx, &view, "devices.add.back");
+    assert!(!present(cx, &view, "devices.add.step.0"));
+    assert!(present(cx, &view, "devices.host"));
+}
+
+#[gpui_kit::test]
 fn the_arrows_move_a_device_in_one_route_and_stop_at_the_ends(cx: &mut TestAppContext) {
     let view = screen(cx, &[("android", Os::Android), ("ios", Os::Ios)]);
     let routes = || {

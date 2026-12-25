@@ -10,7 +10,7 @@ use crate::ui::{self, Kind};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::{
-    AnyElement, App, Entity, InteractiveElement, IntoElement, ParentElement, Role,
+    AnyElement, App, Context, Entity, InteractiveElement, IntoElement, ParentElement, Role,
     StatefulInteractiveElement, Styled, div, px, svg,
 };
 use hushpen_core::remote::RemoteHost;
@@ -45,11 +45,19 @@ pub(super) fn render(
         AddMethod::Online => body.extend(super::online::body(palette, devices, cx)),
     }
     let online = method == AddMethod::Online;
-    let right = if online {
+    let failed = !online && state.setup_failed();
+    let mut right = if online {
         super::online::buttons(palette, devices, cx)
     } else {
         vec![sheet::done(palette, devices, cx)]
     };
+    if failed {
+        let press = Devices::retry_setup;
+        right.insert(
+            0,
+            setup_button(palette, devices, "add.retry", "Try Again", press, cx),
+        );
+    }
     Page {
         title: "Add a Device".into(),
         subtitle: if online {
@@ -59,11 +67,44 @@ pub(super) fn render(
         },
         label: "Add a Device".into(),
         body,
-        left: online
-            .then(|| super::online::remove(palette, devices, cx))
-            .flatten(),
+        left: if online {
+            super::online::remove(palette, devices, cx)
+        } else {
+            failed.then(|| {
+                let press = Devices::show_hosts;
+                setup_button(palette, devices, "add.back", "Back", press, cx)
+            })
+        },
         right,
     }
+}
+
+/// A button under the steps of a failed setup. Done takes the focus, since the button goes away.
+fn setup_button(
+    palette: Palette,
+    devices: &Entity<Devices>,
+    key: &str,
+    label: &'static str,
+    press: fn(&mut Devices, &mut Context<Devices>),
+    cx: &App,
+) -> AnyElement {
+    let focus = devices.read(cx).focus.get(key, cx);
+    let devices = devices.clone();
+    ui::button(
+        palette,
+        hook::id("devices", key),
+        label,
+        Kind::Plain,
+        Some(&focus),
+        true,
+        move |window, cx| {
+            devices.update(cx, |state, cx| {
+                press(state, cx);
+                window.focus(&state.focus.get(focus::DONE, cx), cx);
+            })
+        },
+    )
+    .into_any_element()
 }
 
 /// Remote and Online cleanup, centered over the groups. Picking the open tab looks again.

@@ -57,6 +57,7 @@ targets:
         NSMicrophoneUsageDescription: Hushpen records your speech to turn it into text on this device.
         NSSupportsLiveActivities: true
         UIBackgroundModes: [audio]
+        NSLocalNetworkUsageDescription: Hushpen connects to the computer or server that you pair or enter in Settings.
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
     entitlements:
