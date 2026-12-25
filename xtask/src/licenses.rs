@@ -189,6 +189,28 @@ pub const SECTIONS: &[Section] = &[
         texts: &[APACHE],
     },
     Section {
+        id: "neutts",
+        title: "NeuTTS",
+        note: "The NeuTTS 2.0.1 library, which the hushpen-tts voice worker and the phone apps load, its Chinese word data and its 22 voices, and the NeuTTS Mini 1 voice model Hushpen downloads on request for Read aloud, by Neuphonic Limited (https://github.com/neuphonic/neutts, https://huggingface.co/neuphonic/neutts-mini-1). NeuTTS Open License 1.1: commercial use by anyone with an annual revenue of 1 million US dollars or more needs a paid license from Neuphonic. Hushpen builds the phone libraries without the usage reports. 20 voices are short excerpts of recordings in FLEURS by Google (https://huggingface.co/datasets/google/fleurs), Creative Commons Attribution 4.0 International (https://creativecommons.org/licenses/by/4.0/), encoded by the model, some of them cleaned first. Their transcripts are sentences from FLoRes by Meta (https://github.com/facebookresearch/flores), Creative Commons Attribution-ShareAlike 4.0 International (https://creativecommons.org/licenses/by-sa/4.0/). The voices amelia and oscar are from Mozilla Common Voice, CC0 1.0. The decoder and the backbone of the model contain parts of Qwen3-TTS, Copyright 2026 Alibaba Cloud, Apache License 2.0. The licenses of NeuTTS and of the software inside the library follow.",
+        texts: &[
+            "packaging/licenses/manual/neutts_open_license_1.1.txt",
+            "packaging/licenses/manual/neutts_runtime_licenses.txt",
+            APACHE,
+        ],
+    },
+    Section {
+        id: "neutts-voice-encoder",
+        title: "NeuTTS Voice Encoder",
+        note: "The model Hushpen downloads on request to make a voice from a recording: the encoder of Qwen3-TTS-Tokenizer-12Hz (https://huggingface.co/Qwen/Qwen3-TTS-Tokenizer-12Hz), Copyright 2026 Alibaba Cloud, converted and quantized to 8 bits by Neuphonic (https://huggingface.co/neuphonic/neutts-mini-1). Apache License 2.0.",
+        texts: &[APACHE],
+    },
+    Section {
+        id: "open-jtalk-dictionary",
+        title: "Open JTalk dictionary",
+        note: "The Japanese dictionary Hushpen downloads on request for NeuTTS: the dictionary of Open JTalk 1.11 (https://open-jtalk.sourceforge.net), made from the NAIST Japanese Dictionary and UniDic, unchanged. BSD-3-Clause license.",
+        texts: &["packaging/licenses/manual/bsd_open_jtalk_dictionary.txt"],
+    },
+    Section {
         id: "speaker-models",
         title: "Speaker label model",
         note: "The model Hushpen downloads on request to tell the voices of a meeting apart: Nemotron 3 Diarization by NVIDIA (https://huggingface.co/nvidia/Nemotron-3-Diarization), OpenMDW License Agreement 1.1, in the Q8_0 conversion by handy-computer. It runs in transcribe.cpp (https://github.com/handy-computer/transcribe.cpp), MIT license, which Hushpen ships with its own copy of ggml. The runtime license, the converter's notice, and the model license follow.",
@@ -338,7 +360,7 @@ mod tests {
     fn section_ids_are_unique() {
         let ids: BTreeSet<_> = SECTIONS.iter().map(|s| s.id).collect();
         assert_eq!(ids.len(), SECTIONS.len());
-        assert_eq!(SECTIONS.len(), 28);
+        assert_eq!(SECTIONS.len(), 31);
         assert!(ids.contains("g2p-model"));
         assert!(ids.contains("permissionflow"));
     }
