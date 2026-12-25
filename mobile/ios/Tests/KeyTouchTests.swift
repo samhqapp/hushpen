@@ -49,6 +49,19 @@ final class KeyTouchTests: XCTestCase {
         XCTAssertEqual(box.events, [.press(letter("j"))])
     }
 
+    /// A fast finger rolls over the edge of its key while it types.
+    func testAFingerThatDriftsKeepsItsKey() {
+        let (keys, box) = board()
+        let h = keys.caps.first { $0.key == letter("h") }!
+        for end in [CGPoint(x: h.cell.maxX + 10, y: h.cell.midY), CGPoint(x: h.cell.minX - 10, y: h.cell.midY), CGPoint(x: h.cell.midX, y: h.cell.maxY + 10)] {
+            keys.down(1, at: CGPoint(x: h.cell.midX, y: h.cell.midY))
+            keys.move(1, to: end)
+            XCTAssertEqual(keys.pressed, ["keyboard.key.h"])
+            keys.up(1, at: end)
+        }
+        XCTAssertEqual(box.events, Array(repeating: .press(letter("h")), count: 3))
+    }
+
     func testTheNextKeyTypesTheOneBeforeSoFastTypingKeepsItsOrder() {
         let (keys, box) = board()
         keys.down(1, at: center(letter("h"), in: keys))

@@ -23,8 +23,8 @@ final class KeyTargetsTests: XCTestCase {
         for hit in caps where hit.key.character != nil {
             for other in caps {
                 guard let letter = other.key.character, letter != hit.key.character else { continue }
-                for x in stride(from: -0.21, through: 0.21, by: 0.07) {
-                    for y in stride(from: -0.24, through: 0.24, by: 0.08) {
+                for x in stride(from: -0.35, through: 0.35, by: 0.07) {
+                    for y in stride(from: -0.30, through: 0.30, by: 0.1) {
                         let point = CGPoint(x: hit.face.midX + x * hit.face.width, y: hit.face.midY + y * hit.cell.height)
                         XCTAssertEqual(KeyTargets.resolve(point, hit: hit, caps: caps, next: [letter: 1]).id, hit.id)
                     }

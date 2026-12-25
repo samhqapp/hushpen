@@ -6,7 +6,7 @@ import Foundation
 /// shortcut: in Swift, because the keyboard links no Rust; move it to the shared core when Android uses it too.
 enum KeyTargets {
     /// The share of the letter pitch and of the row around the middle of a key that nothing overrules.
-    static let middle = CGSize(width: 0.22, height: 0.25)
+    static let middle = CGSize(width: 0.36, height: 0.32)
     /// A letter that is at least this likely is never replaced.
     static let plausible = 0.03
     private static let spread = CGSize(width: 0.4, height: 0.38)

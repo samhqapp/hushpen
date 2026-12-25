@@ -51,6 +51,9 @@ final class KeyTracker {
     /// The travel that turns an iPad key into its gray sign.
     static let pullLength: CGFloat = 44
     private static let slop: CGFloat = 6
+    /// How far out of its key, in shares of the key, a finger must go before the letter changes. A fast finger rolls
+    /// a few points while it types, and must not take the letter beside it.
+    static let hold: CGFloat = 0.4
 
     private(set) var presses: [Int: Press] = [:]
     /// The finger that moves the cursor. The keys lose their letters meanwhile.
@@ -86,10 +89,11 @@ final class KeyTracker {
 
     func down(_ touch: Int, at point: CGPoint) {
         guard trackpad == nil, presses[touch] == nil, let hit = nearest(to: point) else { return }
+        // The click and the tap of the motor come first: the letter before this one takes time to type.
+        onEvent(.down(hit.key))
         flush()
         let cap = KeyTargets.resolve(point, hit: hit, caps: caps, next: next)
         presses[touch] = Press(origin: cap, current: cap, start: point)
-        onEvent(.down(cap.key))
         if cap.key.actsAtOnce {
             if cap.key == .backspace { next = [:] }
             onEvent(.press(cap.key))
@@ -130,6 +134,11 @@ final class KeyTracker {
         // `KeyTargets` took the key beside the finger. A finger that rests keeps it, and one that slides chooses anew.
         if press.current == press.origin, !press.origin.cell.contains(press.start), hypot(point.x - press.start.x, point.y - press.start.y) < Self.slop { return }
         guard let cap = nearest(to: point), cap.id != press.current.id else { return }
+        // Shift and 123 are there to slide from, so they let go at once.
+        if press.current == press.origin, !press.origin.key.actsAtOnce {
+            let cell = press.origin.cell, room = min(cell.width, cell.height) * Self.hold
+            if cell.insetBy(dx: -room, dy: -room).contains(point) { return }
+        }
         if press.origin.key == .backspace {
             // Delete never turns into another key. Off the key it only rests.
             stop(touch)
