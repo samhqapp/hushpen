@@ -32,6 +32,8 @@ use std::time::Duration;
 
 const SETTING: &str = "audio.inputDeviceId";
 pub const GAIN_SETTING: &str = "audio.inputGain";
+const NO_MICROPHONE: &str = "No microphone is available. Connect one and try again.";
+const NOT_STARTED: &str = "The microphone could not start. Try again.";
 
 /// Bars in the level meter. Each bar is one level value, 50 ms.
 pub const METER_BARS: usize = 32;
@@ -122,6 +124,7 @@ pub struct Mic {
     last_session: Option<PathBuf>,
     recovered: Vec<RecoveredSession>,
     pub(crate) button_focus: FocusHandle,
+    pub(crate) retry_focus: FocusHandle,
     pub(crate) picker_focus: FocusHandle,
     pub(crate) row_focus: Vec<FocusHandle>,
     /// The microphone list under the Home picker is open.
@@ -171,6 +174,7 @@ impl Mic {
             last_session: None,
             recovered: Vec::new(),
             button_focus: cx.focus_handle().tab_stop(true),
+            retry_focus: cx.focus_handle().tab_stop(true),
             picker_focus: cx.focus_handle().tab_stop(true),
             row_focus: (0..=MAX_DEVICE_ROWS)
                 .map(|_| cx.focus_handle().tab_stop(true))
@@ -209,6 +213,13 @@ impl Mic {
 
     pub fn notice(&self) -> Option<&Notice> {
         self.notice.as_ref()
+    }
+
+    /// The notice says the last start failed, and another try can work.
+    pub fn can_retry(&self) -> bool {
+        self.notice
+            .as_ref()
+            .is_some_and(|notice| [NO_MICROPHONE, NOT_STARTED].contains(&notice.message.as_str()))
     }
 
     pub fn last_session(&self) -> Option<&Path> {
@@ -676,12 +687,12 @@ pub fn start_message(error: &CaptureError) -> String {
 /// The message for a failed start (`starting`) or a session that broke.
 fn notice_for(error: &CaptureError, starting: bool) -> Notice {
     let message = match (error.code, starting) {
-        (MIC_UNAVAILABLE, true) => "No microphone is available. Connect one and try again.",
+        (MIC_UNAVAILABLE, true) => NO_MICROPHONE,
         (MIC_UNAVAILABLE, false) => {
             "The microphone stopped working. The recording so far was saved."
         }
         (MIC_PERMISSION, _) => "Hushpen needs permission to use the microphone.",
-        (CAPTURE_FAILED, true) => "The microphone could not start. Try again.",
+        (CAPTURE_FAILED, true) => NOT_STARTED,
         _ => "Recording stopped because of an error. The recording so far was saved.",
     };
     Notice {
