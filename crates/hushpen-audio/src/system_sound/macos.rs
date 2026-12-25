@@ -12,9 +12,9 @@ use objc2::AnyThread;
 use objc2::rc::autoreleasepool;
 use objc2_core_audio::{
     AudioHardwareCreateAggregateDevice, AudioHardwareCreateProcessTap,
-    AudioHardwareDestroyAggregateDevice, AudioHardwareDestroyProcessTap, AudioObjectGetPropertyData,
-    AudioObjectID, AudioObjectPropertyAddress, CATapDescription, CATapMuteBehavior,
-    kAudioAggregateDeviceIsPrivateKey, kAudioAggregateDeviceNameKey,
+    AudioHardwareDestroyAggregateDevice, AudioHardwareDestroyProcessTap,
+    AudioObjectGetPropertyData, AudioObjectID, AudioObjectPropertyAddress, CATapDescription,
+    CATapMuteBehavior, kAudioAggregateDeviceIsPrivateKey, kAudioAggregateDeviceNameKey,
     kAudioAggregateDeviceTapAutoStartKey, kAudioAggregateDeviceTapListKey,
     kAudioAggregateDeviceUIDKey, kAudioHardwarePropertyTranslatePIDToProcessObject,
     kAudioObjectPropertyElementMain, kAudioObjectPropertyScopeGlobal, kAudioObjectSystemObject,
@@ -205,11 +205,7 @@ struct TapStream {
 }
 
 impl TapStream {
-    fn open(
-        host: &cpal::Host,
-        tx: &Sender<Msg>,
-        stop: &AtomicBool,
-    ) -> Result<Self, CaptureError> {
+    fn open(host: &cpal::Host, tx: &Sender<Msg>, stop: &AtomicBool) -> Result<Self, CaptureError> {
         let (tap, uid) = autoreleasepool(|_| Tap::new())?;
         let device_id = DeviceId::new(HostId::CoreAudio, &uid);
         let mut tries = 0;
@@ -269,9 +265,10 @@ impl TapStream {
             .device_by_id(&self.device_id)
             .and_then(|device| device.default_input_config().ok())
         {
-            Some(config) => {
-                format_changed((self.rate, self.channels), (config.sample_rate(), config.channels()))
-            }
+            Some(config) => format_changed(
+                (self.rate, self.channels),
+                (config.sample_rate(), config.channels()),
+            ),
             None => true,
         }
     }
@@ -301,10 +298,7 @@ pub(super) fn record(
         let broken = stream
             .as_ref()
             .is_some_and(|s| s.lost.load(Ordering::SeqCst));
-        let drifted = poll_due
-            && stream
-                .as_ref()
-                .is_some_and(|s| s.format_drifted(&host));
+        let drifted = poll_due && stream.as_ref().is_some_and(|s| s.format_drifted(&host));
         if broken || drifted || (poll_due && stream.is_none()) {
             next_poll = Instant::now() + POLL;
             // Drop the old stream and tap before creating a fresh aggregate device.
@@ -327,7 +321,8 @@ mod tests {
     #[test]
     fn supported_reflects_macos_14_6_requirement() {
         let info = NSProcessInfo::processInfo().operatingSystemVersion();
-        let expected = info.majorVersion > 14 || (info.majorVersion == 14 && info.minorVersion >= 6);
+        let expected =
+            info.majorVersion > 14 || (info.majorVersion == 14 && info.minorVersion >= 6);
         assert_eq!(supported(), expected);
     }
 
