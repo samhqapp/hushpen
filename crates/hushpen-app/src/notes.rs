@@ -489,7 +489,7 @@ impl Notes {
         let started = self
             .controller
             .update(cx, |controller, cx| controller.record_note(cx));
-        self.message = started.err();
+        self.message = started.err().map(|refused| plain(&refused).to_owned());
         cx.notify();
     }
 
@@ -517,6 +517,15 @@ impl Notes {
             "undo": self.can_undo(),
             "message": self.message,
         })
+    }
+}
+
+/// What a refusal says, without the code in front of it, which is for the log and the hook.
+fn plain(refused: &str) -> &str {
+    let is_code = |c: char| c.is_ascii_uppercase() || c == '_';
+    match refused.split_once(": ") {
+        Some((code, message)) if code.chars().all(is_code) => message,
+        _ => refused,
     }
 }
 

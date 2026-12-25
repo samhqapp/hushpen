@@ -51,6 +51,13 @@ fn open(cx: &mut TestAppContext) -> Page {
     page
 }
 
+#[test]
+fn a_refusal_is_shown_without_its_code() {
+    assert_eq!(plain("ENGINE_NO_MODEL: Get one: now."), "Get one: now.");
+    assert_eq!(plain("Not now: busy."), "Not now: busy.");
+    assert_eq!(plain("Busy."), "Busy.");
+}
+
 impl Page {
     fn frame(&self, cx: &mut TestAppContext) {
         cx.run_until_parked();
@@ -168,7 +175,7 @@ fn a_note_is_ticked_renamed_copied_and_deleted_with_an_undo(cx: &mut TestAppCont
     page.click(cx, "notes.tick.0");
     assert!(!stored(&page).unwrap().items[0].done);
 
-    page.click(cx, "notes.title");
+    page.click(cx, "notes.name");
     page.press(cx, "end");
     page.type_text(cx, " today");
     page.press(cx, "enter");
