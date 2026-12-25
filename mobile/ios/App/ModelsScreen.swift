@@ -1,8 +1,10 @@
+import Speakers
 import SwiftUI
 
 struct ModelsScreen: View {
     let model: ModelsModel
     let settings: SettingsModel
+    let notes: NotesModel
 
     /// The recommended one first.
     private var speech: [Model] {
@@ -20,6 +22,8 @@ struct ModelsScreen: View {
                 ForEach(speech, id: \.id) { ModelCard(entry: $0, model: model, settings: settings) }
                 Text("Tap a downloaded model to use it for the keyboard.")
                     .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
+                header("Meetings").padding(.top, 14)
+                SpeakerCard(notes: notes)
                 if !cleanup.isEmpty {
                     header("Text cleanup").padding(.top, 14)
                     ForEach(cleanup, id: \.id) { ModelCard(entry: $0, model: model, settings: settings) }
@@ -45,11 +49,45 @@ struct ModelsScreen: View {
     }
 }
 
+/// The model that tells apart who speaks.
+private struct SpeakerCard: View {
+    let notes: NotesModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text("Speaker labels").font(.headline)
+                Spacer(minLength: 8)
+                Group {
+                    if notes.speakersReady {
+                        Image(systemName: "checkmark.circle.fill").font(.system(size: 28)).foregroundStyle(.tint).frame(width: 44, height: 44).accessibilityLabel("Downloaded")
+                    } else if notes.speakerDownload != nil {
+                        ProgressView().frame(width: 44, height: 44)
+                    } else {
+                        GlyphButton(symbol: "arrow.down.circle", label: "Download speaker labels") { Task { await notes.downloadSpeakers() } }
+                            .accessibilityIdentifier("models.download.speakers")
+                    }
+                }
+                .padding(.vertical, -11).padding(.trailing, -8)
+            }
+            Text("Shows who said what in a meeting. You can give each voice a name.").font(.subheadline).foregroundStyle(.secondary)
+            if let done = notes.speakerDownload {
+                ProgressView(value: done).padding(.top, 8)
+            } else {
+                Text(sizeLabel(SpeakerModel.bytes)).font(.footnote).foregroundStyle(.secondary).padding(.top, 8)
+            }
+            if !notes.notice.isEmpty { NoticeRow(text: notes.notice).padding(.top, 8) }
+        }
+        .card()
+    }
+}
+
 /// One model. The trailing button is 28 pt with a 44 pt touch area, centered on the name line.
 private struct ModelCard: View {
     let entry: Model
     let model: ModelsModel
     let settings: SettingsModel
+    @State private var deleting = false
 
     private var info: ModelDetails? { model.details[entry.id] }
     private var system: Bool { entry.kind == .systemCleanup }
@@ -66,7 +104,7 @@ private struct ModelCard: View {
                 Text(entry.name).font(.headline)
                     .accessibilityIdentifier("\(entry.kind == .cleanup ? "models.cleanup" : "models").\(inUse ? "selected" : "row")")
                 Spacer(minLength: 8)
-                trailing.padding(.vertical, -11)
+                trailing.padding(.vertical, -11).padding(.trailing, -8)
             }
             Text(blurb).font(.subheadline).foregroundStyle(.secondary)
             footer.padding(.top, 8)
@@ -74,6 +112,14 @@ private struct ModelCard: View {
         .card()
         .contentShape(Rectangle())
         .onTapGesture { if ready && !inUse && idle && !system { Task { await model.select(entry.id) } } }
+        .contextMenu {
+            if !system && entry.status != .missing && idle {
+                Button("Delete", systemImage: "trash", role: .destructive) { deleting = true }
+            }
+        }
+        .confirmationDialog("Delete \(entry.name)?", isPresented: $deleting, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { Task { await model.delete(entry.id) } }
+        } message: { Text("You can download it again.") }
         .accessibilityElement(children: .contain)
     }
 

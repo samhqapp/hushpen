@@ -30,14 +30,26 @@ final class PhoneRuntime {
     let settings: SettingsModel
     let history: HistoryModel
     let dictation: DictationModel
+    let notes: NotesModel
 
     init(repository: PhoneRepository) throws {
         self.repository = repository
+        PhoneActivity.endAbandoned()
         models = ModelsModel(repository: repository)
         settings = SettingsModel(repository: repository)
         history = HistoryModel(repository: repository)
         dictation = try DictationModel(repository: repository, store: FlowSessionStore())
-        dictation.kept = { [history] in Task { await history.refresh() } }
+        notes = try NotesModel(repository: repository)
+        notes.dictating = { [dictation] in dictation.busy }
+        dictation.kept = { [history, notes] text in
+            notes.keep(dictation: text)
+            Task { await history.refresh() }
+        }
+        // A model that came, went or was chosen changes what the keyboard's pill says, and lets waiting notes go on.
+        models.changed = { [dictation, notes] in
+            dictation.report()
+            notes.process()
+        }
     }
 }
 

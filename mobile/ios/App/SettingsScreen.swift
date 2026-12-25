@@ -7,16 +7,29 @@ private extension ContainerValues {
 }
 
 struct SettingsScreen: View {
-    let model: SettingsModel
-    let onboarding: OnboardingModel
-    let models: ModelsModel
-    let history: HistoryModel
+    let runtime: PhoneRuntime
+    @AppStorage(KeyboardSetting.suggestionsKey, store: KeyboardSetting.defaults) private var suggestions = true
+    @AppStorage(KeyboardSetting.correctionKey, store: KeyboardSetting.defaults) private var correction = true
+    @AppStorage(KeyboardSetting.gifsKey, store: KeyboardSetting.defaults) private var gifs = false
+    @AppStorage(NotesModel.findNotesKey) private var findNotes = true
+    @AppStorage(NotesModel.speakerLabelsKey) private var speakerLabels = true
     @AppStorage("typingSpeed") private var typingSpeed = 40
     @AppStorage("keepHistoryDays") private var keepDays = 0
     @AppStorage(KeyboardSetting.leftHandedKey, store: KeyboardSetting.defaults) private var leftHanded = false
     @AppStorage(KeyboardSetting.hapticsKey, store: KeyboardSetting.defaults) private var haptics = true
     @State private var clearing = false
     @State private var query = ""
+
+    private var model: SettingsModel { runtime.settings }
+    private var onboarding: OnboardingModel { runtime.onboarding }
+    private var models: ModelsModel { runtime.models }
+    private var history: HistoryModel { runtime.history }
+
+    /// Only the keyboard holds the key of the GIF service. A build without one has no GIF search.
+    private static let hasGifs: Bool = {
+        guard let keyboard = Bundle.main.builtInPlugInsURL?.appendingPathComponent("HushpenKeyboard.appex") else { return false }
+        return (Bundle(url: keyboard)?.object(forInfoDictionaryKey: "HushpenKlipyKey") as? String)?.isEmpty == false
+    }()
 
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
@@ -76,6 +89,17 @@ struct SettingsScreen: View {
                 Label("Open Settings", systemImage: "gearshape")
             }
             .containerValue(\.words, "Open Settings")
+            Toggle(isOn: $suggestions) { RowTitle(title: "Suggestions", symbol: "text.bubble") }
+                .accessibilityIdentifier("settings.suggestions")
+                .containerValue(\.words, "Suggestions predictive words")
+            Toggle(isOn: $correction) { RowTitle(title: "Auto-Correction", symbol: "textformat.abc.dottedunderline") }
+                .accessibilityIdentifier("settings.correction")
+                .containerValue(\.words, "Auto-Correction autocorrect spelling")
+            if Self.hasGifs {
+                Toggle(isOn: $gifs) { RowTitle(title: "GIF search", symbol: "photo.on.rectangle", detail: KeyboardSetting.gifsNotice) }
+                    .accessibilityIdentifier("settings.gifs")
+                    .containerValue(\.words, "GIF search KLIPY")
+            }
             // An iPad has no motor.
             if UIDevice.current.userInterfaceIdiom == .phone {
                 Toggle(isOn: $haptics) {
@@ -94,12 +118,39 @@ struct SettingsScreen: View {
         }
         .containerValue(\.words, "Keyboard")
         Section {
+            ReadyPicker()
+                .padding(.vertical, 4)
+                .containerValue(\.words, "Keep microphone ready background session")
+        }
+        Section {
             NavigationLink(value: Route.models) {
                 Reading(title: "Models", symbol: "shippingbox", value: speechName)
             }
             .accessibilityIdentifier("settings.models")
             .containerValue(\.words, "Models speech recognition download")
+            NavigationLink(value: Route.storage) { RowTitle(title: "Storage", symbol: "internaldrive") }
+                .accessibilityIdentifier("settings.storage")
+                .containerValue(\.words, "Storage delete models recordings space")
         }
+        Section {
+            Toggle(isOn: $findNotes) { RowTitle(title: "Find notes in dictations", symbol: "note.text") }
+                .accessibilityIdentifier("settings.findNotes")
+                .containerValue(\.words, "Find notes in dictations automatic")
+            if runtime.notes.speakersReady {
+                Toggle(isOn: $speakerLabels) { RowTitle(title: "Speaker labels", symbol: "person.2") }
+                    .accessibilityIdentifier("settings.speakers")
+                    .containerValue(\.words, "Speaker labels meeting")
+            } else {
+                NavigationLink(value: Route.models) { Reading(title: "Speaker labels", symbol: "person.2", value: "Get") }
+                    .accessibilityIdentifier("settings.speakers")
+                    .containerValue(\.words, "Speaker labels meeting")
+            }
+        } header: {
+            Text("Notes")
+        } footer: {
+            Text("A dictation that starts with words like \u{201C}note to self\u{201D} or \u{201C}remind me to\u{201D} is also kept in Notes. Speaker labels tell apart who speaks in a meeting.")
+        }
+        .containerValue(\.words, "Notes")
         Section {
             Toggle(isOn: Binding(get: { model.cleanupEnabled }, set: { enabled in Task { await model.setCleanup(enabled) } })) {
                 RowTitle(title: "Use Text Cleanup", symbol: "sparkles", detail: model.systemAvailable ? nil : "Uses your downloaded cleanup model when the system model is unavailable.")

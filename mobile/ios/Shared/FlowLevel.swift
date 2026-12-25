@@ -5,20 +5,27 @@ import notify
 /// The live microphone level, from the app to the keyboard. The level goes in a file in the App Group
 /// container, which only the app and the keyboard can read. The Darwin notification carries no data:
 /// any app on the phone can read its state, and that would show when and how loud the user speaks.
+/// It also comes once a second while a dictation is made into text, so the keyboard knows that the app still runs.
 enum FlowLevel {
     static let name = "com.mandalsuraj.hushpen.flow.level"
-    /// The level has `steps + 1` values, which is enough for the curve and shows little.
-    static let steps = 7
+    /// The level has `steps + 1` values: one for every half point of the tallest bar.
+    static let steps = 63
 
     private static var file: URL? {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: FlowSessionStore.groupIdentifier)?
             .appendingPathComponent("flow.level")
     }
 
-    /// A reading in decibels (about -50 quiet, 0 loud) as 0...1.
+    /// A reading in decibels as 0...1. A quiet room is about -50, and speech close to the phone about -30 to -12.
     static func normalized(decibels: Float) -> Double {
-        let value = Double((decibels + 50) / 50)
-        return pow(min(max(value, 0), 1), 1.5)
+        let value = Double((decibels + 50) / 38)
+        return pow(min(max(value, 0), 1), 1.3)
+    }
+
+    /// The loudness of some samples, in decibels of full scale.
+    static func decibels(_ samples: UnsafeBufferPointer<Float>) -> Float {
+        guard !samples.isEmpty else { return -100 }
+        return 10 * log10(max(samples.reduce(Float(0)) { $0 + $1 * $1 } / Float(samples.count), 1e-10))
     }
 
     static func encode(_ level: Double) -> UInt8 { UInt8((min(max(level, 0), 1) * Double(steps)).rounded()) }

@@ -17,6 +17,7 @@ final class StoreShotsUITests: XCTestCase {
         try XCTSkipUnless(requested != nil, "HUSHPEN_SHOTS_DIR is not set")
         folder = requested ?? ""
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        phone.launchArguments += ["-onboarded", "YES"]
         phone.launchEnvironment["HUSHPEN_TEST_WAV"] = "documents"
         phone.launchEnvironment["HUSHPEN_TEST_MODEL"] = "ggml-base-q5_1.bin"
     }

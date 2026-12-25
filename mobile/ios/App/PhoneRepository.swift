@@ -136,6 +136,15 @@ final class PhoneRepository: @unchecked Sendable {
         }.value
     }
 
+    /// Removes a downloaded model. One in use goes too: the page says so before.
+    func delete(id: String) async throws {
+        try await Task.detached { [self] in
+            try speech.withLock { try engine.unload() }
+            if id == selectedCleanupModel { localCleanup.unload() }
+            try catalog.delete(id: id)
+        }.value
+    }
+
     func verify(id: String) async throws -> Bool {
         try await Task.detached { [self] in try catalog.verify(id: id) }.value
     }
@@ -179,13 +188,28 @@ final class PhoneRepository: @unchecked Sendable {
 
     /// Loads the speech model while the person still speaks, so the text comes sooner. `transcribe` waits for this and
     /// then loads again: free when it worked, and the place that reports the error when it did not.
-    func prepareSpeech() {
-        Task.detached { [self] in
+    func prepareSpeech() async {
+        await Task.detached { [self] in
             speech.withLock {
                 do { try engine.load(modelId: selectedModel) }
                 catch { Logger(subsystem: "com.mandalsuraj.hushpen", category: "Dictation").error("Speech model did not load early: \(error.localizedDescription, privacy: .public)") }
             }
-        }
+        }.value
+    }
+
+    /// One part of a longer recording. The model stays loaded for the next one, until `releaseSpeech`.
+    func text(of part: Note.Part, in recording: URL, clean: Bool) async throws -> String {
+        let raw = try await Task.detached { [self] in
+            let wav = FileManager.default.temporaryDirectory.appendingPathComponent("part-\(UUID().uuidString).wav")
+            defer { try? FileManager.default.removeItem(at: wav) }
+            guard try Recording.cut(recording, part, to: wav) else { return "" }
+            return try speech.withLock {
+                try engine.load(modelId: selectedModel)
+                return try engine.transcribe(wavPath: wav.path, language: nil).text
+            }
+        }.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard clean, !raw.isEmpty else { return raw }
+        return (try? await cleanup(text: raw).text) ?? raw
     }
 
     /// Frees a model that was loaded early for a dictation that ended without text.
@@ -270,6 +294,23 @@ extension PhoneRepository {
                     modelId: "parakeet-v3-q4_k", language: "en", cleanup: "used"
                 ))
             }
+        }
+        let store = try NoteStore(data: data)
+        var meeting = Note(kind: .meeting, createdAt: now.addingTimeInterval(-7_200), state: .done)
+        meeting.title = "Beta release"
+        meeting.seconds = 1_284
+        meeting.names = [0: "Ravi"]
+        meeting.parts = [
+            .init(start: 0, end: 21, speaker: 0, text: "Let us start with the beta. The build is ready, and the last two crashes are fixed."),
+            .init(start: 21, end: 40, speaker: 1, text: "Good. I would like one more day to test it on the old phones before we send it out."),
+            .init(start: 40, end: 66, speaker: 0, text: "Then we ship on Thursday. I will write the checklist today and share it with everyone."),
+        ]
+        var idea = Note(kind: .note, createdAt: now.addingTimeInterval(-93_600), state: .done)
+        idea.seconds = 18
+        idea.parts = [.init(start: 0, end: 18, text: "Start the talk with the train story. Then show the two charts side by side and ask which one people trust.")]
+        for var note in [meeting, idea, Note(text: "Call the dentist on Monday morning and ask about the invoice.", createdAt: now.addingTimeInterval(-1_200))] {
+            note.hasAudio = false
+            try store.save(note)
         }
     }
 }
