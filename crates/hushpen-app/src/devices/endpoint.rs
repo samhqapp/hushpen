@@ -120,7 +120,7 @@ impl Devices {
         cx: &mut Context<Self>,
     ) {
         let provider = saved.map_or(Provider::ChatGpt, |e| e.provider);
-        let name = Self::input(window, cx, "Endpoint name", false);
+        let name = Self::input(window, cx, "Name of the service", false);
         let url = Self::input(window, cx, "Address ending in /v1", false);
         name.update(cx, |field, cx| {
             field.set_value(
@@ -274,7 +274,7 @@ impl Devices {
             let config = self.endpoint_config(cx)?;
             let name = draft.name.read(cx).value().trim().to_owned();
             if name.is_empty() {
-                return Err("Enter an endpoint name.".into());
+                return Err("Enter a name for the service.".into());
             }
             if !serves.speech && !serves.cleanup {
                 return Err("Choose at least one role.".into());
@@ -337,10 +337,10 @@ pub(super) fn add_button(palette: Palette, devices: &Entity<Devices>, cx: &App) 
     ui::button(
         palette,
         hook::id("devices", "add-endpoint"),
-        "Add Endpoint…",
+        "Add API Service…",
         Kind::Plain,
         Some(&state.focus.get("add-endpoint", cx)),
-        state.settings.enabled,
+        true,
         move |window, cx| {
             devices.update(cx, |state, cx| {
                 state.focus.opened_by("add-endpoint");
@@ -494,7 +494,7 @@ fn role_row(
                 None
             };
             let title = if model.top_pick {
-                format!("★ {id}")
+                format!("{id} (recommended)")
             } else {
                 id.clone()
             };
@@ -669,7 +669,7 @@ pub(super) fn render(
         .child(ui::heading(
             palette,
             hook::id("devices", "endpoint.roles.heading"),
-            "Use this endpoint for",
+            "Use this service for",
         ))
         .child(ui::button(
             palette,
@@ -677,7 +677,7 @@ pub(super) fn render(
             if draft.fetching.is_some() {
                 "Loading…"
             } else {
-                "Fetch Models"
+                "Load Model List"
             },
             Kind::Plain,
             Some(&state.focus.get("endpoint.fetch", cx)),
@@ -716,9 +716,9 @@ pub(super) fn render(
     };
     let cancel = devices.clone();
     let title = if editing {
-        "Edit Endpoint"
+        "Edit API Service"
     } else {
-        "Add Endpoint"
+        "Add API Service"
     };
     sheet::Page {
         title: title.into(),
@@ -751,7 +751,7 @@ pub(super) fn render(
             ui::button(
                 palette,
                 hook::id("devices", "endpoint.save"),
-                if editing { "Save" } else { "Add Endpoint" },
+                if editing { "Save" } else { "Add API Service" },
                 Kind::Default,
                 Some(&state.focus.get("endpoint.save", cx)),
                 draft.speech.enabled || draft.cleanup.enabled,

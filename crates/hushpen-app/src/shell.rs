@@ -246,6 +246,7 @@ impl Shell {
             &import,
             |shell, _, request: &ImportRequest, cx| match request {
                 ImportRequest::ShowInHistory(id) => shell.show_in_history(id, cx),
+                ImportRequest::OpenModels => shell.select(View::Models, cx),
             },
         )
         .detach();
@@ -937,7 +938,18 @@ impl Shell {
             view,
         ) {
             (_, _, _, _, View::Home) => match &self.home {
-                Some(home) => home.clone().into_any_element(),
+                Some(home) => div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::XXL))
+                    .w_full()
+                    .children(
+                        self.dictation
+                            .as_ref()
+                            .map(|dictation| dictation::panel::render(dictation, shell, false, cx)),
+                    )
+                    .child(home.clone())
+                    .into_any_element(),
                 None => placeholder(view, palette).into_any_element(),
             },
             (_, Some(models), _, _, View::Models) => {
@@ -979,7 +991,7 @@ impl Shell {
                 });
                 let mut page = div().flex().flex_col().gap(px(space::XXL)).w_full();
                 if on_dictation && let Some(dictation) = &self.dictation {
-                    page = page.child(dictation::panel::render(dictation, shell, cx));
+                    page = page.child(dictation::panel::render(dictation, shell, true, cx));
                 }
                 page.child(match &self.settings {
                     Some(settings) => {
@@ -1038,7 +1050,7 @@ fn placeholder(view: View, palette: Palette) -> impl IntoElement {
         .id(hook::id(view.key(), "placeholder"))
         .test_support()
         .text_color(palette.label_secondary)
-        .child("Nothing here yet.")
+        .child("This screen could not load. Quit Hushpen and open it again.")
 }
 
 fn start_move(event: &MouseDownEvent, window: &mut Window, _cx: &mut gpui_kit::App) {

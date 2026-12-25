@@ -331,6 +331,7 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                             ReadParts {
                                 storage: Rc::clone(&dictation_storage),
                                 kokoro: voice_models.engine(VoiceModel::Kokoro),
+                                phonon: voice_models.engine(VoiceModel::Phonon),
                                 spawn: models::thread_spawner(),
                                 silent: false,
                             },
@@ -569,7 +570,12 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                 )
             });
             flow_bar.update(cx, |bar, _| {
-                bar.on_open_history(open_history(shell.clone(), history.clone()))
+                bar.on_open_history(open_history(shell.clone(), history.clone()));
+                let shell = shell.clone();
+                bar.on_open_models(Rc::new(move |cx| {
+                    shell.update(cx, |shell, cx| shell.select(View::Models, cx));
+                    main_window::show(cx);
+                }));
             });
             shell.update(cx, |shell, _| shell.attach_flow_bar(flow_bar.clone()));
             tray::register_actions(

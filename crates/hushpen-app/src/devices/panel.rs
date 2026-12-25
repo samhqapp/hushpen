@@ -413,7 +413,7 @@ fn route_row(
     } else if id == THIS_COMPUTER {
         let first = route.ids().first().is_some_and(|first| first == id);
         Reading {
-            word: if first { "Ready" } else { "Fallback" },
+            word: if first { "Ready" } else { "Backup" },
             tone: if first {
                 palette.success
             } else {
@@ -595,7 +595,6 @@ fn device_section(
     state: &Devices,
     cx: &App,
 ) -> AnyElement {
-    let live = state.settings.enabled;
     let add = {
         let devices = devices.clone();
         move |_: &mut Window, cx: &mut App| {
@@ -627,7 +626,7 @@ fn device_section(
                     "Add Device…",
                     Kind::Plain,
                     Some(&state.focus.get(focus::ADD, cx)),
-                    live,
+                    true,
                     add,
                 )),
         );
@@ -1147,7 +1146,7 @@ pub(super) fn reading(palette: Palette, state: &Devices, id: &str) -> Reading {
     let health = state.health.get(id).cloned().unwrap_or_default();
     let (word, tone) = match health.status {
         Status::Ready => ("Ready", palette.success),
-        Status::Asleep => ("Asleep", palette.label_secondary),
+        Status::Asleep => ("Models unloaded", palette.label_secondary),
         Status::ServerModeOff => ("Server mode off", palette.label_secondary),
         Status::Unreachable => ("Not reachable", palette.error),
         Status::Unknown if state.settings.enabled => ("Checking", palette.label_secondary),
@@ -1287,7 +1286,7 @@ fn online_row(
 const WAITS: [u64; 6] = [6_000, 10_000, 20_000, 30_000, 60_000, 0];
 /// When this computer's cleanup model leaves memory: Auto follows Settings > Engine.
 const UNLOADS: [(&str, &str); 6] = [
-    ("auto", "Like other models"),
+    ("auto", "Same rule as the speech model"),
     ("0", "Keep loaded"),
     ("5", "After 5 min idle"),
     ("15", "After 15 min idle"),

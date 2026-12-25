@@ -246,8 +246,8 @@ fn run(
     match request {
         Request::Confirm { .. } | Request::SelectNearby(_) | Request::CancelOffer => Ok(()),
         Request::Hosts => {
-            let config = std::env::var_os("HOME")
-                .map(std::path::PathBuf::from)
+            // Windows has no HOME variable.
+            let config = std::env::home_dir()
                 .and_then(|home| std::fs::read_to_string(home.join(".ssh/config")).ok())
                 .unwrap_or_default();
             let status = device_ssh::tailscale_status(stopped);
@@ -362,7 +362,7 @@ fn pair_ssh(
     }
     let closed = || {
         io::Error::other(format!(
-            "The model host is running, but this computer cannot reach port {port} on the server, directly or through SSH. Check that `ssh <host>` works in Terminal, or open TCP port {port} in the server's firewall, then add the server again."
+            "The Hushpen server program is running, but this computer cannot reach port {port} on the server, directly or through SSH. Check that `ssh <host>` works in Terminal, or open TCP port {port} in the server's firewall, then add the server again."
         ))
     };
     let local = tunnel(port).map_err(|_| closed())?;
