@@ -11,8 +11,8 @@ use super::fetch::{FetchError, Fetcher, Response};
 use super::policy::{Blocked, Checked, HostPolicy, MAX_REDIRECTS, Policy, UpdatePolicy, resolve};
 use crate::model_files::{self, hex};
 use hushpen_core::error::{
-    DOWNLOAD_FAILED, MODEL_HASH_MISMATCH, MODEL_HOST_BLOCKED, UPDATE_DOWNLOAD_FAILED,
-    UPDATE_HASH_MISMATCH,
+    DOWNLOAD_FAILED, MODEL_ACCESS_NEEDED, MODEL_HASH_MISMATCH, MODEL_HOST_BLOCKED,
+    UPDATE_DOWNLOAD_FAILED, UPDATE_HASH_MISMATCH,
 };
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
@@ -408,6 +408,12 @@ impl Downloader {
                         .policy
                         .check_redirect(&target)
                         .map_err(|blocked| self.refused(&blocked))?;
+                }
+                status @ (401 | 403) if self.policy.takes_token(&current.url) => {
+                    return Err(Failure::new(
+                        MODEL_ACCESS_NEEDED,
+                        format!("{} answered {status}", current.host),
+                    ));
                 }
                 status => {
                     return Err(Failure::failed(format!(

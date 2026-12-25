@@ -21,6 +21,7 @@ pub mod meeting;
 pub mod memory;
 pub mod mic_session;
 pub mod models;
+pub mod neutts;
 pub mod notes;
 pub mod onboarding;
 pub mod online;

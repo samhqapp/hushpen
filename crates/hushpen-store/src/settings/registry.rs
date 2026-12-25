@@ -320,8 +320,14 @@ pub(super) static REGISTRY: &[Spec] = &[
     // The voice model that reads aloud. Not `readAloud.engine`: old files hold retired values there.
     spec!(
         "readAloud.model",
-        Kind::Choice(&["kokoro", "phonon"]),
+        Kind::Choice(&["kokoro", "phonon", "neutts"]),
         |_| json!("kokoro")
+    ),
+    // The NeuTTS voice, by id: one of its own or one the user made. Empty is the model's default.
+    spec!(
+        "readAloud.voice.neutts",
+        Kind::OptionalText(256),
+        |_| json!("")
     ),
     // The Phonon voice, by id. Empty is the model's default voice.
     spec!(
