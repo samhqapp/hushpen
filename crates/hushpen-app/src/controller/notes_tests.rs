@@ -209,6 +209,39 @@ fn a_recording_of_the_notes_page_is_a_note_whatever_it_says(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn a_reminder_with_a_time_is_due_once_at_that_time(cx: &mut TestAppContext) {
+    let (rig, _) = desk(cx, "Mail");
+    let before = hushpen_store::history::now_ms();
+    dictate(
+        cx,
+        &rig,
+        "Hushpen, remind me to stretch in 20 minutes.",
+        "en",
+    );
+    let at = notes(&rig)[0].remind_at.expect("the time was read");
+    assert!((at - before - 20 * 60_000).abs() < 60_000, "{at} {before}");
+
+    let due = |cx: &mut TestAppContext, now: i64| {
+        rig.controller
+            .update(cx, |me, cx| me.take_due_reminders(now, cx))
+    };
+    assert!(due(cx, at - 1_000).is_empty());
+    assert_eq!(due(cx, at).len(), 1);
+    assert!(due(cx, at + 60_000).is_empty(), "shown once");
+    assert_eq!(notes(&rig)[0].remind_at, None);
+
+    // No clear time: the note stays, with its thing to do.
+    dictate(
+        cx,
+        &rig,
+        "Hushpen, remind me to call the dentist tomorrow.",
+        "en",
+    );
+    assert_eq!(notes(&rig).len(), 2);
+    assert!(notes(&rig).iter().all(|note| note.remind_at.is_none()));
+}
+
+#[gpui_kit::test]
 fn a_deleted_history_row_leaves_the_note(cx: &mut TestAppContext) {
     let (rig, _inserter) = desk(cx, "Mail");
     dictate(cx, &rig, "Take a note, the door code changed.", "en");
