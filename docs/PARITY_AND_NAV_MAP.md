@@ -33,7 +33,7 @@ Contents:
 | Read aloud, Kokoro voices | Yes | Yes | No, see section 2 | Yes |
 | Read aloud, Phonon voices | **New** | **New** | **New** | **New** |
 | Notes | Yes | Yes | Yes | Yes |
-| Meetings | Yes, microphone only | Yes, microphone and computer sound | Yes, microphone only | Yes, microphone only |
+| Meetings | Yes, with the computer sound from macOS 14.6 | Yes, microphone and computer sound | Yes, microphone only | Yes, microphone only |
 | Speaker labels | Yes | Yes | Yes | Yes |
 | Microphone kept ready | Yes, always | Yes, always | Yes, "Keep microphone ready" | Not needed, the keyboard may record |
 | Custom dictionary | Yes, also learns from a word you fix | Yes, does not learn | No | Yes |
@@ -131,7 +131,7 @@ The tables show the order in this branch now. "None" means the page has no Advan
 | Models | Speech model in use now (folded), Models on this computer | Speech to Text, Text cleanup, Text to Speech | None |
 | Devices | Use models on other devices, Do not load models on this computer | Speech to Text, Text cleanup, Your devices, Cleanup options, AI cleanup | None |
 | Settings > General | Launch at login, Start hidden, Show the dictation bar, Position | Check for updates, Install updates automatically, Check now, Share anonymous usage | Show between dictations |
-| Settings > Dictation | Record, the last text, Language | Keep dictation audio, Voice notes, Record calls and Never record calls in (Windows) | Maximum length |
+| Settings > Dictation | Record, the last text, Language | Keep dictation audio, Voice notes, Record calls and Never record calls in (Windows, macOS 14.6, and Linux with PipeWire) | Maximum length |
 | Settings > Shortcuts | Hold to dictate, Dictate without holding a key, Paste last transcript | Read aloud, Clean up selection, Edit by voice | Default shortcuts |
 | Settings > Audio | Microphone | Mute other audio while dictating, Sounds, Sound volume, Microphone boost | Clearer speech |
 | Settings > Read aloud | Voice model, Voice | Speed, Preview | Mix voices |
@@ -248,8 +248,6 @@ None of these is started.
 
 | Feature | Missing on |
 |---|---|
-| The other side of a call in a meeting | macOS |
-| An offer to record when a call starts | macOS |
 | Words on the screen while you speak | Windows |
 | Switch for the GPU | Windows |
 | Learn a word from a correction in another app | Windows |
@@ -268,8 +266,8 @@ The numbers are the rows in sections 7 to 9.
 
 | Platform | Rows |
 |---|---|
-| Desktop | 11, 14, 15, 16, 20, 27, 28, 33, 34, 36, 38, 41, 42, 44, 47 to 51, 53 to 55, 68, 71 |
-| Desktop, one part of the row | 4, 6, and 69 on macOS and Linux |
+| Desktop | 11, 14, 15, 16, 20, 27, 28, 33, 34, 36, 38, 41, 42, 44, 47 to 51, 53 to 55, 68 |
+| Desktop, one part of the row | 4, 6 |
 | iOS | None. Row 1 is by design. |
 | Android, one part of the row | 6 |
 
@@ -339,9 +337,9 @@ macOS, Windows and Linux have the same screens. A row names the system where it 
 | Notes list | Sidebar > Notes | Search, Record meeting, New note, notes and meetings |
 | Note | Notes > a note | Back, Copy, Delete, Title, the text, to-do items |
 | Meeting | Notes > a meeting | Back, Copy, Delete, Title, status with its button (Stop recording, Open Models or Try again), speakers with a name field, the text by speaker |
-| Rows for notes | Settings > Dictation | Voice notes. On Windows also Record calls and Never record calls in. |
+| Rows for notes | Settings > Dictation | Voice notes. Where Hushpen can notice a call, also Record calls and Never record calls in. |
 | Tray entry for meetings | Tray menu | Record a meeting, Record this call, or Stop recording |
-| Dictation bar for notes and calls | After a note, or when a call starts on Windows | Insert as text, Keep as note, Remove note, Record, Not now, Stop recording, Keep recording |
+| Dictation bar for notes and calls | After a note, or when a call starts | Insert as text, Keep as note, Remove note, Record, Not now, Stop recording, Keep recording |
 
 ### 7b. Dead ends
 
@@ -410,7 +408,7 @@ Two pairs were the same problem and are one row each: the shortcut notice on Set
 | 58 | Repair page, no microphone connected | It covered the whole app until a microphone was connected, and said that a permission was lost. | Fixed: without a microphone the app opens as usual. |
 | 59 | Setup, Continue is gray | It did not say what is missing. | Fixed here: a line beside it says what to do first. |
 | 60 | Add a Device > Remote on Windows | The SSH config file was never found, so the list was empty. | Fixed here: Hushpen looks in the Windows user folder. |
-| 61 | Record meeting on macOS and Linux | It recorded only the own microphone and did not say so. | Fixed here: the list and the meeting say "Recording your microphone only, not the computer's sound". |
+| 61 | Record meeting on macOS and Linux | It recorded only the own microphone and did not say so. | Fixed: from macOS 14.6, and on Linux with PipeWire, it records the computer's sound too. Elsewhere the list and the meeting say "Recording your microphone only, not the computer's sound". |
 | 62 | Record meeting on Windows | When the computer sound could not be recorded, only the microphone was recorded, and nothing said so. | Fixed here: the same text. |
 | 63 | A meeting without a speech model | The text named Models and had no button. | Fixed here: Open Models. |
 | 64 | A meeting that does not start | The reason showed only on the dictation bar. With the bar off, nothing showed. | Fixed here: the Notes page shows it until the next recording. |
@@ -418,9 +416,9 @@ Two pairs were the same problem and are one row each: the shortcut notice on Set
 | 66 | Notes, empty | "Say 'Take a note'" also showed when voice notes were off. | Fixed here: then it names only New note. |
 | 67 | A meeting without words yet | Copy was gray without a reason. | Fixed here: the reason shows under the mouse pointer. |
 | 68 | A meeting whose recording is gone | "Try again" can never work. | Open. It happens only when a person deletes the files: Hushpen keeps the recording until the transcript is there. |
-| 69 | The recording of a meeting | It is deleted after 7 days, or earlier when recordings take too much space. The app did not say so. | Fixed here on Windows: Record calls says it. Open on macOS and Linux, which have no meeting settings. |
+| 69 | The recording of a meeting | It is deleted after 7 days, or earlier when recordings take too much space. The app did not say so. | Fixed here: Record calls says it. |
 | 70 | A meeting longer than 2 hours | The recording stopped without a message. | Fixed here: the bar and the Notes page say why. |
-| 71 | Meeting settings on macOS and Linux | There are none, so a search for "meeting" finds nothing. | Open. Hushpen notices calls only on Windows so far, and the settings are about calls. |
+| 71 | Meeting settings on macOS and Linux | There were none, so a search for "meeting" found nothing. | Fixed from macOS 14.6, and on Linux with PipeWire. Elsewhere Hushpen cannot notice a call. |
 
 ### 7c. Texts
 
