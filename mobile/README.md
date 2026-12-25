@@ -11,8 +11,18 @@ On Windows run it in Git Bash, for `android` and `bindings`, with
 Outputs live under `$CARGO_TARGET_DIR/mobile`: Android libraries in
 `android/jniLibs`, Swift and Kotlin in `bindings`, and the device/simulator
 XCFramework in `ios/HushpenCore.xcframework`. iOS devices use Metal; the iOS
-simulator uses CPU. Android uses CPU. QNN and Core ML acceleration remain a
-later decision.
+simulator uses CPU. Android uses CPU. QNN and Core ML acceleration of the speech
+models remain a later decision.
+
+NeuTTS, the voice model that can read in a cloned voice, is a library of its own.
+`build-core.sh` builds it from a pinned commit with the scripts of its source:
+`libneutts.so` for Android, which also needs JDK 17, make, curl, unzip, zip, and
+Python 3, plus clang on Linux, and the dynamic `ios/NeuTTS.xcframework`, which
+only the app embeds. Its usage reports are compiled out. The core opens it when
+it is needed (`crates/hushpen-tts/src/neutts.rs`). On an iPhone with an A15 or
+later the optional Core ML files run parts of it on the Neural Engine. A cloned
+voice is a folder in the app's own storage, with the recording, its words, and
+the voice. It is never uploaded.
 
 Android gets two arm64 libraries. `libhushpen_mobile.so` runs on every chip.
 `libhushpen_mobile_arm82.so` needs the dot product and half precision

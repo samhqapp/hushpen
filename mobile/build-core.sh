@@ -120,6 +120,41 @@ speakers_runtime() {
   speakers_library arm64-v8a aarch64-linux-android libtranscribe_arm82 -DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16
 }
 
+# The source of NeuTTS, which has no built library for phones. Its use reports are compiled out: no address to send
+# them to, and off for every caller.
+neutts_source() {
+  local commit=508ae30ef672c0c523365d1671fbbd29851ada4d # 2.0.1, the version crates/hushpen-tts/src/neutts.rs asks for
+  neutts=$out/cache/neutts
+  if [[ $(git -C "$neutts" rev-parse --verify --quiet HEAD 2>/dev/null) != "$commit" || ! -f $neutts/runtime/VERSION ]]; then
+    rm -rf "$neutts"
+    git init --quiet "$neutts"
+    git -C "$neutts" fetch --quiet --depth 1 https://github.com/neuphonic/neutts "$commit"
+    git -C "$neutts" checkout --quiet FETCH_HEAD
+  fi
+  git -C "$neutts" submodule --quiet update --init --depth 1 runtime/third_party/ggml
+  export NEUTTS_TELEMETRY_DEFAULT=-1 NEUTTS_TELEMETRY_URL=
+}
+
+# Its own script needs a JDK, make, curl, unzip, zip, and Python 3, and clang on Linux.
+neutts_runtime() {
+  neutts_source
+  "$neutts/runtime/scripts/build_android.sh" --abi arm64-v8a,x86_64 --out "$out/neutts/android"
+  local abi
+  for abi in arm64-v8a x86_64; do
+    cp "$out/neutts/android/libs/$abi/libneutts.so" "$out/android/jniLibs/$abi/"
+  done
+}
+
+# A dynamic framework, because its ggml has the same names as the one in the core.
+neutts_framework() {
+  neutts_source
+  # The framework says what the reports collect. Without them it collects nothing.
+  plutil -replace NSPrivacyCollectedDataTypes -json '[]' "$neutts/runtime/apple/PrivacyInfo.xcprivacy"
+  rm -rf "$out/ios/NeuTTS.xcframework"
+  "$neutts/runtime/scripts/build_apple.sh" --slices "ios ios-sim" --out "$out/neutts/apple"
+  cp -R "$out/neutts/apple/NeuTTS.xcframework" "$out/ios/"
+}
+
 android() {
   android_setup
   cargo ndk -t arm64-v8a -t x86_64 -P 29 --link-libcxx-shared -o "$out/android/jniLibs" \
@@ -135,6 +170,7 @@ android() {
   mv "$out/android/arm82/arm64-v8a/libhushpen_mobile.so" "$out/android/jniLibs/arm64-v8a/libhushpen_mobile_arm82.so"
   voice_runtime
   speakers_runtime
+  neutts_runtime
 }
 
 ios() {
@@ -155,6 +191,7 @@ ios() {
     -library "$CARGO_TARGET_DIR/aarch64-apple-ios/release/libhushpen_mobile.a" -headers "$headers" \
     -library "$CARGO_TARGET_DIR/aarch64-apple-ios-sim/release/libhushpen_mobile.a" -headers "$headers" \
     -output "$out/ios/HushpenCore.xcframework"
+  neutts_framework
 }
 
 case "$mode" in

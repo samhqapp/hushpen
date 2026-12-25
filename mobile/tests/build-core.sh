@@ -7,7 +7,7 @@ compiler="$scratch/Android SDK/ndk/28.2.13676358/toolchains/llvm/prebuilt/host/b
 mkdir -p "$scratch/tools" "$scratch/Android SDK/ndk/28.2.13676358/build/cmake" "$compiler"
 ln -s "$repo/mobile/tests/build-core-tool.sh" "$compiler/clang++"
 touch "$scratch/Android SDK/ndk/28.2.13676358/build/cmake/android.toolchain.cmake"
-for tool in cargo cargo-ndk xcrun xcodebuild uname rustup git cmake; do
+for tool in cargo cargo-ndk xcrun xcodebuild uname rustup git cmake plutil; do
   ln -s "$repo/mobile/tests/build-core-tool.sh" "$scratch/tools/$tool"
 done
 export BUILD_CORE_TEST_LOG=$scratch/commands
@@ -20,9 +20,11 @@ commands=$(cat "$BUILD_CORE_TEST_LOG")
 [[ $commands = *'cargo ndk -t arm64-v8a -P 29 --link-libcxx-shared'*'--profile arm82'* ]]
 [[ $(cat "$CARGO_TARGET_DIR/mobile/android/jniLibs/arm64-v8a/libhushpen_mobile.so") = 'for any chip' ]]
 [[ $(cat "$CARGO_TARGET_DIR/mobile/android/jniLibs/arm64-v8a/libhushpen_mobile_arm82.so") = 'for armv8.2-a+dotprod+fp16' ]]
-for library in x86_64/libtranscribe arm64-v8a/libtranscribe arm64-v8a/libtranscribe_arm82; do
+for library in x86_64/libtranscribe arm64-v8a/libtranscribe arm64-v8a/libtranscribe_arm82 x86_64/libneutts arm64-v8a/libneutts; do
   [[ -f $CARGO_TARGET_DIR/mobile/android/jniLibs/$library.so ]]
 done
+[[ -d $CARGO_TARGET_DIR/mobile/ios/NeuTTS.xcframework ]]
+[[ $commands = *'plutil -replace NSPrivacyCollectedDataTypes'* ]]
 [[ $commands = *'libtranscribe_arm82-arm64-v8a'*'-DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16'* ]]
 [[ $commands = *'--target aarch64-apple-ios'* ]]
 [[ $commands = *'--target aarch64-apple-ios-sim'* ]]

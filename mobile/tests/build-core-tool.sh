@@ -47,8 +47,21 @@ case "$(basename "$0")" in
         ;;
     esac
     ;;
-  git) # The source of transcribe.cpp.
+  git) # The source of transcribe.cpp, and of NeuTTS with its build scripts.
     [[ $1 != init ]] || mkdir -p "${!#}"
+    if [[ $1 = init && ${!#} = */neutts ]]; then
+      mkdir -p "${!#}/runtime/scripts"
+      for script in build_android.sh build_apple.sh; do
+        ln -s "$(readlink "$0")" "${!#}/runtime/scripts/$script"
+      done
+    fi
+    ;;
+  build_android.sh|build_apple.sh)
+    # No use report may be in the library.
+    [[ $NEUTTS_TELEMETRY_DEFAULT = -1 && -z ${NEUTTS_TELEMETRY_URL-set} ]]
+    out=${!#}
+    mkdir -p "$out/libs/arm64-v8a" "$out/libs/x86_64" "$out/NeuTTS.xcframework"
+    touch "$out/libs/arm64-v8a/libneutts.so" "$out/libs/x86_64/libneutts.so"
     ;;
   cmake)
     [[ $1 != -S ]] || mkdir -p "$4"
