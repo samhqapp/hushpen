@@ -71,8 +71,9 @@ a:focus-visible, summary:focus-visible { outline: 2px solid var(--acc); outline-
 .cp-tbl.apps td, .cp-tbl.apps thead th { font-size: 14px; }
 .cp-tbl tbody th a { text-decoration: underline; text-decoration-color: rgba(0, 0, 0, .2); text-underline-offset: 3px; }
 .cp-tbl tbody th a:hover { text-decoration-color: currentColor; }
-.cp-tbl.models th:first-child { width: 38%; }
-.cp-tbl.models td:nth-child(2) { width: 16%; }
+.cp-tbl.models th:first-child { width: 24%; }
+.cp-tbl.models td:nth-child(2) { width: 14%; }
+.cp-tbl.models td:nth-child(3) { width: 22%; }
 .cp-tbl.models th small { display: block; margin-top: 2px; font-size: 12.5px; font-weight: 400; color: var(--acc); }
 .cp-s > .cp-note, .cp-note { max-width: none; margin-top: 12px; font-size: 13px; line-height: 1.5; color: var(--ink2); }
 .cp-note a { text-decoration: underline; text-decoration-color: rgba(0, 0, 0, .22); text-underline-offset: 3px; }
@@ -94,6 +95,7 @@ a:focus-visible, summary:focus-visible { outline: 2px solid var(--acc); outline-
 .cp-steps li { counter-increment: s; padding: 24px 26px; border-radius: 22px; background: #fff; box-shadow: 0 0 0 .5px var(--line); }
 .cp-steps.plain li::before { display: none; }
 .cp-steps li::before { content: counter(s); display: grid; place-items: center; width: 28px; height: 28px; margin-bottom: 14px; border-radius: 50%; background: #000; color: #fff; font: 600 14px/1 var(--sans); }
+.cp-steps code { overflow-wrap: anywhere; }
 .cp-steps b { display: block; font-size: 17px; font-weight: 600; letter-spacing: -.02em; }
 .cp-steps span { display: block; margin-top: 6px; font-size: 14.5px; line-height: 1.45; color: var(--ink2); }
 
@@ -177,7 +179,7 @@ a:focus-visible, summary:focus-visible { outline: 2px solid var(--acc); outline-
   .cp-tbl td { position: relative; padding: 7px 0 7px 104px; background: none !important; font-size: 14.5px; }
   .cp-tbl td::before { content: attr(data-l); position: absolute; left: 0; top: 7px; width: 92px; font-size: 12.5px; font-weight: 600; line-height: 1.6; color: var(--ink2); }
   .cp-tbl.vs td:nth-child(2)::before { color: var(--acc); }
-  .cp-tbl.apps th:first-child, .cp-tbl.models th:first-child { width: auto; }
+  .cp-tbl.apps th:first-child, .cp-tbl.models th:first-child, .cp-tbl.models td { width: auto !important; }
   .cp-tbl.apps td { padding-left: 116px; }
   .cp-tbl.apps td::before { width: 104px; }
 }
