@@ -122,6 +122,7 @@ fun NoteScreen(model: NotesViewModel, models: ModelsViewModel, id: String, actio
                     if (sound != null) button("Try Again") { model.again(id) }
                 }
             }
+            if (note.state == NoteState.Done) note.problem?.let { item(key = "problem") { Notices(listOf(it)) } }
             if (note.labeled) items(note.lines.size, key = { "line:$it" }) { index ->
                 val line = note.lines[index]
                 SpokenLine(note, line, index == 0 || note.lines[index - 1].speaker != line.speaker, player.playing && player.atMs in line.startMs until line.endMs, side, { naming = line.speaker }) {

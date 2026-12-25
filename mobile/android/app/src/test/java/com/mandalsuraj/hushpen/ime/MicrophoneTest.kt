@@ -34,6 +34,13 @@ class MicrophoneTest {
         assertEquals(false, silence.hears(piece, piece.size))
     }
 
+    @Test fun soundGoesToTheDiskEveryTenSeconds() {
+        val unsaved = Unsaved()
+        val second = Microphone.SAMPLE_RATE * 2
+        val due = (1..30).filter { unsaved.due(second) }
+        assertEquals(listOf(10, 20, 30), due)
+    }
+
     @Test fun loudnessReadsSignedSamples() {
         assertEquals(0f, Microphone.loudness(pcm(0, 0, 0), 6), 0f)
         assertEquals(0f, Microphone.loudness(ByteArray(0), 0), 0f)

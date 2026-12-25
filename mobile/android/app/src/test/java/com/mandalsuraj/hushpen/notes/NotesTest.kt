@@ -40,12 +40,14 @@ class NotesTest {
         var text: suspend (File) -> String = { "Hello there." }
         var turns = listOf<Stretch>()
         var steps = 0
+        var broken = false
         /** Runs between two steps of the speaker model. */
         var between: suspend () -> Unit = { }
         override suspend fun transcribe(wav: File) = text(wav)
         override suspend fun tidy(text: String) = text
         override fun canLabel() = label
         override suspend fun turns(wav: File, onStep: (Float) -> Boolean): List<Stretch>? {
+            check(!broken) { "the speaker model did not start" }
             repeat(4) {
                 if (!onStep(it / 4f)) return null
                 steps++
@@ -197,6 +199,32 @@ class NotesTest {
         val note = notes.all.value!!.single()
         assertEquals("Hello there.", note.text)
         assertFalse(note.labeled)
+    }
+
+    @Test fun aMeetingKeepsItsWordsWhenTheSpeakerModelFailsAndIsLabeledLater() = runTest {
+        speech.broken = true
+        val notes = notes()
+        val plain = meeting(notes)
+        assertEquals(NoteState.Done to Notes.NO_LABELS, plain.state to plain.problem)
+        assertEquals("Hi, shall we start?", plain.text)
+        assertTrue(plain.lines.isEmpty())
+        speech.broken = false
+        notes.again(plain.id)
+        runCurrent()
+        val labeled = notes.all.value!!.single()
+        assertEquals(listOf(0, 1), labeled.speakers)
+        assertNull(labeled.problem)
+    }
+
+    @Test fun aMeetingWithNoSpeechModelStillFailsWithItsReason() = runTest {
+        val notes = notes()
+        speech.label = true
+        speech.turns = listOf(Stretch(0, 0, 2_000), Stretch(1, 2_200, 4_800))
+        speech.text = { error("No speech model is on this phone.") }
+        notes.record(NoteKind.Meeting)
+        notes.stop()
+        runCurrent()
+        assertEquals(NoteState.Failed to "No speech model is on this phone.", notes.all.value!!.single().let { it.state to it.problem })
     }
 
     @Test fun deletingANoteStopsItsWorkAndTheNextOneIsDone() = runTest {
