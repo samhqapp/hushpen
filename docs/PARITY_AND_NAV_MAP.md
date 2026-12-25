@@ -795,7 +795,7 @@ Curly braces stand for a value. All of these are fixed here, unless the row says
 | you can delete them at any time | You can delete a model at any time. |
 | The keyboard has no network code. | It uses the internet only for GIF search, and only after you turn GIF search on. A build without a GIF key leaves the sentence out. |
 | the app contains no third-party content | With a GIF key the keyboard shows GIFs from KLIPY, which is third-party content. Without one there is none. |
-| Data Not Collected (privacy answer) | Open: the owner checks this answer, and the age rating, before the upload of a build with a GIF key. |
+| Data Not Collected (privacy answer) | Open: check this answer, and the age rating, before the upload of a build with a GIF key. |
 | Private dictation. Free and open source. (feature image) | Stays. It says what the app is. |
 
 The list of speech models in the App Store text now matches the models in the app.
