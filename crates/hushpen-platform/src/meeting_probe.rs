@@ -28,10 +28,7 @@ pub fn supported() -> bool {
     #[cfg(target_os = "windows")]
     return true;
     #[cfg(target_os = "linux")]
-    {
-        static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *SUPPORTED.get_or_init(|| linux::graph().is_some())
-    }
+    return linux::supported();
     #[cfg(target_os = "macos")]
     return macos::supported();
 }

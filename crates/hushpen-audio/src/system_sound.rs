@@ -23,6 +23,10 @@ mod platform;
 mod platform {
     use super::*;
 
+    pub(super) fn supported() -> bool {
+        false
+    }
+
     pub(super) fn record(
         _program: Option<u32>,
         _tx: &Sender<Msg>,
@@ -55,12 +59,8 @@ impl Scope {
 }
 
 /// Whether this system can record its own sound.
-pub const fn supported() -> bool {
-    cfg!(any(
-        target_os = "windows",
-        target_os = "linux",
-        target_os = "macos"
-    ))
+pub fn supported() -> bool {
+    platform::supported()
 }
 
 /// Runs until it is dropped.

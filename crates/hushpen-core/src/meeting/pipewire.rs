@@ -49,6 +49,7 @@ pub fn read(dump: &[u8]) -> Option<Graph> {
     };
     let id = |value: &Value| value.as_u64();
     let mut graph = Graph::default();
+    let mut configured_sink: Option<String> = None;
     let mut clients = HashMap::new();
     let mut sinks = HashMap::new();
     // A stream also links to whoever records it, such as this app, so all links are kept.
@@ -74,15 +75,24 @@ pub fn read(dump: &[u8]) -> Option<Graph> {
         {
             sinks.insert(node, name);
         } else if kind(object, "Metadata") {
-            let default = object["metadata"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|entry| entry["key"] == "default.audio.sink");
-            if let Some(name) = default.and_then(|entry| entry["value"]["name"].as_str()) {
-                graph.default_sink = Some(name.to_owned());
+            for entry in object["metadata"].as_array().into_iter().flatten() {
+                let Some(name) = entry["value"]["name"].as_str() else {
+                    continue;
+                };
+                if entry["key"] == "default.audio.sink" {
+                    graph.default_sink = Some(name.to_owned());
+                } else if entry["key"] == "default.configured.audio.sink" {
+                    configured_sink = Some(name.to_owned());
+                }
             }
         }
+    }
+    if graph.default_sink.is_none() {
+        graph.default_sink = configured_sink.or_else(|| {
+            (sinks.len() == 1)
+                .then(|| sinks.values().next().copied().map(str::to_owned))
+                .flatten()
+        });
     }
     for object in &objects {
         let info = &object["info"];
@@ -220,5 +230,31 @@ mod tests {
         assert_eq!(parent_in_stat("12 (Web Content) S 7 12 12 0"), Some(7));
         assert_eq!(parent_in_stat("12 (a) b) (c) R 9 0"), Some(9));
         assert_eq!(parent_in_stat("12"), None);
+    }
+
+    #[test]
+    fn default_sink_falls_back_to_configured_or_sole_sink() {
+        let configured = br#"[
+            {"id": 10, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Audio/Sink", "node.name": "hdmi"}}},
+            {"id": 11, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Audio/Sink", "node.name": "headset"}}},
+            {"id": 20, "type": "PipeWire:Interface:Metadata", "metadata": [
+                {"key": "default.configured.audio.sink", "value": {"name": "headset"}}
+            ]}
+        ]"#;
+        assert_eq!(
+            read(configured).unwrap().default_sink.as_deref(),
+            Some("headset")
+        );
+
+        let sole = br#"[
+            {"id": 10, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Audio/Sink", "node.name": "speaker"}}}
+        ]"#;
+        assert_eq!(read(sole).unwrap().default_sink.as_deref(), Some("speaker"));
+
+        let ambiguous = br#"[
+            {"id": 10, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Audio/Sink", "node.name": "hdmi"}}},
+            {"id": 11, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Audio/Sink", "node.name": "headset"}}}
+        ]"#;
+        assert_eq!(read(ambiguous).unwrap().default_sink, None);
     }
 }

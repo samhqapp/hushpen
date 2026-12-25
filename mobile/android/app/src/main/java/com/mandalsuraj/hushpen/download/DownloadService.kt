@@ -18,6 +18,7 @@ import com.mandalsuraj.hushpen.MainActivity
 import com.mandalsuraj.hushpen.PhoneApplication
 import com.mandalsuraj.hushpen.R
 import com.mandalsuraj.hushpen.SPEAKER_LABELS
+import com.mandalsuraj.hushpen.notes.RecordingService
 import com.mandalsuraj.hushpen.screens.sizeLabel
 import com.mandalsuraj.hushpen.ui.readable
 import kotlinx.coroutines.CoroutineScope
@@ -98,7 +99,7 @@ class DownloadService : Service() {
     private fun openPage(id: String?): PendingIntent = PendingIntent.getActivity(
         this,
         0,
-        Intent(this, MainActivity::class.java).setAction(if (id != null && app.repository.isVoice(id)) MainActivity.OPEN_READ_ALOUD else OPEN_MODELS).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        Intent(this, MainActivity::class.java).setAction(pageActionFor(id, id != null && app.repository.isVoice(id))).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
@@ -180,5 +181,11 @@ class DownloadService : Service() {
         private const val FAILED = 7344
 
         fun startIntent(context: Context, id: String): Intent = Intent(context, DownloadService::class.java).setAction(START).putExtra(MODEL, id)
+
+        internal fun pageActionFor(id: String?, voice: Boolean): String = when {
+            id == SPEAKER_LABELS -> RecordingService.OPEN_NOTES
+            voice -> MainActivity.OPEN_READ_ALOUD
+            else -> OPEN_MODELS
+        }
     }
 }
