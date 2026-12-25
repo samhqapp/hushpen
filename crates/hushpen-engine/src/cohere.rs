@@ -38,7 +38,11 @@ impl Cohere {
             ffi::hushpen_cohere_load(name.as_ptr(), options.gpu, threads)
         });
         let model = NonNull::new(ptr).ok_or_else(|| EngineError::LoadFailed(last_error()))?;
-        Ok(Self { model, weights })
+        let engine = Self { model, weights };
+        if !engine.gpu_in_use() {
+            crate::pageout::read_ahead(path);
+        }
+        Ok(engine)
     }
 
     fn language(&self, options: &TranscribeOptions) -> Result<CString, EngineError> {

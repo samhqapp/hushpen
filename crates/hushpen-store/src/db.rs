@@ -276,8 +276,14 @@ CREATE TABLE meeting_speaker (
 );
 ";
 
+/// Version 9: when a reminder is to be shown, in Unix milliseconds. NULL once it was shown.
+const SCHEMA_V9: &str = "
+ALTER TABLE note ADD COLUMN remind_at INTEGER;
+";
+
 pub const MIGRATIONS: &[&str] = &[
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
+    SCHEMA_V9,
 ];
 
 /// The `user_version` this build writes.
@@ -404,6 +410,12 @@ impl Database {
                     Some("a reader holds the journal".to_owned()),
                 )),
             })?;
+        Ok(())
+    }
+
+    /// Refuses every write while on, for the time a data folder move copies the file.
+    pub fn freeze(&self, on: bool) -> Result<()> {
+        self.conn.pragma_update(None, "query_only", on)?;
         Ok(())
     }
 

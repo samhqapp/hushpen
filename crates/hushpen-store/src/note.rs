@@ -30,10 +30,34 @@ pub struct Note {
     pub meeting_id: Option<String>,
     pub tags: Vec<String>,
     pub items: Vec<ActionItem>,
+    /// When to show the reminder, in Unix milliseconds. `None` once shown, and for a note
+    /// with no clear time.
+    pub remind_at: Option<i64>,
 }
 
 const COLUMNS: &str = "id, kind, title, body, spoken, created_at, updated_at, source, \
-    transcript_id, meeting_id";
+    transcript_id, meeting_id, remind_at";
+
+/// The reminders whose time has come. One with every thing ticked is done and stays quiet.
+pub fn due(db: &Database, now_ms: i64) -> Result<Vec<Note>> {
+    select(
+        db,
+        "remind_at <= ? AND (NOT EXISTS (SELECT 1 FROM note_item i WHERE i.note_id = note.id) \
+         OR EXISTS (SELECT 1 FROM note_item i WHERE i.note_id = note.id AND i.done = 0))",
+        vec![Value::Integer(now_ms)],
+        20,
+    )
+}
+
+/// The reminder was shown.
+pub fn reminded(db: &Database, id: &str) -> Result<()> {
+    ensure_writable(db)?;
+    db.connection().execute(
+        "UPDATE note SET remind_at = NULL WHERE id = ?1",
+        params![id],
+    )?;
+    Ok(())
+}
 
 impl Note {
     pub fn new(draft: Draft, spoken: &str, source: &str, created_at: i64) -> Self {
@@ -50,6 +74,7 @@ impl Note {
             meeting_id: None,
             tags: draft.tags,
             items: draft.items,
+            remind_at: None,
         }
     }
 }
@@ -65,7 +90,7 @@ pub fn save(db: &Database, note: &Note, segments: &[Segment]) -> Result<()> {
     ensure_writable(db)?;
     in_savepoint(db, |conn| {
         conn.execute(
-            &format!("INSERT INTO note ({COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)"),
+            &format!("INSERT INTO note ({COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)"),
             params![
                 note.id,
                 note.kind.key(),
@@ -76,7 +101,8 @@ pub fn save(db: &Database, note: &Note, segments: &[Segment]) -> Result<()> {
                 note.updated_at,
                 note.source,
                 note.transcript_id,
-                note.meeting_id
+                note.meeting_id,
+                note.remind_at
             ],
         )?;
         insert_tags(conn, &note.id, &note.tags)?;
@@ -135,6 +161,7 @@ fn select(db: &Database, filter: &str, mut args: Vec<Value>, limit: usize) -> Re
                 source: row.get(7)?,
                 transcript_id: row.get(8)?,
                 meeting_id: row.get(9)?,
+                remind_at: row.get(10)?,
                 tags: Vec::new(),
                 items: Vec::new(),
             })

@@ -2,7 +2,7 @@
 //! the detail of the open one.
 
 use super::{Entry, Notes, Open, OpenModels, moment};
-use crate::history::panel::when_short;
+use crate::history::panel::{when, when_short};
 use crate::hook;
 use crate::theme::{self, Palette, space};
 use crate::ui::{self, Kind, Notice};
@@ -170,7 +170,9 @@ fn icon_of(kind: NoteKind) -> IconName {
 /// "Today 09:15 · Reminder · 1 of 3 done · #home".
 pub(super) fn note_line(note: &Note) -> String {
     let mut parts = vec![when_short(note.created_at)];
-    if note.kind == NoteKind::Reminder {
+    if let Some(at) = note.remind_at {
+        parts.push(format!("Reminder at {}", when(at)));
+    } else if note.kind == NoteKind::Reminder {
         parts.push("Reminder".to_owned());
     }
     if !note.items.is_empty() {

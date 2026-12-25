@@ -300,7 +300,7 @@ fn shortcut_row(palette: Palette, shortcuts: &Entity<Shortcuts>, row: Row) -> An
             .items_center()
             .gap(px(space::SM))
             .child(reset)
-            .child(field.child(shown))
+            .child(ui::announced(field.child(shown), !usable))
             .child(switch),
     )
 }

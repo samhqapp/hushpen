@@ -13,6 +13,8 @@ pub struct Storage {
     pub settings: SettingsStore,
     pub secrets: std::sync::Arc<Secrets>,
     pub database: Database,
+    /// Set while the data folder moves. No dictation or import starts then.
+    pub moving: std::cell::Cell<bool>,
 }
 
 /// The pages whose Advanced rows are open.
@@ -63,6 +65,7 @@ pub fn open(data: DataDir) -> Result<Storage> {
         settings,
         secrets,
         database,
+        moving: Default::default(),
     })
 }
 

@@ -42,7 +42,6 @@ pub fn render(
         cx,
     );
     let continue_focus = onboarding.read(cx).continue_focus.clone();
-    let lost = onboarding.read(cx).lost_a_permission(cx);
     let back_focus = onboarding.read(cx).back_focus.clone();
     let can_go_back = onboarding.read(cx).previous(cx).is_some();
     let back = {
@@ -80,7 +79,7 @@ pub fn render(
         .pt(px(space::SM))
         .pb(px(space::XXL))
         .gap(px(space::LG))
-        .child(header(palette, step, mode, lost))
+        .child(header(palette, step, mode))
         .child(body)
         .children(notice.map(|message| {
             ui::group(
@@ -146,15 +145,8 @@ fn first(step: Step) -> &'static str {
     }
 }
 
-fn header(palette: Palette, step: Step, mode: Mode, lost: bool) -> impl IntoElement + use<> {
-    let (eyebrow, title, detail) = if mode == Mode::Repair && !lost {
-        (
-            "No microphone".to_owned(),
-            "Microphone".to_owned(),
-            "Hushpen needs a microphone to dictate. Connect one now, or continue without it."
-                .to_owned(),
-        )
-    } else if mode == Mode::Repair {
+fn header(palette: Palette, step: Step, mode: Mode) -> impl IntoElement + use<> {
+    let (eyebrow, title, detail) = if mode == Mode::Repair {
         (
             "Permissions changed".to_owned(),
             "Permissions".to_owned(),

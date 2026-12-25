@@ -28,6 +28,7 @@ pub fn data_folder(page: &Page, cx: &mut App) -> AnyElement {
         // While the microphone records, a click says why the folder cannot move now.
         MoveState::Idle | MoveState::Failed(_) => ("Change…", true),
         MoveState::Choosing => ("Choosing…", false),
+        MoveState::Moving => ("Moving…", false),
         MoveState::Restarting => ("Restarting…", false),
     };
     let settings = page.settings.clone();

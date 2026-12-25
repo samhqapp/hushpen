@@ -423,6 +423,7 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                 Rc::new(move || llm.loading())
             };
             controller.update(cx, |controller, cx| {
+                controller.watch_reminders(cx);
                 controller.attach_permissions(hushpen_platform::permissions::system(), cx);
                 controller.attach_ai_loading(Rc::clone(&llm_loading));
                 let ai_llm = Rc::clone(&ai_llm);
@@ -493,11 +494,16 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
             {
                 let dictating = controller.clone();
                 let importing = import.clone();
+                let downloading = models.clone();
                 let meeting = meetings.clone();
                 settings_view.update(cx, |settings, _| {
                     settings.attach_in_flight(Rc::new(move |cx| {
                         dictating.read(cx).in_flight()
                             || importing.read(cx).busy()
+                            // A download writes into the models folder.
+                            || downloading.read(cx).rows().iter().any(|row| {
+                                matches!(row.state, crate::models::ModelState::Downloading { .. })
+                            })
                             || meeting.read(cx).busy()
                     }))
                 });

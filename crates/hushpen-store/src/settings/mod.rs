@@ -84,6 +84,8 @@ pub struct SettingsStore {
     state: Mutex<State>,
     /// The state holds a [`SettingsStore::set_internal_later`] value that the file does not.
     unsaved: AtomicBool,
+    /// Set while the data folder moves: nothing is written to the file.
+    frozen: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -145,6 +147,7 @@ impl SettingsStore {
             path,
             state: Mutex::new(state),
             unsaved: AtomicBool::new(false),
+            frozen: AtomicBool::new(false),
         };
         if needs_write {
             store.persist(&store.lock())?;
@@ -201,6 +204,12 @@ impl SettingsStore {
         Ok(())
     }
 
+    /// Refuses every write of the file while on. A data folder move turns it on, so no change
+    /// lands in the old folder after the copy started.
+    pub fn freeze(&self, on: bool) {
+        self.frozen.store(on, Ordering::Relaxed);
+    }
+
     pub fn unknown(&self) -> Map<String, Value> {
         self.lock().unknown.clone()
     }
@@ -239,6 +248,11 @@ impl SettingsStore {
     }
 
     fn persist(&self, state: &State) -> Result<()> {
+        if self.frozen.load(Ordering::Relaxed) {
+            return Err(Error::MoveFailed(
+                "settings are not saved while the data folder moves".into(),
+            ));
+        }
         let mut text = serde_json::to_string_pretty(&state.to_document())
             .map_err(|e| Error::io("could not encode settings", e.into()))?;
         text.push('\n');

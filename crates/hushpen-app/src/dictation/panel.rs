@@ -66,8 +66,14 @@ pub fn render(
                 notice.code == hushpen_core::error::COMMAND_NEEDS_GENERAL_MODEL,
             )),
             (_, Some(blocker)) if !phase.busy() => Some((blocker.message, blocker.models_link)),
+            _ if me.no_microphone(cx) && !phase.busy() => Some((
+                "No microphone was found. Connect one to dictate.".into(),
+                false,
+            )),
             _ => None,
         };
+        // Stop stays usable while listening; a start needs a microphone.
+        let can_record = me.can_record(cx) && (phase == Phase::Listening || !me.no_microphone(cx));
         let preparing = phase == Phase::Transcribing && me.preparing_ai(cx);
         Snapshot {
             phase,
@@ -75,7 +81,7 @@ pub fn render(
             status: if preparing {
                 "Preparing the AI model".into()
             } else {
-                status_text(phase, me.can_record(cx))
+                status_text(phase, can_record)
             },
             transcript: me.transcript(cx).to_owned(),
             show_transcript: !(phase == Phase::Failed
@@ -86,7 +92,7 @@ pub fn render(
             language_notice: me.language_notice(cx).or(off
                 .is_some()
                 .then_some("For another language, choose another speech model in Models.")),
-            can_record: me.can_record(cx),
+            can_record,
             language,
             detail,
             picker_open: me.picker_open(),

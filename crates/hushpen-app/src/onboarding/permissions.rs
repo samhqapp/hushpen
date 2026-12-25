@@ -76,11 +76,6 @@ impl Onboarding {
         permission::checks_ready(&rows)
     }
 
-    /// Whether the repair page is open for a permission, not for a microphone that is gone.
-    pub(super) fn lost_a_permission(&self, cx: &App) -> bool {
-        !self.controller.read(cx).lost_permissions().is_empty()
-    }
-
     pub fn check_action(&mut self, id: CheckId, action: Action, cx: &mut Context<Self>) {
         match action {
             Action::Allow => {
@@ -148,10 +143,6 @@ impl Onboarding {
             wait.returned = true;
         }
         self.settle_accessibility_wait(cx);
-    }
-
-    pub(super) fn reopen_for_repair(&mut self, cx: &mut Context<Self>) {
-        self.repair("no-microphone", cx);
     }
 
     fn repair(&mut self, reason: &str, cx: &mut Context<Self>) {

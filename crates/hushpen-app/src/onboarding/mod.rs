@@ -89,8 +89,6 @@ pub struct Onboarding {
     tray_watcher: bool,
     mode: Mode,
     step: Step,
-    /// The microphone list is not read yet, and a finished onboarding checks it once.
-    waiting_for_mic: bool,
     /// The start reads of the permissions still settle, and a finished onboarding opens the
     /// repair page if they end with a lost grant.
     waiting_for_grants: bool,
@@ -209,7 +207,6 @@ impl Onboarding {
             tray_watcher: true,
             mode,
             step,
-            waiting_for_mic: completed && mode == Mode::Hidden,
             waiting_for_grants: completed && mode == Mode::Hidden && settling,
             mic_test: MicTest {
                 phase: MicPhase::Idle,
