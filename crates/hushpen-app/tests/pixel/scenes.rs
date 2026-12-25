@@ -1424,6 +1424,7 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                     hushpen_core::catalog::embedded(),
                     models::Machine {
                         opener: Rc::new(SystemOpener),
+                        speakers: true,
                     },
                     models::production_transfer(),
                     models::thread_spawner(),
