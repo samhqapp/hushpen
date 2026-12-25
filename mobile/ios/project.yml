@@ -57,6 +57,7 @@ targets:
         NSMicrophoneUsageDescription: Hushpen records your speech on this device to turn it into text, or to make a voice for Read Aloud when you clone one.
         NSSupportsLiveActivities: true
         UIBackgroundModes: [audio]
+        NSLocalNetworkUsageDescription: Hushpen connects to the computer or server that you pair or enter in Settings.
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
     entitlements:

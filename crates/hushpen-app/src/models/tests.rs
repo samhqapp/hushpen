@@ -601,7 +601,20 @@ fn a_download_that_stops_says_so_and_can_be_retried(cx: &mut TestAppContext) {
     act(cx, &rig, |models, cx| models.download("alpha", cx)).unwrap();
     settle(cx, &rig);
     assert_eq!(notice_code(cx, &rig), Some(DOWNLOAD_FAILED));
-    assert!(act(cx, &rig, |models, cx| models.download("alpha", cx)).is_ok());
+
+    // Try Again on the notice starts the same download.
+    rig.models
+        .update(cx, |models, cx| models.retry_download(cx));
+    assert_eq!(notice_code(cx, &rig), None);
+    assert!(matches!(
+        state_of(cx, &rig, "alpha"),
+        ModelState::Downloading { .. }
+    ));
+    settle(cx, &rig);
+    assert_eq!(notice_code(cx, &rig), Some(DOWNLOAD_FAILED));
+
+    rig.models
+        .update(cx, |models, cx| models.dismiss_notice(cx));
     assert_eq!(notice_code(cx, &rig), None);
 }
 

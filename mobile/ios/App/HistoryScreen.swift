@@ -57,6 +57,16 @@ struct HistoryScreen: View {
         .navigationTitle("History")
         .toolbarTitleDisplayMode(.large)
         .searchable(text: $history.query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
+        .toolbar {
+            if !history.entries.isEmpty {
+                Menu("Export", systemImage: "square.and.arrow.up.on.square") {
+                    ForEach(HistoryExport.Format.allCases, id: \.self) { format in
+                        ShareLink(item: history.export(format), preview: SharePreview(format.fileName)) { Text(format.title) }
+                    }
+                }
+                .accessibilityIdentifier("history.export")
+            }
+        }
         .navigationDestination(for: HistoryEntry.self) { HistoryDetail(entry: $0, history: history, models: models, notes: notes) }
         .task(id: history.query) {
             if !history.query.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }

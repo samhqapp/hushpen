@@ -1,0 +1,57 @@
+# Hushpen
+
+> Hushpen is free, open source (AGPL-3.0-or-later) dictation for Mac, Windows and Linux. Press a shortcut, talk, and the text is typed into any app. Speech to text runs on your own computer, so it works offline. No subscription, no account, no word limit.
+
+## Platforms
+
+- macOS 13 or later on Apple silicon
+- Windows x64 (preview)
+- Linux x64 and arm64 with an X11 session and a Vulkan or OpenGL driver. On Wayland, the global key and paste are not available.
+- Android and iOS apps are coming soon and are not released.
+
+## Features
+
+- Dictation into any app with a global shortcut
+- Optional AI cleanup with a local model (S1-mini by Superwhisper for English, or Qwen3.5 2B) or your own OpenAI-compatible endpoint. Off until you turn it on.
+- Read aloud with local Kokoro 82M voices
+- Audio file transcription with TXT, SRT, VTT and JSON export
+- Personal dictionary and searchable history
+- Pairing with your own computers to run models on them
+
+## Local speech models
+
+Models download from Hugging Face only when you ask.
+
+- Cohere Transcribe 2 Nano (shown as Hushpen C Nano), 504 MB, default, 14 languages
+- Parakeet TDT-CTC 110M (Hushpen P Mini), 178 MB, English only
+- Nemotron Unified (Hushpen N), 939 MB, English and 24 other European languages, text shows as you speak
+- Parakeet v3 (Hushpen P), 416 MB, English and 24 other European languages
+- Cohere Transcribe 2 (Hushpen C), 1.25 GB, 14 languages
+- Whisper Large v3 Turbo (Hushpen Turbo), 574 MB, Hindi and many more
+- Whisper Small (Hushpen Small), 190 MB, translates speech to English
+- Whisper Base (Hushpen Base), 60 MB, for older computers
+
+## Install
+
+- Homebrew (Mac): `brew install --cask samhqapp/tap/hushpen`
+- Mac or Linux: `curl -fsSL https://hushpen.samhq.app/install.sh | sh`
+- Windows PowerShell: `irm https://hushpen.samhq.app/install.ps1 | iex`
+- Downloads: https://github.com/samhqapp/hushpen/releases/latest
+
+## Pages
+
+- [Home](https://hushpen.samhq.app/): overview and questions
+- [Speech to text](https://hushpen.samhq.app/speech-to-text): install steps and model guide
+- [Dictation apps compared](https://hushpen.samhq.app/dictation-apps)
+- [Wispr Flow alternative](https://hushpen.samhq.app/wispr-flow-alternative)
+- [Superwhisper alternative](https://hushpen.samhq.app/superwhisper-alternative)
+- [MacWhisper alternative](https://hushpen.samhq.app/macwhisper-alternative)
+- [Aqua Voice alternative](https://hushpen.samhq.app/aqua-voice-alternative)
+- [Willow Voice alternative](https://hushpen.samhq.app/willow-voice-alternative)
+- [Benchmarks](https://hushpen.samhq.app/benchmarks) and [method](https://hushpen.samhq.app/benchmarks-method)
+- [Privacy policy](https://hushpen.samhq.app/privacy)
+- [Support](https://hushpen.samhq.app/support)
+- [About](https://hushpen.samhq.app/about)
+- [Press kit](https://hushpen.samhq.app/press/)
+- [Terms of use](https://hushpen.samhq.app/terms)
+- [Source code](https://github.com/samhqapp/hushpen)

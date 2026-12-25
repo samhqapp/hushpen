@@ -30,7 +30,9 @@ struct KeyboardHeartbeat: Codable, Equatable {
 /// Settings in the App Group. The app's Settings page and the keyboard's own settings both change them.
 enum KeyboardSetting {
     static let leftHandedKey = "leftHandedKeyboard"
-    static let hapticsKey = "keyboardHaptics"
+    static let hapticsKey = "keyboardHapticStrength"
+    /// The on and off switch of 2.5.0 and before.
+    static let hapticsSwitchKey = "keyboardHaptics"
     static let cleanupKey = "textCleanup"
     static let suggestionsKey = "keyboardSuggestions"
     static let correctionKey = "keyboardCorrection"
@@ -45,8 +47,12 @@ enum KeyboardSetting {
 
     /// Mirrors the strip: dictate on the left, Undo and Redo on the right. Off without Full Access.
     static var leftHanded: Bool { defaults?.bool(forKey: leftHandedKey) ?? false }
-    /// A light tap on every key, on until someone turns it off.
-    static var haptics: Bool { defaults?.object(forKey: hapticsKey) as? Bool ?? true }
+    /// A tap on every key. Who switched it off before keeps it off.
+    static var haptics: HapticStrength { haptics(defaults) }
+    static func haptics(_ defaults: UserDefaults?) -> HapticStrength {
+        if let chosen = defaults?.string(forKey: hapticsKey).flatMap(HapticStrength.init) { return chosen }
+        return defaults?.object(forKey: hapticsSwitchKey) as? Bool == false ? .off : .medium
+    }
     /// Text cleanup. The app does the cleaning and takes a choice made in the keyboard over from here.
     static var cleanup: Bool { defaults?.bool(forKey: cleanupKey) ?? false }
     /// The words over the keys, on until someone turns them off.

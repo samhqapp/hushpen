@@ -143,6 +143,7 @@ struct RootView: View {
 
     private func updateScene() {
         runtime.repository.nativeSystem.foreground = phase == .active
+        runtime.repository.editNative.foreground = phase == .active
         if phase == .active {
             runtime.onboarding.refresh()
             runtime.notes.process()

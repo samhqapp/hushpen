@@ -10,6 +10,9 @@ can be off where a system dialog is involved. Linux is named only where it diffe
 #194, the Android work of #196, and the desktop notes and meetings, which are all merged into
 `pr/phone-app`.
 
+"Wave 2" marks what the branch `feat/hushpen-197-parity-wave2` added after that. Its iPhone code is
+**not built yet**: it was written without a Mac. See section 8.
+
 Contents:
 
 1. [Features](#1-features)
@@ -38,14 +41,14 @@ Contents:
 | Meetings | Yes, with the computer sound from macOS 14.6 | Yes, microphone and computer sound | Yes, microphone only | Yes, microphone only |
 | Speaker labels | Yes | Yes | Yes | Yes |
 | Microphone kept ready | Yes, always | Yes, always | Yes, "Keep microphone ready" | Not needed, the keyboard may record |
-| Custom dictionary | Yes, also learns from a word you fix | Yes, does not learn | No | Yes |
+| Custom dictionary | Yes, also learns from a word you fix | Yes, does not learn | **Wave 2**, not built yet | Yes |
 | Snippets | No | No | No | No |
-| AI cleanup | Yes | Yes | Yes, no profiles or own server | Yes |
-| Edit by voice (Command Mode) | Yes | Yes | No | Yes, on selected text |
-| History | Yes | Yes | Yes, no export | Yes |
-| Pairing with another device | Yes, it can also serve | Yes, it can also serve | No | Yes, by typed code |
+| AI cleanup | Yes | Yes | Yes. **Wave 2**, not built yet: presets and an own server | Yes |
+| Edit by voice (Command Mode) | Yes | Yes | **Wave 2**, not built yet: on selected text | Yes, on selected text |
+| History | Yes | Yes | Yes. **Wave 2**, not built yet: export | Yes |
+| Pairing with another device | Yes, it can also serve | Yes, it can also serve | **Wave 2**, not built yet: by typed code | Yes, by typed code |
 | Quick settings | No | No | In the keyboard and in the app | In the keyboard and in the app |
-| Keyboard or shortcuts | 6 shortcuts | 6 shortcuts, no Fn key | Keyboard with suggestions | Keyboard, no suggestions |
+| Keyboard or shortcuts | 6 shortcuts | 6 shortcuts, no Fn key | Keyboard with suggestions and auto-correction | Keyboard. **Wave 2**: suggestions from Android's spell checker, no auto-correction |
 | Permissions page | Yes | Yes | Yes | Yes |
 
 A dictionary word with "Heard as" already replaces a spoken text with a written one. It is the
@@ -156,7 +159,7 @@ Still to change: nothing in the order.
 | Tabs | Home, Notes, History | Stats, Settings | None |
 | Home | Notices, Finish setup (only while something is missing), Voice Note, Meeting, Recent with a copy button | This week, Try Dictation | None |
 | Quick Settings | Speech model, Text Cleanup, Save Spoken Notes, Keep microphone ready | Suggestions, Auto-Correction, Vibration, Left-handed keyboard | None |
-| Settings | Finish setup (only while something is missing), Models, Use Text Cleanup, Cleanup model, Keep microphone ready | Suggestions, Auto-Correction, Vibration, Left-handed keyboard, Read Aloud, Save Spoken Notes, Speaker labels, Keep History, Storage, Typing speed | GIF search (only in a build with a GIF key), Apple's on-device AI model, Clear History, setup rows that already work, Open Settings, licenses, version |
+| Settings | Finish setup (only while something is missing), Models, Use Text Cleanup, Cleanup model, Keep microphone ready, Cleanup Preset and Dictionary (**Wave 2**, not built yet) | Paired Computer and Your Server (**Wave 2**, not built yet), Suggestions, Auto-Correction, Vibration, Left-handed keyboard, Read Aloud, Save Spoken Notes, Speaker labels, Keep History, Storage, Typing speed | GIF search (only in a build with a GIF key), Apple's on-device AI model, Clear History, setup rows that already work, Open Settings, licenses, version |
 | Read Aloud | Text, Paste, Play | Voice, Speed, voice models with download and delete | None |
 | Models | Speech to text: the model in use, the recommended one, the others | Use Text Cleanup, cleanup models, the speaker model for meetings, Storage | None |
 | Notes | Record a meeting, Record a voice note, search | The list | None |
@@ -225,17 +228,17 @@ computer the count starts at the main window on Home, on a phone at the Home tab
 | Change the dictation language | 4: Settings, Dictation, Language, the language | No such setting | **4 → 3**: Settings, Language, the language |
 | Download a voice | 2 and a scroll: Models, download. 3 from Read aloud. | **Not possible → 3**: Settings, Read Aloud, download | 3: Settings, Read Aloud, download |
 | Read a text aloud | 2: Read aloud, Play. 0 with the shortcut on selected text. | **Not possible → 3**: Settings, Read Aloud, Play | 3: Settings, Read Aloud, Speak. 2 from the keyboard on selected text. |
-| Add a dictionary word | 2: Dictionary, Add | Not possible | 3: Dictionary on Home, plus, Done |
+| Add a dictionary word | 2: Dictionary, Add | **Not possible → 4**: Settings, Dictionary, Add a Word, Done | 3: Dictionary on Home, plus, Done |
 | Copy the last dictation | 1: Copy on Home | 2: the first card, Copy. **New**: 1 on the page that shows the finished text. | **2 → 1**: the copy icon on Home |
 | Turn on AI cleanup | 3: Settings, Cleanup, the switch | 2: Settings, Use Text Cleanup | 1: the switch on Home |
 | Choose the AI cleanup model after that | **3 more → 2 more**: the AI model menu is on the same page | 2 more: Models, the model | 2 more: Models, the model |
 | Change a shortcut | 3 and the keys: Settings, Shortcuts, the field | Does not apply | Does not apply |
 | Change the microphone | 4: Settings, Audio, Microphone, the device | Does not apply | Does not apply |
-| Pair a phone with a computer | No page. The command `hushpen-host pair` shows the code. | Not possible | **5 → 6**: Settings, Advanced, Remote Devices, Code, Address, Pair |
+| Pair a phone with a computer | No page. The command `hushpen-host pair` shows the code. | **Not possible → 4** and the code and address: Settings, Advanced, Paired Computer, Pair | **5 → 6**: Settings, Advanced, Remote Devices, Code, Address, Pair |
 | Open the page for a missing permission | 2: Settings, Permissions. From a notice **2 → 1**: Open Permissions. | 1 from Home. During a dictation **not possible → 1**: Open Settings. | 1 from Home. 2 from the keyboard, the button stays for 12 seconds. |
 | Turn the keyboard on | Does not apply | 1 on Home, then about 4 in iOS Settings | 6, most of them in Android's own pages |
 | Export or share one transcript | 4 and the save dialog: History, the row, Export, the format | 3: History, the card, Share. No file formats. | 3: History, the entry, Share |
-| Export several transcripts | 4 or more and the save dialog: History, Select, the rows, the format | Not possible | 3: History, Export, the format |
+| Export several transcripts | 4 or more and the save dialog: History, Select, the rows, the format | **Not possible → 3** and the share sheet, all of them: History, Export, the format | 3: History, Export, the format |
 | Record a voice note | 2: Notes, New note | 1: Voice Note on Home | **2 → 1**: Voice Note on Home |
 | Record a meeting | 2: Notes, Record meeting, or the tray | 1: Meeting on Home | **2 → 1**: Meeting on Home |
 | Read a meeting | 2: Notes, the meeting | 2: Notes, the meeting | 2: Notes, the meeting |
@@ -255,14 +258,12 @@ None of these is started.
 | Words on the screen while you speak | Windows |
 | Switch for the GPU | Windows |
 | Learn a word from a correction in another app | Windows |
-| Custom dictionary | iOS |
-| Cleanup profiles and an own server for cleanup | iOS |
-| Edit by voice | iOS |
-| Export of the history | iOS |
-| Pairing with a computer | iOS |
+| Pairing by QR code | iOS |
 | Quick settings | macOS, Windows |
-| Word suggestions in the keyboard | Android |
+| Auto-correction in the keyboard | Android |
 | Snippets | All platforms |
+
+The iPhone code of wave 2 still needs a Mac: build it, run its tests, and try each page on a device.
 
 ### Dead ends that stay
 
@@ -270,13 +271,12 @@ The numbers are the rows in sections 7 to 9.
 
 | Platform | Rows |
 |---|---|
-| Desktop | 11, 14, 15, 16, 20, 27, 28, 33, 34, 36, 38, 41, 42, 44, 47 to 51, 53 to 55, 68 |
+| Desktop | 11, 14, 15, 16, 20, 27, 28, 33, 34, 36, 38, 41, 42, 47, 49 to 51, 53 to 55, 68 |
 | Desktop, one part of the row | 4, 6 |
 | iOS | None. Row 1 is by design. |
 | Android, one part of the row | 6 |
 
-No open row stops a person completely. The first ones to do are desktop 44 and 48, where a failed
-download or a failed setup has no Try Again.
+No open row stops a person completely.
 
 Sections 7 to 9 give every screen, every dead end and every unclear text. The states are:
 
@@ -395,11 +395,11 @@ Two pairs were the same problem and are one row each: the shortcut notice on Set
 | 41 | Models, no device is ready | The text names Devices and has no button. | Open. The text is clearer. |
 | 42 | Models, the memory rule of a server | The text names Devices and has no button. | Open. The text says where in Devices. |
 | 43 | Models, a delete or a download that cannot start | The click did nothing that could be seen. | Fixed here: the reason shows at the top of the page. |
-| 44 | Models, a failed download | The notice has no Try Again and cannot be closed. | Open |
+| 44 | Models, a failed download | The notice has no Try Again and cannot be closed. | Fixed in wave 2: the notice has Try Again, which continues the download, and Dismiss. |
 | 45 | Devices, the first switch is off | Add Device and Add API Service were gray, without a reason. | Fixed here: both work. |
 | 46 | Pairing while the first switch is off | The new device was saved but never used. | Fixed here: pairing turns the switch on. |
 | 47 | Devices, an empty list | "+ Add" shows only under the mouse pointer. The keyboard cannot reach it. | Open |
-| 48 | Add a Device > Remote, setup failed | No Try Again and no way back to the list. | Open |
+| 48 | Add a Device > Remote, setup failed | No Try Again and no way back to the list. | Fixed in wave 2: Try Again sets up the same machine, and Back shows the list. |
 | 49 | Add a Device > Online cleanup | Add is gray and does not say what is missing. | Open |
 | 50 | Add API Service | The button is gray until one of two switches is on, without a reason. | Open |
 | 51 | Device details, When the model is not used | Gray without a reason when the device has only one rule. | Open |
@@ -652,6 +652,21 @@ automatically", so the second sentence is true only while that switch is off.
 
 The iPhone branch (#194) is merged into this branch. The tables show the code of this branch. It was
 written without a Mac: only the syntax was checked, nothing was built or tried on a device yet.
+
+Wave 2 was written without a Mac too. On Linux, its settings and dictation logic was type-checked
+against the Rust bindings with stand-ins for Apple's modules, and the four tests of the saved choices
+passed. Its screens and keyboard changes were only syntax-checked. None of it was built with Xcode.
+
+It added these pages and controls:
+
+| Screen | How to get there | What is on it |
+|---|---|---|
+| Cleanup Preset | Settings > Cleanup Preset | The presets with a check at the chosen one, an edit button for each prompt, New Preset |
+| Dictionary | Settings > Dictionary | The words, Add a Word, swipe to delete |
+| Paired Computer | Settings > Advanced > Paired Computer | For each computer: Speech, Cleanup, Address, Forget. Then the code, the address and Pair. |
+| Your Server | Settings > Advanced > Your Server | Address, API key, speech and cleanup model, one switch for each, Save |
+| Export | History, the button at the top | Text, CSV, JSON |
+| Edit by voice | Keyboard, with text selected: the wand button | Say how to change the text. The result takes the place of the selection, or is copied if the selection is gone. |
 
 ### 8a. Screens
 

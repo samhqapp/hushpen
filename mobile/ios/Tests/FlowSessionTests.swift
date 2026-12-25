@@ -122,6 +122,18 @@ final class FlowSessionTests: XCTestCase {
         XCTAssertThrowsError(try store.request(for: session.url, now: late))
     }
 
+    func testAnEditKeepsTheSelectionUntilTheTextIsHandedOver() throws {
+        let session = try store.begin(now: now)
+        XCTAssertThrowsError(try store.edit(id: session.id, selection: "  ", now: now))
+        XCTAssertThrowsError(try store.edit(id: session.id, selection: String(repeating: "a", count: FlowSessionStore.selectionLimit + 1), now: now))
+        try store.edit(id: session.id, selection: "old words", now: now)
+        XCTAssertEqual(try store.request(for: session.url, now: now).selection, "old words")
+        XCTAssertThrowsError(try store.edit(id: session.id, selection: "late", now: now))
+        try store.complete(id: session.id, text: "new words", now: now)
+        XCTAssertEqual(try store.current(now: now)?.selection, "old words")
+        XCTAssertNil(try store.begin(now: now).selection)
+    }
+
     func testCancelledSessionResumesOnlyBeforeReplacement() throws {
         let session = try store.begin(now: now)
         _ = try store.request(for: session.url, now: now)

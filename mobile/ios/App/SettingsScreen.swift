@@ -18,7 +18,6 @@ struct SettingsScreen: View {
     @AppStorage("typingSpeed") private var typingSpeed = 40
     @AppStorage("keepHistoryDays") private var keepDays = 0
     @AppStorage(KeyboardSetting.leftHandedKey, store: KeyboardSetting.defaults) private var leftHanded = false
-    @AppStorage(KeyboardSetting.hapticsKey, store: KeyboardSetting.defaults) private var haptics = true
     @State private var clearing = false
     /// A shorter time for the history that waits for a yes.
     @State private var shorter: Int?
@@ -137,6 +136,12 @@ struct SettingsScreen: View {
             NavigationLink(value: Route.models) { Reading(title: "Cleanup model", symbol: "cpu", value: cleanupName) }
                 .accessibilityIdentifier("settings.cleanupModel")
                 .containerValue(\.words, "Cleanup model AI download")
+            NavigationLink { PresetsScreen(repository: runtime.repository) } label: { RowTitle(title: "Cleanup Preset", symbol: "text.quote") }
+                .accessibilityIdentifier("settings.preset")
+                .containerValue(\.words, "Cleanup Preset profile style prompt")
+            NavigationLink { DictionaryScreen(repository: runtime.repository) } label: { RowTitle(title: "Dictionary", symbol: "character.book.closed") }
+                .accessibilityIdentifier("settings.dictionary")
+                .containerValue(\.words, "Dictionary words names spelling")
         } header: {
             Text("Cleanup")
         } footer: {
@@ -149,18 +154,18 @@ struct SettingsScreen: View {
                 .containerValue(\.words, "Keep microphone ready background session")
         }
         Section {
+            // An iPad has no motor.
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                VibrationPicker()
+                    .padding(.vertical, 4)
+                    .containerValue(\.words, "Vibration haptics strength intensity")
+            }
             Toggle(isOn: $suggestions) { RowTitle(title: "Suggestions", symbol: "text.bubble") }
                 .accessibilityIdentifier("settings.suggestions")
                 .containerValue(\.words, "Suggestions predictive words")
             Toggle(isOn: $correction) { RowTitle(title: "Auto-Correction", symbol: "textformat.abc.dottedunderline") }
                 .accessibilityIdentifier("settings.correction")
                 .containerValue(\.words, "Auto-Correction autocorrect spelling")
-            // An iPad has no motor.
-            if UIDevice.current.userInterfaceIdiom == .phone {
-                Toggle(isOn: $haptics) { RowTitle(title: "Vibration", symbol: "iphone.radiowaves.left.and.right") }
-                    .accessibilityIdentifier("settings.haptics")
-                    .containerValue(\.words, "Vibration haptics")
-            }
             Toggle(isOn: $leftHanded) { RowTitle(title: "Left-handed keyboard", symbol: "hand.point.left") }
                 .accessibilityIdentifier("settings.leftHanded")
                 .containerValue(\.words, "Left-handed")
@@ -240,6 +245,12 @@ struct SettingsScreen: View {
                     .accessibilityIdentifier("settings.gifs")
                     .containerValue(\.words, "Keyboard GIF search KLIPY")
             }
+            NavigationLink { ComputerScreen(repository: runtime.repository) } label: { RowTitle(title: "Paired Computer", symbol: "desktopcomputer") }
+                .accessibilityIdentifier("settings.computer")
+                .containerValue(\.words, "Paired Computer pairing remote devices")
+            NavigationLink { ServerScreen(repository: runtime.repository) } label: { RowTitle(title: "Your Server", symbol: "server.rack") }
+                .accessibilityIdentifier("settings.server")
+                .containerValue(\.words, "Your Server online models custom endpoint API key")
             let problem = systemModelProblem()
             LabeledContent {
                 Text(problem == nil ? "Available" : "Unavailable").foregroundStyle(.secondary)

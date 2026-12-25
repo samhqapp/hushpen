@@ -9,7 +9,7 @@ struct KeyboardView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Bar(model: model).padding(.bottom, model.metrics.barFoot).frame(height: model.metrics.bar)
+            Bar(model: model).padding(.top, model.metrics.barTop).padding(.bottom, model.metrics.barFoot).frame(height: model.metrics.bar)
             if model.query != nil {
                 SearchResults(model: model).frame(height: model.resultsHeight)
             }
@@ -106,6 +106,7 @@ private struct Bar: View {
 private struct Strip: View {
     let pill: KeyboardPill
     let model: KeyboardModel
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         switch pill {
@@ -163,7 +164,7 @@ private struct Strip: View {
                 Text("Keyboard Settings").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.label).lineLimit(1)
                 Spacer(minLength: 0)
             }
-        } else if model.words != .none {
+        } else if model.words != .none && !model.hasSelection {
             WordsRow(model: model)
         } else {
             HStack(spacing: model.metrics.isPad ? 10 : 4) {
@@ -171,6 +172,9 @@ private struct Strip: View {
                 tool("gearshape", label: "Keyboard settings", id: "keyboard.settings") { model.open(.settings) }
                 tool("arrow.uturn.backward", label: "Undo typing", id: "keyboard.edit.undo", enabled: model.canUndoEdit, action: model.undoEdit)
                 tool("arrow.uturn.forward", label: "Redo typing", id: "keyboard.edit.redo", enabled: model.canRedoEdit, action: model.redoEdit)
+                if model.hasSelection && model.fullAccess {
+                    tool("wand.and.stars", label: "Edit by voice", id: "keyboard.edit.voice") { model.editByVoice { openURL($0) } }
+                }
                 if !model.leftHanded { Spacer(minLength: 0) }
             }
         }
@@ -474,12 +478,10 @@ private struct QuickSettings: View {
                         .padding(.vertical, 12)
                 }
                 toggle("Text Cleanup", "wand.and.sparkles", on: model.cleanup, key: KeyboardSetting.cleanupKey)
+                // An iPad has no motor.
+                if UIDevice.current.userInterfaceIdiom == .phone { vibration }
                 toggle("Suggestions", "text.word.spacing", on: model.suggests, key: KeyboardSetting.suggestionsKey)
                 toggle("Auto-Correction", "textformat.abc.dottedunderline", on: model.corrects, key: KeyboardSetting.correctionKey)
-                // An iPad has no motor.
-                if UIDevice.current.userInterfaceIdiom == .phone {
-                    toggle("Vibration", "iphone.radiowaves.left.and.right", on: model.haptics, key: KeyboardSetting.hapticsKey)
-                }
                 toggle("Left-handed keyboard", "hand.point.left", on: model.leftHanded, key: KeyboardSetting.leftHandedKey)
                 Link(destination: KeyboardSetting.page) {
                     HStack(spacing: 12) {
@@ -511,6 +513,23 @@ private struct QuickSettings: View {
 
     private func icon(_ name: String) -> some View {
         Image(systemName: name).font(.system(size: 17)).foregroundStyle(Palette.blue).frame(width: 26).accessibilityHidden(true)
+    }
+
+    private var vibration: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                icon("iphone.radiowaves.left.and.right")
+                Text("Vibration").foregroundStyle(Palette.label)
+            }
+            Picker("Vibration", selection: Binding(get: { model.haptics }, set: { model.setHaptics($0) })) {
+                ForEach(HapticStrength.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .accessibilityIdentifier("keyboard.settings.\(KeyboardSetting.hapticsKey)")
+        }
+        .padding(.vertical, 10)
+        .overlay(alignment: .bottom) { Divider().padding(.leading, 38) }
     }
 
     private func toggle(_ title: String, _ symbol: String, on: Bool, key: String) -> some View {

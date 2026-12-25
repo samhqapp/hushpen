@@ -303,6 +303,10 @@ impl Models {
                     self.notice = Some(super::Notice {
                         code: hushpen_core::error::ENGINE_UNAVAILABLE,
                         message: format!("{server} could not {verb} {name}: {detail}"),
+                        retry: matches!(op, Op::Download).then(|| super::Retry {
+                            id: id.clone(),
+                            server: true,
+                        }),
                     });
                 }
                 hook::record_event("models", &format!("remote {op:?} {id}"));

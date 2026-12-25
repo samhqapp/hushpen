@@ -4,6 +4,13 @@ import UIKit
 /// "iPhone" or "iPad": what the app runs on, for text that says "this iPhone".
 @MainActor var deviceKind: String { UIDevice.current.model }
 
+extension ShapeStyle where Self == Color {
+    /// The coral red of samhq, for a button that stops something.
+    static var coral: Color {
+        Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.933, green: 0.357, blue: 0.314, alpha: 1) : UIColor(red: 0.878, green: 0.286, blue: 0.243, alpha: 1) })
+    }
+}
+
 /// A list title with an accent symbol, like a row in the system Settings app, and a line of detail under it.
 struct RowTitle: View {
     let title: String

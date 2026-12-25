@@ -67,6 +67,22 @@ final class KeyboardLayoutTests: XCTestCase {
         XCTAssertEqual(m.keysHeight, 216)
     }
 
+    /// An iPhone shows nothing over the keyboard, so its tools keep off the top edge. The voice pill is 34 pt high.
+    func testTheToolsKeepOffTheTopEdge() {
+        for screen in screens {
+            let m = metrics(screen)
+            let over = m.barTop + (m.tool - 34) / 2, under = m.barFoot + (m.tool - 34) / 2 + m.rowGap / 2
+            XCTAssertEqual(m.tool, m.bar - m.barTop - m.barFoot, screen.name)
+            XCTAssertGreaterThanOrEqual(m.tool, 40, screen.name)
+            XCTAssertGreaterThanOrEqual(over, 7, "\(screen.name): the pill sticks to the top edge")
+            XCTAssertLessThanOrEqual(over, 11, "\(screen.name): a dead gap over the tools")
+            if !m.isPad { XCTAssertEqual(over, under, accuracy: 1.5, "\(screen.name): the pill is off balance") }
+        }
+        let phone = KeyMetrics.of(width: 390, landscape: false, pad: false)
+        XCTAssertEqual(phone.barTop, 8)
+        XCTAssertEqual(phone.bar, 52)
+    }
+
     /// Apple's bottom row on an iPhone: 123, emoji, space, return. No period and no microphone between the keys.
     func testTheIPhoneBottomRow() {
         let m = KeyMetrics.of(width: 390, landscape: false, pad: false)
