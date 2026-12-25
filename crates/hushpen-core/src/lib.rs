@@ -25,6 +25,7 @@ pub mod online;
 pub mod os;
 pub mod paths;
 pub mod permission;
+pub mod phonon;
 pub mod protocol;
 pub mod remote;
 pub mod shortcut;

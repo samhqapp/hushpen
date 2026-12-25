@@ -173,6 +173,12 @@ pub const SECTIONS: &[Section] = &[
         texts: &[APACHE],
     },
     Section {
+        id: "phonon-model",
+        title: "Phonon voice model",
+        note: "The smaller voice model Hushpen downloads on request for Read aloud: Phonon 31M English by Gradium, from https://huggingface.co/gradium/phonon-31m-en, and its voices from https://huggingface.co/gradium/phonon-voices. Apache License 2.0.",
+        texts: &[APACHE],
+    },
+    Section {
         id: "misaki",
         title: "misaki",
         note: "English text-to-phoneme rules the hushpen-tts voice worker ports to Rust, and the American and British pronunciation lexicons it bundles (us_gold, us_silver, gb_gold, gb_silver): misaki 0.9.4 by hexgrad, https://github.com/hexgrad/misaki. Apache License 2.0.",
@@ -313,7 +319,7 @@ mod tests {
     fn section_ids_are_unique() {
         let ids: BTreeSet<_> = SECTIONS.iter().map(|s| s.id).collect();
         assert_eq!(ids.len(), SECTIONS.len());
-        assert_eq!(SECTIONS.len(), 25);
+        assert_eq!(SECTIONS.len(), 26);
         assert!(ids.contains("g2p-model"));
         assert!(ids.contains("permissionflow"));
     }
