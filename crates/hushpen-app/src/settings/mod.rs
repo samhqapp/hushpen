@@ -404,6 +404,10 @@ impl Settings {
     /// Connects the audio enhance sheet to the Audio enhance row.
     pub fn attach_tuning(&mut self, tuning: Entity<Tuning>, cx: &mut Context<Self>) {
         cx.observe(&tuning, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&tuning, |_, _, view: &crate::views::View, cx| {
+            cx.emit(*view)
+        })
+        .detach();
         self.tuning = Some(tuning);
     }
 

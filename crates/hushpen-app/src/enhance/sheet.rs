@@ -3,7 +3,7 @@
 //! search; the search page has the reading, its progress, and the five best settings. Tab stays
 //! inside the sheet, Esc and Done close it, and focus goes back to the control that opened it.
 
-use super::{Find, Page, Playing, SAMPLE_SECONDS, Take, Tuning, signed_db};
+use super::{Find, MODEL_FAILED, Page, Playing, SAMPLE_SECONDS, Take, Tuning, signed_db};
 use crate::theme::{self, BODY, Palette, SECONDARY, StyledType, TOOLBAR_TITLE, size, space};
 use crate::ui::{self, Kind, Notice};
 use crate::{hook, motion};
@@ -343,7 +343,26 @@ fn find_page(palette: Palette, tuning: &Entity<Tuning>, me: &Tuning, cx: &App) -
                 rows.push(ui::meter_row(palette, "enhance", &me.meter(cx), true));
             }
             if let Find::Failed(message) = me.find() {
-                rows.push(notice_row(palette, message.clone(), Notice::Failure));
+                // The view change closes the sheet.
+                let models = (message == MODEL_FAILED).then(|| {
+                    ui::button(
+                        palette,
+                        id("models"),
+                        "Open Models",
+                        Kind::Plain,
+                        Some(&focus.models),
+                        true,
+                        act(tuning, |_, cx| cx.emit(crate::views::View::Models)),
+                    )
+                    .into_any_element()
+                });
+                rows.push(ui::notice_row(
+                    palette,
+                    id("notice"),
+                    message.clone(),
+                    Notice::Failure,
+                    models,
+                ));
             } else if let Some(notice) = me.notice() {
                 rows.push(notice_row(palette, notice.to_owned(), Notice::Alert));
             }

@@ -244,6 +244,8 @@ fn shortcut_row(palette: Palette, shortcuts: &Entity<Shortcuts>, row: Row) -> An
             .hover(move |style| style.bg(palette.selection))
             .focus_visible(move |style| style.bg(palette.focus()))
             .on_click(on_click);
+    } else if !row.on {
+        field = ui::tooltip(field, "Turn the shortcut on to change its keys");
     }
     let slot = row.slot;
     // A shortcut at its default has nothing to reset; the empty place keeps the fields lined up.

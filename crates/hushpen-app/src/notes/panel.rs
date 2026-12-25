@@ -237,7 +237,8 @@ fn status_of(view: &Notes, meeting: &Meeting, cx: &App) -> Option<Status> {
         State::Failed => {
             let failed = || "The meeting could not be transcribed.".to_owned();
             let text = meeting.error.clone().unwrap_or_else(failed);
-            status(text, Some(Next::Retry))
+            let retry = text != crate::meetings::RECORDING_DELETED;
+            status(text, retry.then_some(Next::Retry))
         }
     }
 }

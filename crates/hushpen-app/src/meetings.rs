@@ -823,12 +823,15 @@ struct Job {
     speakers: Option<SpeakerModel>,
 }
 
+/// The failure that another try cannot help.
+pub(crate) const RECORDING_DELETED: &str = "The recording of this meeting was deleted.";
+
 impl Job {
     fn write(self) -> Result<Script, Unwritten> {
         if self.you.is_none() && self.them.is_none() {
             return Err(Unwritten::Failed {
                 code: HISTORY_WRITE_FAILED.to_owned(),
-                message: "The recording of this meeting was deleted.".to_owned(),
+                message: RECORDING_DELETED.to_owned(),
             });
         }
         let (you, room) = self.lines(self.you.as_deref())?;

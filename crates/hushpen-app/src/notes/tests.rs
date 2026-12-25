@@ -291,6 +291,14 @@ fn an_open_meeting_says_what_it_waits_for_and_has_the_button_for_it(cx: &mut Tes
     turn(cx, State::Failed);
     assert!(page.present(cx, "notes.retry") && !page.present(cx, "notes.stop"));
 
+    // Without its recording another try fails the same way.
+    let db = &page.rig.storage.database;
+    let mut meeting = meeting::get(db, &id).unwrap().unwrap();
+    meeting.error = Some(crate::meetings::RECORDING_DELETED.to_owned());
+    meeting::save(db, &meeting).unwrap();
+    page.changed(cx);
+    assert!(page.present(cx, "notes.status") && !page.present(cx, "notes.retry"));
+
     // Without a speech model the button leads to Models.
     turn(cx, State::Waiting);
     let shown = |cx: &mut TestAppContext| page.shell.read_with(cx, |shell, _| shell.active());
