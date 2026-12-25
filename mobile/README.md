@@ -91,6 +91,8 @@ microphone foreground service, and turns one recording after the other into
 text. It reads them in parts of at most 20 seconds that end at a pause, so a
 dictation from the keyboard can go first (`SpeechTurns.kt`): the part it stops is
 read again after it. A recording that was cut off is picked up at the next start.
+New sound is written through to the disk every 10 seconds, so a phone that turns
+off loses only the last seconds.
 Notes are also offered from the dictations that read like one, such as "remind me
 to" (`NoteFinder.kt`: rules on the device, English only). Nothing becomes a note
 without a tap on Keep.
