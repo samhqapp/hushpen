@@ -326,7 +326,8 @@ mod tests {
 
     type Said = Arc<Mutex<Vec<String>>>;
 
-    /// Says one sample for each byte. A text with "forever" goes on until it is cancelled.
+    /// Says one sample for each byte. A text with "forever" goes on until it is cancelled, and
+    /// one with "deaf" hears a cancel only after a second.
     struct FakeVoice(Said);
 
     impl Backend for FakeVoice {
@@ -349,6 +350,9 @@ mod tests {
             sink: &mut dyn FnMut(&[f32]),
         ) -> Result<(), JobError> {
             lock(&self.0).push(text.to_owned());
+            if text.contains("deaf") {
+                thread::sleep(Duration::from_secs(1));
+            }
             while text.contains("forever") {
                 if cancel.is_cancelled() {
                     return Err(JobError::Cancelled);
@@ -423,6 +427,25 @@ mod tests {
             playing.join().unwrap().unwrap();
         });
         assert_eq!(lock(&said).len(), 1);
+        speaker.shutdown();
+    }
+
+    #[test]
+    fn the_next_text_needs_no_new_worker_after_a_stop_that_was_heard_late() {
+        let folder = tempfile::tempdir().unwrap();
+        let (speaker, said) = fake_speaker(folder.path());
+        thread::scope(|scope| {
+            let playing = scope.spawn(|| speaker.play("deaf", None, 1.0, &Silent));
+            while lock(&said).is_empty() {
+                thread::sleep(Duration::from_millis(2));
+            }
+            speaker.stop();
+            playing.join().unwrap().unwrap();
+        });
+        speaker.stop.store(false, Ordering::Release);
+        speaker.play("Hello.", None, 1.0, &Silent).unwrap();
+        assert_eq!(*lock(&said), ["deaf", "Hello."]);
+        assert_eq!(speaker.client.status().restarts, 0);
         speaker.shutdown();
     }
 

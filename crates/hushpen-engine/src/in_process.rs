@@ -163,8 +163,121 @@ impl Drop for PipeWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{EngineClient, JobHandle, JobOutcome, ProgressSink, Timing, TranscribeSpec};
     use hushpen_core::protocol::{Event, PROTOCOL_VERSION, Request, read_frame, write_json};
+    use std::path::Path;
+    use std::sync::mpsc;
     use std::time::Duration;
+
+    /// Takes this long for a recording and never looks at a cancel.
+    struct Deaf(Duration);
+
+    impl crate::AsrEngine for Deaf {
+        fn gpu_in_use(&self) -> bool {
+            false
+        }
+
+        fn transcribe_stream(
+            &mut self,
+            _: &mut dyn crate::PcmSource,
+            _: &crate::TranscribeOptions,
+            _: &crate::CancelFlag,
+            progress: &mut dyn FnMut(f32),
+        ) -> Result<crate::Transcript, crate::EngineError> {
+            progress(0.5);
+            std::thread::sleep(self.0);
+            Ok(crate::Transcript {
+                text: "words".into(),
+                language: "en".into(),
+                segments: vec![],
+            })
+        }
+    }
+
+    fn deaf_engine(folder: &Path, work: Duration, timing: Timing) -> EngineClient {
+        let client = EngineClient::start_link(
+            crate::Link::InProcess(InProcess::new(move |input, output| {
+                let config = crate::server::ServerConfig {
+                    version: "test".into(),
+                    gpu_available: false,
+                    loader: Arc::new(move |_, _| Ok(Box::new(Deaf(work)))),
+                };
+                crate::server::serve(input, output, config);
+            })),
+            timing,
+            crate::EngineLog::discard(),
+        );
+        let model = crate::LoadSpec {
+            path: folder.join("model.bin"),
+            gpu: false,
+            threads: 1,
+            idle: hushpen_core::idle::Idle::KEEP,
+            keep: false,
+        };
+        client.load_model(model).wait().unwrap();
+        client
+    }
+
+    fn transcribe(client: &EngineClient, folder: &Path, progress: ProgressSink) -> JobHandle {
+        let wav_path = folder.join("a.wav");
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: crate::wav::SAMPLE_RATE,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut wav = hound::WavWriter::create(&wav_path, spec).unwrap();
+        wav.write_sample(0_i16).unwrap();
+        wav.finalize().unwrap();
+        let spec = TranscribeSpec {
+            wav_path,
+            language: None,
+            prompt: None,
+        };
+        client.transcribe_with_progress(spec, Some(progress))
+    }
+
+    #[test]
+    fn a_cancel_that_a_thread_hears_late_costs_no_restart() {
+        let folder = tempfile::tempdir().unwrap();
+        let work = Duration::from_millis(1_500);
+        let timing = Timing {
+            cancel_grace: Duration::from_millis(100),
+            ..Timing::default()
+        };
+        let client = deaf_engine(folder.path(), work, timing);
+        let (sender, started) = mpsc::channel();
+        let progress: ProgressSink = Arc::new(move |_| {
+            let _ = sender.send(());
+        });
+        let first = transcribe(&client, folder.path(), Arc::clone(&progress));
+        started.recv_timeout(Duration::from_secs(5)).unwrap();
+        first.cancel();
+        let released = first.wait_timeout(work / 2);
+        assert_eq!(released, Some(JobOutcome::Cancelled));
+        let next = transcribe(&client, folder.path(), progress).wait();
+        assert!(matches!(&next, JobOutcome::Done(done) if done.text == "words"));
+        assert_eq!(client.status().restarts, 0);
+        client.shutdown();
+    }
+
+    /// A phone holds a whole app still in the background. Here only the supervisor stands
+    /// still, in a callback, which looks the same to it: an answer is long overdue.
+    #[test]
+    fn a_job_survives_a_pause_of_the_whole_app() {
+        let folder = tempfile::tempdir().unwrap();
+        let timing = Timing {
+            ping_interval: Duration::from_millis(100),
+            pong_timeout: Duration::from_millis(500),
+            ..Timing::default()
+        };
+        let client = deaf_engine(folder.path(), Duration::from_millis(1_500), timing);
+        let pause: ProgressSink = Arc::new(|_| std::thread::sleep(Duration::from_millis(800)));
+        let job = transcribe(&client, folder.path(), pause).wait();
+        assert!(matches!(&job, JobOutcome::Done(done) if done.text == "words"));
+        assert_eq!(client.status().restarts, 0);
+        client.shutdown();
+    }
 
     #[test]
     fn speech_protocol_runs_on_a_thread_without_a_child() {

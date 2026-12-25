@@ -9,8 +9,17 @@ use std::collections::VecDeque;
 use std::time::Instant;
 
 impl<P: Protocol> Manager<P> {
-    pub(super) fn tick(&mut self) {
+    /// `due` is when this thread wanted to wake up.
+    pub(super) fn tick(&mut self, due: Option<Instant>) {
         let now = Instant::now();
+        // Far too late: the whole process stood still, as when a phone pauses an app in the
+        // background. Nobody could answer in that time, so the wait for a pong starts again.
+        if due.is_some_and(|due| now.duration_since(due) >= self.timing.pong_timeout / 2)
+            && let Some(running) = self.running.as_mut()
+        {
+            running.last_pong = now;
+            running.next_ping = now;
+        }
         if let Some(reason) = self.broken.take() {
             self.down(&reason, Restart::Backoff);
         }
@@ -40,15 +49,23 @@ impl<P: Protocol> Manager<P> {
             self.down("no pong", Restart::Backoff);
             return;
         }
-        let cancel_expired = self
+        let next_ping = running.next_ping;
+        let expired: Vec<u64> = self
             .inflight
-            .values()
-            .any(|job| job.cancel_deadline.is_some_and(|deadline| now >= deadline));
-        if cancel_expired {
+            .iter()
+            .filter(|(_, job)| job.cancel_deadline.is_some_and(|deadline| now >= deadline))
+            .map(|(job, _)| *job)
+            .collect();
+        if !expired.is_empty() && !matches!(self.spec, crate::Link::InProcess(_)) {
             self.down("cancel did not settle", Restart::Now);
             return;
         }
-        if now >= running.next_ping {
+        // Nothing stops a thread from outside. Its caller goes on now, and the next job waits
+        // until the worker has noticed, with the model still in memory.
+        for job in expired {
+            self.finish(job, Outcome::Cancelled, "");
+        }
+        if now >= next_ping {
             let next = now + self.timing.ping_interval;
             if let Some(running) = self.running.as_mut() {
                 running.next_ping = next;
