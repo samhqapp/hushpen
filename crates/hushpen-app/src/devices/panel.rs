@@ -15,9 +15,7 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, px, svg,
 };
 use hushpen_core::online::Service;
-use hushpen_core::remote::{
-    DeviceKind, Fallback, ModelKind, ONLINE, Route, Serves, Status, THIS_COMPUTER,
-};
+use hushpen_core::remote::{Fallback, ModelKind, ONLINE, Route, Serves, Status, THIS_COMPUTER};
 use hushpen_store::settings::{RemoteDevice, Transport};
 use serde_json::{Value, json};
 use std::cell::Cell;
@@ -28,6 +26,55 @@ use std::sync::Arc;
 const OFF_OPACITY: f32 = 0.35;
 /// How much of a route row shows while it is dragged.
 const DRAGGED_OPACITY: f32 = 0.5;
+
+/// Said once, on every view, after an update took phones out of the devices.
+pub fn removed_banner(devices: &Entity<Devices>, cx: &App) -> Option<AnyElement> {
+    let palette = theme::palette(cx);
+    let state = devices.read(cx);
+    if state.removed_phones.is_empty() {
+        return None;
+    }
+    // Two lines: one notice line cuts off before it can say why.
+    let gone = format!("Removed from Devices: {}", state.removed_phones.join(", "));
+    let why = "The phone apps no longer run models for other computers.";
+    let focus = state.focus.get("removed.ok", cx);
+    let devices = devices.clone();
+    let ok = ui::button(
+        palette,
+        hook::id("devices", "removed.ok"),
+        "OK",
+        Kind::Plain,
+        Some(&focus),
+        true,
+        move |_, cx| devices.update(cx, |state, cx| state.dismiss_removed_phones(cx)),
+    );
+    let row = ui::icon_row(
+        palette,
+        IconName::Info,
+        ui::title(palette).child(gone.clone()),
+        Some(ui::secondary(palette).child(why).into_any_element()),
+    )
+    .id(hook::id("devices", "removed"))
+    .test_support()
+    .role(Role::Status)
+    .aria_label(format!("{gone}. {why}"))
+    .child(ok)
+    .into_any_element();
+    Some(
+        div()
+            .w_full()
+            .flex_none()
+            .px(px(space::XXL))
+            .pt(px(space::XS))
+            .pb(px(space::SM))
+            .child(ui::group(
+                hook::id("devices", "removed.group"),
+                palette,
+                vec![row],
+            ))
+            .into_any_element(),
+    )
+}
 
 /// What a drag of a route row carries.
 #[derive(Clone)]
@@ -259,7 +306,7 @@ fn master_row(
         palette,
         hook::id("devices", "enabled"),
         "Use models on other devices",
-        "Phones and servers run speech and cleanup for this computer.",
+        "Servers run speech and cleanup for this computer.",
         on,
         &state.focus.get("enabled", cx),
         move |cx| {
@@ -390,7 +437,7 @@ fn route_row(
         match device {
             None if online => (online_name(state), IconName::Cloud),
             None => ("This computer".to_owned(), IconName::Laptop),
-            Some(device) => (device.device.name.clone(), kind_icon(device.device.kind)),
+            Some(device) => (device.device.name.clone(), IconName::Server),
         }
     };
     let model = if let Some(e) = endpoint {
@@ -413,7 +460,7 @@ fn route_row(
     } else if id == THIS_COMPUTER {
         let first = route.ids().first().is_some_and(|first| first == id);
         Reading {
-            word: if first { "Ready" } else { "Fallback" },
+            word: if first { "Ready" } else { "Backup" },
             tone: if first {
                 palette.success
             } else {
@@ -595,7 +642,6 @@ fn device_section(
     state: &Devices,
     cx: &App,
 ) -> AnyElement {
-    let live = state.settings.enabled;
     let add = {
         let devices = devices.clone();
         move |_: &mut Window, cx: &mut App| {
@@ -627,7 +673,7 @@ fn device_section(
                     "Add Device…",
                     Kind::Plain,
                     Some(&state.focus.get(focus::ADD, cx)),
-                    live,
+                    true,
                     add,
                 )),
         );
@@ -741,7 +787,7 @@ fn device_row(
     let element = ui::row(palette)
         .id(hook::id("devices", &row))
         .test_support()
-        .child(ui::icon(palette, kind_icon(device.device.kind)))
+        .child(ui::icon(palette, IconName::Server))
         .child(ui::named_lines(
             palette,
             hook::id("devices", &format!("{row}.title")),
@@ -753,7 +799,7 @@ fn device_row(
                 )
             }),
         ))
-        .children((device.device.kind == DeviceKind::Server).then(|| {
+        .child({
             let key = format!("{row}.share");
             let (devices, id) = (devices.clone(), row_id.clone());
             ui::button(
@@ -770,7 +816,7 @@ fn device_row(
                     })
                 },
             )
-        }))
+        })
         .child(latency_cell(palette, &row, reading.latency))
         .child(device_status(
             palette, devices, state, &row_id, &reading, cx,
@@ -791,7 +837,7 @@ fn device_row(
         state,
         row_id,
         palette,
-        kind_icon(device.device.kind),
+        IconName::Server,
         device.device.name.clone(),
     )
 }
@@ -1105,10 +1151,7 @@ fn context_menu(
                 actions.push(Action::SetNoLocal(!state.settings.no_local_models));
             } else {
                 actions.push(Action::Details);
-                if state
-                    .device(id)
-                    .is_some_and(|d| d.device.kind == DeviceKind::Server)
-                {
+                if state.device(id).is_some() {
                     actions.push(Action::Share);
                 }
                 actions.push(Action::Forget);
@@ -1125,14 +1168,6 @@ fn context_menu(
     })
 }
 
-pub(super) fn kind_icon(kind: DeviceKind) -> IconName {
-    match kind {
-        DeviceKind::Phone => IconName::Smartphone,
-        DeviceKind::Server => IconName::Server,
-        DeviceKind::ThisComputer => IconName::Laptop,
-    }
-}
-
 /// What a row says about a device: its status word, the color of the word, and the time of the
 /// last answer.
 pub(super) struct Reading {
@@ -1147,8 +1182,7 @@ pub(super) fn reading(palette: Palette, state: &Devices, id: &str) -> Reading {
     let health = state.health.get(id).cloned().unwrap_or_default();
     let (word, tone) = match health.status {
         Status::Ready => ("Ready", palette.success),
-        Status::Asleep => ("Asleep", palette.label_secondary),
-        Status::ServerModeOff => ("Server mode off", palette.label_secondary),
+        Status::Asleep => ("Models unloaded", palette.label_secondary),
         Status::Unreachable => ("Not reachable", palette.error),
         Status::Unknown if state.settings.enabled => ("Checking", palette.label_secondary),
         Status::Unknown => ("Not checked", palette.label_tertiary),
@@ -1287,7 +1321,7 @@ fn online_row(
 const WAITS: [u64; 6] = [6_000, 10_000, 20_000, 30_000, 60_000, 0];
 /// When this computer's cleanup model leaves memory: Auto follows Settings > Engine.
 const UNLOADS: [(&str, &str); 6] = [
-    ("auto", "Like other models"),
+    ("auto", "Same rule as the speech model"),
     ("0", "Keep loaded"),
     ("5", "After 5 min idle"),
     ("15", "After 15 min idle"),

@@ -4,13 +4,14 @@ enum Route: Hashable {
     case models, storage, licenses
 }
 
-/// The opening page: what is still missing, the rings of this week, the two recordings one can start, and the latest
-/// dictations.
+/// The opening page: what is still missing, the two recordings one can start, the latest dictations, and the rings of
+/// this week.
 struct HomeScreen: View {
     let runtime: PhoneRuntime
     let showStats: () -> Void
     let showHistory: () -> Void
     let showModels: () -> Void
+    let practice: (() -> Void)?
     let record: (Note.Kind) -> Void
     @AppStorage("typingSpeed") private var typingSpeed = 40
     @State private var quickSettings = false
@@ -25,33 +26,24 @@ struct HomeScreen: View {
     private var current: Model? { speech.first { $0.id == models.selectedModel } ?? speech.first { $0.recommended } }
 
     var body: some View {
-        let wide = width == .regular
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                let notices = [models.notice, history.notice, runtime.notes.notice].filter { !$0.isEmpty }
-                ForEach(notices, id: \.self) { NoticeRow(text: $0).card() }
-                if !onboarding.setupDone || !(current?.status == .ready) { setup }
-                if wide {
-                    HStack(spacing: 12) {
-                        rings(184).frame(maxWidth: .infinity, maxHeight: .infinity)
-                        VStack(spacing: 12) { actions }.frame(maxWidth: 320)
+                // Without a speech model, a message about models says why. With one, it belongs to the Models page.
+                // That the settings were reset has to show in any case.
+                if !models.speechReady || runtime.repository.settingsDamaged { notice(models.notice) { models.notice = "" } }
+                notice(history.notice) { history.notice = "" }
+                notice(runtime.notes.notice) { runtime.notes.notice = "" }
+                if !onboarding.setupDone || !models.speechReady { setup }
+                HStack(spacing: 12) { actions }
+                // All of it at once, so nothing moves when the history is read.
+                if history.loaded || !history.notice.isEmpty {
+                    recent
+                    rings
+                    if !history.activity.isEmpty, let practice {
+                        Button(action: practice) { CardRow(title: "Try Dictation", symbol: "character.cursor.ibeam", detail: "Opens a text field in Hushpen") }
+                            .buttonStyle(CardPress())
+                            .accessibilityIdentifier("home.practice")
                     }
-                    .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    rings(148)
-                    HStack(spacing: 12) { actions }
-                }
-                HStack {
-                    Text("Recent").font(.title3.bold()).accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    if !history.entries.isEmpty { Button("See All", action: showHistory).font(.body) }
-                }
-                .padding(.horizontal, 4).padding(.top, 12)
-                if history.entries.isEmpty {
-                    Text("Dictations you make with the Hushpen keyboard appear here. They stay on this \(deviceKind).")
-                        .font(.subheadline).foregroundStyle(.secondary).card()
-                } else {
-                    ForEach(history.entries.prefix(3)) { HistoryCard(entry: $0, style: .home) }
                 }
             }
             .padding(.horizontal, 16)
@@ -81,13 +73,29 @@ struct HomeScreen: View {
         }
     }
 
-    private func rings(_ size: CGFloat) -> some View {
+    @ViewBuilder private func notice(_ text: String, close: @escaping () -> Void) -> some View {
+        if !text.isEmpty { NoticeRow(text: text, close: close).card() }
+    }
+
+    @ViewBuilder private var recent: some View {
+        HStack {
+            Text("Recent").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            Spacer()
+            if !history.entries.isEmpty { Button("See All", action: showHistory).font(.body) }
+        }
+        .padding(.horizontal, 4).padding(.top, 12)
+        // The entries follow the search on History. The activity is all there is.
+        if history.activity.isEmpty { FirstDictation(practice: practice) }
+        ForEach(history.entries.prefix(3)) { HistoryCard(entry: $0) }
+    }
+
+    private var rings: some View {
         Button(action: showStats) {
             VStack(alignment: .leading, spacing: 14) {
                 CardHeader(symbol: "chart.bar.fill", title: "This week", trailing: "Stats")
-                RingsCard(summary: StatsSummary(activity: history.activity, range: .week, typingSpeed: typingSpeed), size: size)
+                RingsCard(summary: StatsSummary(activity: history.activity, range: .week, typingSpeed: typingSpeed), size: width == .regular ? 184 : 148)
             }
-            .card(fill: width == .regular)
+            .card()
             .contentShape(Rectangle())
         }
         .buttonStyle(CardPress())
@@ -97,8 +105,8 @@ struct HomeScreen: View {
     }
 
     @ViewBuilder private var actions: some View {
-        RecordCard(title: "Voice Note", detail: "Say it, keep it", symbol: "mic.fill", id: "home.note") { record(.note) }
-        RecordCard(title: "Meeting", detail: "Who said what", symbol: "person.2.fill", id: "home.meeting") { record(.meeting) }
+        RecordCard(title: "Voice Note", detail: "Record yourself and get the text", symbol: "mic.fill", id: "home.note") { record(.note) }
+        RecordCard(title: "Meeting", detail: "Record a meeting and get the text", symbol: "person.2.fill", id: "home.meeting") { record(.meeting) }
     }
 
     /// What is still missing before dictation works: the keyboard, the microphone, a speech model.
@@ -111,7 +119,7 @@ struct HomeScreen: View {
                     if onboarding.microphone == "Not requested" { Task { await onboarding.requestMicrophone() } } else { onboarding.openSettings() }
                 }
             }
-            if current?.status != .ready { setupRow("Speech model", "waveform", speechLine, id: "home.speech", showModels) }
+            if !models.speechReady { setupRow("Speech model", "waveform", speechLine, id: "home.speech", showModels) }
         }
         .labelReservedIconWidth(iconWidth)
         .card()
@@ -133,11 +141,13 @@ struct HomeScreen: View {
 
     private var speechLine: String {
         guard let current else { return "Loading" }
-        if models.downloading == current.id { return models.verifying ? "Checking" : "Downloading \(models.total > 0 ? Int(Double(models.progress) / Double(models.total) * 100) : 0)%" }
+        if models.downloading == current.id { return models.verifying ? "Verifying" : "Downloading \(models.total > 0 ? Int(Double(models.progress) / Double(models.total) * 100) : 0)%" }
         switch current.status {
-        case .needsVerification: return "Not checked"
+        // Downloaded, but no model is chosen.
+        case .ready: return "Choose"
+        case .needsVerification: return "Not verified"
         case .damaged: return "Damaged"
-        default: return "Get"
+        default: return "Download"
         }
     }
 }

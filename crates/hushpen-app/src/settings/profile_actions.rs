@@ -198,7 +198,7 @@ pub(in crate::settings) fn add_profile_row(page: &Page, cx: &mut App) -> AnyElem
                 ui::secondary(page.palette)
                     .flex_1()
                     .min_w_0()
-                    .child("Open up to two profiles to compare them."),
+                    .child("You can open two profiles at the same time."),
             )
             .child(ui::button(
                 page.palette,

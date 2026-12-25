@@ -128,7 +128,7 @@ impl Shortcuts {
             storage,
             platform,
             keys: None,
-            why_off: Some("Global keys are not running.".to_owned()),
+            why_off: Some("Shortcuts are not working right now.".to_owned()),
             values,
             failures: BTreeMap::new(),
             taken: BTreeSet::new(),
@@ -399,7 +399,7 @@ impl Shortcuts {
 
     pub fn why_off(&self) -> Option<&str> {
         if self.keys.as_ref().is_some_and(|keys| !keys.available()) {
-            Some("Global keys are not running. Retry in Settings > Permissions.")
+            Some("Shortcuts are not working right now. Open Settings > Permissions to fix it.")
         } else {
             self.why_off.as_deref()
         }
@@ -418,7 +418,7 @@ impl Shortcuts {
             return Err("Turn the shortcut on to change it.".to_owned());
         }
         let Some(keys) = self.keys.clone() else {
-            return Err("Global keys are not running.".to_owned());
+            return Err("Shortcuts are not working right now.".to_owned());
         };
         if self.recorder.is_some() {
             keys.stop_recording();

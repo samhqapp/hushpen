@@ -1,6 +1,8 @@
 package com.mandalsuraj.hushpen.data
 
 import android.content.SharedPreferences
+import com.mandalsuraj.hushpen.core.Model
+import com.mandalsuraj.hushpen.core.ModelStatus
 import com.mandalsuraj.hushpen.core.OnlineEndpoint
 
 class OnlineStore(private val preferences: SharedPreferences) {
@@ -35,6 +37,10 @@ fun OnlinePrefs.cleanupEndpoint() = takeIf { enabled && useForCleanup && baseUrl
 
 fun OnlinePrefs.missingModels(listed: List<String>) =
     if (listed.isEmpty()) emptyList() else listOf(speechModel, cleanupModel).filter { it.isNotBlank() && it !in listed }
+
+/** AI Cleanup is on, but nothing the keyboard can use does it. Android's own model works only while the app is on screen, so it does not count. */
+internal fun cleanupMissing(on: Boolean, models: List<Model>, chosen: String, remote: RemotePrefs, online: OnlinePrefs) =
+    on && models.isNotEmpty() && models.none { it.id == chosen && it.status == ModelStatus.READY } && remote.cleanupDesktop() == null && online.cleanupEndpoint() == null
 
 data class RemotePrefs(val enabled: Boolean = false, val speech: String = "", val cleanup: String = "") {
     fun speechDesktop() = speech.takeIf { enabled && it.isNotEmpty() }

@@ -121,11 +121,11 @@ fn section_text(kind: ModelKind) -> (&'static str, &'static str) {
     match kind {
         ModelKind::Speech => (
             "Speech to Text",
-            "Cohere Transcribe 2 Nano is the default. Parakeet TDT-CTC 110M is the small pick for English. Nemotron Unified types as you talk. Use Whisper for other languages or translation.",
+            "Turns your speech into text. Each model says which languages it supports and if it can translate.",
         ),
         ModelKind::Cleanup => (
             "Text cleanup",
-            "Fixes grammar and punctuation when AI cleanup is on. Choose the model in Settings.",
+            "Fixes grammar and punctuation when AI cleanup is on.",
         ),
         ModelKind::Voice => ("Text to Speech", "Reads text and files aloud."),
     }
@@ -326,7 +326,7 @@ fn server_notice(
             let models = models.clone();
             (
                 format!(
-                    "{name} did not answer. It may be asleep or offline. The list shows what {name} had last time."
+                    "{name} did not answer. It may be in sleep mode or switched off. The list shows the models {name} had when it last answered."
                 ),
                 Notice::Failure,
                 Some(
@@ -734,11 +734,13 @@ fn model_row(palette: Palette, models: &Entity<Models>, view: RowView, place: Pl
     let word =
         match view.busy {
             Some(busy) => Some((busy.to_owned(), palette.label_secondary)),
-            // The cleanup model AI cleanup uses is "In use"; a speech default has its badge instead.
+            // The model of AI cleanup is "Used for cleanup", of read aloud "In use"; a speech
+            // default has its badge instead.
             None => state_word(palette, view.state, view.default, view.updating).and_then(
                 |(text, tone)| match view.kind {
                     ModelKind::Speech if text == "Default" => None,
                     ModelKind::Speech => Some((text, tone)),
+                    ModelKind::Cleanup => Some((text.replace("Default", "Used for cleanup"), tone)),
                     _ => Some((text.replace("Default", "In use"), tone)),
                 },
             ),
@@ -985,7 +987,7 @@ pub(super) fn state_word(
         ModelState::Verifying => Some(("Checking".to_owned(), palette.label_secondary)),
         ModelState::Ready if default => Some(("Default".to_owned(), palette.label_secondary)),
         ModelState::Ready => None,
-        ModelState::Failed => Some(("Failed verification".to_owned(), palette.error)),
+        ModelState::Failed => Some(("File damaged".to_owned(), palette.error)),
     }
 }
 
@@ -1057,12 +1059,19 @@ fn button(
                 if models.remote().is_some() {
                     return;
                 }
-                let _ = match action {
+                let done = match action {
                     Action::Download => models.download(&id, cx),
                     Action::Cancel => models.cancel(&id, cx),
                     Action::SetDefault => models.select(&id, cx),
                     Action::Delete => models.delete(&id, cx),
                 };
+                // A refused download has set its own notice.
+                if let Err(error) = done
+                    && models.notice().is_none()
+                {
+                    models.set_notice("MODEL_ACTION_FAILED", error);
+                    cx.notify();
+                }
             });
         }
     };

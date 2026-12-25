@@ -17,7 +17,6 @@ const ACCEPTED: &[u8] = b"hushpen-ready-v1";
 const RUNTIME_IDLE: Duration = Duration::from_secs(15);
 const IO_POLL: Duration = Duration::from_millis(50);
 const PREAUTH_TIMEOUT: Duration = Duration::from_secs(5);
-const COMPARISON_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Shared by a service so an unfinished OS lookup cannot collect more lookup threads.
 #[derive(Clone, Default)]
@@ -125,7 +124,6 @@ enum ClientPairing<'a> {
     Bootstrap(&'a PairOffer),
     Code(&'a str),
     Qr(&'a QrPayload),
-    Nearby(&'a str),
 }
 
 /// A bounded encrypted byte stream. Protocol frames are unchanged inside it.
@@ -195,9 +193,7 @@ impl RemoteStream {
         let method = pairing
             .map(ClientPairing::Bootstrap)
             .unwrap_or(ClientPairing::Trusted(pinned_server));
-        Self::connect_with(address, identity, method, timeout, resolver, |_, _| {
-            Ok(false)
-        })
+        Self::connect_with(address, identity, method, timeout, resolver)
     }
 
     pub fn connect_qr(
@@ -207,14 +203,7 @@ impl RemoteStream {
         timeout: Duration,
         resolver: &Resolver,
     ) -> io::Result<Session> {
-        Self::connect_with(
-            address,
-            identity,
-            ClientPairing::Qr(qr),
-            timeout,
-            resolver,
-            |_, _| Ok(false),
-        )
+        Self::connect_with(address, identity, ClientPairing::Qr(qr), timeout, resolver)
     }
 
     pub fn connect_code(
@@ -230,47 +219,6 @@ impl RemoteStream {
             ClientPairing::Code(code),
             timeout,
             resolver,
-            |_, _| Ok(false),
-        )
-    }
-
-    /// The callback waits for the local user to compare and approve the number.
-    pub fn connect_nearby(
-        address: impl ToSocketAddrs + ToString + Send + 'static,
-        identity: &Identity,
-        timeout: Duration,
-        resolver: &Resolver,
-        confirm: impl FnOnce(&str, &str) -> io::Result<bool>,
-    ) -> io::Result<Session> {
-        let key = identity.public();
-        let short_key: String = key[..6].iter().map(|byte| format!("{byte:02x}")).collect();
-        Self::connect_nearby_named(
-            address,
-            identity,
-            &format!("Device {short_key}"),
-            timeout,
-            resolver,
-            confirm,
-        )
-    }
-
-    /// Sends the validated local name in the protected handshake before comparing numbers.
-    pub fn connect_nearby_named(
-        address: impl ToSocketAddrs + ToString + Send + 'static,
-        identity: &Identity,
-        name: &str,
-        timeout: Duration,
-        resolver: &Resolver,
-        confirm: impl FnOnce(&str, &str) -> io::Result<bool>,
-    ) -> io::Result<Session> {
-        crate::enrollment::validate_name(name)?;
-        Self::connect_with(
-            address,
-            identity,
-            ClientPairing::Nearby(name),
-            timeout,
-            resolver,
-            confirm,
         )
     }
 
@@ -280,9 +228,7 @@ impl RemoteStream {
         method: ClientPairing<'_>,
         timeout: Duration,
         resolver: &Resolver,
-        confirm: impl FnOnce(&str, &str) -> io::Result<bool>,
     ) -> io::Result<Session> {
-        let nearby_payload;
         let (pin, payload) = match method {
             ClientPairing::Trusted(key) => (Some(key), &[][..]),
             ClientPairing::Bootstrap(offer) => {
@@ -296,12 +242,8 @@ impl RemoteStream {
                 (Some(qr.public_key), pairing::QR)
             }
             ClientPairing::Code(_) => (None, pairing::TYPED),
-            ClientPairing::Nearby(name) => {
-                nearby_payload = [pairing::NEARBY, b"\0", name.as_bytes()].concat();
-                (None, nearby_payload.as_slice())
-            }
         };
-        let mut deadline = Instant::now()
+        let deadline = Instant::now()
             .checked_add(timeout.min(PREAUTH_TIMEOUT))
             .ok_or_else(|| invalid("invalid connection timeout"))?;
         let mut last_error = invalid("no device address");
@@ -338,7 +280,7 @@ impl RemoteStream {
         let paired = !payload.is_empty();
         let computer_name = if paired {
             let name = String::from_utf8(name).map_err(|_| invalid("invalid computer name"))?;
-            crate::enrollment::validate_name(&name)?;
+            crate::validate_name(&name)?;
             Some(name)
         } else {
             None
@@ -352,30 +294,17 @@ impl RemoteStream {
         );
         let control = RemoteControl::handshake(&socket)?;
         let mut stream = Self::from_handshake(socket, control, noise, timeout, deadline)?;
-        let accepted = match method {
-            ClientPairing::Trusted(_) => true,
+        match method {
+            ClientPairing::Trusted(_) => {}
             ClientPairing::Bootstrap(offer) => {
                 pairing::pake(&mut stream, &context, offer.code(), false)?;
-                true
             }
-            ClientPairing::Code(code) => {
-                pairing::pake(&mut stream, &context, code, false)?;
-                true
-            }
-            ClientPairing::Qr(qr) => {
-                pairing::qr_client(&mut stream, &context, qr)?;
-                true
-            }
-            ClientPairing::Nearby(_) => {
-                let number = pairing::nearby(&mut stream, &context, false)?;
-                remaining(deadline)?;
-                deadline = stream.comparison_deadline(timeout)?;
-                confirm(&number, computer_name.as_deref().unwrap_or_default())?
-            }
-        };
+            ClientPairing::Code(code) => pairing::pake(&mut stream, &context, code, false)?,
+            ClientPairing::Qr(qr) => pairing::qr_client(&mut stream, &context, qr)?,
+        }
         if paired {
             remaining(deadline)?;
-            pairing::confirm(&mut stream, accepted)?;
+            pairing::confirm(&mut stream)?;
         }
         let mut answer = [0; ACCEPTED.len()];
         stream.read_exact(&mut answer)?;
@@ -405,60 +334,14 @@ impl RemoteStream {
 
     /// Saves a new peer's key before the peer receives its pairing receipt.
     pub fn accept_with(
-        socket: TcpStream,
-        identity: &Identity,
-        pinned_clients: &[[u8; 32]],
-        pairing: Option<&mut PairOffer>,
-        timeout: Duration,
-        on_pair: impl FnOnce([u8; 32]) -> io::Result<()>,
-    ) -> io::Result<Session> {
-        Self::accept_pairing_with(
-            socket,
-            identity,
-            pinned_clients,
-            pairing,
-            timeout,
-            |_, _| Ok(false),
-            on_pair,
-        )
-    }
-
-    /// Nearby trust requires a local approval and an authenticated approval from the peer.
-    pub fn accept_pairing_with(
-        socket: TcpStream,
-        identity: &Identity,
-        pinned_clients: &[[u8; 32]],
-        pairing: Option<&mut PairOffer>,
-        timeout: Duration,
-        confirm: impl FnOnce(&str, &str) -> io::Result<bool>,
-        on_pair: impl FnOnce([u8; 32]) -> io::Result<()>,
-    ) -> io::Result<Session> {
-        let name = pairing
-            .as_ref()
-            .and_then(|offer| offer.window().name().ok())
-            .unwrap_or_default();
-        Self::accept_pairing_peer_with(
-            socket,
-            identity,
-            pinned_clients,
-            pairing,
-            timeout,
-            |number, _, _| confirm(number, &name),
-            on_pair,
-        )
-    }
-
-    /// Exposes the connecting peer's protected name and static key for local approval.
-    pub fn accept_pairing_peer_with(
         mut socket: TcpStream,
         identity: &Identity,
         pinned_clients: &[[u8; 32]],
         mut pairing: Option<&mut PairOffer>,
         timeout: Duration,
-        confirm: impl FnOnce(&str, &str, &[u8; 32]) -> io::Result<bool>,
         on_pair: impl FnOnce([u8; 32]) -> io::Result<()>,
     ) -> io::Result<Session> {
-        let mut deadline = Instant::now()
+        let deadline = Instant::now()
             .checked_add(timeout.min(PREAUTH_TIMEOUT))
             .ok_or_else(|| invalid("invalid connection timeout"))?;
         configure(&socket, timeout.min(PREAUTH_TIMEOUT))?;
@@ -507,35 +390,19 @@ impl RemoteStream {
             }
             let window = offer.window();
             let result = (|| {
-                let accepted = match payload.as_slice() {
+                match payload.as_slice() {
                     pairing::TYPED => {
                         offer.begin_attempt()?;
                         pairing::pake(&mut stream, &context, offer.code(), true)?;
-                        true
                     }
                     pairing::QR => {
                         offer.begin_attempt()?;
                         pairing::qr_server(&mut stream, &context, offer)?;
-                        true
-                    }
-                    payload if payload.starts_with(pairing::NEARBY) => {
-                        offer.check()?;
-                        let peer_name = payload
-                            .strip_prefix(pairing::NEARBY)
-                            .and_then(|name| name.strip_prefix(b"\0"))
-                            .ok_or_else(denied)?;
-                        let peer_name = std::str::from_utf8(peer_name)
-                            .map_err(|_| invalid("invalid peer name"))?;
-                        crate::enrollment::validate_name(peer_name)?;
-                        let number = pairing::nearby(&mut stream, &context, true)?;
-                        remaining(deadline)?;
-                        deadline = stream.comparison_deadline(timeout)?;
-                        confirm(&number, peer_name, &peer_key)?
                     }
                     _ => return Err(denied()),
-                };
+                }
                 remaining(deadline)?;
-                pairing::confirm(&mut stream, accepted)?;
+                pairing::confirm(&mut stream)?;
                 remaining(deadline)?;
                 offer.consume()?;
                 window.save(|| on_pair(peer_key))
@@ -604,16 +471,6 @@ impl RemoteStream {
         self.writer.socket.set_write_timeout(Some(packet_timeout))?;
         self.reader.deadline = None;
         Ok(())
-    }
-
-    fn comparison_deadline(&mut self, timeout: Duration) -> io::Result<Instant> {
-        let timeout = timeout.min(COMPARISON_TIMEOUT);
-        let deadline = Instant::now()
-            .checked_add(timeout)
-            .ok_or_else(|| invalid("invalid comparison timeout"))?;
-        self.writer.socket.set_write_timeout(Some(timeout))?;
-        self.reader.deadline = Some(deadline);
-        Ok(deadline)
     }
 
     /// Only selected worker sessions can wait without an idle deadline.
@@ -1208,228 +1065,7 @@ mod tests {
     }
 
     #[test]
-    fn nearby_pairing_compares_the_same_number_and_requires_both_approvals() {
-        for (computer_approves, phone_approves) in
-            [(true, true), (true, false), (false, true), (false, false)]
-        {
-            let server = Identity::generate().unwrap();
-            let client = Identity::generate().unwrap();
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let address = listener.local_addr().unwrap();
-            let mut offer = PairOffer::new(
-                "127.0.0.1".into(),
-                address.port(),
-                server.public(),
-                crate::pairing::now().unwrap() + 60,
-            )
-            .unwrap();
-            offer.open_window("My computer").unwrap();
-            let phone_key = client.public();
-            let (sender, receiver) = mpsc::sync_channel(1);
-            let saved = Arc::new(AtomicBool::new(false));
-            let saved_by_server = Arc::clone(&saved);
-            let host = thread::spawn(move || {
-                let (socket, _) = listener.accept().unwrap();
-                let mut result = RemoteStream::accept_pairing_peer_with(
-                    socket,
-                    &server,
-                    &[],
-                    Some(&mut offer),
-                    TIMEOUT,
-                    |number, name, key| {
-                        assert_eq!(name, "My phone");
-                        assert_eq!(*key, phone_key);
-                        sender.send(number.to_owned()).unwrap();
-                        Ok(computer_approves)
-                    },
-                    |_| {
-                        saved_by_server.store(true, Ordering::Release);
-                        Ok(())
-                    },
-                );
-                assert_eq!(result.is_ok(), computer_approves && phone_approves);
-                if result.is_err() {
-                    assert_eq!(offer.tries_left(), 3);
-                }
-                if let Ok(session) = &mut result {
-                    offer.close_window();
-                    let mut payload = [0; 4];
-                    session.stream.read_exact(&mut payload).unwrap();
-                    assert_eq!(&payload, b"ping");
-                }
-            });
-            let mut phone_number = String::new();
-            let mut result = RemoteStream::connect_nearby_named(
-                address,
-                &client,
-                "My phone",
-                TIMEOUT,
-                &Resolver::default(),
-                |number, name| {
-                    assert_eq!(name, "My computer");
-                    phone_number = number.to_owned();
-                    Ok(phone_approves)
-                },
-            );
-            assert_eq!(result.is_ok(), computer_approves && phone_approves);
-            assert_eq!(phone_number, receiver.recv_timeout(TIMEOUT).unwrap());
-            assert_eq!(phone_number.len(), 6);
-            if let Ok(session) = &mut result {
-                session.stream.write_all(b"ping").unwrap();
-            }
-            host.join().unwrap();
-            assert_eq!(
-                saved.load(Ordering::Acquire),
-                computer_approves && phone_approves
-            );
-        }
-    }
-
-    #[test]
-    fn nearby_rejects_missing_or_invalid_peer_names_without_spending_code_tries() {
-        let server = Identity::generate().unwrap();
-        let client = Identity::generate().unwrap();
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        let mut offer = PairOffer::new(
-            "127.0.0.1".into(),
-            address.port(),
-            server.public(),
-            crate::pairing::now().unwrap() + 60,
-        )
-        .unwrap();
-        offer.open_window("Computer").unwrap();
-        let host = thread::spawn(move || {
-            for _ in 0..4 {
-                let (socket, _) = listener.accept().unwrap();
-                assert!(
-                    RemoteStream::accept_pairing_peer_with(
-                        socket,
-                        &server,
-                        &[],
-                        Some(&mut offer),
-                        TIMEOUT,
-                        |_, _, _| panic!("invalid names must not reach comparison"),
-                        |_| panic!("invalid names must not save trust"),
-                    )
-                    .is_err()
-                );
-                assert_eq!(offer.tries_left(), 3);
-            }
-        });
-        for payload in [
-            &b"nearby-v2"[..],
-            b"nearby-v2\0",
-            b"nearby-v2\0\n",
-            b"nearby-v2\0\xff",
-        ] {
-            let mut socket = TcpStream::connect(address).unwrap();
-            configure(&socket, TIMEOUT).unwrap();
-            let deadline = Instant::now() + TIMEOUT;
-            let mut noise = builder()
-                .unwrap()
-                .local_private_key(&client.private)
-                .unwrap()
-                .build_initiator()
-                .unwrap();
-            send_handshake(&mut socket, &mut noise, &[], deadline, None).unwrap();
-            receive_handshake(&mut socket, &mut noise, deadline, None).unwrap();
-            send_handshake(&mut socket, &mut noise, payload, deadline, None).unwrap();
-        }
-        host.join().unwrap();
-    }
-
-    #[test]
-    fn nearby_number_comparison_outlives_the_preauth_deadline() {
-        let server = Identity::generate().unwrap();
-        let client = Identity::generate().unwrap();
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        let mut offer = PairOffer::new(
-            "127.0.0.1".into(),
-            address.port(),
-            server.public(),
-            crate::pairing::now().unwrap() + 60,
-        )
-        .unwrap();
-        offer.open_window("Computer").unwrap();
-        let timeout = Duration::from_secs(7);
-        let host = thread::spawn(move || {
-            let (socket, _) = listener.accept().unwrap();
-            RemoteStream::accept_pairing_peer_with(
-                socket,
-                &server,
-                &[],
-                Some(&mut offer),
-                timeout,
-                |_, _, _| {
-                    thread::sleep(PREAUTH_TIMEOUT + Duration::from_millis(100));
-                    Ok(true)
-                },
-                |_| Ok(()),
-            )
-            .unwrap();
-        });
-        RemoteStream::connect_nearby_named(
-            address,
-            &client,
-            "Phone",
-            timeout,
-            &Resolver::default(),
-            |_, _| Ok(true),
-        )
-        .unwrap();
-        host.join().unwrap();
-    }
-
-    #[test]
-    fn closing_the_window_during_number_confirmation_cannot_save_trust() {
-        let server = Identity::generate().unwrap();
-        let client = Identity::generate().unwrap();
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        let mut offer = PairOffer::new(
-            "127.0.0.1".into(),
-            address.port(),
-            server.public(),
-            crate::pairing::now().unwrap() + 60,
-        )
-        .unwrap();
-        offer.open_window("Closing computer").unwrap();
-        let window = offer.window();
-        let host = thread::spawn(move || {
-            let (socket, _) = listener.accept().unwrap();
-            assert!(
-                RemoteStream::accept_pairing_with(
-                    socket,
-                    &server,
-                    &[],
-                    Some(&mut offer),
-                    TIMEOUT,
-                    |_, _| {
-                        window.close();
-                        Ok(true)
-                    },
-                    |_| panic!("a closed window must not save trust")
-                )
-                .is_err()
-            );
-        });
-        assert!(
-            RemoteStream::connect_nearby(
-                address,
-                &client,
-                TIMEOUT,
-                &Resolver::default(),
-                |_, _| Ok(true)
-            )
-            .is_err()
-        );
-        host.join().unwrap();
-    }
-
-    #[test]
-    fn a_silent_preauth_peer_cannot_use_the_long_comparison_timeout() {
+    fn a_silent_preauth_peer_cannot_use_a_longer_timeout() {
         let server = Identity::generate().unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
@@ -1445,13 +1081,12 @@ mod tests {
         let host = thread::spawn(move || {
             let (socket, _) = listener.accept().unwrap();
             let started = Instant::now();
-            let result = RemoteStream::accept_pairing_peer_with(
+            let result = RemoteStream::accept_with(
                 socket,
                 &server,
                 &[],
                 Some(&mut offer),
                 Duration::from_secs(60),
-                |_, _, _| panic!("a silent peer cannot reach comparison"),
                 |_| panic!("a silent peer cannot save trust"),
             );
             completed
@@ -1508,90 +1143,6 @@ mod tests {
         assert!(result.recv_timeout(Duration::from_secs(3)).unwrap());
         assert!(closing.elapsed() < Duration::from_secs(3));
         host.join().unwrap();
-    }
-
-    #[test]
-    fn a_delayed_number_approval_cannot_save_trust_after_the_deadline() {
-        use sha2::{Digest, Sha256};
-
-        let server = Identity::generate().unwrap();
-        let client = Identity::generate().unwrap();
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        let mut offer = PairOffer::new(
-            "127.0.0.1".into(),
-            address.port(),
-            server.public(),
-            crate::pairing::now().unwrap() + 60,
-        )
-        .unwrap();
-        offer.open_window("Computer").unwrap();
-        let saved = Arc::new(AtomicBool::new(false));
-        let saved_by_server = Arc::clone(&saved);
-        let (completed, result) = mpsc::sync_channel(1);
-        let (comparing, comparison) = mpsc::sync_channel(1);
-        let host = thread::spawn(move || {
-            let (socket, _) = listener.accept().unwrap();
-            let accepted = RemoteStream::accept_pairing_with(
-                socket,
-                &server,
-                &[],
-                Some(&mut offer),
-                Duration::from_millis(200),
-                |_, _| {
-                    comparing.send(()).unwrap();
-                    thread::sleep(Duration::from_millis(300));
-                    Ok(true)
-                },
-                |_| {
-                    saved_by_server.store(true, Ordering::Release);
-                    Ok(())
-                },
-            );
-            completed.send(accepted.is_err()).unwrap();
-        });
-        let started = Instant::now();
-        let deadline = started + TIMEOUT;
-        let mut socket = TcpStream::connect_timeout(&address, TIMEOUT).unwrap();
-        configure(&socket, TIMEOUT).unwrap();
-        let mut noise = builder()
-            .unwrap()
-            .local_private_key(&client.private)
-            .unwrap()
-            .build_initiator()
-            .unwrap();
-        send_handshake(&mut socket, &mut noise, &[], deadline, None).unwrap();
-        let name = receive_handshake(&mut socket, &mut noise, deadline, None).unwrap();
-        send_handshake(&mut socket, &mut noise, b"nearby-v2\0Phone", deadline, None).unwrap();
-        let context = pairing::context(
-            &peer_key(&noise).unwrap(),
-            &client.public(),
-            std::str::from_utf8(&name).unwrap(),
-            noise.get_handshake_hash(),
-        );
-        let control = RemoteControl::handshake(&socket).unwrap();
-        let mut stream =
-            RemoteStream::from_handshake(socket, control, noise, TIMEOUT, deadline).unwrap();
-        let nonce = [42; 32];
-        let mut commitment = Sha256::new();
-        for part in [b"commit".as_slice(), &context, b"phone", &nonce] {
-            commitment.update((part.len() as u64).to_be_bytes());
-            commitment.update(part);
-        }
-        stream.write_all(&commitment.finalize()).unwrap();
-        let mut peer_commitment = [0; 32];
-        stream.read_exact(&mut peer_commitment).unwrap();
-        // One encrypted packet leaves approval buffered while the computer waits for its user.
-        let mut reveal_and_approval = nonce.to_vec();
-        reveal_and_approval.push(1);
-        stream.write_all(&reveal_and_approval).unwrap();
-        let mut peer_nonce = [0; 32];
-        stream.read_exact(&mut peer_nonce).unwrap();
-        comparison.recv_timeout(TIMEOUT).unwrap();
-        assert!(result.recv_timeout(TIMEOUT).unwrap());
-        assert!(started.elapsed() < TIMEOUT);
-        host.join().unwrap();
-        assert!(!saved.load(Ordering::Acquire));
     }
 
     #[test]

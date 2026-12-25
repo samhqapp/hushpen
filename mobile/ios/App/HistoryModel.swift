@@ -67,6 +67,9 @@ final class HistoryModel {
         await refresh()
     }
 
+    /// Whether "Keep History" of `days` can delete dictations that `current` keeps. Zero keeps everything.
+    nonisolated static func deletesMore(_ days: Int, than current: Int) -> Bool { days > 0 && (current == 0 || days < current) }
+
     /// "Keep History": removes what is older than `days`. Zero keeps everything.
     func prune(keepingDays days: Int, now: Date = Date()) async {
         guard days > 0, let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: now) else { return }

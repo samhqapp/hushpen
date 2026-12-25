@@ -78,6 +78,10 @@ libloading = "=0.8.9"
 # The voice worker runs its unknown-word model on the ONNX Runtime library sherpa-onnx ships,
 # opened at run time (no download, no build-time binaries).
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic"] }
+# The Phonon voice model: a Rust runtime that needs no library beside the worker.
+ptts = { version = "=0.10.1", default-features = false, features = ["hf"] }
+# The tensor crate of ptts, for its thread count (version already locked by ptts).
+xn = "=0.2.16"
 
 # Audio.
 cpal = "=0.18.2"
@@ -164,6 +168,12 @@ all = { level = "warn", priority = -1 }
 dbg_macro = "warn"
 todo = "warn"
 unimplemented = "warn"
+
+# A dependency of ptts. Its fp16 instructions sit in small functions that must be inlined into the
+# ones built for fp16, so an ARM build without optimization stops with "instruction requires:
+# fullfp16".
+[profile.dev.package.xn-gemm-f16]
+opt-level = 3
 
 [profile.release]
 lto = "thin"

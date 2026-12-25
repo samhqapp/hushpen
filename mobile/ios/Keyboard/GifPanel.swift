@@ -10,7 +10,8 @@ struct GifPanel: View {
         let row = model.metrics.board == .phone || model.metrics.board == .phoneWide ? model.metrics.row : 60
         VStack(spacing: 0) {
             Group {
-                if !model.gifsAllowed { offer } else if model.gifs.gifs.isEmpty, let problem = model.gifs.problem { trouble(problem) }
+                if !model.fullAccess { note("GIF search needs Full Access: \(KeyboardSetting.accessPath).").multilineTextAlignment(.center).padding(.horizontal, 16) }
+                else if !model.gifsAllowed { offer } else if model.gifs.gifs.isEmpty, let problem = model.gifs.problem { trouble(problem) }
                 else if model.gifs.gifs.isEmpty, !model.gifs.loading, !model.gifs.words.isEmpty { note("No GIFs Found") }
                 else { grid }
             }
@@ -88,7 +89,7 @@ struct GifStrip: View {
     var body: some View {
         ZStack {
             if model.gifs.gifs.isEmpty, !model.gifs.loading {
-                Text(model.gifs.problem ?? "No GIFs Found").font(.system(size: 15)).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 16)
+                Text(model.fullAccess ? model.gifs.problem ?? "No GIFs Found" : "GIF search needs Full Access: \(KeyboardSetting.accessPath).").font(.system(size: 15)).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 16)
             } else {
                 ScrollView(.horizontal) {
                     LazyHStack(spacing: 4) {

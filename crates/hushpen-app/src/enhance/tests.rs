@@ -186,6 +186,7 @@ fn rig(cx: &mut TestAppContext, ear: Ear) -> Rig {
     };
     render(cx, &rig);
     click(cx, &rig, "sidebar.settings.audio");
+    click(cx, &rig, "settings.advanced.rows.toggle");
     rig
 }
 
@@ -248,11 +249,11 @@ fn the_row_offers_off_auto_and_custom_and_starts_on_auto(cx: &mut TestAppContext
     let rig = rig(cx, Ear::Same);
     assert_eq!(
         label(cx, &rig, "settings.audio.enhance.row.title"),
-        "Audio enhance"
+        "Clearer speech"
     );
     assert_eq!(
         label(cx, &rig, "settings.audio.enhance.row.detail"),
-        "Makes speech clearer for the transcript."
+        "Adjusts the recording so the speech model hears you better."
     );
     assert!(selected(cx, &rig, "settings.audio.enhance.auto"));
     assert!(!present(cx, &rig, "settings.audio.enhance.adjust"));
@@ -269,7 +270,7 @@ fn picking_custom_opens_the_sheet_and_esc_gives_focus_back(cx: &mut TestAppConte
     assert_eq!(rig.storage.settings.get(MODE), Some(json!("custom")));
     assert!(present(cx, &rig, "enhance.sheet"));
     assert!(focused(cx, &rig, "enhance.done"), "Done takes focus");
-    assert_eq!(label(cx, &rig, "enhance.sheet.title"), "Audio enhance");
+    assert_eq!(label(cx, &rig, "enhance.sheet.title"), "Clearer speech");
     assert_eq!(label(cx, &rig, "enhance.lowCut.value"), "80 Hz");
     assert_eq!(label(cx, &rig, "enhance.bass.value"), "-6 dB");
     assert_eq!(label(cx, &rig, "enhance.treble.value"), "0 dB");
@@ -347,7 +348,7 @@ fn a_take_is_kept_raw_on_disk_and_plays_with_the_current_values(cx: &mut TestApp
     assert!((peak - 0.25).abs() < 0.01, "kept as recorded, peak {peak}");
     assert_eq!(
         label(cx, &rig, "enhance.sample.detail"),
-        "2 s, plays with the values below"
+        "2 s recorded. Play it to hear the settings below."
     );
     click(cx, &rig, "enhance.play");
     assert_eq!(state(cx, &rig)["playing"], "sample");
@@ -433,7 +434,7 @@ fn when_every_setting_scores_the_same_auto_stays(cx: &mut TestAppContext) {
     assert_eq!(state(cx, &rig)["find"]["all_same"], true);
     assert_eq!(
         label(cx, &rig, "enhance.notice"),
-        "Every setting got the same words right, so Auto stays."
+        "Every setting gave the same result, so Hushpen keeps Auto."
     );
     assert_eq!(
         rig.storage.settings.get(MODE),

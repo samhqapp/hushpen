@@ -155,6 +155,25 @@ final class NoteTests: XCTestCase {
         XCTAssertTrue(try NotesModel(repository: repository).notes.isEmpty)
     }
 
+    func testOnlyAFinishedNoteWithItsRecordingIsTranscribedAgain() async throws {
+        let repository = try await Task.detached { [folder = folder!] in try PhoneRepository(data: folder) }.value
+        defer { repository.engine.shutdown(); repository.localCleanup.shutdown() }
+        let store = try NoteStore(data: folder)
+        var meeting = Note(kind: .meeting, state: .done), noAudio = Note(text: "Buy milk")
+        meeting.seconds = 2
+        meeting.parts = [.init(start: 0, end: 2, text: "Hello")]
+        noAudio.title = "Shop"
+        try store.save(meeting)
+        try store.save(noAudio)
+        try write(tone: 2, silence: 0, to: store.recording(meeting.id))
+        let notes = try NotesModel(repository: repository)
+        notes.transcribeAgain(meeting.id)
+        XCTAssertEqual(notes.note(meeting.id)?.state, .waiting)
+        XCTAssertEqual(notes.note(meeting.id)?.parts, [])
+        notes.transcribeAgain(noAudio.id)
+        XCTAssertEqual(notes.note(noAudio.id)?.text, "Buy milk", "a text without a recording is never thrown away")
+    }
+
     private func write(tone: Double, silence: Double, to url: URL) throws {
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
         let count = AVAudioFrameCount((tone + silence) * 16_000)

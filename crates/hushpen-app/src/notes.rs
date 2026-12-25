@@ -13,13 +13,20 @@ use crate::hook;
 use crate::meetings::Meetings;
 use crate::storage::Storage;
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::{App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Window};
+use gpui_kit::{
+    App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Window,
+};
 use hushpen_core::flow_bar::clock;
 use hushpen_store::history::{Segment, now_ms};
 use hushpen_store::meeting::{self, Meeting, Speaker, Turn};
 use hushpen_store::note::{self, Note, Stored};
 use serde_json::{Value, json};
 use std::rc::Rc;
+
+/// Asks the window for Models, where the speech model is downloaded.
+pub struct OpenModels;
+
+impl EventEmitter<OpenModels> for Notes {}
 
 /// The most notes in the list. The search finds the older ones.
 const MOST: usize = 200;
@@ -69,7 +76,8 @@ pub struct Focus {
     pub back: FocusHandle,
     pub copy: FocusHandle,
     pub delete: FocusHandle,
-    pub retry: FocusHandle,
+    /// The button beside what an open meeting waits for.
+    pub next: FocusHandle,
     pub confirm: FocusHandle,
     pub cancel: FocusHandle,
 }
@@ -132,7 +140,7 @@ impl Notes {
             back: handle(cx),
             copy: handle(cx),
             delete: handle(cx),
-            retry: handle(cx),
+            next: handle(cx),
             confirm: handle(cx),
             cancel: handle(cx),
         };
@@ -495,6 +503,12 @@ impl Notes {
 
     pub fn record_meeting(&mut self, cx: &mut Context<Self>) {
         self.meetings.update(cx, |meetings, cx| meetings.toggle(cx));
+    }
+
+    /// Whether a dictation can become a note by its first words.
+    fn detects(&self) -> bool {
+        let stored = self.storage.settings.get(crate::controller::NOTES_SETTING);
+        stored.is_none_or(|level| level.as_str() != Some("off"))
     }
 
     pub fn retry(&mut self, cx: &mut Context<Self>) {

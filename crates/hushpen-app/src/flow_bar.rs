@@ -31,6 +31,7 @@ use hushpen_core::dictation::{AppEvent, State};
 use hushpen_core::flow_bar::{
     Ask, BarState, Display, Drag, Input, Release, Spot, place, state_for,
 };
+use hushpen_core::onboarding::KeyGate;
 use hushpen_core::os::Os;
 use hushpen_platform::window::{Pointer, WindowHandle};
 use motion::{Mode, Motion};
@@ -84,6 +85,9 @@ pub type SharedHost = Rc<RefCell<Box<dyn Host>>>;
 /// Opens the transcript of a saved row on the main window.
 pub type OpenHistory = Rc<dyn Fn(&str, &mut App)>;
 
+/// Opens the Models page on the main window.
+pub type OpenModels = Rc<dyn Fn(&mut App)>;
+
 type PointerSource = Rc<dyn Fn(WindowHandle) -> Option<Pointer>>;
 
 #[derive(Debug, Clone, Copy)]
@@ -102,6 +106,7 @@ pub struct FlowBar {
     clock: Rc<dyn Fn() -> u64>,
     pointer: PointerSource,
     open_history: Option<OpenHistory>,
+    open_models: Option<OpenModels>,
     /// Off in tests and with Reduce Motion: every change shows at once.
     animate: bool,
     motion: Motion,
@@ -148,6 +153,7 @@ impl FlowBar {
             clock: Rc::new(monotonic_ms),
             pointer: Rc::new(hushpen_platform::window::pointer),
             open_history: None,
+            open_models: None,
             animate: true,
             motion: Motion::default(),
             display: Display::default(),
@@ -195,6 +201,11 @@ impl FlowBar {
     /// What "Open history" does: it gets the id of the newest saved row.
     pub fn on_open_history(&mut self, open: OpenHistory) {
         self.open_history = Some(open);
+    }
+
+    /// Shows the main window on Models, for a start that needs a speech model.
+    pub fn on_open_models(&mut self, open: OpenModels) {
+        self.open_models = Some(open);
     }
 
     pub fn props(&self) -> &Props {
@@ -565,8 +576,23 @@ impl FlowBar {
 
     /// Starts a dictation, or stops the one that runs: a click on the bar, or the tray entry. A
     /// start that preflight refuses shows its reason on the bar.
+    ///
+    /// Without a speech model the main window opens on Models too: the reason names that screen,
+    /// and the bar can be off. Before the setup is finished the window opens on the setup.
     pub fn toggle(&mut self, cx: &mut Context<Self>) {
-        self.send(AppEvent::FlowBarClick, cx);
+        let refused = self.send(AppEvent::FlowBarClick, cx);
+        if refused && self.controller.read(cx).gate() == KeyGate::Closed {
+            crate::main_window::show(cx);
+            return;
+        }
+        let blocker = self.controller.read(cx).blocker(cx);
+        if refused
+            && blocker.is_some_and(|blocker| blocker.models_link)
+            && let Some(open) = self.open_models.clone()
+        {
+            // The main window reads state that this update holds, so it runs after the update.
+            cx.defer(move |cx| open(cx));
+        }
     }
 
     /// The tick: the words go in, as when the hold key comes up.
@@ -592,14 +618,17 @@ impl FlowBar {
         cx.notify();
     }
 
-    fn send(&mut self, event: AppEvent, cx: &mut Context<Self>) {
+    /// Whether the controller refused the event; the bar shows why.
+    fn send(&mut self, event: AppEvent, cx: &mut Context<Self>) -> bool {
         let result = self
             .controller
             .update(cx, |controller, cx| controller.dispatch(event, cx));
+        let refused = result.is_err();
         if let Err(reason) = result {
             self.display.refuse(reason, (self.clock)());
         }
         cx.notify();
+        refused
     }
 
     /// The "Open history" button of a failure.

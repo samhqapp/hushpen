@@ -6,7 +6,7 @@ internal val ToolbarItem.label: String
     get() = when (this) {
         ToolbarItem.Clipboard -> "Clipboard"
         ToolbarItem.Undo -> "Undo"
-        ToolbarItem.Presets -> "Cleanup Presets"
+        ToolbarItem.Presets -> "Cleanup Preset"
         ToolbarItem.Language -> "Language"
         ToolbarItem.PasteLast -> "Paste Last Dictation"
         ToolbarItem.ReadAloud -> "Read Aloud"
@@ -17,7 +17,6 @@ internal val ToolbarItem.label: String
 /** The same name in one or two short words, for the tray in the quick settings. */
 internal val ToolbarItem.short: String
     get() = when (this) {
-        ToolbarItem.Presets -> "Presets"
         ToolbarItem.PasteLast -> "Paste Last"
         ToolbarItem.Edit -> "Edit"
         ToolbarItem.KeyboardPicker -> "Keyboards"

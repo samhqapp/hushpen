@@ -40,15 +40,12 @@ use hushpen_core::os::Os;
 use hushpen_core::remote::manage::{
     HostGpu, HostStatus, InMemory, MemoryState, Networks, RunOn, ShareStatus,
 };
-use hushpen_core::remote::{
-    Device, DeviceKind, Health, ONLINE, Probe, Serves, UnloadRule, remote_hosts,
-};
+use hushpen_core::remote::{Device, Health, ONLINE, Probe, Serves, UnloadRule, remote_hosts};
 use hushpen_core::shortcut::{Bindings, Combo, Conflict, Platform};
 use hushpen_core::update::{Offer, Version};
 use hushpen_engine::{
     Failure, ImportProgress, JobOutcome, Segment as EngineSegment, Transcription,
 };
-use hushpen_remote::discovery::FoundDevice;
 use hushpen_speech::{Pcm, SpeechEngine, SpeechError, Voice, VoiceQuality};
 use hushpen_store::data_dir::DataDir;
 use hushpen_store::history::{self, Row};
@@ -209,45 +206,21 @@ pub enum Scene {
 /// What the Add a Device sheet shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AddShot {
-    /// Nearby: two phones found on this network, with the QR and the code under them.
-    Nearby,
-    /// The same 6-digit number on both screens, before either side taps Pair.
-    Confirm,
-    /// Nearby with no phone found: the QR and the code are still there.
-    Fallback,
     /// Remote: SSH and Tailscale machines in one list, and the host field.
     Remote,
     /// Remote with "nas" in the search field: only the matching machine is left.
     RemoteSearch,
-    /// A wrong code: two tries left.
-    WrongCode,
-    /// The two minutes ran out.
-    Expired,
     /// Online cleanup: OpenRouter, the saved key, and the free models with their last times.
     Online,
 }
 
 impl AddShot {
-    pub const ALL: [AddShot; 8] = [
-        AddShot::Nearby,
-        AddShot::Confirm,
-        AddShot::Fallback,
-        AddShot::Remote,
-        AddShot::RemoteSearch,
-        AddShot::WrongCode,
-        AddShot::Expired,
-        AddShot::Online,
-    ];
+    pub const ALL: [AddShot; 3] = [AddShot::Remote, AddShot::RemoteSearch, AddShot::Online];
 
     fn key(self) -> &'static str {
         match self {
-            AddShot::Nearby => "devices-add",
-            AddShot::Confirm => "devices-add-confirm",
-            AddShot::Fallback => "devices-add-fallback",
             AddShot::Remote => "devices-add-remote",
             AddShot::RemoteSearch => "devices-add-remote-search",
-            AddShot::WrongCode => "devices-add-wrong-code",
-            AddShot::Expired => "devices-add-expired",
             AddShot::Online => "devices-add-online",
         }
     }
@@ -312,10 +285,12 @@ pub enum FilesShot {
     ReadKokoroMixMenu,
     /// The Blend with pop-up searched for `@female >=c+`: female voices of C+ and better.
     ReadKokoroMenuFiltered,
+    /// Phonon as the voice model, with its list of voices open.
+    ReadPhonon,
 }
 
 impl FilesShot {
-    pub const ALL: [FilesShot; 7] = [
+    pub const ALL: [FilesShot; 8] = [
         FilesShot::Empty,
         FilesShot::DragOver,
         FilesShot::Queue,
@@ -323,6 +298,7 @@ impl FilesShot {
         FilesShot::ReadKokoroMix,
         FilesShot::ReadKokoroMixMenu,
         FilesShot::ReadKokoroMenuFiltered,
+        FilesShot::ReadPhonon,
     ];
 
     fn reads_aloud(self) -> bool {
@@ -332,6 +308,7 @@ impl FilesShot {
                 | FilesShot::ReadKokoroMix
                 | FilesShot::ReadKokoroMixMenu
                 | FilesShot::ReadKokoroMenuFiltered
+                | FilesShot::ReadPhonon
         )
     }
 
@@ -353,6 +330,7 @@ impl FilesShot {
             FilesShot::ReadKokoroMix => "files-read-aloud-kokoro-mix",
             FilesShot::ReadKokoroMixMenu => "files-read-aloud-kokoro-mix-menu",
             FilesShot::ReadKokoroMenuFiltered => "files-read-aloud-kokoro-menu-filtered",
+            FilesShot::ReadPhonon => "files-read-aloud-phonon",
         }
     }
 }
@@ -573,18 +551,13 @@ const NAMES: [&str; 8] = [
     "Thanks for the quick reply. I will send the invoice tomorrow morning.",
 ];
 
-/// The phones and servers of the Devices scenes, in the order they were paired.
+/// The servers of the Devices scenes, in the order they were paired.
 fn seed_devices(storage: &Storage) {
     let device =
         |id: &str, name: &str, os: Os, transport: Transport, unload_rule, serves| RemoteDevice {
             device: Device {
                 id: id.into(),
                 name: name.into(),
-                kind: if matches!(os, Os::Ios | Os::Android) {
-                    DeviceKind::Phone
-                } else {
-                    DeviceKind::Server
-                },
                 os,
                 serves,
             },
@@ -608,9 +581,9 @@ fn seed_devices(storage: &Storage) {
         no_local_models: false,
         devices: vec![
             device(
-                "pixel-10",
-                "Pixel 10",
-                Os::Android,
+                "garage",
+                "Garage server",
+                Os::Linux,
                 Transport::Lan,
                 UnloadRule::KeepLoaded,
                 both,
@@ -627,11 +600,11 @@ fn seed_devices(storage: &Storage) {
                 both,
             ),
             device(
-                "iphone",
-                "iPhone 16 Pro",
-                Os::Ios,
+                "mini",
+                "Mac mini",
+                Os::Mac,
                 Transport::Lan,
-                UnloadRule::WhileServerModeOpen,
+                UnloadRule::KeepLoaded,
                 speech,
             ),
             device(
@@ -644,11 +617,11 @@ fn seed_devices(storage: &Storage) {
             ),
         ],
         routes: Routes {
-            speech: vec!["pixel-10".into(), "office".into(), "iphone".into()],
+            speech: vec!["garage".into(), "office".into(), "mini".into()],
             cleanup: vec![
                 "office".into(),
                 ONLINE.into(),
-                "pixel-10".into(),
+                "garage".into(),
                 "studio".into(),
             ],
         },
@@ -679,14 +652,14 @@ fn seed_devices(storage: &Storage) {
     hushpen_app::online_models::note_speed(&path, "openrouter/free", 1906);
 }
 
-/// What the last probe of each device found: two answer, a phone has Server mode closed, and
-/// a server unloaded its models.
+/// What the last probe of each device found: two answer, one is not reachable, and a server
+/// unloaded its models.
 fn device_health() -> BTreeMap<String, Health> {
     let now = monotonic_ms();
     [
-        ("pixel-10", Probe::Ready { latency_ms: 38 }),
+        ("garage", Probe::Ready { latency_ms: 38 }),
         ("office", Probe::Ready { latency_ms: 112 }),
-        ("iphone", Probe::ServerModeOff),
+        ("mini", Probe::Unreachable),
         ("studio", Probe::Asleep),
     ]
     .into_iter()
@@ -698,87 +671,27 @@ fn device_health() -> BTreeMap<String, Health> {
     .collect()
 }
 
-/// Two phones with Server mode open on this network, and the pairing code of this computer.
+/// The machines that Remote lists, or the online cleanup of the other tab.
 fn stage_add_sheet(
     cx: &mut HeadlessAppContext,
     handle: gpui_kit::AnyWindowHandle,
     devices: &Entity<Devices>,
     shot: AddShot,
 ) {
-    let phone = |id: &str, name: &str, os: Os| FoundDevice {
-        device: Device {
-            id: id.into(),
-            name: name.into(),
-            kind: DeviceKind::Phone,
-            os,
-            serves: Serves {
-                speech: true,
-                cleanup: true,
-            },
-        },
-        hostname: format!("{id}.local."),
-        port: 47321,
-        addresses: Vec::new(),
-        version: "2.0.0".into(),
-    };
-    let found = vec![
-        phone("galaxy-s25", "Galaxy S25", Os::Android),
-        phone("ipad-air", "iPad Air", Os::Ios),
-    ];
-    let expires = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("a clock after 1970")
-        .as_secs()
-        + 120;
-    // This render-only QR stays fixed so pixel baselines are repeatable.
-    let payload = json!({
-        "version": 2,
-        "host": "192.168.1.20",
-        "port": 47321,
-        "key": format!("{}Bwc=", "BwcH".repeat(10)),
-        "token": format!("{}CAg=", "CAgI".repeat(10)),
-        "expires": 1780000000,
-    })
-    .to_string();
-    let code = qrcode::QrCode::new(payload.as_bytes()).expect("a QR code");
-    let width = code.width();
-    let modules = (0..width)
-        .map(|y| {
-            (0..width)
-                .map(|x| code[(x, y)] == qrcode::Color::Dark)
-                .collect()
-        })
-        .collect();
-    let selected = found[0].device.clone();
     // One machine is in both the SSH config and Tailscale and shows once.
     let ssh_config = "Host studio\n  HostName studio.local\nHost office\n  HostName 100.101.12.4\n";
     let tailscale = r#"{"Peer":{"a":{"HostName":"office","DNSName":"office.tail1234.ts.net.","TailscaleIPs":["100.101.12.4"]},"b":{"HostName":"home-nas","DNSName":"home-nas.tail1234.ts.net.","TailscaleIPs":["100.88.3.17"]}}}"#;
     let machines = remote_hosts(ssh_config, tailscale).expect("a Tailscale status");
     cx.update_window(handle, |_, _, cx| {
-        devices.update(cx, |devices, cx| {
-            if shot != AddShot::Fallback {
-                devices.set_discovered(found, cx);
+        devices.update(cx, |devices, cx| match shot {
+            AddShot::Remote | AddShot::RemoteSearch => {
+                devices.set_hosts(machines, cx);
+                devices.select_method(AddMethod::Remote, cx);
             }
-            devices.set_offer(payload, modules, "48291637".into(), expires, cx);
-            match shot {
-                AddShot::Nearby | AddShot::Fallback => {}
-                AddShot::Confirm => {
-                    devices.selected_device = Some(selected);
-                    devices.set_confirming("482913".into(), "Galaxy S25 Ultra".into(), cx);
-                }
-                AddShot::Remote | AddShot::RemoteSearch => {
-                    devices.set_hosts(machines, cx);
-                    devices.select_method(AddMethod::Remote, cx);
-                }
-                AddShot::WrongCode => {
-                    devices.attempt_failed("That code did not match.".into(), 2, None, cx)
-                }
-                AddShot::Expired => devices.expired(cx),
-                AddShot::Online => devices.select_method(AddMethod::Online, cx),
-            }
+            AddShot::Online => devices.select_method(AddMethod::Online, cx),
         })
     })
-    .expect("show the found phones and the code");
+    .expect("show the sheet");
     cx.run_until_parked();
     if shot == AddShot::RemoteSearch {
         click(cx, handle, "devices.add.search");
@@ -1540,7 +1453,7 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                     controller.attach_keys(
                         KeysStatus::Unavailable(hushpen_platform::keys::Unavailable::new(
                             hushpen_platform::keys::Reason::Failed,
-                            "Global keys are not running.",
+                            "Shortcuts are not working right now.",
                         )),
                         Rc::new(|_| {}),
                     );
@@ -1726,6 +1639,7 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                                 ReadParts {
                                     storage: Rc::clone(&storage),
                                     kokoro: Arc::new(KokoroVoices),
+                                    phonon: Arc::new(KokoroVoices),
                                     spawn: models::thread_spawner(),
                                     silent: true,
                                 },
@@ -1989,7 +1903,8 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             shot @ (FilesShot::ReadAloud
             | FilesShot::ReadKokoroMix
             | FilesShot::ReadKokoroMixMenu
-            | FilesShot::ReadKokoroMenuFiltered),
+            | FilesShot::ReadKokoroMenuFiltered
+            | FilesShot::ReadPhonon),
         ) => {
             click(cx, handle, "files.mode.readAloud");
             click(cx, handle, "read.text");
@@ -2004,7 +1919,13 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
                 shot,
                 FilesShot::ReadKokoroMixMenu | FilesShot::ReadKokoroMenuFiltered
             ) {
+                click(cx, handle, "read.advanced.toggle");
                 click(cx, handle, "read.blend.0");
+            }
+            if shot == FilesShot::ReadPhonon {
+                click(cx, handle, "read.model");
+                click(cx, handle, "read.model.option.phonon");
+                click(cx, handle, "read.voice");
             }
             if shot == FilesShot::ReadKokoroMenuFiltered {
                 // The menu focuses its search field as it opens.
@@ -2119,11 +2040,13 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
         Scene::EnhanceTune => {
             click(cx, handle, "sidebar.settings");
             click(cx, handle, "sidebar.settings.audio");
+            click(cx, handle, "settings.advanced.rows.toggle");
             click_scrolled(cx, handle, "settings.audio.enhance.adjust");
         }
         Scene::EnhanceFind => {
             click(cx, handle, "sidebar.settings");
             click(cx, handle, "sidebar.settings.audio");
+            click(cx, handle, "settings.advanced.rows.toggle");
             click_scrolled(cx, handle, "settings.audio.enhance.adjust");
             click(cx, handle, "enhance.find");
         }

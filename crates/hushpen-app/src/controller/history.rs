@@ -309,7 +309,9 @@ impl Controller {
     /// dictionary, then replaces the row's text. Nothing is inserted and no row is added.
     pub fn reprocess(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
         if matches!(self.reprocess, Some((_, ReprocessState::Running))) {
-            return Err("Another transcript is being reprocessed. Wait for it to finish.".into());
+            return Err(
+                "Another transcript is being transcribed again. Wait for it to finish.".into(),
+            );
         }
         let row = history::get(&self.storage.database, id)
             .map_err(|error| error.to_string())?
@@ -351,7 +353,7 @@ impl Controller {
             let done = match run(spec, Arc::clone(&token)) {
                 JobOutcome::Done(done) => done,
                 JobOutcome::Failed(error) => return Err(failure_for(&error.code).1),
-                JobOutcome::Cancelled => return Err("Reprocessing was canceled."),
+                JobOutcome::Cancelled => return Err("Transcribing again was canceled."),
             };
             let raw = strip_blank_markers(&done.text);
             let rule = rules(&raw).trim().to_owned();
@@ -372,7 +374,7 @@ impl Controller {
                     &token,
                     &ai_cleanup::Progress::default(),
                 )
-                .ok_or("Reprocessing was canceled.")?
+                .ok_or("Transcribing again was canceled.")?
             } else {
                 ai_cleanup::Record::off()
             };
@@ -404,14 +406,16 @@ impl Controller {
         }));
         if let Err(error) = spawned {
             log::warn!("could not start the reprocess: {error}");
-            return Err("Reprocessing could not start. Try again.".into());
+            return Err("Transcribing again could not start. Try again.".into());
         }
         let id = id.to_owned();
         self.reprocess = Some((id.clone(), ReprocessState::Running));
         hook::record_event("history", &format!("reprocess started {id}"));
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let outcome = answer.await.unwrap_or(Err("Reprocessing was canceled."));
+            let outcome = answer
+                .await
+                .unwrap_or(Err("Transcribing again was canceled."));
             let _ = this.update(cx, |me, cx| {
                 me.reprocessed(&id, outcome, cx);
             });

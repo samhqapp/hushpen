@@ -355,7 +355,7 @@ private fun Tool(
             .clearAndSetSemantics {
                 contentDescription = title
                 role = Role.Button
-                stateDescription = if (waits) "Getting ready" else if (inBar) "In the bar" else "Not in the bar"
+                stateDescription = if (waits) "Loading the voice" else if (inBar) "In the bar" else "Not in the bar"
                 if (enabled) onClick { run(item); true } else disabled()
                 customActions = barActions(model, item, inBar)
             }

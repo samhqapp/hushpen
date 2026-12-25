@@ -73,6 +73,9 @@ class KeyboardViewModel(
     val presets = repository.presets
     val dictation = repository.dictationPrefs
     val languages = repository.speechLanguages
+    val models = repository.models
+    val selectedModel = repository.selectedModel
+    val needsCleanupModel = repository.needsCleanupModel
     val recentEmoji = repository.recentEmoji
     val emojiTones = repository.emojiTones
     val voiceHeard = repository.voiceHeard
@@ -603,7 +606,7 @@ class KeyboardViewModel(
                     edit == effect.text -> true
                     else -> editor?.replaceSelection(edit, effect.text) == true
                 }
-                if (!inserted && edit != null && owner === machine) notice("The selection changed, so nothing was replaced.")
+                if (!inserted && edit != null && owner === machine) notice(SELECTION_CHANGED)
                 events.send(owner to if (inserted) DictationEvent.Inserted(effect.session) else DictationEvent.InsertFailed(effect.session))
             }
             is DictationEffect.SaveRow -> {
@@ -623,7 +626,7 @@ class KeyboardViewModel(
                 }
                 if (owner === machine) mutableState.value = state.value.copy(editing = false)
             }
-            is DictationEffect.Notify -> notice(effect.code)
+            is DictationEffect.Notify -> if (saysMore(effect.code, state.value.notice)) notice(effect.code)
             is DictationEffect.MaxDurationWarning -> notice("${effect.secondsLeft} seconds left.")
             is DictationEffect.Cue -> if (prefs.value.cue) cues.play(effect.name, prefs.value.soundVolume)
             is DictationEffect.UpdatePasteLast -> last = effect.text
@@ -709,6 +712,11 @@ class KeyboardViewModel(
     companion object {
         internal fun unavailable(message: String) = message.contains("not available", ignoreCase = true) ||
             message.contains("unavailable", ignoreCase = true)
+
+        private const val SELECTION_CHANGED = "The selection changed, so nothing was replaced."
+
+        /** The core only knows that a step failed. The reason this keyboard [shown] already must stay. */
+        internal fun saysMore(code: String, shown: String) = barNotice(shown) == null || shown != SELECTION_CHANGED && code != "ENGINE_CRASHED" && code != "CAPTURE_FAILED"
 
         internal fun accepts(event: DictationEvent, phase: String): Boolean = when (event) {
             DictationEvent.HomeToggle -> phase == "listening"

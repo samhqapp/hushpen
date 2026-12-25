@@ -214,7 +214,8 @@ final class FlowUITests: XCTestCase {
     func testLeftHandedSettingMirrorsTheStrip() {
         phone.tab("Settings").tap()
         let row = phone.switches["settings.leftHanded"]
-        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        XCTAssertTrue(phone.navigationBars["Settings"].waitForExistence(timeout: 10))
+        scroll(to: row)
         // The row can wrap the switch; the switch itself takes the tap.
         let toggle = row.switches.firstMatch.exists ? row.switches.firstMatch : row
         if toggle.value as? String == "1" { toggle.tap() }
@@ -340,11 +341,17 @@ final class FlowUITests: XCTestCase {
         expectKeyboardOn()
     }
 
+    /// The rows are at the top while a part of the setup is missing, and under Advanced once all of it is done.
     private func expectKeyboardOn() {
-        for state in ["Keyboard On", "Full Access Allowed"] {
-            let mark = phone.descendants(matching: .any).matching(NSPredicate(format: "label == %@", state)).firstMatch
-            XCTAssertTrue(mark.waitForExistence(timeout: 10), state)
+        let marks = ["Keyboard On", "Full Access Allowed"].map { state in
+            phone.descendants(matching: .any).matching(NSPredicate(format: "label == %@", state)).firstMatch
         }
+        if !element("onboarding.keyboard", in: phone).waitForExistence(timeout: 5) {
+            let advanced = element("settings.advanced", in: phone)
+            scroll(to: advanced)
+            advanced.tap()
+        }
+        for mark in marks { scroll(to: mark) }
     }
 
     func testCancelDoesNotInsertText() {

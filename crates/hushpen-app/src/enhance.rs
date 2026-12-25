@@ -590,7 +590,7 @@ impl Tuning {
         hook::record_event("enhance", if find { "reading stop" } else { "sample stop" });
         let kept = match finished {
             Ok(Some(finished)) => self.keep(&finished.path),
-            Ok(None) | Err(_) => Err("The take could not be read. Record again.".to_owned()),
+            Ok(None) | Err(_) => Err("The recording could not be read. Record again.".to_owned()),
         };
         match kept {
             Ok(()) if find => self.start_search(None, cx),
@@ -605,13 +605,13 @@ impl Tuning {
         let samples = read_samples(path);
         let _ = std::fs::remove_file(path);
         let samples =
-            samples.map_err(|_| "The take could not be read. Record again.".to_owned())?;
+            samples.map_err(|_| "The recording could not be read. Record again.".to_owned())?;
         self.keep_samples(samples)
     }
 
     fn keep_samples(&mut self, samples: Vec<f32>) -> Result<(), String> {
         if samples.len() < SHORTEST_TAKE {
-            return Err("The take was too short. Record again.".to_owned());
+            return Err("The recording was too short. Record again.".to_owned());
         }
         let path = sample_path(&self.storage);
         if let Some(folder) = path.parent() {

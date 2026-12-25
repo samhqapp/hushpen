@@ -323,15 +323,21 @@ final class KeyboardController: UIInputViewController {
     }
 
     /// iOS lets a keyboard reach its app only with Full Access.
-    func explainAccess() { showFailure("To dictate, allow Full Access for Hushpen in Settings.") }
+    func explainAccess() { showFailure("To dictate: \(KeyboardSetting.accessPath).", for: 12) }
+
+    /// A tap on the microphone while no session could be made.
+    func retry() {
+        refresh()
+        if model.url == nil, model.pill == .idle { showFailure("The keyboard could not reach Hushpen. Close the keyboard and open it again.") }
+    }
 
     /// Shows why a dictation made no text. The notice has no button, so it leaves by itself.
-    private func showFailure(_ message: String) {
+    private func showFailure(_ message: String, for seconds: Double = 6) {
         failure = message
         model.pill = .notice(message)
         expiry?.cancel()
         expiry = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(6))
+            try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled, let self, self.failure == message else { return }
             self.failure = nil
             if self.model.pill == .notice(message) { self.model.pill = .idle }
@@ -358,7 +364,7 @@ final class KeyboardController: UIInputViewController {
             heartbeat = value
         } catch {
             // iOS denies shared-container writes while Full Access is off.
-            if hasFullAccess { model.pill = .notice("Keyboard status could not be shared. Reopen the keyboard.") }
+            if hasFullAccess { model.pill = .notice("The keyboard could not save its state. Close the keyboard and open it again.") }
         }
     }
 

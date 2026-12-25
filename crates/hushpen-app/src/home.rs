@@ -338,13 +338,13 @@ impl Home {
                 IconName::Gauge,
                 "Speed",
                 ((wpm * f64::from(count)).round() as i64).to_string(),
-                "wpm".to_owned(),
-                format!("{:.1}x your typing", wpm / TYPING_WPM),
+                "words/min".to_owned(),
+                format!("{:.1}x as fast as typing", wpm / TYPING_WPM),
             ),
             (
                 "streak",
                 IconName::Flame,
-                "Streak",
+                "Days in a row",
                 grouped(streak),
                 if streak == 1 { "day" } else { "days" }.to_owned(),
                 format!("Best: {}", plural(stats.best, "day", "days")),
@@ -355,7 +355,7 @@ impl Home {
                 "Time saved",
                 saved_number,
                 saved_unit,
-                format!("vs typing at {TYPING_WPM} wpm"),
+                format!("vs typing at {TYPING_WPM}/min"),
             ),
         ];
         div()

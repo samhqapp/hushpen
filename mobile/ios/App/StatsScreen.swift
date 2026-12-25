@@ -3,6 +3,7 @@ import SwiftUI
 /// Three rings against the person's own usual period, this month as a calendar of small rings, and the trends. All of it comes from this phone's history.
 struct StatsScreen: View {
     let history: HistoryModel
+    let practice: (() -> Void)?
     @AppStorage("typingSpeed") private var typingSpeed = 40
     @State private var range = StatsRange.week
     @Environment(\.horizontalSizeClass) private var width
@@ -13,6 +14,7 @@ struct StatsScreen: View {
         let month = MonthCard(activity: history.activity)
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                if history.loaded && history.activity.isEmpty { FirstDictation(practice: practice) }
                 Picker("Range", selection: $range) {
                     ForEach(StatsRange.allCases) { Text($0.rawValue).tag($0) }
                 }
@@ -109,9 +111,9 @@ struct RingsCard: View {
 
     private var explained: String {
         let period = summary.range.rawValue.lowercased()
-        if summary.usual != nil { return "A full ring is your usual \(period)." }
-        if summary.sessions == 0 { return "Dictate something and your rings fill." }
-        return summary.range == .day ? "Tomorrow the rings compare with today." : "Next \(period) the rings compare with this one."
+        if summary.usual != nil { return "A ring is full when you match your average \(period)." }
+        if summary.sessions == 0 { return "No dictations in this period yet." }
+        return summary.range == .day ? "From tomorrow, the rings compare each day with your average day." : "From next \(period), the rings compare with your average \(period)."
     }
 }
 
@@ -201,7 +203,7 @@ private struct MonthCard: View {
         let before = (calendar.component(.weekday, from: month.start) - calendar.firstWeekday + 7) % 7
         VStack(alignment: .leading, spacing: 4) {
             CardHeader(symbol: "flame", title: month.start.formatted(.dateTime.month(.wide)))
-            Text(streak == 0 ? "Dictate to start a streak" : streak == 1 ? "1 day in a row" : "\(streak) days in a row").font(.subheadline).foregroundStyle(.secondary)
+            Text(streak == 0 ? "No days in a row yet" : streak == 1 ? "1 day in a row" : "\(streak) days in a row").font(.subheadline).foregroundStyle(.secondary)
             Grid(horizontalSpacing: 0, verticalSpacing: 8) {
                 GridRow {
                     ForEach(0..<7, id: \.self) { place in
@@ -257,7 +259,7 @@ private struct TrendsCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             CardHeader(symbol: "chart.bar", title: "Trends")
-            Text(trends.allSatisfy { $0.up == nil } ? "The last 30 days" : "The last 30 days against the 30 before").font(.subheadline).foregroundStyle(.secondary)
+            Text(trends.allSatisfy { $0.up == nil } ? "The last 30 days" : "The last 30 days compared with the 30 days before").font(.subheadline).foregroundStyle(.secondary)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .leading), count: type.isAccessibilitySize ? 1 : columns), spacing: 14) {
                 ForEach(trends) { TrendMark(trend: $0) }
             }

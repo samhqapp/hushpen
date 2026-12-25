@@ -306,7 +306,7 @@ fn a_start_without_a_verified_model_is_refused_and_nothing_starts(cx: &mut TestA
     let refused = send_at(cx, &rig, 1_000, AppEvent::HoldDown);
     send_at(cx, &rig, 3_000, AppEvent::HoldUp).unwrap();
 
-    assert!(refused.unwrap_err().contains("ENGINE_NO_MODEL"));
+    assert!(refused.unwrap_err().contains("A speech model is needed"));
     assert_eq!(machine_state(cx, &rig), State::Idle);
     assert!(session_wavs(&rig).is_empty(), "no capture started");
     assert!(rig.specs.lock().unwrap().is_empty());
@@ -791,7 +791,7 @@ fn a_secure_field_fails_the_run_with_its_code_and_keeps_clipboard_and_text(
     let message = rig
         .controller
         .read_with(cx, |c, _| c.notice().unwrap().message.clone());
-    assert!(message.contains("Secure input is on"), "{message}");
+    assert!(message.contains("protecting a password"), "{message}");
     assert_eq!(clipboard(cx).as_deref(), Some("OLD"));
     assert_eq!(last_insert(cx, &rig)["outcome"], "blocked_secure");
 }

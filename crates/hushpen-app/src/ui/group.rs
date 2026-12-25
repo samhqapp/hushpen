@@ -2,11 +2,13 @@
 //! line under it.
 
 use super::secondary;
+use crate::motion;
 use crate::theme::{self, HEADING, Palette, StyledType, radius, size, space};
 use gpui_kit::TestSupportExt as _;
+use gpui_kit::assets::IconName;
 use gpui_kit::{
-    AbsoluteLength, AnyElement, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
+    AbsoluteLength, AnyElement, App, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    Role, SharedString, StatefulInteractiveElement, Styled, Transformation, div, px, radians, svg,
 };
 
 /// A section with a stroke and a soft fill. `rows` go in as they are; a line is drawn between
@@ -90,6 +92,68 @@ pub fn titled_section(
         .child(heading(palette, heading_id, title))
         .child(section(palette, group, footer))
         .into_any_element()
+}
+
+/// The Advanced rows at the bottom of a page: a title with a chevron that opens and folds them.
+/// A search shows such rows without the fold.
+pub fn advanced(
+    palette: Palette,
+    id: SharedString,
+    open: bool,
+    focus: &FocusHandle,
+    rows: Vec<AnyElement>,
+    toggle: impl Fn(&mut App) + 'static,
+) -> AnyElement {
+    let part = |name: &str| SharedString::from(format!("{id}.{name}"));
+    let (toggle_id, heading_id) = (part("toggle"), part("heading"));
+    let focus = focus.clone();
+    motion::moving(part("motion"), f32::from(open), motion::BASE, move |at| {
+        let header = div()
+            .id(toggle_id)
+            .test_support()
+            .role(Role::Button)
+            .aria_label("Advanced")
+            .aria_expanded(open)
+            .track_focus(&focus)
+            .flex()
+            .items_center()
+            .rounded(px(radius::BUTTON))
+            .cursor_pointer()
+            .focus_visible(move |style| style.bg(palette.hover()))
+            .child(heading(palette, heading_id, "Advanced"))
+            .child(
+                svg()
+                    .path(IconName::ChevronRight.path())
+                    .with_transformation(Transformation::rotate(radians(
+                        at * std::f32::consts::FRAC_PI_2,
+                    )))
+                    .size(px(size::NAV_ICON * 0.7))
+                    .text_color(palette.label_tertiary),
+            )
+            .on_click(move |_, _, cx| toggle(cx));
+        let section = div()
+            .flex()
+            .flex_col()
+            .gap(px((space::XS + space::XXS) * at))
+            .w_full()
+            .child(header);
+        if at == 0.0 {
+            return section;
+        }
+        let height = rows.len() as f32 * size::ROW_MIN_HEIGHT;
+        let content = group(id, palette, rows);
+        if at == 1.0 {
+            return section.child(content);
+        }
+        section.child(
+            div()
+                .max_h(px(height * at))
+                .overflow_hidden()
+                .opacity(at)
+                .child(content),
+        )
+    })
+    .into_any_element()
 }
 
 /// A group with the one line of help under it. The help is secondary text, cut to one line.

@@ -379,7 +379,7 @@ fn test_connection_reports_success_and_failure_with_the_code(cx: &mut TestAppCon
     click(cx, &rig, "settings.cleanup.endpointTest");
 
     let text = label(cx, &rig, "settings.cleanup.endpointStatus").unwrap();
-    assert_eq!(text, "The endpoint could not be reached.");
+    assert_eq!(text, "The API service could not be reached.");
     assert!(!text.contains("ENDPOINT_FAILED"), "{text}");
     let test = state(cx, &rig)["ai"]["endpoint"]["test"].clone();
     assert_eq!(test["state"], "failed");

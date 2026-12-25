@@ -1,7 +1,6 @@
 //! Storage: the data folder and its move, and how long dictation audio stays.
 
 use super::Page;
-use crate::mic;
 use crate::settings::{MoveState, Settings, slots};
 use crate::ui::{self, Kind};
 use gpui_kit::TestSupportExt as _;
@@ -17,17 +16,17 @@ const RETENTION: [(&str, &str); 3] = [
 ];
 
 pub fn data_folder(page: &Page, cx: &mut App) -> AnyElement {
-    let (folder, move_state, recording) = {
+    let (folder, move_state) = {
         let me = page.settings.read(cx);
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
         (
             hushpen_core::paths::display(me.storage.data.root(), home.as_deref()),
             me.move_state.clone(),
-            me.mic.read(cx).state() == mic::CaptureState::Listening,
         )
     };
     let (label, enabled) = match move_state {
-        MoveState::Idle | MoveState::Failed(_) => ("Change…", !recording),
+        // While the microphone records, a click says why the folder cannot move now.
+        MoveState::Idle | MoveState::Failed(_) => ("Change…", true),
         MoveState::Choosing => ("Choosing…", false),
         MoveState::Restarting => ("Restarting…", false),
     };

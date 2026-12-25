@@ -73,6 +73,8 @@ pub fn host_runner(host: &Rc<EngineHost>) -> ImportRunner {
 pub enum ImportRequest {
     /// Open History on this row.
     ShowInHistory(String),
+    /// Open Models, where the speech model is chosen.
+    OpenModels,
 }
 
 /// The pop-up list that is open under a row.
@@ -121,6 +123,7 @@ pub struct Import {
     pub(crate) queue_focus: FocusHandle,
     pub(crate) choose_focus: FocusHandle,
     pub(crate) clear_focus: FocusHandle,
+    pub(crate) models_focus: FocusHandle,
     pub(crate) language_focus: FocusHandle,
     pub(crate) translate_focus: FocusHandle,
     /// The rows of the open menu: every language, or the export formats.
@@ -164,6 +167,7 @@ impl Import {
             queue_focus: cx.focus_handle(),
             choose_focus: cx.focus_handle().tab_stop(true),
             clear_focus: cx.focus_handle().tab_stop(true),
+            models_focus: cx.focus_handle().tab_stop(true),
             language_focus: cx.focus_handle().tab_stop(true),
             translate_focus: cx.focus_handle().tab_stop(true),
             option_focus: (0..=language::LANGUAGES.len())

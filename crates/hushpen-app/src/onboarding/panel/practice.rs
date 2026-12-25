@@ -19,7 +19,7 @@ pub(super) fn view(
     onboarding: &Entity<Onboarding>,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
-    let (text, hold, keys_ready, listening, busy, can_record, field_focus, record_focus) = {
+    let (text, hold, keys_ready, listening, busy, can_record, blocker, field_focus, record_focus) = {
         let me = onboarding.read(cx);
         (
             me.practice_text().map(str::to_owned),
@@ -28,6 +28,11 @@ pub(super) fn view(
             me.practice_listening(cx),
             me.practice_busy(cx),
             me.can_practice_record(cx),
+            if me.model_ready(cx) {
+                me.controller.read(cx).blocker(cx).map(|why| why.message)
+            } else {
+                Some("There is no speech model yet. Press Back to download one.".into())
+            },
             me.practice_focus.clone(),
             me.record_focus.clone(),
         )
@@ -36,20 +41,18 @@ pub(super) fn view(
     let instruction = if keys_ready {
         format!("Hold {hold}, say a sentence, then let go.")
     } else {
-        "The hold key is not available on this system. Use the Record button instead.".to_owned()
+        "Shortcuts do not work on this system. Use the Record button instead.".to_owned()
     };
-    let status = if passed && !keys_ready {
-        "That worked. Use the Record button while global keys are unavailable."
+    let status: String = if passed && !keys_ready {
+        "That worked. Use the Record button while the shortcuts are not working.".into()
     } else if passed {
-        "That worked. The shortcuts are on now."
+        "That worked. The shortcuts are on now.".into()
     } else if listening {
-        "Listening"
+        "Listening".into()
     } else if busy {
-        "Reading your words"
-    } else if !can_record {
-        "Download the speech model first."
+        "Turning your speech into text".into()
     } else {
-        "Waiting for your voice"
+        blocker.unwrap_or_else(|| "Waiting for your voice".into())
     };
     let toggle = {
         let onboarding = onboarding.clone();
@@ -64,7 +67,7 @@ pub(super) fn view(
         .id(hook::id("onboarding", "practice.status"))
         .test_support()
         .role(Role::Status)
-        .aria_label(status)
+        .aria_label(status.clone())
         .child(status);
     let rows: Vec<AnyElement> = vec![
         ui::icon_row(

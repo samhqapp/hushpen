@@ -35,8 +35,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mandalsuraj.hushpen.NO_SPEECH_MODEL
 import com.mandalsuraj.hushpen.R
 import com.mandalsuraj.hushpen.SPEAKER_LABELS
+import com.mandalsuraj.hushpen.SpeakerModel
 import com.mandalsuraj.hushpen.data.spokenLabel
 import com.mandalsuraj.hushpen.notes.Note
 import com.mandalsuraj.hushpen.notes.NoteKind
@@ -62,7 +64,7 @@ import kotlinx.coroutines.delay
 
 /** One note: what was said, by whom in a meeting, and the recording it comes from. */
 @Composable
-fun NoteScreen(model: NotesViewModel, models: ModelsViewModel, id: String, actions: SetupActions, onBack: (() -> Unit)?, onDeleted: () -> Unit) {
+fun NoteScreen(model: NotesViewModel, models: ModelsViewModel, id: String, actions: SetupActions, onModels: () -> Unit, onBack: (() -> Unit)?, onDeleted: () -> Unit) {
     val all by model.all.collectAsStateWithLifecycle()
     val note = all?.firstOrNull { it.id == id }
     if (note == null) {
@@ -72,8 +74,6 @@ fun NoteScreen(model: NotesViewModel, models: ModelsViewModel, id: String, actio
     val progress by model.progress.collectAsStateWithLifecycle()
     val labels by model.labels.collectAsStateWithLifecycle()
     val notice by model.notice.collectAsStateWithLifecycle()
-    val download by models.download.collectAsStateWithLifecycle()
-    val waiting by models.status.collectAsStateWithLifecycle()
     val sound by produceState<File?>(null, id, note.state) { value = model.audio(id) }
     val player = remember(id) { NotePlayer() }
     var naming by rememberSaveable(id) { mutableStateOf<Int?>(null) }
@@ -115,8 +115,12 @@ fun NoteScreen(model: NotesViewModel, models: ModelsViewModel, id: String, actio
                 }
             }
             if (note.state == NoteState.Failed) item(key = "failed") {
-                Notices(listOf(note.problem ?: "This recording could not be written down."))
-                if (sound != null) ListGroup { button("Try Again") { model.again(id) } }
+                val noModel = note.problem == NO_SPEECH_MODEL
+                Notices(listOf(if (noModel) "This recording needs a speech model. Download one, then tap Try Again." else note.problem ?: "This recording could not be transcribed."))
+                ListGroup {
+                    if (noModel) link("Download a Speech Model", icon = R.drawable.f7_arrow_down_circle, onClick = onModels)
+                    if (sound != null) button("Try Again") { model.again(id) }
+                }
             }
             if (note.labeled) items(note.lines.size, key = { "line:$it" }) { index ->
                 val line = note.lines[index]
@@ -128,11 +132,8 @@ fun NoteScreen(model: NotesViewModel, models: ModelsViewModel, id: String, actio
             }
             if (note.kind == NoteKind.Meeting && note.lines.isEmpty() && sound != null && note.state == NoteState.Done) item(key = "speakers") {
                 Column(Modifier.padding(top = 28.dp)) {
-                    if (labels.ready) ListGroup(footer = "Hushpen then writes the meeting down again, with who said what.") { button("Label Speakers") { model.again(id) } }
-                    else GetLabels(labels.bytes, download.modelId == SPEAKER_LABELS || waiting.modelId == SPEAKER_LABELS || SPEAKER_LABELS in waiting.queued, download.done.toLong(), waiting.failureFor(SPEAKER_LABELS)?.message) {
-                        actions.beforeDownload()
-                        models.download(SPEAKER_LABELS)
-                    }
+                    if (labels.ready) ListGroup(footer = "Hushpen transcribes the meeting again and labels each speaker.") { button("Label Speakers") { model.again(id) } }
+                    else GetLabels(labels, models, explained = true, actions.beforeDownload)
                 }
             }
         }
@@ -182,11 +183,20 @@ private fun SpokenLine(note: Note, line: NoteLine, named: Boolean, playing: Bool
     }
 }
 
+/** Offers the model that labels the speakers. The row stays when the download ends, and then says so. */
 @Composable
-private fun GetLabels(bytes: Long, busy: Boolean, done: Long, failure: String?, onGet: () -> Unit) {
-    val device = deviceKind()
-    ListGroup(footer = failure?.let(::readable) ?: "This model tells up to 8 voices of a meeting apart. It runs on this $device.") {
-        button("Get Speaker Labels", busy = busy, detail = if (busy && done > 0) "${sizeLabel(done.toULong())} of ${sizeLabel(bytes.toULong())}" else sizeLabel(bytes.toULong()).takeIf { bytes > 0 }, onClick = onGet)
+internal fun GetLabels(labels: SpeakerModel, models: ModelsViewModel, explained: Boolean, beforeDownload: () -> Unit) {
+    val download by models.download.collectAsStateWithLifecycle()
+    val status by models.status.collectAsStateWithLifecycle()
+    val mine = download.modelId == SPEAKER_LABELS
+    val busy = mine || status.modelId == SPEAKER_LABELS || SPEAKER_LABELS in status.queued
+    val size = sizeLabel(labels.bytes.toULong())
+    val failure = status.failureFor(SPEAKER_LABELS)?.let { "Download failed. ${readable(it.message)}" }
+    ListGroup(footer = failure ?: "This model labels up to 8 speakers in a meeting. It runs on this ${deviceKind()}.".takeIf { explained }) {
+        button("Download Speaker Labels", enabled = !labels.ready, busy = busy, detail = if (labels.ready) "Downloaded" else if (mine && download.done > 0u) "${sizeLabel(download.done)} of $size" else size) {
+            beforeDownload()
+            models.download(SPEAKER_LABELS)
+        }
     }
 }
 

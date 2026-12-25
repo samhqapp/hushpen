@@ -183,6 +183,12 @@ pub const SECTIONS: &[Section] = &[
         texts: &[APACHE],
     },
     Section {
+        id: "phonon-model",
+        title: "Phonon voice model",
+        note: "The smaller voice model Hushpen downloads on request for Read aloud: Phonon 31M English by Gradium, from https://huggingface.co/gradium/phonon-31m-en, and its voices from https://huggingface.co/gradium/phonon-voices. Apache License 2.0.",
+        texts: &[APACHE],
+    },
+    Section {
         id: "speaker-models",
         title: "Speaker label model",
         note: "The model the phone app downloads on request to tell the voices of a meeting apart: Nemotron 3 Diarization by NVIDIA (https://huggingface.co/nvidia/Nemotron-3-Diarization), OpenMDW License Agreement 1.1, in the Q8_0 conversion by handy-computer. It runs in transcribe.cpp (https://github.com/handy-computer/transcribe.cpp), MIT license. The runtime license, the converter's notice, and the model license follow.",
@@ -332,7 +338,7 @@ mod tests {
     fn section_ids_are_unique() {
         let ids: BTreeSet<_> = SECTIONS.iter().map(|s| s.id).collect();
         assert_eq!(ids.len(), SECTIONS.len());
-        assert_eq!(SECTIONS.len(), 27);
+        assert_eq!(SECTIONS.len(), 28);
         assert!(ids.contains("g2p-model"));
         assert!(ids.contains("permissionflow"));
     }

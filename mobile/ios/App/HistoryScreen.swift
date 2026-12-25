@@ -6,12 +6,13 @@ struct HistoryScreen: View {
     let history: HistoryModel
     let models: ModelsModel
     let notes: NotesModel
+    let practice: (() -> Void)?
 
     var body: some View {
         @Bindable var history = history
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 8) {
-                if !history.notice.isEmpty { NoticeRow(text: history.notice).card() }
+                if !history.notice.isEmpty { NoticeRow(text: history.notice) { history.notice = "" }.card() }
                 ForEach(days(history.entries), id: \.day) { group in
                     Text(dayTitle(group.day))
                         .font(.subheadline.weight(.semibold))
@@ -20,7 +21,7 @@ struct HistoryScreen: View {
                         .padding(.top, 10)
                         .accessibilityAddTraits(.isHeader)
                     ForEach(group.entries) { entry in
-                        HistoryCard(entry: entry, style: .list)
+                        HistoryCard(entry: entry)
                             .contextMenu {
                                 Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = entry.text }
                                 ShareLink(item: entry.text)
@@ -41,7 +42,13 @@ struct HistoryScreen: View {
         .overlay {
             if history.loaded && history.entries.isEmpty {
                 if history.query.isEmpty {
-                    ContentUnavailableView("No dictations yet", systemImage: "clock", description: Text("Dictations you make with the Hushpen keyboard appear here. They stay on this \(deviceKind)."))
+                    ContentUnavailableView {
+                        Label("No dictations yet", systemImage: "clock")
+                    } description: {
+                        Text(howToDictate)
+                    } actions: {
+                        if let practice { Button("Try Dictation", action: practice).buttonStyle(.glassProminent).controlSize(.large) }
+                    }
                 } else {
                     ContentUnavailableView.search(text: history.query)
                 }
@@ -73,44 +80,29 @@ struct HistoryScreen: View {
     }
 }
 
-/// One dictation. The list style has one row under the text: the time, the stats, and a plain copy icon.
-/// The time and the copy icon never shrink; the stats drop "Took" first, then end in an ellipsis.
+/// One dictation, with one row under the text: the time, the stats, and a plain copy icon.
+/// The time and the copy icon never shrink; the stats drop "Transcribed in" first, then end in an ellipsis.
 struct HistoryCard: View {
-    enum Style { case home, list }
-
     let entry: HistoryEntry
-    let style: Style
     @State private var copied = false
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             NavigationLink(value: entry) {
                 VStack(alignment: .leading, spacing: 0) {
-                    if style == .home {
-                        HStack {
-                            Text(time)
-                            Spacer(minLength: 8)
-                            Text(wordCount(entry.words))
-                        }
-                        .font(.subheadline).foregroundStyle(.secondary)
-                        .padding(.bottom, 4)
-                    }
                     Text(entry.text).font(.body).lineLimit(3).multilineTextAlignment(.leading)
                         .padding(.trailing, 2)
-                    if style == .list { statsRow.padding(.top, 6) }
+                    statsRow.padding(.top, 6)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("history.card")
-            if style == .list {
-                GlyphButton(symbol: copied ? "checkmark" : "doc.on.doc", label: "Copy", size: 16, action: copy)
-                    .padding(.trailing, -14)
-            }
+            GlyphButton(symbol: copied ? "checkmark" : "doc.on.doc", label: "Copy", size: 16, action: copy)
+                .padding(.trailing, -14)
         }
         .padding(.leading, 16).padding(.trailing, 16).padding(.top, 14)
-        .padding(.bottom, style == .list ? 0 : 14)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .sensoryFeedback(.success, trigger: copied) { _, now in now }
     }
@@ -134,7 +126,7 @@ struct HistoryCard: View {
 
     private func stats(took: Bool) -> String {
         var parts = ["Spoke \(spokenLabel(entry.spokenMs))"]
-        if took && entry.tookMs > 0 { parts.append("Took \(tookLabel(entry.tookMs))") }
+        if took && entry.tookMs > 0 { parts.append("Transcribed in \(tookLabel(entry.tookMs))") }
         parts.append(wordCount(entry.words))
         return parts.joined(separator: " \u{B7} ")
     }
@@ -185,7 +177,7 @@ struct HistoryDetail: View {
             }
             Section("Details") {
                 LabeledContent("Speech model", value: modelName)
-                LabeledContent("Cleanup", value: entry.cleanup == "used" ? "Model" : "Rules")
+                LabeledContent("Cleanup", value: entry.cleanup == "used" ? "AI model" : "Basic rules")
                 LabeledContent("Language", value: languageName(entry.language))
             }
         }
@@ -237,12 +229,12 @@ struct HistoryDetail: View {
 
     private var stats: String {
         var parts = ["Spoke \(spokenLabel(entry.spokenMs))"]
-        if entry.tookMs > 0 { parts.append("Took \(tookLabel(entry.tookMs))") }
+        if entry.tookMs > 0 { parts.append("Transcribed in \(tookLabel(entry.tookMs))") }
         parts.append(wordCount(entry.words))
         return parts.joined(separator: " \u{B7} ")
     }
 
-    private var cleanupNote: String { entry.cleanup == "used" ? "Cleaned up with a model." : "Cleaned up with rules." }
+    private var cleanupNote: String { entry.cleanup == "used" ? "Cleaned up with an AI model." : "Cleaned up without an AI model: filler words, capitals and punctuation." }
 
     private var modelName: String { models.models.first { $0.id == entry.modelId }?.name ?? (entry.modelId.isEmpty ? "Unknown" : entry.modelId) }
 

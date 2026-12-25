@@ -230,8 +230,8 @@ pub(super) fn detail_view(
             Icon {
                 id: "reprocess",
                 name: IconName::RefreshCw,
-                label: "Reprocess",
-                tooltip: "Reprocess",
+                label: "Transcribe again",
+                tooltip: "Transcribe again",
             },
             &reprocess_focus,
             audio && !running,
@@ -334,13 +334,13 @@ pub(super) fn detail_view(
         Some(ReprocessState::Running) => rows.push(notice_row(
             palette,
             "reprocess-status",
-            "Reprocessing\u{2026}".into(),
+            "Transcribing again\u{2026}".into(),
             Notice::Info,
         )),
         Some(ReprocessState::Failed(why)) => rows.push(notice_row(
             palette,
             "message",
-            format!("Reprocess failed. {why}"),
+            format!("Could not transcribe again. {why}"),
             Notice::Alert,
         )),
         None => {}
@@ -360,15 +360,19 @@ pub(super) fn detail_view(
     let fields: Vec<(&'static str, &'static str, Option<String>)> = if read {
         vec![
             ("final", "Text", row.final_text.clone()),
-            ("engine", "Engine", row.model_id.as_deref().map(engine_name)),
+            (
+                "engine",
+                "Voice model",
+                row.model_id.as_deref().map(engine_name),
+            ),
             ("voice", "Voice", row.source_name.clone()),
             ("language", "Language", language),
             ("when", "When", Some(when(row.created_at))),
         ]
     } else {
         vec![
-            ("raw", "Raw text", row.raw_text.clone()),
-            ("rule", "After the rules", row.rule_text.clone()),
+            ("raw", "Text as heard", row.raw_text.clone()),
+            ("rule", "With your dictionary", row.rule_text.clone()),
             ("llm", "After AI cleanup", row.llm_text.clone()),
             ("final", "Final text", row.final_text.clone()),
             (

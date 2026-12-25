@@ -72,13 +72,13 @@ impl Failure {
     pub fn reason(&self) -> String {
         match self.kind {
             Kind::Blocked(error) => error.reason().to_owned(),
-            Kind::Timeout => "The endpoint did not answer in time.".to_owned(),
-            Kind::Down => "The endpoint could not be reached.".to_owned(),
+            Kind::Timeout => "The API service did not answer in time.".to_owned(),
+            Kind::Down => "The API service could not be reached.".to_owned(),
             Kind::Status(401 | 403) => {
                 "The API key is invalid, revoked, or lacks permission.".to_owned()
             }
-            Kind::Status(status) => format!("The endpoint answered with HTTP {status}."),
-            Kind::BadReply => "The endpoint sent an invalid response.".to_owned(),
+            Kind::Status(status) => format!("The API service answered with HTTP {status}."),
+            Kind::BadReply => "The API service sent an invalid response.".to_owned(),
         }
     }
 

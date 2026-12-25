@@ -1,7 +1,7 @@
 //! `hushpen-tts`: the entry point of the worker.
 //!
 //! No arguments serves the frame protocol on stdin and stdout. `--smoke <model folder>` speaks
-//! a fixed text with the Kokoro model in the folder, prints the timings and the
+//! a fixed text with the Kokoro or Phonon model in the folder, prints the timings and the
 //! real-time factor (synthesis time over audio time, under 1 is faster than real time), and
 //! exits; it opens no data folder and no socket.
 
@@ -9,7 +9,7 @@ use crate::backend::{Backend, CancelFlag, LoadSpec, TtsEngine};
 use crate::kokoro::SherpaBackend;
 use crate::server::{ServerConfig, serve};
 use crate::{onnx, runtime};
-use hushpen_core::kokoro::{DEFAULT_VOICE, VoiceMix, find_voice};
+use hushpen_core::phonon;
 use hushpen_core::threads::auto_threads;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -75,7 +75,7 @@ pub fn worker_main(args: &[String]) -> ExitCode {
 struct Smoke {
     dir: PathBuf,
     threads: Option<usize>,
-    /// A Kokoro voice id or blend id; `None` is the model's default voice.
+    /// A voice id or a Kokoro blend id; `None` is the model's default voice.
     voice: Option<String>,
     text: String,
     runs: usize,
@@ -134,19 +134,23 @@ fn run_smoke(backend: &SherpaBackend, smoke: &Smoke) -> ExitCode {
 }
 
 fn smoke_runs(backend: &SherpaBackend, smoke: &Smoke) -> Result<(), String> {
-    let id = smoke.voice.as_deref().unwrap_or(DEFAULT_VOICE);
-    if find_voice(id).is_none() && VoiceMix::parse(id).is_none() {
-        return Err(format!("unknown voice '{id}'"));
-    }
-    let voice = Some(id);
+    let voice = smoke.voice.as_deref();
     let cpus = std::thread::available_parallelism().map_or(2, usize::from);
+    // Only the Phonon folder has a config file.
+    let engine = if smoke.dir.join(phonon::CONFIG_FILE).is_file() {
+        TtsEngine::Phonon
+    } else {
+        TtsEngine::Kokoro
+    };
     let spec = LoadSpec {
         dir: smoke.dir.clone(),
-        engine: TtsEngine::Kokoro,
+        engine,
         threads: smoke.threads.unwrap_or_else(|| auto_threads(cpus)),
         idle: None,
     };
-    println!("runtime: sherpa-onnx {}", backend.api()?.version());
+    if engine == TtsEngine::Kokoro {
+        println!("runtime: sherpa-onnx {}", backend.api()?.version());
+    }
     let loading = Instant::now();
     let mut session = backend.load(&spec).map_err(|failure| failure.detail)?;
     println!("threads: {}", spec.threads);

@@ -132,7 +132,7 @@ fn an_import_cannot_be_reprocessed_and_the_note_says_why(cx: &mut TestAppContext
         detail["audio_note"]
             .as_str()
             .unwrap()
-            .contains("imported file")
+            .contains("audio of a file you transcribed")
     );
 
     let _ = view

@@ -706,7 +706,9 @@ fn show_in_history_asks_for_the_row_of_the_item(cx: &mut TestAppContext) {
     cx.update(|cx| {
         let asked = Rc::clone(&asked);
         cx.subscribe(&fixture.import, move |_, event: &ImportRequest, _| {
-            let ImportRequest::ShowInHistory(row) = event;
+            let ImportRequest::ShowInHistory(row) = event else {
+                return;
+            };
             asked.borrow_mut().push(row.clone());
         })
         .detach();

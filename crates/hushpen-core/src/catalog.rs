@@ -253,18 +253,35 @@ fn phone_memory(physical_memory_bytes: u64) -> u64 {
     }
 }
 
-/// Phone models allowed by the physical memory reported by the platform, in bytes.
+fn fits_phone(entry: &ModelEntry, memory: u64) -> bool {
+    entry
+        .info
+        .as_ref()
+        .is_none_or(|info| memory >= info.ram_peak_bytes.saturating_mul(PHONE_MEMORY_FACTOR))
+}
+
+/// The Read aloud voice models allowed by the physical memory of the phone, in bytes.
+pub fn phone_voices(physical_memory_bytes: u64) -> Vec<&'static ModelEntry> {
+    let memory = phone_memory(physical_memory_bytes);
+    embedded()
+        .voice
+        .iter()
+        // The ARM phone weights peak at 800 MB even when the Mac catalog uses smaller weights.
+        .filter(|entry| {
+            entry.id != crate::kokoro::MODEL_ID || memory >= 800_000_000 * PHONE_MEMORY_FACTOR
+        })
+        .filter(|entry| fits_phone(entry, memory))
+        .collect()
+}
+
+/// Speech and cleanup models allowed by the physical memory reported by the platform, in bytes.
 pub fn phone_models(physical_memory_bytes: u64) -> Vec<&'static ModelEntry> {
     let catalog = embedded();
     let memory = phone_memory(physical_memory_bytes);
     PHONE_SPEECH
         .into_iter()
         .filter_map(|id| catalog.whisper(id))
-        .filter(|entry| {
-            entry.info.as_ref().is_none_or(|info| {
-                memory >= info.ram_peak_bytes.saturating_mul(PHONE_MEMORY_FACTOR)
-            })
-        })
+        .filter(|entry| fits_phone(entry, memory))
         .chain(
             (memory >= PHONE_CLEANUP_MEMORY)
                 .then(|| catalog.llm(LLM_CLEANUP))
