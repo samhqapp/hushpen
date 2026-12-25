@@ -34,6 +34,7 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -69,9 +70,11 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -368,8 +371,16 @@ internal fun PlainField(
     actions: KeyboardActions = KeyboardActions.Default, hintColor: Color = LocalIos.current.tertiary, enabled: Boolean = true,
 ) {
     val ios = LocalIos.current
+    // The cursor of a field that opens by itself stands behind the words, as on an iPhone. Given only the text, Compose puts it before them.
+    var held by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    val shown = held.copy(text = value)
+    SideEffect { held = shown }
     BasicTextField(
-        value, onValue, modifier.semantics { contentDescription = label }, enabled,
+        shown, { next ->
+            val typed = next.text != held.text
+            held = next
+            if (typed) onValue(next.text)
+        }, modifier.semantics { contentDescription = label }, enabled,
         textStyle = LocalTextStyle.current.copy(color = ios.label),
         cursorBrush = SolidColor(ios.tint),
         singleLine = lines == 1, minLines = lines, maxLines = if (lines == 1) 1 else 12,

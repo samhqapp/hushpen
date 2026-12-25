@@ -335,12 +335,16 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         fake.all.value = listOf(voice)
         show { NoteScreen(notes, modelsPage, "v", actions, { }) { } }
         picture("voice")
-        compose.onNodeWithContentDescription("Rename Note").performClick()
-        compose.waitForIdle()
-        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText)).performTextReplacement("Cake")
-        compose.onNodeWithContentDescription("Done").performClick()
-        compose.waitForIdle()
-        assertEquals("Cake", fake.all.value!!.single().title)
+        fun title(type: SemanticsNodeInteraction.() -> Unit): String {
+            compose.onNodeWithContentDescription("Rename Note").performClick()
+            compose.waitForIdle()
+            compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText)).type()
+            compose.onNodeWithContentDescription("Done").performClick()
+            compose.waitForIdle()
+            return fake.all.value!!.single().title
+        }
+        assertEquals("Cake", title { performTextReplacement("Cake") })
+        assertEquals("The cursor stands behind the words.", "Cake recipe", title { performTextInput(" recipe") })
     }
 
     @Test fun theFirstLaunchTakesOneStepAtATimeAndEndsWithTheFirstWords() {
