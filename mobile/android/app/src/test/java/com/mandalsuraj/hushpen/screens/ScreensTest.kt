@@ -203,7 +203,8 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
     /** Scrolls as a person does: away from the bars at the top and the bottom. */
     private fun toMiddle(what: SemanticsMatcher): SemanticsNodeInteraction {
         val list = compose.onNode(hasScrollToNodeAction())
-        list.performScrollToNode(what)
+        // A page looks for its recording on another thread, which waitForIdle does not wait for.
+        compose.waitUntil(what.description, 5_000) { runCatching { list.performScrollToNode(what) }.isSuccess }
         val node = compose.onNode(what)
         val low = node.fetchSemanticsNode().boundsInRoot.center.y - compose.onRoot().fetchSemanticsNode().size.height * .6f
         if (low > 0) list.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, low) }
@@ -388,7 +389,12 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         fake.all.update { notes -> notes!!.map { it.copy(state = NoteState.Failed, problem = "No speech model is on this phone.") } }
         compose.mainClock.advanceTimeBy(500)
         compose.onNodeWithText("No speech model is on this phone.").assertIsDisplayed()
-        compose.onNode(hasText("Try Again") and hasClickAction()).performClick()
+        val again = hasText("Try Again") and hasClickAction()
+        compose.waitUntil(again.description, 5_000) {
+            compose.mainClock.advanceTimeBy(100)
+            compose.onAllNodes(again).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNode(again).performClick()
         compose.mainClock.advanceTimeBy(500)
         assertEquals(listOf("again:m"), fake.actions)
     }
