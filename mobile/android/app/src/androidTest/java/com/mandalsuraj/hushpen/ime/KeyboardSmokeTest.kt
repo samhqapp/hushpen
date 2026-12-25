@@ -832,6 +832,8 @@ class KeyboardSmokeTest {
             hold("Emoji", 850)
             click("Keyboard at the left")
             waitFor("the one-handed layout") { app.repository.keyboardPrefs.value.oneHanded == OneHanded.Left }
+            // The menu has a "Full width keyboard" too. The one meant here is the arrow beside the keys.
+            waitFor("the closed menu") { nodes("Keyboard at the left").isEmpty() }
             click("Full width keyboard")
             waitFor("the full width") { app.repository.keyboardPrefs.value.oneHanded == OneHanded.Off }
         }
