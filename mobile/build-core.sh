@@ -138,6 +138,8 @@ neutts_source() {
 # Its own script needs a JDK, make, curl, unzip, zip, and Python 3, and clang on Linux.
 neutts_runtime() {
   neutts_source
+  # Its scripts read this name first, and GitHub's runners set it to an older NDK.
+  export ANDROID_NDK=$ANDROID_NDK_HOME
   "$neutts/runtime/scripts/build_android.sh" --abi arm64-v8a,x86_64 --out "$out/neutts/android"
   local abi
   for abi in arm64-v8a x86_64; do
@@ -151,7 +153,8 @@ neutts_framework() {
   # The framework says what the reports collect. Without them it collects nothing.
   plutil -replace NSPrivacyCollectedDataTypes -json '[]' "$neutts/runtime/apple/PrivacyInfo.xcprivacy"
   rm -rf "$out/ios/NeuTTS.xcframework"
-  "$neutts/runtime/scripts/build_apple.sh" --slices "ios ios-sim" --out "$out/neutts/apple"
+  # Its script also builds tools for the Mac, which clang would build for iOS with the target of ios() set.
+  env -u IPHONEOS_DEPLOYMENT_TARGET "$neutts/runtime/scripts/build_apple.sh" --slices "ios ios-sim" --out "$out/neutts/apple"
   cp -R "$out/neutts/apple/NeuTTS.xcframework" "$out/ios/"
 }
 
