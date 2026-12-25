@@ -389,7 +389,7 @@ fn the_qwen_sheet_edits_the_prompt_that_is_sent_and_resets_it(cx: &mut TestAppCo
     );
     assert_eq!(
         label(cx, &rig, "settings.cleanup.prompt.examples").as_deref(),
-        Some("4 cleanups, sent as earlier turns")
+        Some("4 example cleanups are sent with the prompt")
     );
 
     type_prompt(cx, &rig, "List what I say, one item a line.");

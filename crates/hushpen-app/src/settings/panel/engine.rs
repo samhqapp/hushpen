@@ -15,8 +15,8 @@ const THREAD_CHOICES: [i64; 7] = [1, 2, 4, 6, 8, 12, 16];
 const IDLE_CHOICES: &[(Policy, &str, &str)] = &[
     (
         Policy::PageOut,
-        "Page out",
-        "After the idle time, the model moves to swap and stays loaded.",
+        "Move to disk",
+        "After the idle time, moves the model to disk. The next dictation brings it back.",
     ),
     (
         Policy::Unload,
@@ -55,13 +55,13 @@ pub fn load_before_speak(page: &Page, cx: &mut App) -> AnyElement {
     let on = stored_policy(page, cx) == Policy::Keep;
     let (name, size) = speech_model(page, cx);
     let detail = if on {
-        format!("Keep {name} ready when local speech is enabled. Uses about {size}.")
+        format!("{name} stays loaded, so dictation starts at once. Uses about {size}.")
     } else {
-        format!("Keep {name} ready for dictation. Uses about {size} while on.")
+        format!("Keeps {name} loaded so dictation starts at once. Uses about {size} while on.")
     };
     page.toggle(
         "engine.loadBeforeSpeak",
-        "Load before you speak",
+        "Keep the speech model loaded",
         &detail,
         on,
         slots::LOAD_BEFORE_SPEAK,
@@ -99,8 +99,8 @@ pub fn idle_policy(page: &Page, cx: &mut App) -> AnyElement {
         return kept(
             page,
             "engine.idlePolicy",
-            "When idle",
-            "Stays loaded while Load before you speak is on",
+            "When the model is not used",
+            "Stays loaded while \u{201c}Keep the speech model loaded\u{201d} is on",
             "Keep in memory".to_owned(),
             slots::IDLE_POLICY,
         );
@@ -132,7 +132,7 @@ pub fn idle_policy(page: &Page, cx: &mut App) -> AnyElement {
     });
     page.menu(
         "engine.idlePolicy",
-        "When idle",
+        "When the model is not used",
         detail,
         label.to_owned(),
         slots::IDLE_POLICY,
@@ -197,7 +197,7 @@ pub fn gpu(page: &Page, cx: &mut App) -> AnyElement {
     page.toggle(
         "engine.gpu",
         "Use the GPU",
-        "Metal runs the speech and AI models faster.",
+        "The graphics chip runs the speech and AI models faster.",
         on,
         slots::GPU,
         Settings::toggle_gpu,

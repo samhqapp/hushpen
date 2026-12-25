@@ -51,7 +51,7 @@ pub fn ai_cleanup(page: &Page, cx: &mut App) -> AnyElement {
     page.toggle(
         "cleanup.ai",
         "AI cleanup",
-        "A language model fixes self-corrections.",
+        "An AI model fixes the text when you correct yourself while speaking.",
         on,
         slots::AI_CLEANUP,
         Settings::toggle_ai_cleanup,
@@ -80,17 +80,45 @@ pub fn ai_source(page: &Page, cx: &mut App) -> AnyElement {
     });
     page.menu(
         "cleanup.provider",
-        "AI source",
-        "Where the model runs.",
+        "Where AI cleanup runs",
+        "This computer, or an OpenAI-compatible API service.",
         provider_label(provider).to_owned(),
         slots::AI_PROVIDER,
         menu,
     )
 }
 
+/// Where cleanup runs, with the way to Devices, where that is set.
+pub fn ai_where(page: &Page, cx: &mut App) -> AnyElement {
+    let local = page.settings.read(cx).local_cleanup_allowed();
+    let settings = page.settings.clone();
+    ui::labeled_row(
+        page.palette,
+        super::settings_id("cleanup.where.row"),
+        "Device for AI cleanup",
+        Some(
+            if local {
+                "On this computer"
+            } else {
+                "On the device or server set in Devices"
+            }
+            .to_owned(),
+        ),
+        ui::button(
+            page.palette,
+            super::settings_id("cleanup.where"),
+            "Open Devices",
+            Kind::Plain,
+            Some(&page.focus[slots::CLEANUP_SOURCE]),
+            true,
+            move |_, cx| settings.update(cx, |_, cx| cx.emit(crate::views::View::Devices)),
+        ),
+    )
+}
+
 fn provider_label(provider: &str) -> &'static str {
     match provider {
-        "endpoint" => "OpenAI-compatible endpoint",
+        "endpoint" => "OpenAI-compatible API service",
         _ => "This computer",
     }
 }
@@ -114,9 +142,9 @@ pub fn ai_model(page: &Page, cx: &mut App) -> Vec<AnyElement> {
         return Vec::new();
     };
     let capabilities = if ai_cleanup::family_of(&model.id).follows_instructions() {
-        "Custom prompts and Command Mode"
+        "Editable prompt and editing by voice"
     } else {
-        "English cleanup with fixed controls"
+        "English only. You pick the tone and format, but cannot edit the prompt"
     };
     // A ready model needs no action, so its state joins the subtitle instead of a row of its own.
     let ready = local && matches!(status, Some(AiStatus::Ready));
@@ -267,7 +295,7 @@ fn cue(tuned: &Tuned, target: Target) -> String {
         Profile::Prompt => "Instructions for an AI",
         Profile::Notes => "Compact lines and lists",
         Profile::Research => "Preserves terms, sources and figures",
-        Profile::Writing => "Paragraphs in your own voice",
+        Profile::Writing => "Paragraphs that keep your wording",
         Profile::Custom(_) => "Based on General",
     }
     .to_owned()
@@ -645,13 +673,13 @@ fn status_text(status: Option<AiStatus>, on: bool) -> String {
     match status {
         None => "No AI model is available.".into(),
         Some(AiStatus::NotDownloaded) if on => {
-            "Not downloaded. Dictations use the rule text until it is ready.".into()
+            "Not downloaded. Until it is ready, dictations get the basic cleanup only.".into()
         }
         Some(AiStatus::NotDownloaded) => "Downloads when you turn AI cleanup on.".into(),
         Some(AiStatus::Downloading(Some(percent))) => format!("Downloading {percent}%"),
         Some(AiStatus::Downloading(None)) => "Downloading".into(),
         Some(AiStatus::Verifying) => "Checking the download".into(),
-        Some(AiStatus::Failed) => "The file failed its check. Download it again.".into(),
+        Some(AiStatus::Failed) => "The downloaded file is damaged. Download it again.".into(),
         Some(AiStatus::Preparing) => "Preparing the AI model".into(),
         Some(AiStatus::Ready) if on => "Ready".into(),
         Some(AiStatus::Ready) => "Downloaded".into(),

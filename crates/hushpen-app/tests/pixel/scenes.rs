@@ -301,10 +301,12 @@ pub enum FilesShot {
     ReadKokoroMixMenu,
     /// The Blend with pop-up searched for `@female >=c+`: female voices of C+ and better.
     ReadKokoroMenuFiltered,
+    /// Phonon as the voice model, with its list of voices open.
+    ReadPhonon,
 }
 
 impl FilesShot {
-    pub const ALL: [FilesShot; 7] = [
+    pub const ALL: [FilesShot; 8] = [
         FilesShot::Empty,
         FilesShot::DragOver,
         FilesShot::Queue,
@@ -312,6 +314,7 @@ impl FilesShot {
         FilesShot::ReadKokoroMix,
         FilesShot::ReadKokoroMixMenu,
         FilesShot::ReadKokoroMenuFiltered,
+        FilesShot::ReadPhonon,
     ];
 
     fn reads_aloud(self) -> bool {
@@ -321,6 +324,7 @@ impl FilesShot {
                 | FilesShot::ReadKokoroMix
                 | FilesShot::ReadKokoroMixMenu
                 | FilesShot::ReadKokoroMenuFiltered
+                | FilesShot::ReadPhonon
         )
     }
 
@@ -342,6 +346,7 @@ impl FilesShot {
             FilesShot::ReadKokoroMix => "files-read-aloud-kokoro-mix",
             FilesShot::ReadKokoroMixMenu => "files-read-aloud-kokoro-mix-menu",
             FilesShot::ReadKokoroMenuFiltered => "files-read-aloud-kokoro-menu-filtered",
+            FilesShot::ReadPhonon => "files-read-aloud-phonon",
         }
     }
 }
@@ -1466,7 +1471,7 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                     controller.attach_keys(
                         KeysStatus::Unavailable(hushpen_platform::keys::Unavailable::new(
                             hushpen_platform::keys::Reason::Failed,
-                            "Global keys are not running.",
+                            "Shortcuts are not working right now.",
                         )),
                         Rc::new(|_| {}),
                     );
@@ -1628,6 +1633,7 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                                 ReadParts {
                                     storage: Rc::clone(&storage),
                                     kokoro: Arc::new(KokoroVoices),
+                                    phonon: Arc::new(KokoroVoices),
                                     spawn: models::thread_spawner(),
                                     silent: true,
                                 },
@@ -1881,7 +1887,8 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             shot @ (FilesShot::ReadAloud
             | FilesShot::ReadKokoroMix
             | FilesShot::ReadKokoroMixMenu
-            | FilesShot::ReadKokoroMenuFiltered),
+            | FilesShot::ReadKokoroMenuFiltered
+            | FilesShot::ReadPhonon),
         ) => {
             click(cx, handle, "files.mode.readAloud");
             click(cx, handle, "read.text");
@@ -1896,7 +1903,13 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
                 shot,
                 FilesShot::ReadKokoroMixMenu | FilesShot::ReadKokoroMenuFiltered
             ) {
+                click(cx, handle, "read.advanced.toggle");
                 click(cx, handle, "read.blend.0");
+            }
+            if shot == FilesShot::ReadPhonon {
+                click(cx, handle, "read.model");
+                click(cx, handle, "read.model.option.phonon");
+                click(cx, handle, "read.voice");
             }
             if shot == FilesShot::ReadKokoroMenuFiltered {
                 // The menu focuses its search field as it opens.
@@ -2011,11 +2024,13 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
         Scene::EnhanceTune => {
             click(cx, handle, "sidebar.settings");
             click(cx, handle, "sidebar.settings.audio");
+            click(cx, handle, "settings.advanced.rows.toggle");
             click_scrolled(cx, handle, "settings.audio.enhance.adjust");
         }
         Scene::EnhanceFind => {
             click(cx, handle, "sidebar.settings");
             click(cx, handle, "sidebar.settings.audio");
+            click(cx, handle, "settings.advanced.rows.toggle");
             click_scrolled(cx, handle, "settings.audio.enhance.adjust");
             click(cx, handle, "enhance.find");
         }

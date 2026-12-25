@@ -335,7 +335,7 @@ pub fn render(
     };
     let line = match target {
         Target::Local(PromptFamily::S1Mini) => {
-            "S1-mini works only with this exact prompt. Pick how the text reads.".to_owned()
+            "This model's prompt cannot be edited. Pick the tone and format below.".to_owned()
         }
         Target::Local(_) => {
             let model = me
@@ -343,7 +343,7 @@ pub fn render(
                 .map_or_else(|| "The model".to_owned(), |m| m.name);
             format!("{model} reads this before each text.")
         }
-        Target::Endpoint => "The endpoint reads this before each text.".to_owned(),
+        Target::Endpoint => "The API service reads this before each text.".to_owned(),
     };
     let mut body = vec![
         header(palette, title.clone(), line),
@@ -360,7 +360,7 @@ pub fn render(
                         settings,
                         me,
                         STYLING,
-                        "Styling",
+                        "Tone",
                         "How formal the text reads.",
                         controls.styling.label(),
                         Styling::ALL.iter().map(|v| (v.key(), v.label())).collect(),
@@ -372,7 +372,7 @@ pub fn render(
                         settings,
                         me,
                         STRUCTURE,
-                        "Structure",
+                        "Format",
                         "Lists put three or more items on their own lines.",
                         controls.structure.label(),
                         Structure::ALL
@@ -529,7 +529,9 @@ fn text_group(palette: Palette, me: &Settings, target: Target, cx: &App) -> AnyE
                     palette,
                     id("count"),
                     format!("{chars} of {PROMPT_MAX_CHARS} characters"),
-                    Some("If the model runs out of room, Hushpen uses the rule text.".into()),
+                    Some(
+                        "If the text is too long for the model, Hushpen uses basic cleanup.".into(),
+                    ),
                     div(),
                 )
             });
@@ -554,11 +556,11 @@ fn also_sent(palette: Palette, sent: &hushpen_core::llm_prompt::CleanupPrompt) -
     let mut rows = Vec::new();
     match sent.control {
         Some(controls) => {
-            rows.push(fact("controlLine", "Control line", controls.line()));
+            rows.push(fact("controlLine", "Sent settings", controls.line()));
             rows.push(fact(
                 "words",
                 "Dictionary words",
-                "Not sent. The check after cleanup keeps them.".into(),
+                "Not sent. Hushpen checks the result and keeps them.".into(),
             ));
         }
         None => {
@@ -574,7 +576,10 @@ fn also_sent(palette: Palette, sent: &hushpen_core::llm_prompt::CleanupPrompt) -
                 rows.push(fact(
                     "examples",
                     "Examples",
-                    format!("{} cleanups, sent as earlier turns", sent.examples.len()),
+                    format!(
+                        "{} example cleanups are sent with the prompt",
+                        sent.examples.len()
+                    ),
                 ));
             }
         }

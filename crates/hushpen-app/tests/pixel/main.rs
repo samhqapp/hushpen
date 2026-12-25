@@ -770,7 +770,7 @@ fn flow_bar_states() -> Vec<(&'static str, Props)> {
             "flowbar-blocked-command",
             message(
                 BarState::Blocked,
-                "Command mode needs AI cleanup or the endpoint",
+                "Turn on AI cleanup to edit by voice",
                 false,
             ),
         ),

@@ -284,7 +284,7 @@ impl EndpointForm {
     /// The words next to the Test connection button.
     pub fn test_text(&self) -> String {
         match &self.test {
-            Test::Idle => "Checks that the endpoint answers.".to_owned(),
+            Test::Idle => "Checks that the API service answers.".to_owned(),
             Test::Running => "Testing the connection".to_owned(),
             Test::Connected => "Connected".to_owned(),
             // The code stays in the hook state and the log; a person reads the sentence.
