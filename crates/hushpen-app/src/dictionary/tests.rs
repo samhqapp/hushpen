@@ -167,7 +167,7 @@ fn the_last_dictation_can_be_corrected_on_the_page(cx: &mut TestAppContext) {
 
     let input = rig
         .dictionary
-        .read_with(cx, |me, _| me.correction.clone().unwrap());
+        .read_with(cx, |me, _| me.correction.clone().unwrap().0);
     cx.update_window(rig.handle, |_, window, cx| {
         input.update(cx, |input, cx| {
             input.set_value("Please invite Shriya", window, cx)
@@ -177,6 +177,41 @@ fn the_last_dictation_can_be_corrected_on_the_page(cx: &mut TestAppContext) {
     click(cx, &rig, "dictionary.correction.use");
     assert_eq!(form(cx, &rig), ("Shriya".into(), "Shreya".into()));
     assert!(!present(cx, &rig, "dictionary.correction"));
+}
+
+#[gpui_kit::test]
+fn an_open_correction_keeps_its_line_breaks_as_spaces_and_its_dictation(cx: &mut TestAppContext) {
+    let rig = open(cx);
+    let dictate = |id: &str, created_at: i64, text: &str| {
+        let row = hushpen_store::history::Row {
+            id: id.into(),
+            created_at,
+            kind: "dictation".into(),
+            status: "completed".into(),
+            final_text: Some(text.into()),
+            ..Default::default()
+        };
+        hushpen_store::history::save(&rig.storage.database, &row, &[]).unwrap();
+    };
+    dictate("first", 1, "Dear Shreya\nplease call");
+    click(cx, &rig, "dictionary.correct");
+    let input = rig
+        .dictionary
+        .read_with(cx, |me, _| me.correction.clone().unwrap().0);
+    assert_eq!(
+        input.read_with(cx, |input, _| input.value().to_string()),
+        "Dear Shreya please call"
+    );
+
+    dictate("second", 2, "Something else was said meanwhile");
+    cx.update_window(rig.handle, |_, window, cx| {
+        input.update(cx, |input, cx| {
+            input.set_value("Dear Shriya please call", window, cx)
+        });
+    })
+    .unwrap();
+    click(cx, &rig, "dictionary.correction.use");
+    assert_eq!(form(cx, &rig), ("Shriya".into(), "Shreya".into()));
 }
 
 #[gpui_kit::test]

@@ -26,8 +26,8 @@ pub struct Dictionary {
     /// The entry the form is changing, or `None` while it adds a new one.
     editing: Option<i64>,
     message: Option<String>,
-    /// The last dictation, open on the page to fix a word in it.
-    correction: Option<Entity<InputState>>,
+    /// The last dictation, open on the page to fix a word in it, and its text before that.
+    correction: Option<(Entity<InputState>, String)>,
     pub(crate) submit_focus: FocusHandle,
     pub(crate) cancel_focus: FocusHandle,
     learn_focus: FocusHandle,
@@ -272,9 +272,11 @@ impl Dictionary {
         if self.correction.take().is_none() {
             match self.last_dictation() {
                 Ok(text) => {
+                    // The field has one line and drops a line break without a space.
+                    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
                     let input = cx.new(|cx| InputState::new(window, cx));
                     input.update(cx, |input, cx| {
-                        input.set_value(text, window, cx);
+                        input.set_value(text.clone(), window, cx);
                         input.focus(window, cx);
                     });
                     cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
@@ -283,7 +285,7 @@ impl Dictionary {
                         }
                     })
                     .detach();
-                    self.correction = Some(input);
+                    self.correction = Some((input, text));
                 }
                 Err(message) => self.message = Some(message.to_owned()),
             }
@@ -292,11 +294,11 @@ impl Dictionary {
     }
 
     fn learn_from_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(input) = &self.correction else {
+        let Some((input, original)) = self.correction.clone() else {
             return;
         };
         let edited = input.read(cx).value().to_string();
-        self.learn(Some(edited), window, cx);
+        self.learn(Some(original), Some(edited), window, cx);
         if self.message.is_none() {
             self.correction = None;
         }
@@ -304,11 +306,18 @@ impl Dictionary {
 
     fn learn_from_copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let copied = cx.read_from_clipboard().and_then(|item| item.text());
-        self.learn(copied, window, cx);
+        self.learn(None, copied, window, cx);
     }
 
-    /// Fills the form with the word that `edited` changes in the last dictation.
-    fn learn(&mut self, edited: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    /// Fills the form with the word that `edited` changes in `original`, or in the last
+    /// dictation without one.
+    fn learn(
+        &mut self,
+        original: Option<String>,
+        edited: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let result = (|| {
             if self.editing.is_some()
                 || !self.phrase.read(cx).value().is_empty()
@@ -316,7 +325,7 @@ impl Dictionary {
             {
                 return Err("Finish or clear the current entry first.");
             }
-            let original = self.last_dictation()?;
+            let original = original.map_or_else(|| self.last_dictation(), Ok)?;
             let edited = edited.ok_or("Copy the corrected dictation first.")?;
             let (phrase, heard) = hushpen_core::dictionary::correction(&original, &edited).ok_or(
                 "Fix one word or phrase in your whole last dictation. Keep at least two other words.",

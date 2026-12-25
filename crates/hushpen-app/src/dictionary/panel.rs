@@ -114,7 +114,7 @@ pub fn render(dictionary: &Entity<Dictionary>, cx: &mut App) -> impl IntoElement
                 ))
                 .into_any_element(),
         );
-        if let Some(input) = &view.correction {
+        if let Some((input, _)) = &view.correction {
             group_rows.push(
                 ui::row(palette)
                     .child(div().flex_1().min_w_0().child(ui::field(
