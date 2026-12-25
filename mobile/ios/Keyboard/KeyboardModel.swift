@@ -69,7 +69,7 @@ final class KeyboardModel {
 
     /// Dictate on the left, the tools on the right.
     var leftHanded = false
-    var haptics = true
+    var haptics = HapticStrength.medium
     var cleanup = false
     var suggests = true
     var corrects = true
@@ -173,8 +173,7 @@ final class KeyboardModel {
 
     func keyFeedback() { controller?.keyFeedback() }
 
-    /// The keys that do not type a sign feel a little heavier.
-    func keyFeedback(for key: KeyID) { controller?.keyFeedback(strong: key.character == nil && key != .space) }
+    func keyFeedback(for key: KeyID) { controller?.keyFeedback(HapticTap(key)) }
 
     /// The capital that the text asks for. A finger on shift knows better.
     func follow(capital: Bool) {
@@ -218,6 +217,13 @@ final class KeyboardModel {
         corrects = KeyboardSetting.correction
         gifsAllowed = KeyboardSetting.gifs
         gifs.allowed = gifsAllowed && fullAccess
+    }
+
+    /// Taps once, so the new strength is felt.
+    func setHaptics(_ strength: HapticStrength) {
+        KeyboardSetting.defaults?.set(strength.rawValue, forKey: KeyboardSetting.hapticsKey)
+        readSettings()
+        controller?.keyFeedback()
     }
 
     /// Saves one of the keyboard's own settings and uses it at once.

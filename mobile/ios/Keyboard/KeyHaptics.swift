@@ -5,22 +5,9 @@ import OSLog
 /// play feedback"), so the keyboard runs an engine of its own while it shows.
 @MainActor
 final class KeyHaptics {
-    enum Tap: CaseIterable {
-        /// A letter, a key that types nothing, and a step such as an accent that opens.
-        case letter, strong, tick
-
-        fileprivate var feel: (intensity: Float, sharpness: Float) {
-            switch self {
-            case .letter: (0.55, 0.5)
-            case .strong: (0.8, 0.35)
-            case .tick: (0.4, 0.7)
-            }
-        }
-    }
-
     private var engine: CHHapticEngine?
     /// The motor drops a tap whose player is gone, so they live as long as the engine.
-    private var players: [Tap: any CHHapticPatternPlayer] = [:]
+    private var players: [HapticFeel: any CHHapticPatternPlayer] = [:]
     private var starting = false
     private static let log = Logger(subsystem: "com.mandalsuraj.hushpen", category: "Haptics")
 
@@ -47,24 +34,23 @@ final class KeyHaptics {
     private func started(_ id: ObjectIdentifier, _ error: (any Error)?) {
         guard let next = engine, ObjectIdentifier(next) == id else { return }
         starting = false
-        do {
-            if let error { throw error }
-            for tap in Tap.allCases {
-                let event = CHHapticEvent(eventType: .hapticTransient, parameters: [
-                    CHHapticEventParameter(parameterID: .hapticIntensity, value: tap.feel.intensity),
-                    CHHapticEventParameter(parameterID: .hapticSharpness, value: tap.feel.sharpness),
-                ], relativeTime: 0)
-                players[tap] = try next.makePlayer(with: CHHapticPattern(events: [event], parameters: []))
-            }
-        } catch {
+        if let error {
             Self.log.error("The motor did not start: \(error.localizedDescription, privacy: .public)")
             drop(id)
         }
     }
 
-    func play(_ tap: Tap) {
-        guard let player = players[tap] else { return start() }
-        do { try player.start(atTime: CHHapticTimeImmediate) } catch {
+    func play(_ tap: HapticTap, _ strength: HapticStrength) {
+        guard let feel = strength.feel(tap) else { return }
+        guard let engine, !starting else { return start() }
+        do {
+            let player = try players[feel] ?? engine.makePlayer(with: CHHapticPattern(events: [CHHapticEvent(eventType: .hapticTransient, parameters: [
+                CHHapticEventParameter(parameterID: .hapticIntensity, value: feel.intensity),
+                CHHapticEventParameter(parameterID: .hapticSharpness, value: feel.sharpness),
+            ], relativeTime: 0)], parameters: []))
+            players[feel] = player
+            try player.start(atTime: CHHapticTimeImmediate)
+        } catch {
             Self.log.error("A tap was lost: \(error.localizedDescription, privacy: .public)")
             stop()
             start()

@@ -399,6 +399,24 @@ final class FlowUITests: XCTestCase {
         waitForInsertion(in: editor.textFields["editor.first"])
     }
 
+    func testStopOnHomeTurnsTheWaitingMicrophoneOff() {
+        let stop = element("home.stopMicrophone", in: phone)
+        XCTAssertFalse(stop.exists, "no microphone is open yet")
+        testKeyboardStopsBackgroundFlowWithoutOpeningTheApp()
+        phone.activate()
+        // The dictation opened its own page over Home.
+        if element("dictation.close", in: phone).waitForExistence(timeout: 5) { element("dictation.close", in: phone).tap() }
+        XCTAssertTrue(stop.waitForExistence(timeout: 10), "the microphone waits, so Home offers Stop")
+        attach(phone, name: "Home with Stop", keep: true)
+        stop.tap()
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
+        attach(phone, name: "Home after Stop", keep: true)
+        // Without the waiting microphone the keyboard's tap opens the app again.
+        editor.activate()
+        element("keyboard.mic", in: editor).tap()
+        XCTAssertTrue(phone.wait(for: .runningForeground, timeout: 10))
+    }
+
     /// The keyboard's process outlives an app that dies, and iOS does not tell the keyboard that was open there.
     func testTheMicrophoneStartsAgainInPlaceAndOpensAnAppThatIsGone() {
         testKeyboardStopsBackgroundFlowWithoutOpeningTheApp()
