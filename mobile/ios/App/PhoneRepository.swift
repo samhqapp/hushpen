@@ -277,7 +277,7 @@ final class PhoneRepository: @unchecked Sendable {
 func phoneError(_ error: Error) -> String {
     switch error {
     case let MobileError.InvalidInput(detail), let MobileError.Failed(detail):
-        let words = detail.replacing(/^[A-Z_]+: /, with: "")
+        let words = detail.replacing(#/^[A-Z_]+: /#, with: "")
         return words.prefix(1).uppercased() + words.dropFirst() + (words.last.map(".!?".contains) == true ? "" : ".")
     default: return error.localizedDescription
     }
