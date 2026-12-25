@@ -131,7 +131,7 @@ fun NotesScreen(model: NotesViewModel, models: ModelsViewModel, open: String?, a
 @Composable
 private fun NotesTitle(text: String, action: String? = null, onAction: () -> Unit = { }) {
     Row(Modifier.fillMaxWidth().padding(start = CardSide + 4.dp, end = CardSide + 4.dp, top = 22.dp, bottom = 10.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-        Text(text, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).semantics { heading() })
+        Text(text, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).semantics { heading() })
         if (action != null) Text(action, color = LocalIos.current.tint, maxLines = 1, modifier = Modifier.padding(start = 12.dp).tap(onClick = onAction))
     }
 }

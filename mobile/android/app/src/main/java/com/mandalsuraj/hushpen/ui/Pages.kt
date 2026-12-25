@@ -419,7 +419,7 @@ private fun titleHeight(first: Boolean): Dp {
 @Composable
 private fun PageTitle(title: String, above: String?) {
     Column(Modifier.fillMaxHeight().padding(aroundTitle(above != null)), verticalArrangement = Arrangement.Center) {
-        if (above != null) Text(above, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = LocalIos.current.secondary)
+        if (above != null) Text(above, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = LocalIos.current.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(title, style = MaterialTheme.typography.displaySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
     }
 }

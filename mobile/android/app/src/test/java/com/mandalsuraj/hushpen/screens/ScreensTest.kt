@@ -37,6 +37,8 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import com.mandalsuraj.hushpen.DownloadState
 import com.mandalsuraj.hushpen.NO_SPEECH_MODEL
@@ -178,6 +180,13 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
             val name = node.config.getOrNull(SemanticsProperties.Text) ?: node.config.getOrNull(SemanticsProperties.ContentDescription) ?: node.config.getOrNull(SemanticsProperties.TestTag)
             val box = node.boundsInRoot
             assertTrue("$name is at ${box.left} to ${box.right} on a screen of $width", box.isEmpty || box.left >= -1 && box.right <= width + 1)
+            val lines = mutableListOf<TextLayoutResult>()
+            node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(lines)
+            lines.map { it.multiParagraph }.forEach { text ->
+                assertTrue("$name has more lines than it shows", !text.didExceedMaxLines || lines.first().layoutInput.overflow == TextOverflow.Ellipsis)
+                // The letters are lower than their line.
+                assertTrue("$name needs a height of ${text.height} and has ${node.size.height}", text.height * .9f <= node.size.height)
+            }
             if (SemanticsActions.OnClick in node.config && SemanticsProperties.Disabled !in node.config && !box.isEmpty) {
                 val touch = node.touchBoundsInRoot
                 assertTrue("$name is ${touch.width} x ${touch.height}, a finger needs $least", touch.width >= least - 1 && (touch.height >= least - 1 || node.boundsInRoot.height < node.size.height))
@@ -266,8 +275,10 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
 
     @Test fun homeOffersWhatWasFoundAndWhatIsMissing() {
         fake.dictations = listOf(HistoryItem("d", "Remind me to call the dentist tomorrow.", "", now, 2_000, null))
+        onboarding.update(microphoneGranted = false, keyboardEnabled = true, keyboardSelected = false)
         home()
-        compose.onNodeWithTag("home.setup").assertIsDisplayed()
+        compose.onNodeWithText("Switch to Hushpen").assertIsDisplayed()
+        picture("home-setup")
         compose.onNodeWithText("1 dictation looks like a note.").performScrollTo().assertIsDisplayed()
         checkLayout()
     }
@@ -279,6 +290,7 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         show { NotesScreen(notes, modelsPage, null, actions) { asked += it.id } }
         checkLayout()
         picture("notes")
+        reach("found.d0")
         compose.onNodeWithTag("found.d0").assertIsDisplayed()
         toMiddle(hasText("Keep") and hasClickAction() and hasAnyAncestor(hasTestTag("found.d0"))).performClick()
         compose.waitForIdle()
@@ -294,9 +306,10 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
 
     @Test fun anEmptyPageSaysWhatNotesAreFor() {
         show { NotesScreen(notes, modelsPage, null, actions) { } }
-        compose.onNodeWithTag("notes.none").assertIsDisplayed()
         checkLayout()
         picture("notes-empty")
+        reach("notes.none")
+        compose.onNodeWithTag("notes.none").assertIsDisplayed()
     }
 
     @Test fun recordingShowsItsTimeAndStops() {

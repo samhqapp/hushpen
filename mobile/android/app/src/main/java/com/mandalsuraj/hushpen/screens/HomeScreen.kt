@@ -3,6 +3,7 @@ package com.mandalsuraj.hushpen.screens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -157,8 +158,11 @@ private fun SetupRow(title: String, icon: Int, action: String, onClick: () -> Un
     val ios = LocalIos.current
     Row(Modifier.fillMaxWidth().tap(onClick = onClick).heightIn(min = 44.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Icon(painterResource(icon), contentDescription = null, tint = ios.tint, modifier = Modifier.size(24.dp))
-        Text(title, maxLines = 1, modifier = Modifier.weight(1f))
-        Text(action, color = ios.tint, maxLines = 1)
+        // With large text, an action that has no room beside its title goes under it.
+        FlowRow(Modifier.weight(1f), Arrangement.SpaceBetween) {
+            Text(title, modifier = Modifier.padding(end = 12.dp))
+            Text(action, color = ios.tint)
+        }
     }
 }
 
@@ -215,11 +219,11 @@ private fun Recent(entries: List<HistoryItem>, onEntry: (HistoryItem) -> Unit, o
     if (entries.isEmpty()) Card {
         Text("Dictations you make with the Hushpen keyboard appear here. They stay on this ${deviceKind()}.", style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary)
     }
+    entries.forEach { entry -> HistoryCard(entry) { onEntry(entry) } }
 }
 
 /** A field to try the keyboard in, right after setup or at any time. */
 @Composable
-    entries.forEach { entry -> HistoryCard(entry) { onEntry(entry) } }
 private fun TryIt(selected: Boolean, onPicker: () -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
     PartTitle("Try It")
