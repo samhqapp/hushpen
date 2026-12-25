@@ -54,6 +54,7 @@ import com.mandalsuraj.hushpen.ui.LocalIos
 import com.mandalsuraj.hushpen.ui.Notices
 import com.mandalsuraj.hushpen.ui.WithActions
 import com.mandalsuraj.hushpen.ui.firstFocus
+import com.mandalsuraj.hushpen.ui.readable
 import com.mandalsuraj.hushpen.ui.tap
 import java.io.File
 import java.io.IOException
@@ -184,7 +185,7 @@ private fun SpokenLine(note: Note, line: NoteLine, named: Boolean, playing: Bool
 @Composable
 private fun GetLabels(bytes: Long, busy: Boolean, done: Long, failure: String?, onGet: () -> Unit) {
     val device = deviceKind()
-    ListGroup(footer = failure ?: "This model tells up to 8 voices of a meeting apart. It runs on this $device.") {
+    ListGroup(footer = failure?.let(::readable) ?: "This model tells up to 8 voices of a meeting apart. It runs on this $device.") {
         button("Get Speaker Labels", busy = busy, detail = if (busy && done > 0) "${sizeLabel(done.toULong())} of ${sizeLabel(bytes.toULong())}" else sizeLabel(bytes.toULong()).takeIf { bytes > 0 }, onClick = onGet)
     }
 }

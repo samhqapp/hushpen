@@ -256,10 +256,7 @@ impl Speaker {
                 }
                 Some(TtsReply::End(TtsOutcome::Failed(failure))) => {
                     *lock(&self.loaded) = None;
-                    return Err(MobileError::failed(format!(
-                        "{}: {}",
-                        failure.code, failure.detail
-                    )));
+                    return Err(MobileError::coded(&failure.code, &failure.detail));
                 }
                 None if Instant::now() < deadline => {}
                 None => return Err(MobileError::failed("The voice sent no audio in time.")),
@@ -290,10 +287,7 @@ impl Speaker {
                 *loaded = Some(entry.id.clone());
                 Ok(())
             }
-            Some(Err(failure)) => Err(MobileError::failed(format!(
-                "{}: {}",
-                failure.code, failure.detail
-            ))),
+            Some(Err(failure)) => Err(MobileError::coded(&failure.code, &failure.detail)),
             None => Err(MobileError::failed("The voice took too long to load.")),
         }
     }

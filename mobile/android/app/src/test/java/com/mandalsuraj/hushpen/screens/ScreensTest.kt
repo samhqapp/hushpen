@@ -375,13 +375,13 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
 
     @Test fun aFailedModelDownloadSaysWhyAndEveryStepCanWait() {
         models.models.value = listOf(model(ModelStatus.MISSING))
-        downloads.status.value = DownloadStatus(failure = DownloadFailure("base-q5_1", "The phone has no space left."))
+        downloads.status.value = DownloadStatus(failure = DownloadFailure("base-q5_1", "detail=MODEL_NO_SPACE: There is not enough free space for this download."))
         show { WelcomeScreen(onboarding, modelsPage, actions) { asked += "done" } }
         repeat(2) {
             compose.onNodeWithText("Not Now").performClick()
             compose.waitForIdle()
         }
-        compose.onNodeWithText("The phone has no space left.").assertIsDisplayed()
+        compose.onNodeWithText("There is not enough free space for this download.").assertIsDisplayed()
         compose.onNodeWithText("Not Now").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Skip").performClick()

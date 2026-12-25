@@ -60,6 +60,7 @@ class KeyboardPartsTest {
     @Test fun noticesAreSentencesAndTheAppOpensOnlyWhereItHelps() {
         assertEquals("No speech heard", barNotice("ENGINE_NO_SPEECH"))
         assertEquals("Dictation failed", barNotice("SOME_NEW_CODE"))
+        assertEquals("The connection closed", barNotice("detail=DOWNLOAD_FAILED: the connection closed"))
         assertNull(barNotice(" "))
         assertTrue(needsApp("ENGINE_NO_MODEL") && needsApp(NO_MICROPHONE))
         assertTrue(!needsApp("ENGINE_NO_SPEECH"))

@@ -53,6 +53,7 @@ import com.mandalsuraj.hushpen.ui.LocalPageFrame
 import com.mandalsuraj.hushpen.ui.MainButton
 import com.mandalsuraj.hushpen.ui.PageFrame
 import com.mandalsuraj.hushpen.ui.edgeFade
+import com.mandalsuraj.hushpen.ui.readable
 import com.mandalsuraj.hushpen.ui.tap
 
 /** The steps of the first launch, in their order. */
@@ -102,7 +103,7 @@ fun WelcomeScreen(onboarding: OnboardingViewModel, models: ModelsViewModel, acti
                     SetupStep.Model -> Step(
                         R.drawable.f7_waveform, "Get a Speech Model", "${model?.let { "${it.name} turns" } ?: "A speech model turns"} your voice into text on this ${deviceKind()}, without the internet.",
                         model?.let { "Download ${sizeLabel(it.bytes)}" } ?: "Loading", { model?.let { actions.beforeDownload(); models.download(it.id) } }, skip, enabled = model != null,
-                        problem = model?.let { status.failureFor(it.id)?.message },
+                        problem = model?.let { status.failureFor(it.id) }?.let { readable(it.message) },
                     )
                     SetupStep.TryIt -> Try(words, { words = it }, setup, ready, if (loading) modelState(model, download, status) else null, actions.pickKeyboard, onDone)
                 }

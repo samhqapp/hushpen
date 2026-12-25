@@ -51,7 +51,8 @@ final class AppTests: XCTestCase {
         do {
             try await repository.selectModel(id: "parakeet-v3-q4_k")
             XCTFail("A missing model must not become selected.")
-        } catch { XCTAssertEqual(phoneError(error), "the model has not passed verification") }
+        } catch { XCTAssertEqual(phoneError(error), "The model has not passed verification.") }
+        XCTAssertEqual(phoneError(MobileError.Failed(detail: "DOWNLOAD_FAILED: the connection closed")), "The connection closed.")
         XCTAssertEqual(repository.selectedModel, "")
     }
 

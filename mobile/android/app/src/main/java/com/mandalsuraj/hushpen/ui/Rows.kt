@@ -485,8 +485,8 @@ fun NoticeRow(text: String) {
     }
 }
 
-/** Rust errors arrive as `detail=<text>`; show them as a plain sentence. */
+/** Rust errors arrive as `detail=<text>`, some with a code before the words; show them as a plain sentence. */
 fun readable(message: String): String {
-    val text = message.removePrefix("detail=").trim().replaceFirstChar { it.uppercase() }
+    val text = message.removePrefix("detail=").replaceFirst(Regex("^[A-Z_]+: "), "").trim().replaceFirstChar { it.uppercase() }
     return if (text.endsWith('.') || text.endsWith('!') || text.endsWith('?')) text else "$text."
 }
