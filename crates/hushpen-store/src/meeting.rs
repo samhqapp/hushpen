@@ -68,7 +68,7 @@ pub struct Turn {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Speaker {
     pub speaker: i64,
-    /// What the app calls them: "You", "Them", or "Speaker 1".
+    /// What the app calls them: "You", "Other person", or "Speaker 1".
     pub label: String,
     /// What the user calls them.
     pub name: Option<String>,

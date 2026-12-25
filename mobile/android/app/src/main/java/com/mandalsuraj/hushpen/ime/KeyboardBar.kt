@@ -1,5 +1,6 @@
 package com.mandalsuraj.hushpen.ime
 
+import android.content.Intent
 import android.os.SystemClock
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -70,7 +71,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mandalsuraj.hushpen.MainActivity
+import com.mandalsuraj.hushpen.NO_EDIT_MODEL
+import com.mandalsuraj.hushpen.NO_SPEECH_MODEL
 import com.mandalsuraj.hushpen.R
+import com.mandalsuraj.hushpen.download.DownloadService
 import com.mandalsuraj.hushpen.ui.IosSpinner
 import com.mandalsuraj.hushpen.ui.evenDigits
 import com.mandalsuraj.hushpen.ui.readable
@@ -117,7 +122,7 @@ internal fun BoardBar(
     var passed by remember { mutableStateOf(event) }
     LaunchedEffect(event) {
         if (event == passed) return@LaunchedEffect
-        delay(PASSING_MS)
+        delay(noticeMs(state.notice))
         passed = event
     }
     Row(
@@ -145,7 +150,7 @@ internal fun BoardBar(
                     }
                     Strip.Cancelled -> Centered {
                         BarText("Cancelled", style.hint, Modifier.rise(0))
-                        RoundAction(board, "Recover", R.drawable.f7_arrow_counterclockwise, Modifier.rise(1), model::recover)
+                        RoundAction(board, "Restore the Cancelled Dictation", R.drawable.f7_arrow_counterclockwise, Modifier.rise(1), model::recover)
                     }
                     Strip.Inserted -> Centered {
                         Icon(painterResource(R.drawable.f7_checkmark_circle_fill), contentDescription = null, tint = style.tint, modifier = Modifier.rise(0).size(19.dp))
@@ -154,7 +159,7 @@ internal fun BoardBar(
                     }
                     Strip.Notice -> Centered {
                         BarText(barNotice(state.notice) ?: "Dictation failed", style.label, Modifier.rise(0).weight(1f, fill = false))
-                        if (needsApp(state.notice)) RoundAction(board, "Open Hushpen", R.drawable.f7_arrow_up_right, Modifier.rise(1), board.actions.openApp)
+                        if (pageFor(state.notice) != null) RoundAction(board, "Open Hushpen", R.drawable.f7_arrow_up_right, Modifier.rise(1), board.actions.openApp)
                     }
                 }
             }
@@ -452,7 +457,7 @@ private suspend fun AwaitPointerEventScope.trackVoice(board: Board, model: Keybo
 }
 
 private fun workingName(state: KeyboardState) = when {
-    state.phase == "transcribing" && state.voice == Voice.Loading -> "Loading the model"
+    state.phase == "transcribing" && state.voice == Voice.Loading -> "Loading the speech model"
     state.phase == "transcribing" -> "Transcribing"
     state.phase == "cleaning" && state.editing -> "Rewriting"
     state.phase == "cleaning" -> "Cleaning up"
@@ -466,7 +471,7 @@ internal fun voiceState(state: KeyboardState): String = when (state.phase) {
     else -> when {
         !state.canDictate -> "Off in password fields"
         state.voice == Voice.Ready -> "Ready"
-        state.voice == Voice.Loading -> "Getting ready"
+        state.voice == Voice.Loading -> "Loading the speech model"
         state.voice == Voice.Unavailable -> barNotice(state.voiceNote) ?: "Unavailable"
         else -> "Not loaded"
     }
@@ -476,14 +481,27 @@ internal fun voiceState(state: KeyboardState): String = when (state.phase) {
 internal fun barNotice(raw: String): String? = when {
     raw.isBlank() || raw.endsWith("seconds left.") -> null
     raw == "ENGINE_NO_SPEECH" -> "No speech heard"
-    raw == "ENGINE_NO_MODEL" -> "Download a speech model in Hushpen"
+    raw == NO_SPEECH_MODEL -> "Download a speech model in Hushpen"
+    raw == NO_EDIT_MODEL -> "Edit by Voice needs a cleanup model other than S1-mini"
+    readable(raw) == NO_VOICE -> "Download a voice model in Hushpen"
     raw.startsWith("MIC_") || raw.startsWith("CAPTURE_") -> "The microphone stopped"
     raw.startsWith("INSERT_") -> "The text could not be inserted"
     raw.matches(Regex("[A-Z_]+")) -> "Dictation failed"
     else -> readable(raw).removeSuffix(".")
 }
 
-/** Notices that only the app can fix get a button that opens it. */
-internal fun needsApp(raw: String) = raw == "ENGINE_NO_MODEL" || raw == NO_MICROPHONE
+/** The page for a notice that only the app can fix, as the action that opens it. Such a notice gets a button. */
+internal fun pageFor(raw: String): String? = when {
+    raw == NO_SPEECH_MODEL || raw == NO_EDIT_MODEL -> DownloadService.OPEN_MODELS
+    raw == NO_MICROPHONE -> Intent.ACTION_MAIN
+    readable(raw) == NO_VOICE -> MainActivity.OPEN_READ_ALOUD
+    else -> null
+}
+
+/** A notice with a button needs time for the way to it. */
+internal fun noticeMs(raw: String) = if (pageFor(raw) != null) 12_000L else PASSING_MS
 
 internal const val NO_MICROPHONE = "Allow the microphone in Hushpen first."
+
+/** What the core says when the chosen voice model is not downloaded. */
+private const val NO_VOICE = "Download this voice first."

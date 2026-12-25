@@ -103,7 +103,9 @@ final class AppUITests: XCTestCase {
         element("quick.done").tap()
         phone.tab("Settings").tap()
         let row = phone.switches["settings.suggestions"]
-        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        XCTAssertTrue(phone.navigationBars["Settings"].waitForExistence(timeout: 10))
+        for _ in 0..<5 where !row.exists { phone.swipeUp(velocity: .slow) }
+        XCTAssertTrue(row.exists)
         XCTAssertEqual(row.value as? String == "1", before != "On", "both pages show the same setting")
         attach("Settings")
         phone.tab("Home").tap()

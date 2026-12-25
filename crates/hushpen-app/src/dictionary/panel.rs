@@ -74,9 +74,9 @@ pub fn render(dictionary: &Entity<Dictionary>, cx: &mut App) -> impl IntoElement
         let target = dictionary.clone();
         group_rows.push(ui::row(palette)
             .child(ui::named_lines(palette, hook::id("dictionary", "learn.title"),
-                "Learn a correction".to_owned(), Some((hook::id("dictionary", "learn.help"),
-                "Copy your corrected last dictation. Review the change above, then choose Add.".into()))))
-            .child(ui::button(palette, hook::id("dictionary", "learn"), "Compare clipboard", Kind::Plain,
+                "Add a word from a correction".to_owned(), Some((hook::id("dictionary", "learn.help"),
+                "Fix a word in your last dictation, copy all of it, press Use copied text, then Add.".into()))))
+            .child(ui::button(palette, hook::id("dictionary", "learn"), "Use copied text", Kind::Plain,
                 Some(&dictionary.read(cx).learn_focus), true, move |window, cx| {
                     target.update(cx, |me, cx| me.learn_from_copy(window, cx));
                 })).into_any_element());
@@ -160,7 +160,7 @@ fn packs_section(palette: Palette, dictionary: &Entity<Dictionary>, cx: &App) ->
                         .child(ui::switch(
                             palette,
                             hook::id("dictionary", &format!("pack.{}.switch", pack.id)),
-                            "Use this pack",
+                            "Use this word list",
                             on,
                             true,
                             &switch_focus,
@@ -173,13 +173,14 @@ fn packs_section(palette: Palette, dictionary: &Entity<Dictionary>, cx: &App) ->
     ui::titled_section(
         palette,
         hook::id("dictionary", "packs.heading"),
-        "Packs",
+        "Word lists",
         ui::group(hook::id("dictionary", "packs"), palette, rows),
         Some((hook::id("dictionary", "packs.help"), PACKS_HELP.to_owned())),
     )
 }
 
-const PACKS_HELP: &str = "Words of a pack that is on count like your own. Your words come first.";
+const PACKS_HELP: &str =
+    "Hushpen uses these lists together with your own words. Your own words come first.";
 
 /// The sheet with the words of one pack, or nothing while no preview is open. It comes in like
 /// every sheet: the scrim fades in, and the sheet fades in and rises a few pixels into place.

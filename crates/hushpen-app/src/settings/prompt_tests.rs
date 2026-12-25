@@ -389,7 +389,7 @@ fn the_qwen_sheet_edits_the_prompt_that_is_sent_and_resets_it(cx: &mut TestAppCo
     );
     assert_eq!(
         label(cx, &rig, "settings.cleanup.prompt.examples").as_deref(),
-        Some("4 cleanups, sent as earlier turns")
+        Some("4 example cleanups are sent with the prompt")
     );
 
     type_prompt(cx, &rig, "List what I say, one item a line.");
@@ -468,8 +468,17 @@ fn the_s1_mini_sheet_shows_its_fixed_prompt_and_saves_the_trained_values(cx: &mu
 
     click(cx, &rig, "settings.cleanup.prompt.done");
     assert_eq!(profile_state(cx, &rig)["sheet"], Value::Null);
+    let mut detail = |on: bool| {
+        set(&rig, "cleanup.llm.enabled", json!(on));
+        frame(cx, &rig);
+        label(cx, &rig, "settings.cleanup.profile.row.detail")
+    };
     assert_eq!(
-        label(cx, &rig, "settings.cleanup.profile.row.detail").as_deref(),
+        detail(false).as_deref(),
+        Some("Used only while AI cleanup is on.")
+    );
+    assert_eq!(
+        detail(true).as_deref(),
         Some("How the cleaned text reads. Edited.")
     );
 }

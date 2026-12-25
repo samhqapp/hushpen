@@ -37,11 +37,14 @@ struct Row {
 fn text_of(slot: Slot) -> (&'static str, &'static str) {
     match slot {
         Slot::Hold => ("Hold to dictate", "Hold this key while you speak."),
-        Slot::HandsFree => ("Hands-free", "Starts a session. Use it again to stop."),
+        Slot::HandsFree => (
+            "Dictate without holding a key",
+            "Use the shortcut to start dictating. Use it again to stop.",
+        ),
         Slot::PasteLast => ("Paste last transcript", "Pastes your last dictation again."),
         Slot::Command => (
-            "Command mode",
-            "Hold to speak an instruction for the selected text.",
+            "Edit by voice",
+            "Hold the key and say what to change in the selected text.",
         ),
         Slot::ReadAloud => ("Read aloud", "Reads the selected text out loud."),
         Slot::CleanSelection => (
@@ -52,7 +55,12 @@ fn text_of(slot: Slot) -> (&'static str, &'static str) {
 }
 
 /// The notice that the shortcuts cannot work here, such as on Wayland, or nothing.
-pub fn keys_off_row(shortcuts: &Entity<Shortcuts>, cx: &mut App) -> Option<AnyElement> {
+/// `button` opens the page that can fix it.
+pub fn keys_off_row(
+    shortcuts: &Entity<Shortcuts>,
+    button: AnyElement,
+    cx: &mut App,
+) -> Option<AnyElement> {
     let palette = theme::palette(cx);
     let message = shortcuts.read(cx).why_off()?.to_owned();
     Some(ui::notice_row(
@@ -60,7 +68,7 @@ pub fn keys_off_row(shortcuts: &Entity<Shortcuts>, cx: &mut App) -> Option<AnyEl
         hook::id("settings", "shortcut.keys-off"),
         message,
         Notice::Info,
-        None,
+        Some(button),
     ))
 }
 
@@ -82,7 +90,7 @@ pub fn slot_rows(shortcuts: &Entity<Shortcuts>, slot: Slot, cx: &mut App) -> Vec
         let built_in = me.value(Slot::HandsFree).combo().is_none();
         let detail = match slot {
             Slot::Hold if !me.is_on(slot) && me.is_on(Slot::HandsFree) && built_in => {
-                "Off. Hands-free still starts with this key.".to_owned()
+                "Off. Pressing this key twice still starts dictation.".to_owned()
             }
             _ => detail.to_owned(),
         };

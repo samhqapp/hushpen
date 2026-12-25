@@ -124,7 +124,9 @@ fn unload_section(
 ) -> AnyElement {
     let state = devices.read(cx);
     let rule = device.unload_rule;
-    let footer = Some("Asleep on the lists means this rule unloaded the models.".to_owned());
+    let footer = Some(
+        "The list of devices says \u{201c}Models unloaded\u{201d} after this happens.".to_owned(),
+    );
     // Load before you speak takes the place of Keep in memory (D-59).
     let mut rows = vec![server::keep_row(palette, devices, device, cx)];
     if rule == UnloadRule::KeepLoaded {
@@ -171,7 +173,7 @@ fn unload_section(
         "What the device does with loaded models",
         ui::PopUp {
             id: hook::id("devices", "rule"),
-            label: "When idle",
+            label: "When the model is not used",
             current: rule_label(rule.kind()).to_owned(),
             enabled: allowed.len() > 1 && !state.busy,
             focus: &state.focus.get("rule", cx),

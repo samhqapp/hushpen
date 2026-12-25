@@ -96,7 +96,7 @@ pub fn render(models: &Entity<Models>, window: &mut Window, cx: &mut App) -> Opt
         fact(
             palette,
             "quantization",
-            "Quantization",
+            "Compression",
             info.as_ref().map(|i| quantization_text(&i.quantization)),
         ),
         fact(palette, "memory", "Memory", info.as_ref().map(memory_text)),
@@ -125,7 +125,7 @@ pub fn render(models: &Entity<Models>, window: &mut Window, cx: &mut App) -> Opt
             palette,
             hook::id("models", "sheet.row.checksum"),
             hook::id("models", "sheet.checksum"),
-            "SHA-256",
+            "Checksum (SHA-256)",
             Some(checksum_text(row).replace('\n', ", ")),
             Some(sheet_button(
                 palette,

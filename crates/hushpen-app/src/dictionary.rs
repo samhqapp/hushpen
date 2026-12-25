@@ -267,7 +267,7 @@ impl Dictionary {
                 .and_then(|item| item.text())
                 .ok_or("Copy the corrected dictation first.")?;
             let (phrase, heard) = hushpen_core::dictionary::correction(&original, &edited)
-                .ok_or("Copy the full last dictation with one short correction. Keep at least two other words unchanged.")?;
+                .ok_or("Copy your whole last dictation with one word or phrase fixed. Keep at least two other words.")?;
             self.fill(&phrase, &heard, window, cx);
             self.phrase.update(cx, |input, cx| input.focus(window, cx));
             Ok(())
@@ -312,7 +312,9 @@ impl Dictionary {
                     &format!("pack {id} {}", if on { "on" } else { "off" }),
                 );
             }
-            Err(error) => self.message = Some(format!("The pack could not be saved: {error}")),
+            Err(error) => {
+                self.message = Some(format!("The word list could not be saved: {error}"));
+            }
         }
         cx.notify();
     }

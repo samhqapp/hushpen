@@ -35,7 +35,7 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
         }
         #endif
         guard await AVAudioApplication.requestRecordPermission() else {
-            throw MobileError.Failed(detail: "Allow the microphone in Settings.")
+            throw MobileError.Failed(detail: microphoneOffNotice)
         }
         let audio = AVAudioSession.sharedInstance()
         try audio.setCategory(.record, mode: .default)

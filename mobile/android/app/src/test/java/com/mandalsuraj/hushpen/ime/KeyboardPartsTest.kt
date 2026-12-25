@@ -1,8 +1,13 @@
 package com.mandalsuraj.hushpen.ime
 
+import android.content.Intent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.Density
+import com.mandalsuraj.hushpen.MainActivity
+import com.mandalsuraj.hushpen.NO_EDIT_MODEL
+import com.mandalsuraj.hushpen.NO_SPEECH_MODEL
+import com.mandalsuraj.hushpen.download.DownloadService
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -61,11 +66,26 @@ class KeyboardPartsTest {
         assertEquals("No speech heard", barNotice("ENGINE_NO_SPEECH"))
         assertEquals("Dictation failed", barNotice("SOME_NEW_CODE"))
         assertNull(barNotice(" "))
-        assertTrue(needsApp("ENGINE_NO_MODEL") && needsApp(NO_MICROPHONE))
-        assertTrue(!needsApp("ENGINE_NO_SPEECH"))
-        assertEquals("Getting ready", voiceState(KeyboardState(voice = Voice.Loading)))
-        assertEquals("Loading the model", voiceState(KeyboardState(phase = "transcribing", voice = Voice.Loading)))
+        assertEquals(DownloadService.OPEN_MODELS, pageFor(NO_SPEECH_MODEL))
+        assertEquals(DownloadService.OPEN_MODELS, pageFor(NO_EDIT_MODEL))
+        assertEquals(Intent.ACTION_MAIN, pageFor(NO_MICROPHONE))
+        assertEquals("As the core sends it.", MainActivity.OPEN_READ_ALOUD, pageFor("detail=Download this voice first."))
+        assertEquals("Download a voice model in Hushpen", barNotice("detail=Download this voice first."))
+        assertNull(pageFor("ENGINE_NO_SPEECH"))
+        assertTrue("A button stays longer than a plain notice.", noticeMs(NO_EDIT_MODEL) > noticeMs("ENGINE_NO_SPEECH"))
+        assertEquals("Loading the speech model", voiceState(KeyboardState(voice = Voice.Loading)))
+        assertEquals("Loading the speech model", voiceState(KeyboardState(phase = "transcribing", voice = Voice.Loading)))
         assertEquals("Off in password fields", voiceState(KeyboardState(canDictate = false)))
+    }
+
+    @Test fun theReasonOfAFailureStaysInFrontOfTheBareCode() {
+        fun more(code: String, shown: String) = KeyboardViewModel.saysMore(code, shown)
+        assertFalse(more("ENGINE_CRASHED", "detail=dictation timed out"))
+        assertFalse(more("CAPTURE_FAILED", "Microphone capture failed."))
+        assertFalse(more("INSERT_NO_RECEIPT", "The selection changed, so nothing was replaced."))
+        assertTrue("Without a reason the code still says that it failed.", more("ENGINE_CRASHED", ""))
+        assertTrue("A countdown is no reason.", more("ENGINE_CRASHED", "30 seconds left."))
+        assertTrue(more("INSERT_NO_RECEIPT", "Text cleanup failed."))
     }
 
     @Test fun aSelectedPasswordIsNeitherSpokenNorEdited() {

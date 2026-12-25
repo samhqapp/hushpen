@@ -326,7 +326,7 @@ mod tests {
             "The endpoint refused the API key."
         );
         for (url, message) in [
-            (String::new(), "Enter the address of the endpoint."),
+            (String::new(), "Enter the address of the API service."),
             (
                 format!("http://{OUTSIDE}/v1"),
                 "Use https. Plain http works only for this phone.",

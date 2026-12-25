@@ -207,7 +207,8 @@ pub enum Refusal {
 
 impl Refusal {
     pub fn message(self) -> &'static str {
-        "No device in the route is ready. Check Devices or add This computer to the list."
+        "None of the devices set to run this is ready. Open Devices and check them, or add This \
+         computer to the list."
     }
 }
 

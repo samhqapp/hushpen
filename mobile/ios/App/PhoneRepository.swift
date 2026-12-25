@@ -25,6 +25,8 @@ final class PhoneRepository: @unchecked Sendable {
     let nativeSystem: NativeSystemLlm
     let history: History
     let data: URL
+    /// The settings could not be read at this start. The file was kept under another name, and the defaults are in use.
+    let settingsDamaged: Bool
     private let settingsURL: URL
     private var settings: PhoneSettings
     private let lock = NSLock()
@@ -33,11 +35,19 @@ final class PhoneRepository: @unchecked Sendable {
     init(data: URL, physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) throws {
         self.data = data
         settingsURL = data.appendingPathComponent("config/phone.json")
+        var saved: PhoneSettings?
+        var damaged = false
         if FileManager.default.fileExists(atPath: settingsURL.path) {
-            settings = try JSONDecoder().decode(PhoneSettings.self, from: Data(contentsOf: settingsURL))
-        } else {
-            settings = PhoneSettings()
+            // A locked phone does not let the app read the file. That is no damage, so the error goes on.
+            let file = try Data(contentsOf: settingsURL)
+            saved = try? JSONDecoder().decode(PhoneSettings.self, from: file)
+            if saved == nil {
+                try FileManager.default.moveItem(at: settingsURL, to: data.appendingPathComponent("config/phone-damaged-\(UUID().uuidString).json"))
+                damaged = true
+            }
         }
+        settings = saved ?? PhoneSettings()
+        settingsDamaged = damaged
         try FileManager.default.createDirectory(at: settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         var privateData = data
         var values = URLResourceValues()

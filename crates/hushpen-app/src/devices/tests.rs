@@ -57,7 +57,7 @@ fn switches_routes_and_forgetting_persist_without_changing_off_defaults(cx: &mut
     devices.update(cx, |state, cx| {
         state.add_paired(host("android", Os::Android), cx).unwrap();
         state.add_paired(host("ios", Os::Ios), cx).unwrap();
-        assert!(!state.settings.enabled);
+        assert!(state.settings.enabled, "adding a device turns this on");
         state
             .move_device(ModelKind::Speech, "android", true, cx)
             .unwrap();
@@ -336,7 +336,7 @@ fn the_arrows_move_a_device_in_one_route_and_stop_at_the_ends(cx: &mut TestAppCo
         );
         assert_eq!(
             window.find("devices.cleanup.this-computer.status").label(),
-            Some("Fallback")
+            Some("Backup")
         );
     })
     .unwrap();
@@ -920,7 +920,7 @@ fn disabling_local_models_hides_the_local_cleanup_options(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-fn the_page_takes_no_input_while_remote_use_is_off(cx: &mut TestAppContext) {
+fn only_adding_a_device_works_while_remote_use_is_off(cx: &mut TestAppContext) {
     let view = screen(cx, &[("android", Os::Android)]);
     view.devices
         .update(cx, |state, cx| state.set_enabled(false, cx).unwrap());
@@ -928,7 +928,9 @@ fn the_page_takes_no_input_while_remote_use_is_off(cx: &mut TestAppContext) {
     click(cx, &view, "devices.noLocal");
     assert!(!view.storage.settings.remote().no_local_models);
     click(cx, &view, "devices.add");
-    assert!(view.devices.read_with(cx, |state, _| state.sheet.is_none()));
+    assert!(view.devices.read_with(cx, |state, _| state.sheet.is_some()));
+    view.devices.update(cx, |state, cx| state.close(cx));
+    frame(cx, &view);
     click(cx, &view, "devices.enabled");
     assert!(view.storage.settings.remote().enabled);
     click(cx, &view, "devices.noLocal");

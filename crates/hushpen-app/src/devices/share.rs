@@ -218,7 +218,7 @@ pub(super) fn render(
             (
                 "share.tailscale",
                 "Tailscale",
-                "Your tailnet, such as 100.101.2.3",
+                "Your Tailscale network, such as 100.101.2.3",
                 |n| &mut n.tailscale,
             ),
         ];
@@ -255,7 +255,7 @@ pub(super) fn render(
     let help = if status.is_none() && share.error.is_none() {
         "Reading the server\u{2026}"
     } else {
-        "Your own dictation goes first."
+        "Your own dictation is handled before requests from people you share with."
     };
     body.push(sheet::section(
         palette,
@@ -347,7 +347,7 @@ pub(super) fn render(
         if !blocked {
             rows.push(note(
                 "share.give.how",
-                "Copy the address and key into Devices → Add Endpoint on the other computer."
+                "Copy the address and key into Devices → Add API Service on the other computer."
                     .into(),
                 None,
             ));

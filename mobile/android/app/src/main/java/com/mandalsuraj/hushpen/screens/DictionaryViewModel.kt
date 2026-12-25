@@ -11,6 +11,9 @@ import kotlinx.coroutines.flow.StateFlow
 
 interface DictionaryData {
     val words: StateFlow<List<DictionaryEntry>>
+
+    /** The name of the chosen speech model when it reads no words, so only "Heard As" works with it. Whisper reads them, and so may a server. */
+    val ignoredBy: StateFlow<String?>
     suspend fun initialize()
     suspend fun addWord(phrase: String, heardAs: String?)
     suspend fun updateWord(id: Long, phrase: String, heardAs: String?)
@@ -19,6 +22,7 @@ interface DictionaryData {
 
 class DictionaryViewModel(private val repository: DictionaryData) : ViewModel() {
     val words = repository.words
+    val ignoredBy = repository.ignoredBy
     private val mutableNotice = MutableStateFlow<String?>(null)
     val notice: StateFlow<String?> = mutableNotice
 

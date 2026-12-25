@@ -250,7 +250,7 @@ press_test || failures+="no answer from Test connection with the stub stopped; "
 down_ms=$TEST_MS
 [ "$(ep .test.state)" = failed ] || failures+="the test state is '$(ep .test.state)' with the stub stopped; "
 [ "$(ep .test.code)" = ENDPOINT_FAILED ] || failures+="the test code is '$(ep .test.code)'; "
-[ "$(tree_text settings.cleanup.endpointStatus)" = "The endpoint could not be reached." ] || failures+="the status row says '$(tree_text settings.cleanup.endpointStatus)', not the plain sentence; "
+[ "$(tree_text settings.cleanup.endpointStatus)" = "The API service could not be reached." ] || failures+="the status row says '$(tree_text settings.cleanup.endpointStatus)', not the plain sentence; "
 [ "$down_ms" -le 6000 ] || failures+="the failure took $down_ms ms; "
 shot ep-002-failed
 s0=$(now_ms)

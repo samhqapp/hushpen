@@ -2,6 +2,7 @@ package com.mandalsuraj.hushpen
 
 import android.app.Application
 import android.content.Context
+import android.util.Log
 import java.io.File
 import java.io.IOException
 import java.net.URL
@@ -13,6 +14,7 @@ import com.mandalsuraj.hushpen.notes.Notes
 import com.mandalsuraj.hushpen.notes.PhoneMicrophone
 import com.mandalsuraj.hushpen.notes.RecordingService
 import com.mandalsuraj.hushpen.notes.RepositorySpeech
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -43,8 +45,10 @@ class PhoneApplication : Application() {
     val repository by lazy { PhoneRepository(this) }
     val downloads by lazy { Downloads(this) }
 
-    /** For work that goes on when its page is closed. */
-    val background = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /** For work that goes on when its page is closed. A failure in it, as with a full storage, does not end the keyboard. */
+    val background = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, problem ->
+        Log.e("Hushpen", "Work in the background failed.", problem)
+    })
     val notes by lazy {
         Notes(NoteStore(this), RepositorySpeech(repository), PhoneMicrophone(this, repository), background, onRecording = { RecordingService.follow(this, it) })
     }

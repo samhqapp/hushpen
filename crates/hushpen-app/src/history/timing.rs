@@ -30,12 +30,7 @@ pub(super) fn wait_budget(total: Option<i64>, stages: impl Iterator<Item = i64>)
 pub(super) fn stages(row: &Row) -> impl Iterator<Item = Stage> + use<> {
     [
         ("speech", "Speech-to-text", style::SPEECH, row.transcribe_ms),
-        (
-            "cleanup",
-            "Text cleanup (LLM)",
-            style::CLEANUP,
-            row.cleanup_ms,
-        ),
+        ("cleanup", "AI cleanup", style::CLEANUP, row.cleanup_ms),
         (
             "network",
             "Network transfer",
@@ -164,7 +159,10 @@ impl Render for Card {
                 );
             }
             if total.is_none() && self.total.is_some() {
-                return card.child("Stage times overlap or include work before Stop.");
+                return card.child(
+                    "These steps ran at the same time, or started before you stopped speaking, \
+                     so they do not add up to the total.",
+                );
             }
         }
         card.child("Wait until the result was ready.")

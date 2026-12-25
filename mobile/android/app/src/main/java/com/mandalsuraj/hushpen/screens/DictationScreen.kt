@@ -28,9 +28,10 @@ fun DictationScreen(model: SettingsViewModel, onLanguage: () -> Unit, onBack: ((
     SettingsPage("Dictation", onBack, dictationSections(model, onLanguage), notice = notice)
 }
 
-/** Everything about speaking. The Keyboard page and the search in Settings find these rows too. */
+/** Everything about speaking. The Keyboard page and the search in Settings find these rows too. A page with its own Language row gives no [onLanguage]. */
 @Composable
-internal fun dictationSections(model: SettingsViewModel, onLanguage: () -> Unit): List<Section> {
+internal fun dictationSections(model: SettingsViewModel, onLanguage: (() -> Unit)?): List<Section> {
+    val remote by model.remoteSpeech.collectAsStateWithLifecycle()
     val keys by model.keyboardPrefs.collectAsStateWithLifecycle()
     val dictation by model.dictationPrefs.collectAsStateWithLifecycle()
     val languages by model.speechLanguages.collectAsStateWithLifecycle()
@@ -39,25 +40,29 @@ internal fun dictationSections(model: SettingsViewModel, onLanguage: () -> Unit)
     val device = deviceKind()
     return sections {
         section("Dictation") {
-            link("Language", languageName(dictation.language, languages), words = "speech", onClick = onLanguage)
+            if (onLanguage != null) link("Language", languageName(dictation.language, languages), words = "speech", onClick = onLanguage)
             menu("Microphone Button", MicMode.entries, keys.micMode, ::micLabel, micDetail(keys.micMode), "voice key") { mode -> update { it.copy(micMode = mode) } }
-            toggle("Live Text", keys.livePreview, "Shows words as you speak") { on -> update { it.copy(livePreview = on) } }
-            toggle("Start with the Keyboard", keys.autoStart, "Listens as soon as you tap a text field", "auto start dictation") { on -> update { it.copy(autoStart = on) } }
-            toggle("Space After Dictation", keys.trailingSpace) { on -> update { it.copy(trailingSpace = on) } }
+            toggle("Live Text", keys.livePreview && !remote, if (remote) "Off while a computer or a server does speech" else "Shows words as you speak", enabled = !remote) { on -> update { it.copy(livePreview = on) } }
             toggle("Dictation Sounds", keys.cue, "A tone at the start and the end", "listening") { on -> update { it.copy(cue = on) } }
+            toggle("Start Dictating When the Keyboard Opens", keys.autoStart, "Listens as soon as you tap a text field", "auto start with") { on -> update { it.copy(autoStart = on) } }
+        }
+        section("Recording") {
+            toggle("Space After Dictation", keys.trailingSpace) { on -> update { it.copy(trailingSpace = on) } }
             toggle("Pause Other Audio", keys.muteOthers, "Pauses music while you dictate", "videos") { on -> update { it.copy(muteOthers = on) } }
             menu("Longest Recording", KeyboardPrefs.MaxMinuteChoices, keys.maxMinutes, { "$it Minutes" }) { minutes -> update { it.copy(maxMinutes = minutes) } }
         }
-        section("Speech Model", "A ready model writes at once when you finish. It uses memory while the keyboard is closed.") {
-            menu("Keep Ready", KeyboardPrefs.WarmChoices, keys.warmMinutes, ::warmLabel, "After the keyboard closes", "warm load memory") { minutes -> update { it.copy(warmMinutes = minutes) } }
-            menu("Speech Threads", DictationPrefs.ThreadChoices, dictation.threads, { if (it == 0) "Auto" else "$it" }, words = "processor cores speed") { threads -> model.updateDictation { it.copy(threads = threads) } }
+        section("Speech Model", "A loaded model starts transcribing immediately. It uses memory while the keyboard is closed.") {
+            menu("Keep Speech Model Loaded", KeyboardPrefs.WarmChoices, keys.warmMinutes, ::warmLabel, "For this long after the keyboard closes", "keep ready warm memory") { minutes -> update { it.copy(warmMinutes = minutes) } }
         }
-        section("Microphone", "The test records four short clips on this $device, compares the voice with the background noise, then deletes them.") {
-            toggle("Noise Suppression", keys.noiseSuppressor, "Reduces steady background noise") { on -> update { it.copy(noiseSuppressor = on) } }
-            toggle("Automatic Gain", keys.autoGain, "Evens out quiet and loud speech") { on -> update { it.copy(autoGain = on) } }
-            toggle("Echo Canceler", keys.echoCanceler, "Removes sound from the speaker") { on -> update { it.copy(echoCanceler = on) } }
-            slider("Input Gain", KeyboardPrefs.GainChoices, keys.inputGain, { "$it%" }, "volume level") { gain -> update { it.copy(inputGain = gain) } }
-            button("Find Best Settings", "microphone test tune", busy = test.running, detail = test.line) { model.testMicrophone() }
+        section("Microphone", "The test records four short clips on this $device, compares the voice with the background noise, then deletes them. It sets the microphone options under Advanced.") {
+            button("Find Best Settings", "test tune", busy = test.running, detail = test.line) { model.testMicrophone() }
+        }
+        advanced {
+            toggle("Noise Suppression", keys.noiseSuppressor, "Reduces steady background noise", "microphone") { on -> update { it.copy(noiseSuppressor = on) } }
+            toggle("Automatic Gain", keys.autoGain, "Evens out quiet and loud speech", "microphone") { on -> update { it.copy(autoGain = on) } }
+            toggle("Echo Canceler", keys.echoCanceler, "Removes sound from the speaker", "microphone") { on -> update { it.copy(echoCanceler = on) } }
+            slider("Input Gain", KeyboardPrefs.GainChoices, keys.inputGain, { "$it%" }, "microphone volume level") { gain -> update { it.copy(inputGain = gain) } }
+            menu("Processor Threads for Speech", DictationPrefs.ThreadChoices, dictation.threads, { if (it == 0) "Auto" else "$it" }, words = "model cores speed") { threads -> model.updateDictation { it.copy(threads = threads) } }
         }
     }
 }

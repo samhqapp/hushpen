@@ -45,7 +45,7 @@ pub fn preset(page: &Page, cx: &mut App) -> Vec<AnyElement> {
     });
     vec![page.menu(
         "cleanup.endpointPreset",
-        "Endpoint",
+        "API service",
         "Ollama, LM Studio and OpenRouter fill in the address for you.",
         preset.label().to_owned(),
         slots::ENDPOINT_PRESET,
@@ -76,7 +76,7 @@ pub fn model(page: &Page, cx: &mut App) -> Vec<AnyElement> {
                 page.palette,
                 super::settings_id("cleanup.endpointModel"),
                 "Model",
-                "The model name the endpoint knows.",
+                "The model name the API service knows.",
                 &form.read(cx).model,
                 None,
             )
@@ -89,9 +89,9 @@ pub fn key(page: &Page, cx: &mut App) -> Vec<AnyElement> {
     let Some(form) = form(page, cx) else {
         return Vec::new();
     };
-    let (key_set, key) = {
+    let (key_set, key, notice) = {
         let me = form.read(cx);
-        (me.key_is_set(), me.key.clone())
+        (me.key_is_set(), me.key.clone(), me.notice.clone())
     };
     let clear = key_set.then(|| {
         let form = form.clone();
@@ -106,7 +106,7 @@ pub fn key(page: &Page, cx: &mut App) -> Vec<AnyElement> {
         )
         .into_any_element()
     });
-    vec![ui::field_row(
+    let mut rows = vec![ui::field_row(
         page.palette,
         super::settings_id("cleanup.endpointKey"),
         "API key",
@@ -117,7 +117,17 @@ pub fn key(page: &Page, cx: &mut App) -> Vec<AnyElement> {
         },
         &key,
         clear,
-    )]
+    )];
+    rows.extend(notice.map(|message| {
+        ui::notice_row(
+            page.palette,
+            super::settings_id("cleanup.endpointNotice"),
+            message,
+            Notice::Failure,
+            None,
+        )
+    }));
+    rows
 }
 
 pub fn test(page: &Page, cx: &mut App) -> Vec<AnyElement> {

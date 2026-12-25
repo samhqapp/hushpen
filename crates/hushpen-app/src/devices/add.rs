@@ -81,7 +81,7 @@ fn methods(palette: Palette, devices: &Entity<Devices>, method: AddMethod, cx: &
         .child(ui::segmented(
             palette,
             hook::id("devices", "method"),
-            "Where to look",
+            "Kind of device to add",
             &choices,
             size::SEGMENT_WIDTH,
             chosen,
@@ -234,7 +234,7 @@ fn remote(palette: Palette, devices: &Entity<Devices>, cx: &App) -> Vec<AnyEleme
     let help = if shown.is_empty() && !hidden.is_empty() {
         format!("No machines match \"{}\".", query.trim())
     } else {
-        "From ~/.ssh/config and tailscale status. A machine in both shows once.".into()
+        "From your SSH config and Tailscale. A machine in both is listed once.".into()
     };
     let list = sheet::section(palette, "add.hosts", rows, Some(help));
     if state.hosts.is_empty() {
@@ -333,6 +333,6 @@ fn steps(palette: Palette, state: &Devices) -> AnyElement {
         palette,
         "add.steps",
         rows,
-        Some("The host listens on port 47321. Audio uses the pairing key, not SSH.".into()),
+        Some("The server uses port 47321. The pairing key, not SSH, encrypts the audio.".into()),
     )
 }

@@ -1,8 +1,8 @@
 use crate::downloads::{self, Downloads};
 use crate::{DownloadProgress, MobileError, lock};
 use hushpen_core::catalog::{self, ModelEntry};
-use hushpen_core::kokoro;
 use hushpen_core::tts_protocol::TtsEngine;
+use hushpen_core::{kokoro, phonon};
 use hushpen_engine::{
     EngineLog, InProcess, Link, Timing, TtsClient, TtsJobHandle, TtsOutcome, TtsReply, TtsSpec,
     TtsWork,
@@ -48,6 +48,7 @@ pub trait SpeechSink: Send + Sync {
 #[derive(uniffi::Object)]
 pub struct Speaker {
     data: PathBuf,
+    physical_memory_bytes: u64,
     client: TtsClient,
     loaded: Mutex<Option<String>>,
     speaking: Mutex<()>,
@@ -59,6 +60,15 @@ pub struct Speaker {
 impl Speaker {
     #[uniffi::constructor]
     pub fn new(data_dir: String) -> Result<Arc<Self>, MobileError> {
+        Self::with_memory(data_dir, u64::MAX)
+    }
+
+    /// Offers only the voice models that fit a phone with this much physical memory.
+    #[uniffi::constructor]
+    pub fn with_memory(
+        data_dir: String,
+        physical_memory_bytes: u64,
+    ) -> Result<Arc<Self>, MobileError> {
         let data = PathBuf::from(data_dir);
         if !data.is_absolute() {
             return Err(MobileError::invalid("data folder must be absolute"));
@@ -67,13 +77,23 @@ impl Speaker {
         let log = EngineLog::open_scoped(&data.join("logs/tts.log"), "tts")
             .map_err(MobileError::failed)?;
         let backend = hushpen_tts::kokoro::SherpaBackend::new(hushpen_tts::runtime::library_path());
-        Ok(Self::start(data, log, Arc::new(backend)))
+        Ok(Self::start(
+            data,
+            physical_memory_bytes,
+            log,
+            Arc::new(backend),
+        ))
     }
 
+    /// The voice models that fit this phone, and any other one that is downloaded already. An
+    /// iPhone app cannot carry the library that Kokoro runs on, so it gets Phonon only.
     pub fn models(&self) -> Vec<VoiceModel> {
+        let fitting = catalog::phone_voices(self.physical_memory_bytes);
         catalog::embedded()
             .voice
             .iter()
+            .filter(|entry| !cfg!(target_os = "ios") || entry.id != kokoro::MODEL_ID)
+            .filter(|entry| fitting.iter().any(|fit| fit.id == entry.id) || self.ready(entry))
             .map(|entry| VoiceModel {
                 id: entry.id.clone(),
                 name: entry.name.clone(),
@@ -89,16 +109,23 @@ impl Speaker {
     }
 
     pub fn voices(&self, model_id: String) -> Vec<VoiceChoice> {
-        if model_id != kokoro::MODEL_ID {
-            return Vec::new();
+        match TtsEngine::of_model(&model_id) {
+            Some(TtsEngine::Kokoro) => kokoro::VOICES
+                .iter()
+                .map(|voice| VoiceChoice {
+                    id: voice.id.to_owned(),
+                    name: voice.name(),
+                })
+                .collect(),
+            Some(TtsEngine::Phonon) => phonon::VOICES
+                .iter()
+                .map(|voice| VoiceChoice {
+                    id: voice.id.to_owned(),
+                    name: format!("{} ({})", voice.name, voice.group),
+                })
+                .collect(),
+            None => Vec::new(),
         }
-        kokoro::VOICES
-            .iter()
-            .map(|voice| VoiceChoice {
-                id: voice.id.to_owned(),
-                name: voice.name(),
-            })
-            .collect()
     }
 
     pub fn download(
@@ -162,7 +189,9 @@ impl Speaker {
             return Err(MobileError::failed("Download this voice first."));
         }
         self.load(entry)?;
-        let voice = voice.filter(|id| kokoro::find_voice(id).is_some());
+        // A voice kept from another model falls back to the default voice of this one.
+        let voices = self.voices(model_id);
+        let voice = voice.filter(|id| voices.iter().any(|known| known.id == *id));
         self.play(text, voice.as_deref(), speed.clamp(0.5, 2.0), &*sink)
     }
 
@@ -182,7 +211,12 @@ impl Speaker {
 }
 
 impl Speaker {
-    fn start(data: PathBuf, log: Arc<EngineLog>, backend: Arc<dyn Backend>) -> Arc<Self> {
+    fn start(
+        data: PathBuf,
+        physical_memory_bytes: u64,
+        log: Arc<EngineLog>,
+        backend: Arc<dyn Backend>,
+    ) -> Arc<Self> {
         let serve = InProcess::new(move |input, output| {
             let config = ServerConfig {
                 version: hushpen_core::BUILD_VERSION.into(),
@@ -193,6 +227,7 @@ impl Speaker {
         let client = TtsClient::start_link(Link::InProcess(serve), Timing::default(), log);
         Arc::new(Self {
             data,
+            physical_memory_bytes,
             client,
             loaded: Mutex::new(None),
             speaking: Mutex::new(()),
@@ -281,9 +316,11 @@ impl Speaker {
         if loaded.as_deref() == Some(entry.id.as_str()) {
             return Ok(());
         }
+        let engine = TtsEngine::of_model(&entry.id)
+            .ok_or_else(|| MobileError::invalid("this voice is not available"))?;
         let spec = TtsSpec {
             threads: crate::threads::auto_threads(),
-            ..TtsSpec::new(TtsEngine::Kokoro, self.dir(entry))
+            ..TtsSpec::new(engine, self.dir(entry))
         };
         match self.client.load_model(spec).wait_timeout(LOAD_TIMEOUT) {
             Some(Ok(_)) => {
@@ -364,7 +401,7 @@ mod tests {
         let said = Said::default();
         let log = EngineLog::open_scoped(&folder.join("tts.log"), "tts").unwrap();
         let voice = FakeVoice(Arc::clone(&said));
-        let speaker = Speaker::start(folder.to_owned(), log, Arc::new(voice));
+        let speaker = Speaker::start(folder.to_owned(), u64::MAX, log, Arc::new(voice));
         let spec = TtsSpec::new(TtsEngine::Kokoro, folder.to_owned());
         speaker.client.load_model(spec).wait().unwrap();
         (speaker, said)
@@ -423,6 +460,25 @@ mod tests {
             playing.join().unwrap().unwrap();
         });
         assert_eq!(lock(&said).len(), 1);
+        speaker.shutdown();
+    }
+
+    #[test]
+    fn a_phone_with_little_memory_is_offered_phonon_but_not_kokoro() {
+        let folder = tempfile::tempdir().unwrap();
+        let data = folder.path().to_string_lossy().into_owned();
+        let ids = |memory| {
+            let speaker = Speaker::with_memory(data.clone(), memory).unwrap();
+            let ids: Vec<_> = speaker.models().into_iter().map(|model| model.id).collect();
+            speaker.shutdown();
+            ids
+        };
+        assert!(!ids(2_000_000_000).contains(&kokoro::MODEL_ID.to_owned()));
+        assert!(ids(2_000_000_000).contains(&phonon::MODEL_ID.to_owned()));
+        assert!(ids(8_000_000_000).contains(&kokoro::MODEL_ID.to_owned()));
+        let speaker = Speaker::new(data.clone()).unwrap();
+        let voices = speaker.voices(phonon::MODEL_ID.into());
+        assert_eq!(voices.len(), phonon::VOICES.len());
         speaker.shutdown();
     }
 

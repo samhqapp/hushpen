@@ -758,7 +758,7 @@ class KeyboardSmokeTest {
         runBlocking { repository.releaseSpeech(); repository.speech.lock(this@KeyboardSmokeTest) }
         try {
             openEditor().use { scenario ->
-                waitFor("a pill that waits for its model") { pill("Getting ready") }
+                waitFor("a pill that waits for its model") { pill("Loading the speech model") }
                 click("Voice")
                 reveal("Dictation: listening")
                 click("Voice")
@@ -837,7 +837,18 @@ class KeyboardSmokeTest {
         }
     }
 
-    @Test fun toolsMoveBetweenTheBarAndTheSettingsByFinger() = withPrefs({ it.copy(pins = emptyList()) }) {
+    /** Android keeps the keyboard's window from one opening to the next. */
+    @Test fun aToolWorksByFingerInEveryOpening() {
+        enableKeyboard()
+        repeat(2) {
+            openEditor().use {
+                touch(reveal("Clipboard"), 0)
+                reveal("Back to the keys")
+            }
+        }
+    }
+
+    @Test fun toolsMoveBetweenTheBarAndTheSettingsByFinger() =withPrefs({ it.copy(pins = emptyList()) }) {
         enableKeyboard()
         fun pins() = app.repository.keyboardPrefs.value.pins
         openEditor().use {
@@ -848,15 +859,16 @@ class KeyboardSmokeTest {
             assertTrue("A cancelled drag must not pin.", pins().isEmpty())
             drag(center(reveal("Clipboard")), bar)
             waitFor("Clipboard on the bar") { pins() == listOf(ToolbarItem.Clipboard) }
-            drag(center(reveal("Cleanup Presets")), PointF(center(reveal("Clipboard")).x, bar.y), hold = 0)
-            waitFor("Presets in front, without a hold") { pins() == listOf(ToolbarItem.Presets, ToolbarItem.Clipboard) }
+            // A tool whose name no row of the quick settings has.
+            drag(center(reveal("Paste Last Dictation")), PointF(center(reveal("Clipboard")).x, bar.y), hold = 0)
+            waitFor("Paste Last in front, without a hold") { pins() == listOf(ToolbarItem.PasteLast, ToolbarItem.Clipboard) }
             click("Keyboard settings")
-            drag(center(reveal("Cleanup Presets")), center(reveal("g")), MotionEvent.ACTION_CANCEL)
+            drag(center(reveal("Paste Last Dictation")), center(reveal("g")), MotionEvent.ACTION_CANCEL)
             SystemClock.sleep(500)
-            assertEquals("A cancelled drag must not unpin.", listOf(ToolbarItem.Presets, ToolbarItem.Clipboard), pins())
-            click("Keyboard settings")
-            drag(center(reveal("Cleanup Presets")), center(reveal("Sound")), hold = 0)
-            waitFor("a bar without Presets") { pins() == listOf(ToolbarItem.Clipboard) }
+            assertEquals("A cancelled drag must not unpin.", listOf(ToolbarItem.PasteLast, ToolbarItem.Clipboard), pins())
+            // The hold has opened the settings.
+            drag(center(reveal("Paste Last Dictation")), center(reveal("Sound")), hold = 0)
+            waitFor("a bar without Paste Last") { pins() == listOf(ToolbarItem.Clipboard) }
         }
     }
 
@@ -1021,10 +1033,14 @@ class KeyboardSmokeTest {
 
     private fun center(node: AccessibilityNodeInfo): PointF {
         var bounds = Rect()
+        var still = 0
         waitFor("a key that stopped moving") {
             node.refresh()
             val next = Rect().also(node::getBoundsInScreen)
-            (next == bounds).also { bounds = next }
+            still = if (next == bounds) still + 1 else 0
+            bounds = next
+            // A slow test device needs longer for one picture than the 100 ms between two looks.
+            still == 3
         }
         return PointF(bounds.exactCenterX(), bounds.exactCenterY())
     }

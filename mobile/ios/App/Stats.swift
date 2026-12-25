@@ -59,12 +59,12 @@ struct StatsSummary {
     let usual: Usual?
     private let previousWords: Int
 
-    /// The line under the big number: "+26% on last week", from ten times on "12 times last week", or how many dictations the number comes from.
+    /// The line under the big number: "26% more than last week", from ten times on "12 times as many as last week", or how many dictations the number comes from.
     var caption: String {
         guard previousWords > 0 else { return sessions == 0 ? "No dictations yet" : sessions == 1 ? "1 dictation" : "\(sessions.formatted()) dictations" }
-        if words >= previousWords * 10 { return "\(words / previousWords) times \(range.before)" }
+        if words >= previousWords * 10 { return "\(words / previousWords) times as many as \(range.before)" }
         let change = Int((Double(words - previousWords) / Double(previousWords) * 100).rounded())
-        return "\(change >= 0 ? "+" : "")\(change)% on \(range.before)"
+        return change == 0 ? "Same as \(range.before)" : "\(abs(change))% \(change > 0 ? "more" : "fewer") than \(range.before)"
     }
 
     init(activity: [HistoryActivity], range: StatsRange, now: Date = Date(), typingSpeed: Int = 40, calendar: Calendar = .current) {
@@ -144,7 +144,7 @@ func trends(_ activity: [HistoryActivity], now: Date = Date(), calendar: Calenda
 
     let last = stretch(tomorrow)
     let before = stretch(day(tomorrow, -30))
-    return ["Words a day", "Dictations a day", "Words a minute", "Seconds each"].enumerated().map { Trend(name: $1, value: last[$0], before: before[$0]) }
+    return ["Words a day", "Dictations a day", "Words a minute", "Seconds per dictation"].enumerated().map { Trend(name: $1, value: last[$0], before: before[$0]) }
 }
 
 /// Days in a row with at least one dictation, counted back from today (or yesterday while today is empty).

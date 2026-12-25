@@ -534,7 +534,7 @@ fn pill_row(props: &Props, bar: Option<&Entity<FlowBar>>, ghost: Option<&Props>)
             };
             balanced(
                 Mark::Learn,
-                "Fixed word",
+                "You corrected a word",
                 (line, color::TEXT_PRIMARY, room),
                 Round::Add,
                 bar,

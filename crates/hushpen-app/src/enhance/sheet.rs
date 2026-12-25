@@ -42,7 +42,7 @@ pub fn render(tuning: &Entity<Tuning>, window: &mut Window, cx: &mut App) -> Opt
     };
     let me = tuning.read(cx);
     let (title, mut body) = match page {
-        Page::Tune => ("Audio enhance", tune_page(palette, tuning, me, cx)),
+        Page::Tune => ("Clearer speech", tune_page(palette, tuning, me, cx)),
         Page::Find => ("Find best settings", find_page(palette, tuning, me, cx)),
     };
     let sheet = ui::Sheet {
@@ -113,7 +113,9 @@ fn tune_page(palette: Palette, tuning: &Entity<Tuning>, me: &Tuning, cx: &App) -
                 SAMPLE_SECONDS.saturating_sub(seconds)
             )
         }
-        (_, Some(seconds)) => format!("{seconds} s, plays with the values below"),
+        (_, Some(seconds)) => {
+            format!("{seconds} s recorded. Play it to hear the settings below.")
+        }
         (_, None) => format!("Record {SAMPLE_SECONDS} s of speech to hear the values"),
     };
     let record = ui::icon_button(
@@ -206,8 +208,8 @@ fn tune_page(palette: Palette, tuning: &Entity<Tuning>, me: &Tuning, cx: &App) -
     };
     let low_cut = slider(
         "lowCut",
-        "Low cut",
-        "Cuts rumble below this pitch.",
+        "Remove low rumble",
+        "Removes deeper sounds.",
         f32::from(values.low_cut_hz) / 200.0,
         hz_text(values.low_cut_hz),
         &focus.low_cut,
@@ -217,7 +219,7 @@ fn tune_page(palette: Palette, tuning: &Entity<Tuning>, me: &Tuning, cx: &App) -
     let bass = slider(
         "bass",
         "Bass",
-        "Lower it to take out boom.",
+        "Lower it if you sound muffled.",
         (values.bass_db + 12.0) / 18.0,
         db_text(values.bass_db),
         &focus.bass,
@@ -227,7 +229,7 @@ fn tune_page(palette: Palette, tuning: &Entity<Tuning>, me: &Tuning, cx: &App) -
     let treble = slider(
         "treble",
         "Treble",
-        "Raise it for crisper speech.",
+        "Raise it for clearer consonants.",
         (values.treble_db + 6.0) / 18.0,
         db_text(values.treble_db),
         &focus.treble,
@@ -250,8 +252,8 @@ fn tune_page(palette: Palette, tuning: &Entity<Tuning>, me: &Tuning, cx: &App) -
     vec![
         header(
             palette,
-            "Audio enhance",
-            "Shapes the microphone so the transcript gets more words right.",
+            "Clearer speech",
+            "Changes the microphone sound so the transcript gets more words right.",
         ),
         ui::group(id("sample"), palette, sample_rows).into_any_element(),
         ui::group(id("values"), palette, vec![low_cut, bass, treble, noise]).into_any_element(),
@@ -398,7 +400,7 @@ fn find_page(palette: Palette, tuning: &Entity<Tuning>, me: &Tuning, cx: &App) -
             let rows = if outcome.all_same() {
                 vec![notice_row(
                     palette,
-                    "Every setting got the same words right, so Auto stays.".to_owned(),
+                    "Every setting gave the same result, so Hushpen keeps Auto.".to_owned(),
                     Notice::Info,
                 )]
             } else {

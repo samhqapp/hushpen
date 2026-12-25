@@ -510,9 +510,9 @@ fn heading(palette: Palette, models: &Entity<Models>, expanded: bool, at: f32) -
         .test_support()
         .role(Role::Button)
         .aria_label(if expanded {
-            "Fold In use"
+            "Hide the details of the model in use"
         } else {
-            "Open In use"
+            "Show the details of the model in use"
         })
         .flex()
         .items_center()
@@ -520,7 +520,7 @@ fn heading(palette: Palette, models: &Entity<Models>, expanded: bool, at: f32) -
         .child(ui::heading(
             palette,
             hook::id("models", "heading.inUse"),
-            "In use",
+            "Speech model in use now",
         ))
         .child(
             svg()
@@ -600,7 +600,7 @@ fn local_rows(
             let verb = if policy == Policy::Unload {
                 "Unloads"
             } else {
-                "Pages out"
+                "Moves to disk"
             };
             match idle_left {
                 Some(left) if left > 0 && loaded_here => {
@@ -648,7 +648,7 @@ fn rule_controls(
         .capabilities(false, false)
         .page_out
     {
-        ("pageout", "Page out")
+        ("pageout", "Move to disk")
     } else {
         ("unload", "Unload")
     };
@@ -758,7 +758,7 @@ fn server_rows(
         None => Some("Checking…".to_owned()),
     };
     let rule = match device.unload_rule {
-        UnloadRule::KeepLoaded => "Always loaded (Load before you speak)".to_owned(),
+        UnloadRule::KeepLoaded => "Always loaded".to_owned(),
         UnloadRule::AfterIdle(count) => format!("Unloads after {} idle", minutes(count.into())),
         UnloadRule::WhenMemoryLow => "Unloads when memory is low".to_owned(),
     };
@@ -775,7 +775,9 @@ fn server_rows(
             palette,
             "rule",
             "Stays in memory",
-            Some(format!("{rule} · change it in Devices")),
+            Some(format!(
+                "{rule}. Change it in Devices, in the details of this server."
+            )),
         ),
     ]
 }

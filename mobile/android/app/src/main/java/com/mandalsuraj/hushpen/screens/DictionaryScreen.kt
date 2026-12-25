@@ -33,18 +33,20 @@ private const val NEW_WORD = -1L
 fun DictionaryScreen(model: DictionaryViewModel, onBack: (() -> Unit)?) {
     val words by model.words.collectAsStateWithLifecycle()
     val notice by model.notice.collectAsStateWithLifecycle()
+    val ignoredBy by model.ignoredBy.collectAsStateWithLifecycle()
+    val alone = ignoredBy?.let { "Not used by $it. Add a Heard As text." } ?: "Helps Whisper models spell this word"
     var editing by rememberSaveable { mutableStateOf<Long?>(null) }
 
     LazyListScreen(
-        "Dictionary", onBack, empty = if (words.isEmpty()) Empty(R.drawable.f7_book, "No Words", "Add names and terms Hushpen should spell your way.") else null,
+        "Dictionary", onBack, empty = if (words.isEmpty()) Empty(R.drawable.f7_book, "No Words", "Add names and terms so Hushpen spells them correctly.") else null,
         actions = { GlassButton(R.drawable.f7_plus, "Add Word") { editing = NEW_WORD } },
     ) {
         notice?.let { item(key = "notice") { Notices(listOf(it)) } }
         groupRows(words, key = { it.id }) { word ->
-            ListRow(word.phrase, Modifier.clickable(role = Role.Button) { editing = word.id }, detail = word.heardAs?.let { "Replaces \"$it\"" } ?: "Spelling hint") { Chevron() }
+            ListRow(word.phrase, Modifier.clickable(role = Role.Button) { editing = word.id }, detail = word.heardAs?.let { "Replaces \"$it\"" } ?: alone) { Chevron() }
         }
         if (words.isNotEmpty()) item(key = "note") {
-            GroupFooter("A word alone is a spelling hint for Whisper models. With a \"Heard As\" text, Hushpen replaces that text in every dictation.", Modifier.padding(horizontal = LocalPageFrame.current.side))
+            GroupFooter("A word without \"Heard As\" only helps Whisper models spell it. Other models ignore it. With \"Heard As\", Hushpen replaces that text with the word in every dictation.", Modifier.padding(horizontal = LocalPageFrame.current.side))
         }
     }
 
@@ -56,7 +58,7 @@ fun DictionaryScreen(model: DictionaryViewModel, onBack: (() -> Unit)?) {
         val new = id == NEW_WORD
         IosSheet(if (new) "New Word" else "Word", { editing = null }, { model.save(id.takeUnless { new }, write, heard) }, canFinish = write.isNotBlank()) { close ->
             val first = if (new) Modifier.firstFocus() else Modifier
-            ListGroup(footer = "Hushpen writes this word your way. \"Heard As\" is what it hears instead, such as \"hush\u00A0pen\".") {
+            ListGroup(footer = "Hushpen writes the word exactly as you type it here. \"Heard As\" is the wrong text it writes today, such as \"hush\u00A0pen\".") {
                 // Every dictation spells the word as it stands here, so no capital letter comes by itself.
                 field("Write", write, { write = it }, "Hushpen", keyboard = KeyboardOptions.Default, modifier = first)
                 field("Heard As", heard, { heard = it }, "Optional", keyboard = KeyboardOptions.Default)

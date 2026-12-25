@@ -54,7 +54,7 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: com.mandalsuraj.hushpen.dictate
             CFBundleURLSchemes: [hushpen]
-        NSMicrophoneUsageDescription: Hushpen records your speech to turn it into text on this phone.
+        NSMicrophoneUsageDescription: Hushpen records your speech to turn it into text on this device.
         NSSupportsLiveActivities: true
         UIBackgroundModes: [audio]
         UILaunchScreen: {}

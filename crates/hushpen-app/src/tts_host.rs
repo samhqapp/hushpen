@@ -1,5 +1,5 @@
 //! The app's side of the voice worker: starts the `hushpen-tts` child through the supervisor at
-//! the first read aloud, and only when every file of the Kokoro model is there and verified. A
+//! the first read aloud, and only when every file of the voice model is there and verified. A
 //! user who never reads aloud never starts the process. The worker drops the model after the
 //! idle time of `engine.idlePolicy` only when that policy is Unload.
 //!
@@ -8,9 +8,9 @@
 
 use crate::worker_bin::worker_path;
 use hushpen_core::error;
-use hushpen_core::kokoro::{self, VOICES};
 use hushpen_core::threads::auto_threads;
 use hushpen_core::tts_protocol::TtsEngine;
+use hushpen_core::{kokoro, phonon};
 use hushpen_engine::{
     ChildSpec, EngineLog, Failure, Timing, TtsClient, TtsJobHandle, TtsOutcome, TtsReply, TtsSpec,
     TtsStatus, TtsWork,
@@ -32,24 +32,56 @@ const PIECE_TIMEOUT: Duration = Duration::from_secs(30);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VoiceModel {
     Kokoro,
+    Phonon,
 }
 
 impl VoiceModel {
+    pub const ALL: [Self; 2] = [Self::Kokoro, Self::Phonon];
+
     /// The catalog id, also the model's folder in `models/tts/`.
     pub fn id(self) -> &'static str {
-        kokoro::MODEL_ID
+        match self {
+            Self::Kokoro => kokoro::MODEL_ID,
+            Self::Phonon => phonon::MODEL_ID,
+        }
     }
 
     pub fn name(self) -> &'static str {
-        "Kokoro"
+        match self {
+            Self::Kokoro => "Kokoro",
+            Self::Phonon => "Phonon",
+        }
+    }
+
+    /// The value of the voice model setting, and the model of a read in History.
+    pub fn key(self) -> &'static str {
+        self.engine().as_str()
     }
 
     fn engine(self) -> TtsEngine {
-        TtsEngine::Kokoro
+        match self {
+            Self::Kokoro => TtsEngine::Kokoro,
+            Self::Phonon => TtsEngine::Phonon,
+        }
     }
 
-    fn files(self) -> &'static [&'static str] {
-        &kokoro::FILES
+    fn voices(self) -> Vec<Voice> {
+        let voice = |id: &str, name: String, language: &str| Voice {
+            id: id.to_owned(),
+            name,
+            language: language.to_owned(),
+            quality: VoiceQuality::Premium,
+        };
+        match self {
+            Self::Kokoro => kokoro::VOICES
+                .iter()
+                .map(|each| voice(each.id, each.name(), each.language()))
+                .collect(),
+            Self::Phonon => phonon::VOICES
+                .iter()
+                .map(|each| voice(each.id, each.name.to_owned(), each.language()))
+                .collect(),
+        }
     }
 }
 
@@ -232,15 +264,7 @@ impl SpeechEngine for ModelVoice {
         if !downloaded(&self.host.models_dir, self.model) {
             return Err(not_installed(&self.host.models_dir, self.model));
         }
-        Ok(VOICES
-            .iter()
-            .map(|voice| Voice {
-                id: voice.id.to_owned(),
-                name: voice.name(),
-                language: voice.language().to_owned(),
-                quality: VoiceQuality::Premium,
-            })
-            .collect())
+        Ok(self.model.voices())
     }
 
     fn speak(&self, text: &str, voice: Option<&str>, speed: f32) -> Result<Pcm, SpeechError> {
@@ -341,12 +365,9 @@ pub fn downloaded(models_dir: &Path, model: VoiceModel) -> bool {
     let Some(entry) = hushpen_core::catalog::embedded().voice(model.id()) else {
         return false;
     };
-    model.files().iter().all(|name| {
-        entry.files.iter().any(|file| {
-            file.file == *name
-                && model_files::check(&dir.join(name), file.bytes, &file.sha256)
-                    == model_files::Check::Ready
-        })
+    entry.files.iter().all(|file| {
+        model_files::check(&dir.join(&file.file), file.bytes, &file.sha256)
+            == model_files::Check::Ready
     })
 }
 
@@ -508,8 +529,12 @@ mod tests {
         let data = DataDir::open(data_dir.path()).unwrap();
         stamped_model(&data.tts_models_dir(), VoiceModel::Kokoro);
         let host = host(&data);
+        assert!(host.engine(VoiceModel::Phonon).voices().is_err());
+        stamped_model(&data.tts_models_dir(), VoiceModel::Phonon);
+        let voices = host.engine(VoiceModel::Phonon).voices().unwrap();
+        assert_eq!(voices.len(), phonon::VOICES.len());
         let voices = host.engine(VoiceModel::Kokoro).voices().unwrap();
-        assert_eq!(voices.len(), VOICES.len());
+        assert_eq!(voices.len(), kokoro::VOICES.len());
         let heart = voices
             .iter()
             .find(|v| v.id == kokoro::DEFAULT_VOICE)

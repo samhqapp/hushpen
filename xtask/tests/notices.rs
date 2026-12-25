@@ -15,8 +15,11 @@ fn notices() -> String {
     fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
 }
 
-const SECTIONS: [(&str, &str); 21] = [
-    ("speaker-labels", "Speaker labels of the iPhone and iPad app"),
+const SECTIONS: [(&str, &str); 22] = [
+    (
+        "speaker-labels",
+        "Speaker labels of the iPhone and iPad app",
+    ),
     ("whisper-cpp", "whisper.cpp"),
     ("llama-cpp", "llama.cpp"),
     ("ggml", "ggml"),
@@ -36,6 +39,7 @@ const SECTIONS: [(&str, &str); 21] = [
     ("silero-vad", "Silero VAD"),
     ("llm-models", "LLM models"),
     ("kokoro-model", "Kokoro voice model"),
+    ("phonon-model", "Phonon voice model"),
     ("misaki", "misaki"),
 ];
 
@@ -66,6 +70,7 @@ fn the_notices_carry_the_license_texts_the_sections_name() {
         "S1-mini by Superwhisper",
         "Qwen3.5 2B",
         "Kokoro 82M",
+        "Phonon 31M English",
         "Mark Borgerding",
         "NVIDIA Parakeet TDT 0.6B v3",
         "Creative Commons Attribution 4.0 International",

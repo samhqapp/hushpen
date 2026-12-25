@@ -12,16 +12,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -33,11 +37,16 @@ import com.mandalsuraj.hushpen.core.Model
 import com.mandalsuraj.hushpen.core.ModelKind
 import com.mandalsuraj.hushpen.core.ModelStatus
 import com.mandalsuraj.hushpen.download.DownloadStatus
+import com.mandalsuraj.hushpen.ui.Advanced
 import com.mandalsuraj.hushpen.ui.Card
+import com.mandalsuraj.hushpen.ui.CardShape
+import com.mandalsuraj.hushpen.ui.FocusFill
 import com.mandalsuraj.hushpen.ui.GlassButton
 import com.mandalsuraj.hushpen.ui.GlyphButton
 import com.mandalsuraj.hushpen.ui.GroupGap
 import com.mandalsuraj.hushpen.ui.IosSpinner
+import com.mandalsuraj.hushpen.ui.IosSwitch
+import com.mandalsuraj.hushpen.ui.ListGroup
 import com.mandalsuraj.hushpen.ui.ListScreen
 import com.mandalsuraj.hushpen.ui.LocalIos
 import com.mandalsuraj.hushpen.ui.LocalPageFrame
@@ -58,22 +67,43 @@ fun ModelsScreen(model: ModelsViewModel, settings: SettingsViewModel, beforeDown
     val notice by model.notice.collectAsStateWithLifecycle()
     val cleanup by settings.cleanupEnabled.collectAsStateWithLifecycle()
     val available by settings.systemAvailable.collectAsStateWithLifecycle()
+    val failed by settings.notice.collectAsStateWithLifecycle()
     val (speech, others) = catalog.partition { it.kind == ModelKind.SPEECH }
+    val device = deviceKind()
+    // The model in use, then the other downloaded ones, then the recommended one. Taken once, so no card moves when a tap or a download changes that.
+    val order = remember(speech.map { it.id }) {
+        speech.sortedWith(compareByDescending<Model> { it.status == ModelStatus.READY && it.id == selected }.thenByDescending { it.status == ModelStatus.READY }.thenByDescending { it.recommended }).map { it.id }
+    }
+    val stored = catalog.filter { it.kind != ModelKind.SYSTEM_CLEANUP && it.status != ModelStatus.MISSING && it.id != download.modelId }
 
     ListScreen("Models", onBack, actions = { GlassButton(R.drawable.f7_arrow_clockwise, "Refresh") { model.refresh() } }) {
-        Notices(listOfNotNull(notice))
+        Notices(listOfNotNull(notice, failed))
         val side = LocalPageFrame.current.side
         Column(Modifier.padding(start = side, end = side, bottom = GroupGap), Arrangement.spacedBy(8.dp)) {
             Header("Speech to text")
             if (speech.isEmpty()) IosSpinner(LocalIos.current.secondary, Modifier.padding(24.dp).size(20.dp).align(Alignment.CenterHorizontally))
-            speech.sortedByDescending { it.recommended }.forEach { ModelCard(it, selected, download, status, model, beforeDownload) }
+            speech.sortedBy { order.indexOf(it.id) }.forEach { ModelCard(it, selected, download, status, model, beforeDownload) }
             Note("Tap a downloaded model to use it for the keyboard.")
             if (others.isNotEmpty()) {
                 Header("Text cleanup", Modifier.padding(top = 14.dp))
+                CleanupSwitch(cleanup) { settings.setCleanup(it) }
                 others.forEach { if (it.kind == ModelKind.SYSTEM_CLEANUP) SystemCard(it, cleanup, available) else ModelCard(it, selectedCleanup, download, status, model, beforeDownload) }
-                Note("The system model is first when available. Otherwise, Hushpen uses your selected downloaded cleanup model. Turn AI Cleanup on in Settings.")
+                Note("While Hushpen is on screen, it uses Android's built-in model if this $device has one. In other apps, it uses the downloaded cleanup model you chose.")
+                Note("Edit by Voice needs one of these: a cleanup model other than S1-mini, a paired computer, an online model, or Android's built-in model while Hushpen is on screen.")
             }
         }
+        if (stored.isNotEmpty()) ListGroup(Advanced, collapsed = true) {
+            stored.forEach { entry -> danger("Delete ${entry.name}", "Delete ${entry.name}?", "This frees ${sizeLabel(entry.bytes)}. You can download it again.", "Delete") { model.delete(entry.id) } }
+        }
+    }
+}
+
+/** AI Cleanup, here too: a cleanup model does nothing while it is off. */
+@Composable
+private fun CleanupSwitch(on: Boolean, onChange: (Boolean) -> Unit) = Card(Modifier.clip(CardShape).toggleable(on, interactionSource = null, indication = FocusFill, role = Role.Switch, onValueChange = onChange)) {
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Text("AI Cleanup", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+        IosSwitch(on)
     }
 }
 
@@ -101,7 +131,7 @@ private fun SystemCard(entry: Model, cleanup: Boolean, available: Boolean) {
     val device = deviceKind()
     CardBody(entry, "Built into this $device", Modifier, null, {
         if (cleanup && available) Icon(painterResource(R.drawable.f7_checkmark_circle_fill), contentDescription = "On", tint = LocalIos.current.tint, modifier = Modifier.size(32.dp))
-    }) { Fact(if (!cleanup) "Off. Turn on AI Cleanup in Settings." else if (available) "Works while Hushpen itself is open." else "Not on this $device. Use a downloaded cleanup model below.") }
+    }) { Fact(if (!cleanup) "Off. Turn on AI Cleanup above." else if (available) "Works only while the Hushpen app is on screen. The keyboard cannot use it in other apps." else "Not on this $device. Use a downloaded cleanup model below.") }
 }
 
 @Composable
@@ -124,7 +154,7 @@ private fun ModelCard(entry: Model, selected: String, download: DownloadState, s
             when {
                 active || queued -> TouchBox("Cancel download", 32, onClick = model::cancelDownload) { ProgressRing(part) }
                 ready -> GlyphButton(R.drawable.f7_checkmark_circle_fill, if (inUse) "In use" else "Use ${entry.name}", color = if (inUse) ios.tint else ios.tertiary) { if (!inUse) model.select(entry.id) }
-                entry.status == ModelStatus.NEEDS_VERIFICATION -> GlyphButton(R.drawable.f7_checkmark_shield, "Check ${entry.name}") { model.verify(entry.id) }
+                entry.status == ModelStatus.NEEDS_VERIFICATION -> GlyphButton(R.drawable.f7_checkmark_shield, "Verify ${entry.name}") { model.verify(entry.id) }
                 else -> GlyphButton(R.drawable.f7_arrow_down_circle, "Download ${entry.name}", color = if (broken) ios.red else ios.tint) {
                     beforeDownload()
                     model.download(entry.id)
@@ -141,7 +171,7 @@ private fun ModelCard(entry: Model, selected: String, download: DownloadState, s
             queued -> Fact("Queued")
             failure != null -> Fact("Download failed. ${readable(failure.message)}", ios.red)
             entry.status == ModelStatus.DAMAGED -> Fact("$size \u00B7 Damaged. Download it again.", ios.red)
-            entry.status == ModelStatus.NEEDS_VERIFICATION -> Fact("$size \u00B7 Not checked")
+            entry.status == ModelStatus.NEEDS_VERIFICATION -> Fact("$size \u00B7 Not verified. Tap the shield to verify.")
             // Large text takes a second line.
             else -> FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
                 if (details != null) {

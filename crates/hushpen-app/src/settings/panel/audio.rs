@@ -24,7 +24,7 @@ pub fn input_gain(page: &Page, cx: &mut App) -> AnyElement {
         "Makes a quiet microphone louder.",
         ui::Slider {
             id: super::settings_id(crate::mic::GAIN_SETTING),
-            label: "Input boost",
+            label: "Microphone boost",
             position: gain - 1.0,
             reading: percent(gain),
             focus: &page.focus[slots::INPUT_GAIN],
@@ -71,7 +71,7 @@ pub fn enhance(page: &Page, cx: &mut App) -> AnyElement {
         .child(ui::segmented(
             page.palette,
             super::settings_id("audio.enhance"),
-            "Audio enhance",
+            "Clearer speech",
             &choices,
             size::ROW_SEGMENT_WIDTH,
             mode.key(),
@@ -82,8 +82,8 @@ pub fn enhance(page: &Page, cx: &mut App) -> AnyElement {
     ui::labeled_row(
         page.palette,
         super::settings_id("audio.enhance.row"),
-        "Audio enhance",
-        Some("Makes speech clearer for the transcript.".to_owned()),
+        "Clearer speech",
+        Some("Adjusts the recording so the speech model hears you better.".to_owned()),
         trailing,
     )
 }
@@ -93,7 +93,7 @@ pub fn sounds(page: &Page, cx: &mut App) -> AnyElement {
     page.toggle(
         "audio.sounds",
         "Sounds",
-        "A short cue marks the start and end of a dictation.",
+        "A short sound plays when a dictation starts and when it ends.",
         on,
         slots::SOUNDS,
         Settings::toggle_sounds,
@@ -101,20 +101,33 @@ pub fn sounds(page: &Page, cx: &mut App) -> AnyElement {
 }
 
 pub fn mute_output(page: &Page, cx: &mut App) -> AnyElement {
-    let detail = if hushpen_audio::output_mute::available() {
+    let available = hushpen_audio::output_mute::available();
+    let detail = if available {
         "Restores the output when you finish or cancel."
     } else {
         "Not available: install wpctl or pactl to control the output."
     };
-    page.toggle(
-        "audio.muteWhileDictating",
-        "Mute other audio while dictating",
-        detail,
-        page.settings
-            .read(cx)
-            .stored_bool("audio.muteWhileDictating"),
-        slots::MUTE_OUTPUT,
-        Settings::toggle_output_mute,
+    let on = page
+        .settings
+        .read(cx)
+        .stored_bool("audio.muteWhileDictating");
+    let id = super::settings_id("audio.muteWhileDictating");
+    let title = "Mute other audio while dictating";
+    let settings = page.settings.clone();
+    ui::labeled_row(
+        page.palette,
+        format!("{id}.row").into(),
+        title,
+        Some(detail.to_owned()),
+        ui::switch(
+            page.palette,
+            id,
+            title,
+            on,
+            available || on,
+            &page.focus[slots::MUTE_OUTPUT],
+            move |_, cx| settings.update(cx, |me, cx| me.toggle_output_mute(cx)),
+        ),
     )
 }
 
@@ -128,7 +141,7 @@ pub fn cue_volume(page: &Page, cx: &mut App) -> AnyElement {
     let volume = volume as f32;
     ui::slider_row(
         page.palette,
-        "How loud the cues play.",
+        "How loud the start and end sounds play.",
         ui::Slider {
             id: super::settings_id("audio.cueVolume"),
             label: "Sound volume",

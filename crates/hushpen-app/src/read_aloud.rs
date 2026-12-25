@@ -1,5 +1,5 @@
 //! Read aloud: typed text, a `.txt` or `.md` file, or the selection the read-aloud shortcut
-//! takes, spoken by Kokoro. The audio plays while the rest is still being spoken, and it exports
+//! takes, spoken by Kokoro or Phonon. The audio plays while the rest is still being spoken, and it exports
 //! as a WAV. The voice, the voices blended into it with their weights, the speed, and the format
 //! the user picks are kept in settings. Each text of the Manual view that is spoken to the end
 //! goes in History as a row of kind `read`, with its audio while the audio retention keeps it.
@@ -11,6 +11,7 @@ use crate::history::save_dialog;
 use crate::hook;
 use crate::models::{Models, Spawner};
 use crate::storage::Storage;
+use crate::tts_host::VoiceModel;
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui_kit::component::input::TextareaState;
@@ -26,6 +27,7 @@ use hushpen_core::kokoro::{
     find_voice,
 };
 use hushpen_core::models::ModelState;
+use hushpen_core::phonon::{self, PhononVoice};
 use hushpen_speech::{
     MAX_SPEED, MIN_SPEED, SAMPLE_RATE, SpeechEngine, SpeechError, SpeechEvent, TextFormat, Voice,
     prepare, read_text_file, synthesize,
@@ -58,6 +60,10 @@ pub fn speaker(read: &Entity<ReadAloud>) -> crate::controller::Speaker {
 
 pub const SPEED_SETTING: &str = "readAloud.speed";
 pub const FORMAT_SETTING: &str = "readAloud.format";
+/// The voice model: [`VoiceModel::key`].
+pub const MODEL_SETTING: &str = "readAloud.model";
+/// The Phonon voice; empty for [`phonon::DEFAULT_VOICE`].
+pub const PHONON_VOICE_SETTING: &str = "readAloud.voice.phonon";
 /// The Kokoro voice; empty for [`DEFAULT_VOICE`].
 pub const VOICE_SETTING: &str = "readAloud.voice.kokoro";
 /// The voices blended into the chosen one with their weights, `am_adam:50+bf_emma:25`; empty
@@ -65,8 +71,6 @@ pub const VOICE_SETTING: &str = "readAloud.voice.kokoro";
 pub const BLEND_SETTING: &str = "readAloud.voice.kokoroBlend";
 /// The weight of the chosen voice in a blend.
 pub const WEIGHT_SETTING: &str = "readAloud.voice.kokoroWeight";
-/// What History keeps as the model of a read.
-const MODEL_KEY: &str = "kokoro";
 /// One step of a weight slider.
 const WEIGHT_STEP: u8 = 5;
 /// What Preview reads.
@@ -80,7 +84,7 @@ const PLAYING_TICK: Duration = Duration::from_millis(250);
 /// What Read aloud asks of the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadRequest {
-    /// Kokoro needs its voice model: open Models.
+    /// The voice model is not downloaded: open Models.
     OpenModels,
     /// A read went into the history, so History reads its list again.
     Saved,
@@ -93,6 +97,7 @@ pub struct ReadFailed(pub String);
 /// The pop-up list that is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Menu {
+    Model,
     Voice,
     /// The voice of this place in the blend, from 0.
     Blend(usize),
@@ -112,6 +117,8 @@ struct Audio {
     request: Request,
     player: Player,
     complete: bool,
+    /// The voice model it is made with, for the History row.
+    model: VoiceModel,
     /// The name of the voice and the language it speaks, such as `en`, for the History row.
     voice_name: String,
     language: Option<String>,
@@ -132,7 +139,7 @@ struct Job {
 }
 
 enum ReadEvent {
-    Voices(Result<Vec<Voice>, SpeechError>),
+    Voices(VoiceModel, Result<Vec<Voice>, SpeechError>),
     Speech {
         job: u64,
         event: SpeechEvent,
@@ -153,6 +160,7 @@ enum ReadEvent {
 pub struct Parts {
     pub storage: Rc<Storage>,
     pub kokoro: Arc<dyn SpeechEngine>,
+    pub phonon: Arc<dyn SpeechEngine>,
     pub spawn: Spawner,
     /// Tests keep the sound off.
     pub silent: bool,
@@ -161,6 +169,7 @@ pub struct Parts {
 pub struct ReadAloud {
     storage: Rc<Storage>,
     kokoro: Arc<dyn SpeechEngine>,
+    phonon: Arc<dyn SpeechEngine>,
     spawn: Spawner,
     silent: bool,
     window: AnyWindowHandle,
@@ -168,8 +177,8 @@ pub struct ReadAloud {
     pub(crate) text: Entity<TextareaState>,
     /// Markdown when the text came from a `.md` file.
     text_format: TextFormat,
-    /// What Kokoro answered when asked for its voices: an error while its model is missing, or
-    /// `None` while it is asked.
+    /// What the voice model answered when asked for its voices: an error while it is not
+    /// downloaded, or `None` while it is asked.
     voices: Option<Result<Vec<Voice>, SpeechError>>,
     menu: Option<Menu>,
     job: Option<Job>,
@@ -187,6 +196,7 @@ pub struct ReadAloud {
 /// The tab stops of the view, in the order they show.
 pub(crate) struct Focus {
     pub open: FocusHandle,
+    pub model: FocusHandle,
     pub voice: FocusHandle,
     /// The weight slider of the chosen voice, while a blend is on.
     pub weight: FocusHandle,
@@ -195,6 +205,8 @@ pub(crate) struct Focus {
     pub add: FocusHandle,
     pub speed: FocusHandle,
     pub format: FocusHandle,
+    pub advanced: FocusHandle,
+    /// The button of the line that says why the voice model cannot speak.
     pub models: FocusHandle,
     pub preview: FocusHandle,
     pub play: FocusHandle,
@@ -224,6 +236,7 @@ impl ReadAloud {
         let tab = |cx: &mut Context<Self>| cx.focus_handle().tab_stop(true);
         let focus = Focus {
             open: tab(cx),
+            model: tab(cx),
             voice: tab(cx),
             weight: tab(cx),
             blend: (1..MIX_MAX_VOICES)
@@ -232,6 +245,7 @@ impl ReadAloud {
             add: tab(cx),
             speed: tab(cx),
             format: tab(cx),
+            advanced: tab(cx),
             models: tab(cx),
             preview: tab(cx),
             play: tab(cx),
@@ -241,6 +255,7 @@ impl ReadAloud {
         let mut me = Self {
             storage: parts.storage,
             kokoro: parts.kokoro,
+            phonon: parts.phonon,
             spawn: parts.spawn,
             silent: parts.silent,
             window: window.window_handle(),
@@ -276,7 +291,31 @@ impl ReadAloud {
         "wav"
     }
 
-    /// The chosen voice, or [`DEFAULT_VOICE`] when none is or the one kept is unknown.
+    /// The voice model that reads.
+    pub fn model(&self) -> VoiceModel {
+        let key = self.text_setting(MODEL_SETTING);
+        VoiceModel::ALL
+            .into_iter()
+            .find(|model| Some(model.key()) == key.as_deref())
+            .unwrap_or(VoiceModel::Kokoro)
+    }
+
+    fn engine(&self) -> &Arc<dyn SpeechEngine> {
+        match self.model() {
+            VoiceModel::Kokoro => &self.kokoro,
+            VoiceModel::Phonon => &self.phonon,
+        }
+    }
+
+    /// The chosen Phonon voice, or the default one when none is or the one kept is unknown.
+    pub fn phonon_voice(&self) -> &'static PhononVoice {
+        self.text_setting(PHONON_VOICE_SETTING)
+            .and_then(|id| phonon::find_voice(&id))
+            .or_else(|| phonon::find_voice(phonon::DEFAULT_VOICE))
+            .unwrap_or(&phonon::VOICES[0])
+    }
+
+    /// The chosen Kokoro voice, or [`DEFAULT_VOICE`] when none is or the one kept is unknown.
     pub fn voice(&self) -> &'static KokoroVoice {
         self.text_setting(VOICE_SETTING)
             .and_then(|id| find_voice(&id))
@@ -335,6 +374,9 @@ impl ReadAloud {
 
     /// The voice a read speaks with: the id of the blend, or the chosen voice.
     pub fn spoken_voice(&self) -> String {
+        if self.model() == VoiceModel::Phonon {
+            return self.phonon_voice().id.to_owned();
+        }
         self.mix()
             .map_or_else(|| self.voice().id.to_owned(), |mix| mix.id())
     }
@@ -347,15 +389,16 @@ impl ReadAloud {
             .filter(|text| !text.is_empty())
     }
 
-    /// Why Kokoro cannot speak here, in words, or `None` while it can.
+    /// Why the voice model cannot speak here, in words, or `None` while it can.
     pub fn unavailable(&self) -> Option<String> {
+        let name = self.model().name();
         match &self.voices {
-            Some(Err(error)) if error.code == SPEECH_UNAVAILABLE && self.updating() => {
-                Some("Kokoro is updating its voice model. Progress shows in Models.".to_owned())
-            }
-            Some(Err(error)) if error.code == SPEECH_UNAVAILABLE => {
-                Some("Kokoro needs its voice model. Download it in Models.".to_owned())
-            }
+            Some(Err(error)) if error.code == SPEECH_UNAVAILABLE && self.updating() => Some(
+                format!("The {name} voice model is updating. Progress shows in Models."),
+            ),
+            Some(Err(error)) if error.code == SPEECH_UNAVAILABLE => Some(format!(
+                "The {name} voice model is not downloaded. Download it in Models."
+            )),
             Some(Err(_)) => Some("The voices could not be listed. Try again in a moment.".into()),
             _ => None,
         }
@@ -372,21 +415,24 @@ impl ReadAloud {
         matches!(&self.voices, Some(Err(error)) if error.code == SPEECH_UNAVAILABLE)
     }
 
-    /// Asks Kokoro again when it could not speak, as after its model downloaded in Models.
+    /// Asks the voice model again when it could not speak, as after its download in Models.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if matches!(self.voices, Some(Err(_))) {
             self.load_voices(cx);
         }
     }
 
-    /// Asks Kokoro again as soon as a voice model is ready, so the read-aloud shortcut works
+    /// Asks again as soon as one more voice model is ready, so the read-aloud shortcut works
     /// before anyone opens Read aloud.
     pub fn follow_models(&mut self, models: &Entity<Models>, cx: &mut Context<Self>) {
-        let mut ready = false;
+        let mut ready = 0;
         cx.observe(models, move |me, models, cx| {
             let (_, voices) = models.read(cx).of_kind(ModelKind::Voice);
-            let now = voices.iter().any(|row| row.state == ModelState::Ready);
-            if now && !ready {
+            let now = voices
+                .iter()
+                .filter(|row| row.state == ModelState::Ready)
+                .count();
+            if now > ready {
                 me.refresh(cx);
             }
             ready = now;
@@ -436,7 +482,8 @@ impl ReadAloud {
     pub fn toggle_menu(&mut self, menu: Menu, cx: &mut Context<Self>) {
         self.menu = (self.menu != Some(menu)).then_some(menu);
         let rows = match menu {
-            Menu::Voice | Menu::Blend(_) => VOICES.len(),
+            Menu::Voice | Menu::Blend(_) => VOICES.len().max(phonon::VOICES.len()),
+            Menu::Model => VoiceModel::ALL.len(),
             Menu::Format => 1,
         };
         while self.focus.options.len() < rows {
@@ -450,9 +497,36 @@ impl ReadAloud {
         cx.notify();
     }
 
-    /// Chooses the voice by its id. A voice blended in that becomes the chosen one leaves the
-    /// blend.
+    /// Whether the Advanced rows of the Manual view are open.
+    pub fn advanced_open(&self) -> bool {
+        self.storage.advanced_open("manualRead")
+    }
+
+    pub fn toggle_advanced(&mut self, cx: &mut Context<Self>) {
+        self.storage.toggle_advanced("manualRead");
+        cx.notify();
+    }
+
+    /// Chooses the voice model by its key.
+    pub fn set_model(&mut self, key: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        self.set(MODEL_SETTING, json!(key))?;
+        self.menu = None;
+        self.error = None;
+        self.load_voices(cx);
+        Ok(())
+    }
+
+    /// Chooses the voice of the model by its id. A Kokoro voice blended in that becomes the
+    /// chosen one leaves the blend.
     pub fn set_voice(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        if self.model() == VoiceModel::Phonon {
+            let voice =
+                phonon::find_voice(id).ok_or_else(|| format!("Phonon has no voice `{id}`."))?;
+            self.set(PHONON_VOICE_SETTING, json!(voice.id))?;
+            self.menu = None;
+            cx.notify();
+            return Ok(());
+        }
         let voice = find_voice(id).ok_or_else(|| format!("Kokoro has no voice `{id}`."))?;
         let blend: Vec<_> = self
             .blend()
@@ -616,7 +690,7 @@ impl ReadAloud {
         cx.notify();
     }
 
-    /// Asks the window to open Models, where the Kokoro model downloads.
+    /// Asks the window to open Models, where the voice model downloads.
     pub fn open_models(&mut self, cx: &mut Context<Self>) {
         cx.emit(ReadRequest::OpenModels);
     }
@@ -829,7 +903,7 @@ impl ReadAloud {
         let id = self.next_job;
         self.next_job += 1;
         let stop = Arc::new(AtomicBool::new(false));
-        let engine = Arc::clone(&self.kokoro);
+        let engine = Arc::clone(self.engine());
         let (text, voice, speed) = (request.text.clone(), request.voice.clone(), request.speed);
         let (flag, events) = (Arc::clone(&stop), self.events.clone());
         let spawned = (self.spawn)(Box::new(move || {
@@ -863,6 +937,7 @@ impl ReadAloud {
             request,
             player,
             complete: false,
+            model: self.model(),
             voice_name,
             language,
             keep,
@@ -902,13 +977,13 @@ impl ReadAloud {
         .detach();
     }
 
-    /// Asks Kokoro whether it can speak. The old answer shows until the new one comes.
+    /// Asks the voice model whether it can speak.
     fn load_voices(&mut self, cx: &mut Context<Self>) {
         self.voices = None;
-        let speech = Arc::clone(&self.kokoro);
+        let (model, speech) = (self.model(), Arc::clone(self.engine()));
         let events = self.events.clone();
         let spawned = (self.spawn)(Box::new(move || {
-            let _ = events.unbounded_send(ReadEvent::Voices(speech.voices()));
+            let _ = events.unbounded_send(ReadEvent::Voices(model, speech.voices()));
         }));
         if let Err(error) = spawned {
             self.voices = Some(Err(SpeechError::failed(error.to_string())));
@@ -918,11 +993,14 @@ impl ReadAloud {
 
     fn handle(&mut self, event: ReadEvent, cx: &mut Context<Self>) {
         match event {
-            ReadEvent::Voices(voices) => {
+            ReadEvent::Voices(model, voices) => {
                 if let Err(error) = &voices {
                     log::info!("{error}");
                 }
-                self.voices = Some(voices);
+                // The answer of a model that is no longer the chosen one says nothing.
+                if model == self.model() {
+                    self.voices = Some(voices);
+                }
             }
             ReadEvent::Speech { job, event } => {
                 if self.job.as_ref().is_some_and(|running| running.id == job) {
@@ -1002,7 +1080,7 @@ impl ReadAloud {
             kind: "read".to_owned(),
             status: "completed".to_owned(),
             duration_ms: i64::try_from(audio.player.duration_ms()).unwrap_or(i64::MAX),
-            model_id: Some(MODEL_KEY.to_owned()),
+            model_id: Some(audio.model.key().to_owned()),
             language_requested: audio.language.clone(),
             final_text: Some(request.text.clone()),
             insert_outcome: Some("none".to_owned()),
@@ -1088,20 +1166,29 @@ impl ReadAloud {
     }
 
     pub fn state_json(&self, cx: &App) -> Value {
+        let phonon = self.model() == VoiceModel::Phonon;
+        let voices: Vec<Value> = if phonon {
+            phonon::VOICES
+                .iter()
+                .map(|voice| json!({"id": voice.id, "name": voice.name, "group": voice.group}))
+                .collect()
+        } else {
+            VOICES
+                .iter()
+                .map(|voice| json!({"id": voice.id, "name": voice.name(), "group": voice.group()}))
+                .collect()
+        };
         json!({
-            "voice": self.voice().id,
-            "voice_name": self.voice().name(),
+            "model": self.model().key(),
+            "voice": if phonon { self.phonon_voice().id } else { self.voice().id },
+            "voice_name": if phonon { self.phonon_voice().name.to_owned() } else { self.voice().name() },
             "weight": self.weight(),
             "blend": self.blend().iter().map(|(voice, weight)| json!({
                 "id": voice.id,
                 "weight": weight,
             })).collect::<Vec<_>>(),
             "spoken_voice": self.spoken_voice(),
-            "voices": VOICES.iter().map(|voice| json!({
-                "id": voice.id,
-                "name": voice.name(),
-                "group": voice.group(),
-            })).collect::<Vec<_>>(),
+            "voices": voices,
             "speed": self.speed(),
             "format": self.format(),
             "loading": self.voices.is_none(),
@@ -1131,6 +1218,9 @@ fn voice_facts(voice: Option<&str>) -> (String, Option<String>) {
             .map(|(voice, share)| format!("{} {share}%", voice.name()))
             .collect();
         return (names.join(", "), Some(primary(mix.parts[0].0.language())));
+    }
+    if let Some(found) = voice.and_then(phonon::find_voice) {
+        return (found.name.to_owned(), Some(primary(found.language())));
     }
     voice
         .and_then(find_voice)
@@ -1188,7 +1278,9 @@ fn message_of(error: &SpeechError) -> String {
         SPEECH_TEXT_TOO_LONG => "The text is too long. Read aloud takes up to 1 MB.".to_owned(),
         SPEECH_TEXT_UNREADABLE => "That file could not be read as text.".to_owned(),
         SPEECH_VOICE_MISSING => "That voice is not in the model. Choose another voice.".to_owned(),
-        SPEECH_UNAVAILABLE => "Kokoro needs its voice model. Download it in Models.".to_owned(),
+        SPEECH_UNAVAILABLE => {
+            "The voice model is not downloaded. Download it in Models.".to_owned()
+        }
         _ => "The voice stopped while reading. Try again.".to_owned(),
     }
 }
