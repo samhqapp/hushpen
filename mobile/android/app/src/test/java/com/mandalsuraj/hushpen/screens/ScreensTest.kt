@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewRootForTest
@@ -40,6 +43,8 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mandalsuraj.hushpen.Cloning
 import com.mandalsuraj.hushpen.DownloadState
 import com.mandalsuraj.hushpen.NO_SPEECH_MODEL
 import com.mandalsuraj.hushpen.SPEAKER_LABELS
@@ -47,6 +52,7 @@ import com.mandalsuraj.hushpen.SpeakerModel
 import com.mandalsuraj.hushpen.core.Model
 import com.mandalsuraj.hushpen.core.ModelKind
 import com.mandalsuraj.hushpen.core.ModelStatus
+import com.mandalsuraj.hushpen.core.VoiceModel
 import com.mandalsuraj.hushpen.data.Activity
 import com.mandalsuraj.hushpen.data.HistoryItem
 import com.mandalsuraj.hushpen.data.StorageUsage
@@ -458,6 +464,70 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         compose.waitForIdle()
         compose.onNodeWithText("Skip").performClick()
         assertEquals(listOf("done"), asked)
+    }
+
+    private val encoder = VoiceModel("neutts-voice-encoder-q8_0", "NeuTTS Voice Encoder", "", 49_000_000u, ready = false, gated = true, sourcePage = "https://huggingface.co/neuphonic/neutts-mini-1")
+    private val clone = FakeClone().apply { cloning.value = Cloning(listOf(encoder), emptyList(), listOf(encoder)) }
+    private val token = mutableStateOf("")
+
+    private fun clonePage(): CloneViewModel {
+        val model = CloneViewModel(clone)
+        show {
+            val status = downloads.status.collectAsStateWithLifecycle()
+            val download = models.download.collectAsStateWithLifecycle()
+            val saved = remember { derivedStateOf { token.value.isNotEmpty() } }
+            val loads = remember { VoiceDownloads(downloads, status, download, saved, { token.value = it }, actions.beforeDownload) }
+            CloneScreen(model, loads, actions.beforeRecording) { asked += "back" }
+        }
+        return model
+    }
+
+    @Test fun cloningAsksForTheTokenThenForTheRecording() {
+        val model = clonePage()
+        checkLayout()
+        picture("clone-missing")
+        compose.onNodeWithContentDescription("Download NeuTTS Voice Encoder").performClick()
+        compose.waitForIdle()
+        assertEquals("No download without a token.", emptyList<String>(), downloads.actions)
+        compose.onNodeWithTag("token.field").performScrollTo().performTextInput("hf_test")
+        compose.onNodeWithText("Save and Download").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals("hf_test", token.value)
+        assertEquals(listOf("start:${encoder.id}"), downloads.actions)
+        compose.onAllNodesWithTag("token.field").assertCountEquals(0)
+
+        clone.cloning.value = Cloning(listOf(encoder.copy(ready = true)), emptyList(), emptyList())
+        compose.waitForIdle()
+        checkLayout()
+        picture("clone")
+        compose.onNodeWithText("Record or choose a recording first").performScrollTo().assertIsDisplayed()
+        model.choose("content://recording")
+        compose.waitForIdle()
+        compose.onNodeWithTag("clone.clip").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("The words.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("clone.name").performScrollTo().performTextInput("Ana")
+        compose.waitForIdle()
+        checkLayout()
+        picture("clone-filled")
+        clone.warning = "The recording is quiet."
+        compose.onNodeWithText("Create Voice").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("The recording is quiet.").performScrollTo().assertIsDisplayed()
+        checkLayout()
+        picture("clone-made")
+        compose.onNodeWithText("Done").performScrollTo().performClick()
+        assertEquals(listOf("notice", "back"), asked)
+    }
+
+    @Test fun aRefusedTokenOpensTheStepsAgainWithTheReason() {
+        token.value = "hf_old"
+        downloads.status.value = DownloadStatus(failure = DownloadFailure(encoder.id, "detail=MODEL_ACCESS_NEEDED: Hugging Face did not accept the token."))
+        clonePage()
+        compose.onNodeWithText("Hugging Face did not accept the token.").assertIsDisplayed()
+        compose.onNodeWithText("Download with the Saved Token").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("start:${encoder.id}"), downloads.actions)
+        compose.onAllNodesWithTag("token.field").assertCountEquals(0)
     }
 
     companion object {

@@ -74,6 +74,20 @@ class DataStoresTest {
     }
 
     @Test
+    fun theModelTokenStaysOutOfTheOnlineSettings() {
+        val store = OnlineStore(FakePreferences())
+        assertEquals("", store.modelToken())
+        assertTrue(store.writeModelToken(" hf_test\n"))
+        assertEquals("hf_test", store.modelToken())
+        assertFalse("hf_test" in store.read().toString())
+        assertTrue(store.write(OnlinePrefs(apiKey = "key")))
+        assertEquals("Other settings leave it alone.", "hf_test", store.modelToken())
+        assertTrue(store.writeModelToken(""))
+        assertEquals("", store.modelToken())
+        assertEquals("key", store.read().apiKey)
+    }
+
+    @Test
     fun remoteRoutesFollowTheSwitchAndForgetADesktop() {
         val preferences = FakePreferences()
         val prefs = RemotePrefs(true, "a", "b")

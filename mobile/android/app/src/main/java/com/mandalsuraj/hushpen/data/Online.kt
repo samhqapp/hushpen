@@ -25,6 +25,11 @@ class OnlineStore(private val preferences: SharedPreferences) {
         .putBoolean("useForSpeech", prefs.useForSpeech)
         .putBoolean("useForCleanup", prefs.useForCleanup)
         .commit()
+
+    /** The person's Hugging Face token, for models that sit behind terms. It is kept where the API key is, and [read] leaves it out. */
+    fun modelToken() = preferences.getString("modelToken", "").orEmpty()
+
+    fun writeModelToken(token: String) = preferences.edit().putString("modelToken", token.trim()).commit()
 }
 
 fun OnlinePrefs.trimmed() = copy(baseUrl = baseUrl.trim(), apiKey = apiKey.trim(), speechModel = speechModel.trim(), cleanupModel = cleanupModel.trim())

@@ -33,6 +33,7 @@ enum class Screen(val title: String, val parent: Screen? = null) {
     Dictation("Dictation", Settings),
     Language("Language", Dictation),
     ReadAloud("Read Aloud", Settings),
+    CloneVoice("Clone a Voice", ReadAloud),
     Online("Online Models", Settings),
     Remote("Remote Devices", Settings),
     Presets("Cleanup Preset", Settings),

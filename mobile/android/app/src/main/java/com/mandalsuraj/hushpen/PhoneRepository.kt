@@ -2,7 +2,10 @@ package com.mandalsuraj.hushpen
 
 import android.content.Context
 import android.app.ActivityManager
+import android.net.Uri
+import androidx.compose.runtime.Immutable
 import com.mandalsuraj.hushpen.core.CleanupOptions
+import com.mandalsuraj.hushpen.core.ClonedVoice
 import com.mandalsuraj.hushpen.core.Dictionary
 import com.mandalsuraj.hushpen.core.DictionaryEntry
 import com.mandalsuraj.hushpen.core.DownloadProgress
@@ -16,6 +19,8 @@ import com.mandalsuraj.hushpen.core.Model
 import com.mandalsuraj.hushpen.core.ModelKind
 import com.mandalsuraj.hushpen.core.ModelStatus
 import com.mandalsuraj.hushpen.core.ModelRepository
+import com.mandalsuraj.hushpen.core.MobileException
+import com.mandalsuraj.hushpen.core.NewVoice
 import com.mandalsuraj.hushpen.core.LocalCleanup
 import com.mandalsuraj.hushpen.core.SpeechLanguage
 import com.mandalsuraj.hushpen.core.SystemCleanup
@@ -26,6 +31,7 @@ import com.mandalsuraj.hushpen.core.Speaker
 import com.mandalsuraj.hushpen.core.SpeakerLabels
 import com.mandalsuraj.hushpen.core.StepProgress
 import com.mandalsuraj.hushpen.core.VoiceChoice
+import com.mandalsuraj.hushpen.core.VoiceClip
 import com.mandalsuraj.hushpen.core.VoiceModel
 import com.mandalsuraj.hushpen.core.cleanTextPrompted
 import com.mandalsuraj.hushpen.core.cleanupProfiles
@@ -87,6 +93,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 data class DownloadState(val modelId: String? = null, val done: ULong = 0u, val total: ULong = 0u, val verifying: Boolean = false)
@@ -96,6 +103,10 @@ data class SpeakerModel(val ready: Boolean = false, val bytes: Long = 0) {
     /** The app has looked, and it is not here. */
     val missing get() = !ready && bytes > 0
 }
+
+/** What NeuTTS has besides its own voices: the [extras] to download, the [voices] the person made, and what is [missing] to make one. */
+@Immutable
+data class Cloning(val extras: List<VoiceModel>, val voices: List<ClonedVoice>, val missing: List<VoiceModel>)
 
 class PhoneRepository(private val context: Context) : ModelsData, SettingsData, DictionaryData {
     private val preferences = context.getSharedPreferences("phone", Context.MODE_PRIVATE)
@@ -231,12 +242,12 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             mutableDownload.value = DownloadState()
         }
         if (isVoice(id)) return@withContext try {
-            speaker.download(id, reporting(id))
+            speaker.download(id, onlineStore.modelToken().ifEmpty { null }, reporting(id))
             // The keyboard reads with this voice model even if the Read Aloud page never opens again.
             setReadAloud(mutableReadAloud.value.among(speaker.models().filter { it.ready }.map { it.id }))
         } finally {
             mutableDownload.value = DownloadState()
-            mutableVoices.value = speaker.models()
+            readVoices()
         }
         try {
             val downloaded = catalog.download(id, reporting(id))
@@ -769,22 +780,29 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         mutableRemote.value = prefs
     }
 
-    suspend fun transcribeFile(uri: android.net.Uri, modelId: String?): String = withContext(Dispatchers.IO) {
-        initialize()
-        val speechModels = catalog.models().filter { it.kind == ModelKind.SPEECH && it.status == ModelStatus.READY }.map { it.id }
-        val model = modelId?.takeIf { it in speechModels } ?: mutableSelected.value.takeIf { it in speechModels }
-            ?: error(NO_MODEL)
-        val folder = File(context.cacheDir, "import").apply { mkdirs() }
+    /** Copies a file that another app hands over, or gives null when it cannot be opened. The copy keeps the ending, which names the format. */
+    private fun copyIn(uri: Uri, folder: File): File? {
+        folder.mkdirs()
         val type = context.contentResolver.getType(uri)
         val extension = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(type)
             ?: uri.lastPathSegment?.substringAfterLast('.', "")?.takeIf { it.length in 2..5 && it.all(Char::isLetterOrDigit) }
             ?: "audio"
-        val source = File(folder, "${UUID.randomUUID()}.$extension")
+        val copy = File(folder, "${UUID.randomUUID()}.$extension")
+        // Android's own words for a file that was not handed over name packages and addresses.
+        val copied = runCatching { context.contentResolver.openInputStream(uri)?.use { input -> copy.outputStream().use(input::copyTo) } }.getOrNull()
+        if (copied == null) copy.delete()
+        return copy.takeIf { copied != null }
+    }
+
+    suspend fun transcribeFile(uri: Uri, modelId: String?): String = withContext(Dispatchers.IO) {
+        initialize()
+        val speechModels = catalog.models().filter { it.kind == ModelKind.SPEECH && it.status == ModelStatus.READY }.map { it.id }
+        val model = modelId?.takeIf { it in speechModels } ?: mutableSelected.value.takeIf { it in speechModels }
+            ?: error(NO_MODEL)
+        val folder = File(context.cacheDir, "import")
+        val source = copyIn(uri, folder) ?: error("The shared file could not be opened.")
         val wav = File(folder, "${source.nameWithoutExtension}-16k.wav")
         try {
-            // Android's own words for a file that was not handed over name packages and addresses.
-            runCatching { context.contentResolver.openInputStream(uri)?.use { input -> source.outputStream().use(input::copyTo) } }.getOrNull()
-                ?: error("The shared file could not be opened.")
             val prompt = dictionary.prompt(model)
             turns.read(again = false) {
                 try {
@@ -861,7 +879,77 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     private val mutableReadAloud = MutableStateFlow(ReadAloudPrefs.read(preferences))
     val readAloud: StateFlow<ReadAloudPrefs> = mutableReadAloud
 
-    suspend fun loadVoices() = withContext(Dispatchers.IO) { mutableVoices.value = speaker.models() }
+    private val mutableCloning = MutableStateFlow<Cloning?>(null)
+    /** Null until [loadVoices] has looked. */
+    val cloning: StateFlow<Cloning?> = mutableCloning
+    private val mutableToken = MutableStateFlow(onlineStore.modelToken().isNotEmpty())
+    /** A Hugging Face token is saved. The token itself stays in here. */
+    val hasModelToken: StateFlow<Boolean> = mutableToken
+
+    /** An empty [token] removes the saved one. */
+    suspend fun setModelToken(token: String) = withContext(Dispatchers.IO) {
+        check(onlineStore.writeModelToken(token)) { "Could not save the token." }
+        mutableToken.value = token.isNotBlank()
+    }
+
+    /** The models come last: the page waits for them, and then has everything. */
+    private fun readVoices() {
+        mutableCloning.value = Cloning(speaker.extras(ReadAloudPrefs.CloningModel), speaker.clonedVoices(), speaker.missingForCloning())
+        mutableVoices.value = speaker.models()
+    }
+
+    suspend fun loadVoices() = withContext(Dispatchers.IO) { readVoices() }
+
+    /** The languages a cloned voice can have. */
+    suspend fun voiceLanguages(): List<VoiceChoice> = withContext(Dispatchers.IO) { speaker.voiceLanguages() }
+
+    /** Makes [clip] for [makeVoice] out of the audio at [uri], in any format that this phone plays. */
+    suspend fun makeClip(uri: Uri, clip: File): VoiceClip = withContext(Dispatchers.IO) {
+        val folder = clip.parentFile!!
+        val source = copyIn(uri, folder) ?: error("This file could not be opened.")
+        val wav = File(folder, "${source.nameWithoutExtension}-16k.wav")
+        try {
+            try {
+                speaker.makeClip(source.absolutePath, clip.absolutePath)
+            } catch (problem: MobileException) {
+                val scope = this@withContext
+                runCatching { AudioDecoder.toWav(source, wav) { !scope.isActive } }.getOrElse { throw problem }
+                speaker.makeClip(wav.absolutePath, clip.absolutePath)
+            }
+        } finally {
+            source.delete()
+            wav.delete()
+        }
+    }
+
+    /** Makes a voice from a [makeClip] clip and chooses it. It ends even when the page is left meanwhile. */
+    suspend fun makeVoice(name: String, words: String, language: String, clip: File): NewVoice = withContext(NonCancellable + Dispatchers.IO) {
+        endSpeaking()
+        // Not every phone has room for the speech model beside the one that makes the voice.
+        releaseSpeech()
+        val made = speaker.makeVoice(name.trim(), words, language, clip.absolutePath)
+        readVoices()
+        setReadAloud(mutableReadAloud.value.copy(model = ReadAloudPrefs.CloningModel, voice = made.voice.id))
+        made
+    }
+
+    suspend fun renameClonedVoice(id: String, name: String) = withContext(Dispatchers.IO) {
+        speaker.renameVoice(id, name.trim())
+        readVoices()
+    }
+
+    suspend fun deleteClonedVoice(id: String) = withContext(Dispatchers.IO) {
+        endSpeaking()
+        speaker.deleteVoice(id)
+        readVoices()
+        if (mutableReadAloud.value.voice == id) setReadAloud(mutableReadAloud.value.copy(voice = ""))
+    }
+
+    /** The voices cannot change while one of them speaks, and a stop takes a moment. */
+    private suspend fun endSpeaking() {
+        stopSpeaking()
+        withTimeoutOrNull(5_000) { while (player != null) delay(50) }
+    }
 
     suspend fun voiceChoices(modelId: String): List<VoiceChoice> = withContext(Dispatchers.IO) { speaker.voices(modelId) }
 
@@ -870,14 +958,16 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         mutableReadAloud.value = prefs
     }
 
-    /** Only the Read Aloud page starts a voice download, and it has the list by then. */
-    fun isVoice(id: String) = mutableVoices.value.any { it.id == id }
+    /** A voice model or an extra of one. Only the pages for reading aloud start such a download, and they have the lists by then. */
+    fun voiceModel(id: String) = (mutableVoices.value + mutableCloning.value?.extras.orEmpty()).firstOrNull { it.id == id }
+
+    fun isVoice(id: String) = voiceModel(id) != null
 
     suspend fun deleteVoice(id: String) = withContext(Dispatchers.IO) {
         try {
             speaker.delete(id)
         } finally {
-            mutableVoices.value = speaker.models()
+            readVoices()
         }
     }
 
@@ -886,9 +976,8 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     /** True while the voice is heard. Before that it loads and makes the first words, which takes seconds. */
     val voiceHeard: StateFlow<Boolean> = mutableHeard
 
-    suspend fun speak(text: String): Unit = withContext(Dispatchers.IO) {
+    suspend fun speak(text: String, prefs: ReadAloudPrefs = mutableReadAloud.value): Unit = withContext(Dispatchers.IO) {
         check(player == null) { "Read aloud is already speaking." }
-        val prefs = mutableReadAloud.value
         val scope = this
         val output = PcmPlayer({ mutableHeard.value = true }) { scope.isActive }
         player = output
