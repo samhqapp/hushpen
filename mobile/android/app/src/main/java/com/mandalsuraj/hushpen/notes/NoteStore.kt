@@ -1,0 +1,98 @@
+package com.mandalsuraj.hushpen.notes
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import java.io.File
+
+/** The notes and their recordings. [audio] names the recording of a note, which may not exist. */
+interface NoteShelf {
+    fun all(): List<Note>
+    fun get(id: String): Note?
+    fun put(note: Note)
+    fun delete(ids: Collection<String>)
+    fun audio(id: String): File
+
+    /** The dictations whose found note the person kept or put away. */
+    fun handled(): Set<String>
+    fun handle(source: String)
+}
+
+/** A database file in [folder], with the recordings beside it. */
+class NoteStore(context: Context, private val folder: File = File(context.filesDir, FOLDER)) :
+    SQLiteOpenHelper(context, File(folder.apply { mkdirs() }, "notes.db").path, null, 1), NoteShelf {
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE notes (id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL, created INTEGER NOT NULL, " +
+                "duration INTEGER NOT NULL, state TEXT NOT NULL, lines TEXT NOT NULL, names TEXT NOT NULL, source TEXT, problem TEXT)",
+        )
+        db.execSQL("CREATE INDEX notes_order ON notes (created DESC)")
+        db.execSQL("CREATE TABLE handled (source TEXT PRIMARY KEY)")
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+
+    override fun all(): List<Note> = read("ORDER BY created DESC, id")
+
+    override fun get(id: String): Note? = read("WHERE id = ?", id).firstOrNull()
+
+    private fun read(rest: String, vararg values: String): List<Note> =
+        readableDatabase.rawQuery("SELECT id, kind, title, text, created, duration, state, lines, names, source, problem FROM notes $rest", values).use { rows ->
+            buildList(rows.count) { while (rows.moveToNext()) add(note(rows)) }
+        }
+
+    private fun note(row: Cursor) = Note(
+        id = row.getString(0), kind = NoteKind.valueOf(row.getString(1)), title = row.getString(2), text = row.getString(3), createdMs = row.getLong(4),
+        durationMs = row.getLong(5), state = NoteState.valueOf(row.getString(6)), lines = decodeLines(row.getString(7)), names = decodeNames(row.getString(8)),
+        source = row.getString(9), problem = row.getString(10),
+    )
+
+    override fun put(note: Note) {
+        val row = ContentValues(11).apply {
+            put("id", note.id)
+            put("kind", note.kind.name)
+            put("title", note.title)
+            put("text", note.text)
+            put("created", note.createdMs)
+            put("duration", note.durationMs)
+            put("state", note.state.name)
+            put("lines", encodeLines(note.lines))
+            put("names", encodeNames(note.names))
+            put("source", note.source)
+            put("problem", note.problem)
+        }
+        check(writableDatabase.insertWithOnConflict("notes", null, row, SQLiteDatabase.CONFLICT_REPLACE) >= 0) { "The note could not be saved." }
+    }
+
+    override fun delete(ids: Collection<String>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            ids.forEach { db.delete("notes", "id = ?", arrayOf(it)) }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        ids.forEach { audio(it).delete() }
+    }
+
+    override fun audio(id: String): File {
+        require(id.isNotEmpty() && id.all { it.isLetterOrDigit() || it == '-' }) { "Bad note id." }
+        return File(folder, "$id.wav")
+    }
+
+    override fun handled(): Set<String> = readableDatabase.rawQuery("SELECT source FROM handled", null).use { rows ->
+        buildSet { while (rows.moveToNext()) add(rows.getString(0)) }
+    }
+
+    override fun handle(source: String) {
+        writableDatabase.insertWithOnConflict("handled", null, ContentValues(1).apply { put("source", source) }, SQLiteDatabase.CONFLICT_IGNORE)
+    }
+
+    companion object {
+        const val FOLDER = "notes"
+    }
+}

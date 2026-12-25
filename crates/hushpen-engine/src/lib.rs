@@ -66,4 +66,5 @@ pub use tts_client::{
     TtsAudio, TtsClient, TtsJobHandle, TtsLoadHandle, TtsLoaded, TtsOutcome, TtsReply, TtsSpec,
     TtsState, TtsStatus, TtsWork, TtsWorker,
 };
+pub use wav::Source as WavSource;
 pub use whisper::{WhisperEngine, whisper_cpp_version};

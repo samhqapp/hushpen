@@ -4,7 +4,9 @@ import androidx.lifecycle.ViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-data class OnboardingState(val microphoneGranted: Boolean = false, val keyboardEnabled: Boolean = false, val keyboardSelected: Boolean = false)
+data class OnboardingState(val microphoneGranted: Boolean = false, val keyboardEnabled: Boolean = false, val keyboardSelected: Boolean = false) {
+    val complete get() = microphoneGranted && keyboardEnabled && keyboardSelected
+}
 
 class OnboardingViewModel : ViewModel() {
     private val mutableState = MutableStateFlow(OnboardingState())
