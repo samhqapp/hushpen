@@ -491,7 +491,7 @@ fn queue(palette: Palette, import: &Entity<Import>, view: Snapshot) -> impl Into
         )
 }
 
-/// Space on the queue: Quick Look on the selected row. Returns the file it shows.
+/// Space on the queue: shows the file of the selected row. Returns that file.
 pub fn look_at_selected(import: &Entity<Import>, cx: &mut App) -> Option<PathBuf> {
     let path = import.read(cx).preview_path()?;
     let shown = path.clone();
