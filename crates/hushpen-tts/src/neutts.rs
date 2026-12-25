@@ -21,6 +21,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::ptr::{NonNull, null_mut};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The word lists of the languages: `<language>/acronyms.txt` in the data folder.
 const ACRONYMS: [(&str, &[u8]); 7] = [
@@ -558,6 +559,27 @@ fn halves(text: &str) -> Option<(&str, &str)> {
     Some(text.split_at(at))
 }
 
+/// Writes `bytes` beside `path` and renames them over it. Two workers, or two threads on a
+/// phone, may unpack at the same time, and one must not read what the other has half written.
+fn put(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let partial = path.with_extension(format!(
+        "{}-{}.partial",
+        std::process::id(),
+        SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::write(&partial, bytes)
+        .and_then(|()| fs::rename(&partial, path))
+        .or_else(|error| {
+            let _ = fs::remove_file(&partial);
+            // Windows does not replace a file that the other worker has open. It has the same bytes.
+            if fs::read(path).is_ok_and(|there| there == bytes) {
+                return Ok(());
+            }
+            Err(error)
+        })
+}
+
 /// Writes the word lists into `data` and the voices into `voices`, once for each version.
 fn unpack(data: &Path, voices: &Path) -> std::io::Result<()> {
     let stamp = data.join(STAMP);
@@ -567,16 +589,16 @@ fn unpack(data: &Path, voices: &Path) -> std::io::Result<()> {
     for (language, words) in ACRONYMS {
         let folder = data.join(language);
         fs::create_dir_all(&folder)?;
-        fs::write(folder.join("acronyms.txt"), words)?;
+        put(&folder.join("acronyms.txt"), words)?;
     }
     let mut chinese = Vec::new();
     flate2::read::GzDecoder::new(CHINESE).read_to_end(&mut chinese)?;
-    fs::write(data.join("zh_g2p.bin"), chinese)?;
+    put(&data.join("zh_g2p.bin"), &chinese)?;
     fs::create_dir_all(voices)?;
     for (id, bytes) in VOICE_FILES {
-        fs::write(voices.join(format!("{id}.mtv")), bytes)?;
+        put(&voices.join(format!("{id}.mtv")), bytes)?;
     }
-    fs::write(stamp, VERSION)
+    put(&stamp, VERSION.as_bytes())
 }
 
 #[cfg(test)]
@@ -605,6 +627,28 @@ mod tests {
         fs::write(data.join(STAMP), "1.0.0").unwrap();
         unpack(&data, &voices).unwrap();
         assert_ne!(fs::read(data.join("zh_g2p.bin")).unwrap(), b"kept");
+    }
+
+    #[test]
+    fn a_reader_never_sees_a_half_written_word_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let [data, voices] = WORKER_FOLDERS.map(|name| dir.path().join(name));
+        let chinese = data.join("zh_g2p.bin");
+        std::thread::scope(|scope| {
+            let workers = [0; 2].map(|_| scope.spawn(|| unpack(&data, &voices).unwrap()));
+            while !workers.iter().all(|worker| worker.is_finished()) {
+                if let Ok(there) = fs::metadata(&chinese) {
+                    assert_eq!(there.len(), 14_364_384);
+                }
+            }
+        });
+        let left = fs::read_dir(&data)
+            .unwrap()
+            .chain(fs::read_dir(&voices).unwrap());
+        for entry in left {
+            let name = entry.unwrap().file_name();
+            assert!(!name.to_string_lossy().ends_with(".partial"), "{name:?}");
+        }
     }
 
     #[test]
