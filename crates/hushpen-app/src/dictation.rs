@@ -154,6 +154,10 @@ impl Dictation {
         self.controller.read(cx).blocker(cx)
     }
 
+    pub fn no_microphone(&self, cx: &gpui_kit::App) -> bool {
+        self.controller.read(cx).no_microphone(cx)
+    }
+
     pub fn can_record(&self, cx: &gpui_kit::App) -> bool {
         self.controller.read(cx).can_record(cx)
     }

@@ -135,10 +135,6 @@ impl Onboarding {
         self.settle_accessibility_wait(cx);
     }
 
-    pub(super) fn reopen_for_repair(&mut self, cx: &mut Context<Self>) {
-        self.repair("no-microphone", cx);
-    }
-
     fn repair(&mut self, reason: &str, cx: &mut Context<Self>) {
         if self.mode != Mode::Hidden {
             return;
