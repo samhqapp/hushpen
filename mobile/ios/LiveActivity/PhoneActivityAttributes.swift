@@ -6,7 +6,7 @@ import Foundation
 struct PhoneActivityAttributes: ActivityAttributes, Sendable {
     enum Kind: String, Codable, Sendable {
         case dictation, note, meeting
-        /// The microphone waits for the next dictation.
+        /// The microphone waits for the next dictation. Only drawn: the activity of a dictation turns into it.
         case ready
     }
 
@@ -23,6 +23,8 @@ struct PhoneActivityAttributes: ActivityAttributes, Sendable {
 
     let id: UUID
     let kind: Kind
+
+    func kind(in state: ContentState) -> Kind { state.phase == "ready" ? .ready : kind }
 }
 
 /// The buttons of a Live Activity. iOS runs them in the app.

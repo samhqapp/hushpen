@@ -39,6 +39,8 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
         }
         let audio = AVAudioSession.sharedInstance()
         try audio.setCategory(.record, mode: .default)
+        // Without this, iOS mutes the vibration of every keyboard on the phone while it records.
+        try? audio.setAllowHapticsAndSystemSoundsDuringRecording(true)
         try audio.setActive(true)
         do {
             let next = try AVAudioRecorder(url: url, settings: [

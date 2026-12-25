@@ -99,7 +99,9 @@ final class FlowSessionStore: @unchecked Sendable {
               let value = items[0].value, let id = UUID(uuidString: value)
         else { throw FlowSessionError.invalidURL }
         return try transaction { stored in
-            guard var session = stored, session.id == id, Self.isLive(session, now: now)
+            // A keyboard can stay open longer than a request lives. Its microphone must work all the same.
+            guard var session = stored, session.id == id, session.createdAt <= now,
+                  session.state == .pending || Self.isLive(session, now: now)
             else { throw FlowSessionError.stale }
             guard session.state == .pending else { throw FlowSessionError.wrongState }
             // The 10 minutes count from the start of recording, not from when the keyboard opened.
@@ -280,4 +282,24 @@ final class FlowSessionObservation {
     }
 
     deinit { if token != -1 { notify_cancel(token) } }
+}
+
+/// Tells the app that the keyboard is in use, so a waiting microphone waits on. It says nothing about what is typed.
+enum FlowTouch {
+    static let name = "com.mandalsuraj.hushpen.flow.touch"
+    /// Not every key counts: one notice in this time is enough for a wait of minutes.
+    static let pause: TimeInterval = 15
+
+    static func post() { notify_post(name) }
+
+    final class Observer {
+        private var token: Int32 = -1
+
+        init(touched: @escaping @Sendable () -> Void) throws {
+            let status = notify_register_dispatch(FlowTouch.name, &token, .main) { _ in touched() }
+            guard status == NOTIFY_STATUS_OK else { throw FlowSessionError.unavailable }
+        }
+
+        deinit { if token != -1 { notify_cancel(token) } }
+    }
 }

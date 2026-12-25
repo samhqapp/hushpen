@@ -11,10 +11,10 @@ struct HushpenActivityBundle: WidgetBundle {
 struct PhoneLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: PhoneActivityAttributes.self) { context in
-            LockScreenView(kind: context.attributes.kind, state: context.state)
+            LockScreenView(kind: context.attributes.kind(in: context.state), state: context.state)
                 .padding(16)
         } dynamicIsland: { context in
-            let kind = context.attributes.kind, state = context.state
+            let kind = context.attributes.kind(in: context.state), state = context.state
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     PhaseGlyph(kind: kind).font(.title2).padding(.leading, 6)

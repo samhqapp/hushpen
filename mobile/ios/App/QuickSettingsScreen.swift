@@ -94,9 +94,9 @@ private struct Tile: View {
     }
 }
 
-/// How long the microphone stays ready after a dictation.
+/// How long the microphone stays ready after its last use.
 struct ReadyPicker: View {
-    @AppStorage(KeyboardSetting.readyMinutesKey, store: KeyboardSetting.defaults) private var minutes = 0
+    @AppStorage(KeyboardSetting.readyMinutesKey, store: KeyboardSetting.defaults) private var minutes = KeyboardSetting.readyDefault
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -107,7 +107,7 @@ struct ReadyPicker: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .accessibilityIdentifier("settings.ready")
-            Text("After a dictation, the next one starts from the keyboard without opening Hushpen. The orange dot stays on until the time is over. Nothing is recorded while it waits.")
+            Text("After a dictation, the next one starts from the keyboard without opening Hushpen. Typing with the Hushpen keyboard or dictating starts the time again. The orange dot stays on until the time is over. Nothing is recorded while it waits.")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }

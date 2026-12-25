@@ -124,6 +124,28 @@ final class TypingTests: XCTestCase {
         XCTAssertEqual(look(.ready, linked: false), .waiting)
     }
 
+    func testTheMicrophoneStaysReadyForFiveMinutesUnlessAPersonChose() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "ready-test"))
+        defer { defaults.removePersistentDomain(forName: "ready-test") }
+        XCTAssertEqual(KeyboardSetting.readyMinutes(defaults), 5)
+        defaults.set(0, forKey: KeyboardSetting.readyMinutesKey)
+        XCTAssertEqual(KeyboardSetting.readyMinutes(defaults), 0, "off stays off")
+        XCTAssertTrue(KeyboardSetting.readyChoices.contains(KeyboardSetting.readyDefault))
+    }
+
+    func testTheWaveformHoldsWhatWasMeasured() {
+        var trace = LevelTrace(count: 12)
+        _ = trace.advance(to: 100, level: 0)
+        XCTAssertEqual(trace.values, Array(repeating: 0, count: 12))
+        for step in 1...30 { _ = trace.advance(to: 100 + Double(step) / 60, level: 1) }
+        XCTAssertGreaterThan(trace.values.last!, 0.95, "speech shows at once")
+        XCTAssertEqual(trace.values.first, 0, "the bars from before are still there")
+        for step in 1...60 { _ = trace.advance(to: 100.5 + Double(step) / 60, level: 0) }
+        XCTAssertLessThan(trace.values.last!, 0.05)
+        _ = trace.advance(to: 5_000, level: 0)
+        XCTAssertEqual(trace.values.count, 12)
+    }
+
     func testADictationStartsInPlaceOnlyWhileTheMicrophoneIsHeld() throws {
         let now = Date()
         var status = SpeechStatus(model: .ready, since: now, readyUntil: now.addingTimeInterval(60))

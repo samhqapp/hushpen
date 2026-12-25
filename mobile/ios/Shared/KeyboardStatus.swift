@@ -52,8 +52,11 @@ enum KeyboardSetting {
     static var correction: Bool { defaults?.object(forKey: correctionKey) as? Bool ?? true }
     /// The GIF search asks a service on the internet, so it waits for the user's yes.
     static var gifs: Bool { defaults?.bool(forKey: gifsKey) ?? false }
-    /// How long the microphone stays ready after a dictation, so the next one starts without a trip to the app. 0 is off.
-    static var readyMinutes: Int { defaults?.integer(forKey: readyMinutesKey) ?? 0 }
+    /// How long the microphone stays ready after its last use, so the next dictation starts without a trip to the app.
+    /// 0 is off, and only a person sets it: who never chose gets the default, also after an update.
+    static var readyMinutes: Int { readyMinutes(defaults) }
+    static func readyMinutes(_ defaults: UserDefaults?) -> Int { defaults?.object(forKey: readyMinutesKey) as? Int ?? readyDefault }
+    static let readyDefault = 5
     static let readyChoices = [0, 5, 15, 60]
 }
 
