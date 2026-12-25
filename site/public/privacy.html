@@ -61,12 +61,13 @@
     <li><strong>Crash reports on a computer.</strong> Crash reports are sent only when you press Send. After a crash, the next launch asks first. Report… shows exactly what would be sent, with a Send to Developer button; Ignore or Don’t Send deletes it. The report goes to the developer's crash server, crumb.samhq.app, and holds the app version, platform, the error message with your home folder removed, and code positions inside Hushpen. It carries no identifier. If you type a note, it goes with the report.</li>
     <li><strong>Your own devices.</strong> Pairing and Server Mode connect devices you choose, over your local network, or on a computer over your own Tailscale or SSH link. The connection uses Noise encryption. No Hushpen server takes part.</li>
     <li><strong>AI cleanup on a computer.</strong> This is off until you enter a server address in Settings. Then Hushpen sends the dictated text to that server. Choose a server you trust; this policy cannot cover it.</li>
+    <li><strong>GIF search on a phone or tablet.</strong> Versions with GIF search have it off until you turn it on. Then the Hushpen keyboard asks <a href="https://klipy.com">KLIPY</a> directly. KLIPY gets the words you type into the GIF search field, your network address and which GIFs you look at or pick, and may use them for ads. Hushpen sends KLIPY no user number and none of your other text. While the switch is off, nothing is sent.</li>
   </ul>
 
   <h2>iPhone and iPad permissions</h2>
   <ul class="bul">
     <li><strong>Microphone.</strong> Records your speech after you tap the microphone key or the Record button.</li>
-    <li><strong>Keyboard and Full Access.</strong> iOS requires Full Access before a keyboard can receive the text that Hushpen made. The keyboard never records, and it has no network code. To insert text safely it reads the text around the cursor, only to check that the field did not change. It does not store or send that text.</li>
+    <li><strong>Keyboard and Full Access.</strong> iOS requires Full Access before a keyboard can receive the text that Hushpen made. The keyboard never records. It uses the network only for GIF search, and only after you turn that on. To insert text safely it reads the text around the cursor, only to check that the field did not change. It does not store or send that text.</li>
     <li><strong>Camera.</strong> Scans the QR code that pairs your computer. Hushpen does not save the images.</li>
     <li><strong>Local network.</strong> Lets Server Mode and pairing reach your own computer.</li>
     <li><strong>Background audio.</strong> Lets a recording continue after you go back to the app you were typing in.</li>
@@ -89,7 +90,7 @@
   <p>Everything the apps keep is on your device, so there is nothing for the developer to delete. Deleting Hushpen from an iPhone or iPad removes its models, settings and pairing keys. On a computer, delete entries in History, or delete the app's data folder; About shows where it is. To withdraw a permission, turn it off in your system settings. To forget a paired computer, use Devices in Hushpen.</p>
 
   <h2>Third parties</h2>
-  <p>Hushpen relies on three outside services. Hugging Face hosts the model files. GitHub hosts the source code, the issue tracker and the update notices. Cloudflare hosts this website. Each has its own privacy policy, and the developer does not control them. No third-party code inside the apps collects data. The libraries the apps use are listed under Open-source licenses in the app and on <a href="https://github.com/samhqapp/hushpen/blob/master/assets/THIRD-PARTY-NOTICES.html">GitHub</a>.</p>
+  <p>Hushpen relies on four outside services. Hugging Face hosts the model files. KLIPY finds the GIFs, if you turn on GIF search. GitHub hosts the source code, the issue tracker and the update notices. Cloudflare hosts this website. Each has its own privacy policy, and the developer does not control them. No third-party code inside the apps collects data. The libraries the apps use are listed under Open-source licenses in the app and on <a href="https://github.com/samhqapp/hushpen/blob/master/assets/THIRD-PARTY-NOTICES.html">GitHub</a>.</p>
 
   <h2>Check it yourself</h2>
   <p>Hushpen is open source under AGPL-3.0-or-later. Everything on this page can be checked in the <a href="https://github.com/samhqapp/hushpen">source code</a>.</p>
