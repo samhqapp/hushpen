@@ -195,7 +195,7 @@ pub fn recover_orphans(dir: &Path, now_ms: u64) -> io::Result<Sweep> {
 /// Rewrites the two size fields to the bytes that are really in the file and
 /// cuts a half sample off the end. Returns the sample count, or `None` when
 /// the file is not a 16 kHz mono 16-bit WAV.
-fn repair(path: &Path) -> io::Result<Option<u64>> {
+pub fn repair(path: &Path) -> io::Result<Option<u64>> {
     let mut file = OpenOptions::new().read(true).write(true).open(path)?;
     let Some(layout) = read_layout(&mut file)? else {
         return Ok(None);

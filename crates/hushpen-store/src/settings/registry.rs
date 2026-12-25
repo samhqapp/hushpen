@@ -351,6 +351,20 @@ pub(super) static REGISTRY: &[Spec] = &[
         })
     ),
     spec!("engine.idleMinutes", Kind::Int(5, 60), |_| json!(15)),
+    // Whether a dictation that starts with "Take a note" becomes a note, and how sure it has to be.
+    spec!(
+        "notes.detect",
+        Kind::Choice(hushpen_core::notes::Sensitivity::KEYS),
+        |_| json!("careful")
+    ),
+    spec!(
+        "meetings.mode",
+        Kind::Choice(hushpen_core::meeting::Mode::KEYS),
+        |_| json!("ask")
+    ),
+    // The call apps that are never asked about, by `hushpen_core::meeting::App::key`.
+    spec!("meetings.ignored", Kind::BoolMap, |_| json!({})),
+    spec!(internal "meetings.told", Kind::Bool, |_| json!(false)),
     spec!("startup.launchAtLogin", Kind::Bool, |_| json!(false)),
     spec!("startup.startHidden", Kind::Bool, |_| json!(false)),
     spec!("updates.check", Kind::Bool, |_| json!(false)),
@@ -381,6 +395,7 @@ pub(super) static REGISTRY: &[Spec] = &[
 const VIEWS: &[&str] = &[
     "home",
     "history",
+    "notes",
     "files",
     "dictionary",
     "models",

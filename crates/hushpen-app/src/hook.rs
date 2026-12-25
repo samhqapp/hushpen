@@ -32,6 +32,8 @@ mod mic;
 #[cfg(feature = "test-automation")]
 mod models;
 #[cfg(feature = "test-automation")]
+mod notes;
+#[cfg(feature = "test-automation")]
 mod onboarding;
 #[cfg(feature = "test-automation")]
 mod read_aloud;
@@ -76,6 +78,8 @@ pub use llm::attach as attach_llm;
 pub use mic::attach as attach_mic;
 #[cfg(feature = "test-automation")]
 pub use models::attach as attach_models;
+#[cfg(feature = "test-automation")]
+pub use notes::attach as attach_notes;
 #[cfg(feature = "test-automation")]
 pub use onboarding::attach as attach_onboarding;
 #[cfg(feature = "test-automation")]

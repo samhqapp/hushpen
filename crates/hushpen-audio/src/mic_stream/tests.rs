@@ -218,6 +218,34 @@ fn a_start_before_the_last_stop_takes_the_stream_and_both_sessions_keep_their_au
 }
 
 #[test]
+fn a_long_recording_keeps_the_stream_when_a_dictation_over_it_ends() {
+    let world = World::default();
+    let hub = hub(&world);
+    let call = session();
+    let call_handle = hub.attach("default", &call.tx, &call.sink).unwrap();
+    assert_eq!(next_event(&call), CaptureEvent::Started);
+    for _ in 0..2 {
+        let dictation = session();
+        let handle = hub
+            .attach("default", &dictation.tx, &dictation.sink)
+            .unwrap();
+        assert_eq!(next_event(&dictation), CaptureEvent::Started);
+        push(&world);
+        assert!(call.frames.recv_timeout(Duration::from_secs(1)).is_ok());
+        handle.shut_down();
+        push(&world);
+        assert!(
+            call.frames.recv_timeout(Duration::from_secs(1)).is_ok(),
+            "the call is still heard"
+        );
+        assert!(call.frames.try_recv().is_err(), "and only once");
+    }
+    assert_eq!(*lock(&world.log), ["play"]);
+    call_handle.shut_down();
+    assert_eq!(*lock(&world.log), ["play", "pause"]);
+}
+
+#[test]
 fn a_failed_open_reaches_the_session_and_the_next_start_opens_again() {
     let world = World::default();
     *lock(&world.fail) = Some(CaptureError::unavailable("no microphone"));

@@ -194,6 +194,11 @@ impl Draft {
         }
     }
 
+    /// Whether words are still in the field, such as after a cancel that could not remove them.
+    pub(super) fn left_words(&self) -> bool {
+        !self.typed.is_empty()
+    }
+
     pub(super) fn cancel(&mut self) {
         if !self.typed.is_empty() {
             self.write(0, "");

@@ -31,6 +31,7 @@ pub mod import;
 pub mod instance;
 pub mod llm_host;
 pub mod main_window;
+pub mod meetings;
 pub mod mic;
 pub mod models;
 pub mod motion;
@@ -38,6 +39,7 @@ pub mod native;
 #[cfg(test)]
 mod native_window_calls;
 pub mod net;
+pub mod notes;
 pub mod onboarding;
 pub mod online_models;
 pub mod read_aloud;

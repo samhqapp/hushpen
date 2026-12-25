@@ -353,6 +353,17 @@ pub(super) fn pin(window: usize) -> Result<(), ChromeError> {
     }
 }
 
+pub(super) fn hide_from_capture(window: usize, hidden: bool) -> Result<(), ChromeError> {
+    let affinity = if hidden {
+        WDA_EXCLUDEFROMCAPTURE
+    } else {
+        WDA_NONE
+    };
+    // SAFETY: The handle belongs to this process, which the call needs.
+    unsafe { SetWindowDisplayAffinity(hwnd(window)?, affinity) }
+        .map_err(|error| fail("keep the flow bar out of a shared screen", error))
+}
+
 pub(super) fn pointer(window: usize) -> Result<Pointer, ChromeError> {
     let handle = hwnd(window)?;
     let mut point = POINT::default();
@@ -545,5 +556,13 @@ mod tests {
         assert!(!rests_at(bar, &at), "covered");
         place(bar.0 as usize, frame).unwrap();
         assert!(rests_at(bar, &at), "on top again");
+
+        for (hidden, expected) in [(true, WDA_EXCLUDEFROMCAPTURE), (false, WDA_NONE)] {
+            hide_from_capture(bar.0 as usize, hidden).unwrap();
+            let mut affinity = 0;
+            // SAFETY: The window is live and the value is writable.
+            unsafe { GetWindowDisplayAffinity(bar, &mut affinity) }.unwrap();
+            assert_eq!(affinity, expected.0);
+        }
     }
 }

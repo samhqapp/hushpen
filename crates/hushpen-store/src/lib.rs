@@ -8,9 +8,11 @@ pub mod dictionary;
 mod error;
 pub mod history;
 pub mod log_file;
+pub mod meeting;
 pub mod model_files;
 #[cfg(feature = "downloads")]
 pub mod net;
+pub mod note;
 pub mod retention;
 pub mod secrets;
 pub mod settings;
