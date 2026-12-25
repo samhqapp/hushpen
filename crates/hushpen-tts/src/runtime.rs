@@ -43,6 +43,11 @@ pub fn speakers_path() -> PathBuf {
     path_of(hushpen_core::speakers::LIBRARY)
 }
 
+/// Neuphonic's library for NeuTTS.
+pub fn neutts_path() -> PathBuf {
+    path_of(hushpen_core::neutts::LIBRARY)
+}
+
 /// The first candidate for `name` that exists, else the last one (the load error then names
 /// the place the package should have filled).
 fn path_of(name: &str) -> PathBuf {
