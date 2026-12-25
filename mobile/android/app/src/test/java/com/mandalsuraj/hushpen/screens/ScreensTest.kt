@@ -201,7 +201,8 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         })
         home.refresh()
         notes.refresh()
-        show { HomeScreen(onboarding, home, modelsPage, notes, SettingsViewModel(settings), actions, { asked += it.name }, { asked += it.name }, { asked += it.id }) { asked += it.id } }
+        val quick = SettingsViewModel(settings)
+        show { HomeScreen(onboarding, home, modelsPage, notes, quick, actions, { asked += it.name }, { asked += it.name }, { asked += it.id }) { asked += it.id } }
     }
 
     @Test fun homeHasTheRingsTheNotesAndTheQuickSettings() {

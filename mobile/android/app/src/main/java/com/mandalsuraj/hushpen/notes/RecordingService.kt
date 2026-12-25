@@ -40,7 +40,7 @@ class RecordingService : Service() {
             STOP -> app.background.launch { app.notes.stop() }
             OVER -> stopSelf()
             else -> {
-                startForeground(NOTIFICATION, notification(meeting, started), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                startForeground(NOTIFICATION, notification(meeting, started), ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST)
                 wakeLock.acquire(Notes.LONGEST_MS + 60_000)
             }
         }
