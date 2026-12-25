@@ -4,6 +4,13 @@
 
 ### New
 
+- **Read aloud in your own voice.** Record one or two sentences or choose an
+  audio file, and NeuTTS Mini 1 reads in that voice. The recording and the voice
+  stay on your device. It needs one more download of 49 MB.
+- **Read aloud in 9 languages.** NeuTTS Mini 1 has 22 voices in English, French,
+  German, Spanish, Portuguese, Italian, Korean, Chinese, and Japanese, in 79 MB.
+  Japanese needs one more download. Its maker asks you to accept its terms on
+  Hugging Face first, and Hushpen shows the steps.
 - **Better speaker labels on a computer.** Download Nemotron 3 Diarization in
   Models and meetings tell up to 8 voices apart with it. It runs on your
   computer, and without it Hushpen compares how the voices sound, as before.
