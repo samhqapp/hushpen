@@ -3,8 +3,8 @@
 
 use crate::remote_jobs::{self, Router};
 use crate::storage::Storage;
+use hushpen_core::remote::UnloadRule;
 use hushpen_core::remote::manage::{ModelsReply, ModelsRequest};
-use hushpen_core::remote::{DeviceKind, UnloadRule};
 use hushpen_remote::Identity;
 use hushpen_store::settings::{RemoteDevice, RemoteSettings};
 use serde_json::{Map, Value};
@@ -39,7 +39,6 @@ fn wanted(values: &Map<String, Value>) -> Vec<(RemoteDevice, ModelsRequest)> {
     settings
         .devices
         .into_iter()
-        .filter(|device| device.device.kind == DeviceKind::Server)
         .map(|device| {
             let request = ModelsRequest::Keep {
                 on: device.unload_rule == UnloadRule::KeepLoaded,
@@ -200,7 +199,6 @@ mod tests {
             device: Device {
                 id: "lin1-id".into(),
                 name: "lin1".into(),
-                kind: DeviceKind::Server,
                 os: Os::Linux,
                 serves: Serves {
                     speech: true,

@@ -17,24 +17,22 @@ use crate::storage::Storage;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, Task, Window};
 use hushpen_core::online::{Cache, Service};
-use hushpen_core::os::Os;
 use hushpen_core::remote::{
-    Device, Health, ModelKind, ONLINE, PairEvent, Pairing, RemoteHost, Route, THIS_COMPUTER,
-    UnloadRule,
+    Device, Health, ModelKind, ONLINE, RemoteHost, Route, THIS_COMPUTER, UnloadRule,
 };
-use hushpen_remote::discovery::FoundDevice;
 use hushpen_store::settings::{RemoteDevice, RemoteSettings, Transport};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 /// How often the open page probes the paired devices again: the time a Ready answer holds.
 const REPROBE: Duration = Duration::from_secs(30);
 
 const WAIT_SETTING: &str = "cleanup.llm.endpointTimeoutMs";
 const KEEP_ONLINE: &str = "ui.keepOnlineDevice";
+const REMOVED_PHONES: &str = "remote.removedPhones";
 
 fn wait_seconds(ms: u64) -> String {
     if ms == 0 {
@@ -46,21 +44,10 @@ fn wait_seconds(ms: u64) -> String {
 
 #[derive(Clone)]
 pub enum Request {
-    /// Phones announced on this network. It never touches the pairing offer.
-    Discover,
-    /// SSH config and Tailscale machines. It never touches the pairing offer.
+    /// SSH config and Tailscale machines.
     Hosts,
-    /// The local answer to the pairing number: Pair or Cancel.
-    Confirm {
-        number: String,
-        accept: bool,
-    },
-    /// Restrict Nearby to the discovery record the person picked.
-    SelectNearby(String),
-    Offer {
-        host: String,
-    },
-    CancelOffer,
+    /// Stops what the sheet started.
+    Cancel,
     Pair {
         bootstrap: String,
         device: Device,
@@ -74,7 +61,6 @@ pub enum Request {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AddMethod {
-    Nearby,
     Remote,
     /// Text cleanup on a service such as OpenRouter, as one more entry of the cleanup route.
     Online,
@@ -114,17 +100,10 @@ pub struct Devices {
     storage: Rc<Storage>,
     pub settings: RemoteSettings,
     pub health: BTreeMap<String, Health>,
-    pub discovered: Vec<FoundDevice>,
     pub hosts: Vec<RemoteHost>,
-    pub selected_device: Option<Device>,
     pub sheet: Option<Sheet>,
-    pub pairing: Pairing,
-    pub qr: Vec<Vec<bool>>,
-    /// The eight digits a phone types, from the same offer as the QR.
-    pub code: String,
-    pub tries_left: u8,
-    /// The offer that Confirming replaced, so Cancel can show it again.
-    offer: Option<(String, u64)>,
+    /// Phones that left the list because they no longer run models, until the notice is read.
+    pub removed_phones: Vec<String>,
     pub progress: Vec<String>,
     pub busy: bool,
     pub notice: Option<String>,
@@ -183,7 +162,13 @@ impl Devices {
         });
         cx.subscribe_in(&wait_input, window, Self::edit_wait)
             .detach();
+        let removed_phones = storage
+            .settings
+            .get(REMOVED_PHONES)
+            .and_then(|value| serde_json::from_value(value).ok())
+            .unwrap_or_default();
         Self {
+            removed_phones,
             endpoint: None,
             wait_custom_open: false,
             wait_input,
@@ -191,15 +176,8 @@ impl Devices {
             settings: storage.settings.remote(),
             storage,
             health: BTreeMap::new(),
-            discovered: Vec::new(),
             hosts: Vec::new(),
-            selected_device: None,
             sheet: None,
-            pairing: Pairing::Idle,
-            qr: Vec::new(),
-            code: String::new(),
-            tries_left: 0,
-            offer: None,
             progress: Vec::new(),
             busy: false,
             notice: None,
@@ -679,8 +657,8 @@ impl Devices {
 
     /// The name of the model that `device` (this computer for `None`) runs for `kind`, without
     /// its maker, so `S1-mini by Superwhisper` fits its column as `S1-mini`. Every device loads
-    /// the model chosen on this computer, except that a phone cleans up text with the model of
-    /// its system and a server runs the speech model Models picked for it.
+    /// the model chosen on this computer, except that a server runs the speech model Models
+    /// picked for it.
     pub fn model(&self, kind: ModelKind, device: Option<&RemoteDevice>) -> Option<String> {
         let chosen = |key: &str| {
             self.storage
@@ -690,16 +668,14 @@ impl Devices {
                 .unwrap_or_default()
         };
         let catalog = hushpen_core::catalog::embedded();
-        let entry = match (kind, device.map(|device| device.device.os)) {
-            (ModelKind::Cleanup, Some(Os::Android)) => return Some("Gemini Nano".into()),
-            (ModelKind::Cleanup, Some(Os::Ios)) => return Some("Apple Intelligence".into()),
-            (ModelKind::Speech, _) => catalog.chosen_speech(
+        let entry = match kind {
+            ModelKind::Speech => catalog.chosen_speech(
                 // A server can run its own speech model, picked in Models (D-59).
                 &device
                     .and_then(|device| device.speech_model.clone())
                     .unwrap_or_else(|| chosen("dictation.modelId")),
             ),
-            (ModelKind::Cleanup, _) => catalog.chosen_llm(&chosen("cleanup.llm.modelId")),
+            ModelKind::Cleanup => catalog.chosen_llm(&chosen("cleanup.llm.modelId")),
         };
         entry.map(|entry| {
             let name = entry.name.as_str();
@@ -731,24 +707,14 @@ impl Devices {
         cx.notify();
     }
 
-    /// Opening the sheet opens the pairing window and looks for phones; closing shuts both.
     pub fn open_add(&mut self, cx: &mut Context<Self>) {
-        self.select_method(AddMethod::Nearby, cx);
+        self.select_method(AddMethod::Remote, cx);
     }
 
     pub fn select_method(&mut self, method: AddMethod, cx: &mut Context<Self>) {
         self.close(cx);
         self.sheet = Some(Sheet::Add(method));
         match method {
-            AddMethod::Nearby => {
-                cx.emit(Request::Discover);
-                self.request(
-                    Request::Offer {
-                        host: String::new(),
-                    },
-                    cx,
-                );
-            }
             AddMethod::Remote => cx.emit(Request::Hosts),
             AddMethod::Online => {
                 self.load_online(cx);
@@ -760,17 +726,12 @@ impl Devices {
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.share = Default::default();
-        cx.emit(Request::CancelOffer);
+        cx.emit(Request::Cancel);
         self.sheet = None;
         self.endpoint = None;
         self.load_online(cx);
-        self.pairing.apply(PairEvent::Cancel, now());
-        self.qr.clear();
-        self.code.clear();
-        self.offer = None;
         self.notice = None;
         self.busy = false;
-        self.selected_device = None;
         self.progress.clear();
         self.menu = None;
         self.forgetting = false;
@@ -791,14 +752,11 @@ impl Devices {
             let name = device.device.name.clone();
             self.name
                 .update(cx, |input, cx| input.set_value(name, window, cx));
-            let server = device.device.kind == hushpen_core::remote::DeviceKind::Server;
             self.sheet = Some(Sheet::Detail(id.into()));
             self.notice = None;
             self.menu = None;
             self.forgetting = false;
-            if server {
-                self.watch_memory(id, cx);
-            }
+            self.watch_memory(id, cx);
             cx.notify();
         }
     }
@@ -859,128 +817,23 @@ impl Devices {
     }
 
     pub fn request(&mut self, request: Request, cx: &mut Context<Self>) {
-        if matches!(request, Request::Discover | Request::Hosts) {
+        if matches!(request, Request::Hosts) {
             cx.emit(request);
             return;
         }
         if self.busy {
             return;
         }
-        self.pairing.apply(PairEvent::Cancel, now());
-        self.qr.clear();
-        self.code.clear();
-        self.offer = None;
         self.notice = None;
-        self.busy = !matches!(request, Request::Probe | Request::CancelOffer);
+        self.busy = !matches!(request, Request::Probe | Request::Cancel);
         self.progress.clear();
         cx.emit(request);
         cx.notify();
     }
 
-    pub fn set_discovered(&mut self, found: Vec<FoundDevice>, cx: &mut Context<Self>) {
-        self.discovered = found;
-        cx.notify();
-    }
     pub fn set_hosts(&mut self, hosts: Vec<RemoteHost>, cx: &mut Context<Self>) {
         self.hosts = hosts;
         cx.notify();
-    }
-    pub fn set_offer(
-        &mut self,
-        payload: String,
-        qr: Vec<Vec<bool>>,
-        code: String,
-        expires: u64,
-        cx: &mut Context<Self>,
-    ) {
-        self.offer = Some((payload.clone(), expires));
-        self.pairing.apply(
-            PairEvent::Offer {
-                payload,
-                expires_at: expires,
-            },
-            now(),
-        );
-        self.qr = qr;
-        self.code = code;
-        self.tries_left = 3;
-        self.busy = false;
-        cx.notify();
-    }
-    /// The protocol verified the commitments: both screens now show the same number.
-    pub fn set_confirming(
-        &mut self,
-        number: String,
-        computer_name: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.notice = None;
-        self.focus.confirmation.set(true);
-        self.pairing.apply(
-            PairEvent::Confirm {
-                number,
-                computer_name,
-            },
-            now(),
-        );
-        cx.notify();
-    }
-    /// Pair (`true`) or Cancel (`false`) on this computer. Cancel shows the offer again.
-    pub fn confirm(&mut self, accept: bool, cx: &mut Context<Self>) {
-        let Pairing::Confirming { number, .. } = &self.pairing else {
-            return;
-        };
-        let number = number.clone();
-        if accept {
-            self.pairing.apply(
-                PairEvent::LocalConfirm {
-                    number: number.clone(),
-                },
-                now(),
-            );
-        } else {
-            self.show_offer();
-        }
-        cx.emit(Request::Confirm { number, accept });
-        cx.notify();
-    }
-    /// A try ended without a new device: the offer stays up with the tries that remain.
-    pub fn attempt_failed(
-        &mut self,
-        message: String,
-        tries_left: u8,
-        number: Option<&str>,
-        cx: &mut Context<Self>,
-    ) {
-        self.tries_left = self.tries_left.min(tries_left);
-        if matches!(&self.pairing, Pairing::Confirming { number: current, .. } if number != Some(current.as_str()))
-        {
-            cx.notify();
-            return;
-        }
-        self.show_offer();
-        self.notice = Some(message);
-        cx.notify();
-    }
-    /// The two minutes ended: the QR and the code no longer work.
-    pub fn expired(&mut self, cx: &mut Context<Self>) {
-        self.pairing.apply(PairEvent::Tick, u64::MAX);
-        self.qr.clear();
-        self.code.clear();
-        self.busy = false;
-        self.notice = Some("The code expired. Show a new one.".into());
-        cx.notify();
-    }
-    fn show_offer(&mut self) {
-        if let Some((payload, expires_at)) = self.offer.clone() {
-            self.pairing.apply(
-                PairEvent::Offer {
-                    payload,
-                    expires_at,
-                },
-                now(),
-            );
-        }
     }
     pub fn set_progress(&mut self, rows: Vec<String>, cx: &mut Context<Self>) {
         self.progress = rows;
@@ -1004,9 +857,6 @@ impl Devices {
     }
     pub fn failed(&mut self, message: String, cx: &mut Context<Self>) {
         self.busy = false;
-        self.pairing.apply(PairEvent::Reject, now());
-        self.qr.clear();
-        self.code.clear();
         self.notice = Some(message);
         cx.notify();
     }
@@ -1053,14 +903,17 @@ impl Devices {
         Ok(())
     }
 
-    /// Whole minutes until the pairing code expires, while one is offered.
-    pub fn offer_minutes(&self) -> Option<u64> {
-        match self.pairing {
-            Pairing::Offered { expires_at, .. } => {
-                Some(expires_at.saturating_sub(now()).div_ceil(60))
-            }
-            _ => None,
+    /// The notice about removed phones was read, so it never shows again.
+    pub fn dismiss_removed_phones(&mut self, cx: &mut Context<Self>) {
+        self.removed_phones.clear();
+        if let Err(error) = self
+            .storage
+            .settings
+            .set_internal(REMOVED_PHONES, json!([]))
+        {
+            log::warn!("PHONE_NOTICE_NOT_SAVED {error}");
         }
+        cx.notify();
     }
 
     pub fn snapshot(&self) -> Value {
@@ -1095,17 +948,9 @@ impl Devices {
             "models":{"speech":models(ModelKind::Speech,&routes.speech),"cleanup":models(ModelKind::Cleanup,&routes.cleanup)},
             "sheet":match &self.sheet {None=>"closed",Some(Sheet::Endpoint(_))=>"endpoint",Some(Sheet::Add(_))=>"add",Some(Sheet::Detail(_))=>"detail",Some(Sheet::Share(_))=>"share"},
             "busy":self.busy,"notice":self.notice,"progress":self.progress,"health":health,
-            "discovered":self.discovered.iter().map(|found| json!({"id":found.device.id,"name":found.device.name})).collect::<Vec<_>>(),
-            "hosts":self.hosts.iter().map(|host| host.name.as_str()).collect::<Vec<_>>(),
-            "triesLeft":self.tries_left,"pairing":match self.pairing {Pairing::Idle=>"idle",Pairing::Offered{..}=>"offered",Pairing::Confirming{..}=>"confirming",Pairing::Paired{..}=>"paired",Pairing::Failed(_)=>"failed"}})
+            "removedPhones":self.removed_phones,
+            "hosts":self.hosts.iter().map(|host| host.name.as_str()).collect::<Vec<_>>()})
     }
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|time| time.as_secs())
-        .unwrap_or(0)
 }
 
 #[cfg(test)]

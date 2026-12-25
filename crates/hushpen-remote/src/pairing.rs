@@ -10,11 +10,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use subtle::ConstantTimeEq;
 
-pub(crate) const NEARBY: &[u8] = b"nearby-v2";
 pub(crate) const TYPED: &[u8] = b"spake2-v2";
 pub(crate) const QR: &[u8] = b"qr-v2";
 
-/// Closing the sheet closes its unfinished connections, including number comparisons.
+/// Closing the window closes its unfinished connections.
 #[derive(Clone, Default)]
 pub struct PairingWindow(Arc<Mutex<Window>>);
 
@@ -50,10 +49,6 @@ impl PairingWindow {
         for connection in window.connections.drain(..) {
             let _ = connection.shutdown();
         }
-    }
-
-    pub fn is_open(&self) -> bool {
-        self.0.lock().is_ok_and(|window| window.name.is_some())
     }
 
     pub(crate) fn name(&self) -> io::Result<String> {
@@ -143,30 +138,15 @@ impl PairOffer {
         self.window.clone()
     }
 
-    /// Typed or scanned tries that remain across all connections.
-    pub fn tries_left(&self) -> u8 {
-        let window = self.window.0.lock().unwrap_or_else(|e| e.into_inner());
-        if window.used {
-            0
-        } else {
-            3u8.saturating_sub(window.attempts)
-        }
-    }
-
     pub fn open_window(&mut self, computer_name: &str) -> io::Result<()> {
         self.check()?;
-        crate::enrollment::validate_name(computer_name)?;
+        crate::validate_name(computer_name)?;
         let mut window = self.window.0.lock().map_err(|_| denied())?;
         if window.name.is_some() || window.cancelled {
             return Err(denied());
         }
         window.name = Some(computer_name.into());
         Ok(())
-    }
-
-    pub fn close_window(&mut self) {
-        self.window.close();
-        self.window.0.lock().unwrap_or_else(|e| e.into_inner()).used = true;
     }
 
     pub fn qr_payload(&self) -> String {
@@ -352,58 +332,11 @@ fn hash(parts: &[&[u8]]) -> [u8; 32] {
     hash.finalize().into()
 }
 
-fn commitment(context: &[u8; 32], role: &[u8], nonce: &[u8; 32]) -> [u8; 32] {
-    hash(&[b"commit", context, role, nonce])
-}
-
 fn verify(expected: &[u8; 32], actual: &[u8; 32]) -> io::Result<()> {
     if !bool::from(expected.ct_eq(actual)) {
         return Err(denied());
     }
     Ok(())
-}
-
-fn number(context: &[u8; 32], computer: &[u8; 32], phone: &[u8; 32]) -> String {
-    let digest = hash(&[b"number", context, computer, phone]);
-    format!(
-        "{:06}",
-        u64::from_be_bytes(digest[..8].try_into().expect("eight bytes")) % 1_000_000
-    )
-}
-
-pub(crate) fn nearby(
-    stream: &mut RemoteStream,
-    context: &[u8; 32],
-    computer: bool,
-) -> io::Result<String> {
-    let nonce = random()?;
-    let role: &[u8] = if computer { b"computer" } else { b"phone" };
-    let other: &[u8] = if computer { b"phone" } else { b"computer" };
-    let committed = commitment(context, role, &nonce);
-    let mut peer_commit = [0; 32];
-    // Neither peer reveals until both commitments have crossed the wire.
-    if computer {
-        stream.read_exact(&mut peer_commit)?;
-    }
-    stream.write_all(&committed)?;
-    if !computer {
-        stream.read_exact(&mut peer_commit)?;
-    }
-    let mut peer_nonce = [0; 32];
-    if computer {
-        stream.read_exact(&mut peer_nonce)?;
-        verify(&peer_commit, &commitment(context, other, &peer_nonce))?;
-    }
-    stream.write_all(&nonce)?;
-    if !computer {
-        stream.read_exact(&mut peer_nonce)?;
-        verify(&peer_commit, &commitment(context, other, &peer_nonce))?;
-    }
-    Ok(if computer {
-        number(context, &nonce, &peer_nonce)
-    } else {
-        number(context, &peer_nonce, &nonce)
-    })
 }
 
 pub(crate) fn pake(
@@ -473,12 +406,10 @@ pub(crate) fn qr_client(
     prove(stream, context, &qr.token, false)
 }
 
-pub(crate) fn confirm(stream: &mut RemoteStream, accepted: bool) -> io::Result<()> {
-    stream.write_all(&[u8::from(accepted)])?;
+/// Each side says that it holds the other's proof before trust is saved.
+pub(crate) fn confirm(stream: &mut RemoteStream) -> io::Result<()> {
+    stream.write_all(&[1])?;
     stream.flush()?;
-    if !accepted {
-        return Err(denied());
-    }
     let mut peer = [0];
     stream.read_exact(&mut peer)?;
     if peer != [1] {
@@ -501,30 +432,15 @@ mod tests {
     }
 
     #[test]
-    fn numbers_bind_both_keys_name_and_noise_transcript() {
-        let context = context(&[1; 32], &[2; 32], "Computer", &[3; 32]);
-        let left = number(&context, &[4; 32], &[5; 32]);
-        assert_eq!(left.len(), 6);
+    fn the_context_binds_both_keys_name_and_noise_transcript() {
+        let left = context(&[1; 32], &[2; 32], "Computer", &[3; 32]);
         for swapped in [
             super::context(&[9; 32], &[2; 32], "Computer", &[3; 32]),
             super::context(&[1; 32], &[9; 32], "Computer", &[3; 32]),
             super::context(&[1; 32], &[2; 32], "Imposter", &[3; 32]),
             super::context(&[1; 32], &[2; 32], "Computer", &[9; 32]),
         ] {
-            assert_ne!(left, number(&swapped, &[4; 32], &[5; 32]));
-        }
-    }
-
-    #[test]
-    fn commitments_reject_changed_randomness_roles_and_context() {
-        let committed = commitment(&[1; 32], b"phone", &[2; 32]);
-        assert!(verify(&committed, &commitment(&[1; 32], b"phone", &[2; 32])).is_ok());
-        for changed in [
-            commitment(&[1; 32], b"phone", &[3; 32]),
-            commitment(&[1; 32], b"computer", &[2; 32]),
-            commitment(&[3; 32], b"phone", &[2; 32]),
-        ] {
-            assert!(verify(&committed, &changed).is_err());
+            assert_ne!(left, swapped);
         }
     }
 
@@ -598,7 +514,6 @@ mod tests {
                 .count(),
             3
         );
-        assert_eq!(offer.tries_left(), 0);
         let uses: Vec<_> = (0..4)
             .map(|_| {
                 let mut clone = offer.clone();
@@ -626,7 +541,7 @@ mod tests {
         assert_eq!(offer.code().len(), 8);
         let restored = PairOffer::from_bootstrap(&offer.to_bootstrap()).unwrap();
         assert_eq!(restored.code(), offer.code());
-        assert!(!restored.window.is_open());
+        assert!(restored.window.name().is_err(), "no window is open");
         assert!(QrPayload::parse("{}").is_err());
     }
 }

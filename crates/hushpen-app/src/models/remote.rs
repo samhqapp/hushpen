@@ -10,7 +10,7 @@ use gpui_kit::{Context, EventEmitter};
 use hushpen_core::catalog::{ModelEntry, ModelKind};
 use hushpen_core::os::Os;
 use hushpen_core::remote::manage::{HostFile, ModelsReply, ModelsRequest, Part};
-use hushpen_core::remote::{DeviceKind, Status, THIS_COMPUTER};
+use hushpen_core::remote::{Status, THIS_COMPUTER};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// What the picker calls the computer Hushpen runs on.
@@ -118,7 +118,6 @@ impl Models {
             .remote()
             .devices
             .into_iter()
-            .filter(|device| device.device.kind == DeviceKind::Server)
             .take(PICKER_SLOTS - 3)
             .map(|device| {
                 let reading = health.get(&device.device.id);
@@ -127,7 +126,6 @@ impl Models {
                     Some((Status::Ready, Some(ms))) => (format!("{ms} ms"), true),
                     Some((Status::Ready, None)) => ("Ready".to_owned(), true),
                     Some((Status::Asleep | Status::Unreachable, _)) => ("Asleep".to_owned(), false),
-                    Some((Status::ServerModeOff, _)) => ("Server mode off".to_owned(), false),
                     _ => ("Not checked".to_owned(), false),
                 };
                 Choice {
@@ -170,14 +168,7 @@ impl Models {
         let Ok(identity) = crate::remote_jobs::identity(&self.storage.secrets) else {
             return;
         };
-        let devices: Vec<_> = self
-            .storage
-            .settings
-            .remote()
-            .devices
-            .into_iter()
-            .filter(|device| device.device.kind == DeviceKind::Server)
-            .collect();
+        let devices = self.storage.settings.remote().devices;
         let router = std::sync::Arc::clone(&self.storage.remote);
         let events = self.events.clone();
         let _ = (self.spawn)(Box::new(move || {

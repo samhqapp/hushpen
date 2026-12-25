@@ -1,13 +1,11 @@
-//! Device routes, availability, unload rules, and pairing without IO.
+//! Device routes, availability, and unload rules without IO.
 
 mod health;
 mod list;
 pub mod manage;
-mod pairing;
 
 pub use health::{Health, Probe, Status};
 pub use list::{RemoteHost, remote_hosts, ssh_hosts, tailscale_hosts};
-pub use pairing::{PairEvent, PairFailure, Pairing};
 
 use crate::os::Os;
 use std::collections::{BTreeMap, BTreeSet};
@@ -82,13 +80,6 @@ pub fn ssh_pair_hosts(hostname: Option<&str>, tailscale: &str, offered_host: &st
     hosts
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DeviceKind {
-    Phone,
-    Server,
-    ThisComputer,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Serves {
     pub speech: bool,
@@ -99,7 +90,6 @@ pub struct Serves {
 pub struct Device {
     pub id: String,
     pub name: String,
-    pub kind: DeviceKind,
     pub os: Os,
     pub serves: Serves,
 }
@@ -269,7 +259,6 @@ pub enum UnloadRule {
     KeepLoaded,
     AfterIdle(u32),
     WhenMemoryLow,
-    WhileServerModeOpen,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -277,7 +266,6 @@ pub enum UnloadKind {
     KeepLoaded,
     AfterIdle,
     WhenMemoryLow,
-    WhileServerModeOpen,
 }
 
 impl UnloadRule {
@@ -286,7 +274,6 @@ impl UnloadRule {
             Self::KeepLoaded => UnloadKind::KeepLoaded,
             Self::AfterIdle(_) => UnloadKind::AfterIdle,
             Self::WhenMemoryLow => UnloadKind::WhenMemoryLow,
-            Self::WhileServerModeOpen => UnloadKind::WhileServerModeOpen,
         }
     }
 
@@ -295,12 +282,11 @@ impl UnloadRule {
             && !matches!(self, Self::AfterIdle(minutes) if !(1..=1440).contains(&minutes))
     }
 
-    pub fn should_unload(self, idle_ms: u64, memory_low: bool, server_mode_open: bool) -> bool {
+    pub fn should_unload(self, idle_ms: u64, memory_low: bool) -> bool {
         match self {
             Self::KeepLoaded => false,
             Self::AfterIdle(minutes) => idle_ms >= u64::from(minutes) * 60_000,
             Self::WhenMemoryLow => memory_low,
-            Self::WhileServerModeOpen => !server_mode_open,
         }
     }
 }
@@ -308,9 +294,8 @@ impl UnloadRule {
 pub fn allowed_rules(os: Os) -> &'static [UnloadKind] {
     use UnloadKind::*;
     match os {
-        Os::Ios => &[WhileServerModeOpen],
-        Os::Android | Os::Linux => &[KeepLoaded, AfterIdle, WhenMemoryLow, WhileServerModeOpen],
-        Os::Mac | Os::Windows => &[KeepLoaded, AfterIdle],
+        Os::Android | Os::Linux => &[KeepLoaded, AfterIdle, WhenMemoryLow],
+        Os::Mac | Os::Windows | Os::Ios => &[KeepLoaded, AfterIdle],
     }
 }
 

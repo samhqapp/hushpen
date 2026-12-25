@@ -178,6 +178,8 @@ pub(super) static REGISTRY: &[Spec] = &[
     spec!("remote.enabled", Kind::Bool, |_| json!(false)),
     spec!("remote.noLocalModels", Kind::Bool, |_| json!(false)),
     spec!("remote.devices", Kind::RemoteDevices, |_| json!([])),
+    // Names of phones that left the devices and still wait for their one notice (#186).
+    spec!(internal "remote.removedPhones", Kind::TextList(128), |_| json!([])),
     spec!("remote.endpoints", Kind::RemoteEndpoints, |_| json!([])),
     spec!("remote.routes", Kind::RemoteRoutes, |_| json!({
         "speech": [hushpen_core::remote::THIS_COMPUTER],

@@ -1,9 +1,8 @@
-//! The focus handles of Devices. Rows come and go with the paired devices, the found phones,
-//! and the SSH hosts, so each handle is made on first use and found by a key such as
-//! `speech.<id>.up`.
+//! The focus handles of Devices. Rows come and go with the paired devices and the SSH hosts,
+//! so each handle is made on first use and found by a key such as `speech.<id>.up`.
 
 use gpui_kit::{App, FocusHandle};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 /// The open sheet itself, which keeps Tab inside it. It is no tab stop of its own.
@@ -16,7 +15,6 @@ pub const ADD: &str = "add";
 #[derive(Default)]
 pub struct Focus {
     handles: RefCell<HashMap<String, FocusHandle>>,
-    pub(super) confirmation: Cell<bool>,
     /// The key of the control that opened the sheet.
     opener: RefCell<Option<String>>,
 }

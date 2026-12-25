@@ -10,7 +10,6 @@ pub enum Status {
     Ready,
     Asleep,
     Unreachable,
-    ServerModeOff,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,7 +17,6 @@ pub enum Probe {
     Ready { latency_ms: u32 },
     Asleep,
     Unreachable,
-    ServerModeOff,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -55,7 +53,6 @@ impl Health {
                 self.status = match probe {
                     Probe::Asleep => Status::Asleep,
                     Probe::Unreachable => Status::Unreachable,
-                    Probe::ServerModeOff => Status::ServerModeOff,
                     Probe::Ready { .. } => unreachable!(),
                 };
                 self.latency_ms = None;

@@ -4,6 +4,7 @@
     "remote.enabled": false,
     "remote.noLocalModels": false,
     "remote.devices": [],
+    "remote.removedPhones": [],
     "remote.endpoints": [],
     "remote.routes": {
       "speech": [
@@ -100,6 +101,7 @@
     "remote.enabled": false,
     "remote.noLocalModels": false,
     "remote.devices": [],
+    "remote.removedPhones": [],
     "remote.endpoints": [],
     "remote.routes": {
       "speech": [
@@ -196,6 +198,7 @@
     "remote.enabled": false,
     "remote.noLocalModels": false,
     "remote.devices": [],
+    "remote.removedPhones": [],
     "remote.endpoints": [],
     "remote.routes": {
       "speech": [
