@@ -496,7 +496,18 @@ pub fn look_at_selected(import: &Entity<Import>, cx: &mut App) -> Option<PathBuf
     let path = import.read(cx).preview_path()?;
     let shown = path.clone();
     // The panel takes key, and AppKit tells the window at once: not in this update.
-    cx.spawn(async move |_| extras::quick_look(shown)).detach();
+    let queue = import.downgrade();
+    cx.spawn(async move |cx| {
+        if let Err(error) = extras::quick_look(shown) {
+            log::warn!("the file was not opened: {error}");
+            let _ = queue.update(cx, |import, cx| {
+                import.info =
+                    Some("The file could not be opened. Check that it was not moved.".to_owned());
+                cx.notify();
+            });
+        }
+    })
+    .detach();
     Some(path)
 }
 

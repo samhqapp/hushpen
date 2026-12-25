@@ -144,12 +144,17 @@ pub fn queue_done_notification(body: String) -> SystemNotification {
 }
 
 /// Shows a file: in Quick Look on macOS, in its own app elsewhere.
-pub fn quick_look(path: PathBuf) {
+pub fn quick_look(path: PathBuf) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
-    hushpen_platform::file_services::quick_look(path);
+    {
+        hushpen_platform::file_services::quick_look(path);
+        Ok(())
+    }
     #[cfg(not(target_os = "macos"))]
-    if let Err(error) = hushpen_platform::permissions::open_path(&path) {
-        log::warn!("the file was not opened: {error}");
+    {
+        // The system answers before its app looks for the file, so a moved file fails here.
+        std::fs::metadata(&path)?;
+        hushpen_platform::permissions::open_path(&path)
     }
 }
 

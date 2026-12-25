@@ -5,6 +5,7 @@ use super::Section;
 use super::tests::{Rig, read, rig, value};
 use super::{SettingsPage, slots};
 use crate::shell::Shell;
+use crate::shortcuts::Shortcuts;
 use crate::theme;
 use crate::views::View;
 use gpui_kit::component::input::InputState;
@@ -13,6 +14,7 @@ use gpui_kit::{
     AnyWindowHandle, AppContext as _, Bounds, Entity, Focusable as _, Point, ScrollDelta,
     TestAppContext, WindowBounds, WindowOptions, point, px, size,
 };
+use hushpen_core::shortcut::{Platform, Slot};
 use serde_json::json;
 
 struct Shown {
@@ -584,6 +586,31 @@ fn the_boost_slider_runs_from_100_to_200_percent(cx: &mut TestAppContext) {
         reading(cx, &shown, "audio.inputGain").as_deref(),
         Some("100%")
     );
+}
+
+#[gpui_kit::test]
+fn the_row_of_an_off_shortcut_says_how_to_change_its_keys(cx: &mut TestAppContext) {
+    let shown = shown(cx);
+    let storage = std::rc::Rc::clone(&shown.rig.storage);
+    let shortcuts = cx.new(|cx| Shortcuts::new(storage, Platform::Linux, cx));
+    shown.shell.update(cx, |shell, cx| {
+        shell.attach_shortcuts(shortcuts.clone(), cx);
+        shell.open_settings(SettingsPage::Shortcuts, cx);
+    });
+    for (slot, detail) in [
+        (Slot::Hold, "settings.shortcut.row.hold.detail"),
+        (Slot::PasteLast, "settings.shortcut.row.pasteLast.detail"),
+    ] {
+        let turn_on = |cx: &mut TestAppContext| {
+            frame(cx, &shown);
+            label(cx, &shown, detail).unwrap().contains("Turn it on")
+        };
+        assert!(!turn_on(cx), "{detail}");
+        shortcuts
+            .update(cx, |shortcuts, cx| shortcuts.set_on(slot, false, cx))
+            .unwrap();
+        assert!(turn_on(cx), "{detail}");
+    }
 }
 
 #[gpui_kit::test]

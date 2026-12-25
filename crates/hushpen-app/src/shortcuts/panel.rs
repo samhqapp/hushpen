@@ -90,8 +90,9 @@ pub fn slot_rows(shortcuts: &Entity<Shortcuts>, slot: Slot, cx: &mut App) -> Vec
         let built_in = me.value(Slot::HandsFree).combo().is_none();
         let detail = match slot {
             Slot::Hold if !me.is_on(slot) && me.is_on(Slot::HandsFree) && built_in => {
-                "Off. Pressing this key twice still starts dictation.".to_owned()
+                "Off. Pressing twice still dictates. Turn it on to change it.".to_owned()
             }
+            _ if !me.is_on(slot) => "Off. Turn it on to change its keys.".to_owned(),
             _ => detail.to_owned(),
         };
         Row {
@@ -244,8 +245,6 @@ fn shortcut_row(palette: Palette, shortcuts: &Entity<Shortcuts>, row: Row) -> An
             .hover(move |style| style.bg(palette.selection))
             .focus_visible(move |style| style.bg(palette.focus()))
             .on_click(on_click);
-    } else if !row.on {
-        field = ui::tooltip(field, "Turn the shortcut on to change its keys");
     }
     let slot = row.slot;
     // A shortcut at its default has nothing to reset; the empty place keeps the fields lined up.
