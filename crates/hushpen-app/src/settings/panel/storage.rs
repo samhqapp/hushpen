@@ -29,6 +29,7 @@ pub fn data_folder(page: &Page, cx: &mut App) -> AnyElement {
     let (label, enabled) = match move_state {
         MoveState::Idle | MoveState::Failed(_) => ("Change…", !recording),
         MoveState::Choosing => ("Choosing…", false),
+        MoveState::Moving => ("Moving…", false),
         MoveState::Restarting => ("Restarting…", false),
     };
     let settings = page.settings.clone();

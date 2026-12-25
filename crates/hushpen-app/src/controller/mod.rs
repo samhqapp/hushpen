@@ -21,7 +21,9 @@ pub(crate) use history::{retention_of, segments_of};
 use hushpen_core::dictation::{
     ARM_WINDOW_MS, AppEvent, Config, Cue, DictationMachine, Effect, Mode, State,
 };
-use hushpen_core::error::{ENGINE_LOAD_FAILED, ENGINE_NO_MODEL, INSERT_NO_PERMISSION};
+use hushpen_core::error::{
+    DATA_FOLDER_MOVE_FAILED, ENGINE_LOAD_FAILED, ENGINE_NO_MODEL, INSERT_NO_PERMISSION,
+};
 use hushpen_core::insert::Report;
 use hushpen_core::language;
 use hushpen_core::onboarding::{Availability, KeyGate};
@@ -773,6 +775,13 @@ impl Controller {
 
     /// Why no dictation can start, or `None` while one can.
     pub fn blocker(&self, cx: &gpui_kit::App) -> Option<Blocker> {
+        if self.storage.moving.get() {
+            return Some(Blocker {
+                code: DATA_FOLDER_MOVE_FAILED,
+                message: "The data folder is moving. Dictate again when it is done.".into(),
+                models_link: false,
+            });
+        }
         let remote = self.storage.settings.remote();
         if remote.enabled
             && (remote.endpoints.iter().any(|endpoint| {
@@ -808,6 +817,13 @@ impl Controller {
             message: "A speech model is needed before you can dictate. Get one in Models.".into(),
             models_link: true,
         })
+    }
+
+    /// The microphones were listed and there is none. Files and history still work, so this is
+    /// not a [`Blocker`].
+    pub fn no_microphone(&self, cx: &gpui_kit::App) -> bool {
+        let mic = self.mic.read(cx);
+        mic.listed() && mic.devices().is_empty()
     }
 
     /// A start never waits for the session before it, so only a blocker stops one.

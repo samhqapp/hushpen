@@ -26,7 +26,7 @@ use std::sync::Arc;
 
 pub use ai::AiParts;
 pub(crate) use ai::AiStatus;
-pub use data_folder::MoveState;
+pub use data_folder::{MoveState, move_sheet};
 use login::LoginCache;
 pub use login::LoginToggle;
 pub(crate) use panel::{model_controls, render, search_field};
@@ -274,6 +274,9 @@ pub struct Settings {
     /// The prompt sheet, which the Prompt row of Cleanup opens.
     pub(crate) prompt: prompt::PromptSheet,
     in_flight: Option<InFlight>,
+    move_progress: Arc<hushpen_store::data_move::Progress>,
+    /// The move sheet's focus trap and Stop button.
+    move_focus: [FocusHandle; 2],
 }
 
 /// How the app hands over to a fresh copy after the move.
@@ -348,6 +351,8 @@ impl Settings {
             read_aloud: None,
             prompt,
             in_flight: None,
+            move_progress: Default::default(),
+            move_focus: [cx.focus_handle(), cx.focus_handle().tab_stop(true)],
         };
         me.refresh_login(cx);
         me
@@ -609,6 +614,7 @@ impl Settings {
             "move": match &self.move_state {
                 MoveState::Idle => json!({"state": "idle"}),
                 MoveState::Choosing => json!({"state": "choosing"}),
+                MoveState::Moving => json!({"state": "moving"}),
                 MoveState::Failed(code) => json!({"state": "failed", "error": code}),
                 MoveState::Restarting => json!({"state": "restarting"}),
             },

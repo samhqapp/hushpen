@@ -11,7 +11,18 @@ use crate::{Error, Result, atomic, time};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+/// What a running move shares with the window: the bytes to copy and copied, and the Stop
+/// button. A stop takes effect while files are copied, not after the pointer has moved.
+#[derive(Debug, Default)]
+pub struct Progress {
+    pub total: AtomicU64,
+    pub copied: AtomicU64,
+    pub cancel: AtomicBool,
+}
 
 /// What a finished move copied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,12 +46,25 @@ fn is_journal(name: &str) -> bool {
 /// `default`. `target` must be empty or hold our marker; `default` is where
 /// `location.json` lives.
 pub fn move_data(current: &Path, target: &Path, default: &Path) -> Result<Report> {
+    move_data_watched(current, target, default, &Progress::default())
+}
+
+/// [`move_data`] with a progress that another thread reads and can cancel.
+pub fn move_data_watched(
+    current: &Path,
+    target: &Path,
+    default: &Path,
+    progress: &Progress,
+) -> Result<Report> {
     let current = absolutize(current)?;
     let target = absolutize(target)?;
     let default = absolutize(default)?;
     guard_target(&current, &target)?;
     let kept = pre_existing(&target)?;
-    match copy_verify_point(&current, &target, &default) {
+    let (mut files, mut bytes) = (0, 0);
+    count_tree(&current, &current, &mut files, &mut bytes)?;
+    progress.total.store(bytes, Ordering::Relaxed);
+    match copy_verify_point(&current, &target, &default, progress) {
         Ok(report) => {
             #[cfg(not(target_os = "windows"))]
             clear_old(&current, &default)?;
@@ -96,11 +120,18 @@ pub fn cancel_move_restart(current: &Path, target: &Path, default: &Path) -> Res
     }
 }
 
-fn copy_verify_point(current: &Path, target: &Path, default: &Path) -> Result<Report> {
+fn copy_verify_point(
+    current: &Path,
+    target: &Path,
+    default: &Path,
+    progress: &Progress,
+) -> Result<Report> {
     fs::create_dir_all(target).map_err(|e| failed(target, "could not create the folder", e))?;
-    let report = copy_tree(current, target)?;
+    let report = copy_tree(current, target, progress)?;
     ensure_marker(target)?;
     verify(current, target, &report)?;
+    // The last chance to stop: after the pointer write the new folder is in use.
+    stop_if_cancelled(progress)?;
     point(default, target)
         .map_err(|e| Error::MoveFailed(format!("could not write the pointer: {e}")))?;
     Ok(report)
@@ -201,14 +232,59 @@ fn pre_existing(target: &Path) -> Result<BTreeSet<std::ffi::OsString>> {
     Ok(list(target)?.iter().map(fs::DirEntry::file_name).collect())
 }
 
-fn copy_tree(from: &Path, to: &Path) -> Result<Report> {
+fn copy_tree(from: &Path, to: &Path, progress: &Progress) -> Result<Report> {
     let mut report = Report { files: 0, bytes: 0 };
-    copy_into(from, from, to, &mut report)?;
+    copy_into(from, from, to, &mut report, progress)?;
     Ok(report)
 }
 
-fn copy_into(dir: &Path, root: &Path, target_root: &Path, report: &mut Report) -> Result<()> {
+fn stop_if_cancelled(progress: &Progress) -> Result<()> {
+    match progress.cancel.load(Ordering::Relaxed) {
+        true => Err(Error::MoveFailed("the move was stopped".into())),
+        false => Ok(()),
+    }
+}
+
+/// A file above this size is copied in chunks, so the progress moves and Stop works inside it.
+const CHUNKED_FROM: u64 = 8 * 1024 * 1024;
+
+/// [`fs::copy`] that reports and can be stopped. Small files keep `fs::copy`, which clones
+/// on filesystems that can.
+fn copy_file(from: &Path, to: &Path, progress: &Progress) -> std::io::Result<u64> {
+    let source = fs::metadata(from)?;
+    if source.len() < CHUNKED_FROM {
+        let bytes = fs::copy(from, to)?;
+        progress.copied.fetch_add(bytes, Ordering::Relaxed);
+        return Ok(bytes);
+    }
+    let mut reader = fs::File::open(from)?;
+    let mut writer = fs::File::create(to)?;
+    writer.set_permissions(source.permissions())?;
+    let mut buffer = vec![0; 1024 * 1024];
+    let mut bytes = 0;
+    loop {
+        if progress.cancel.load(Ordering::Relaxed) {
+            return Err(std::io::Error::other("the move was stopped"));
+        }
+        let read = reader.read(&mut buffer)?;
+        if read == 0 {
+            return Ok(bytes);
+        }
+        writer.write_all(&buffer[..read])?;
+        bytes += read as u64;
+        progress.copied.fetch_add(read as u64, Ordering::Relaxed);
+    }
+}
+
+fn copy_into(
+    dir: &Path,
+    root: &Path,
+    target_root: &Path,
+    report: &mut Report,
+    progress: &Progress,
+) -> Result<()> {
     for entry in list(dir)? {
+        stop_if_cancelled(progress)?;
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
         let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
@@ -221,17 +297,17 @@ fn copy_into(dir: &Path, root: &Path, target_root: &Path, report: &mut Report) -
             .map_err(|e| failed(&path, "stat failed", e))?;
         if kind.is_dir() {
             fs::create_dir_all(&dest).map_err(|e| failed(&dest, "could not create", e))?;
-            copy_into(&path, root, target_root, report)?;
+            copy_into(&path, root, target_root, report, progress)?;
         } else {
             // fs::copy follows links, so a dangling link stops the move here.
             #[cfg(target_os = "windows")]
             let copied = if rel == Path::new("config/secrets.json") {
                 data_dir::windows::copy_private(&path, &dest)
             } else {
-                fs::copy(&path, &dest)
+                copy_file(&path, &dest, progress)
             };
             #[cfg(not(target_os = "windows"))]
-            let copied = fs::copy(&path, &dest);
+            let copied = copy_file(&path, &dest, progress);
             let bytes = copied.map_err(|e| failed(&path, "could not copy", e))?;
             report.files += 1;
             report.bytes += bytes;
@@ -405,5 +481,36 @@ mod tests {
         }
         clean_target(&current, &target, &BTreeSet::new());
         assert_eq!(pre_existing(&target).unwrap(), ["photo.jpg".into()].into());
+    }
+
+    #[test]
+    fn a_move_reports_its_bytes_and_a_stopped_one_leaves_the_old_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (current, target, default) = (
+            tmp.path().join("current"),
+            tmp.path().join("target"),
+            tmp.path().join("default"),
+        );
+        fs::create_dir_all(current.join("models")).unwrap();
+        fs::create_dir_all(&default).unwrap();
+        let size = CHUNKED_FROM + 7;
+        fs::write(current.join("models/big.bin"), vec![1u8; size as usize]).unwrap();
+        ensure_marker(&current).unwrap();
+
+        let stopped = Progress::default();
+        stopped.cancel.store(true, Ordering::Relaxed);
+        assert!(move_data_watched(&current, &target, &default, &stopped).is_err());
+        assert!(current.join("models/big.bin").is_file());
+        assert!(!target.join("models").exists());
+        assert!(!default.join("location.json").exists());
+
+        let progress = Progress::default();
+        move_data_watched(&current, &target, &default, &progress).unwrap();
+        assert_eq!(progress.copied.load(Ordering::Relaxed), size);
+        assert_eq!(progress.total.load(Ordering::Relaxed), size);
+        assert_eq!(
+            fs::metadata(target.join("models/big.bin")).unwrap().len(),
+            size
+        );
     }
 }

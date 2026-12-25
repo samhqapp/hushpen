@@ -448,9 +448,15 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
             {
                 let dictating = controller.clone();
                 let importing = import.clone();
+                let downloading = models.clone();
                 settings_view.update(cx, |settings, _| {
                     settings.attach_in_flight(Rc::new(move |cx| {
-                        dictating.read(cx).in_flight() || importing.read(cx).busy()
+                        dictating.read(cx).in_flight()
+                            || importing.read(cx).busy()
+                            // A download writes into the models folder.
+                            || downloading.read(cx).rows().iter().any(|row| {
+                                matches!(row.state, crate::models::ModelState::Downloading { .. })
+                            })
                     }))
                 });
             }

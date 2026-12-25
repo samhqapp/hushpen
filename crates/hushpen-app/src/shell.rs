@@ -1145,11 +1145,17 @@ impl Render for Shell {
                     .children(grip)
             }
             None => {
+                // The data folder move covers every view, so it comes first.
                 let sheet = self
-                    .models
+                    .settings
                     .as_ref()
-                    .filter(|_| self.active == View::Models)
-                    .and_then(|models| models::sheet::render(models, window, cx))
+                    .and_then(|settings| crate::settings::move_sheet(settings, window, cx))
+                    .or_else(|| {
+                        self.models
+                            .as_ref()
+                            .filter(|_| self.active == View::Models)
+                            .and_then(|models| models::sheet::render(models, window, cx))
+                    })
                     .or_else(|| {
                         let tuning = self
                             .settings
