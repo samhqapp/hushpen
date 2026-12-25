@@ -15,6 +15,8 @@ struct HomeScreen: View {
     let record: (Note.Kind) -> Void
     @AppStorage("typingSpeed") private var typingSpeed = 40
     @State private var quickSettings = false
+    /// Counts the taps on Stop, for the tap under the finger: the button is gone by then.
+    @State private var stopped = 0
     @Environment(\.horizontalSizeClass) private var width
     @ScaledMetric private var iconWidth = 24.0
 
@@ -55,11 +57,25 @@ struct HomeScreen: View {
         .navigationTitle("Home")
         .toolbarTitleDisplayMode(.large)
         .toolbar {
+            // The orange dot of iOS leads here, so the way to turn the microphone off is the first thing in sight.
+            if runtime.dictation.microphoneOn {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Stop Microphone", systemImage: "stop.fill") {
+                        runtime.dictation.stopMicrophone()
+                        stopped += 1
+                    }
+                    .buttonStyle(.glassProminent)
+                    .tint(.coral)
+                    .accessibilityIdentifier("home.stopMicrophone")
+                }
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Quick Settings", systemImage: "slider.horizontal.3") { quickSettings = true }
                     .accessibilityIdentifier("home.quickSettings")
             }
         }
+        .sensoryFeedback(.impact(weight: .light), trigger: stopped)
         .sheet(isPresented: $quickSettings) {
             QuickSettingsScreen(settings: runtime.settings, onboarding: onboarding, speechName: models.speechReady ? current?.name : nil) {
                 quickSettings = false
