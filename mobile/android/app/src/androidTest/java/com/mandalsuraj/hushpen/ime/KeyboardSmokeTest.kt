@@ -837,7 +837,18 @@ class KeyboardSmokeTest {
         }
     }
 
-    @Test fun toolsMoveBetweenTheBarAndTheSettingsByFinger() = withPrefs({ it.copy(pins = emptyList()) }) {
+    /** Android keeps the keyboard's window from one opening to the next. */
+    @Test fun aToolWorksByFingerInEveryOpening() {
+        enableKeyboard()
+        repeat(2) {
+            openEditor().use {
+                touch(reveal("Clipboard"), 0)
+                reveal("Back to the keys")
+            }
+        }
+    }
+
+    @Test fun toolsMoveBetweenTheBarAndTheSettingsByFinger() =withPrefs({ it.copy(pins = emptyList()) }) {
         enableKeyboard()
         fun pins() = app.repository.keyboardPrefs.value.pins
         openEditor().use {
@@ -854,7 +865,7 @@ class KeyboardSmokeTest {
             drag(center(reveal("Cleanup Presets")), center(reveal("g")), MotionEvent.ACTION_CANCEL)
             SystemClock.sleep(500)
             assertEquals("A cancelled drag must not unpin.", listOf(ToolbarItem.Presets, ToolbarItem.Clipboard), pins())
-            click("Keyboard settings")
+            // The hold has opened the settings.
             drag(center(reveal("Cleanup Presets")), center(reveal("Sound")), hold = 0)
             waitFor("a bar without Presets") { pins() == listOf(ToolbarItem.Clipboard) }
         }
@@ -1021,10 +1032,14 @@ class KeyboardSmokeTest {
 
     private fun center(node: AccessibilityNodeInfo): PointF {
         var bounds = Rect()
+        var still = 0
         waitFor("a key that stopped moving") {
             node.refresh()
             val next = Rect().also(node::getBoundsInScreen)
-            (next == bounds).also { bounds = next }
+            still = if (next == bounds) still + 1 else 0
+            bounds = next
+            // A slow test device needs longer for one picture than the 100 ms between two looks.
+            still == 3
         }
         return PointF(bounds.exactCenterX(), bounds.exactCenterY())
     }
