@@ -71,15 +71,70 @@ pub fn render(dictionary: &Entity<Dictionary>, cx: &mut App) -> impl IntoElement
         ));
     }
     if editing.is_none() {
-        let target = dictionary.clone();
-        group_rows.push(ui::row(palette)
-            .child(ui::named_lines(palette, hook::id("dictionary", "learn.title"),
-                "Add a word from a correction".to_owned(), Some((hook::id("dictionary", "learn.help"),
-                "Fix a word in your last dictation, copy all of it, press Use copied text, then Add.".into()))))
-            .child(ui::button(palette, hook::id("dictionary", "learn"), "Use copied text", Kind::Plain,
-                Some(&dictionary.read(cx).learn_focus), true, move |window, cx| {
-                    target.update(cx, |me, cx| me.learn_from_copy(window, cx));
-                })).into_any_element());
+        let view = dictionary.read(cx);
+        let act = |act: fn(&mut Dictionary, &mut Window, &mut gpui_kit::Context<Dictionary>)| {
+            let dictionary = dictionary.clone();
+            move |window: &mut Window, cx: &mut App| {
+                dictionary.update(cx, |me, cx| act(me, window, cx));
+            }
+        };
+        let [correct_focus, use_focus] = &view.correct_focus;
+        group_rows.push(
+            ui::row(palette)
+                .child(ui::named_lines(
+                    palette,
+                    hook::id("dictionary", "learn.title"),
+                    "Add a word from a correction".to_owned(),
+                    Some((
+                        hook::id("dictionary", "learn.help"),
+                        "Fix a word in your last dictation, then Add.".into(),
+                    )),
+                ))
+                .child(ui::button(
+                    palette,
+                    hook::id("dictionary", "learn"),
+                    "Use copied text",
+                    Kind::Plain,
+                    Some(&view.learn_focus),
+                    true,
+                    act(Dictionary::learn_from_copy),
+                ))
+                .child(ui::button(
+                    palette,
+                    hook::id("dictionary", "correct"),
+                    if view.correction.is_some() {
+                        "Cancel"
+                    } else {
+                        "Edit last dictation"
+                    },
+                    Kind::Plain,
+                    Some(correct_focus),
+                    true,
+                    act(Dictionary::edit_last),
+                ))
+                .into_any_element(),
+        );
+        if let Some(input) = &view.correction {
+            group_rows.push(
+                ui::row(palette)
+                    .child(div().flex_1().min_w_0().child(ui::field(
+                        palette,
+                        hook::id("dictionary", "correction"),
+                        "Last dictation",
+                        input,
+                    )))
+                    .child(ui::button(
+                        palette,
+                        hook::id("dictionary", "correction.use"),
+                        "Use correction",
+                        Kind::Plain,
+                        Some(use_focus),
+                        true,
+                        act(Dictionary::learn_from_edit),
+                    ))
+                    .into_any_element(),
+            );
+        }
     }
     if rows.is_empty() {
         group_rows.push(ui::notice_row(
