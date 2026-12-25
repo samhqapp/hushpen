@@ -273,6 +273,10 @@
         }
       ],
       "processors": {
+        "apple": {
+          "ram_idle_bytes": 454000000,
+          "ram_peak_bytes": 804000000
+        },
         "x86_64": {
           "quantization": "F16",
           "ram_idle_bytes": 350000000,

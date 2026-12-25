@@ -467,18 +467,38 @@ fn schema_2_reads_the_details_and_requires_them() {
 
 #[test]
 fn the_kokoro_voice_is_pinned_file_by_file_with_every_file_the_worker_opens() {
-    the_kokoro_pins(
-        "aarch64",
-        "model_uint8.onnx",
-        177_464_632,
-        "6607a397d77b8514065420b7c1e7320117f7aabfdb45ce15f0050c5b0fe75aea",
-    );
+    for processor in ["apple", "aarch64"] {
+        the_kokoro_pins(
+            processor,
+            "model_uint8.onnx",
+            177_464_632,
+            "6607a397d77b8514065420b7c1e7320117f7aabfdb45ce15f0050c5b0fe75aea",
+        );
+    }
     the_kokoro_pins(
         "x86_64",
         "model_fp16.onnx",
         163_234_740,
         "ba4527a874b42b21e35f468c10d326fdff3c7fc8cac1f85e9eb6c0dfc35c334a",
     );
+}
+
+#[test]
+fn kokoro_states_the_memory_measured_on_each_processor() {
+    for (processor, idle, peak) in [
+        ("apple", 454_000_000, 804_000_000),
+        ("aarch64", 350_000_000, 800_000_000),
+        ("x86_64", 350_000_000, 840_000_000),
+    ] {
+        let catalog = Catalog::parse_for(EMBEDDED, processor).unwrap();
+        let entry = catalog.voice(crate::kokoro::MODEL_ID).unwrap();
+        let info = entry.info.as_ref().unwrap();
+        assert_eq!(
+            (info.ram_idle_bytes, info.ram_peak_bytes),
+            (idle, peak),
+            "{processor}"
+        );
+    }
 }
 
 fn the_kokoro_pins(processor: &str, weights: &str, bytes: u64, sha256: &str) {
@@ -551,6 +571,7 @@ fn the_voice_models_are_kokoro_and_phonon_and_a_phone_gets_those_that_fit() {
     assert_eq!(ids(phone_voices(0)), [phonon]);
     let minimum = match PROCESSOR {
         "x86_64" => 2_520_000_000,
+        "apple" => 2_412_000_000,
         _ => 2_400_000_000,
     };
     assert_eq!(ids(phone_voices(minimum - 1)), [phonon]);
@@ -663,6 +684,12 @@ fn kokoro_replaces_the_first_weights_it_shipped_with() {
         pin.sha256,
         "75635ea3b85a32d00094dcdd61a258aba87c160f7c264c304a7b3ae9d734195e"
     );
+    // The q8f16 weights a Mac used before the uint8 ones.
+    let pin = model.old_pin_of_size(86_033_585).unwrap();
+    assert_eq!(
+        pin.sha256,
+        "04c658aec1b6008857c2ad10f8c589d4180d0ec427e7e6118ceb487e215c3cd0"
+    );
     assert_eq!(model.old_pin_of_size(model.bytes), None);
     assert!(
         entry.files[1..].iter().all(|file| file.replaces.is_empty()),
@@ -677,7 +704,7 @@ fn the_kokoro_weights_of_one_processor_update_to_those_of_another() {
         let catalog = Catalog::parse_for(EMBEDDED, processor).unwrap();
         catalog.voice(crate::kokoro::MODEL_ID).unwrap().files[0].clone()
     };
-    let all = ["aarch64", "x86_64"].map(weights);
+    let all = ["apple", "aarch64", "x86_64"].map(weights);
     for here in &all {
         for there in all.iter().filter(|there| there.sha256 != here.sha256) {
             let pin = here.old_pin_of_size(there.bytes).unwrap();

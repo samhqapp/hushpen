@@ -15,8 +15,12 @@ const EMBEDDED: &str = include_str!("../../../assets/models.json");
 /// The first schema that requires `kind` and the details on every entry.
 const DETAILS_SCHEMA: u64 = 2;
 
-/// This processor in the catalog: Rust's name for it such as `aarch64`.
-const PROCESSOR: &str = std::env::consts::ARCH;
+/// This processor in the catalog: Rust's name for it such as `aarch64`, and `apple` for Apple's own.
+const PROCESSOR: &str = if cfg!(all(target_vendor = "apple", target_arch = "aarch64")) {
+    "apple"
+} else {
+    std::env::consts::ARCH
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Languages {
@@ -272,10 +276,6 @@ pub fn phone_voices(physical_memory_bytes: u64) -> Vec<&'static ModelEntry> {
     embedded()
         .voice
         .iter()
-        // The ARM phone weights peak at 800 MB even when the Mac catalog uses smaller weights.
-        .filter(|entry| {
-            entry.id != crate::kokoro::MODEL_ID || memory >= 800_000_000 * PHONE_MEMORY_FACTOR
-        })
         .filter(|entry| fits_phone(entry, memory))
         .collect()
 }

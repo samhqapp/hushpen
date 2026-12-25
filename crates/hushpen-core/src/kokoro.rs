@@ -7,7 +7,7 @@
 //! float32 everywhere else. sherpa-onnx's own all-int8 export lost 6 dB at 1-3 kHz and added
 //! low rumble and DC against the original model (D-28); this one stays within 0.7 dB of the
 //! full precision file. `model_q8f16` is silent on ARM Linux and Android, where its integers
-//! above 65504 do not fit a float16, and on a Mac it is 2.8 times slower.
+//! above 65504 do not fit a float16, and an M4 Pro Mac with 8 threads takes 4.2 times as long.
 //!
 //! x86-64 gets `model_fp16`, float16 throughout. ONNX Runtime runs int8 convolutions slowly
 //! there: a four-core Ryzen 3 2200G took 1.8 s for each second of speech, and takes 0.7 s now.

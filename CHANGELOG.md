@@ -94,6 +94,9 @@
   moving light while the speech model loads.
 - On a sideways iPhone, the keyboard's rows are as low as Apple's, so you see
   more of your text.
+- Read aloud with Kokoro makes speech about 4 times as fast on a Mac with an M4
+  Pro chip. Macs with Apple silicon download a new voice file of 177 MB in place
+  of the 86 MB one.
 - The phone apps show the most used settings first. Rare ones are in a closed
   Advanced group at the end of a page.
 - Phones no longer act as a server for other devices, and the desktop app no
