@@ -17,19 +17,25 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.tappableElement
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -420,7 +426,11 @@ fun IosSheet(title: String, onClose: () -> Unit, onDone: (() -> Unit)? = null, c
         contentColor = ios.label,
         scrimColor = Color.Transparent,
         dragHandle = null,
-        contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal) },
+        // The gesture line lies on the sheet, as Apple's does. Three buttons and the keyboard stay free. An iPad's sheet floats 21 over the edge.
+        contentWindowInsets = {
+            val least = WindowInsets(bottom = if (LocalRoom.current == Room.Phone) 0.dp else 13.dp)
+            WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal).union(WindowInsets.ime.union(WindowInsets.tappableElement).union(least).only(WindowInsetsSides.Bottom))
+        },
     ) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         SideEffect { window?.isNavigationBarContrastEnforced = band }
@@ -432,6 +442,7 @@ fun IosSheet(title: String, onClose: () -> Unit, onDone: (() -> Unit)? = null, c
             Column(
                 Modifier
                     .padding(start = 8.dp, end = 8.dp, bottom = 8.dp)
+                    .consumeWindowInsets(PaddingValues(bottom = 8.dp))
                     .clip(RoundedCornerShape(38.dp))
                     .background(LocalIos.current.page)
                     .fillMaxWidth(),
@@ -445,7 +456,13 @@ fun IosSheet(title: String, onClose: () -> Unit, onDone: (() -> Unit)? = null, c
                         GlassButton(R.drawable.f7_checkmark, "Done", Modifier.align(Alignment.CenterEnd), fill = if (canFinish) tint else ios.off, enabled = canFinish, iconSize = SignSize) { onDone(); close() }
                     }
                 }
-                Column(Modifier.weight(1f, fill = false).edgeFade(scroll).verticalScroll(scroll, flingBehavior = appleFling())) { content(::close) }
+                Column(
+                    Modifier
+                        .weight(1f, fill = false)
+                        .edgeFade(scroll)
+                        .verticalScroll(scroll, flingBehavior = appleFling())
+                        .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)),
+                ) { content(::close) }
             }
         }
     }
