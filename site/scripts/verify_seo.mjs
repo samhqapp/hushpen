@@ -1,0 +1,133 @@
+// Checks SEO/AEO files in site/public. `--write` first rebuilds JSON-LD from the pages.
+//   node site/scripts/verify_seo.mjs [--write]
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, posix } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '../public');
+const ORIGIN = 'https://hushpen.samhq.app';
+const version = readFileSync(join(root, '../../Cargo.toml'), 'utf8').match(/^version = "([^"]+)"/m)[1];
+const pages = [...readdirSync(root), 'press/index.html'].filter(f => f.endsWith('.html') && f !== '404.html');
+const read = file => readFileSync(join(root, file), 'utf8');
+const urlPath = file => '/' + file.replace(/(^|\/)index\.html$/, '$1').replace(/\.html$/, '');
+const LD = /<script type="application\/ld\+json">([\s\S]*?)<\/script>/g;
+const CRUMB_NAMES = { about: 'About', privacy: 'Privacy', support: 'Support', terms: 'Terms of use', 'press/index': 'Press kit' };
+
+const bare = html => html.replace(/<!--[\s\S]*?-->|<(script|style|svg)\b[\s\S]*?<\/\1>/g, '');
+const text = html => html.replace(/<[^>]+>/g, '')
+  .replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[e])
+  .replace(/\s+/g, ' ').trim();
+const faqs = html => [...bare(html).matchAll(/<details class="faq"[^>]*>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/g)]
+  .map(([, q, a]) => ({ '@type': 'Question', name: text(q), acceptedAnswer: { '@type': 'Answer', text: text(a) } }));
+const graphOf = data => data['@graph'] ?? [(({ '@context': _, ...node }) => node)(data)];
+
+const appBase = graphOf(JSON.parse([...read('index.html').matchAll(LD)][0][1])).find(n => n['@type'] === 'SoftwareApplication');
+const app = { ...appBase, softwareVersion: version, installUrl: 'https://github.com/samhqapp/hushpen/releases/latest' };
+
+if (process.argv.includes('--write')) {
+  for (const file of pages) {
+    const html = read(file);
+    const graph = graphOf(JSON.parse([...html.matchAll(LD)][0][1]));
+    const put = (type, node) => {
+      const i = graph.findIndex(n => n['@type'] === type);
+      if (i < 0) graph.push(node); else graph[i] = { ...graph[i], ...node };
+    };
+    put('SoftwareApplication', app);
+    const key = file.replace(/\.html$/, '');
+    if (CRUMB_NAMES[key]) {
+      put('BreadcrumbList', { '@type': 'BreadcrumbList', itemListElement: ['Hushpen', CRUMB_NAMES[key]].map((name, i) => (
+        { '@type': 'ListItem', position: i + 1, name, item: ORIGIN + (i ? urlPath(file) : '/') })) });
+    }
+    if (faqs(html).length && key !== 'support') put('FAQPage', { '@type': 'FAQPage', mainEntity: faqs(html) });
+    const json = `{"@context":"https://schema.org","@graph":[\n${graph.map(n => JSON.stringify(n)).join(',\n')}\n]}`;
+    writeFileSync(join(root, file), html.replace(LD, () => `<script type="application/ld+json">\n${json.replace(/</g, '\\u003c')}\n</script>`));
+  }
+}
+
+const errors = [];
+const check = (ok, message) => { if (!ok) errors.push(message); };
+const seen = { title: new Map(), description: new Map(), canonical: new Map() };
+const VOID = new Set('area base br col embed hr img input link meta source track wbr'.split(' '));
+
+const target = (from, href) => {
+  const [path, hash] = href.split('#');
+  let file = path ? posix.join('/', path.startsWith('/') ? '' : posix.dirname(from), path.split('?')[0]).slice(1) : from;
+  if (file === '' || file.endsWith('/')) file += 'index.html';
+  if (!existsSync(join(root, file)) || statSync(join(root, file)).isDirectory()) file += '.html';
+  return { file, hash, exists: existsSync(join(root, file)) };
+};
+
+for (const file of [...pages, '404.html']) {
+  const html = read(file);
+  const clean = bare(html);
+
+  const open = [];
+  for (const [, close, tag, selfClosed] of clean.matchAll(/<(\/?)([a-z][a-z0-9-]*)\b(?:"[^"]*"|'[^']*'|[^>"'])*?(\/?)>/gi)) {
+    const name = tag.toLowerCase();
+    if (VOID.has(name) || selfClosed) continue;
+    if (!close) open.push(name);
+    else if (open.pop() !== name) { check(false, `${file}: unbalanced </${name}>`); break; }
+  }
+
+  for (const [tag] of clean.matchAll(/<img\b[^>]*>/g)) check(/\salt="/.test(tag), `${file}: img without alt: ${tag}`);
+  for (const [, href] of clean.matchAll(/\s(?:href|src)="([^"]*)"/g)) {
+    if (/^([a-z]+:|\/\/|\/api\/)/i.test(href) || href === '#') continue;
+    const t = target(file, href);
+    check(t.exists, `${file}: broken link ${href}`);
+    if (t.exists && t.hash) check(read(t.file).includes(`id="${t.hash}"`), `${file}: missing anchor ${href}`);
+  }
+  if (file === '404.html') continue;
+
+  const meta = name => html.match(new RegExp(`<meta (?:name|property)="${name}" content="([^"]+)"`))?.[1];
+  const values = {
+    title: html.match(/<title>([^<]+)<\/title>/)?.[1],
+    description: meta('description'),
+    canonical: html.match(/<link rel="canonical" href="([^"]+)"/)?.[1],
+  };
+  for (const [kind, value] of Object.entries(values)) {
+    check(value, `${file}: no ${kind}`);
+    check(!seen[kind].has(value), `${file}: same ${kind} as ${seen[kind].get(value)}`);
+    seen[kind].set(value, file);
+  }
+  check(values.canonical === ORIGIN + urlPath(file), `${file}: wrong canonical`);
+  for (const name of ['og:title', 'og:description', 'og:url', 'og:image', 'twitter:card', 'twitter:title', 'twitter:description', 'twitter:image']) {
+    check(meta(name), `${file}: no ${name}`);
+  }
+
+  const nodes = [];
+  for (const [, json] of html.matchAll(LD)) {
+    try {
+      const data = JSON.parse(json);
+      check(data['@context'] === 'https://schema.org', `${file}: wrong @context`);
+      nodes.push(...graphOf(data));
+    } catch (error) { check(false, `${file}: bad JSON-LD: ${error.message}`); }
+  }
+  const node = type => nodes.find(n => n['@type'] === type);
+  check(nodes.every(n => n['@type']), `${file}: node without @type`);
+  const a = node('SoftwareApplication');
+  check(a?.offers?.price === '0' && a.softwareVersion === version && a.downloadUrl && a.screenshot,
+    `${file}: SoftwareApplication missing or stale (run with --write)`);
+  if (file !== 'index.html') check(node('BreadcrumbList')?.itemListElement?.length > 1, `${file}: no BreadcrumbList`);
+  if (file !== 'support.html') {
+    const want = faqs(html);
+    check(JSON.stringify(node('FAQPage')?.mainEntity ?? []) === JSON.stringify(want), `${file}: FAQPage differs from visible Q&A`);
+  }
+}
+
+const robots = read('robots.txt');
+check(/^User-agent: \*$/m.test(robots) && !/^Disallow: \/$/m.test(robots), 'robots.txt blocks crawlers');
+check(robots.includes(`Sitemap: ${ORIGIN}/sitemap.xml`), 'robots.txt: no sitemap line');
+
+const locs = [...read('sitemap.xml').matchAll(/<loc>([^<]+)<\/loc>/g)].map(m => m[1]);
+check(new Set(locs).size === locs.length, 'sitemap.xml: duplicate URL');
+for (const file of pages) check(locs.includes(ORIGIN + urlPath(file)), `sitemap.xml: missing ${file}`);
+for (const loc of locs) check(pages.some(f => ORIGIN + urlPath(f) === loc), `sitemap.xml: no page for ${loc}`);
+
+const llms = read('llms.txt');
+check(llms.startsWith('# Hushpen\n\n> '), 'llms.txt: needs a title and summary');
+for (const [, url] of llms.matchAll(/(https:\/\/hushpen\.samhq\.app[^\s)`]*)/g)) {
+  check(target('index.html', url.slice(ORIGIN.length) || '/').exists, `llms.txt: broken ${url}`);
+}
+
+if (errors.length) { console.error(errors.join('\n')); process.exit(1); }
+console.log(`PASS: ${pages.length} pages, ${locs.length} sitemap URLs, version ${version}`);
