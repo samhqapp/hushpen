@@ -88,8 +88,8 @@
   **1.6 s** for 5 seconds of speech on a Galaxy Tab S9 FE, down from **2.2 s**.
 - Speech and text cleanup are faster on Android phones with only two fast cores.
   The slow cores no longer hold up the fast ones.
-- Two speech models take about 18% less time on ARM Linux computers without a GPU:
-  Cohere Transcribe 2 Nano and Nemotron Labs Unified ASR.
+- Cohere Transcribe 2 Nano and Nemotron Labs Unified ASR take about 18% less time
+  on an ARM Linux computer with 4 equal cores and no GPU.
 - The iPhone app loads the speech model while you talk, so the text comes sooner.
 - A dictation on Android keeps going when the app restarts its text field, and
   dictated text gets a space before and after it.
