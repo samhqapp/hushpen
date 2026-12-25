@@ -84,7 +84,12 @@
   to spell your way, and every keyboard option.
 - After a dictation on iPhone or iPad, the microphone stays ready for 5 minutes,
   so the next dictation starts without a trip to Hushpen. You can also choose
-  15 minutes, an hour, or Off.
+  15 minutes, an hour, or Off. A red Stop button on Home turns the waiting
+  microphone off.
+- Keyboard vibration on iPhone has four settings: Off, Light, Medium, and Strong.
+  Medium is the default and is softer than before.
+- The iPhone keyboard's tools and microphone button keep some room from the top
+  edge.
 - The iPhone keyboard's microphone is blue when you can speak, and gray with a
   moving light while the speech model loads.
 - On a sideways iPhone, the keyboard's rows are as low as Apple's, so you see

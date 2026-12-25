@@ -51,13 +51,13 @@ final class KeyboardController: UIInputViewController {
 
     /// The accents opened, or the space bar became a trackpad.
     func tick() {
-        if model.haptics { motor.play(.tick) }
+        motor.play(.tick, model.haptics)
     }
 
     /// The motor goes before the click, so it is felt as the finger lands. The click honors the user's Keyboard Clicks
     /// setting.
-    func keyFeedback(strong: Bool = false) {
-        if model.haptics { motor.play(strong ? .strong : .letter) }
+    func keyFeedback(_ tap: HapticTap = .character) {
+        motor.play(tap, model.haptics)
         UIDevice.current.playInputClick()
     }
 
@@ -200,7 +200,7 @@ final class KeyboardController: UIInputViewController {
         view.window?.gestureRecognizers?.forEach { $0.delaysTouchesBegan = false }
         // UIKit promises the window here, not in viewWillAppear.
         refresh()
-        if model.haptics { motor.start() }
+        if model.haptics != .off { motor.start() }
         touch()
     }
 

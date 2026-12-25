@@ -122,6 +122,17 @@ final class DictationModel {
         microphone.release()
     }
 
+    /// The app holds the microphone: it listens, or waits for the keyboard.
+    var microphoneOn: Bool { readyUntil != nil || state == "listening" }
+
+    /// The person turns the microphone off now, so the orange dot goes. Words that were spoken still become text.
+    func stopMicrophone() {
+        if state == "listening" { send(.toggle) }
+        endReady()
+        // `endReady` leaves a running dictation its microphone. The take is closed by now, so nothing needs it.
+        microphone.release()
+    }
+
     /// The keyboard asks for a dictation without opening the app.
     private func answer() async {
         guard let until = readyUntil, until > Date(), !busy, let asked = try? store.current(),
