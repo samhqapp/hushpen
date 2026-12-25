@@ -208,7 +208,7 @@ fun ListGroup(header: String? = null, footer: String? = null, lone: Boolean = fa
 @Composable
 fun ListGroup(section: Section, lone: Boolean = false) {
     val frame = LocalPageFrame.current
-    Column(Modifier.padding(frame.side, if (lone) LoneGap else 0.dp, frame.side, if (section.footer == null) GroupGap else NoteGap)) {
+    Column(Modifier.padding(frame.side, if (lone) LoneGap else 0.dp, frame.side, if (section.footer == null) frame.after else NoteGap)) {
         section.header?.let { GroupHeader(it) }
         Column(Modifier.fillMaxWidth().then(if (frame.list) Modifier else Modifier.clip(RoundedCornerShape(GroupRadius)).background(LocalIos.current.item))) {
             section.rows.forEachIndexed { index, row ->

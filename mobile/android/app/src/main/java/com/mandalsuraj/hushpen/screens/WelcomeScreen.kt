@@ -28,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -48,7 +49,9 @@ import com.mandalsuraj.hushpen.core.ModelKind
 import com.mandalsuraj.hushpen.core.ModelStatus
 import com.mandalsuraj.hushpen.ui.ListGroup
 import com.mandalsuraj.hushpen.ui.LocalIos
+import com.mandalsuraj.hushpen.ui.LocalPageFrame
 import com.mandalsuraj.hushpen.ui.MainButton
+import com.mandalsuraj.hushpen.ui.PageFrame
 import com.mandalsuraj.hushpen.ui.edgeFade
 import com.mandalsuraj.hushpen.ui.tap
 
@@ -153,10 +156,13 @@ private fun Try(words: String, onWords: (String) -> Unit, setup: OnboardingState
     val scroll = rememberScrollState()
     Column(Modifier.weight(1f).fillMaxWidth().edgeFade(scroll).verticalScroll(scroll).padding(vertical = 24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
         Head(R.drawable.f7_quote_bubble, "Try It", text)
-        Column(Modifier.padding(top = 24.dp)) {
-            ListGroup(footer = loading?.let { "Speech model: $it" }) {
-                field("Try it", words, onWords, "Your first words", lines = 3, showLabel = false, modifier = Modifier.testTag("welcome.try"))
-                if (setup.keyboardEnabled && !setup.keyboardSelected) button("Switch Keyboard", onClick = onPicker)
+        // As wide as the button under it.
+        CompositionLocalProvider(LocalPageFrame provides PageFrame(side = 0.dp)) {
+            Column(Modifier.padding(top = 24.dp)) {
+                ListGroup(footer = loading?.let { "Speech model: $it" }) {
+                    field("Try it", words, onWords, "Your first words", lines = 3, showLabel = false, modifier = Modifier.testTag("welcome.try"))
+                    if (setup.keyboardEnabled && !setup.keyboardSelected) button("Switch Keyboard", onClick = onPicker)
+                }
             }
         }
     }

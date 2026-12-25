@@ -99,6 +99,8 @@ data class PageFrame(
     val side: Dp = 16.dp,
     /** From a group's edge to its text. */
     val inset: Dp = 16.dp,
+    /** From a group to what follows it. */
+    val after: Dp = GroupGap,
     /** The room a bar over all columns takes above the page's own bar. */
     val top: Dp = 0.dp,
     /** The room the floating tab bar takes at the bottom. */

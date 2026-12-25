@@ -53,6 +53,7 @@ import com.mandalsuraj.hushpen.ui.BigNumber
 import com.mandalsuraj.hushpen.ui.Card
 import com.mandalsuraj.hushpen.ui.CardHeader
 import com.mandalsuraj.hushpen.ui.CardSide
+import com.mandalsuraj.hushpen.ui.GroupGap
 import com.mandalsuraj.hushpen.ui.ListGroup
 import com.mandalsuraj.hushpen.ui.ListScreen
 import com.mandalsuraj.hushpen.ui.LocalIos
@@ -104,8 +105,9 @@ fun HomeScreen(
     }
 
     ListScreen("Home", above = dateLabel(context, System.currentTimeMillis()).uppercase()) {
-        if (loaded && (catalog.isNotEmpty() || notice != null)) CompositionLocalProvider(LocalPageFrame provides frame.copy(side = 0.dp, inset = 16.dp)) {
-            BoxWithConstraints(Modifier.padding(horizontal = CardSide)) {
+        // The groups lie between the cards with the cards' gaps.
+        if (loaded && (catalog.isNotEmpty() || notice != null)) CompositionLocalProvider(LocalPageFrame provides frame.copy(side = 0.dp, inset = 16.dp, after = 0.dp)) {
+            BoxWithConstraints(Modifier.padding(start = CardSide, end = CardSide, bottom = GroupGap)) {
                 // An upright tablet has one column, as our iPad app. A sideways one has the numbers in one row and two columns under it.
                 val wide = maxWidth > 900.dp
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
