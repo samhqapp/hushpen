@@ -1,4 +1,5 @@
 import Foundation
+import notify
 
 struct KeyboardHeartbeat: Codable, Equatable {
     let seenAt: Date
@@ -31,6 +32,11 @@ enum KeyboardSetting {
     static let leftHandedKey = "leftHandedKeyboard"
     static let hapticsKey = "keyboardHaptics"
     static let cleanupKey = "textCleanup"
+    static let suggestionsKey = "keyboardSuggestions"
+    static let correctionKey = "keyboardCorrection"
+    static let gifsKey = "gifSearch"
+    static let gifsNotice = "Shows GIFs from KLIPY. KLIPY gets your search words, your network address and which GIFs you look at, and may use them for ads. Nothing is sent while this is off."
+    static let readyMinutesKey = "readyMinutes"
     /// Opens the app on its Settings page.
     static let page = URL(string: "hushpen://settings")!
     static var defaults: UserDefaults? { UserDefaults(suiteName: FlowSessionStore.groupIdentifier) }
@@ -41,6 +47,43 @@ enum KeyboardSetting {
     static var haptics: Bool { defaults?.object(forKey: hapticsKey) as? Bool ?? true }
     /// Text cleanup. The app does the cleaning and takes a choice made in the keyboard over from here.
     static var cleanup: Bool { defaults?.bool(forKey: cleanupKey) ?? false }
+    /// The words over the keys, on until someone turns them off.
+    static var suggestions: Bool { defaults?.object(forKey: suggestionsKey) as? Bool ?? true }
+    static var correction: Bool { defaults?.object(forKey: correctionKey) as? Bool ?? true }
+    /// The GIF search asks a service on the internet, so it waits for the user's yes.
+    static var gifs: Bool { defaults?.bool(forKey: gifsKey) ?? false }
+    /// How long the microphone stays ready after its last use, so the next dictation starts without a trip to the app.
+    /// 0 is off, and only a person sets it: who never chose gets the default, also after an update.
+    static var readyMinutes: Int { readyMinutes(defaults) }
+    static func readyMinutes(_ defaults: UserDefaults?) -> Int { defaults?.object(forKey: readyMinutesKey) as? Int ?? readyDefault }
+    static let readyDefault = 5
+    static let readyChoices = [0, 5, 15, 60]
+}
+
+/// What the app says about speech, for the voice pill of the keyboard.
+struct SpeechStatus: Codable, Equatable, Sendable {
+    enum Model: String, Codable, Sendable { case missing, loading, ready }
+
+    static let key = "speechStatus"
+    /// A model that still loads after this long belongs to an app that iOS has ended.
+    static let longestLoad: TimeInterval = 90
+
+    var model = Model.ready
+    var since = Date()
+    /// The app holds the microphone open until then, and starts a dictation when the keyboard asks.
+    var readyUntil: Date?
+
+    static func read(_ defaults: UserDefaults? = KeyboardSetting.defaults) -> SpeechStatus? {
+        defaults?.data(forKey: key).flatMap { try? JSONDecoder().decode(Self.self, from: $0) }
+    }
+
+    func write(_ defaults: UserDefaults? = KeyboardSetting.defaults) {
+        defaults?.set(try? JSONEncoder().encode(self), forKey: Self.key)
+        notify_post(FlowSessionObservation.name)
+    }
+
+    func loads(now: Date = Date()) -> Bool { model == .loading && (0..<Self.longestLoad).contains(now.timeIntervalSince(since)) }
+    func startsInPlace(now: Date = Date()) -> Bool { model != .missing && readyUntil.map { $0 > now } ?? false }
 }
 
 struct KeyboardStatus: Equatable {

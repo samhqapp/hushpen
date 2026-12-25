@@ -21,6 +21,9 @@ settings:
   configs:
     Release:
       DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
+packages:
+  Speakers:
+    path: Speakers
 targets:
   Hushpen:
     type: application
@@ -63,6 +66,7 @@ targets:
     dependencies:
       - framework: ${HUSHPEN_MOBILE_CORE}/ios/HushpenCore.xcframework
         embed: false
+      - package: Speakers
       - target: HushpenKeyboard
         embed: true
       - target: HushpenActivity
@@ -87,7 +91,11 @@ targets:
   HushpenKeyboard:
     type: app-extension
     platform: iOS
-    sources: [Keyboard, Shared]
+    sources:
+      - path: Keyboard
+      - path: Shared
+      - path: ../android/app/src/main/assets/emoji.txt
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mandalsuraj.hushpen.keyboard
@@ -99,6 +107,7 @@ targets:
         CFBundleDisplayName: Hushpen
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        HushpenKlipyKey: ${HUSHPEN_KLIPY_KEY}
         NSExtension:
           NSExtensionPointIdentifier: com.apple.keyboard-service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardController
@@ -113,7 +122,8 @@ targets:
   HushpenTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [Tests]
+    # The app has the core's own GifSearch, so the keyboard's compiles into the tests.
+    sources: [Tests, Keyboard/GifSearch.swift]
     dependencies:
       - target: Hushpen
     settings:

@@ -1,59 +1,52 @@
 import SwiftUI
 
 enum Route: Hashable {
-    case models, licenses
+    case models, storage, licenses
 }
 
-/// The opening page: this week in numbers, then the latest dictations. Setup shows only while something is missing.
+/// The opening page: what is still missing, the rings of this week, the two recordings one can start, and the latest
+/// dictations.
 struct HomeScreen: View {
-    let onboarding: OnboardingModel
-    let models: ModelsModel
-    let history: HistoryModel
+    let runtime: PhoneRuntime
     let showStats: () -> Void
     let showHistory: () -> Void
+    let showModels: () -> Void
+    let record: (Note.Kind) -> Void
     @AppStorage("typingSpeed") private var typingSpeed = 40
+    @State private var quickSettings = false
+    @Environment(\.horizontalSizeClass) private var width
     @ScaledMetric private var iconWidth = 24.0
+
+    private var onboarding: OnboardingModel { runtime.onboarding }
+    private var models: ModelsModel { runtime.models }
+    private var history: HistoryModel { runtime.history }
 
     private var speech: [Model] { models.models.filter { $0.kind == .speech } }
     private var current: Model? { speech.first { $0.id == models.selectedModel } ?? speech.first { $0.recommended } }
 
     var body: some View {
-        let week = StatsSummary(activity: history.activity, range: .week, typingSpeed: typingSpeed)
-        let streak = Streak(activity: history.activity)
+        let wide = width == .regular
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(Date().formatted(.dateTime.weekday(.wide).day().month(.wide)).uppercased())
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                    Text("Home").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                }
-                .padding(.horizontal, 4).padding(.top, 8)
-                let notices = [models.notice, history.notice].filter { !$0.isEmpty }
+                let notices = [models.notice, history.notice, runtime.notes.notice].filter { !$0.isEmpty }
                 ForEach(notices, id: \.self) { NoticeRow(text: $0).card() }
                 if !onboarding.setupDone || !(current?.status == .ready) { setup }
-                wordsCard(week)
-                HStack(alignment: .top, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        CardHeader(symbol: "timer", title: "Time saved")
-                        let saved = durationParts(week.savedSeconds)
-                        BigNumber(value: saved.value, unit: saved.unit).padding(.top, 2)
-                        Text("this week").font(.subheadline).foregroundStyle(.secondary)
+                if wide {
+                    HStack(spacing: 12) {
+                        rings(184).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        VStack(spacing: 12) { actions }.frame(maxWidth: 320)
                     }
-                    .card()
-                    VStack(alignment: .leading, spacing: 4) {
-                        CardHeader(symbol: "flame", title: "Streak")
-                        BigNumber(value: String(streak.days), unit: streak.days == 1 ? "day" : "days").padding(.top, 2)
-                        Text(streak.since.map { "since \($0.formatted(.dateTime.day().month(.abbreviated)))" } ?? "Dictate to start one")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    .card()
+                    .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    rings(148)
+                    HStack(spacing: 12) { actions }
                 }
                 HStack {
                     Text("Recent").font(.title3.bold()).accessibilityAddTraits(.isHeader)
                     Spacer()
                     if !history.entries.isEmpty { Button("See All", action: showHistory).font(.body) }
                 }
-                .padding(.horizontal, 4).padding(.top, 10)
+                .padding(.horizontal, 4).padding(.top, 12)
                 if history.entries.isEmpty {
                     Text("Dictations you make with the Hushpen keyboard appear here. They stay on this \(deviceKind).")
                         .font(.subheadline).foregroundStyle(.secondary).card()
@@ -63,10 +56,24 @@ struct HomeScreen: View {
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 16)
+            .animation(.snappy(duration: 0.25), value: onboarding.setupDone)
         }
         .scrollEdgeFade()
         .background(Color(.systemGroupedBackground))
-        .toolbarVisibility(.hidden, for: .navigationBar)
+        .navigationTitle("Home")
+        .toolbarTitleDisplayMode(.large)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Quick Settings", systemImage: "slider.horizontal.3") { quickSettings = true }
+                    .accessibilityIdentifier("home.quickSettings")
+            }
+        }
+        .sheet(isPresented: $quickSettings) {
+            QuickSettingsScreen(settings: runtime.settings, onboarding: onboarding, speechName: models.speechReady ? current?.name : nil) {
+                quickSettings = false
+                showModels()
+            }
+        }
         .task {
             onboarding.refresh()
             await models.refresh()
@@ -74,41 +81,24 @@ struct HomeScreen: View {
         }
     }
 
-    private func wordsCard(_ week: StatsSummary) -> some View {
+    private func rings(_ size: CGFloat) -> some View {
         Button(action: showStats) {
-            VStack(alignment: .leading, spacing: 6) {
-                CardHeader(symbol: "chart.bar.fill", title: "Words", trailing: "This week")
-                HStack(alignment: .bottom) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        BigNumber(value: week.words.formatted())
-                        Text(week.caption)
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 12)
-                    spark(week)
-                }
+            VStack(alignment: .leading, spacing: 14) {
+                CardHeader(symbol: "chart.bar.fill", title: "This week", trailing: "Stats")
+                RingsCard(summary: StatsSummary(activity: history.activity, range: .week, typingSpeed: typingSpeed), size: size)
             }
-            .card()
+            .card(fill: width == .regular)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CardPress())
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens Stats")
         .accessibilityIdentifier("home.words")
     }
 
-    private func spark(_ week: StatsSummary) -> some View {
-        let peak = max(week.days.max() ?? 0, 1)
-        return HStack(alignment: .bottom, spacing: 4) {
-            ForEach(Array(week.days.enumerated()), id: \.offset) { index, words in
-                let height = words == 0 ? 4 : max(8, CGFloat(words) / CGFloat(peak) * 52)
-                RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .fill(index == week.today ? Color.accentColor : Color.accentColor.opacity(words == 0 ? 0.15 : 0.35))
-                    .frame(width: 14, height: height)
-            }
-        }
-        .frame(height: 56, alignment: .bottom)
-        .accessibilityHidden(true)
+    @ViewBuilder private var actions: some View {
+        RecordCard(title: "Voice Note", detail: "Say it, keep it", symbol: "mic.fill", id: "home.note") { record(.note) }
+        RecordCard(title: "Meeting", detail: "Who said what", symbol: "person.2.fill", id: "home.meeting") { record(.meeting) }
     }
 
     /// What is still missing before dictation works: the keyboard, the microphone, a speech model.
@@ -121,18 +111,7 @@ struct HomeScreen: View {
                     if onboarding.microphone == "Not requested" { Task { await onboarding.requestMicrophone() } } else { onboarding.openSettings() }
                 }
             }
-            if current?.status != .ready {
-                NavigationLink(value: Route.models) {
-                    HStack {
-                        RowTitle(title: "Speech model", symbol: "waveform")
-                        Spacer(minLength: 8)
-                        Text(speechLine).foregroundStyle(.tint)
-                    }
-                    .frame(minHeight: 44)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("home.speech")
-            }
+            if current?.status != .ready { setupRow("Speech model", "waveform", speechLine, id: "home.speech", showModels) }
         }
         .labelReservedIconWidth(iconWidth)
         .card()
@@ -160,5 +139,48 @@ struct HomeScreen: View {
         case .damaged: return "Damaged"
         default: return "Get"
         }
+    }
+}
+
+/// Starts a recording: a round symbol over its name.
+struct RecordCard: View {
+    let title: String
+    let detail: String
+    let symbol: String
+    let id: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(.tint, in: Circle())
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.headline)
+                    Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            .card(fill: true)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(CardPress())
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(id)
+    }
+}
+
+/// A card that gives way under the finger.
+struct CardPress: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
+            .brightness(configuration.isPressed ? -0.04 : 0)
+            .animation(.snappy(duration: 0.18), value: configuration.isPressed)
     }
 }

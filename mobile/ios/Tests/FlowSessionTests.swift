@@ -104,11 +104,22 @@ final class FlowSessionTests: XCTestCase {
         await fulfillment(of: [changed], timeout: 2)
     }
 
-    func testExpiredAndFutureRequestsCannotStart() throws {
+    func testFutureAndUsedRequestsCannotStart() throws {
         let session = try store.begin(now: now)
         XCTAssertThrowsError(try store.request(for: session.url, now: now.addingTimeInterval(-1)))
+        _ = try store.request(for: session.url, now: now)
+        XCTAssertThrowsError(try store.request(for: session.url, now: now))
         XCTAssertThrowsError(try store.request(for: session.url, now: now.addingTimeInterval(600)))
         XCTAssertNil(try store.current(now: now.addingTimeInterval(600)))
+    }
+
+    /// The microphone of a keyboard that stayed open for longer than a request lives.
+    func testAnOldRequestStillStartsOnceWithItsFullTime() throws {
+        let session = try store.begin(now: now), late = now.addingTimeInterval(3_600)
+        let started = try store.request(for: session.url, now: late)
+        XCTAssertEqual(started.state, .recording)
+        XCTAssertEqual(started.expiresAt, late.addingTimeInterval(600))
+        XCTAssertThrowsError(try store.request(for: session.url, now: late))
     }
 
     func testCancelledSessionResumesOnlyBeforeReplacement() throws {
