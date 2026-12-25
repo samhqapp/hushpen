@@ -589,7 +589,9 @@ fn the_boost_slider_runs_from_100_to_200_percent(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_row_of_an_off_shortcut_says_how_to_change_its_keys(cx: &mut TestAppContext) {
+fn an_off_shortcut_keeps_its_description_and_the_help_says_how_to_change_it(
+    cx: &mut TestAppContext,
+) {
     let shown = shown(cx);
     let storage = std::rc::Rc::clone(&shown.rig.storage);
     let shortcuts = cx.new(|cx| Shortcuts::new(storage, Platform::Linux, cx));
@@ -597,20 +599,19 @@ fn the_row_of_an_off_shortcut_says_how_to_change_its_keys(cx: &mut TestAppContex
         shell.attach_shortcuts(shortcuts.clone(), cx);
         shell.open_settings(SettingsPage::Shortcuts, cx);
     });
-    for (slot, detail) in [
-        (Slot::Hold, "settings.shortcut.row.hold.detail"),
-        (Slot::PasteLast, "settings.shortcut.row.pasteLast.detail"),
-    ] {
-        let turn_on = |cx: &mut TestAppContext| {
-            frame(cx, &shown);
-            label(cx, &shown, detail).unwrap().contains("Turn it on")
-        };
-        assert!(!turn_on(cx), "{detail}");
-        shortcuts
-            .update(cx, |shortcuts, cx| shortcuts.set_on(slot, false, cx))
-            .unwrap();
-        assert!(turn_on(cx), "{detail}");
-    }
+    let detail = |cx: &mut TestAppContext| {
+        frame(cx, &shown);
+        assert!(has(cx, &shown, "settings.shortcuts.help"));
+        label(cx, &shown, "settings.shortcut.row.pasteLast.detail").unwrap()
+    };
+    let help = |cx: &TestAppContext| shortcuts.read_with(cx, |me, _| me.off_help());
+    let described = detail(cx);
+    assert_eq!(help(cx), "");
+    shortcuts
+        .update(cx, |me, cx| me.set_on(Slot::PasteLast, false, cx))
+        .unwrap();
+    assert_eq!(detail(cx), described);
+    assert!(help(cx).contains("Turn a shortcut on"));
 }
 
 #[gpui_kit::test]

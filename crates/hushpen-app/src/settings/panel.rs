@@ -431,7 +431,18 @@ pub fn render(
             let link = searching.then(|| open_link(&page, section, &visible));
             // A page's own section needs no heading: the toolbar already names it.
             let titled = searching || section.title() != shown_page.title();
-            sections.push(section_of(palette, section, rows, titled, link.flatten()));
+            let more_help = match &page.shortcuts {
+                Some(shortcuts) if section == Section::Shortcuts => shortcuts.read(cx).off_help(),
+                _ => "",
+            };
+            sections.push(section_of(
+                palette,
+                section,
+                rows,
+                titled,
+                link.flatten(),
+                more_help,
+            ));
         }
     }
     if !advanced.is_empty() {
@@ -538,12 +549,13 @@ fn section_of(
     rows: Vec<AnyElement>,
     titled: bool,
     link: Option<AnyElement>,
+    more_help: &str,
 ) -> AnyElement {
     let group = ui::group(settings_id(section.key()), palette, rows);
     let footer = section.footer().map(|text| {
         (
             settings_id(&format!("{}.help", section.key())),
-            text.to_owned(),
+            format!("{text}{more_help}"),
         )
     });
     if !titled {

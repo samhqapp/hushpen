@@ -375,7 +375,7 @@ Two pairs were the same problem and are one row each: the shortcut notice on Set
 | 24 | Edit by voice, wrong model | The message sent people to Settings > Cleanup, which had no model menu. | Fixed here: it names Models, and the menu is on both pages. |
 | 25 | Settings > Shortcuts, shortcuts do not work | The text named the Permissions page without a link. | Fixed here: Open Permissions. |
 | 26 | Settings > Shortcuts, other reasons | No Retry on the page. | Fixed here: Open Permissions, where Retry is. |
-| 27 | Settings > Shortcuts, a shortcut that is off | The field is gray and does nothing, without a reason. | Fixed in wave 3: the reason is on the row. |
+| 27 | Settings > Shortcuts, a shortcut that is off | The field is gray and does nothing, without a reason. | Fixed in wave 3: while a shortcut is off, the line under the list says to turn it on to change its keys. |
 | 28 | Find best settings, the speech model failed | The text names Models. The sheet has to be closed first, and there is no button. | Fixed in wave 3: Open Models, which also closes the sheet. |
 | 29 | Settings > Dictation, the model does not know the language | The text named Models without a link. | Fixed here: Open Models. |
 | 30 | Settings > Dictation, Language is off for an English model | The reason showed, the way out did not. | Fixed here: a line with Open Models. |

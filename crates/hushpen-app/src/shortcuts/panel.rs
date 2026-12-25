@@ -92,7 +92,6 @@ pub fn slot_rows(shortcuts: &Entity<Shortcuts>, slot: Slot, cx: &mut App) -> Vec
             Slot::Hold if !me.is_on(slot) && me.is_on(Slot::HandsFree) && built_in => {
                 "Off. Pressing twice still dictates. Turn it on to change it.".to_owned()
             }
-            _ if !me.is_on(slot) => "Off. Turn it on to change its keys.".to_owned(),
             _ => detail.to_owned(),
         };
         Row {
