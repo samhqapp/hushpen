@@ -314,6 +314,7 @@ fn read_aloud_can_speak_as_soon_as_its_model_is_downloaded(cx: &mut TestAppConte
         storage: Rc::clone(&rig.storage),
         kokoro: kokoro.clone(),
         phonon: kokoro.clone(),
+        neutts: kokoro.clone(),
         spawn: Rc::new(|job| {
             job();
             Ok(())

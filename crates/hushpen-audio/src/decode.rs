@@ -62,6 +62,8 @@ pub struct FileDecoder {
     format: Box<dyn FormatReader>,
     decoder: Box<dyn AudioDecoder>,
     track_id: u32,
+    /// The rate of the samples [`FileDecoder::read`] gives.
+    rate: u32,
     resampler: Option<MonoResampler>,
     interleaved: Vec<f32>,
     mono: Vec<f32>,
@@ -75,6 +77,14 @@ pub struct FileDecoder {
 }
 
 impl FileDecoder {
+    /// Like [`FileDecoder::open`], for samples at `rate` instead of 16 kHz.
+    pub(crate) fn open_at(path: &Path, rate: u32) -> Result<Self, DecodeError> {
+        Ok(Self {
+            rate,
+            ..Self::open(path)?
+        })
+    }
+
     /// Opens `path` and finds its audio track. Formats Hushpen does not read fail here.
     pub fn open(path: &Path) -> Result<Self, DecodeError> {
         let (mut file, length) = open_regular(path)?;
@@ -150,6 +160,7 @@ impl FileDecoder {
             format,
             decoder,
             track_id,
+            rate: TARGET_RATE,
             resampler: None,
             interleaved: Vec::new(),
             mono: Vec::new(),
@@ -269,9 +280,10 @@ impl FileDecoder {
         let rate = buffer.spec().rate();
         let resampler = match self.resampler.as_mut() {
             Some(resampler) => resampler,
-            None => self
-                .resampler
-                .insert(MonoResampler::new(rate).map_err(|error| failed(error.to_string()))?),
+            None => self.resampler.insert(
+                MonoResampler::to_rate(rate, self.rate)
+                    .map_err(|error| failed(error.to_string()))?,
+            ),
         };
         self.interleaved.clear();
         buffer.copy_to_vec_interleaved::<f32>(&mut self.interleaved);

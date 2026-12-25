@@ -318,6 +318,8 @@ fn selected_view(scene: Scene) -> Option<View> {
         Scene::Devices | Scene::DevicesBottom => Some(View::Devices),
         // The scrim dims the whole window, so the shell colors do not hold under a sheet.
         Scene::ModelsDetails
+        | Scene::ModelsAccess
+        | Scene::Voices(_)
         | Scene::EnhanceTune
         | Scene::EnhanceFind
         | Scene::PromptQwen

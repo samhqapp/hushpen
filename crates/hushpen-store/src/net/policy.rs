@@ -130,6 +130,17 @@ impl Policy {
         self.finish(url, parsed, allowed)
     }
 
+    /// Whether `url` is on the host that asks for the user's access token. The CDN never gets it:
+    /// the address Hugging Face redirects to is signed already.
+    pub fn takes_token(&self, url: &str) -> bool {
+        match self.kind {
+            Kind::HuggingFace => self.check_start(url).is_ok(),
+            Kind::Klipy => false,
+            #[cfg(any(test, feature = "test-support"))]
+            Kind::Loopback => !url.contains("/cdn/"),
+        }
+    }
+
     fn finish(&self, url: &str, parsed: Parsed, allowed: bool) -> Result<Checked, Blocked> {
         let port_ok = match self.kind {
             Kind::HuggingFace | Kind::Klipy => parsed.port.is_none_or(|port| port == 443),
@@ -158,9 +169,17 @@ impl Policy {
 pub trait HostPolicy: Send + Sync {
     fn check_start(&self, url: &str) -> Result<Checked, Blocked>;
     fn check_redirect(&self, url: &str) -> Result<Checked, Blocked>;
+    /// Whether a 401 or 403 from `url` is about the user's access token.
+    fn takes_token(&self, _url: &str) -> bool {
+        false
+    }
 }
 
 impl HostPolicy for Policy {
+    fn takes_token(&self, url: &str) -> bool {
+        Policy::takes_token(self, url)
+    }
+
     fn check_start(&self, url: &str) -> Result<Checked, Blocked> {
         Policy::check_start(self, url)
     }

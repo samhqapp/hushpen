@@ -1,7 +1,7 @@
 //! `hushpen-tts`: the entry point of the worker.
 //!
 //! No arguments serves the frame protocol on stdin and stdout. `--smoke <model folder>` speaks
-//! a fixed text with the Kokoro or Phonon model in the folder, prints the timings and the
+//! a fixed text with the Kokoro, Phonon or NeuTTS model in the folder, prints the timings and the
 //! real-time factor (synthesis time over audio time, under 1 is faster than real time), and
 //! exits; it opens no data folder and no socket.
 
@@ -9,7 +9,7 @@ use crate::backend::{Backend, CancelFlag, LoadSpec, TtsEngine};
 use crate::diarize::{self, Diarizer, SAMPLE_RATE};
 use crate::kokoro::SherpaBackend;
 use crate::server::{ServerConfig, serve};
-use crate::{onnx, runtime};
+use crate::{neutts, onnx, runtime};
 use hushpen_core::phonon;
 use hushpen_core::speakers::{Span, Turn};
 use hushpen_core::threads::auto_threads;
@@ -19,18 +19,20 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Instant;
 
-/// Prints the versions of the sherpa-onnx library the worker opens and of the ONNX Runtime
-/// library it links, one a line, so a package check can prove the bundled libraries load,
+/// Prints the versions of the libraries the worker opens and of the ONNX Runtime library that
+/// sherpa-onnx links, one a line, so a package check can prove the bundled libraries load,
 /// without a model.
 fn check_runtime() -> ExitCode {
     let sherpa = SherpaBackend::new(runtime::library_path()).api();
     let onnx = onnx::version(&runtime::onnxruntime_path());
     let speakers = Diarizer::check(&runtime::speakers_path());
-    match (sherpa, onnx, speakers) {
+    let neutts = neutts::check(&runtime::neutts_path());
+    match (sherpa, onnx, speakers.and(neutts)) {
         (Ok(api), Ok(onnx), Ok(())) => {
             println!("sherpa-onnx {}", api.version());
             println!("onnxruntime {onnx}");
             println!("transcribe {}", diarize::VERSION);
+            println!("neutts {}", hushpen_core::neutts::VERSION);
             ExitCode::SUCCESS
         }
         (Err(problem), _, _) | (_, Err(problem), _) | (_, _, Err(problem)) => {
@@ -101,6 +103,35 @@ fn speakers(args: &[String], out: &mut impl Write) -> Result<(), String> {
     writeln!(out, "done").map_err(sent)
 }
 
+/// `--make-voice <model folder> <voice encoder> <voice folder>`: one voice, one process, so the
+/// encoder's memory is free again at the end. Prints `done` and the library's warnings as a
+/// number, or `error` and why.
+fn make_voice(args: &[String]) -> ExitCode {
+    let made = match args {
+        [model, encoder, folder] => {
+            let cpus = std::thread::available_parallelism().map_or(2, usize::from);
+            neutts::make_voice(
+                &runtime::neutts_path(),
+                Path::new(model),
+                Path::new(encoder),
+                Path::new(folder),
+                auto_threads(cpus),
+            )
+        }
+        _ => Err("--make-voice needs a model, a voice encoder and a voice folder".into()),
+    };
+    match made {
+        Ok(warnings) => {
+            println!("done {warnings}");
+            ExitCode::SUCCESS
+        }
+        Err(problem) => {
+            println!("error {}", problem.replace('\n', " "));
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// Runs the worker. `args` are the arguments after the program name.
 pub fn worker_main(args: &[String]) -> ExitCode {
     match args.first().map(String::as_str) {
@@ -109,6 +140,7 @@ pub fn worker_main(args: &[String]) -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Some("--speakers") => return tell_speakers(&args[1..]),
+        Some("--make-voice") => return make_voice(&args[1..]),
         _ => {}
     }
     crate::model_file::use_session_options();
@@ -147,6 +179,7 @@ struct Smoke {
 }
 
 const USAGE: &str = "usage: hushpen-tts [--version] [--check-runtime] [--speakers <model> <wav>] \
+[--make-voice <model folder> <voice encoder> <voice folder>] \
 [--smoke <model folder> [--threads N] [--voice ID] [--text TEXT] [--runs N] \
 [--out FILE.wav]]";
 
@@ -203,6 +236,12 @@ fn smoke_runs(backend: &SherpaBackend, smoke: &Smoke) -> Result<(), String> {
     // Only the Phonon folder has a config file.
     let engine = if smoke.dir.join(phonon::CONFIG_FILE).is_file() {
         TtsEngine::Phonon
+    } else if smoke
+        .dir
+        .join(hushpen_core::neutts::BACKBONE_FILE)
+        .is_file()
+    {
+        TtsEngine::NeuTts
     } else {
         TtsEngine::Kokoro
     };

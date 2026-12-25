@@ -50,6 +50,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.dropUnlessResumed
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.NavBackStackEntry
@@ -62,6 +63,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navigation
 import com.mandalsuraj.hushpen.download.DownloadService
 import com.mandalsuraj.hushpen.notes.RecordingService
+import com.mandalsuraj.hushpen.screens.CloneScreen
+import com.mandalsuraj.hushpen.screens.CloneViewModel
 import com.mandalsuraj.hushpen.screens.DictationScreen
 import com.mandalsuraj.hushpen.screens.DictionaryScreen
 import com.mandalsuraj.hushpen.screens.DictionaryViewModel
@@ -82,6 +85,7 @@ import com.mandalsuraj.hushpen.screens.OnlineScreen
 import com.mandalsuraj.hushpen.screens.PresetsScreen
 import com.mandalsuraj.hushpen.screens.ReadAloudScreen
 import com.mandalsuraj.hushpen.screens.RemoteScreen
+import com.mandalsuraj.hushpen.screens.RepositoryClone
 import com.mandalsuraj.hushpen.screens.RepositoryHistory
 import com.mandalsuraj.hushpen.screens.RepositoryHome
 import com.mandalsuraj.hushpen.screens.RepositoryNotes
@@ -95,6 +99,7 @@ import com.mandalsuraj.hushpen.screens.StorageScreen
 import com.mandalsuraj.hushpen.screens.StorageViewModel
 import com.mandalsuraj.hushpen.screens.Tab
 import com.mandalsuraj.hushpen.screens.WelcomeScreen
+import com.mandalsuraj.hushpen.screens.rememberVoiceDownloads
 import com.mandalsuraj.hushpen.ui.AppFrame
 import com.mandalsuraj.hushpen.ui.HushpenTheme
 import com.mandalsuraj.hushpen.ui.LocalIos
@@ -317,7 +322,12 @@ class MainActivity : ComponentActivity() {
             Screen.Keyboard -> KeyboardSettingsScreen(settings, { open(Screen.Language) }, onBack)
             Screen.Dictation -> DictationScreen(settings, { open(Screen.Language) }, onBack)
             Screen.Language -> LanguageScreen(settings, onBack)
-            Screen.ReadAloud -> ReadAloudScreen(repository, app.downloads, actions.beforeDownload, onBack)
+            Screen.ReadAloud -> ReadAloudScreen(repository, app.downloads, actions.beforeDownload, { open(Screen.CloneVoice) }, onBack)
+            // Not shared by the activity: it ends with its page, and its recordings with it.
+            Screen.CloneVoice -> CloneScreen(
+                viewModel { CloneViewModel(RepositoryClone(app, repository, app.background)) },
+                rememberVoiceDownloads(repository, app.downloads, actions.beforeDownload), actions.beforeRecording, onBack,
+            )
             Screen.Online -> OnlineScreen(repository, onBack)
             Screen.Remote -> RemoteScreen(repository, onBack)
             Screen.Presets -> PresetsScreen(repository, onBack)

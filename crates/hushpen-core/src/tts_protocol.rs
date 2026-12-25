@@ -35,6 +35,8 @@ pub enum TtsEngine {
     Kokoro,
     /// Phonon on the Rust runtime `ptts`, with one file for each voice.
     Phonon,
+    /// NeuTTS on Neuphonic's library, with one file for each voice.
+    NeuTts,
 }
 
 impl TtsEngine {
@@ -44,6 +46,8 @@ impl TtsEngine {
             Some(Self::Kokoro)
         } else if id == crate::phonon::MODEL_ID {
             Some(Self::Phonon)
+        } else if id == crate::neutts::MODEL_ID {
+            Some(Self::NeuTts)
         } else {
             None
         }
@@ -53,6 +57,7 @@ impl TtsEngine {
         match self {
             Self::Kokoro => "kokoro",
             Self::Phonon => "phonon",
+            Self::NeuTts => "neutts",
         }
     }
 
@@ -60,6 +65,7 @@ impl TtsEngine {
         match text {
             "kokoro" => Some(Self::Kokoro),
             "phonon" => Some(Self::Phonon),
+            "neutts" => Some(Self::NeuTts),
             _ => None,
         }
     }
@@ -107,8 +113,9 @@ pub enum TtsRequest {
     /// The voices of the Kokoro model.
     ListVoices,
     /// Speaks one chunk of plain text. `voice` is a `VoiceInfo::id` or the id of a blend of
-    /// two or more of them (`af_heart:70+am_adam:30`, see [`crate::kokoro::VoiceMix`]). `None`
-    /// is the model's default voice.
+    /// two or more of them (`af_heart:70+am_adam:30`, see [`crate::kokoro::VoiceMix`]). For
+    /// NeuTTS it is also the folder of a voice made from a recording (see [`crate::neutts`]).
+    /// `None` is the model's default voice.
     Speak {
         job: u64,
         text: String,
@@ -162,7 +169,7 @@ impl TtsRequest {
             "load_model" => Ok(Self::LoadModel {
                 dir: fields.string("dir")?,
                 engine: TtsEngine::parse(&fields.string("engine")?)
-                    .ok_or_else(|| Fields::wrong("engine", "kokoro or phonon"))?,
+                    .ok_or_else(|| Fields::wrong("engine", "kokoro, phonon or neutts"))?,
                 threads: fields.u32("threads")?,
                 idle_secs: fields
                     .optional_u64("idle_secs")?
@@ -472,6 +479,12 @@ mod tests {
             TtsRequest::LoadModel {
                 dir: "/m/tts/phonon-31m-en-q8".into(),
                 engine: TtsEngine::Phonon,
+                threads: 4,
+                idle_secs: 300,
+            },
+            TtsRequest::LoadModel {
+                dir: "/m/tts/neutts-mini-1-q8_0".into(),
+                engine: TtsEngine::NeuTts,
                 threads: 4,
                 idle_secs: 300,
             },

@@ -35,6 +35,8 @@ Contents:
 | Speech models | Yes | Yes, no switch for the GPU | Yes | Yes |
 | Read aloud, Kokoro voices | Yes | Yes | No, see section 2 | Yes |
 | Read aloud, Phonon voices | **New** | **New** | **New** | **New** |
+| Read aloud, NeuTTS voices in 9 languages (#213) | Yes | Yes | Yes | Yes |
+| Read aloud in a voice made from a recording (#213) | Yes | Yes | Yes | Yes |
 | Notes | Yes | Yes | Yes | Yes |
 | Meetings | Yes, with the computer sound from macOS 14.6 | Yes, microphone and computer sound | Yes, microphone only | Yes, microphone only |
 | Speaker labels | Yes | Yes | Yes | Yes |
@@ -86,7 +88,9 @@ Gradium publishes several Phonon models under 200 MB. Only one of them can go in
 The other models are for non-commercial use only, and Hugging Face gives their files only to an
 account that accepted the terms (a download without an account gets error 401). The app cannot
 download them for people. They can be added if Gradium changes the license or agrees to it. Until
-then Hushpen has no Phonon voice for a language other than English.
+then Hushpen has no Phonon voice for a language other than English. NeuTTS Mini 1 has the same gate
+but allows commercial use up to 1 million US dollars of annual revenue. For it the app shows the
+steps, and each person downloads with their own Hugging Face account and access token.
 
 Measured on a busy ARM server with 4 cores, 5 runs of one text of 7.8 seconds, median:
 
@@ -546,7 +550,7 @@ the speech model loaded".
 | When idle | When the model is not used |
 | Engine (heading) | Speech engine |
 | Metal runs the speech and AI models faster. | The graphics chip runs the speech and AI models faster. |
-| The read-aloud shortcut and Manual > Read aloud use this voice. Kokoro runs on this computer. | The read-aloud shortcut and the Read aloud tab on Home use this voice. Both voice models run on this computer. |
+| The read-aloud shortcut and Manual > Read aloud use this voice. Kokoro runs on this computer. | The read-aloud shortcut and the Read aloud tab on Home use this voice. All voice models run on this computer. |
 | Your installer owns updates. The release page has the download. | Hushpen cannot update this install. Get it from the release page. |
 | Private dictation that stays on this Mac | Dictation that runs on this Mac |
 | Private dictation that stays on this computer | Dictation that runs on this computer |

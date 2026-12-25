@@ -1,6 +1,6 @@
 //! `cargo xtask tts-runtime [--target <t>] [--dir <dir>]`: fetches the libraries that the
-//! `hushpen-tts` worker opens at run time: sherpa-onnx for the voices, and transcribe.cpp for
-//! the speaker labels of a meeting.
+//! `hushpen-tts` worker opens at run time: sherpa-onnx and NeuTTS for the voices, and
+//! transcribe.cpp for the speaker labels of a meeting.
 //!
 //! The worker builds without them and nothing downloads at build time. The release archives of
 //! one pinned version are fetched here, each with its size and sha256, and every library taken
@@ -34,6 +34,11 @@ pub const TRANSCRIBE_VERSION: &str = "0.6.0";
 const TRANSCRIBE_RELEASE: &str =
     "https://github.com/handy-computer/transcribe.cpp/releases/download/v0.6.0";
 
+/// The NeuTTS release whose C API the worker knows (see its `neutts` module). Its maker publishes
+/// the library for each desktop system in the Python packages of that release, which are zip
+/// files. The rest of a package, the Python code, is not used.
+pub const NEUTTS_VERSION: &str = "2.0.1";
+
 /// A pinned release archive and the libraries the worker needs out of it.
 pub struct Archive {
     pub target: Target,
@@ -54,7 +59,7 @@ const fn lib(name: &'static str, bytes: u64, sha256: &'static str) -> Lib {
     }
 }
 
-const ARCHIVES: [Archive; 8] = [
+const ARCHIVES: [Archive; 12] = [
     Archive {
         target: Target::MacosArm64,
         release: RELEASE,
@@ -405,6 +410,58 @@ const ARCHIVES: [Archive; 8] = [
             ),
         ],
     },
+    Archive {
+        target: Target::MacosArm64,
+        release: "https://files.pythonhosted.org/packages/a0/8b/190ba35689ca06a38648db4191c75497f50a3190ad6f1d6e7e1b7c8e40f0",
+        file: "neutts-2.0.1-py3-none-macosx_11_0_arm64.whl",
+        bytes: 9_989_854,
+        sha256: "70d7bbab02e3ddc6d646acc1afeb31b5015ab15a8fbcc936f87f1574d814b8dc",
+        folder: "neutts",
+        libs: &[lib(
+            "libneutts.dylib",
+            7_761_216,
+            "fd627b9e128b83179b46cfc10f7a8034b6cce1f478c421cbd4494f4e867286a7",
+        )],
+    },
+    Archive {
+        target: Target::LinuxX64,
+        release: "https://files.pythonhosted.org/packages/1a/12/829998f8c98b59d02ef16d8d37abf54298c004bf969e349a823a224c41ff",
+        file: "neutts-2.0.1-py3-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+        bytes: 11_192_565,
+        sha256: "fcd679b7a0c96fd3c76f417a00dfbf998758d9ea111354b85f90563f12f3c3d9",
+        folder: "neutts",
+        libs: &[lib(
+            "libneutts.so",
+            10_885_464,
+            "77d0268cf751a00cf4612d51ce73e49caa051aae1966e59ebb1c1919602628a9",
+        )],
+    },
+    Archive {
+        target: Target::LinuxArm64,
+        release: "https://files.pythonhosted.org/packages/8b/d8/4aa650addd3a9dd88bc37ac219073641a58855db69f19ce49734ac17bf4a",
+        file: "neutts-2.0.1-py3-none-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl",
+        bytes: 10_882_777,
+        sha256: "0342b5bb11134322873d29cf8ab0f118139b65dd06a362fc28c40d9a77aa3dc7",
+        folder: "neutts",
+        libs: &[lib(
+            "libneutts.so",
+            9_780_824,
+            "8d4df9ff200fb84d7482dba89400afd357f92ae13c08f66d99aa6caa479883c9",
+        )],
+    },
+    Archive {
+        target: Target::WindowsX64,
+        release: "https://files.pythonhosted.org/packages/ab/93/a9ae0dc467f7ed2c48e56345baae5c0401154996defda403fae23230592a",
+        file: "neutts-2.0.1-py3-none-win_amd64.whl",
+        bytes: 10_689_759,
+        sha256: "32365bbc0da068cff984c03591e3e5c38aeb89910306ea00002c4676917115b9",
+        folder: "neutts",
+        libs: &[lib(
+            "neutts.dll",
+            10_979_840,
+            "33a324e76351ba5c9cb02845c2e643258ffbb0b50cb2caed4291dc997ed0d7bd",
+        )],
+    },
 ];
 
 fn archives(target: Target) -> impl Iterator<Item = &'static Archive> {
@@ -560,15 +617,26 @@ fn fetch_into(dir: &Path, scratch: &Path, archive: &Archive) -> Result<(), Strin
             archive.file, archive.bytes, archive.sha256
         ));
     }
-    // tar tells bzip2 from gzip by itself when it reads.
-    run_tool(
-        crate::package::archive_tool()?
-            .arg("-xf")
-            .arg(&package)
-            .arg("-C")
-            .arg(scratch),
-        "tar -xf a voice worker library",
-    )?;
+    if archive.file.ends_with(".whl") && std::env::consts::OS == "linux" {
+        // GNU tar does not read zip files, as the tar of macOS and Windows does.
+        run_tool(
+            Command::new("python3")
+                .args(["-I", "-m", "zipfile", "-e"])
+                .arg(&package)
+                .arg(scratch),
+            "unpack a voice worker library with python3",
+        )?;
+    } else {
+        // tar tells bzip2 from gzip by itself when it reads.
+        run_tool(
+            crate::package::archive_tool()?
+                .arg("-xf")
+                .arg(&package)
+                .arg("-C")
+                .arg(scratch),
+            "tar -xf a voice worker library",
+        )?;
+    }
     for lib in archive.libs {
         let extracted = scratch.join(archive.folder).join(lib.name);
         let to = dir.join(lib.name);
@@ -639,12 +707,13 @@ mod tests {
             (Target::LinuxArm64, ".so", "lib", "lib"),
             (Target::WindowsX64, ".dll", "", ""),
         ] {
-            assert_eq!(archives(target).count(), 2);
+            assert_eq!(archives(target).count(), 3);
             assert!(archives(target).all(|archive| archive.sha256.len() == 64));
             let names: Vec<&str> = libs(target).map(|lib| lib.name).collect();
             for wanted in [
                 format!("{voice}sherpa-onnx-c-api{extension}"),
                 format!("{voice}onnxruntime{extension}"),
+                format!("{voice}neutts{extension}"),
                 format!("{speakers}transcribe{extension}"),
                 format!("{speakers}ggml{extension}"),
                 format!("{speakers}ggml-base{extension}"),

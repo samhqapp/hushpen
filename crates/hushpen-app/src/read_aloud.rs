@@ -1,6 +1,6 @@
 //! Read aloud: typed text, a `.txt` or `.md` file, or the selection the read-aloud shortcut
-//! takes, spoken by Kokoro or Phonon. The audio plays while the rest is still being spoken, and it exports
-//! as a WAV. The voice, the voices blended into it with their weights, the speed, and the format
+//! takes, spoken by Kokoro, Phonon or NeuTTS. The audio plays while the rest is still being
+//! spoken, and it exports as a WAV. The voice, the voices blended into it with their weights, the speed, and the format
 //! the user picks are kept in settings. Each text of the Manual view that is spoken to the end
 //! goes in History as a row of kind `read`, with its audio while the audio retention keeps it.
 
@@ -26,13 +26,16 @@ use hushpen_core::kokoro::{
     DEFAULT_MIX_WEIGHT, DEFAULT_VOICE, KokoroVoice, MIX_MAX_VOICES, MIX_WEIGHTS, VOICES, VoiceMix,
     find_voice,
 };
+use hushpen_core::language;
 use hushpen_core::models::ModelState;
+use hushpen_core::neutts::{self, NeuTtsVoice};
 use hushpen_core::phonon::{self, PhononVoice};
 use hushpen_speech::{
     MAX_SPEED, MIN_SPEED, SAMPLE_RATE, SpeechEngine, SpeechError, SpeechEvent, TextFormat, Voice,
     prepare, read_text_file, synthesize,
 };
 use hushpen_store::history::{self, Row};
+use hushpen_store::voices::{Library, VoiceEntry};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -64,6 +67,8 @@ pub const FORMAT_SETTING: &str = "readAloud.format";
 pub const MODEL_SETTING: &str = "readAloud.model";
 /// The Phonon voice; empty for [`phonon::DEFAULT_VOICE`].
 pub const PHONON_VOICE_SETTING: &str = "readAloud.voice.phonon";
+/// The NeuTTS voice, its own or one the user made; empty for [`neutts::DEFAULT_VOICE`].
+pub const NEUTTS_VOICE_SETTING: &str = "readAloud.voice.neutts";
 /// The Kokoro voice; empty for [`DEFAULT_VOICE`].
 pub const VOICE_SETTING: &str = "readAloud.voice.kokoro";
 /// The voices blended into the chosen one with their weights, `am_adam:50+bf_emma:25`; empty
@@ -86,6 +91,8 @@ const PLAYING_TICK: Duration = Duration::from_millis(250);
 pub enum ReadRequest {
     /// The voice model is not downloaded: open Models.
     OpenModels,
+    /// Open the voices the user made, or the page that makes the first one.
+    OpenVoices,
     /// A read went into the history, so History reads its list again.
     Saved,
 }
@@ -93,6 +100,39 @@ pub enum ReadRequest {
 /// A read failed after it started, in words, for the flow bar of a shortcut read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadFailed(pub String);
+
+/// A voice of NeuTTS as the menu shows it: one of the model's own, or one the user made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NeuVoice {
+    pub id: String,
+    pub name: String,
+    /// `French, female`, or `French, cloned`.
+    pub group: String,
+    pub language: String,
+}
+
+impl From<&NeuTtsVoice> for NeuVoice {
+    fn from(voice: &NeuTtsVoice) -> Self {
+        Self {
+            id: voice.id.to_owned(),
+            name: voice.name.to_owned(),
+            group: voice.group.to_owned(),
+            language: voice.language.to_owned(),
+        }
+    }
+}
+
+impl From<&VoiceEntry> for NeuVoice {
+    fn from(voice: &VoiceEntry) -> Self {
+        let language = &voice.reference.language;
+        Self {
+            id: voice.id.clone(),
+            name: voice.name.clone(),
+            group: format!("{}, cloned", language::name(language).unwrap_or(language)),
+            language: language.clone(),
+        }
+    }
+}
 
 /// The pop-up list that is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,6 +147,7 @@ pub enum Menu {
 /// What is spoken: when any of it changes, audio made before no longer fits.
 #[derive(Debug, Clone, PartialEq)]
 struct Request {
+    model: VoiceModel,
     text: String,
     voice: Option<String>,
     speed: f32,
@@ -117,8 +158,6 @@ struct Audio {
     request: Request,
     player: Player,
     complete: bool,
-    /// The voice model it is made with, for the History row.
-    model: VoiceModel,
     /// The name of the voice and the language it speaks, such as `en`, for the History row.
     voice_name: String,
     language: Option<String>,
@@ -161,6 +200,7 @@ pub struct Parts {
     pub storage: Rc<Storage>,
     pub kokoro: Arc<dyn SpeechEngine>,
     pub phonon: Arc<dyn SpeechEngine>,
+    pub neutts: Arc<dyn SpeechEngine>,
     pub spawn: Spawner,
     /// Tests keep the sound off.
     pub silent: bool,
@@ -170,6 +210,9 @@ pub struct ReadAloud {
     storage: Rc<Storage>,
     kokoro: Arc<dyn SpeechEngine>,
     phonon: Arc<dyn SpeechEngine>,
+    neutts: Arc<dyn SpeechEngine>,
+    /// The voices the user made, oldest first.
+    own: Vec<VoiceEntry>,
     spawn: Spawner,
     silent: bool,
     window: AnyWindowHandle,
@@ -198,6 +241,8 @@ pub(crate) struct Focus {
     pub open: FocusHandle,
     pub model: FocusHandle,
     pub voice: FocusHandle,
+    /// The button that opens the voices the user made.
+    pub own: FocusHandle,
     /// The weight slider of the chosen voice, while a blend is on.
     pub weight: FocusHandle,
     /// The voice picker, the weight slider, and the Remove button of each blended voice.
@@ -238,6 +283,7 @@ impl ReadAloud {
             open: tab(cx),
             model: tab(cx),
             voice: tab(cx),
+            own: tab(cx),
             weight: tab(cx),
             blend: (1..MIX_MAX_VOICES)
                 .map(|_| [tab(cx), tab(cx), tab(cx)])
@@ -252,10 +298,13 @@ impl ReadAloud {
             export: tab(cx),
             options: Vec::new(),
         };
+        let own = Library::new(parts.storage.data.voices_dir()).list();
         let mut me = Self {
             storage: parts.storage,
             kokoro: parts.kokoro,
             phonon: parts.phonon,
+            neutts: parts.neutts,
+            own,
             spawn: parts.spawn,
             silent: parts.silent,
             window: window.window_handle(),
@@ -300,11 +349,67 @@ impl ReadAloud {
             .unwrap_or(VoiceModel::Kokoro)
     }
 
-    fn engine(&self) -> &Arc<dyn SpeechEngine> {
-        match self.model() {
+    fn engine(&self, model: VoiceModel) -> &Arc<dyn SpeechEngine> {
+        match model {
             VoiceModel::Kokoro => &self.kokoro,
             VoiceModel::Phonon => &self.phonon,
+            VoiceModel::NeuTts => &self.neutts,
         }
+    }
+
+    /// The voices the user made.
+    pub fn own_voices(&self) -> &[VoiceEntry] {
+        &self.own
+    }
+
+    /// Takes the voices the user made after one was added, renamed or deleted. A read with a
+    /// deleted voice is over, and the setting lets go of it.
+    pub fn set_own_voices(&mut self, own: Vec<VoiceEntry>, cx: &mut Context<Self>) {
+        self.own = own;
+        if let Some(id) = self.text_setting(NEUTTS_VOICE_SETTING)
+            && self.known_neutts_voice(&id).is_none()
+            && let Err(error) = self.set(NEUTTS_VOICE_SETTING, json!(""))
+        {
+            log::warn!("the deleted voice stays in the settings: {error}");
+        }
+        self.menu = None;
+        cx.notify();
+    }
+
+    fn known_neutts_voice(&self, id: &str) -> Option<NeuVoice> {
+        let own = self.own.iter().find(|voice| voice.id == id);
+        own.map(NeuVoice::from)
+            .or_else(|| neutts::find_voice(id).map(NeuVoice::from))
+    }
+
+    /// The voices NeuTTS offers: the ones the user made, then its own. A Japanese voice needs the
+    /// Japanese add-on, so without it none shows.
+    pub fn neutts_voices(&self) -> Vec<NeuVoice> {
+        let can = |id: &str| match &self.voices {
+            Some(Ok(voices)) => voices.iter().any(|voice| voice.id == id),
+            _ => true,
+        };
+        let stock = neutts::VOICES.iter().filter(|voice| can(voice.id));
+        self.own
+            .iter()
+            .map(NeuVoice::from)
+            .chain(stock.map(NeuVoice::from))
+            .collect()
+    }
+
+    /// The chosen NeuTTS voice, or the default one when none is or the one kept is unknown.
+    pub fn neutts_voice(&self) -> NeuVoice {
+        self.text_setting(NEUTTS_VOICE_SETTING)
+            .and_then(|id| self.known_neutts_voice(&id))
+            .unwrap_or_else(|| {
+                let default = neutts::find_voice(neutts::DEFAULT_VOICE);
+                default.unwrap_or(&neutts::VOICES[0]).into()
+            })
+    }
+
+    /// Asks the window to open the voices the user made.
+    pub fn open_voices(&mut self, cx: &mut Context<Self>) {
+        cx.emit(ReadRequest::OpenVoices);
     }
 
     /// The chosen Phonon voice, or the default one when none is or the one kept is unknown.
@@ -374,11 +479,13 @@ impl ReadAloud {
 
     /// The voice a read speaks with: the id of the blend, or the chosen voice.
     pub fn spoken_voice(&self) -> String {
-        if self.model() == VoiceModel::Phonon {
-            return self.phonon_voice().id.to_owned();
+        match self.model() {
+            VoiceModel::Phonon => self.phonon_voice().id.to_owned(),
+            VoiceModel::NeuTts => self.neutts_voice().id,
+            VoiceModel::Kokoro => self
+                .mix()
+                .map_or_else(|| self.voice().id.to_owned(), |mix| mix.id()),
         }
-        self.mix()
-            .map_or_else(|| self.voice().id.to_owned(), |mix| mix.id())
     }
 
     fn text_setting(&self, key: &str) -> Option<String> {
@@ -423,16 +530,21 @@ impl ReadAloud {
     }
 
     /// Asks again as soon as one more voice model is ready, so the read-aloud shortcut works
-    /// before anyone opens Read aloud.
+    /// before anyone opens Read aloud, and when an add-on comes or goes, which changes the voices.
     pub fn follow_models(&mut self, models: &Entity<Models>, cx: &mut Context<Self>) {
-        let mut ready = 0;
+        let mut ready = (0, 0);
         cx.observe(models, move |me, models, cx| {
-            let (_, voices) = models.read(cx).of_kind(ModelKind::Voice);
-            let now = voices
-                .iter()
-                .filter(|row| row.state == ModelState::Ready)
-                .count();
-            if now > ready {
+            let models = models.read(cx);
+            let count = |kind| {
+                let (_, rows) = models.of_kind(kind);
+                rows.iter()
+                    .filter(|row| row.state == ModelState::Ready)
+                    .count()
+            };
+            let now = (count(ModelKind::Voice), count(ModelKind::VoiceExtra));
+            if now.1 != ready.1 {
+                me.load_voices(cx);
+            } else if now.0 > ready.0 {
                 me.refresh(cx);
             }
             ready = now;
@@ -482,7 +594,10 @@ impl ReadAloud {
     pub fn toggle_menu(&mut self, menu: Menu, cx: &mut Context<Self>) {
         self.menu = (self.menu != Some(menu)).then_some(menu);
         let rows = match menu {
-            Menu::Voice | Menu::Blend(_) => VOICES.len().max(phonon::VOICES.len()),
+            Menu::Voice | Menu::Blend(_) => VOICES
+                .len()
+                .max(phonon::VOICES.len())
+                .max(self.own.len() + neutts::VOICES.len()),
             Menu::Model => VoiceModel::ALL.len(),
             Menu::Format => 1,
         };
@@ -523,6 +638,15 @@ impl ReadAloud {
             let voice =
                 phonon::find_voice(id).ok_or_else(|| format!("Phonon has no voice `{id}`."))?;
             self.set(PHONON_VOICE_SETTING, json!(voice.id))?;
+            self.menu = None;
+            cx.notify();
+            return Ok(());
+        }
+        if self.model() == VoiceModel::NeuTts {
+            let voice = self
+                .known_neutts_voice(id)
+                .ok_or_else(|| format!("NeuTTS has no voice `{id}`."))?;
+            self.set(NEUTTS_VOICE_SETTING, json!(voice.id))?;
             self.menu = None;
             cx.notify();
             return Ok(());
@@ -769,13 +893,63 @@ impl ReadAloud {
             return self.refuse(why, cx);
         }
         self.error = None;
+        // A NeuTTS voice reads every text as its own language.
+        let text = match self.model() {
+            VoiceModel::NeuTts => neutts::sample(&self.neutts_voice().language),
+            _ => PREVIEW_TEXT,
+        };
         let request = Request {
-            text: PREVIEW_TEXT.to_owned(),
+            model: self.model(),
+            text: text.to_owned(),
             voice: Some(self.spoken_voice()),
             speed: self.speed(),
         };
         hook::record_event("read", "preview");
         self.start(request, true, None, false, cx)
+    }
+
+    /// The voice a Preview reads with while it plays or is being made.
+    pub fn previewed_voice(&self) -> Option<&str> {
+        let audio = self.audio.as_ref().filter(|_| self.previewing())?;
+        audio.request.voice.as_deref()
+    }
+
+    /// Reads a sample with voice `id` that the user made, whatever voice is chosen, or stops the
+    /// sample that plays.
+    pub fn preview_own(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        if self.previewed_voice() == Some(id) {
+            self.stop(cx);
+            return Ok(());
+        }
+        let Some(voice) = self.own.iter().find(|voice| voice.id == id) else {
+            return self.refuse("This voice is gone.".into(), cx);
+        };
+        let request = Request {
+            model: VoiceModel::NeuTts,
+            text: neutts::sample(&voice.reference.language).to_owned(),
+            voice: Some(id.to_owned()),
+            speed: self.speed(),
+        };
+        self.error = None;
+        hook::record_event("read", "preview");
+        self.start(request, true, None, false, cx)
+    }
+
+    /// Reads with voice `id` that the user made from now on.
+    pub fn use_own(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        if !self.own.iter().any(|voice| voice.id == id) {
+            return Err(format!("There is no voice `{id}`."));
+        }
+        if self.model() != VoiceModel::NeuTts {
+            self.set_model(VoiceModel::NeuTts.key(), cx)?;
+        }
+        self.set_voice(id, cx)
+    }
+
+    /// The voice the user made that reads now.
+    pub fn used_own(&self) -> Option<String> {
+        let id = (self.model() == VoiceModel::NeuTts).then(|| self.neutts_voice().id)?;
+        self.own.iter().any(|voice| voice.id == id).then_some(id)
     }
 
     /// Stops the sound and any speech still being made. Audio that is complete stays for the
@@ -876,6 +1050,7 @@ impl ReadAloud {
         let raw = self.text.read(cx).value().to_string();
         let text = prepare(&raw, self.text_format).map_err(|error| message_of(&error))?;
         Ok(Request {
+            model: self.model(),
             text,
             voice: Some(self.spoken_voice()),
             speed: self.speed(),
@@ -903,7 +1078,7 @@ impl ReadAloud {
         let id = self.next_job;
         self.next_job += 1;
         let stop = Arc::new(AtomicBool::new(false));
-        let engine = Arc::clone(self.engine());
+        let engine = Arc::clone(self.engine(request.model));
         let (text, voice, speed) = (request.text.clone(), request.voice.clone(), request.speed);
         let (flag, events) = (Arc::clone(&stop), self.events.clone());
         let spawned = (self.spawn)(Box::new(move || {
@@ -932,12 +1107,17 @@ impl ReadAloud {
             return self.refuse(format!("Read aloud could not start: {error}"), cx);
         }
         hook::record_event("read", if play { "speak play" } else { "speak export" });
-        let (voice_name, language) = voice_facts(request.voice.as_deref());
+        let (voice_name, language) = match request.voice.as_deref() {
+            Some(id) if request.model == VoiceModel::NeuTts => {
+                let voice = self.known_neutts_voice(id);
+                voice.map_or_else(|| (id.to_owned(), None), |v| (v.name, Some(v.language)))
+            }
+            voice => voice_facts(voice),
+        };
         self.audio = Some(Audio {
             request,
             player,
             complete: false,
-            model: self.model(),
             voice_name,
             language,
             keep,
@@ -980,7 +1160,8 @@ impl ReadAloud {
     /// Asks the voice model whether it can speak.
     fn load_voices(&mut self, cx: &mut Context<Self>) {
         self.voices = None;
-        let (model, speech) = (self.model(), Arc::clone(self.engine()));
+        let model = self.model();
+        let speech = Arc::clone(self.engine(model));
         let events = self.events.clone();
         let spawned = (self.spawn)(Box::new(move || {
             let _ = events.unbounded_send(ReadEvent::Voices(model, speech.voices()));
@@ -1080,7 +1261,7 @@ impl ReadAloud {
             kind: "read".to_owned(),
             status: "completed".to_owned(),
             duration_ms: i64::try_from(audio.player.duration_ms()).unwrap_or(i64::MAX),
-            model_id: Some(audio.model.key().to_owned()),
+            model_id: Some(request.model.key().to_owned()),
             language_requested: audio.language.clone(),
             final_text: Some(request.text.clone()),
             insert_outcome: Some("none".to_owned()),
@@ -1166,22 +1347,44 @@ impl ReadAloud {
     }
 
     pub fn state_json(&self, cx: &App) -> Value {
-        let phonon = self.model() == VoiceModel::Phonon;
-        let voices: Vec<Value> = if phonon {
-            phonon::VOICES
-                .iter()
-                .map(|voice| json!({"id": voice.id, "name": voice.name, "group": voice.group}))
-                .collect()
-        } else {
-            VOICES
-                .iter()
-                .map(|voice| json!({"id": voice.id, "name": voice.name(), "group": voice.group()}))
-                .collect()
+        let (voice, voice_name, voices): (String, String, Vec<Value>) = match self.model() {
+            VoiceModel::Phonon => (
+                self.phonon_voice().id.to_owned(),
+                self.phonon_voice().name.to_owned(),
+                phonon::VOICES
+                    .iter()
+                    .map(|voice| json!({"id": voice.id, "name": voice.name, "group": voice.group}))
+                    .collect(),
+            ),
+            VoiceModel::NeuTts => {
+                let chosen = self.neutts_voice();
+                let voices = self.neutts_voices();
+                (
+                    chosen.id,
+                    chosen.name,
+                    voices
+                        .iter()
+                        .map(|voice| {
+                            json!({"id": voice.id, "name": voice.name, "group": voice.group})
+                        })
+                        .collect(),
+                )
+            }
+            VoiceModel::Kokoro => (
+                self.voice().id.to_owned(),
+                self.voice().name(),
+                VOICES
+                    .iter()
+                    .map(|voice| {
+                        json!({"id": voice.id, "name": voice.name(), "group": voice.group()})
+                    })
+                    .collect(),
+            ),
         };
         json!({
             "model": self.model().key(),
-            "voice": if phonon { self.phonon_voice().id } else { self.voice().id },
-            "voice_name": if phonon { self.phonon_voice().name.to_owned() } else { self.voice().name() },
+            "voice": voice,
+            "voice_name": voice_name,
             "weight": self.weight(),
             "blend": self.blend().iter().map(|(voice, weight)| json!({
                 "id": voice.id,

@@ -269,7 +269,7 @@ pub(crate) fn pin(
     let (folder, entries) = match kind {
         ModelKind::Speech => ("models/whisper", &catalog.whisper),
         ModelKind::Cleanup => ("models/llm", &catalog.llm),
-        ModelKind::Voice => return Err(invalid("voice is not served")),
+        ModelKind::Voice | ModelKind::VoiceExtra => return Err(invalid("voice is not served")),
         ModelKind::Speakers => return Err(invalid("speaker labels are not served")),
     };
     let pin = entries

@@ -101,8 +101,9 @@ const SEEK: usize = BLOCK / 2;
 /// (`duration_delta`), but it stops at about 1.3 times and gets words wrong near its ends.
 ///
 /// Each block fades from what would follow the last one into the block that `speed` puts here,
-/// moved by up to [`SEEK`] to where the two waves match best (WSOLA).
-fn stretch(samples: &[f32], speed: f32) -> Vec<f32> {
+/// moved by up to [`SEEK`] to where the two waves match best (WSOLA). NeuTTS uses it too, at the
+/// same rate.
+pub(crate) fn stretch(samples: &[f32], speed: f32) -> Vec<f32> {
     let length = (samples.len() as f32 / speed) as usize;
     // Silence after the end, or the last blocks have nothing to fade from and are left out.
     let samples = [samples, &[0.0; 2 * BLOCK]].concat();

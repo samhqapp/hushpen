@@ -2,8 +2,8 @@
 //! copies in one binary link without an error while one silently replaces the other. So the
 //! speech engine lives only in the `hushpen` binary (package `hushpen-app`) and the
 //! `hushpen-asr` worker (package `hushpen-engine`), the language model only in `hushpen-llm`,
-//! and the voice worker `hushpen-tts` links neither (it opens the pinned sherpa-onnx library
-//! with dlopen). This reads `cargo tree` for the four packages and fails when a sys crate
+//! and the voice worker `hushpen-tts` links neither (it opens the pinned sherpa-onnx,
+//! transcribe.cpp and NeuTTS libraries with dlopen, each with its own ggml). This reads `cargo tree` for the four packages and fails when a sys crate
 //! crosses over, or when an expected crate is missing (the check would pass for the wrong
 //! reason).
 

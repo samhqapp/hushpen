@@ -45,6 +45,19 @@ impl Downloads {
         files: &[ModelFile],
         progress: Option<&dyn DownloadProgress>,
     ) -> Result<bool, MobileError> {
+        self.run_with(data, id, dir, files, None, progress)
+    }
+
+    /// [`Downloads::run`] with the person's Hugging Face token, for a gated model.
+    pub(crate) fn run_with(
+        &self,
+        data: &Path,
+        id: &str,
+        dir: &Path,
+        files: &[ModelFile],
+        token: Option<&str>,
+        progress: Option<&dyn DownloadProgress>,
+    ) -> Result<bool, MobileError> {
         if self
             .busy
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -72,7 +85,8 @@ impl Downloads {
         let mut before = total - needed;
         let policy = Policy::model_download();
         for file in missing {
-            let downloader = download::Downloader::new(policy, Box::new(UreqFetcher::new(&policy)));
+            let fetcher = UreqFetcher::with_token(&policy, token.map(str::to_owned));
+            let downloader = download::Downloader::new(policy, Box::new(fetcher));
             let outcome = downloader
                 .run(
                     &download::Spec {

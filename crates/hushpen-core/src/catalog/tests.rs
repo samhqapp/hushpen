@@ -51,7 +51,7 @@ fn phone_models_use_physical_memory_and_keep_the_desktop_catalog() {
         let pinned = match entry.kind {
             ModelKind::Speech => embedded().whisper(&entry.id),
             ModelKind::Cleanup => embedded().llm(&entry.id),
-            ModelKind::Voice | ModelKind::Speakers => None,
+            ModelKind::Voice | ModelKind::VoiceExtra | ModelKind::Speakers => None,
         };
         assert!(std::ptr::eq(entry, pinned.unwrap()));
     }
@@ -143,6 +143,7 @@ fn every_embedded_model_has_its_kind_and_its_details() {
             ModelKind::Speech => &embedded().whisper,
             ModelKind::Cleanup => &embedded().llm,
             ModelKind::Voice => &embedded().voice,
+            ModelKind::VoiceExtra => &embedded().voice_extras,
             ModelKind::Speakers => &embedded().speakers,
         };
         assert!(!list.is_empty(), "{kind:?}");
@@ -157,7 +158,7 @@ fn every_embedded_model_has_its_kind_and_its_details() {
             assert!(info.ram_peak_bytes >= info.ram_idle_bytes, "{}", entry.id);
             assert!(
                 [
-                    "F16", "Q5_0", "Q5_1", "Q4_K", "Q4_K_M", "Q8", "Q8_0", "INT8", "Q8F16"
+                    "F16", "Q5_0", "Q5_1", "Q4_K", "Q4_K_M", "Q8", "Q8_0", "INT8", "Q8F16", "None"
                 ]
                 .contains(&info.quantization.as_str()),
                 "{} has an unknown quantization",
@@ -167,7 +168,9 @@ fn every_embedded_model_has_its_kind_and_its_details() {
             let first = entry.files[0].url.to_ascii_lowercase();
             let named = first.contains(&info.quantization.to_ascii_lowercase());
             assert!(
-                named || (info.quantization == "F16" && !first.contains("-q")),
+                named
+                    || (["F16", "None"].contains(&info.quantization.as_str())
+                        && !first.contains("-q")),
                 "{} is not {}",
                 entry.id,
                 info.quantization
@@ -556,27 +559,87 @@ fn the_kokoro_pins(processor: &str, weights: &str, bytes: u64, sha256: &str) {
 }
 
 #[test]
-fn the_voice_models_are_kokoro_and_phonon_and_a_phone_gets_those_that_fit() {
+fn the_voice_models_are_listed_in_order_and_a_phone_gets_those_that_fit() {
     let ids = |entries: Vec<&ModelEntry>| -> Vec<String> {
         entries.into_iter().map(|entry| entry.id.clone()).collect()
     };
     let (kokoro, phonon) = (crate::kokoro::MODEL_ID, crate::phonon::MODEL_ID);
-    assert_eq!(ids(embedded().voice.iter().collect()), [kokoro, phonon]);
+    let neutts = crate::neutts::MODEL_ID;
+    let all = [kokoro, phonon, neutts];
+    assert_eq!(ids(embedded().voice.iter().collect()), all);
     for entry in &embedded().voice {
         assert!(crate::tts_protocol::TtsEngine::of_model(&entry.id).is_some());
     }
-    assert_eq!(ids(phone_voices(899_999_999)), [""; 0]);
-    assert_eq!(ids(phone_voices(900_000_000)), [phonon]);
+    assert_eq!(ids(phone_voices(779_999_999)), [""; 0]);
+    assert!(phone_voice_extras(779_999_999).is_empty());
+    assert_eq!(ids(phone_voices(780_000_000)), [neutts]);
+    assert_eq!(
+        ids(phone_voice_extras(780_000_000))[..2],
+        [crate::neutts::ENCODER_ID, crate::neutts::JAPANESE_ID]
+    );
+    assert_eq!(ids(phone_voices(900_000_000)), [phonon, neutts]);
     // An unknown memory counts as 2.1 GB, which is too little for Kokoro.
-    assert_eq!(ids(phone_voices(0)), [phonon]);
+    assert_eq!(ids(phone_voices(0)), [phonon, neutts]);
     let minimum = match PROCESSOR {
         "x86_64" => 2_520_000_000,
         "apple" => 2_412_000_000,
         _ => 2_400_000_000,
     };
-    assert_eq!(ids(phone_voices(minimum - 1)), [phonon]);
-    assert_eq!(ids(phone_voices(minimum)), [kokoro, phonon]);
-    assert_eq!(ids(phone_voices(8_000_000_000)), [kokoro, phonon]);
+    assert_eq!(ids(phone_voices(minimum - 1)), [phonon, neutts]);
+    assert_eq!(ids(phone_voices(minimum)), all);
+    assert_eq!(ids(phone_voices(8_000_000_000)), all);
+}
+
+/// Sizes from the Hugging Face API and hashes from the `SHA256SUMS` of the same revision.
+#[test]
+fn neutts_and_its_parts_are_pinned_gated_and_share_a_folder() {
+    let linux = Catalog::parse_for(EMBEDDED, "aarch64").unwrap();
+    let engine = crate::neutts::NEURAL_ENGINE_ID;
+    assert!(linux.voice_extra(engine).is_none(), "only Apple has one");
+    let catalog = Catalog::parse_for(EMBEDDED, "apple").unwrap();
+    let engine = catalog.voice_extra(engine).unwrap();
+    let voice = catalog.voice(crate::neutts::MODEL_ID).unwrap();
+    let encoder = catalog.voice_extra(crate::neutts::ENCODER_ID).unwrap();
+    let japanese = catalog.voice_extra(crate::neutts::JAPANESE_ID).unwrap();
+    let names = |entry: &ModelEntry| -> Vec<String> {
+        entry.files.iter().map(|file| file.file.clone()).collect()
+    };
+    assert_eq!(
+        names(voice),
+        [crate::neutts::BACKBONE_FILE, crate::neutts::DECODER_FILE]
+    );
+    assert_eq!(names(encoder), [crate::neutts::ENCODER_FILE]);
+    assert!(names(japanese).contains(&crate::neutts::JAPANESE_FILE.to_owned()));
+    assert!(names(japanese).iter().all(|n| n.starts_with("japanese/")));
+    assert_eq!(voice.bytes(), 78_536_544);
+    assert_eq!(encoder.bytes(), 49_207_712);
+    assert_eq!(japanese.bytes(), 107_304_813);
+    assert_eq!(voice.license, "NeuTTS Open License 1.1");
+    assert_eq!(encoder.license, "Apache-2.0");
+    assert_eq!(japanese.license, "BSD-3-Clause");
+    // Nine Core ML bundles of five files, whose names tell the library which model each is for.
+    assert_eq!((engine.files.len(), engine.bytes()), (45, 122_090_909));
+    for name in names(engine) {
+        assert!(name.contains(".mlmodelc/"), "{name}");
+        assert!(
+            name.starts_with("neutts-backbone-q8_0.") || name.starts_with("neutts-decoder-q8_0.")
+        );
+    }
+    for entry in [voice, encoder, japanese, engine] {
+        assert_eq!(entry.voice_folder(), crate::neutts::MODEL_ID);
+        for file in &entry.files {
+            assert_eq!(
+                file.url,
+                format!(
+                    "https://huggingface.co/neuphonic/neutts-mini-1/resolve/\
+                     0d00c58515ae2063ef41a9781a64005a0bab6ed0/{}",
+                    file.file
+                )
+            );
+        }
+    }
+    let gated: Vec<_> = catalog.models().filter(|entry| entry.gated).collect();
+    assert_eq!(gated, [voice, encoder, japanese, engine]);
 }
 
 /// Sizes and hashes from the downloaded files, the same as the Hugging Face API gives.
@@ -649,7 +712,20 @@ fn a_voice_model_needs_its_kind_its_files_and_a_safe_folder() {
     assert!(voice("v", "speech", vec![file("a.onnx")]).is_err());
     assert!(voice("../v", "voice", vec![file("a.onnx")]).is_err());
     assert!(voice("v", "voice", vec![]).is_err());
-    assert!(voice("v", "voice", vec![file("../a.onnx")]).is_err());
+    assert!(voice("v", "voice", vec![file("words/sys.dic")]).is_ok());
+    for path in ["../a.onnx", "a/../../b", "/a", "a//b", "a/", "a\\b", "a/.b"] {
+        assert!(voice("v", "voice", vec![file(path)]).is_err(), "{path}");
+    }
+    let single = |name: &str| {
+        let mut item = file(name);
+        item["id"] = json!("s");
+        item["name"] = json!("S");
+        item["license"] = json!("MIT");
+        item["languages"] = json!("english");
+        parse(json!({"whisper": [item]}))
+    };
+    assert!(single("a.bin").is_ok());
+    assert!(single("a/b.bin").is_err(), "a speech model is one file");
     assert!(voice("v", "voice", vec![file("a.onnx"), file("a.onnx")]).is_err());
     let two = parse(json!({"whisper": [], "voice": [
         {"id": "a", "kind": "voice", "name": "A", "license": "MIT", "languages": "english",
