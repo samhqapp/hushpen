@@ -363,7 +363,7 @@ Two pairs were the same problem and are one row each: the shortcut notice on Set
 | 12 | History, empty | "Dictate something" without saying how. | Fixed here: it names Record on Home and the shortcut. |
 | 13 | History detail, audio gone | It did not say why the audio is gone or where to change it. | Fixed here: it names the setting "Keep dictation audio". |
 | 14 | Dictionary, Add a word from a correction | The steps were hard to follow, and the last dictation is not on the page. | Fixed in wave 3: Edit last dictation opens the text on the page, and Use correction fills in the word. Use copied text still works. |
-| 15 | Transcribe queue on Windows and Linux | The space bar does nothing. Quick Look is macOS only. | Fixed in wave 3: the space bar opens the selected file in its app. |
+| 15 | Transcribe queue on Windows and Linux | The space bar does nothing. Quick Look is macOS only. | Fixed in wave 3: the space bar opens the selected file in its app, and the page says so when the file is not there anymore. |
 | 16 | Export on macOS and Windows | When the system's save dialog fails, there is no second way. | Fixed in wave 3: the file is saved in the folder the dialog would have opened, under a free name, and the notice names it. |
 | 17 | A page that could not load | "Nothing here yet." | Fixed here: the text says to quit Hushpen and open it again. |
 | 18 | Dictation panel, processor too old | The text did not say that a model on another device still works. | Fixed here: it says so and names Devices. |
@@ -375,7 +375,7 @@ Two pairs were the same problem and are one row each: the shortcut notice on Set
 | 24 | Edit by voice, wrong model | The message sent people to Settings > Cleanup, which had no model menu. | Fixed here: it names Models, and the menu is on both pages. |
 | 25 | Settings > Shortcuts, shortcuts do not work | The text named the Permissions page without a link. | Fixed here: Open Permissions. |
 | 26 | Settings > Shortcuts, other reasons | No Retry on the page. | Fixed here: Open Permissions, where Retry is. |
-| 27 | Settings > Shortcuts, a shortcut that is off | The field is gray and does nothing, without a reason. | Fixed in wave 3: the reason shows under the mouse pointer. |
+| 27 | Settings > Shortcuts, a shortcut that is off | The field is gray and does nothing, without a reason. | Fixed in wave 3: the reason is on the row. |
 | 28 | Find best settings, the speech model failed | The text names Models. The sheet has to be closed first, and there is no button. | Fixed in wave 3: Open Models, which also closes the sheet. |
 | 29 | Settings > Dictation, the model does not know the language | The text named Models without a link. | Fixed here: Open Models. |
 | 30 | Settings > Dictation, Language is off for an English model | The reason showed, the way out did not. | Fixed here: a line with Open Models. |
@@ -395,10 +395,10 @@ Two pairs were the same problem and are one row each: the shortcut notice on Set
 | 44 | Models, a failed download | The notice has no Try Again and cannot be closed. | Fixed in wave 2: the notice has Try Again, which continues the download, and Dismiss. |
 | 45 | Devices, the first switch is off | Add Device and Add API Service were gray, without a reason. | Fixed here: both work. |
 | 46 | Pairing while the first switch is off | The new device was saved but never used. | Fixed here: pairing turns the switch on. |
-| 47 | Devices, an empty list | "+ Add" shows only under the mouse pointer. The keyboard cannot reach it. | Fixed in wave 3: while a list is empty, "+ Add" always shows on the devices that can fill it. |
+| 47 | Devices, an empty list | "+ Add" shows only under the mouse pointer. The keyboard cannot reach it. | Fixed in wave 3: while a list is empty, "+ Add" always shows on the devices that can fill it. When none can, the text says to add a device or an API service. |
 | 48 | Add a Device > Remote, setup failed | No Try Again and no way back to the list. | Fixed in wave 2: Try Again sets up the same machine, and Back shows the list. |
 | 49 | Add a Device > Online cleanup | Add is gray and does not say what is missing. | Fixed in wave 3: a line under the fields names the next thing to enter. |
-| 50 | Add API Service | The button is gray until one of two switches is on, without a reason. | Fixed in wave 3: a line under the switches says so. |
+| 50 | Add API Service | The button is gray until one of two switches is on, without a reason. | Fixed in wave 3: a line under the switches says so, also for Claude, which has no speech-to-text. |
 | 51 | Device details, When the model is not used | Gray without a reason when the device has only one rule. | Fixed in wave 3: plain text. |
 | 52 | Device details, Load | "No model is picked for this part yet." did not say where to pick one. | Fixed here: "Choose a model in Models first." |
 | 53 | Device details, In memory could not be read | No Try Again. | Fixed in wave 3: Try Again. |
@@ -452,7 +452,7 @@ the speech model loaded".
 | 1 more voice fits | You can add 1 more voice |
 | {n} more voices fit | You can add {n} more voices |
 | Weight | Amount |
-| For Export Audio | The file type Export Audio saves |
+| For Export Audio | The file type Export Audio saves: 16-bit, 24 kHz, mono |
 | `Search or @a, >=b, @uk` (search field of the voice list) | Name, accent or gender |
 | `@a >=b b- @female @male @us @uk` (hint of the voice list) | A is the best quality, F the worst. (The short codes still work.) |
 | A letter such as "A-" behind a voice | The letter stays. The line above the list says what it means. |
@@ -477,9 +477,9 @@ the speech model loaded".
 | Text cleanup (LLM) | AI cleanup |
 | Stage times overlap or include work before Stop. | These steps ran at the same time, or started before you stopped speaking, so they do not add up to the total. |
 | Learn a correction | Add a word from a correction |
-| Copy your corrected last dictation. Review the change above, then choose Add. | Fix a word in your last dictation, copy all of it, press Use copied text, then Add. |
+| Copy your corrected last dictation. Review the change above, then choose Add. | Fix a word in your last dictation, then Add. |
 | Compare clipboard | Use copied text |
-| Copy the full last dictation with one short correction. Keep at least two other words unchanged. | Copy your whole last dictation with one word or phrase fixed. Keep at least two other words. |
+| Copy the full last dictation with one short correction. Keep at least two other words unchanged. | Fix one word or phrase in your whole last dictation. Keep at least two other words. |
 | Packs | Word lists |
 | Words of a pack that is on count like your own. Your words come first. | Hushpen uses these lists together with your own words. Your own words come first. |
 | Use this pack | Use this word list |
@@ -495,7 +495,7 @@ the speech model loaded".
 | A start at login shows only the tray icon. | When Hushpen starts at login, it shows only its tray icon. (macOS: menu bar icon) |
 | Hands-free | Dictate without holding a key |
 | Starts a session. Use it again to stop. | Use the shortcut to start dictating. Use it again to stop. |
-| Off. Hands-free still starts with this key. | Off. Pressing this key twice still starts dictation. |
+| Off. Hands-free still starts with this key. | Off. Pressing twice still dictates. Turn it on to change it. |
 | Command mode | Edit by voice |
 | Hold to speak an instruction for the selected text. | Hold the key and say what to change in the selected text. |
 | Global keys are not running. | Shortcuts are not working right now. |
@@ -569,7 +569,7 @@ the speech model loaded".
 | Pages out after {n} minutes idle (Linux) | Moves to disk after {n} minutes idle |
 | Page out (Linux, model in use) | Move to disk |
 | In use (cleanup model) | Used for cleanup |
-| {rule} · change it in Devices | {rule}. Change it in Devices, in the details of this server. |
+| {rule} · change it in Devices | {rule}, with an Open Devices button that shows the details of this server |
 | No device in the route is ready. Check Devices or add This computer to the list. | None of the devices set to run this is ready. Open Devices and check them, or add This computer to the list. |
 | Asleep (Models, a server) | Not answering |
 | Quantization | Compression |
