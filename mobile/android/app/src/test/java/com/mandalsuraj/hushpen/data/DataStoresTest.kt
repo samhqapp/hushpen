@@ -7,6 +7,8 @@ import com.mandalsuraj.hushpen.core.ModelStatus
 import com.mandalsuraj.hushpen.ime.FakePreferences
 import java.io.File
 import java.nio.file.Files
+import java.security.ProviderException
+import javax.crypto.KeyGenerator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -75,16 +77,34 @@ class DataStoresTest {
 
     @Test
     fun theModelTokenStaysOutOfTheOnlineSettings() {
-        val store = OnlineStore(FakePreferences())
+        val key = KeyGenerator.getInstance("AES").generateKey()
+        val preferences = FakePreferences()
+        val store = OnlineStore(preferences) { key }
         assertEquals("", store.modelToken())
+        assertFalse(store.hasModelToken())
         assertTrue(store.writeModelToken(" hf_test\n"))
         assertEquals("hf_test", store.modelToken())
+        assertTrue(store.hasModelToken())
+        assertFalse("It is encrypted.", "hf_test" in preferences.all.toString())
         assertFalse("hf_test" in store.read().toString())
         assertTrue(store.write(OnlinePrefs(apiKey = "key")))
         assertEquals("Other settings leave it alone.", "hf_test", store.modelToken())
         assertTrue(store.writeModelToken(""))
         assertEquals("", store.modelToken())
+        assertFalse(store.hasModelToken())
         assertEquals("key", store.read().apiKey)
+    }
+
+    @Test
+    fun aTokenThatCannotBeOpenedOrSavedIsNoToken() {
+        val preferences = FakePreferences()
+        assertTrue(OnlineStore(preferences) { KeyGenerator.getInstance("AES").generateKey() }.writeModelToken("hf_test"))
+        assertEquals("Another key", "", OnlineStore(preferences) { KeyGenerator.getInstance("AES").generateKey() }.modelToken())
+        val broken = OnlineStore(preferences) { throw ProviderException("No Keystore") }
+        assertEquals("", broken.modelToken())
+        assertFalse(broken.writeModelToken("hf_new"))
+        preferences.edit().putString("modelToken", "hf_plain").commit()
+        assertEquals("Not encrypted", "", OnlineStore(preferences) { KeyGenerator.getInstance("AES").generateKey() }.modelToken())
     }
 
     @Test

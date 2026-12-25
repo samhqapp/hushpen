@@ -882,7 +882,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     private val mutableCloning = MutableStateFlow<Cloning?>(null)
     /** Null until [loadVoices] has looked. */
     val cloning: StateFlow<Cloning?> = mutableCloning
-    private val mutableToken = MutableStateFlow(onlineStore.modelToken().isNotEmpty())
+    private val mutableToken = MutableStateFlow(onlineStore.hasModelToken())
     /** A Hugging Face token is saved. The token itself stays in here. */
     val hasModelToken: StateFlow<Boolean> = mutableToken
 
