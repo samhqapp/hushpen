@@ -4,10 +4,19 @@
 #![cfg(target_os = "linux")]
 
 use hushpen_audio::system_sound::Scope;
-use hushpen_audio::{Capture, EventSink};
-use std::path::Path;
+use hushpen_audio::{Capture, CaptureError, EventSink};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
+
+fn computer_sound(
+    program: Option<u32>,
+    path: PathBuf,
+    sink: EventSink,
+) -> Result<(Capture, Scope), CaptureError> {
+    Capture::start_system(program, path, sink, &AtomicBool::new(false))
+}
 
 /// The strength of one tone in a track, 1.0 for a full-scale sine.
 fn tone(path: &Path, hz: f64) -> f64 {
@@ -51,9 +60,9 @@ fn a_call_is_recorded_on_two_tracks() {
     let sink: EventSink = Arc::new(|_| {});
     let zoom = process("zoom");
     let mic = Capture::start("default", you.clone(), Arc::clone(&sink)).unwrap();
-    let (call, scope) = Capture::start_system(Some(zoom), them.clone(), Arc::clone(&sink)).unwrap();
+    let (call, scope) = computer_sound(Some(zoom), them.clone(), Arc::clone(&sink)).unwrap();
     assert_eq!(scope, Scope::Program(zoom));
-    let (computer, scope) = Capture::start_system(None, all.clone(), sink).unwrap();
+    let (computer, scope) = computer_sound(None, all.clone(), sink).unwrap();
     assert_eq!(scope, Scope::Computer);
     std::thread::sleep(Duration::from_secs(5));
     for capture in [mic, call, computer] {
@@ -94,8 +103,8 @@ fn a_change_of_output_is_followed_and_a_hung_server_does_not_hold_the_stop() {
         &["load-module", "module-null-sink", "sink_name=headset"],
     );
 
-    let (call, _) = Capture::start_system(Some(zoom), them.clone(), Arc::clone(&sink)).unwrap();
-    let (computer, _) = Capture::start_system(None, all.clone(), sink).unwrap();
+    let (call, _) = computer_sound(Some(zoom), them.clone(), Arc::clone(&sink)).unwrap();
+    let (computer, _) = computer_sound(None, all.clone(), sink).unwrap();
     let wait = || std::thread::sleep(Duration::from_secs(5));
     wait();
     // The call moves to the headset, and the other player, which would follow, stays behind.
@@ -145,7 +154,7 @@ fn without_pipewire_the_computer_sound_is_refused_at_once() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("them.wav");
     let started = std::time::Instant::now();
-    let refused = Capture::start_system(None, path.clone(), Arc::new(|_| {}));
+    let refused = computer_sound(None, path.clone(), Arc::new(|_| {}));
     assert!(refused.is_err());
     assert!(started.elapsed() < Duration::from_secs(5));
     assert!(!path.exists(), "no empty file stays");

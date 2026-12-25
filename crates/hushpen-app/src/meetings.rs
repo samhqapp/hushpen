@@ -122,8 +122,8 @@ struct Live {
     heard: Arc<Heard>,
     since: u64,
     tell: bool,
-    /// The user stopped it before the devices were open.
-    stop: bool,
+    /// It ended before the devices were open. The recorder reads it too.
+    stop: Arc<AtomicBool>,
     reopened: u64,
 }
 
@@ -399,12 +399,14 @@ impl Meetings {
             Some(self.storage.data.root().join(relative))
         };
         let heard = Arc::new(Heard::default());
+        let stop = Arc::new(AtomicBool::new(false));
         let wanted = Wanted {
             device: self.mic.read(cx).device_id(),
             process: self.process,
             you: path(&meeting.mic_path).unwrap_or_default(),
             them: path(&meeting.system_path),
             heard: Arc::clone(&heard),
+            stop: Arc::clone(&stop),
         };
         let now = (self.clock)();
         let id = meeting.id.clone();
@@ -414,7 +416,7 @@ impl Meetings {
             heard,
             since: now,
             tell: !self.flag(TOLD_SETTING),
-            stop: false,
+            stop,
             reopened: now,
         });
         self.revision += 1;
@@ -448,7 +450,7 @@ impl Meetings {
                     self.revision += 1;
                 }
                 live.tracks = Some(tracks);
-                if live.stop {
+                if live.stop.load(Ordering::SeqCst) {
                     self.close(cx);
                 } else if live.tell
                     && let Err(error) = self
@@ -502,7 +504,7 @@ impl Meetings {
     fn close(&mut self, cx: &mut Context<Self>) {
         let Some(live) = &mut self.live else { return };
         if live.tracks.is_none() {
-            live.stop = true;
+            live.stop.store(true, Ordering::SeqCst);
             return;
         }
         let Some(live) = self.live.take() else { return };
@@ -510,14 +512,17 @@ impl Meetings {
         self.closing += 1;
         let events = self.events.clone();
         let meeting = Box::new(live.meeting);
-        // Without a call, such as in a room, a silent computer is no surprise.
-        let missing = meeting.app.as_ref().and_then(|_| {
-            one_sided(
-                Os::current(),
-                meeting.system_path.is_some(),
-                live.heard.computer(),
-            )
-        });
+        // Without a call, such as in a room, a silent computer is no surprise. Neither is it after
+        // a stop that came before the sound was open.
+        let missing = (meeting.app.is_some() && !live.stop.load(Ordering::SeqCst))
+            .then(|| {
+                one_sided(
+                    Os::current(),
+                    meeting.system_path.is_some(),
+                    live.heard.computer(),
+                )
+            })
+            .flatten();
         // Closing waits for the end of the sound, so it runs off the main thread.
         let spawned = (self.spawn)(Box::new(move || {
             let length_ms = tracks.stop();
@@ -703,7 +708,11 @@ impl Meetings {
 
     /// What the flow bar shows.
     pub fn ask(&self) -> Option<Ask> {
-        if let Some(live) = self.live.as_ref().filter(|live| !live.stop) {
+        if let Some(live) = self
+            .live
+            .as_ref()
+            .filter(|live| !live.stop.load(Ordering::SeqCst))
+        {
             if self.stopping {
                 return Some(Ask::StillRecording);
             }
@@ -831,7 +840,11 @@ impl Meetings {
             token.cancel();
         }
         let Some(live) = self.live.take() else { return };
-        let Some(tracks) = live.tracks else { return };
+        let Some(tracks) = live.tracks else {
+            // The recorder closes the microphone, and the next start recovers its file.
+            live.stop.store(true, Ordering::SeqCst);
+            return;
+        };
         match tracks.stop() {
             Ok(ms) => {
                 let mut meeting = live.meeting;

@@ -224,16 +224,18 @@ impl Capture {
 
 impl Capture {
     /// Starts recording what the computer plays into a new WAV at `path`: only `program` and
-    /// its children where that works, or the whole output. Returns what it records.
+    /// its children where that works, or the whole output. Returns what it records. The sound
+    /// can take long to open; `cancel` ends that wait with an error.
     pub fn start_system(
         program: Option<u32>,
         path: PathBuf,
         sink: EventSink,
+        cancel: &AtomicBool,
     ) -> Result<(Self, Scope), CaptureError> {
         let started = Instant::now();
         let (tx, rx) = mpsc::channel();
         // The sound opens first, so a computer that has none leaves no empty file.
-        let (system, scope) = system_sound::start(program, tx.clone(), Arc::clone(&sink))?;
+        let (system, scope) = system_sound::start(program, tx.clone(), Arc::clone(&sink), cancel)?;
         let mut capture = Self::with_worker(path, sink, tx, rx, true, started)?;
         capture.system = Some(system);
         Ok((capture, scope))

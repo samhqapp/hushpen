@@ -8,6 +8,7 @@ use hushpen_audio::{CaptureEvent, Finished};
 use hushpen_core::error::MIC_UNAVAILABLE;
 use hushpen_engine::{Failure, Segment, Transcription};
 use std::sync::Mutex;
+use std::time::Instant;
 
 /// What the fakes do and saw.
 #[derive(Default)]
@@ -17,6 +18,8 @@ pub struct World {
     pub refuse: bool,
     /// The computer's sound does not open.
     pub no_computer: bool,
+    /// It hangs instead, as in the question of macOS, until a stop or for this long.
+    pub hangs: Duration,
     pub length_ms: u64,
     pub you: String,
     pub them: String,
@@ -76,6 +79,10 @@ pub fn service(cx: &mut TestAppContext, rig: &Rig) -> Entity<Meetings> {
 pub fn service_in(cx: &mut TestAppContext, rig: &Rig, world: &Shared) -> Entity<Meetings> {
     let (devices, engine) = (Arc::clone(world), Arc::clone(world));
     let record: Recorder = Arc::new(move |wanted: Wanted| {
+        let until = Instant::now() + devices.lock().unwrap().hangs;
+        while Instant::now() < until && !wanted.stop.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let mut world = devices.lock().unwrap();
         world.asked.push(wanted.process);
         if world.refuse {

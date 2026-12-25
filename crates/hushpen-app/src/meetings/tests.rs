@@ -193,6 +193,46 @@ fn a_call_without_the_computers_sound_says_so_and_a_room_does_not(cx: &mut TestA
     assert_eq!(problem(cx).as_deref(), Some(NOT_OPENED));
 }
 
+/// The microphone records while the computer's sound still opens, so nothing may hold a stop.
+#[gpui_kit::test]
+fn a_stop_or_a_quit_does_not_wait_for_the_computers_sound(cx: &mut TestAppContext) {
+    for quit in [false, true] {
+        let fixture = Fixture::new(cx);
+        fixture.pass(cx, 10, &zoom());
+        {
+            let mut world = fixture.world.lock().unwrap();
+            (world.hangs, world.no_computer) = (Duration::from_secs(5), true);
+        }
+        fixture.meetings.update(cx, |me, cx| me.toggle(cx));
+        fixture.meetings.update(cx, |me, cx| match quit {
+            true => me.quit(),
+            false => me.toggle(cx),
+        });
+        // The recorder runs here, with the sound that hangs.
+        let open = fixture.rig.work.borrow_mut().pop_front().unwrap();
+        let started = std::time::Instant::now();
+        open();
+        assert!(started.elapsed() < Duration::from_secs(1), "quit: {quit}");
+        settle(cx, &fixture.rig);
+        if quit {
+            assert_eq!(fixture.list()[0].state, State::Recording);
+            let next = service_in(cx, &fixture.rig, &fixture.world);
+            next.update(cx, |me, cx| me.write_next(cx));
+            settle(cx, &fixture.rig);
+        } else {
+            // The user stopped it, so the missing side is no news.
+            let problem = |me: &Meetings| me.problem().map(str::to_owned);
+            assert_eq!(fixture.meetings.read_with(cx, |me, _| problem(me)), None);
+        }
+        let [meeting] = &fixture.list()[..] else {
+            panic!("one meeting")
+        };
+        assert_eq!(meeting.state, State::Ready, "quit: {quit}");
+        let turns = store::turns(&fixture.rig.storage.database, &meeting.id).unwrap();
+        assert_eq!(turns[0].text, "Hi Ana.", "the user's side is kept");
+    }
+}
+
 #[gpui_kit::test]
 fn the_end_of_the_call_asks_and_then_stops_the_recording(cx: &mut TestAppContext) {
     let fixture = Fixture::new(cx);

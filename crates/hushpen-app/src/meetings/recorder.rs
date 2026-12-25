@@ -74,6 +74,9 @@ pub struct Wanted {
     /// `None` where the system has no way to record its sound.
     pub them: Option<PathBuf>,
     pub heard: Arc<Heard>,
+    /// Set when the recording ends while the tracks still open. The microphone records already,
+    /// so the recorder then returns at once.
+    pub stop: Arc<AtomicBool>,
 }
 
 /// Opens the tracks. It can take a moment, so it runs off the main thread.
@@ -136,7 +139,7 @@ pub fn system_recorder() -> Recorder {
         // Without the sound of the computer the user's own side is still worth keeping.
         let them = wanted.them.and_then(|path| {
             let sink = wanted.heard.sink(false);
-            match Capture::start_system(wanted.process, path, Arc::clone(&sink)) {
+            match Capture::start_system(wanted.process, path, Arc::clone(&sink), &wanted.stop) {
                 Ok((capture, scope)) => {
                     log::info!("a meeting records the sound of {}", scope.key());
                     Some(Box::new(Recording { capture, sink }) as Box<dyn Track>)
