@@ -758,7 +758,7 @@ class KeyboardSmokeTest {
         runBlocking { repository.releaseSpeech(); repository.speech.lock(this@KeyboardSmokeTest) }
         try {
             openEditor().use { scenario ->
-                waitFor("a pill that waits for its model") { pill("Getting ready") }
+                waitFor("a pill that waits for its model") { pill("Loading the speech model") }
                 click("Voice")
                 reveal("Dictation: listening")
                 click("Voice")
@@ -848,15 +848,16 @@ class KeyboardSmokeTest {
             assertTrue("A cancelled drag must not pin.", pins().isEmpty())
             drag(center(reveal("Clipboard")), bar)
             waitFor("Clipboard on the bar") { pins() == listOf(ToolbarItem.Clipboard) }
-            drag(center(reveal("Cleanup Presets")), PointF(center(reveal("Clipboard")).x, bar.y), hold = 0)
-            waitFor("Presets in front, without a hold") { pins() == listOf(ToolbarItem.Presets, ToolbarItem.Clipboard) }
+            // A tool whose name no row of the quick settings has.
+            drag(center(reveal("Paste Last Dictation")), PointF(center(reveal("Clipboard")).x, bar.y), hold = 0)
+            waitFor("Paste Last in front, without a hold") { pins() == listOf(ToolbarItem.PasteLast, ToolbarItem.Clipboard) }
             click("Keyboard settings")
-            drag(center(reveal("Cleanup Presets")), center(reveal("g")), MotionEvent.ACTION_CANCEL)
+            drag(center(reveal("Paste Last Dictation")), center(reveal("g")), MotionEvent.ACTION_CANCEL)
             SystemClock.sleep(500)
-            assertEquals("A cancelled drag must not unpin.", listOf(ToolbarItem.Presets, ToolbarItem.Clipboard), pins())
+            assertEquals("A cancelled drag must not unpin.", listOf(ToolbarItem.PasteLast, ToolbarItem.Clipboard), pins())
             click("Keyboard settings")
-            drag(center(reveal("Cleanup Presets")), center(reveal("Sound")), hold = 0)
-            waitFor("a bar without Presets") { pins() == listOf(ToolbarItem.Clipboard) }
+            drag(center(reveal("Paste Last Dictation")), center(reveal("Sound")), hold = 0)
+            waitFor("a bar without Paste Last") { pins() == listOf(ToolbarItem.Clipboard) }
         }
     }
 

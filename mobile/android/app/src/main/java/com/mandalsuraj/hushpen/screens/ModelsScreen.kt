@@ -89,6 +89,7 @@ fun ModelsScreen(model: ModelsViewModel, settings: SettingsViewModel, beforeDown
                 CleanupSwitch(cleanup) { settings.setCleanup(it) }
                 others.forEach { if (it.kind == ModelKind.SYSTEM_CLEANUP) SystemCard(it, cleanup, available) else ModelCard(it, selectedCleanup, download, status, model, beforeDownload) }
                 Note("While Hushpen is on screen, it uses Android's built-in model if this $device has one. In other apps, it uses the downloaded cleanup model you chose.")
+                Note("Edit by Voice needs one of these: a cleanup model other than S1-mini, a paired computer, an online model, or Android's built-in model while Hushpen is on screen.")
             }
         }
         if (stored.isNotEmpty()) ListGroup(Advanced, collapsed = true) {
@@ -153,7 +154,7 @@ private fun ModelCard(entry: Model, selected: String, download: DownloadState, s
             when {
                 active || queued -> TouchBox("Cancel download", 32, onClick = model::cancelDownload) { ProgressRing(part) }
                 ready -> GlyphButton(R.drawable.f7_checkmark_circle_fill, if (inUse) "In use" else "Use ${entry.name}", color = if (inUse) ios.tint else ios.tertiary) { if (!inUse) model.select(entry.id) }
-                entry.status == ModelStatus.NEEDS_VERIFICATION -> GlyphButton(R.drawable.f7_checkmark_shield, "Check ${entry.name}") { model.verify(entry.id) }
+                entry.status == ModelStatus.NEEDS_VERIFICATION -> GlyphButton(R.drawable.f7_checkmark_shield, "Verify ${entry.name}") { model.verify(entry.id) }
                 else -> GlyphButton(R.drawable.f7_arrow_down_circle, "Download ${entry.name}", color = if (broken) ios.red else ios.tint) {
                     beforeDownload()
                     model.download(entry.id)
@@ -170,7 +171,7 @@ private fun ModelCard(entry: Model, selected: String, download: DownloadState, s
             queued -> Fact("Queued")
             failure != null -> Fact("Download failed. ${readable(failure.message)}", ios.red)
             entry.status == ModelStatus.DAMAGED -> Fact("$size \u00B7 Damaged. Download it again.", ios.red)
-            entry.status == ModelStatus.NEEDS_VERIFICATION -> Fact("$size \u00B7 Not checked")
+            entry.status == ModelStatus.NEEDS_VERIFICATION -> Fact("$size \u00B7 Not verified. Tap the shield to verify.")
             // Large text takes a second line.
             else -> FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
                 if (details != null) {

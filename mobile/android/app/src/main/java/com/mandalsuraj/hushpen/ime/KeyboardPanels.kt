@@ -68,13 +68,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mandalsuraj.hushpen.DictationPrefs
-import com.mandalsuraj.hushpen.PhoneApplication
 import com.mandalsuraj.hushpen.R
 import com.mandalsuraj.hushpen.core.ModelKind
 import com.mandalsuraj.hushpen.core.ModelStatus
 import com.mandalsuraj.hushpen.core.SpeechLanguage
-import com.mandalsuraj.hushpen.data.cleanupMissing
-import com.mandalsuraj.hushpen.data.cleanupMissingChanges
 import com.mandalsuraj.hushpen.ime.clipboard.Clip
 import com.mandalsuraj.hushpen.ime.clipboard.ClipPolicy
 import com.mandalsuraj.hushpen.ui.Chevron
@@ -207,11 +204,9 @@ private fun QuickPanel(
     val languages by model.languages.collectAsState()
     val context = LocalContext.current
     val motor = remember(context) { KeyFeedback.motor(context) != null }
-    // shortcut: reads the repository past the view model, move both into KeyboardViewModel once #196 is merged
-    val repository = remember(context) { (context.applicationContext as PhoneApplication).repository }
-    val models by repository.models.collectAsState()
-    val chosen by repository.selectedModel.collectAsState()
-    val missing by remember(repository) { repository.cleanupMissingChanges() }.collectAsState(repository.cleanupMissing())
+    val models by model.models.collectAsState()
+    val chosen by model.selectedModel.collectAsState()
+    val missing by model.needsCleanupModel.collectAsState()
     val offered = models.any { it.kind == ModelKind.CLEANUP }
     val scroll = rememberScrollState()
     val step = { by: Int ->

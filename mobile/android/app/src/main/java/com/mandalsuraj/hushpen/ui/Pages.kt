@@ -132,8 +132,8 @@ private val SearchRoom = BarRow + 20.dp
 /** From the edge to a card. On a tablet the groups of settings begin a little further in, as on an iPad. */
 val CardSide = 16.dp
 
-/** What a page says in its middle when it has nothing to show. */
-class Empty(val icon: Int, val title: String, val text: String)
+/** What a page says in its middle when it has nothing to show, and a button for the next step when there is one. */
+class Empty(val icon: Int, val title: String, val text: String, val action: Pair<String, () -> Unit>? = null)
 
 /**
  * One page: groups under a large title that moves into the bar when it scrolls away.
@@ -471,5 +471,6 @@ fun EmptyText(empty: Empty, modifier: Modifier = Modifier) {
         Icon(painterResource(empty.icon), contentDescription = null, tint = ios.secondary, modifier = Modifier.size(47.dp))
         Text(empty.title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 18.5.dp))
         Text(empty.text, fontSize = 20.sp, lineHeight = 25.sp, color = ios.secondary, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 3.5.dp))
+        empty.action?.let { (title, onClick) -> MainButton(title, Modifier.padding(top = 20.dp), onClick = onClick) }
     }
 }

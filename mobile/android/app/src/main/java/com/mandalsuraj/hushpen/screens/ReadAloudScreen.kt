@@ -17,6 +17,7 @@ import com.mandalsuraj.hushpen.PhoneRepository
 import com.mandalsuraj.hushpen.R
 import com.mandalsuraj.hushpen.core.VoiceChoice
 import com.mandalsuraj.hushpen.data.ReadAloudPrefs
+import com.mandalsuraj.hushpen.download.DownloadControl
 import com.mandalsuraj.hushpen.ui.Advanced
 import com.mandalsuraj.hushpen.ui.GlyphButton
 import com.mandalsuraj.hushpen.ui.ListGroup
@@ -26,12 +27,14 @@ import com.mandalsuraj.hushpen.ui.LocalIos
 import com.mandalsuraj.hushpen.ui.Notices
 import com.mandalsuraj.hushpen.ui.ProgressRing
 import com.mandalsuraj.hushpen.ui.TouchBox
+import com.mandalsuraj.hushpen.ui.readable
 
 @Composable
-fun ReadAloudScreen(repository: PhoneRepository, onBack: (() -> Unit)?) {
+fun ReadAloudScreen(repository: PhoneRepository, downloads: DownloadControl, beforeDownload: () -> Unit, onBack: (() -> Unit)?) {
     val models by repository.voiceModels.collectAsStateWithLifecycle()
     val prefs by repository.readAloud.collectAsStateWithLifecycle()
-    val download by repository.voiceDownload.collectAsStateWithLifecycle()
+    val download by repository.download.collectAsStateWithLifecycle()
+    val status by downloads.status.collectAsStateWithLifecycle()
     val heard by repository.voiceHeard.collectAsStateWithLifecycle()
     val work = rememberWork("Read aloud failed.")
     val device = deviceKind()
@@ -63,25 +66,35 @@ fun ReadAloudScreen(repository: PhoneRepository, onBack: (() -> Unit)?) {
         }
     }
 
-    val downloads = @Composable {
+    val voiceModels = @Composable {
         ListGroup("Voice Model", "English voices. They run on this $device.") {
             models.forEach { model ->
-                val loading = download.modelId == model.id
-                val part = if (download.total > 0u && !download.verifying) download.done.toFloat() / download.total.toFloat() else null
+                val loading = download.modelId == model.id || status.modelId == model.id
+                val queued = model.id in status.queued
+                val failure = status.failureFor(model.id)?.takeIf { !model.ready && !loading }
+                val part = if (download.modelId == model.id && download.total > 0u && !download.verifying) download.done.toFloat() / download.total.toFloat() else null
                 row(model.name) {
                     ListRow(
                         model.name,
                         Modifier.then(if (model.ready && model.id != prefs.model) Modifier.clickable(role = Role.Button) { save(prefs.copy(model = model.id, voice = "")) } else Modifier).testTag("voice.${model.id}"),
                         detail = when {
+                            loading && status.waitingForNetwork -> "Waiting for a network connection"
+                            loading && status.retryInMs > 0 -> "Connection lost. Trying again"
                             loading && download.verifying -> "Checking the file"
-                            loading && download.total > 0u -> "Downloading ${sizeLabel(download.done)} of ${sizeLabel(download.total)}"
+                            part != null -> "Downloading ${sizeLabel(download.done)} of ${sizeLabel(download.total)}"
+                            loading -> "Starting the download"
+                            queued -> "Queued"
+                            failure != null -> "Download failed. ${readable(failure.message)}"
                             else -> sizeLabel(model.bytes)
                         },
                     ) {
                         when {
-                            loading -> TouchBox("Cancel download", 32, onClick = repository::cancelVoiceDownload) { ProgressRing(part) }
+                            loading || queued -> TouchBox("Cancel download", 32, onClick = downloads::cancel) { ProgressRing(part) }
                             model.ready -> GlyphButton(R.drawable.f7_checkmark_circle_fill, if (model.id == prefs.model) "In use" else "Use ${model.name}", color = if (model.id == prefs.model) LocalIos.current.tint else LocalIos.current.tertiary) { save(prefs.copy(model = model.id, voice = "")) }
-                            else -> GlyphButton(R.drawable.f7_arrow_down_circle, "Download ${model.name}", enabled = download.modelId == null) { work.run { repository.downloadVoice(model.id) } }
+                            else -> GlyphButton(R.drawable.f7_arrow_down_circle, "Download ${model.name}") {
+                                beforeDownload()
+                                downloads.start(model.id)
+                            }
                         }
                     }
                 }
@@ -104,9 +117,9 @@ fun ReadAloudScreen(repository: PhoneRepository, onBack: (() -> Unit)?) {
         Notices(listOfNotNull(work.notice))
         // Nothing shows until the list is there, so no group changes its place.
         if (models.isNotEmpty()) {
-            if (downloadFirst) downloads()
+            if (downloadFirst) voiceModels()
             voice()
-            if (!downloadFirst) downloads()
+            if (!downloadFirst) voiceModels()
             if (downloaded.isNotEmpty()) ListGroup(Advanced, collapsed = true) {
                 downloaded.forEach { model -> danger("Delete ${model.name}", "Delete ${model.name}?", "This frees ${sizeLabel(model.bytes)}. You can download it again.", "Delete") { work.run { repository.deleteVoice(model.id) } } }
             }

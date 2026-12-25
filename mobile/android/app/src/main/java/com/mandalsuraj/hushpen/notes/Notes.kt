@@ -170,7 +170,7 @@ class Notes(
 
     private suspend fun write(note: Note): Note {
         val wav = shelf.audio(note.id)
-        check(wav.isFile) { "The recording is gone." }
+        check(wav.isFile) { "The recording was deleted." }
         val lines = if (note.kind == NoteKind.Meeting && speech.canLabel()) byPerson(note, wav) else emptyList()
         val text = if (lines.isNotEmpty()) lines.joinToString("\n\n") { it.text } else speech.tidy(speech.transcribe(wav).trim()).trim()
         check(text.isNotBlank()) { "No words were heard in this recording." }

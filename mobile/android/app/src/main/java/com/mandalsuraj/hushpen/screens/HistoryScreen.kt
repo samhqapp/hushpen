@@ -97,9 +97,12 @@ import java.util.Locale
 /** The rounding of one dictation's card, on this page and on Home. */
 internal val EntryShape = RoundedCornerShape(20.dp)
 
-/** Every dictation this phone kept: one card each, grouped by day, with a search. [open] is the dictation beside the list on a tablet. */
+/**
+ * Every dictation this phone kept: one card each, grouped by day, with a search. [open] is the dictation beside the list on a tablet.
+ * [step] is what an empty page offers while the keyboard is not ready.
+ */
 @Composable
-fun HistoryScreen(model: HistoryViewModel, open: String?, onOpen: (HistoryItem) -> Unit) {
+fun HistoryScreen(model: HistoryViewModel, open: String?, step: Pair<String, () -> Unit>?, onOpen: (HistoryItem) -> Unit) {
     val state by model.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val list = rememberLazyListState()
@@ -131,7 +134,7 @@ fun HistoryScreen(model: HistoryViewModel, open: String?, onOpen: (HistoryItem) 
             search = Search(state.query, stays = false, enabled = !state.selecting, onQuery = model::search),
             empty = when {
                 !state.loaded || state.items.isNotEmpty() -> null
-                state.query.isBlank() -> Empty(R.drawable.f7_clock, "No Dictations Yet", "Dictations you make with the Hushpen keyboard appear here. They stay on this ${deviceKind()}.")
+                state.query.isBlank() -> Empty(R.drawable.f7_clock, "No Dictations Yet", "Dictations you make with the Hushpen keyboard appear here. They stay on this ${deviceKind()}.", step)
                 else -> noResults(state.query)
             },
             leading = if (!state.selecting) null else ({ GlassWord(if (state.selected.size == state.items.size) "None" else "All", onClick = model::selectAll) }),
@@ -209,7 +212,7 @@ private fun HistoryCard(entry: HistoryItem, selecting: Boolean, chosen: Boolean,
     }
 }
 
-private fun HistoryItem.facts(took: Boolean) = listOfNotNull("Spoke ${spokenLabel(spokenMs)}", "Took ${tookLabel(tookMs)}".takeIf { took && tookMs > 0 }, wordCount(words)).joinToString(" \u00B7 ")
+private fun HistoryItem.facts(took: Boolean) = listOfNotNull("Speaking time ${spokenLabel(spokenMs)}", "Processing time ${tookLabel(tookMs)}".takeIf { took && tookMs > 0 }, wordCount(words)).joinToString(" \u00B7 ")
 
 /** Share, Copy and Delete within reach of the thumb, for one dictation, for all the chosen ones, or for a note. A note without words yet is only [deletable]. */
 @Composable

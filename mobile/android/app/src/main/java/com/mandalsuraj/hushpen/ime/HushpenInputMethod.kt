@@ -136,7 +136,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
                 type = ::type, space = ::space, backspace = ::backspace, deleteWord = ::deleteWord, enter = ::enter,
                 moveCursor = ::moveCursor, otherKeyboards = ::otherKeyboards, switchTo = ::switchTo, showKeyboardPicker = ::showKeyboardPicker,
                 undo = ::undo, openSettings = { open(MainActivity.OPEN_KEYBOARD_SETTINGS) },
-                openApp = { open(if (model.state.value.notice == NO_MICROPHONE) Intent.ACTION_MAIN else DownloadService.OPEN_MODELS) },
+                openApp = { open(pageFor(model.state.value.notice) ?: Intent.ACTION_MAIN) },
                 pad = ::pad, openModels = { open(DownloadService.OPEN_MODELS) },
             )
             setContent { HushpenKeyboard(model, enterKey.value, actions, traits.value, ::tintBars) { cover = it } }

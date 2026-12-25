@@ -213,6 +213,7 @@ class ScreenViewModelsTest {
             actions += "select:$id"
             selectedModel.value = id
         }
+        override suspend fun delete(id: String) { actions += "delete:$id" }
         override fun cancelDownload() { actions += "cancel" }
         override fun details(id: String) = null
     }
@@ -239,6 +240,8 @@ class ScreenViewModelsTest {
         override val selectedModel = MutableStateFlow("base-q5_1")
         override val presets = MutableStateFlow(listOf(CleanupPreset("email", "Email", "", true)))
         override val recentEmoji = MutableStateFlow<List<String>>(emptyList())
+        override val needsCleanupModel = MutableStateFlow(false)
+        override val remoteSpeech = MutableStateFlow(false)
         var fail = false
         var heard: MicSettings? = null
         override suspend fun setCleanup(enabled: Boolean) {
@@ -260,6 +263,7 @@ class ScreenViewModelsTest {
 
     private class FakeDictionary : DictionaryData {
         override val words = MutableStateFlow<List<DictionaryEntry>>(emptyList())
+        override val ignoredBy = MutableStateFlow<String?>(null)
         var fail = false
         override suspend fun initialize() = Unit
         override suspend fun addWord(phrase: String, heardAs: String?) {

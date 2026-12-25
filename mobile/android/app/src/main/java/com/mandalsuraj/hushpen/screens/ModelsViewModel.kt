@@ -3,11 +3,9 @@ package com.mandalsuraj.hushpen.screens
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mandalsuraj.hushpen.DownloadState
-import com.mandalsuraj.hushpen.PhoneRepository
 import com.mandalsuraj.hushpen.core.Model
 import com.mandalsuraj.hushpen.core.ModelDetails
 import com.mandalsuraj.hushpen.core.ModelStatus
-import com.mandalsuraj.hushpen.data.StorageScanner
 import com.mandalsuraj.hushpen.download.DownloadControl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
@@ -25,6 +23,9 @@ interface ModelsData {
     suspend fun download(id: String)
     suspend fun verify(id: String): Boolean
     suspend fun selectModel(id: String)
+
+    /** Leaves a model that is at work. */
+    suspend fun delete(id: String)
     fun cancelDownload()
 
     /** What the catalog says about a model, or nothing before it is read. */
@@ -51,10 +52,8 @@ class ModelsViewModel(private val repository: ModelsData, private val downloads:
     }
     fun select(id: String) = run { repository.selectModel(id) }
 
-    /** The storage page's own delete, which leaves a model that is at work. */
     fun delete(id: String) = run {
-        // shortcut: works with the app's own repository only, add a delete to ModelsData once PhoneRepository.kt can change (#196)
-        (repository as? PhoneRepository)?.deleteStorage(listOf(StorageScanner.ModelPrefix + id))
+        repository.delete(id)
         check(models.value.none { it.id == id && it.status != ModelStatus.MISSING }) { "The model is in use right now. Try again in a moment." }
     }
     fun cancelDownload() = downloads.cancel()

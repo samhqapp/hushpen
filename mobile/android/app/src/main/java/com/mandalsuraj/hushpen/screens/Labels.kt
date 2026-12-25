@@ -35,7 +35,7 @@ enum class Screen(val title: String, val parent: Screen? = null) {
     ReadAloud("Read Aloud", Settings),
     Online("Online Models", Settings),
     Remote("Remote Devices", Settings),
-    Presets("Preset", Settings),
+    Presets("Cleanup Preset", Settings),
     Dictionary("Dictionary", Settings),
     Storage("Storage", Settings);
 
@@ -49,8 +49,14 @@ enum class Screen(val title: String, val parent: Screen? = null) {
     val hidesTabs get() = this == Models || hasId
 }
 
-/** What the setup rows on Home and in Settings do. [beforeDownload] asks for Android's notice permission once. */
-class SetupActions(val allowMicrophone: () -> Unit, val turnOnKeyboard: () -> Unit, val pickKeyboard: () -> Unit, val beforeDownload: () -> Unit)
+/**
+ * What the setup rows on Home and in Settings do. [beforeDownload] asks for Android's notice permission once. [beforeRecording]
+ * asks for that and for the microphone, and then does what it was given as soon as the microphone is allowed.
+ */
+class SetupActions(
+    val allowMicrophone: () -> Unit, val turnOnKeyboard: () -> Unit, val pickKeyboard: () -> Unit, val beforeDownload: () -> Unit,
+    val beforeRecording: (start: () -> Unit) -> Unit,
+)
 
 @Composable
 internal fun deviceKind() = if (LocalConfiguration.current.smallestScreenWidthDp >= 600) "tablet" else "phone"

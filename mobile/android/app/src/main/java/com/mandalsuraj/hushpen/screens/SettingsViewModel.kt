@@ -3,23 +3,17 @@ package com.mandalsuraj.hushpen.screens
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mandalsuraj.hushpen.DictationPrefs
-import com.mandalsuraj.hushpen.PhoneRepository
 import com.mandalsuraj.hushpen.core.Model
 import com.mandalsuraj.hushpen.core.SpeechLanguage
 import com.mandalsuraj.hushpen.data.CleanupPreset
 import com.mandalsuraj.hushpen.data.HistoryPrefs
-import com.mandalsuraj.hushpen.data.cleanupMissing
-import com.mandalsuraj.hushpen.data.cleanupMissingChanges
 import com.mandalsuraj.hushpen.ime.KeyboardPrefs
 import com.mandalsuraj.hushpen.ime.MicSettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 interface SettingsData {
@@ -33,6 +27,12 @@ interface SettingsData {
     val selectedModel: StateFlow<String>
     val presets: StateFlow<List<CleanupPreset>>
     val recentEmoji: StateFlow<List<String>>
+
+    /** AI Cleanup is on, but nothing the keyboard can use does it. */
+    val needsCleanupModel: StateFlow<Boolean>
+
+    /** A computer or a server does speech, so Live Text has nothing to show. */
+    val remoteSpeech: StateFlow<Boolean>
     suspend fun setCleanup(enabled: Boolean)
     suspend fun updateKeyboard(change: (KeyboardPrefs) -> KeyboardPrefs)
     suspend fun updateDictation(change: (DictationPrefs) -> DictationPrefs)
@@ -48,12 +48,8 @@ interface SettingsData {
 data class MicTest(val line: String = "Talk normally for about 7 seconds.", val running: Boolean = false)
 
 class SettingsViewModel(private val repository: SettingsData) : ViewModel() {
-    // shortcut: these two read the app's own repository and stay false for any other, move them into SettingsData once PhoneRepository.kt can change (#196)
-    private val phone = repository as? PhoneRepository
-    val needsCleanupModel: StateFlow<Boolean> = phone?.run { cleanupMissingChanges().stateIn(viewModelScope, SharingStarted.Eagerly, cleanupMissing()) } ?: MutableStateFlow(false)
-
-    /** A computer or a server does speech, so Live Text has nothing to show. */
-    val remoteSpeech: StateFlow<Boolean> = phone?.run { speechSources.map { it.remote }.stateIn(viewModelScope, SharingStarted.Eagerly, speechSource().remote) } ?: MutableStateFlow(false)
+    val needsCleanupModel = repository.needsCleanupModel
+    val remoteSpeech = repository.remoteSpeech
     val cleanupEnabled = repository.cleanupEnabled
     val systemAvailable = repository.systemAvailable
     val keyboardPrefs = repository.keyboardPrefs
