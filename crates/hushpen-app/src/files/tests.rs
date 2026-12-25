@@ -260,25 +260,24 @@ fn a_read_aloud_menu_floats_over_the_page_and_esc_closes_it(cx: &mut TestAppCont
     use gpui_kit::px;
 
     let (_fixture, handle) = read_aloud_window(cx);
-    for id in ["read.advanced.toggle", "read.format"] {
-        cx.update_window(handle, |_, window, cx| window.click(id, cx))
-            .unwrap();
-        frame(cx, handle);
-    }
-    let (row, option) = cx
+    cx.update_window(handle, |_, window, cx| window.click("read.model", cx))
+        .unwrap();
+    frame(cx, handle);
+    let (row, chosen, last) = cx
         .update_window(handle, |_, window, _| {
             (
-                window.find("read.format.row").bounds(),
-                window.find("read.format.option.0"),
+                window.find("read.model.row").bounds(),
+                window.find("read.model.option.kokoro"),
+                window.find("read.model.option.phonon"),
             )
         })
         .unwrap();
-    assert!(option.visible());
-    assert_eq!(option.selected(), Some(true));
+    assert!(chosen.visible() && last.visible());
+    assert_eq!(chosen.selected(), Some(true));
     assert!(
-        option.bounds().bottom() > row.top()
-            && option.bounds().bottom() <= px(space::WINDOW_HEIGHT - space::SM),
-        "the last row has no room under it, so the menu moves up into the window"
+        last.bounds().bottom() > row.top()
+            && last.bounds().bottom() <= px(space::WINDOW_HEIGHT - space::SM),
+        "the menu opens at its row and stays in the window"
     );
 
     cx.update_window(handle, |_, window, cx| window.press("escape", cx))
@@ -287,8 +286,8 @@ fn a_read_aloud_menu_floats_over_the_page_and_esc_closes_it(cx: &mut TestAppCont
     let (open, focused) = cx
         .update_window(handle, |_, window, _| {
             (
-                window.try_find("read.format.list").is_some(),
-                window.find("read.format").focused(),
+                window.try_find("read.model.list").is_some(),
+                window.find("read.model").focused(),
             )
         })
         .unwrap();

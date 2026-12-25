@@ -25,7 +25,7 @@ pub fn render(read: &Entity<ReadAloud>, cx: &mut App) -> impl IntoElement + use<
     let mut rows = voice_rows(palette, read, SCOPE, cx);
     rows.push(speed_row(palette, read, SCOPE, cx));
     let mut advanced = blend_rows(palette, read, SCOPE, cx);
-    advanced.push(format_row(palette, read, cx));
+    advanced.push(format_row(palette));
     let toggle = read.clone();
     let view = read.read(cx);
     let advanced = ui::advanced(
@@ -529,43 +529,13 @@ pub fn preview_row(
     )
 }
 
-fn format_row(palette: Palette, read: &Entity<ReadAloud>, cx: &App) -> AnyElement {
-    let view = read.read(cx);
-    let menu = (view.menu() == Some(Menu::Format)).then(|| {
-        let close = read.clone();
-        let choose = read.clone();
-        ui::Menu::new(hook::id(SCOPE, "format.list"), move |cx| {
-            close.update(cx, |read, cx| read.close_menu(cx))
-        })
-        .option(
-            hook::indexed(SCOPE, "format.option", 0),
-            "WAV",
-            Some("16-bit, 24 kHz, mono".to_owned()),
-            true,
-            &view.focus.options[0],
-            move |_, cx| {
-                // WAV is a format the setting takes.
-                let _ = choose.update(cx, |read, cx| read.set_format("wav", cx));
-            },
-        )
-    });
-    ui::labeled_row(
+fn format_row(palette: Palette) -> AnyElement {
+    ui::one_choice_row(
         palette,
-        hook::id(SCOPE, "format.row"),
+        hook::id(SCOPE, "format"),
         "Format",
-        Some("The file type Export Audio saves".to_owned()),
-        ui::pop_up(
-            palette,
-            ui::PopUp {
-                id: hook::id(SCOPE, "format"),
-                label: "Format",
-                current: view.format().to_uppercase(),
-                enabled: true,
-                focus: &view.focus.format,
-                menu,
-            },
-            toggle(read, Menu::Format),
-        ),
+        "The file type Export Audio saves: 16-bit, 24 kHz, mono",
+        "WAV",
     )
 }
 

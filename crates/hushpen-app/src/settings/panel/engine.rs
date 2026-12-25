@@ -110,14 +110,20 @@ pub fn idle_policy(page: &Page, cx: &mut App) -> AnyElement {
         .find(|(choice, ..)| *choice == policy)
         .copied()
         .unwrap_or(IDLE_CHOICES[0]);
+    if !Os::current().capabilities(false, false).page_out {
+        return crate::ui::one_choice_row(
+            page.palette,
+            super::settings_id("engine.idlePolicy"),
+            "When the model is not used",
+            detail,
+            label,
+        );
+    }
     let menu = page.picker_open("engine.idlePolicy", cx).then(|| {
         page.options(
             "engine.idlePolicy",
             IDLE_CHOICES
                 .iter()
-                .filter(|(choice, ..)| {
-                    *choice != Policy::PageOut || Os::current().capabilities(false, false).page_out
-                })
                 .map(|(choice, label, _)| {
                     (
                         choice.as_str().to_owned(),

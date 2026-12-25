@@ -374,7 +374,12 @@ fn the_output_mute_switch_and_idle_pickers_write_the_selected_values(cx: &mut Te
     let choices: &[&str] = if page_out {
         &["pageout", "unload"]
     } else {
-        &["unload"]
+        // Unload is the only rule there, so it is plain text and opens no menu.
+        assert_eq!(
+            label(cx, &shown, "settings.engine.idlePolicy").as_deref(),
+            Some("Unload")
+        );
+        &[]
     };
     for policy in choices {
         cx.update_window(shown.handle, |_, window, cx| {
