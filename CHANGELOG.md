@@ -88,8 +88,8 @@
   microphone off.
 - Keyboard vibration on iPhone has four settings: Off, Light, Medium, and Strong.
   Medium is the default and is softer than before.
-- The iPhone keyboard's tools and microphone button keep some room from the top
-  edge.
+- The iPhone keyboard's tools and microphone button have about as much room over
+  them as under them, also where iOS makes the keyboard taller.
 - The iPhone keyboard's keys sit closer to the globe, the space bar is empty as on
   Apple's keyboard, and the keys let the color behind them through.
 - The iPhone keyboard's microphone is blue when you can speak, and gray with a

@@ -9,12 +9,19 @@ final class KeyboardController: UIInputViewController {
     private var history = EditHistory()
     private var visible = false
     private var hostActive = true
-    /// A keyboard was still open when its app was left. The next one can load after iOS tells that the app is back.
-    private static var leftOpen = false
-    private var hostReturned = false
     /// The height iOS opens the keyboard with: the last one it had in this app, or Apple's in an app that has not shown it.
     private var openedAt: CGFloat?
     private var underStrip = false
+    /// This keyboard's app has loaded Apple's keyboard, as far as the signs go. See `KeyMetrics.hasStrip`.
+    private var loaded = false
+    /// The user has gone to another keyboard, so ours comes back in an app that has loaded that one.
+    private static let switchedKey = "switchedAway"
+    /// The app that came back to the front last. It can say so before its keyboard has opened again.
+    private static var returned: ObjectIdentifier?
+    private static let returns: any NSObjectProtocol = NotificationCenter.default.addObserver(forName: .NSExtensionHostDidBecomeActive, object: nil, queue: .main) { note in
+        let app = (note.object as? NSExtensionContext).map(ObjectIdentifier.init)
+        MainActor.assumeIsolated { returned = app }
+    }
     private var delivering = false
     private var insertion: (document: UUID?, text: String, context: String, replaced: String)?
     private var rescued: String?
@@ -70,6 +77,7 @@ final class KeyboardController: UIInputViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         model.controller = self
+        _ = Self.returns
         shareStatus()
         NotificationCenter.default.addObserver(self, selector: #selector(pauseHost), name: .NSExtensionHostWillResignActive, object: extensionContext)
         NotificationCenter.default.addObserver(self, selector: #selector(pauseHost), name: .NSExtensionHostDidEnterBackground, object: extensionContext)
@@ -109,7 +117,15 @@ final class KeyboardController: UIInputViewController {
         let screen = view.window?.windowScene?.screen.bounds.size ?? .zero
         let pad = traitCollection.userInterfaceIdiom == .pad
         var metrics = KeyMetrics.of(width: view.bounds.width, landscape: screen.width > screen.height, pad: pad)
-        metrics.underStrip = underStrip && !pad
+        // Until iOS has a height for a new keyboard, its window is as high as the screen.
+        if openedAt == nil, let opened = view.superview?.bounds.height, opened < screen.height * 0.8 {
+            openedAt = opened
+            loaded = loaded || UserDefaults.standard.bool(forKey: Self.switchedKey) || extensionContext.map(ObjectIdentifier.init) == Self.returned
+            UserDefaults.standard.removeObject(forKey: Self.switchedKey)
+            Self.returned = nil
+            underStrip = !pad && metrics.hasStrip(openedAt: opened, loaded: loaded)
+        }
+        metrics.underStrip = underStrip
         model.metrics = metrics
         model.insets = view.safeAreaInsets
     }
@@ -196,26 +212,21 @@ final class KeyboardController: UIInputViewController {
     }
 
     @objc private func resumeHost() {
-        // No pause came first, so this keyboard opened while the app was still on its way back.
-        if hostActive { hostReturned = true }
+        // No pause came first, so this keyboard opened while its app was still on the way back. iOS loads Apple's keyboard
+        // in an app that goes to the background with a keyboard open.
+        if hostActive, !loaded {
+            loaded = true
+            if let openedAt, !model.metrics.isPad, model.metrics.hasStrip(openedAt: openedAt, loaded: true) {
+                underStrip = true
+                view.setNeedsLayout()
+            }
+        }
         hostActive = true
-        findStrip()
         if viewIfLoaded?.window != nil { startRefreshing() }
-    }
-
-    /// iOS never tells about the strip, but it leaves two signs: see `KeyMetrics.hasStrip`.
-    private func findStrip() {
-        guard !underStrip, let openedAt, model.metrics.hasStrip(openedAt: openedAt, hostReturned: hostReturned) else { return }
-        underStrip = true
-        view.setNeedsLayout()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        openedAt = view.superview?.bounds.height
-        if Self.leftOpen { hostReturned = true }
-        Self.leftOpen = false
-        findStrip()
         // The strip's mic hint is our dictation control, so iOS must not draw its own below the keyboard. The flag
         // only reaches the system once the keyboard is attached to the field, so viewDidLoad is too early.
         hasDictationKey = true
@@ -230,7 +241,8 @@ final class KeyboardController: UIInputViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         visible = false
-        if !hostActive { Self.leftOpen = true }
+        // A field that is closed has no document any more. One that goes on with another keyboard has.
+        if hostActive, document != nil { UserDefaults.standard.set(true, forKey: Self.switchedKey) }
         motor.stop()
         model.keys.cancelAll()
         model.open(.keys)

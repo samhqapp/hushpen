@@ -160,51 +160,65 @@ final class FlowUITests: XCTestCase {
         }
     }
 
-    /// After a trip to another app iOS adds an empty strip over the keyboard. The bar makes up for it, so the keyboard
-    /// stays as tall as it was, its keys stay, and VoiceOver still finds the tools.
-    func testTheKeyboardKeepsItsHeightAfterAnotherApp() throws {
+    /// iOS adds an empty strip over the keyboard once its app has loaded Apple's own. The bar makes up for it, so the voice
+    /// pill always has about as much room over it as under it, from the first opening on.
+    func testTheToolsStandInTheMiddleOfTheirSpace() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "An iPad's bar never changes.")
         openEditor()
-        // The first opening after an install can be slow. A new start of the app has no strip either way.
-        editor.terminate()
-        openEditor()
-        let space = element("keyboard.space", in: editor), tools = element("keyboard.status", in: editor)
+        let space = element("keyboard.space", in: editor), pill = element("keyboard.mic", in: editor), key = element("keyboard.key.q", in: editor)
         func height() -> Double { Double(element("editor.keyboard", in: editor).label) ?? 0 }
-        XCTAssertTrue(space.waitForExistence(timeout: 10))
-        sleep(1)
-        let fresh = height(), bottom = space.frame.maxY
-        XCTAssertGreaterThan(fresh, 200)
-        attach(editor, name: "Without a strip", keep: true)
-        func check(_ name: String) {
-            XCTAssertTrue(space.waitForExistence(timeout: 10))
+        func open() { editor.textFields["editor.first"].tap() }
+        func close() { editor.typeText("\n"); sleep(1) }
+        func restart() { editor.terminate(); editor.launch(); _ = editor.textFields["editor.first"].waitForExistence(timeout: 10); open() }
+        var bottom: CGFloat?
+        func check(_ name: String, strip: Bool) {
+            XCTAssertTrue(space.waitForExistence(timeout: 10), name)
             sleep(1)
             attach(editor, name: name, keep: true)
-            XCTAssertEqual(height(), fresh, accuracy: 1.1, name)
-            XCTAssertEqual(space.frame.maxY, bottom, accuracy: 1, "\(name): iOS lost the place of the keys")
-            XCTAssertEqual(bottom - tools.frame.midY, 230, accuracy: 20, "\(name): iOS lost the place of the tools")
+            let over = pill.frame.midY - 17 - (editor.frame.maxY - height()), under = key.frame.minY - pill.frame.midY - 17
+            XCTAssertEqual(over, under, accuracy: 2, "\(name): the pill is off balance")
+            XCTAssertEqual(over, strip ? 17 : 12, accuracy: 1.5, "\(name): the space over the pill")
+            XCTAssertEqual(space.frame.maxY, bottom ?? space.frame.maxY, accuracy: 1, "\(name): the keys have moved")
+            bottom = space.frame.maxY
         }
-        element("keyboard.key.h", in: editor).tap()
-        check("With text")
-        element("keyboard.backspace", in: editor).tap()
-        check("Empty again")
+        // The first opening after an install can be slow. A new start of the app has no strip either way.
+        restart()
+        check("First opening", strip: false)
+        close(); open()
+        check("Opened again", strip: false)
+        element("keyboard.emoji", in: editor).tap()
+        element("keyboard.search", in: editor).tap()
+        close(); open()
+        check("Closed during a search", strip: false)
+        close()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        sleep(1); open(); sleep(1); close()
+        XCUIDevice.shared.orientation = .portrait
+        sleep(1); open()
+        check("Closed sideways", strip: false)
+
         startFromKeyboard()
         editor.activate()
-        check("Listening, back from the app")
+        XCTAssertTrue(element("keyboard.cancel", in: editor).waitForExistence(timeout: 10))
         element("keyboard.cancel", in: editor).tap()
-        check("Back from the app")
-        for round in 1...2 {
-            phone.activate()
-            sleep(1)
-            editor.activate()
-            check("With a strip \(round)")
-        }
-        element("keyboard.key.h", in: editor).tap()
-        check("With a strip and text")
+        check("Back from the app", strip: true)
+        close(); open()
+        check("Back from the app, opened again", strip: true)
         editor.textFields["editor.second"].tap()
-        check("In another field")
-        editor.terminate()
-        openEditor()
-        check("The app has started again")
+        check("In another field", strip: true)
+
+        restart()
+        check("The app has started again", strip: false)
+        pick("English")
+        XCTAssertTrue(space.waitForNonExistence(timeout: 10))
+        pick("Hushpen")
+        check("After Apple's keyboard", strip: true)
+        pick("English")
+        XCTAssertTrue(space.waitForNonExistence(timeout: 10))
+        restart()
+        pick("Hushpen")
+        check("First opening after Apple's keyboard", strip: true)
     }
 
     /// Apple's rows are 40 points apart there, so more of the text stays in sight.
@@ -533,17 +547,25 @@ final class FlowUITests: XCTestCase {
     }
 
     private func useKeyboard() {
-        // Our own keys have the same labels, and names that begin with "keyboard.".
-        let globe = editor.buttons.matching(NSPredicate(format: "(label == %@ OR label BEGINSWITH[c] %@) AND NOT identifier BEGINSWITH %@", "Emoji", "Next keyboard", "keyboard.")).firstMatch
         // Without a globe our own keyboard is on its way: its first start after an install can take longer than 2 s.
-        if !element("keyboard.status", in: editor).waitForExistence(timeout: 2), globe.waitForExistence(timeout: 5) {
-            globe.press(forDuration: 1)
-            attach(editor, name: "Keyboard picker")
-            let keyboard = editor.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Hushpen")).firstMatch
-            XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
-            keyboard.tap()
-        }
+        if !element("keyboard.status", in: editor).waitForExistence(timeout: 2), globe.waitForExistence(timeout: 5) { pick("Hushpen") }
         XCTAssertTrue(element("keyboard.status", in: editor).waitForExistence(timeout: 15))
+    }
+
+    /// Our own keys have the same labels, and names that begin with "keyboard.".
+    private var globe: XCUIElement {
+        editor.buttons.matching(NSPredicate(format: "(label == %@ OR label BEGINSWITH[c] %@) AND NOT identifier BEGINSWITH %@", "Emoji", "Next keyboard", "keyboard.")).firstMatch
+    }
+
+    private func pick(_ name: String) {
+        XCTAssertTrue(globe.waitForExistence(timeout: 5))
+        globe.press(forDuration: 1)
+        attach(editor, name: "Keyboard picker")
+        let keyboard = editor.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+        keyboard.tap()
+        // Apple's keyboard can show its introduction first.
+        if name != "Hushpen", editor.buttons["Continue"].waitForExistence(timeout: 2) { editor.buttons["Continue"].tap() }
     }
 
     private func enableKeyboard(access wanted: Bool) {

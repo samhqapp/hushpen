@@ -75,31 +75,49 @@ final class KeyboardLayoutTests: XCTestCase {
             XCTAssertEqual(m.tool, m.bar - m.barTop - m.barFoot, screen.name)
             XCTAssertGreaterThanOrEqual(m.tool, 40, screen.name)
             XCTAssertGreaterThanOrEqual(over, 7, "\(screen.name): the pill sticks to the top edge")
-            XCTAssertLessThanOrEqual(over, 11, "\(screen.name): a dead gap over the tools")
+            XCTAssertLessThanOrEqual(over, 12, "\(screen.name): a dead gap over the tools")
             if !m.isPad { XCTAssertEqual(over, under, accuracy: 1.5, "\(screen.name): the pill is off balance") }
         }
         let phone = KeyMetrics.of(width: 390, landscape: false, pad: false)
-        XCTAssertEqual(phone.barTop, 8)
-        XCTAssertEqual(phone.bar, 52)
+        XCTAssertEqual(phone.barTop, 9)
+        XCTAssertEqual(phone.bar, 53)
     }
 
-    /// After a trip to another app iOS puts 17 points over the keyboard. The bar gives them back, and the keys stay.
-    func testTheBarMakesUpForTheStrip() {
+    /// iOS can put 17 points over the keyboard, which it cannot take away. The voice pill then has as much under it.
+    func testTheToolsStandInTheMiddleUnderTheStrip() {
+        for width in [390.0, 402, 440] {
+            var m = KeyMetrics.of(width: width, landscape: false, pad: false)
+            m.underStrip = true
+            XCTAssertGreaterThanOrEqual(m.tool, 34, "the voice pill fits")
+            let over = KeyMetrics.strip + m.barTop + (m.tool - 34) / 2, under = m.barFoot + (m.tool - 34) / 2 + m.rowGap / 2
+            XCTAssertEqual(over, under, accuracy: 0.01, "\(width)")
+        }
+    }
+
+    /// iOS never tells about the strip, but the height a keyboard opens with does.
+    func testTheOpeningHeightTellsOfTheStrip() {
         for width in [390.0, 402, 440] {
             let plain = KeyMetrics.of(width: width, landscape: false, pad: false)
             var low = plain
             low.underStrip = true
-            XCTAssertEqual(low.height + 17, plain.height, accuracy: 1)
-            XCTAssertGreaterThanOrEqual(low.tool, 34, "the voice pill fits")
-            // Back from another app, then opened again there.
-            XCTAssertTrue(plain.hasStrip(openedAt: plain.height, hostReturned: true))
-            XCTAssertTrue(plain.hasStrip(openedAt: low.height, hostReturned: false))
-            // An app that has just started, and one that was not left with the keyboard open.
-            XCTAssertFalse(plain.hasStrip(openedAt: plain.keysHeight, hostReturned: true))
-            XCTAssertFalse(plain.hasStrip(openedAt: plain.height, hostReturned: false))
+            XCTAssertFalse(plain.hasStrip(openedAt: plain.keysHeight), "an app that has shown no keyboard yet")
+            XCTAssertFalse(plain.hasStrip(openedAt: plain.keysHeight + 17), "the same, with Apple's keyboard loaded")
+            XCTAssertTrue(plain.hasStrip(openedAt: plain.keysHeight + 10), "an app that has shown Apple's keyboard")
+            for metrics in [plain, low] {
+                XCTAssertFalse(metrics.hasStrip(openedAt: plain.height + 0.17), "opened again, on whole pixels")
+                XCTAssertTrue(metrics.hasStrip(openedAt: plain.height + 0.17, loaded: true), "back from another app or keyboard")
+                XCTAssertTrue(metrics.hasStrip(openedAt: low.height))
+            }
+            for old in [263.67, 247.67] where width == 390 { XCTAssertTrue(plain.hasStrip(openedAt: old), "left by version 2.5.0 (8)") }
+            // An app that has just started has no strip, whatever happened elsewhere.
+            XCTAssertFalse(plain.hasStrip(openedAt: plain.keysHeight, loaded: true))
         }
-        let pad = KeyMetrics.of(width: 834, landscape: false, pad: true)
-        XCTAssertFalse(pad.hasStrip(openedAt: pad.height, hostReturned: true))
+        // The strip shows only upright, but a keyboard that opened sideways can be turned.
+        let wide = KeyMetrics.of(width: 694, landscape: true, pad: false)
+        XCTAssertFalse(wide.hasStrip(openedAt: 160))
+        XCTAssertTrue(wide.hasStrip(openedAt: 177))
+        XCTAssertFalse(wide.hasStrip(openedAt: wide.height))
+        XCTAssertFalse(KeyMetrics.of(width: 834, landscape: false, pad: true).hasStrip(openedAt: 300, loaded: true))
     }
 
     /// iOS leaves about 31 points between an iPhone's last keys and its globe, so the keys add none of their own. The

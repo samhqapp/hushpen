@@ -61,6 +61,8 @@ struct KeyMetrics: Equatable, Sendable {
     /// iOS has put its empty strip over the keyboard, so the bar is lower by about as much.
     var underStrip = false
 
+    static let strip: CGFloat = 17
+
     var isPad: Bool { ![.phone, .phoneWide].contains(board) }
     /// Letters grow over a finger on an iPhone only.
     var showsCallouts: Bool { !isPad }
@@ -68,17 +70,18 @@ struct KeyMetrics: Equatable, Sendable {
     var keysHeight: CGFloat { row * CGFloat(rows) }
     var height: CGFloat { bar + keysHeight + bottom }
 
-    /// Whether iOS has its strip over a keyboard that opens at this height.
-    /// shortcut: a strip that came from Apple's own keyboard stays unseen until the app is left once. Remove all of this
-    /// when iOS no longer adds the strip (FB21449121).
-    func hasStrip(openedAt height: CGFloat, hostReturned: Bool) -> Bool {
-        guard !isPad else { return false }
-        // The app was left with this keyboard open. An app that is only starting opens it at the height of Apple's keys.
-        if hostReturned, height > keysHeight + 10 { return true }
-        // The low bar was needed in this app before, and the strip stays until the app quits.
-        var low = self
-        low.underStrip = true
-        return board == .phone && abs(height - low.height) < 1
+    /// Whether iOS has its strip over a keyboard that opens at this height. iOS opens a keyboard at the height that one had
+    /// before in the same app. An app that has shown none yet uses four plain rows. With Apple's keyboard loaded it adds the
+    /// strip's height to them, but upright the strip itself is not there yet. Any other height than our own means the strip:
+    /// Apple's keyboard, our lower bar, or an older version of this keyboard. At our own height only `loaded` tells: the
+    /// app is known to have loaded Apple's keyboard since.
+    func hasStrip(openedAt height: CGFloat, loaded: Bool = false) -> Bool {
+        guard !isPad, abs(height - keysHeight) > 2.5 else { return false }
+        if abs(height - keysHeight - Self.strip) < 2.5 { return board == .phoneWide }
+        if loaded { return true }
+        var plain = self
+        plain.underStrip = false
+        return board == .phone && abs(height - plain.height) > 0.5
     }
 
     /// The room between the top edge and the tools of an iPhone, which shows nothing of its own up there. An iPad's
@@ -87,19 +90,22 @@ struct KeyMetrics: Equatable, Sendable {
     /// view of that app, so no keyboard can remove it or draw in it (FB21449121). The bar makes up for it instead.
     var barTop: CGFloat {
         switch board {
-        case .phone: underStrip ? 0 : 8
+        case .phone: underStrip ? 0 : 9
         case .phoneWide: 4
         default: 0
         }
     }
     /// The space under the tools.
-    var barFoot: CGFloat { board == .phone && !underStrip ? 4 : 0 }
+    var barFoot: CGFloat {
+        guard board == .phone else { return 0 }
+        return underStrip ? Self.strip - rowGap / 2 : 4
+    }
     /// The height of a tool. One that reaches over the top edge gets a wrong place on the screen, so VoiceOver misses it.
     var tool: CGFloat { bar - barTop - barFoot }
     /// The bar over the keys: the suggestions and the voice pill.
     var bar: CGFloat {
         switch board {
-        case .phone: underStrip ? 36 : 52
+        case .phone: underStrip ? 34 + barFoot : 53
         case .phoneWide: 44
         default: 52
         }
