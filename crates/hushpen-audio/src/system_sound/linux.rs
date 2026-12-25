@@ -5,12 +5,18 @@ use super::Scope;
 use crate::capture::{Msg, Source};
 use crate::error::CaptureError;
 use hushpen_core::meeting::pipewire::{self, Graph};
-use pulseaudio::{Client, RecordStream, protocol};
+use pulseaudio::{Client, ClientError, RecordStream, protocol};
 use std::ffi::CString;
 use std::io::Read as _;
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::pin::pin;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
+use std::task::{Context, Poll, Wake, Waker};
+use std::thread::Thread;
 use std::time::{Duration, Instant};
 
 const RATE: u32 = 48_000;
@@ -22,6 +28,8 @@ const WAIT: Duration = Duration::from_millis(100);
 const POLL: Duration = Duration::from_secs(1);
 /// A wedged PipeWire daemon must never block stop/quit indefinitely.
 const PW_DUMP_TIMEOUT: Duration = Duration::from_secs(2);
+/// The same for each answer of the PulseAudio server.
+const SERVER_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(super) fn supported() -> bool {
     true
@@ -115,6 +123,43 @@ fn look(program: Option<u32>) -> Option<Want> {
     want(&pipewire::read(&bytes)?, program, is_under)
 }
 
+/// Connects to the server at `path`. The handshake reads the socket on this thread, so the
+/// socket gets the limit.
+fn connect(path: &Path) -> Result<Client, CaptureError> {
+    let socket = UnixStream::connect(path).map_err(failed)?;
+    socket
+        .set_read_timeout(Some(SERVER_TIMEOUT))
+        .map_err(failed)?;
+    let cookie = pulseaudio::cookie_path_from_env().and_then(|path| std::fs::read(path).ok());
+    Client::new_unix(c"hushpen-meeting", socket, cookie).map_err(failed)
+}
+
+/// Waits for an answer of the server until `stop` or the limit.
+fn answer<T>(
+    future: impl Future<Output = Result<T, ClientError>>,
+    stop: &AtomicBool,
+) -> Result<T, CaptureError> {
+    struct Unpark(Thread);
+    impl Wake for Unpark {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+    let waker = Waker::from(Arc::new(Unpark(std::thread::current())));
+    let mut context = Context::from_waker(&waker);
+    let mut future = pin!(future);
+    let until = Instant::now() + SERVER_TIMEOUT;
+    loop {
+        if let Poll::Ready(answer) = future.as_mut().poll(&mut context) {
+            return answer.map_err(failed);
+        }
+        if stop.load(Ordering::SeqCst) || Instant::now() >= until {
+            return Err(failed("the sound server gave no answer"));
+        }
+        std::thread::park_timeout(WAIT);
+    }
+}
+
 struct Stream {
     stream: RecordStream,
     /// The stream ends with its connection.
@@ -122,8 +167,10 @@ struct Stream {
 }
 
 impl Stream {
-    fn open(want: &Want, tx: &Sender<Msg>) -> Result<Self, CaptureError> {
-        let client = Client::from_env(c"hushpen-meeting").map_err(failed)?;
+    fn open(want: &Want, tx: &Sender<Msg>, stop: &AtomicBool) -> Result<Self, CaptureError> {
+        let path = pulseaudio::socket_path_from_env()
+            .ok_or_else(|| failed("there is no PulseAudio server"))?;
+        let client = connect(&path)?;
         let monitor = CString::new(format!("{}.monitor", want.sink)).map_err(failed)?;
         let params = protocol::RecordStreamParams {
             sample_spec: protocol::SampleSpec {
@@ -160,8 +207,7 @@ impl Stream {
                 at: Instant::now(),
             });
         };
-        let stream = futures::executor::block_on(client.create_record_stream(params, heard))
-            .map_err(failed)?;
+        let stream = answer(client.create_record_stream(params, heard), stop)?;
         Ok(Self {
             stream,
             _client: client,
@@ -169,8 +215,8 @@ impl Stream {
     }
 
     /// Whether the server still knows the stream.
-    fn alive(&self) -> bool {
-        futures::executor::block_on(self.stream.timing_info()).is_ok()
+    fn alive(&self, stop: &AtomicBool) -> bool {
+        answer(self.stream.timing_info(), stop).is_ok()
     }
 }
 
@@ -183,7 +229,7 @@ pub(super) fn record(
 ) -> Result<(), CaptureError> {
     let mut wanted = look(program)
         .ok_or_else(|| failed("this computer needs PipeWire with pw-dump and an output"))?;
-    let mut stream = Some(Stream::open(&wanted, tx)?);
+    let mut stream = Some(Stream::open(&wanted, tx, stop)?);
     let _ = opened.send(Ok(match (program, wanted.stream) {
         (Some(id), Some(_)) => Scope::Program(id),
         _ => Scope::Computer,
@@ -197,9 +243,13 @@ pub(super) fn record(
         next_poll = Instant::now() + POLL;
         // No answer, such as while the sound server restarts: the file gets silence.
         let Some(now) = look(program) else { continue };
-        if now != wanted || !stream.as_ref().is_some_and(Stream::alive) {
+        if now != wanted || !stream.as_ref().is_some_and(|stream| stream.alive(stop)) {
             drop(stream.take());
-            stream = Stream::open(&now, tx)
+            // The call can end while the server is slow or the output changes.
+            if stop.load(Ordering::SeqCst) {
+                break;
+            }
+            stream = Stream::open(&now, tx, stop)
                 .map_err(|error| log::info!("the computer's sound opens again later: {error}"))
                 .ok();
             wanted = now;
@@ -238,6 +288,24 @@ mod tests {
         let parent = std::os::unix::process::parent_id();
         assert!(is_under(own, own) && is_under(own, parent));
         assert!(!is_under(parent, own));
+    }
+
+    #[test]
+    fn a_server_that_never_answers_does_not_hold_the_recording() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("native");
+        // It takes the connection and stays silent, as a hung server does.
+        let _server = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let started = Instant::now();
+        assert!(connect(&path).is_err());
+        let (go, stop) = (AtomicBool::new(false), AtomicBool::new(true));
+        assert!(answer(std::future::pending::<Result<(), _>>(), &go).is_err());
+        assert!(started.elapsed() < 3 * SERVER_TIMEOUT);
+
+        let started = Instant::now();
+        assert!(answer(std::future::pending::<Result<(), _>>(), &stop).is_err());
+        assert!(started.elapsed() < SERVER_TIMEOUT / 2, "a stop ends it");
+        assert_eq!(answer(std::future::ready(Ok(7)), &stop).unwrap(), 7);
     }
 
     #[test]
