@@ -9,7 +9,7 @@ struct KeyboardView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Bar(model: model).padding(.bottom, model.metrics.barFoot).frame(height: model.metrics.bar)
+            Bar(model: model).padding(.top, model.metrics.barTop).padding(.bottom, model.metrics.barFoot).frame(height: model.metrics.bar)
             if model.query != nil {
                 SearchResults(model: model).frame(height: model.resultsHeight)
             }
