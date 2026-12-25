@@ -197,7 +197,7 @@ class ScreenViewModelsTest {
         assertEquals("Storage full", model.notice.value)
     }
 
-    private class FakeModels : ModelsData {
+    internal class FakeModels : ModelsData {
         override val models = MutableStateFlow<List<Model>>(emptyList())
         override val selectedModel = MutableStateFlow("base-q5_1")
         override val selectedCleanupModel = MutableStateFlow("s1-mini")
@@ -217,7 +217,7 @@ class ScreenViewModelsTest {
         override fun details(id: String) = null
     }
 
-    private class FakeDownloads : DownloadControl {
+    internal class FakeDownloads : DownloadControl {
         override val status = MutableStateFlow(DownloadStatus())
         val actions = mutableListOf<String>()
         override fun start(id: String) {
@@ -228,7 +228,7 @@ class ScreenViewModelsTest {
         override fun dismiss() { status.value = status.value.copy(failure = null) }
     }
 
-    private class FakeSettings : SettingsData {
+    internal class FakeSettings : SettingsData {
         override val cleanupEnabled = MutableStateFlow(false)
         override val systemAvailable = MutableStateFlow(false)
         override val keyboardPrefs = MutableStateFlow(KeyboardPrefs())

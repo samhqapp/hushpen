@@ -110,9 +110,11 @@ private class Ring(val name: String, val color: Color, val value: String, val go
 
 private fun part(value: Double, goal: Double?) = if (goal != null && goal > 0) value / goal else if (value > 0) 1.0 else 0.0
 
+/** With [onStats] it stands on Home, says which period it counts and opens Stats. */
 @Composable
-private fun Rings(summary: StatsSummary, modifier: Modifier) = Card(modifier) {
+internal fun Rings(summary: StatsSummary, modifier: Modifier, onStats: (() -> Unit)? = null) = Card(modifier, onStats) {
     val ios = LocalIos.current
+    if (onStats != null) CardHeader(R.drawable.f7_chart_bar_fill, "This Week", Modifier.padding(bottom = 14.dp), trailing = "Stats")
     val usual = summary.usual
     val (saved, unit) = durationParts(summary.savedSeconds)
     val savedGoal = usual?.let { durationParts(it.savedSeconds) }

@@ -17,6 +17,7 @@ import com.mandalsuraj.hushpen.DownloadState
 import com.mandalsuraj.hushpen.MainActivity
 import com.mandalsuraj.hushpen.PhoneApplication
 import com.mandalsuraj.hushpen.R
+import com.mandalsuraj.hushpen.SPEAKER_LABELS
 import com.mandalsuraj.hushpen.screens.sizeLabel
 import com.mandalsuraj.hushpen.ui.readable
 import kotlinx.coroutines.CoroutineScope
@@ -76,8 +77,10 @@ class DownloadService : Service() {
         }
     }
 
+    private fun nameOf(id: String) = if (id == SPEAKER_LABELS) "Speaker labels" else app.repository.models.value.firstOrNull { it.id == id }?.name ?: id
+
     private fun failed(failure: DownloadFailure) {
-        val name = app.repository.models.value.firstOrNull { it.id == failure.modelId }?.name ?: failure.modelId
+        val name = nameOf(failure.modelId)
         getSystemService(NotificationManager::class.java).notify(
             FAILED,
             Notification.Builder(this, CHANNEL)
@@ -118,7 +121,7 @@ class DownloadService : Service() {
     }
 
     private fun notification(status: DownloadStatus, bytes: DownloadState): Notification {
-        val name = status.modelId?.let { id -> app.repository.models.value.firstOrNull { it.id == id }?.name ?: id } ?: "model"
+        val name = status.modelId?.let(::nameOf) ?: "model"
         val total = bytes.total.toLong()
         val done = bytes.done.toLong()
         val text = when {

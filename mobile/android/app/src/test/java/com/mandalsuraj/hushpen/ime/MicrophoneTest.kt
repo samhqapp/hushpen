@@ -25,6 +25,15 @@ class MicrophoneTest {
     private fun pcm(vararg samples: Int) = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
         .apply { samples.forEach { putShort(it.toShort()) } }.array()
 
+    @Test fun onlyALongRunOfZerosIsNoSound() {
+        val piece = ByteArray(1_280)
+        val silence = Silence()
+        repeat(37) { assertEquals("after ${(it + 1) * 40} ms", false, silence.hears(piece, piece.size)) }
+        assertEquals(true, silence.hears(piece, piece.size))
+        assertEquals("a quiet room is not zero", false, silence.hears(pcm(0, 1, 0), 6))
+        assertEquals(false, silence.hears(piece, piece.size))
+    }
+
     @Test fun loudnessReadsSignedSamples() {
         assertEquals(0f, Microphone.loudness(pcm(0, 0, 0), 6), 0f)
         assertEquals(0f, Microphone.loudness(ByteArray(0), 0), 0f)

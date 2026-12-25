@@ -5,6 +5,8 @@ and Kotlin bindings. It installs the four Rust targets and pinned `cargo-ndk`
 when missing. Android requires NDK 28.2.13676358 under `ANDROID_HOME`.
 iOS requires Xcode on the Mac. The `android`, `ios`, and `bindings` arguments
 build one part. Use `check` to check the toolchains.
+On Windows run it in Git Bash, for `android` and `bindings`, with
+`CARGO_TARGET_DIR` as a path such as `/c/data/hushpen/target`.
 
 Outputs live under `$CARGO_TARGET_DIR/mobile`: Android libraries in
 `android/jniLibs`, Swift and Kotlin in `bindings`, and the device/simulator
@@ -82,6 +84,28 @@ that the whole model file is in memory: the core reads it in before it answers,
 so the first dictation does not wait for the storage. The model stays loaded
 for the chosen minutes after the keyboard closes and is released at once on low
 memory.
+
+Notes (`notes/`) are recordings of up to two hours: a thought, or a meeting. The
+app writes a note to its database before the first sound, records in a
+microphone foreground service, and turns one recording after the other into
+text. A recording that was cut off is picked up at the next start. Notes are
+also offered from the dictations that read like one, such as "remind me to"
+(`NoteFinder.kt`: rules on the device, English only). Nothing becomes a note
+without a tap on Keep.
+
+Speaker labels need one more model, which the person gets from a meeting's page:
+NVIDIA Nemotron 3 Diarization (109 MB), which tells up to 8 voices apart. It runs
+in transcribe.cpp, a library of its own that `build-core.sh` builds from a pinned
+commit and the core opens when it is needed (`crates/hushpen-tts/src/diarize.rs`).
+The recording is heard as a stream, so its length does not change the memory it
+needs. The model misses some short and quiet speech, so the words between two
+turns go to the person who spoke before (`notes/SpeakerStretches.kt`). Without
+the model a meeting is plain text. `crates/hushpen-tts/tests/speakers.rs` runs the
+real model.
+
+`ScreensTest` lays out and draws Home, the notes and the first launch on the
+build machine: phone, tablet, Light, Dark, and large text. The pictures are in
+`app/outputs/screens` of the build folder.
 
 The GIF search asks KLIPY from the phone, through Rust
 (`crates/hushpen-mobile/src/gifs.rs`). Set `HUSHPEN_KLIPY_KEY` to an app key

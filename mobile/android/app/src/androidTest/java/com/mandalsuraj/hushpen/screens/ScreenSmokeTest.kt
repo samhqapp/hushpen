@@ -46,14 +46,20 @@ import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.platform.app.InstrumentationRegistry
 import com.mandalsuraj.hushpen.MainActivity
 import com.mandalsuraj.hushpen.download.DownloadService
+import com.mandalsuraj.hushpen.skipTheFirstLaunch
 import com.mandalsuraj.hushpen.ui.BarRow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.BeforeClass
 import org.junit.Rule
 import org.junit.Test
 
 /** The app's pages on a phone: the tabs, the way back, and the pages other parts of Android open. */
 class ScreenSmokeTest {
+    companion object {
+        @BeforeClass @JvmStatic fun before() = skipTheFirstLaunch()
+    }
+
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
     private fun tab(name: String) = compose.onNode(hasText(name) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))

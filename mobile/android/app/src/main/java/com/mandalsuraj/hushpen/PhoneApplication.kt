@@ -8,6 +8,14 @@ import java.net.URL
 import java.net.URLConnection
 import java.net.URLStreamHandler
 import com.mandalsuraj.hushpen.download.Downloads
+import com.mandalsuraj.hushpen.notes.NoteStore
+import com.mandalsuraj.hushpen.notes.Notes
+import com.mandalsuraj.hushpen.notes.PhoneMicrophone
+import com.mandalsuraj.hushpen.notes.RecordingService
+import com.mandalsuraj.hushpen.notes.RepositorySpeech
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 /** What the compiler may use in the faster library (armv8.2-a with dot product and half precision, see mobile/build-core.sh). */
 private val Arm82 = setOf("atomics", "crc32", "asimdrdm", "fphp", "asimdhp", "asimddp")
@@ -34,4 +42,10 @@ class PhoneApplication : Application() {
 
     val repository by lazy { PhoneRepository(this) }
     val downloads by lazy { Downloads(this) }
+
+    /** For work that goes on when its page is closed. */
+    val background = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val notes by lazy {
+        Notes(NoteStore(this), RepositorySpeech(repository), PhoneMicrophone(this, repository), background, onRecording = { RecordingService.follow(this, it) })
+    }
 }

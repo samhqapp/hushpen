@@ -173,6 +173,15 @@ pub const SECTIONS: &[Section] = &[
         texts: &[APACHE],
     },
     Section {
+        id: "speaker-models",
+        title: "Speaker label model",
+        note: "The model the phone app downloads on request to tell the voices of a meeting apart: Nemotron 3 Diarization by NVIDIA (https://huggingface.co/nvidia/Nemotron-3-Diarization), OpenMDW License Agreement 1.1, in the Q8_0 conversion by handy-computer. It runs in transcribe.cpp (https://github.com/handy-computer/transcribe.cpp), MIT license. The runtime license, the converter's notice, and the model license follow.",
+        texts: &[
+            "packaging/licenses/manual/mit-transcribe-cpp.txt",
+            "packaging/licenses/manual/nemotron-3-diarization.txt",
+        ],
+    },
+    Section {
         id: "misaki",
         title: "misaki",
         note: "English text-to-phoneme rules the hushpen-tts voice worker ports to Rust, and the American and British pronunciation lexicons it bundles (us_gold, us_silver, gb_gold, gb_silver): misaki 0.9.4 by hexgrad, https://github.com/hexgrad/misaki. Apache License 2.0.",
@@ -313,7 +322,7 @@ mod tests {
     fn section_ids_are_unique() {
         let ids: BTreeSet<_> = SECTIONS.iter().map(|s| s.id).collect();
         assert_eq!(ids.len(), SECTIONS.len());
-        assert_eq!(SECTIONS.len(), 25);
+        assert_eq!(SECTIONS.len(), 26);
         assert!(ids.contains("g2p-model"));
         assert!(ids.contains("permissionflow"));
     }
