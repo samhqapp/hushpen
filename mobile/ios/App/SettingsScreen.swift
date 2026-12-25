@@ -18,7 +18,6 @@ struct SettingsScreen: View {
     @AppStorage("typingSpeed") private var typingSpeed = 40
     @AppStorage("keepHistoryDays") private var keepDays = 0
     @AppStorage(KeyboardSetting.leftHandedKey, store: KeyboardSetting.defaults) private var leftHanded = false
-    @AppStorage(KeyboardSetting.hapticsKey, store: KeyboardSetting.defaults) private var haptics = true
     @State private var clearing = false
     /// A shorter time for the history that waits for a yes.
     @State private var shorter: Int?
@@ -149,18 +148,18 @@ struct SettingsScreen: View {
                 .containerValue(\.words, "Keep microphone ready background session")
         }
         Section {
+            // An iPad has no motor.
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                VibrationPicker()
+                    .padding(.vertical, 4)
+                    .containerValue(\.words, "Vibration haptics strength intensity")
+            }
             Toggle(isOn: $suggestions) { RowTitle(title: "Suggestions", symbol: "text.bubble") }
                 .accessibilityIdentifier("settings.suggestions")
                 .containerValue(\.words, "Suggestions predictive words")
             Toggle(isOn: $correction) { RowTitle(title: "Auto-Correction", symbol: "textformat.abc.dottedunderline") }
                 .accessibilityIdentifier("settings.correction")
                 .containerValue(\.words, "Auto-Correction autocorrect spelling")
-            // An iPad has no motor.
-            if UIDevice.current.userInterfaceIdiom == .phone {
-                Toggle(isOn: $haptics) { RowTitle(title: "Vibration", symbol: "iphone.radiowaves.left.and.right") }
-                    .accessibilityIdentifier("settings.haptics")
-                    .containerValue(\.words, "Vibration haptics")
-            }
             Toggle(isOn: $leftHanded) { RowTitle(title: "Left-handed keyboard", symbol: "hand.point.left") }
                 .accessibilityIdentifier("settings.leftHanded")
                 .containerValue(\.words, "Left-handed")

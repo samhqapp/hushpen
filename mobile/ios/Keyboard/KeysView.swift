@@ -241,7 +241,7 @@ private struct GlobeTouch: UIViewRepresentable {
         button.accessibilityIdentifier = "keyboard.next"
         if let controller {
             button.addTarget(controller, action: #selector(UIInputViewController.handleInputModeList(from:with:)), for: .allTouchEvents)
-            button.addAction(UIAction { [weak controller] _ in controller?.keyFeedback(strong: true) }, for: .touchDown)
+            button.addAction(UIAction { [weak controller] _ in controller?.keyFeedback(.modifier) }, for: .touchDown)
         }
         return button
     }

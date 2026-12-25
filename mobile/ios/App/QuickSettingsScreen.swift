@@ -10,7 +10,6 @@ struct QuickSettingsScreen: View {
     @AppStorage(KeyboardSetting.suggestionsKey, store: KeyboardSetting.defaults) private var suggestions = true
     @AppStorage(KeyboardSetting.correctionKey, store: KeyboardSetting.defaults) private var correction = true
     @AppStorage(KeyboardSetting.leftHandedKey, store: KeyboardSetting.defaults) private var leftHanded = false
-    @AppStorage(KeyboardSetting.hapticsKey, store: KeyboardSetting.defaults) private var haptics = true
     @AppStorage(NotesModel.findNotesKey) private var findNotes = true
     @Environment(\.dismiss) private var dismiss
 
@@ -37,13 +36,11 @@ struct QuickSettingsScreen: View {
                         .buttonStyle(CardPress())
                         .accessibilityIdentifier("quick.fullAccess")
                     }
+                    // An iPad has no motor.
+                    if UIDevice.current.userInterfaceIdiom == .phone { VibrationPicker().card() }
                     LazyVGrid(columns: Self.columns, spacing: 12) {
                         Tile(title: "Suggestions", symbol: "text.bubble", id: "suggestions", isOn: $suggestions)
                         Tile(title: "Auto-Correction", symbol: "textformat.abc.dottedunderline", id: "correction", isOn: $correction)
-                        // An iPad has no motor.
-                        if UIDevice.current.userInterfaceIdiom == .phone {
-                            Tile(title: "Vibration", symbol: "iphone.radiowaves.left.and.right", id: "haptics", isOn: $haptics)
-                        }
                         Tile(title: "Left-handed keyboard", symbol: "hand.point.left", id: "leftHanded", isOn: $leftHanded)
                     }
                 }
@@ -94,6 +91,23 @@ private struct Tile: View {
         .accessibilityAddTraits(.isToggle)
         .accessibilityAction { isOn.toggle() }
         .accessibilityIdentifier("quick.\(id)")
+    }
+}
+
+/// How hard the keys of the keyboard tap.
+struct VibrationPicker: View {
+    @AppStorage(KeyboardSetting.hapticsKey, store: KeyboardSetting.defaults) private var strength = KeyboardSetting.haptics
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            RowTitle(title: "Vibration", symbol: "iphone.radiowaves.left.and.right")
+            Picker("Vibration", selection: $strength) {
+                ForEach(HapticStrength.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .accessibilityIdentifier("settings.haptics")
+        }
     }
 }
 

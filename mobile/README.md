@@ -290,6 +290,7 @@ time again. The session mixes with other apps and allows vibration; without that
 iOS mutes the vibration of every keyboard while a microphone is open.
 The keyboard vibrates through Core Haptics (`Keyboard/KeyHaptics.swift`), because
 iOS 27.3 drops the `UIFeedbackGenerator` taps of a keyboard extension on an iPhone.
+The strength of each kind of key is in `Shared/HapticStrength.swift`.
 ActivityKit lifecycle logic
 tracks the active flow and ends at completion, cancellation, failure, or expiry.
 The embedded ActivityConfiguration widget defines its display. Display on a
