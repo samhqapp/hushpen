@@ -32,6 +32,7 @@ use hushpen_core::meeting::script::{Line, Script, of_call, of_room};
 use hushpen_core::meeting::{
     self as rules, Detector, Effect, Mode, Moment, Probe, Prompter, Reply, Snapshot, StopReason,
 };
+use hushpen_core::os::Os;
 use hushpen_core::speakers::Span;
 use hushpen_core::{dictionary, language};
 use hushpen_engine::{ImportSpec, JobOutcome};
@@ -60,6 +61,22 @@ const LOST_MS: u64 = 5_000;
 /// A shorter recording was a slip and is not kept.
 const SHORTEST_MS: u64 = 2_000;
 
+const NOT_OPENED: &str = "Only your side was recorded. The computer's sound did not open.";
+/// macOS gives silence and no error when the user did not allow the computer's sound, and has no
+/// call that tells, so this asks the user to check.
+const NOT_ALLOWED: &str =
+    "Only your side was recorded. Check that Hushpen may record the computer's sound.";
+
+/// What to tell about a call whose other side is missing. `opened` and `sound` are about the
+/// computer's track.
+fn one_sided(os: Os, opened: bool, sound: bool) -> Option<&'static str> {
+    match (os, opened, sound) {
+        (_, false, _) => Some(NOT_OPENED),
+        (Os::Mac, true, false) => Some(NOT_ALLOWED),
+        _ => None,
+    }
+}
+
 pub struct Parts {
     pub storage: Rc<Storage>,
     pub controller: Entity<Controller>,
@@ -83,6 +100,8 @@ enum Event {
         meeting: Box<Meeting>,
         /// The length of each track, or why it has none.
         length_ms: Result<u64, CaptureError>,
+        /// See [`one_sided`].
+        missing: Option<&'static str>,
     },
     Written {
         id: String,
@@ -103,8 +122,8 @@ struct Live {
     heard: Arc<Heard>,
     since: u64,
     tell: bool,
-    /// The user stopped it before the devices were open.
-    stop: bool,
+    /// It ended before the devices were open. The recorder reads it too.
+    stop: Arc<AtomicBool>,
     reopened: u64,
 }
 
@@ -274,7 +293,11 @@ impl Meetings {
         match event {
             Event::Look(seen) => self.look(seen.as_ref(), cx),
             Event::Opened { id, result } => self.opened(&id, result, cx),
-            Event::Closed { meeting, length_ms } => self.closed(*meeting, length_ms, cx),
+            Event::Closed {
+                meeting,
+                length_ms,
+                missing,
+            } => self.closed(*meeting, length_ms, missing, cx),
             Event::Written { id, result } => self.written(&id, result, cx),
         }
     }
@@ -376,12 +399,14 @@ impl Meetings {
             Some(self.storage.data.root().join(relative))
         };
         let heard = Arc::new(Heard::default());
+        let stop = Arc::new(AtomicBool::new(false));
         let wanted = Wanted {
             device: self.mic.read(cx).device_id(),
             process: self.process,
             you: path(&meeting.mic_path).unwrap_or_default(),
             them: path(&meeting.system_path),
             heard: Arc::clone(&heard),
+            stop: Arc::clone(&stop),
         };
         let now = (self.clock)();
         let id = meeting.id.clone();
@@ -391,7 +416,7 @@ impl Meetings {
             heard,
             since: now,
             tell: !self.flag(TOLD_SETTING),
-            stop: false,
+            stop,
             reopened: now,
         });
         self.revision += 1;
@@ -425,7 +450,7 @@ impl Meetings {
                     self.revision += 1;
                 }
                 live.tracks = Some(tracks);
-                if live.stop {
+                if live.stop.load(Ordering::SeqCst) {
                     self.close(cx);
                 } else if live.tell
                     && let Err(error) = self
@@ -479,7 +504,7 @@ impl Meetings {
     fn close(&mut self, cx: &mut Context<Self>) {
         let Some(live) = &mut self.live else { return };
         if live.tracks.is_none() {
-            live.stop = true;
+            live.stop.store(true, Ordering::SeqCst);
             return;
         }
         let Some(live) = self.live.take() else { return };
@@ -487,10 +512,25 @@ impl Meetings {
         self.closing += 1;
         let events = self.events.clone();
         let meeting = Box::new(live.meeting);
+        // Without a call, such as in a room, a silent computer is no surprise. Neither is it after
+        // a stop that came before the sound was open.
+        let missing = (meeting.app.is_some() && !live.stop.load(Ordering::SeqCst))
+            .then(|| {
+                one_sided(
+                    Os::current(),
+                    meeting.system_path.is_some(),
+                    live.heard.computer(),
+                )
+            })
+            .flatten();
         // Closing waits for the end of the sound, so it runs off the main thread.
         let spawned = (self.spawn)(Box::new(move || {
             let length_ms = tracks.stop();
-            let _ = events.unbounded_send(Event::Closed { meeting, length_ms });
+            let _ = events.unbounded_send(Event::Closed {
+                meeting,
+                length_ms,
+                missing,
+            });
         }));
         if let Err(error) = spawned {
             // The files are on disk, so the next start of the app recovers them.
@@ -506,10 +546,16 @@ impl Meetings {
         &mut self,
         mut meeting: Meeting,
         length_ms: Result<u64, CaptureError>,
+        missing: Option<&'static str>,
         cx: &mut Context<Self>,
     ) {
         self.closing -= 1;
         self.revision += 1;
+        if let Some(missing) = missing
+            && length_ms.as_ref().is_ok_and(|ms| *ms >= SHORTEST_MS)
+        {
+            self.say(missing);
+        }
         let (db, root) = (&self.storage.database, self.storage.data.root());
         let saved = match length_ms {
             Ok(ms) if ms < SHORTEST_MS => store::delete(db, root, &meeting.id).map(|_| ()),
@@ -662,7 +708,11 @@ impl Meetings {
 
     /// What the flow bar shows.
     pub fn ask(&self) -> Option<Ask> {
-        if let Some(live) = self.live.as_ref().filter(|live| !live.stop) {
+        if let Some(live) = self
+            .live
+            .as_ref()
+            .filter(|live| !live.stop.load(Ordering::SeqCst))
+        {
             if self.stopping {
                 return Some(Ask::StillRecording);
             }
@@ -729,6 +779,11 @@ impl Meetings {
         self.problem.as_deref()
     }
 
+    /// [`Self::problem`] is one that the user can fix in the privacy settings of macOS.
+    pub fn sound_not_allowed(&self) -> bool {
+        self.problem() == Some(NOT_ALLOWED)
+    }
+
     /// True while a recording or its transcript could be lost, such as in a move of the data
     /// folder.
     pub fn busy(&self) -> bool {
@@ -785,7 +840,11 @@ impl Meetings {
             token.cancel();
         }
         let Some(live) = self.live.take() else { return };
-        let Some(tracks) = live.tracks else { return };
+        let Some(tracks) = live.tracks else {
+            // The recorder closes the microphone, and the next start recovers its file.
+            live.stop.store(true, Ordering::SeqCst);
+            return;
+        };
         match tracks.stop() {
             Ok(ms) => {
                 let mut meeting = live.meeting;

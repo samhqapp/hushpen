@@ -32,14 +32,36 @@ pub fn render(notes: &Entity<Notes>, cx: &mut App) -> impl IntoElement + use<> {
         None => list_rows(palette, notes, cx),
     };
     let view = notes.read(cx);
-    let problem = view.meetings.read(cx).problem().filter(|_| !detail);
+    let meetings = view.meetings.read(cx);
+    let problem = meetings.problem().filter(|_| !detail);
     if let Some(message) = view.message().or(problem) {
         let id = hook::id("notes", "message");
-        let row = ui::notice_row(palette, id, message.to_owned(), Notice::Alert, None);
+        let fix = (view.message().is_none() && meetings.sound_not_allowed()).then(|| {
+            ui::button(
+                palette,
+                hook::id("notes", "sound"),
+                "Open Settings",
+                Kind::Plain,
+                Some(&view.focus.next),
+                true,
+                |_, _| open_sound_settings(),
+            )
+            .into_any_element()
+        });
+        let row = ui::notice_row(palette, id, message.to_owned(), Notice::Alert, fix);
         rows.insert(1, row);
     }
     let id = if detail { "detail" } else { "list" };
     ui::group(hook::id("notes", id), palette, rows)
+}
+
+/// "Screen & System Audio Recording" in System Settings. Without the guide beside it, which would
+/// ask to drag Hushpen to the list for the screen, and a call needs only the sound.
+fn open_sound_settings() {
+    let url = sam_permissions::Pane::ScreenRecording.settings_url("");
+    if let Err(error) = hushpen_platform::permissions::open_url(&url) {
+        log::warn!("System Settings did not open: {error}");
+    }
 }
 
 /// A press that calls `run` on the view.

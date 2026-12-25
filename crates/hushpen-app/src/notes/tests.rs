@@ -316,3 +316,16 @@ fn back_returns_to_the_list_and_the_search_is_only_there(cx: &mut TestAppContext
     page.click(cx, "notes.back");
     assert!(page.present(cx, "notes.search") && !page.present(cx, "notes.detail"));
 }
+
+#[gpui_kit::test]
+fn a_call_with_silence_from_the_computer_has_the_button_to_allow_it(cx: &mut TestAppContext) {
+    let page = open(cx);
+    page.add_meeting(cx, "Zoom meeting", 1_000);
+    assert!(!page.present(cx, "notes.sound"));
+    let meetings = page.notes.read_with(cx, |notes, _| notes.meetings.clone());
+    crate::meetings::testkit::sound_not_allowed(cx, &meetings);
+    page.frame(cx);
+    assert!(page.present(cx, "notes.message") && page.present(cx, "notes.sound"));
+    page.click(cx, "notes.row.0");
+    assert!(!page.present(cx, "notes.sound"), "only over the list");
+}

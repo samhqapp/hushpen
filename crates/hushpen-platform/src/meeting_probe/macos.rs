@@ -118,7 +118,9 @@ fn collect_programs(
         let canonical = canonical_bundle_id(raw_id);
         let key = canonical.to_ascii_lowercase();
         if proc.input {
-            recording.entry(key.clone()).or_insert_with(|| canonical.to_owned());
+            recording
+                .entry(key.clone())
+                .or_insert_with(|| canonical.to_owned());
         }
         if proc.output {
             playing.insert(key);
@@ -406,12 +408,9 @@ mod tests {
                 output: true,
             },
         ];
-        let found = collect_programs(
-            &observed,
-            500,
-            Some("/Applications/Hushpen.app"),
-            |_| panic!("Zoom should not fetch window titles"),
-        );
+        let found = collect_programs(&observed, 500, Some("/Applications/Hushpen.app"), |_| {
+            panic!("Zoom should not fetch window titles")
+        });
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].name, "us.zoom.xos");
         assert!(found[0].playing);
