@@ -119,7 +119,7 @@ fn old_sound_goes_and_the_words_stay() {
     let mut waiting = meeting::begin(None, "Not written down", false, 1);
     waiting.state = State::Waiting;
     meeting::save(&db, &waiting).unwrap();
-    assert_eq!(meeting::sweep(&db, tmp.path(), now).unwrap(), 1);
+    assert_eq!(meeting::sweep(&db, tmp.path(), now, u64::MAX).unwrap(), 1);
     assert!(!tmp.path().join(old.mic_path.unwrap()).exists());
     assert_eq!(meeting::get(&db, &old.id).unwrap().unwrap().mic_path, None);
     assert_eq!(meeting::turns(&db, &old.id).unwrap().len(), 3);
@@ -129,7 +129,27 @@ fn old_sound_goes_and_the_words_stay() {
         kept.mic_path.is_some(),
         "sound without words is never removed"
     );
-    assert_eq!(meeting::sweep(&db, tmp.path(), now).unwrap(), 0);
+    assert_eq!(meeting::sweep(&db, tmp.path(), now, u64::MAX).unwrap(), 0);
+}
+
+/// Each meeting has two files of 5 bytes.
+#[test]
+fn the_oldest_sound_goes_when_all_of_it_is_too_much() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = open(tmp.path());
+    let made = [1_000, 2_000, 3_000].map(|at| made(&db, tmp.path(), at));
+    let sounds = || {
+        let kept = |m: &meeting::Meeting| meeting::get(&db, &m.id).unwrap().unwrap().mic_path;
+        made.each_ref().map(|m| kept(m).is_some())
+    };
+    assert_eq!(meeting::sweep(&db, tmp.path(), 4_000, 30).unwrap(), 0);
+    assert_eq!(meeting::sweep(&db, tmp.path(), 4_000, 25).unwrap(), 1);
+    assert_eq!(sounds(), [false, true, true]);
+    assert_eq!(
+        fs::read_dir(tmp.path().join("meetings")).unwrap().count(),
+        4
+    );
+    assert_eq!(meeting::turns(&db, &made[0].id).unwrap().len(), 3);
 }
 
 #[test]

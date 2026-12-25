@@ -317,7 +317,7 @@ impl Meetings {
     fn sweep(&mut self) {
         self.sweeps.ran(now_ms());
         let (db, root) = (&self.storage.database, self.storage.data.root());
-        match store::sweep(db, root, now_ms()) {
+        match store::sweep(db, root, now_ms(), store::SOUND_BYTES) {
             Ok(0) => {}
             Ok(removed) => {
                 self.revision += 1;

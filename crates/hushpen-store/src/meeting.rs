@@ -331,15 +331,26 @@ fn remove_files(root: &Path, meeting: &Meeting) -> Result<()> {
 
 /// How long the sound of a finished meeting stays. Its words stay for good.
 pub const SOUND_DAYS: i64 = 7;
+/// How much sound stays in all, about 23 hours of calls with both sides.
+pub const SOUND_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 
-/// Removes the sound of finished meetings older than [`SOUND_DAYS`]. Returns how many.
-pub fn sweep(db: &Database, root: &Path, now: i64) -> Result<usize> {
+/// Removes the sound of finished meetings older than [`SOUND_DAYS`], and of the oldest ones
+/// while all of it together is over `most` bytes. Returns how many lost theirs.
+pub fn sweep(db: &Database, root: &Path, now: i64, most: u64) -> Result<usize> {
     let cutoff = now - SOUND_DAYS * crate::retention::DAY_MS;
     let mut removed = 0;
+    let mut kept = 0;
+    // The newest comes first, so the oldest are the ones over the limit.
     for mut meeting in list(db)? {
         let old = meeting.started_at + meeting.duration_ms < cutoff;
         let has_sound = meeting.mic_path.is_some() || meeting.system_path.is_some();
-        if !old || !has_sound || meeting.state != State::Ready {
+        kept += [&meeting.mic_path, &meeting.system_path]
+            .into_iter()
+            .flatten()
+            .filter_map(|path| fs::metadata(root.join(path)).ok())
+            .map(|file| file.len())
+            .sum::<u64>();
+        if !(old || kept > most) || !has_sound || meeting.state != State::Ready {
             continue;
         }
         remove_files(root, &meeting)?;
