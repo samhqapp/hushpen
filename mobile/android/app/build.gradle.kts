@@ -42,7 +42,9 @@ android {
     }
     signingConfigs {
         getByName("debug") {
-            storeFile = rootProject.layout.buildDirectory.file("signing/debug.keystore").get().asFile
+            // A new machine has no such key. Android then makes its own.
+            val key = rootProject.layout.buildDirectory.file("signing/debug.keystore").get().asFile
+            if (key.exists()) storeFile = key
         }
         if (signingPath.isPresent) {
             create("release") {
@@ -69,7 +71,15 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     packaging { resources.excludes += listOf("META-INF/AL2.0", "META-INF/LGPL2.1") }
-    testOptions { unitTests.isReturnDefaultValues = true }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+        // The screens are laid out and drawn on the build machine (ScreensTest).
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            it.maxHeapSize = "3g"
+            it.systemProperty("hushpen.screens", layout.buildDirectory.dir("outputs/screens").get().asFile.path)
+        }
+    }
 }
 
 kotlin {
@@ -96,6 +106,9 @@ dependencies {
     implementation(libs.mlkit.prompt)
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
+    testImplementation(libs.robolectric)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test)
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.ui.test)
     androidTestImplementation(libs.androidx.test.runner)

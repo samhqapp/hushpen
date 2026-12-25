@@ -23,6 +23,8 @@ import com.mandalsuraj.hushpen.core.CleanupResult
 import com.mandalsuraj.hushpen.core.RemoteClient
 import com.mandalsuraj.hushpen.core.RemoteDesktop
 import com.mandalsuraj.hushpen.core.Speaker
+import com.mandalsuraj.hushpen.core.SpeakerLabels
+import com.mandalsuraj.hushpen.core.StepProgress
 import com.mandalsuraj.hushpen.core.VoiceChoice
 import com.mandalsuraj.hushpen.core.VoiceModel
 import com.mandalsuraj.hushpen.core.cleanTextPrompted
@@ -58,6 +60,7 @@ import com.mandalsuraj.hushpen.ime.MicTuner
 import com.mandalsuraj.hushpen.ime.RecentEmoji
 import com.mandalsuraj.hushpen.ime.SpeechRoute
 import com.mandalsuraj.hushpen.ime.SpeechSource
+import com.mandalsuraj.hushpen.notes.Stretch
 import com.mandalsuraj.hushpen.screens.DictionaryData
 import com.mandalsuraj.hushpen.screens.ModelsData
 import com.mandalsuraj.hushpen.screens.SettingsData
@@ -83,8 +86,15 @@ import org.json.JSONObject
 
 data class DownloadState(val modelId: String? = null, val done: ULong = 0u, val total: ULong = 0u, val verifying: Boolean = false)
 
+/** [bytes] is what the download takes. It is 0 until the app has looked. */
+data class SpeakerModel(val ready: Boolean = false, val bytes: Long = 0)
+
 class PhoneRepository(private val context: Context) : ModelsData, SettingsData, DictionaryData {
     private val preferences = context.getSharedPreferences("phone", Context.MODE_PRIVATE)
+    /** The first steps were gone through, or were never needed. */
+    var welcomed: Boolean
+        get() = preferences.getBoolean(WELCOMED, false)
+        set(value) = preferences.edit().putBoolean(WELCOMED, value).apply()
     private val initialization = Mutex()
     /** One user of the speech engine at a time. A device test holds it to keep the model from loading. */
     internal val speech = Mutex()
@@ -113,6 +123,11 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     private val remoteClient: RemoteClient by remoteHolder
     private val speakerHolder = lazy { Speaker.withMemory(dataDir.absolutePath, totalMemory) }
     private val speaker: Speaker by speakerHolder
+    private val labelHolder = lazy { SpeakerLabels(dataDir.absolutePath) }
+    private val labeler: SpeakerLabels by labelHolder
+    private val mutableLabels = MutableStateFlow(SpeakerModel())
+    /** The models that tell the speakers of a meeting apart. */
+    val speakerLabels: StateFlow<SpeakerModel> = mutableLabels
     @Volatile private var player: PcmPlayer? = null
     private val onlineStore = OnlineStore(context.getSharedPreferences("online", Context.MODE_PRIVATE))
     private val scanner by lazy { StorageScanner(context.filesDir, context.cacheDir, dataDir) }
@@ -179,6 +194,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             }
             mutableLanguages.value = languagesOf(mutableSelected.value)
             mutableSystemAvailable.value = system.available()
+            readSpeakerModel()
             ready = true
             nativeSystem.foreground = activityVisible
             editNative.foreground = activityVisible
@@ -196,15 +212,14 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         check(mutableDownload.compareAndSet(DownloadState(), DownloadState(modelId = id))) {
             "A model download is already running."
         }
+        if (id == SPEAKER_LABELS) return@withContext try {
+            labeler.download(reporting(id))
+            readSpeakerModel()
+        } finally {
+            mutableDownload.value = DownloadState()
+        }
         try {
-            val downloaded = catalog.download(id, object : DownloadProgress {
-                override fun bytes(done: ULong, total: ULong) {
-                    mutableDownload.value = DownloadState(id, done, total)
-                }
-                override fun verifying() {
-                    mutableDownload.value = mutableDownload.value.copy(verifying = true)
-                }
-            })
+            val downloaded = catalog.download(id, reporting(id))
             if (downloaded) {
                 mutableModels.value = catalog.models()
                 if (catalog.models().any { it.id == id && it.kind == ModelKind.CLEANUP }) {
@@ -220,7 +235,28 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         }
     }
 
-    override fun cancelDownload() { if (ready) catalog.cancelDownload() }
+    private fun reporting(id: String) = object : DownloadProgress {
+        override fun bytes(done: ULong, total: ULong) {
+            mutableDownload.value = DownloadState(id, done, total)
+        }
+        override fun verifying() {
+            mutableDownload.value = mutableDownload.value.copy(verifying = true)
+        }
+    }
+
+    private fun readSpeakerModel() {
+        mutableLabels.value = SpeakerModel(labeler.ready(), labeler.bytes().toLong())
+    }
+
+    suspend fun deleteSpeakerModel() = withContext(Dispatchers.IO) {
+        labeler.delete()
+        readSpeakerModel()
+    }
+
+    override fun cancelDownload() {
+        if (labelHolder.isInitialized()) labeler.cancelDownload()
+        if (ready) catalog.cancelDownload()
+    }
 
     fun cancelSpeech() {
         if (engineHolder.isInitialized()) engine.cancel()
@@ -349,6 +385,41 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             currentCoroutineContext().ensureActive()
             engine.transcribeWith(wav.absolutePath, language(), prompt).text
         }
+    }
+
+    /** The words of a note's recording, which can be an hour long. It does not count as a dictation. */
+    suspend fun transcribeRecording(wav: File): String = withContext(Dispatchers.IO) {
+        initialize()
+        val model = mutableSelected.value
+        val prompt = dictionary.prompt(model)
+        val desktop = speechDesktop()
+        val endpoint = mutableOnline.value.speechEndpoint()
+        when {
+            desktop != null -> remoteClient.transcribe(desktop, wav.absolutePath, model, language(), prompt).text
+            endpoint != null -> onlineTranscribe(endpoint, wav.absolutePath, language(), prompt).text
+            else -> speech.withLock {
+                loadSpeech(model)
+                currentCoroutineContext().ensureActive()
+                engine.importFile(wav.absolutePath, language(), prompt).text
+            }
+        }
+    }
+
+    /** Cleans a note with the rules alone. A cleanup model may shorten a long text, and nobody watches it here. */
+    suspend fun tidy(text: String): String = withContext(Dispatchers.IO) {
+        initialize()
+        val prefs = mutableDictation.value
+        val options = CleanupOptions(prefs.rules, prefs.spokenPunctuation, presetStore.plan(prefs.profile).profile)
+        dictionary.apply(cleanTextPrompted(text, null, options, "").text)
+    }
+
+    /** Who speaks when in [wav], or null once [onStep] returned false. The speech model leaves the memory first: both together are too much for a small phone. */
+    suspend fun speakerTurns(wav: File, onStep: (Float) -> Boolean): List<Stretch>? = withContext(Dispatchers.IO) {
+        releaseSpeech()
+        val work = currentCoroutineContext()
+        labeler.turns(wav.absolutePath, object : StepProgress {
+            override fun step(part: Float) = work.isActive && onStep(part)
+        })?.map { Stretch(it.speaker.toInt(), it.startMs.toLong(), it.endMs.toLong()) }
     }
 
     suspend fun startLive(wav: File, onPartial: (String) -> Unit): ULong = withContext(Dispatchers.IO) {
@@ -710,6 +781,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             runCatching {
                 when {
                     id.startsWith(StorageScanner.ModelPrefix) -> deleteModel(id.removePrefix(StorageScanner.ModelPrefix))
+                    id == StorageScanner.SpeakersId -> deleteSpeakerModel()
                     id == StorageScanner.HistoryId -> changeHistory {
                         historyStore.clear()
                         historyStore.compact()
@@ -817,3 +889,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         const val Used = "used"
     }
 }
+
+/** The name under which the speaker model downloads, beside the ids of the catalog. */
+const val SPEAKER_LABELS = "speaker-labels"
+internal const val WELCOMED = "app.welcomed"

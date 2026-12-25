@@ -403,6 +403,19 @@ struct Layout {
     desktop_width: f32,
 }
 
+/// Leaves the flow bar out of screen sharing and screenshots, or puts it back, where the system
+/// can: what it says about a call is for the user, not for the others in it.
+pub fn hide_from_capture(handle: WindowHandle, hidden: bool) -> Result<(), ChromeError> {
+    match handle {
+        #[cfg(target_os = "windows")]
+        WindowHandle::Win32(window) => windows::hide_from_capture(window, hidden),
+        _ => {
+            let _ = hidden;
+            Ok(())
+        }
+    }
+}
+
 /// Keeps the flow bar above every other window, and visible while another app is in front.
 /// Call once, right after the window opens.
 pub fn pin_overlay(handle: WindowHandle) -> Result<(), ChromeError> {

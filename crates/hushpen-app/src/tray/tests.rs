@@ -6,8 +6,14 @@ use gpui_kit::{AnyWindowHandle, AppContext as _, TestAppContext, WindowOptions};
 use hushpen_core::dictation::State;
 use std::rc::Rc;
 
-fn names(listening: bool) -> Vec<String> {
-    menu_items(listening)
+const LISTENING: Now = Now {
+    listening: true,
+    recording: false,
+    call: None,
+};
+
+fn names(now: Now) -> Vec<String> {
+    menu_items(now)
         .into_iter()
         .map(|item| match item {
             MenuItem::Action { name, .. } => name.to_string(),
@@ -17,12 +23,13 @@ fn names(listening: bool) -> Vec<String> {
 }
 
 #[test]
-fn the_menu_has_six_entries_in_the_promised_order() {
+fn the_menu_has_seven_entries_in_the_promised_order() {
     assert_eq!(
-        names(false),
+        names(Now::default()),
         [
             "Start dictation",
             "Paste last transcript",
+            "Record a meeting",
             "Show Hushpen",
             "Settings",
             "About Hushpen",
@@ -33,24 +40,35 @@ fn the_menu_has_six_entries_in_the_promised_order() {
 
 #[test]
 fn only_the_first_entry_changes_while_a_dictation_listens() {
-    let idle = names(false);
-    let listening = names(true);
+    let idle = names(Now::default());
+    let listening = names(LISTENING);
     assert_eq!(listening[0], "Stop dictation");
     assert_eq!(idle[1..], listening[1..]);
 }
 
 #[test]
+fn the_meeting_entry_names_the_call_and_stops_a_recording() {
+    let mut now = Now {
+        call: Some(meeting::App::Zoom),
+        ..Now::default()
+    };
+    assert_eq!(names(now)[2], "Record this Zoom call");
+    now.recording = true;
+    assert_eq!(names(now)[2], "Stop recording");
+}
+
+#[test]
 fn the_hook_model_reports_the_same_labels() {
-    let model = menu_json(true, true);
+    let model = menu_json(LISTENING, true);
     let labels: Vec<_> = model["items"]
         .as_array()
         .unwrap()
         .iter()
         .map(|item| item["label"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(labels, names(true));
+    assert_eq!(labels, names(LISTENING));
     assert_eq!(model["created"], true);
-    assert_eq!(menu_json(false, false)["created"], false);
+    assert_eq!(menu_json(Now::default(), false)["created"], false);
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -139,6 +157,7 @@ struct Fixture {
     calls: Rc<crate::main_window::testkit::Calls>,
     /// The actions hold the bar weakly, so the test keeps it alive.
     _flow_bar: Entity<FlowBar>,
+    meetings: Entity<Meetings>,
 }
 
 fn fixture(cx: &mut TestAppContext, files: &[&str]) -> Fixture {
@@ -158,9 +177,11 @@ fn fixture(cx: &mut TestAppContext, files: &[&str]) -> Fixture {
             rig.mic.clone(),
         )
     });
+    let meetings = crate::meetings::testkit::service(cx, &rig);
     let surfaces = Surfaces {
         controller: rig.controller.clone(),
         flow_bar: flow_bar.clone(),
+        meetings: meetings.clone(),
         shell: shell.clone(),
     };
     cx.update(|cx| register_actions(cx, &surfaces));
@@ -170,6 +191,7 @@ fn fixture(cx: &mut TestAppContext, files: &[&str]) -> Fixture {
         window,
         calls,
         _flow_bar: flow_bar,
+        meetings,
     }
 }
 
@@ -187,13 +209,13 @@ fn the_dictation_entry_starts_and_then_stops_a_dictation(cx: &mut TestAppContext
     fixture.rig.now.set(11_000);
     click(cx, &ToggleDictation);
     assert_eq!(machine_state(cx, &fixture.rig), State::Listening);
-    assert!(cx.update(|cx| listening(&fixture.rig.controller, cx)));
+    assert!(cx.update(|cx| now(&fixture.rig.controller, &fixture.meetings, cx).listening));
 
     fixture.rig.now.set(14_000);
     click(cx, &ToggleDictation);
     settle(cx, &fixture.rig);
     assert_eq!(machine_state(cx, &fixture.rig), State::Done);
-    assert!(!cx.update(|cx| listening(&fixture.rig.controller, cx)));
+    assert!(!cx.update(|cx| now(&fixture.rig.controller, &fixture.meetings, cx).listening));
 }
 
 #[gpui_kit::test]
@@ -203,7 +225,7 @@ fn a_start_that_preflight_refuses_leaves_the_pipeline_idle(cx: &mut TestAppConte
     click(cx, &ToggleDictation);
     assert_eq!(machine_state(cx, &fixture.rig), State::Idle);
     assert_eq!(
-        menu_json(false, true)["items"][0]["label"],
+        menu_json(Now::default(), true)["items"][0]["label"],
         "Start dictation"
     );
 }
@@ -244,7 +266,7 @@ fn a_click_by_hook_id_runs_the_entry_and_an_unknown_id_names_the_valid_ones(
     let error = cx.update(|cx| super::click("nope", cx)).unwrap_err();
     assert_eq!(
         error,
-        "'nope' is not a tray entry; use one of: toggle-dictation, paste-last, show, settings, about, quit"
+        "'nope' is not a tray entry; use one of: toggle-dictation, paste-last, record-meeting, show, settings, about, quit"
     );
 }
 

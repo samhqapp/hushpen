@@ -31,7 +31,8 @@ use hushpen_app::settings::SettingsPage;
 use hushpen_app::theme::{self, Appearance, chrome, space};
 use hushpen_app::views::View;
 use hushpen_audio::{CaptureError, EventSink, InputDevice};
-use hushpen_core::flow_bar::{BarState, learn_text, result_text};
+use hushpen_core::flow_bar::{Ask, BarState, learn_text, result_text};
+use hushpen_core::meeting;
 use hushpen_core::onboarding::Step;
 use hushpen_core::permission::{Access, Preflight};
 use image::RgbaImage;
@@ -304,6 +305,9 @@ fn selected_view(scene: Scene) -> Option<View> {
         | Scene::HistoryLearn => Some(View::History),
         Scene::Home | Scene::HomeEmpty => Some(View::Home),
         Scene::Dictionary => Some(View::Dictionary),
+        Scene::Notes | Scene::NotesEmpty | Scene::NoteDetail | Scene::MeetingDetail => {
+            Some(View::Notes)
+        }
         Scene::CleanupProfile => Some(View::Settings),
         Scene::Files(_) => Some(View::Manual),
         Scene::Models
@@ -675,6 +679,7 @@ fn flow_bar_states() -> Vec<(&'static str, Props)> {
         open_history,
         ..Props::new(state)
     };
+    let asked = |ask: Ask| message(BarState::Ask(ask), &ask.text(), false);
     let mut hover = message(BarState::Undo, result_text(false), false);
     hover.hover = true;
     let mut history_hover = message(BarState::Error, "No speech heard", true);
@@ -745,6 +750,20 @@ fn flow_bar_states() -> Vec<(&'static str, Props)> {
             message(BarState::Cancelled, CANCELLED_TEXT, false),
         ),
         ("flowbar-cancelled-hover", recover_hover),
+        ("flowbar-note-saved", asked(Ask::NoteSaved)),
+        ("flowbar-note-keep", asked(Ask::KeepNote)),
+        (
+            "flowbar-call-record",
+            asked(Ask::Record(meeting::App::Zoom)),
+        ),
+        (
+            "flowbar-call-recording",
+            asked(Ask::Recording {
+                seconds: 247,
+                tell: false,
+            }),
+        ),
+        ("flowbar-call-still", asked(Ask::StillRecording)),
         (
             "flowbar-learn",
             message(BarState::Learn, &learn_text("Zorvanta", false), false),

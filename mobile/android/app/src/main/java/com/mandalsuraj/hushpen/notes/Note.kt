@@ -1,0 +1,64 @@
+package com.mandalsuraj.hushpen.notes
+
+import androidx.compose.runtime.Immutable
+import org.json.JSONArray
+import org.json.JSONObject
+
+enum class NoteKind { Voice, Meeting, Found }
+
+/** [Waiting] has a recording and no text yet. A note stays [Failed] with its recording, so nothing spoken is lost. */
+enum class NoteState { Recording, Waiting, Done, Failed }
+
+/** What one person said without a break. [speaker] counts from 0 in the order in which people first speak. */
+@Immutable
+data class NoteLine(val speaker: Int, val startMs: Long, val endMs: Long, val text: String)
+
+@Immutable
+data class Note(
+    val id: String,
+    val kind: NoteKind,
+    val title: String,
+    val text: String,
+    val createdMs: Long,
+    val durationMs: Long = 0,
+    val state: NoteState = NoteState.Done,
+    val lines: List<NoteLine> = emptyList(),
+    /** The names the person gave to speakers, by their number. */
+    val names: Map<Int, String> = emptyMap(),
+    /** The dictation a found note comes from. */
+    val source: String? = null,
+    val problem: String? = null,
+) {
+    val speakers: List<Int> get() = lines.map { it.speaker }.distinct().sorted()
+    /** One voice needs no label. */
+    val labeled get() = speakers.size > 1
+
+    fun nameOf(speaker: Int) = names[speaker]?.takeIf(String::isNotBlank) ?: "Speaker ${speaker + 1}"
+
+    /** What Copy and Share give away. */
+    fun plain(): String = if (!labeled) text else lines.joinToString("\n\n") { "${nameOf(it.speaker)}: ${it.text}" }
+}
+
+/** The first words of a note as its title, cut at the end of a sentence or between words. */
+fun titleFrom(text: String, most: Int = 60): String {
+    val line = text.trim().lineSequence().firstOrNull().orEmpty()
+    val sentence = Regex("^.*?[.!?\u3002\uFF01\uFF1F](?=\\s|$)").find(line)?.value ?: line
+    val plain = sentence.trim().trimEnd('.', ',', ';', ':', '\u3002')
+    if (plain.length <= most) return plain
+    val cut = plain.take(most + 1).substringBeforeLast(' ', plain.take(most)).trimEnd(',', ';', ':', ' ')
+    return "$cut\u2026"
+}
+
+internal fun encodeLines(lines: List<NoteLine>): String = JSONArray().apply {
+    lines.forEach { put(JSONArray().put(it.speaker).put(it.startMs).put(it.endMs).put(it.text)) }
+}.toString()
+
+internal fun decodeLines(text: String?): List<NoteLine> = if (text.isNullOrEmpty()) emptyList() else JSONArray(text).let { all ->
+    List(all.length()) { index -> all.getJSONArray(index).let { NoteLine(it.getInt(0), it.getLong(1), it.getLong(2), it.getString(3)) } }
+}
+
+internal fun encodeNames(names: Map<Int, String>): String = JSONObject().apply { names.forEach { (speaker, name) -> put("$speaker", name) } }.toString()
+
+internal fun decodeNames(text: String?): Map<Int, String> = if (text.isNullOrEmpty()) emptyMap() else JSONObject(text).let { all ->
+    all.keys().asSequence().mapNotNull { key -> key.toIntOrNull()?.let { it to all.getString(key) } }.toMap()
+}

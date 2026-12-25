@@ -76,7 +76,10 @@ pub(crate) mod slots {
     pub const PERMISSIONS: usize = 37;
     pub const ADVANCED: usize = 38;
     pub const CLEANUP_SOURCE: usize = 39;
-    pub const COUNT: usize = 40;
+    pub const NOTES: usize = 40;
+    pub const MEETINGS: usize = 41;
+    pub const MEETINGS_IGNORED: usize = 42;
+    pub const COUNT: usize = 43;
     /// The options of the open picker. One picker is open at a time, so they share a pool.
     pub const OPTIONS: usize = 12;
 }

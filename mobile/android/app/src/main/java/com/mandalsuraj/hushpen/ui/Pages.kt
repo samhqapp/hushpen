@@ -39,7 +39,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -157,7 +156,9 @@ fun ListScreen(
     val usual = LocalBringIntoViewSpec.current
     val list = remember(scroll, band) { PageList(scroll, scroll.interactionSource, band as? BandEffect, { scroll.value }) { if (it) scroll.animateScrollTo(0) else scroll.scrollTo(0) } }
     Page(title, above, subtitle, onBack, null, actions, search, empty, list) { padding, head ->
-        Column(Modifier.fillMaxSize().imePadding().verticalScroll(scroll, band, flingBehavior = appleFling()).padding(padding)) {
+        // The gap under the last group is a part of the page's end.
+        val room = Modifier.padding(top = padding.calculateTopPadding(), bottom = (padding.calculateBottomPadding() - GroupGap).coerceAtLeast(0.dp))
+        Column(Modifier.fillMaxSize().imePadding().verticalScroll(scroll, band, flingBehavior = appleFling()).then(room)) {
             head()
             // No bar lies over what scrolls inside the page, such as a long text field.
             CompositionLocalProvider(LocalBringIntoViewSpec provides usual) { content() }
@@ -222,7 +223,7 @@ fun WithActions(shown: Boolean, actions: @Composable RowScope.() -> Unit, page: 
         CompositionLocalProvider(LocalPageFrame provides if (shown) frame.copy(bottom = ActionSize + lift) else frame, page)
         AnimatedVisibility(shown, Modifier.align(Alignment.BottomCenter), slideInVertically { it } + fadeIn(), slideOutVertically { it } + fadeOut()) {
             Row(
-                Modifier.navigationBarsPadding().padding(start = CardSide, end = CardSide, bottom = lift).widthIn(max = 420.dp).fillMaxWidth(),
+                Modifier.navigationBarsPadding().padding(start = CardSide, end = CardSide, bottom = lift).fillMaxWidth(),
                 Arrangement.spacedBy(12.dp), Alignment.CenterVertically, content = actions,
             )
         }
@@ -304,7 +305,7 @@ private fun Page(
             Box(Modifier.zIndex(1f)) {
                 SearchBar(
                     // Beside a list with a search of its own, the field says what it searches.
-                    search, if (frame.pane && !frame.list) "Search $title" else "Search", open, glass = open || stays && (under || frame.list), bar, { part },
+                    search, if (frame.pane && !frame.list) "Search $title" else "Search", open, glass = open || frame.list || stays && under, bar, { part },
                     rest = {
                         val place = with(density) { (BarRoom + tall).toPx() } - list.offset() + (list.band?.down ?: 0f)
                         if (stays) max(place, with(density) { BarRoom.toPx() }) else place
@@ -329,7 +330,7 @@ private fun Page(
             },
         ) {
             CompositionLocalProvider(LocalBringIntoViewSpec provides clear) {
-                body(PaddingValues(top = bar + row, bottom = bottom + 24.dp)) {
+                body(PaddingValues(top = bar + row, bottom = bottom + 20.dp)) {
                     if (tall > 0.dp) Box(Modifier.height(tall).then(fades)) { if (barred) PageTitle(title, above) }
                     if (search != null) Spacer(Modifier.height(SearchRoom))
                 }
@@ -456,7 +457,7 @@ fun SettingsPage(title: String, onBack: (() -> Unit)?, sections: List<Section>, 
     val shown = if (query.isBlank()) sections else (sections + others).mapNotNull { it.matching(query) }
     ListScreen(title, onBack, search = Search(query) { query = it }, empty = if (shown.isEmpty()) noResults(query) else null) {
         notice?.let { Notices(listOf(it)) }
-        shown.forEach { ListGroup(it) }
+        shown.forEachIndexed { index, section -> ListGroup(section, lone = index > 0 && (section.header == null || section.collapsed)) }
     }
 }
 

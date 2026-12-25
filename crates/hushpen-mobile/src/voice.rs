@@ -1,3 +1,4 @@
+use crate::downloads::{self, Downloads};
 use crate::{DownloadProgress, MobileError, lock};
 use hushpen_core::catalog::{self, ModelEntry};
 use hushpen_core::tts_protocol::TtsEngine;
@@ -6,8 +7,6 @@ use hushpen_engine::{
     EngineLog, InProcess, Link, Timing, TtsClient, TtsJobHandle, TtsOutcome, TtsReply, TtsSpec,
     TtsWork,
 };
-use hushpen_store::model_files::{self, Check};
-use hushpen_store::net::{download, fetch::UreqFetcher, policy::Policy};
 use hushpen_tts::backend::Backend;
 use hushpen_tts::server::ServerConfig;
 use std::collections::VecDeque;
@@ -54,16 +53,7 @@ pub struct Speaker {
     loaded: Mutex<Option<String>>,
     speaking: Mutex<()>,
     stop: AtomicBool,
-    busy: AtomicBool,
-    cancel: AtomicBool,
-}
-
-struct Busy<'a>(&'a AtomicBool);
-
-impl Drop for Busy<'_> {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
-    }
+    downloads: Downloads,
 }
 
 #[uniffi::export]
@@ -144,78 +134,22 @@ impl Speaker {
         progress: Option<Arc<dyn DownloadProgress>>,
     ) -> Result<bool, MobileError> {
         let entry = entry(&id)?;
-        if self
-            .busy
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
-            return Err(MobileError::failed("a voice download is already running"));
-        }
-        let _busy = Busy(&self.busy);
-        self.cancel.store(false, Ordering::Release);
-        let dir = self.dir(entry);
-        std::fs::create_dir_all(&dir).map_err(MobileError::failed)?;
-        std::fs::create_dir_all(self.data.join("cache/downloads")).map_err(MobileError::failed)?;
-        let total: u64 = entry.files.iter().map(|file| file.bytes).sum();
-        let missing: Vec<_> = entry
-            .files
-            .iter()
-            .filter(|file| {
-                model_files::check(&dir.join(&file.file), file.bytes, &file.sha256) != Check::Ready
-            })
-            .collect();
-        let needed: u64 = missing.iter().map(|file| file.bytes).sum();
-        let free = model_files::free_bytes(&self.data).map_err(MobileError::failed)?;
-        if !model_files::has_room(free, needed) {
-            return Err(MobileError::failed(hushpen_core::error::MODEL_NO_SPACE));
-        }
-        let mut before = total - needed;
-        let policy = Policy::model_download();
-        for file in missing {
-            let downloader = download::Downloader::new(policy, Box::new(UreqFetcher::new(&policy)));
-            let outcome = downloader
-                .run(
-                    &download::Spec {
-                        url: file.url.clone(),
-                        bytes: file.bytes,
-                        sha256: file.sha256.clone(),
-                        partial: self.data.join("cache/downloads").join(format!(
-                            "{}-{}.download",
-                            entry.id,
-                            file.file.replace('/', "_")
-                        )),
-                        dest: dir.join(&file.file),
-                    },
-                    &self.cancel,
-                    &mut |event| {
-                        if let Some(progress) = &progress {
-                            match event {
-                                download::Progress::Bytes { done, .. } => {
-                                    progress.bytes(before + done, total);
-                                }
-                                download::Progress::Verifying => progress.verifying(),
-                            }
-                        }
-                    },
-                )
-                .map_err(|failure| {
-                    MobileError::failed(format!("{}: {}", failure.code, failure.detail))
-                })?;
-            if outcome != download::Outcome::Done {
-                return Ok(false);
-            }
-            before += file.bytes;
-        }
-        Ok(true)
+        self.downloads.run(
+            &self.data,
+            &entry.id,
+            &self.dir(entry),
+            &entry.files,
+            progress.as_deref(),
+        )
     }
 
     pub fn cancel_download(&self) {
-        self.cancel.store(true, Ordering::Release);
+        self.downloads.cancel();
     }
 
     pub fn delete(&self, id: String) -> Result<(), MobileError> {
         let entry = entry(&id)?;
-        if self.busy.load(Ordering::Acquire) {
+        if self.downloads.running() {
             return Err(MobileError::failed("a voice download is running"));
         }
         let _speaking = self
@@ -298,8 +232,7 @@ impl Speaker {
             loaded: Mutex::new(None),
             speaking: Mutex::new(()),
             stop: AtomicBool::new(false),
-            busy: AtomicBool::new(false),
-            cancel: AtomicBool::new(false),
+            downloads: Downloads::default(),
         })
     }
 
@@ -375,10 +308,7 @@ impl Speaker {
     }
 
     fn ready(&self, entry: &ModelEntry) -> bool {
-        let dir = self.dir(entry);
-        entry.files.iter().all(|file| {
-            model_files::check(&dir.join(&file.file), file.bytes, &file.sha256) == Check::Ready
-        })
+        downloads::ready(&self.dir(entry), &entry.files)
     }
 
     fn load(&self, entry: &ModelEntry) -> Result<(), MobileError> {

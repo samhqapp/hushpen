@@ -1,0 +1,489 @@
+//! The Notes view: the search and the two record buttons, a row for each note and meeting, and
+//! the detail of the open one.
+
+use super::{Entry, Notes, Open, moment};
+use crate::history::panel::when_short;
+use crate::hook;
+use crate::theme::{self, Palette, space};
+use crate::ui::{self, Kind, Notice};
+use gpui_kit::TestSupportExt as _;
+use gpui_kit::assets::IconName;
+use gpui_kit::{
+    AnyElement, App, Context, Entity, InteractiveElement, IntoElement, ParentElement, Role,
+    StatefulInteractiveElement, Styled, Window, div, px,
+};
+use hushpen_core::notes::Kind as NoteKind;
+use hushpen_store::history::Segment;
+use hushpen_store::meeting::{Meeting, Speaker, State, Turn};
+use hushpen_store::note::Note;
+
+const EMPTY_TEXT: &str = "No notes yet. Say \u{201c}Take a note\u{201d} at the start of a \
+    dictation, or press New note.";
+const NOT_FOUND: &str = "Nothing matches this search.";
+
+pub fn render(notes: &Entity<Notes>, cx: &mut App) -> impl IntoElement + use<> {
+    let open = notes.read(cx).open().cloned();
+    let detail = open.is_some();
+    let palette = theme::palette(cx);
+    let mut rows = match open {
+        Some(open) => detail_rows(palette, notes, open, cx),
+        None => list_rows(palette, notes, cx),
+    };
+    if let Some(message) = notes.read(cx).message() {
+        let id = hook::id("notes", "message");
+        let row = ui::notice_row(palette, id, message.to_owned(), Notice::Alert, None);
+        rows.insert(1, row);
+    }
+    let id = if detail { "detail" } else { "list" };
+    ui::group(hook::id("notes", id), palette, rows)
+}
+
+/// A press that calls `run` on the view.
+fn act(
+    notes: &Entity<Notes>,
+    run: impl Fn(&mut Notes, &mut Window, &mut Context<Notes>) + 'static,
+) -> impl Fn(&mut Window, &mut App) + 'static {
+    let notes = notes.clone();
+    move |window: &mut Window, cx: &mut App| notes.update(cx, |notes, cx| run(notes, window, cx))
+}
+
+fn list_rows(palette: Palette, notes: &Entity<Notes>, cx: &App) -> Vec<AnyElement> {
+    let view = notes.read(cx);
+    let recording = view.meetings.read(cx).recording();
+    let noting = view.controller.read(cx).recording_note();
+    let toolbar = ui::row(palette)
+        .id(hook::id("notes", "toolbar"))
+        .test_support()
+        .gap(px(space::SM))
+        .child(div().flex_1().min_w_0().child(ui::search_field(
+            palette,
+            hook::id("notes", "search"),
+            "Search notes",
+            view.search_input(),
+        )))
+        .child(ui::button(
+            palette,
+            hook::id("notes", "meeting"),
+            if recording {
+                "Stop recording"
+            } else {
+                "Record meeting"
+            },
+            Kind::Plain,
+            Some(&view.focus.meeting),
+            true,
+            act(notes, |notes, _, cx| notes.record_meeting(cx)),
+        ))
+        .child(ui::button(
+            palette,
+            hook::id("notes", "new"),
+            if noting { "Save note" } else { "New note" },
+            Kind::Default,
+            Some(&view.focus.note),
+            true,
+            act(notes, |notes, _, cx| notes.record_note(cx)),
+        ))
+        .into_any_element();
+    let mut rows = vec![toolbar];
+    if view.can_undo() {
+        let undo = ui::button(
+            palette,
+            hook::id("notes", "undo"),
+            "Undo",
+            Kind::Plain,
+            Some(&view.focus.undo),
+            true,
+            act(notes, |notes, _, cx| notes.undo(cx)),
+        );
+        rows.push(ui::notice_row(
+            palette,
+            hook::id("notes", "undo.row"),
+            "Note deleted.".to_owned(),
+            Notice::Info,
+            Some(undo.into_any_element()),
+        ));
+    }
+    if view.entries().is_empty() {
+        let searching = !view.search_input().read(cx).value().trim().is_empty();
+        let text = if searching { NOT_FOUND } else { EMPTY_TEXT };
+        rows.push(ui::notice_row(
+            palette,
+            hook::id("notes", "empty"),
+            text.to_owned(),
+            Notice::Info,
+            None,
+        ));
+    }
+    let entries = view.entries().iter().zip(&view.row_focus).enumerate();
+    rows.extend(entries.map(|(index, (entry, focus))| {
+        let (icon, title, detail) = match entry {
+            Entry::Note(note) => (icon_of(note.kind), &note.title, note_line(note)),
+            Entry::Meeting(meeting) => {
+                let status = status_of(view, meeting, cx).map(|(text, _)| text);
+                (
+                    IconName::Users,
+                    &meeting.title,
+                    meeting_line(meeting, status),
+                )
+            }
+        };
+        let id = entry.id().to_owned();
+        let open = act(notes, move |notes, window, cx| notes.show(&id, window, cx));
+        ui::row(palette)
+            .id(hook::indexed("notes", "row", index))
+            .test_support()
+            .role(Role::Button)
+            .aria_label(format!("{title}, {detail}"))
+            .track_focus(focus)
+            .cursor_pointer()
+            .hover(move |style| style.bg(palette.hover()))
+            .focus_visible(move |style| style.bg(palette.hover()))
+            .on_click(move |_, window, cx| open(window, cx))
+            .child(ui::icon(palette, icon))
+            .child(ui::named_lines(
+                palette,
+                hook::indexed("notes", "title", index),
+                title.clone(),
+                Some((hook::indexed("notes", "line", index), detail)),
+            ))
+            .into_any_element()
+    }));
+    rows
+}
+
+fn icon_of(kind: NoteKind) -> IconName {
+    match kind {
+        NoteKind::Note => IconName::NotebookPen,
+        NoteKind::Todo => IconName::SquareCheck,
+        NoteKind::Reminder => IconName::Clock,
+    }
+}
+
+/// "Today 09:15 · Reminder · 1 of 3 done · #home".
+pub(super) fn note_line(note: &Note) -> String {
+    let mut parts = vec![when_short(note.created_at)];
+    if note.kind == NoteKind::Reminder {
+        parts.push("Reminder".to_owned());
+    }
+    if !note.items.is_empty() {
+        let done = note.items.iter().filter(|item| item.done).count();
+        parts.push(format!("{done} of {} done", note.items.len()));
+    }
+    parts.extend(note.tags.iter().map(|tag| format!("#{tag}")));
+    parts.join(" \u{b7} ")
+}
+
+fn meeting_line(meeting: &Meeting, status: Option<String>) -> String {
+    let mut parts = vec![when_short(meeting.started_at)];
+    if meeting.duration_ms > 0 {
+        parts.push(moment(meeting.duration_ms));
+    }
+    parts.extend(status);
+    parts.join(" \u{b7} ")
+}
+
+/// What a meeting still waits for, and whether that is a failure. `None` once it is written.
+fn status_of(view: &Notes, meeting: &Meeting, cx: &App) -> Option<(String, bool)> {
+    let meetings = view.meetings.read(cx);
+    match meeting.state {
+        State::Ready => None,
+        State::Recording => Some(("Recording".to_owned(), false)),
+        State::Waiting if meetings.writing() == Some(&meeting.id) => {
+            Some(("Writing it down\u{2026}".to_owned(), false))
+        }
+        State::Waiting => {
+            let waiting = || "Waits to be written down".to_owned();
+            Some((meetings.blocker(cx).unwrap_or_else(waiting), false))
+        }
+        State::Failed => {
+            let failed = || "It could not be written down.".to_owned();
+            Some((meeting.error.clone().unwrap_or_else(failed), true))
+        }
+    }
+}
+
+fn detail_rows(palette: Palette, notes: &Entity<Notes>, open: Open, cx: &App) -> Vec<AnyElement> {
+    let view = notes.read(cx);
+    let (line, written) = match &open {
+        Open::Note { note, .. } => (note_line(note), true),
+        Open::Meeting { meeting, turns, .. } => (meeting_line(meeting, None), !turns.is_empty()),
+    };
+    let back = ui::back_button(
+        palette,
+        hook::id("notes", "back"),
+        Some(&view.focus.back),
+        act(notes, |notes, _, cx| notes.close(cx)),
+    );
+    let copy = ui::icon_button_enabled(
+        palette,
+        hook::id("notes", "copy"),
+        IconName::Copy,
+        "Copy text".to_owned(),
+        "Copy",
+        &view.focus.copy,
+        written,
+        act(notes, |notes, _, cx| notes.copy(cx)),
+    );
+    let delete = ui::icon_button(
+        palette,
+        hook::id("notes", "delete"),
+        IconName::Trash,
+        "Delete".to_owned(),
+        "Delete",
+        &view.focus.delete,
+        act(notes, |notes, _, cx| notes.delete(cx)),
+    );
+    let header = ui::row(palette)
+        .id(hook::id("notes", "header"))
+        .test_support()
+        .gap(px(space::SM))
+        .child(back)
+        .child(
+            ui::secondary(palette)
+                .id(hook::id("notes", "header.line"))
+                .test_support()
+                .aria_label(line.clone())
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(line),
+        )
+        .child(copy)
+        .child(delete);
+    let title = ui::row(palette).child(div().flex_1().min_w_0().child(ui::field(
+        palette,
+        hook::id("notes", "name"),
+        "Title",
+        view.title_input(),
+    )));
+    let mut rows = vec![header.into_any_element(), title.into_any_element()];
+    match open {
+        Open::Note { note, segments } => note_rows(palette, notes, note, &segments, &mut rows, cx),
+        Open::Meeting {
+            meeting,
+            turns,
+            speakers,
+        } => {
+            meeting_rows(palette, notes, &meeting, &mut rows, cx);
+            let named: Vec<Speaker> = speakers.iter().map(|(who, _)| who.clone()).collect();
+            rows.extend(
+                speakers
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (who, field))| {
+                        let id = hook::indexed("notes", "speaker", index);
+                        ui::row(palette)
+                            .child(ui::icon(palette, IconName::Mic))
+                            .child(ui::text_column().child(ui::title(palette).child(who.label)))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(px(theme::size::FIELD_WIDTH))
+                                    .child(ui::field(palette, id, "Name of this speaker", &field)),
+                            )
+                            .into_any_element()
+                    }),
+            );
+            rows.extend(
+                turns
+                    .iter()
+                    .enumerate()
+                    .map(|(index, turn)| turn_row(palette, index, turn, &named)),
+            );
+        }
+    }
+    rows
+}
+
+/// A block of text that wraps.
+fn words(palette: Palette, id: gpui_kit::SharedString, text: String) -> AnyElement {
+    ui::row(palette)
+        .py(px(space::MD))
+        .child(
+            div()
+                .id(id)
+                .test_support()
+                .aria_label(text.clone())
+                .flex_1()
+                .min_w_0()
+                .child(text),
+        )
+        .into_any_element()
+}
+
+fn note_rows(
+    palette: Palette,
+    notes: &Entity<Notes>,
+    note: Note,
+    segments: &[Segment],
+    rows: &mut Vec<AnyElement>,
+    cx: &App,
+) {
+    // The things to do have rows of their own below.
+    if segments.len() > 1 {
+        rows.extend(segments.iter().enumerate().map(|(index, segment)| {
+            let time = moment(segment.start_ms);
+            let id = hook::indexed("notes", "segment", index);
+            timed_row(palette, id, time, segment.text.trim().to_owned())
+        }));
+    } else if note.kind == NoteKind::Note || note.items.is_empty() {
+        // Everything said in a to-do or a reminder is one of its items.
+        rows.push(words(palette, hook::id("notes", "body"), note.body));
+    }
+    let focus = notes.read(cx).item_focus.clone();
+    let items = note.items.into_iter().zip(focus).enumerate();
+    rows.extend(items.map(|(index, (item, focus))| {
+        let (icon, label, tooltip) = if item.done {
+            (IconName::SquareCheck, "Done", "Mark as not done")
+        } else {
+            (IconName::Square, "Not done", "Mark as done")
+        };
+        let tick = act(notes, move |notes, window, cx| {
+            notes.tick(index, window, cx)
+        });
+        let text = div()
+            .id(hook::indexed("notes", "item", index))
+            .test_support()
+            .aria_label(item.text.clone())
+            .flex_1()
+            .min_w_0()
+            .child(item.text.clone());
+        ui::row(palette)
+            .child(ui::icon_button(
+                palette,
+                hook::indexed("notes", "tick", index),
+                icon,
+                format!("{label}: {}", item.text),
+                tooltip,
+                &focus,
+                tick,
+            ))
+            .child(if item.done {
+                text.text_color(palette.label_tertiary)
+            } else {
+                text
+            })
+            .into_any_element()
+    }));
+}
+
+/// What still has to happen, and the question before a delete.
+fn meeting_rows(
+    palette: Palette,
+    notes: &Entity<Notes>,
+    meeting: &Meeting,
+    rows: &mut Vec<AnyElement>,
+    cx: &App,
+) {
+    let view = notes.read(cx);
+    if view.confirming() {
+        let buttons = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(space::SM))
+            .child(ui::button(
+                palette,
+                hook::id("notes", "delete.cancel"),
+                "Cancel",
+                Kind::Plain,
+                Some(&view.focus.cancel),
+                true,
+                act(notes, |notes, _, cx| notes.cancel_delete(cx)),
+            ))
+            .child(ui::button(
+                palette,
+                hook::id("notes", "delete.confirm"),
+                "Delete",
+                Kind::Default,
+                Some(&view.focus.confirm),
+                true,
+                act(notes, |notes, _, cx| notes.delete_meeting(cx)),
+            ));
+        rows.push(ui::notice_row(
+            palette,
+            hook::id("notes", "delete.row"),
+            "Delete this meeting with its sound and its words?".to_owned(),
+            Notice::Alert,
+            Some(buttons.into_any_element()),
+        ));
+    }
+    if let Some((text, failed)) = status_of(view, meeting, cx) {
+        let retry = failed.then(|| {
+            ui::button(
+                palette,
+                hook::id("notes", "retry"),
+                "Try again",
+                Kind::Plain,
+                Some(&view.focus.retry),
+                true,
+                act(notes, |notes, _, cx| notes.retry(cx)),
+            )
+            .into_any_element()
+        });
+        rows.push(ui::notice_row(
+            palette,
+            hook::id("notes", "status"),
+            text,
+            Notice::status(failed),
+            retry,
+        ));
+    }
+}
+
+fn turn_row(palette: Palette, index: usize, turn: &Turn, speakers: &[Speaker]) -> AnyElement {
+    let name = speakers.iter().find(|who| who.speaker == turn.speaker);
+    let name = name.map_or("", |who| who.shown());
+    let head = format!("{name} \u{b7} {}", moment(turn.start_ms));
+    ui::row(palette)
+        .py(px(space::SM))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(space::XXS))
+                .child(
+                    ui::secondary(palette)
+                        .id(hook::indexed("notes", "turn.head", index))
+                        .test_support()
+                        .aria_label(head.clone())
+                        .child(head),
+                )
+                .child(
+                    div()
+                        .id(hook::indexed("notes", "turn", index))
+                        .test_support()
+                        .aria_label(turn.text.clone())
+                        .child(turn.text.clone()),
+                ),
+        )
+        .into_any_element()
+}
+
+fn timed_row(
+    palette: Palette,
+    id: gpui_kit::SharedString,
+    time: String,
+    text: String,
+) -> AnyElement {
+    ui::row(palette)
+        .items_start()
+        .child(
+            ui::secondary(palette)
+                .flex_none()
+                .w(px(theme::space::XXL * 2.0))
+                .child(time),
+        )
+        .child(
+            div()
+                .id(id)
+                .test_support()
+                .aria_label(text.clone())
+                .flex_1()
+                .min_w_0()
+                .child(text),
+        )
+        .into_any_element()
+}

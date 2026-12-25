@@ -47,6 +47,18 @@ case "$(basename "$0")" in
         ;;
     esac
     ;;
+  git) # The source of transcribe.cpp.
+    [[ $1 != init ]] || mkdir -p "${!#}"
+    ;;
+  cmake)
+    [[ $1 != -S ]] || mkdir -p "$4"
+    ;;
+  clang++)
+    while (($#)); do
+      [[ $1 != -o ]] || touch "$2"
+      shift
+    done
+    ;;
   xcodebuild)
     [[ ${SDKROOT:-} != /sdk/iphoneos && ${SDKROOT:-} != /sdk/iphonesimulator ]]
     ;;

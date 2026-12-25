@@ -273,31 +273,57 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(try store.begin().state, .pending)
     }
 
-    func testOldRecorderCallbacksCannotFinishOrFailAnInactiveMicrophone() async throws {
-        let microphone = Microphone()
-        let oldRecorder = try AVAudioRecorder(url: folder.appendingPathComponent("old.wav"), settings: [
-            AVFormatIDKey: kAudioFormatLinearPCM,
-            AVSampleRateKey: 16_000,
-            AVNumberOfChannelsKey: 1,
-            AVLinearPCMBitDepthKey: 16,
-        ])
-        let finished = expectation(description: "An old recorder must not finish the session")
-        let failed = expectation(description: "An old recorder must not fail the session")
-        finished.isInverted = true
-        failed.isInverted = true
-        microphone.finished = { finished.fulfill() }
-        microphone.failed = { _ in failed.fulfill() }
-        microphone.audioRecorderDidFinishRecording(oldRecorder, successfully: true)
-        microphone.audioRecorderEncodeErrorDidOccur(oldRecorder, error: nil)
-        await fulfillment(of: [finished, failed], timeout: 0.1)
+    /// A tone as the microphone sends it.
+    private func tone(rate: Double, channels: AVAudioChannelCount, seconds: Double) throws -> AVAudioPCMBuffer {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: rate, channels: channels))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(rate * seconds)))
+        buffer.frameLength = buffer.frameCapacity
+        for channel in 0..<Int(channels) {
+            for frame in 0..<Int(buffer.frameLength) { buffer.floatChannelData![channel][frame] = 0.5 * sin(Float(frame) * 440 * 2 * .pi / Float(rate)) }
+        }
+        return buffer
     }
 
-    /// The microphone stays open after a take only to keep the app running; with no take there is nothing to keep.
-    func testMicrophoneHoldsOnlyAfterALiveTake() {
+    /// Headphones that connect in the middle of a take bring another rate and another number of channels.
+    func testATakeGoesOnWhenTheInputChangesItsFormat() throws {
+        let tap = MicrophoneTap(), url = folder.appendingPathComponent("take.wav")
+        tap.receive(try tone(rate: 48_000, channels: 1, seconds: 1))
+        XCTAssertFalse(tap.recording, "sound outside of a take is thrown away")
+        try tap.begin(url: url, longest: 60)
+        for _ in 0..<10 { tap.receive(try tone(rate: 48_000, channels: 1, seconds: 0.1)) }
+        for _ in 0..<10 { tap.receive(try tone(rate: 44_100, channels: 2, seconds: 0.1)) }
+        tap.end()
+        let file = try AVAudioFile(forReading: url)
+        XCTAssertEqual(file.fileFormat.sampleRate, 16_000)
+        XCTAssertEqual(file.fileFormat.channelCount, 1)
+        XCTAssertEqual(Double(file.length) / 16_000, 2, accuracy: 0.05)
+        let read = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
+        try file.read(into: read)
+        let loudness = FlowLevel.decibels(UnsafeBufferPointer(start: read.floatChannelData![0], count: Int(read.frameLength)))
+        XCTAssertEqual(loudness, -9, accuracy: 1.5)
+    }
+
+    func testATakeEndsAtItsLongestTime() throws {
+        let tap = MicrophoneTap()
+        let ended = expectation(description: "The take says that it is full")
+        ended.assertForOverFulfill = false
+        tap.ended = { whole in
+            XCTAssertTrue(whole)
+            ended.fulfill()
+        }
+        try tap.begin(url: folder.appendingPathComponent("long.wav"), longest: 0.5)
+        for _ in 0..<8 { tap.receive(try tone(rate: 48_000, channels: 1, seconds: 0.1)) }
+        wait(for: [ended], timeout: 1)
+        XCTAssertLessThan(tap.seconds, 0.7)
+        tap.end()
+        XCTAssertFalse(tap.recording)
+    }
+
+    func testAMicrophoneWithoutATakeIsNotOpen() {
         let microphone = Microphone()
-        microphone.stop(keepAlive: true)
-        XCTAssertFalse(microphone.holdingMicrophone)
+        microphone.stop()
+        XCTAssertFalse(microphone.isOpen)
         microphone.release()
-        XCTAssertFalse(microphone.holdingMicrophone)
+        XCTAssertFalse(microphone.isOpen)
     }
 }

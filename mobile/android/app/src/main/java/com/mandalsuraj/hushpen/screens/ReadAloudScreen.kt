@@ -93,7 +93,7 @@ fun ReadAloudScreen(repository: PhoneRepository, onBack: (() -> Unit)?) {
             field("Text to read", sample, { sample = it.take(2000) }, "Type something", lines = 2, showLabel = false, modifier = Modifier.testTag("voice.sample"))
             button(if (speaking) "Stop" else "Speak", enabled = speaking || (ready && sample.isNotBlank()), spinner = speaking && !heard) { speak() }
         }
-        ListGroup(footer = if (ready) null else "Each voice model has its own voices. Download one to choose a voice.") {
+        ListGroup(footer = if (ready) null else "Each voice model has its own voices. Download one to choose a voice.", lone = true) {
             val choices = listOf(VoiceChoice("", "Default")) + voices
             menu("Voice", choices, choices.firstOrNull { it.id == prefs.voice } ?: choices.first(), VoiceChoice::name, enabled = ready) { save(prefs.copy(voice = it.id)) }
             menu("Speed", ReadAloudPrefs.Speeds, prefs.speed, { "${"%.2f".format(it).trimEnd('0').trimEnd('.', ',')}\u00D7" }) { save(prefs.copy(speed = it)) }

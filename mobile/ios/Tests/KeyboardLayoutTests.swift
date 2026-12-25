@@ -1,0 +1,147 @@
+import CoreGraphics
+import XCTest
+@testable import Hushpen
+
+/// The boards against the numbers read from Apple's iOS 27 keyboards.
+final class KeyboardLayoutTests: XCTestCase {
+    private struct Screen { let name: String, width: CGFloat, landscape: Bool, pad: Bool, board: KeyMetrics.Board }
+
+    private let screens = [
+        Screen(name: "iPhone SE", width: 375, landscape: false, pad: false, board: .phone),
+        Screen(name: "iPhone 13 Pro", width: 390, landscape: false, pad: false, board: .phone),
+        Screen(name: "iPhone 17", width: 402, landscape: false, pad: false, board: .phone),
+        Screen(name: "iPhone Pro Max", width: 440, landscape: false, pad: false, board: .phone),
+        Screen(name: "iPhone on its side", width: 844, landscape: true, pad: false, board: .phoneWide),
+        Screen(name: "iPad, floating", width: 320, landscape: false, pad: true, board: .phone),
+        Screen(name: "iPad mini", width: 744, landscape: false, pad: true, board: .pad),
+        Screen(name: "iPad 11", width: 834, landscape: false, pad: true, board: .pad),
+        Screen(name: "iPad 11 on its side", width: 1194, landscape: true, pad: true, board: .padWide),
+        Screen(name: "iPad 13", width: 1032, landscape: false, pad: true, board: .padFull),
+        Screen(name: "iPad 13 on its side", width: 1376, landscape: true, pad: true, board: .padFull),
+    ]
+
+    private func metrics(_ screen: Screen) -> KeyMetrics { .of(width: screen.width, landscape: screen.landscape, pad: screen.pad) }
+
+    func testEveryBoardFillsItsRowsWithoutHolesOrOverlaps() {
+        for screen in screens {
+            let m = metrics(screen)
+            XCTAssertEqual(m.board, screen.board, screen.name)
+            for page in [KeyPage.letters, .numbers, .more] {
+                for field in [KeyField.text, .email, .url, .web] {
+                    for globe in [false, true] {
+                        let caps = KeyboardLayout.caps(m, width: screen.width, page: page, field: field, globe: globe)
+                        let label = "\(screen.name) \(page) \(field) globe \(globe)"
+                        XCTAssertEqual(Set(caps.map(\.id)).count, caps.count, "\(label): two keys share an id")
+                        // The core has a Dictionary too.
+                        let rows = Swift.Dictionary(grouping: caps) { $0.cell.minY }
+                        XCTAssertEqual(rows.count, m.rows, label)
+                        for row in rows.values {
+                            let cells = row.map(\.cell).sorted { $0.minX < $1.minX }
+                            XCTAssertEqual(cells.first!.minX, m.side, accuracy: 0.01, label)
+                            XCTAssertEqual(cells.last!.maxX, screen.width - m.side, accuracy: 0.01, label)
+                            for (left, right) in zip(cells, cells.dropFirst()) { XCTAssertEqual(left.maxX, right.minX, accuracy: 0.01, label) }
+                        }
+                        for cap in caps {
+                            XCTAssertTrue(cap.cell.insetBy(dx: -0.01, dy: -0.01).contains(cap.face), "\(label): \(cap.id)")
+                            XCTAssertGreaterThanOrEqual(cap.face.width, 22, "\(label): \(cap.id) is too narrow")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func testTheIPhoneBoardHasApplesMeasures() throws {
+        let m = KeyMetrics.of(width: 402, landscape: false, pad: false)
+        let caps = KeyboardLayout.caps(m, width: 402)
+        func face(_ id: String) throws -> CGRect { try XCTUnwrap(caps.first { $0.id == id }).face }
+        let q = try face("keyboard.key.q"), w = try face("keyboard.key.w"), a = try face("keyboard.key.a"), z = try face("keyboard.key.z")
+        XCTAssertEqual(q.width, 33.1, accuracy: 0.2)
+        XCTAssertEqual(q.height, 43, accuracy: 0.01)
+        XCTAssertEqual(w.minX - q.maxX, 6.3, accuracy: 0.01)
+        XCTAssertEqual(a.minY - q.maxY, 11, accuracy: 0.01)
+        XCTAssertEqual(a.midX, (q.midX + w.midX) / 2, accuracy: 0.01, "the middle row stands half a key in")
+        XCTAssertEqual(a.width, q.width, accuracy: 0.01)
+        XCTAssertEqual(z.minX - (try face("keyboard.shift")).maxX, 6.3 + 0.1875 * 39.43, accuracy: 0.1)
+        XCTAssertEqual(try face("keyboard.shift").width, try face("keyboard.backspace").width, accuracy: 0.01)
+        XCTAssertEqual(m.keysHeight, 216)
+    }
+
+    /// Apple's bottom row on an iPhone: 123, emoji, space, return. No period and no microphone between the keys.
+    func testTheIPhoneBottomRow() {
+        let m = KeyMetrics.of(width: 390, landscape: false, pad: false)
+        func bottom(_ field: KeyField, globe: Bool = false) -> [KeyID] {
+            KeyboardLayout.caps(m, width: 390, field: field, globe: globe).filter { $0.cell.minY == 162 }.map(\.key)
+        }
+        XCTAssertEqual(bottom(.text), [.symbols, .emoji, .space, .enter])
+        XCTAssertEqual(bottom(.text, globe: true), [.symbols, .globe, .emoji, .space, .enter])
+        XCTAssertEqual(bottom(.email), [.symbols, .emoji, .space, .character("@"), .character("."), .enter])
+        XCTAssertEqual(bottom(.url), [.symbols, .emoji, .character("."), .character("/"), .character(".com"), .enter])
+    }
+
+    func testTheIPadHasItsOwnKeysAndSigns() throws {
+        let caps = KeyboardLayout.caps(.of(width: 834, landscape: false, pad: true), width: 834)
+        let keys = Set(caps.map(\.key))
+        for key in [KeyID.tab, .capsLock, .dismiss, .dictate, .emoji] { XCTAssertTrue(keys.contains(key), "\(key)") }
+        XCTAssertEqual(caps.filter { $0.key == .shift }.count, 2)
+        XCTAssertEqual(caps.filter { $0.key == .symbols }.count, 2)
+        for (letter, sign) in ["q": "1", "p": "0", "a": "@", "l": "\"", "z": "%", ",": "!", ".": "?"] {
+            XCTAssertEqual(caps.first { $0.key == .character(letter) }?.sign, sign)
+        }
+        XCTAssertFalse(KeyMetrics.of(width: 834, landscape: false, pad: true).showsCallouts)
+    }
+
+    func testTheLargeIPadHasARowOfNumbersThatShiftTurnsIntoSigns() throws {
+        let caps = KeyboardLayout.caps(.of(width: 1376, landscape: true, pad: true), width: 1376)
+        let one = try XCTUnwrap(caps.first { $0.key == .character("1") })
+        XCTAssertEqual(one.cell.minY, 0)
+        XCTAssertEqual(one.sign, "!")
+        XCTAssertTrue(one.shifts)
+        XCTAssertFalse(try XCTUnwrap(caps.first { $0.key == .character("q") }).shifts)
+    }
+
+    func testTheNotchMovesTheKeysOfAnIPhoneOnItsSide() {
+        let m = KeyMetrics.of(width: 844, landscape: true, pad: false)
+        let caps = KeyboardLayout.caps(m, width: 844, insets: (47, 47))
+        XCTAssertEqual(caps.map(\.cell.minX).min()!, 47 + m.side, accuracy: 0.01)
+        XCTAssertEqual(caps.map(\.cell.maxX).max()!, 844 - 47 - m.side, accuracy: 0.01)
+    }
+
+    // MARK: Accents
+
+    func testAccentsHoldTheirOwnLetterAndFollowShift() {
+        for letter in "abcdefghijklmnopqrstuvwxyz".map(String.init) {
+            let row = KeyboardLayout.choices(for: letter, upper: false)
+            guard !row.isEmpty else { continue }
+            XCTAssertTrue(row.contains(letter), letter)
+            XCTAssertEqual(Set(row).count, row.count, letter)
+        }
+        XCTAssertTrue(KeyboardLayout.choices(for: "e", upper: true).contains("É"))
+        XCTAssertTrue(KeyboardLayout.choices(for: "s", upper: true).contains("ẞ"))
+        XCTAssertEqual(KeyboardLayout.choices(for: "x", upper: false), [])
+        XCTAssertEqual(KeyboardLayout.shown(".com", upper: true), ".com")
+    }
+
+    func testTheAccentsStayInsideTheKeyboardAndOverTheirKey() throws {
+        for width: CGFloat in [320, 375, 402, 440] {
+            let m = KeyMetrics.of(width: width, landscape: false, pad: false)
+            let board = CGRect(x: 2, y: 2 - m.bar, width: width - 4, height: m.keysHeight + m.bar)
+            for cap in KeyboardLayout.caps(m, width: width) {
+                guard let letter = cap.key.character else { continue }
+                let items = KeyboardLayout.choices(for: letter, upper: false)
+                guard let start = items.firstIndex(of: letter), let popup = AccentPopup(items: items, start: start, key: cap.face, board: board) else { continue }
+                XCTAssertTrue(board.insetBy(dx: -0.01, dy: -0.01).contains(popup.frame), "\(letter) at \(width): \(popup.frame)")
+                XCTAssertLessThanOrEqual(popup.frame.maxY, cap.face.minY)
+                for index in items.indices {
+                    let center = popup.center(of: index)
+                    XCTAssertTrue(popup.frame.contains(center))
+                    XCTAssertEqual(popup.index(at: center) % popup.columns, index % popup.columns, "\(letter) \(index)")
+                }
+                // The finger that has not moved keeps the letter, wherever the popup had room.
+                if popup.frame.minX > board.minX, popup.frame.maxX < board.maxX {
+                    XCTAssertEqual(popup.index(at: CGPoint(x: cap.face.midX, y: cap.face.midY)), start, letter)
+                }
+            }
+        }
+    }
+}

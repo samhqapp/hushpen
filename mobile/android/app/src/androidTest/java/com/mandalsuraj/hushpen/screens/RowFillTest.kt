@@ -9,6 +9,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.mandalsuraj.hushpen.MainActivity
+import com.mandalsuraj.hushpen.skipTheFirstLaunch
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -26,6 +27,7 @@ class RowFillTest {
             // The first key after a touch, and a key when the keyboard was used before.
             for (touched in listOf(true, false)) {
                 instrumentation.setInTouchMode(touched)
+                skipTheFirstLaunch()
                 ActivityScenario.launch(MainActivity::class.java).use {
                     val before = picture()
                     instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_TAB)

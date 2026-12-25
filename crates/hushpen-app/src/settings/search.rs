@@ -72,6 +72,9 @@ pub enum RowId {
     FlowBarPosition,
     DataFolder,
     Retention,
+    VoiceNotes,
+    Meetings,
+    MeetingsIgnored,
     UpdateCheck,
     AutoInstall,
     UpdateStatus,
@@ -112,6 +115,11 @@ impl RowMeta {
         }
     }
 
+    /// Shows the row only where the platform can do what it says.
+    const fn only(self, here: bool) -> Self {
+        Self { here, ..self }
+    }
+
     const fn under(self, row: RowId) -> Self {
         Self {
             requires: Some(row),
@@ -135,6 +143,10 @@ impl RowMeta {
             || self.keywords.iter().any(|keyword| keyword.contains(word))
     }
 }
+
+const MEETING: &[&str] = &[
+    "meeting", "call", "zoom", "teams", "meet", "slack", "discord", "webex", "record", "ask",
+];
 
 const SHORTCUT: &[&str] = &["shortcut", "hotkey", "keyboard", "key", "disable"];
 const ENDPOINT: &[&str] = &["endpoint", "server", "openai", "ollama", "lm studio"];
@@ -227,6 +239,30 @@ pub static ROWS: &[RowMeta] = &[
         "Keep dictation audio",
         &["retention", "delete", "recordings", "history", "days"],
     ),
+    RowMeta::new(
+        VoiceNotes,
+        Recording,
+        "notes.detect",
+        "Voice notes",
+        &["note", "to-do", "todo", "reminder", "detect", "automatic"],
+    ),
+    RowMeta::new(
+        Meetings,
+        Recording,
+        "meetings.mode",
+        "Record calls",
+        MEETING,
+    )
+    .only(hushpen_platform::meeting_probe::supported()),
+    RowMeta::new(
+        MeetingsIgnored,
+        Recording,
+        "meetings.ignored",
+        "Never ask for",
+        MEETING,
+    )
+    .under(Meetings)
+    .only(hushpen_platform::meeting_probe::supported()),
     RowMeta::new(
         HoldKey,
         Shortcuts,

@@ -5,19 +5,25 @@
 
 use super::{register_action, set_state_section};
 use crate::controller::Controller;
+use crate::meetings::Meetings;
 use crate::tray;
 use gpui_kit::{App, Entity};
 use serde_json::{Value, json};
 
-pub fn attach(cx: &mut App, controller: Entity<Controller>, created: bool) {
+pub fn attach(
+    cx: &mut App,
+    controller: Entity<Controller>,
+    meetings: Entity<Meetings>,
+    created: bool,
+) {
     set_state_section(cx, "tray_menu", move |cx| {
-        tray::menu_json(tray::listening(&controller, cx), created)
+        tray::menu_json(tray::now(&controller, &meetings, cx), created)
     });
     let _ = register_action(
         cx,
         "tray-click",
         "Run a tray menu entry the way a click on it does. Args: {\"id\": \"toggle-dictation\" | \
-         \"paste-last\" | \"show\" | \"settings\" | \"quit\"}, the ids of the tray_menu section.",
+         \"paste-last\" | \"record-meeting\" | \"show\" | \"settings\" | \"quit\"}, the ids of the tray_menu section.",
         |cx, args| {
             let id = args
                 .get("id")

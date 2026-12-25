@@ -401,7 +401,7 @@ private fun ClipboardPanel(board: Board, model: KeyboardViewModel, prefs: Keyboa
             }
             Text(
                 first + clipRule(prefs.clipMaxAgeDays, prefs.clipMaxItems),
-                color = board.style.hint, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                color = board.style.hint, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
             )
         }
     }

@@ -72,8 +72,15 @@ import kotlin.math.roundToInt
 
 internal enum class Panel { None, Quick, Clipboard, Presets, Language, Emoji }
 
+/** What one opening of the keyboard shows. The service holds it, because Android builds the view again when the screen turns. */
+internal class Opening {
+    val panel = mutableStateOf(Panel.None)
+    val fromQuick = mutableStateOf(false)
+    val emoji = EmojiState()
+}
+
 @Composable
-fun HushpenKeyboard(
+internal fun HushpenKeyboard(
     model: KeyboardViewModel,
     enterKey: EnterKey,
     actions: KeyboardActions,
@@ -115,9 +122,10 @@ private fun Keyboard(
         Board(style, metrics, feedback, actions, scope) { model.state.value.run { shift || capsLock } }
     }
     val drag = remember(scope) { ToolDrag(scope) }
-    val emoji = remember(traits.session) { EmojiState() }
-    var panel by remember(traits.session) { mutableStateOf(Panel.None) }
-    var fromQuick by remember(traits.session) { mutableStateOf(false) }
+    val opening = traits.opening
+    val emoji = opening.emoji
+    var panel by opening.panel
+    var fromQuick by opening.fromQuick
 
     /** Shows a panel, or the keys again when it is already open. */
     fun show(next: Panel) {
@@ -151,8 +159,9 @@ private fun Keyboard(
         else -> ResultsHeight
     }
     LaunchedEffect(searching) { model.searchKeys(searching) }
-    LaunchedEffect(traits.session) {
-        if (!model.backToStickers()) return@LaunchedEffect
+    LaunchedEffect(opening) {
+        if (!Stickers.picked) return@LaunchedEffect
+        Stickers.picked = false
         emoji.page = EmojiPage.Stickers
         panel = Panel.Emoji
     }
@@ -180,8 +189,8 @@ private fun Keyboard(
     val raised = panel == Panel.Quick || fromQuick
     val target = if (raised) with(LocalDensity.current) { (tall - height).toPx() } else 0f
     // The window gets its new height once, and the board rises or sinks inside it.
-    var room by remember(traits.session) { mutableFloatStateOf(0f) }
-    val lift = remember(traits.session) { Animatable(0f) }
+    var room by remember(opening) { mutableFloatStateOf(0f) }
+    val lift = remember(opening) { Animatable(0f) }
     LaunchedEffect(lift, target) {
         // Holding a tool opens the settings too. The bar stays under that finger until it lifts.
         if (target > lift.value) snapshotFlow { drag.item }.first { it == null }
@@ -221,16 +230,16 @@ private fun Keyboard(
                 if (prefs.oneHanded == OneHanded.Right) SideStrip(board, model, OneHanded.Right)
                 Column(Modifier.weight(KeyMetrics.OneHandedWidth)) {
                     BoardBar(
-                        traits.session, state, prefs, model, board, drag, panel, run, { show(Panel.Quick) },
+                        opening, state, prefs, model, board, drag, panel, run, { show(Panel.Quick) },
                         if (panel == Panel.Emoji) ({
                             EmojiField(board, emoji, prefs.gifs)
                             if (beside) Box(Modifier.weight(1.6f)) {
-                                if (searching && emoji.page == EmojiPage.Emoji) EmojiResults(board, model, emoji, traits.learns, Modifier.fillMaxWidth())
+                                if (searching && emoji.page != EmojiPage.Gifs) EmojiResults(board, model, emoji, traits.learns, Modifier.fillMaxWidth())
                             }
                         }) else null,
                     )
                     Pages(
-                        traits.session,
+                        opening,
                         panel,
                         fadeIn(tween(140)),
                         fadeOut(tween(100)),
@@ -272,16 +281,16 @@ private fun Keyboard(
  * would still be there for a moment.
  */
 @Composable
-internal fun <T> Pages(session: Int, page: T, enter: EnterTransition, exit: ExitTransition, modifier: Modifier, content: @Composable (T) -> Unit) =
+internal fun <T> Pages(opening: Opening, page: T, enter: EnterTransition, exit: ExitTransition, modifier: Modifier, content: @Composable (T) -> Unit) =
     AnimatedContent(
-        session to page,
+        opening to page,
         modifier,
         transitionSpec = {
             (if (initialState.first == targetState.first) enter togetherWith exit else EnterTransition.None togetherWith ExitTransition.None) using null
         },
         label = "page",
         contentKey = { it.second },
-    ) { (from, shown) -> if (from == session) content(shown) }
+    ) { (from, shown) -> if (from == opening) content(shown) }
 
 private val SearchDone = EnterKey("Done", R.drawable.f7_checkmark, action = true)
 private val SearchGifs = EnterKey("Search", R.drawable.f7_search, action = true)

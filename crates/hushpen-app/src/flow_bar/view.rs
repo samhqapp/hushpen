@@ -19,7 +19,7 @@ use gpui_kit::{
     Styled, TextRun, Window, WindowTextSystem, canvas, div, font, point, px, rgb, svg,
 };
 pub use hushpen_core::flow_bar::CANCELLED_TEXT;
-use hushpen_core::flow_bar::{BarState, bar_heights};
+use hushpen_core::flow_bar::{Ask, BarState, bar_heights};
 
 const HEIGHT: f32 = 28.0;
 pub const IDLE_SIZE: (f32, f32) = (67.0, 22.0);
@@ -42,6 +42,7 @@ const BAR_WIDTH: f32 = 2.0;
 const _: () = assert!(working::BEADS == WAVE_BARS && BEAD_WIDTH == BAR_WIDTH);
 const _: () = assert!(BEAD_GAP == BAR_WIDTH);
 const ROUND_BUTTON: f32 = 20.0;
+const RECORDING_DOT: f32 = 8.0;
 /// A quiet listening bar: the muted text color is the primary one at this opacity on the pill.
 const QUIET: f32 = (0xA8 - 0x1F) as f32 / (0xEE - 0x1F) as f32;
 /// How much lower the first, second, and third bar from each end of a wave stand, so the wave
@@ -176,6 +177,7 @@ impl Props {
             BarState::Result => vec![&self.message],
             BarState::Undo | BarState::Learned => vec![&self.message, UNDO_HOVER],
             BarState::Learn => vec![&self.message, LEARN_LABEL],
+            BarState::Ask(ask) => vec![&self.message, ask.button()],
             BarState::Cancelled => vec![&self.message, RECOVER_LABEL],
             BarState::Error | BarState::Blocked if self.open_history => {
                 vec![&self.message, HISTORY_LABEL]
@@ -233,9 +235,11 @@ pub fn size_of(props: &Props) -> (f32, f32) {
             2.0 * size::INSET + working::width() + space::SM + line
         }
         BarState::Transcribing => TRANSCRIBING_SIZE.0,
-        BarState::Undo | BarState::Cancelled | BarState::Learn | BarState::Learned => {
-            2.0 * ROUND_END + line
-        }
+        BarState::Undo
+        | BarState::Cancelled
+        | BarState::Learn
+        | BarState::Learned
+        | BarState::Ask(_) => 2.0 * ROUND_END + line,
         BarState::Error | BarState::Blocked if props.open_history => 2.0 * ROUND_END + line,
         BarState::Result | BarState::Error | BarState::Blocked => 2.0 * size::INSET + line,
     };
@@ -250,7 +254,8 @@ fn line_room(props: &Props) -> f32 {
         | BarState::Undo
         | BarState::Cancelled
         | BarState::Learn
-        | BarState::Learned => 2.0 * ROUND_END,
+        | BarState::Learned
+        | BarState::Ask(_) => 2.0 * ROUND_END,
         BarState::Error | BarState::Blocked if props.open_history => 2.0 * ROUND_END,
         BarState::Transcribing => 2.0 * size::INSET + working::width() + space::SM,
         _ => 2.0 * size::INSET,
@@ -551,6 +556,24 @@ fn pill_row(props: &Props, bar: Option<&Entity<FlowBar>>, ghost: Option<&Props>)
                 appear,
             )
         }
+        BarState::Ask(ask) => {
+            let line = if props.hover {
+                ask.button()
+            } else {
+                &props.message
+            };
+            let line = (line, color::TEXT_PRIMARY, room);
+            if ask.dismiss().is_some() {
+                let left = round_button(Round::Dismiss(ask), bar, appear).into_any_element();
+                return between(left, line, Round::Answer(ask), bar, appear);
+            }
+            let mark = match ask {
+                Ask::Recording { .. } => Mark::Recording,
+                Ask::KeepNote => Mark::Note,
+                _ => Mark::Done,
+            };
+            balanced(mark, &props.message, line, Round::Answer(ask), bar, appear)
+        }
         BarState::Error | BarState::Blocked if props.open_history => {
             let line = if props.hover {
                 (HISTORY_LABEL, color::TEXT_PRIMARY, room)
@@ -575,6 +598,18 @@ fn pill_row(props: &Props, bar: Option<&Entity<FlowBar>>, ghost: Option<&Props>)
 fn balanced(
     mark: Mark,
     said: &str,
+    line: (&str, u32, f32),
+    round: Round,
+    bar: Option<&Entity<FlowBar>>,
+    appear: Appear,
+) -> Div {
+    let mark = status_mark(mark, said, appear).into_any_element();
+    between(mark, line, round, bar, appear)
+}
+
+/// A circle at the left end, the line, and a round button at the right end.
+fn between(
+    left: AnyElement,
     (line, tone, room): (&str, u32, f32),
     round: Round,
     bar: Option<&Entity<FlowBar>>,
@@ -585,7 +620,7 @@ fn balanced(
         .items_center()
         .px(px(size::BUTTON_INSET))
         .gap(px(space::SM))
-        .child(status_mark(mark, said, appear))
+        .child(left)
         .child(
             div()
                 .flex_1()
@@ -777,6 +812,10 @@ enum Mark {
     Blocked,
     /// A word the user fixed: the Dictionary's book.
     Learn,
+    /// Words that may be a note.
+    Note,
+    /// A meeting is being recorded.
+    Recording,
 }
 
 /// The round mark at the left end of a pill that has a button at the right end, so both ends
@@ -796,6 +835,18 @@ fn status_mark(mark: Mark, said: &str, appear: Appear) -> impl IntoElement {
         Mark::Learn => (
             color::MARK_CANCELLED,
             glyph(IconName::BookA, color::TEXT_PRIMARY, appear.scale),
+        ),
+        Mark::Note => (
+            color::MARK_CANCELLED,
+            glyph(IconName::NotebookPen, color::TEXT_PRIMARY, appear.scale),
+        ),
+        Mark::Recording => (
+            color::MARK_ERROR,
+            div()
+                .size(px(RECORDING_DOT * appear.scale))
+                .rounded(px(radius::FULL))
+                .bg(rgb(color::STATUS_ERROR))
+                .into_any_element(),
         ),
     };
     circle_place(appear)
@@ -822,6 +873,10 @@ enum Round {
     UndoAdd,
     /// Stops a shortcut reading.
     Stop,
+    /// The one thing a note or a meeting offers.
+    Answer(Ask),
+    /// Turns its question down.
+    Dismiss(Ask),
 }
 
 impl Round {
@@ -891,6 +946,33 @@ impl Round {
                 color::ROUND_CANCEL_HOVER,
                 color::TEXT_PRIMARY,
             ),
+            Round::Answer(ask @ (Ask::KeepNote | Ask::Record(_))) => (
+                "ask-answer",
+                ask.button(),
+                IconName::Check,
+                color::ROUND_FINISH,
+                color::ROUND_FINISH_HOVER,
+                color::ON_ROUND_FINISH,
+            ),
+            Round::Answer(ask) => (
+                "ask-answer",
+                ask.button(),
+                match ask {
+                    Ask::Recording { .. } | Ask::StillRecording => IconName::Square,
+                    _ => IconName::Undo2,
+                },
+                color::ROUND_CANCEL,
+                color::ROUND_CANCEL_HOVER,
+                color::TEXT_PRIMARY,
+            ),
+            Round::Dismiss(ask) => (
+                "ask-dismiss",
+                ask.dismiss().unwrap_or_default(),
+                IconName::X,
+                color::ROUND_CANCEL,
+                color::ROUND_CANCEL_HOVER,
+                color::TEXT_PRIMARY,
+            ),
         }
     }
 }
@@ -920,7 +1002,10 @@ fn round_button(kind: Round, bar: Option<&Entity<FlowBar>>, appear: Appear) -> i
     if let Some(bar) = bar {
         let bar = bar.clone();
         // Stop shows while the pointer is on the pill, which tracks the hover itself.
-        if !matches!(kind, Round::Cancel | Round::Finish | Round::Stop) {
+        if !matches!(
+            kind,
+            Round::Cancel | Round::Finish | Round::Stop | Round::Dismiss(_)
+        ) {
             // The pop-up is only as big as the pill, so a tooltip would be cut off: the
             // pill's own text names the button while the pointer is on it.
             let hovered = bar.clone();
@@ -938,6 +1023,8 @@ fn round_button(kind: Round, bar: Option<&Entity<FlowBar>>, appear: Appear) -> i
                 Round::Add => bar.press_learn(false, cx),
                 Round::UndoAdd => bar.press_learn(true, cx),
                 Round::Stop => bar.stop_reading(cx),
+                Round::Answer(ask) => bar.answer(ask, true, cx),
+                Round::Dismiss(ask) => bar.answer(ask, false, cx),
             });
         });
     }

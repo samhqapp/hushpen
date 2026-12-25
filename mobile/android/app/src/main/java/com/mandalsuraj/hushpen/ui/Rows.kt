@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -77,6 +78,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -94,6 +96,11 @@ import kotlinx.coroutines.launch
 /** Apple's rounding of a group and of a card. */
 private val GroupRadius = 26.dp
 val CardShape = RoundedCornerShape(24.dp)
+
+/** From a group to the next heading. A note under the group stands closer to it, and a group without a heading a little further from what is above it. */
+val GroupGap = 27.dp
+private val NoteGap = 16.5.dp
+private val LoneGap = 8.5.dp
 
 /** From a row's symbol to its text, and to the hairline under it. */
 val PastIcon = 40.dp
@@ -116,7 +123,8 @@ class GroupScope internal constructor() {
                 haptics.performHapticFeedback(if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
                 onChange(it)
             },
-        ) { IosSwitch(on) }
+            // Apple's switch ends a little past the line under the row.
+        ) { IosSwitch(on, Modifier.offset(x = 2.dp)) }
     }
 
     /** Apple's picker: the choice at the right, and all choices in a menu. */
@@ -128,10 +136,10 @@ class GroupScope internal constructor() {
             val left by animateFloatAsState(if (open) 0f else 1f, label = "value")
             ListRow(
                 title, Modifier.clickable(enabled = enabled, role = Role.DropdownList) { open = true }, icon = icon, detail = detail, enabled = enabled,
-                value = label(chosen), valueGap = 5.dp, atEnd = Modifier.graphicsLayer { alpha = left },
+                value = label(chosen), valueGap = .5.dp, atEnd = Modifier.graphicsLayer { alpha = left },
             ) {
                 // The menu opens over the value's line, so the anchor is as high as that line.
-                Icon(painterResource(R.drawable.f7_chevron_up_chevron_down), contentDescription = null, tint = LocalIos.current.secondary, modifier = Modifier.anchor(anchor).padding(vertical = 4.5.dp).size(15.dp))
+                Icon(painterResource(R.drawable.f7_chevron_up_chevron_down), contentDescription = null, tint = LocalIos.current.secondary, modifier = Modifier.anchor(anchor).padding(vertical = 4.5.dp).offset(x = 1.2.dp).size(15.dp))
             }
             IosMenu(open, anchor, options.map { MenuItem(label(it), checked = it == chosen) { onPick(it) } }) { open = false }
         }
@@ -192,20 +200,27 @@ class GroupScope internal constructor() {
 
     fun field(
         label: String, value: String, onValue: (String) -> Unit, hint: String = "", secret: Boolean = false, lines: Int = 1,
-        keyboard: KeyboardOptions = KeyboardOptions.Default, showLabel: Boolean = true, modifier: Modifier = Modifier,
+        keyboard: KeyboardOptions = Sentences, showLabel: Boolean = true, modifier: Modifier = Modifier,
     ) = row(label) { FieldRow(label, value, onValue, hint, secret, lines, keyboard, showLabel, modifier) }
 }
 
+/** As on an iPhone, a text field begins with a capital letter unless it asks for something else. */
+private val Sentences = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
+
 private fun lineAt(icon: Int?) = if (icon == null) 0.dp else PastIcon
 
-/** One group of rows, with an optional gray title above and a note below. A [collapsed] one shows only its title until a tap opens it. */
+/**
+ * One group of rows, with an optional gray title above and a note below. A group is [lone] when it has no title and is not the first on its page.
+ * A [collapsed] one shows only its title until a tap opens it.
+ */
 @Composable
-fun ListGroup(header: String? = null, footer: String? = null, collapsed: Boolean = false, build: GroupScope.() -> Unit) = ListGroup(Section(header, footer, GroupScope().apply(build).rows, collapsed))
+fun ListGroup(header: String? = null, footer: String? = null, lone: Boolean = false, collapsed: Boolean = false, build: GroupScope.() -> Unit) =
+    ListGroup(Section(header, footer, GroupScope().apply(build).rows, collapsed), lone || collapsed)
 
 @Composable
-fun ListGroup(section: Section) {
+fun ListGroup(section: Section, lone: Boolean = false) {
     val frame = LocalPageFrame.current
-    Column(Modifier.padding(horizontal = frame.side).padding(bottom = 28.dp)) {
+    Column(Modifier.padding(frame.side, if (lone) LoneGap else 0.dp, frame.side, if (section.footer == null) GroupGap else NoteGap)) {
         if (!section.collapsed) section.header?.let { GroupHeader(it) }
         Column(Modifier.fillMaxWidth().then(if (frame.list) Modifier else Modifier.clip(RoundedCornerShape(GroupRadius)).background(LocalIos.current.item))) {
             if (section.collapsed) Disclosure(section.header ?: Advanced) { GroupRows(section) } else GroupRows(section)
@@ -363,10 +378,7 @@ fun ChoiceRow(title: String, chosen: Boolean, detail: String? = null, onClick: (
 
 /** A text field that is a row: its name at the left and the text after it, or only the text. */
 @Composable
-fun FieldRow(
-    label: String, value: String, onValue: (String) -> Unit, hint: String = "", secret: Boolean = false, lines: Int = 1,
-    keyboard: KeyboardOptions = KeyboardOptions.Default, showLabel: Boolean = true, modifier: Modifier = Modifier,
-) {
+private fun FieldRow(label: String, value: String, onValue: (String) -> Unit, hint: String, secret: Boolean, lines: Int, keyboard: KeyboardOptions, showLabel: Boolean, modifier: Modifier) {
     val focus = remember { FocusRequester() }
     Row(
         Modifier
@@ -404,14 +416,14 @@ internal fun PlainField(
 
 /** A white card for content that is not a list of rows. */
 @Composable
-fun Card(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+fun Card(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, inset: Dp = 16.dp, content: @Composable ColumnScope.() -> Unit) {
     Column(
         modifier
             .fillMaxWidth()
             .clip(CardShape)
             .background(LocalIos.current.item)
             .then(if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick))
-            .padding(16.dp),
+            .padding(horizontal = inset, vertical = 16.dp),
         content = content,
     )
 }

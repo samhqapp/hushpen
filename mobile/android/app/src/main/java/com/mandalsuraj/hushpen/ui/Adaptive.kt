@@ -183,6 +183,7 @@ private val TabMove = spring(dampingRatio = 1f, stiffness = 500f, visibilityThre
 @Composable
 private fun TabBar(tabs: List<TabItem>, modifier: Modifier) {
     val ios = LocalIos.current
+    val tint = controlTint()
     val at by animateFloatAsState(tabs.indexOfFirst { it.chosen }.coerceAtLeast(0).toFloat(), spring(dampingRatio = .82f, stiffness = 420f), label = "tab")
     BoxWithConstraints(modifier.fillMaxWidth().height(TabBarHeight).glass()) {
         val wide = (maxWidth - 8.dp) / tabs.size + 10.dp
@@ -199,13 +200,14 @@ private fun TabBar(tabs: List<TabItem>, modifier: Modifier) {
                 .padding(horizontal = (maxWidth - pitch * tabs.size) / 2),
         ) {
             tabs.forEach { tab ->
-                val color by animateColorAsState(if (tab.chosen) ios.tint else ios.label, label = "tab color")
+                val color by animateColorAsState(if (tab.chosen) tint else ios.label, label = "tab color")
                 Column(
                     Modifier.weight(1f).fillMaxHeight().clip(CircleShape).selectable(tab.chosen, interactionSource = null, indication = FocusFill, role = Role.Tab, onClick = tab.onClick).padding(top = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Icon(painterResource(tab.icon), contentDescription = null, tint = color, modifier = Modifier.size(28.dp))
-                    Text(tab.label, color = color, fontSize = 10.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold, letterSpacing = .1.sp, maxLines = 1)
+                    val weight = if (tab.chosen) FontWeight.SemiBold else FontWeight.Medium
+                    Text(tab.label, Modifier.padding(top = 1.2.dp), color = color, fontSize = 10.sp, lineHeight = 13.sp, fontWeight = weight, letterSpacing = .3.sp, maxLines = 1)
                 }
             }
         }
@@ -216,6 +218,7 @@ private fun TabBar(tabs: List<TabItem>, modifier: Modifier) {
 @Composable
 private fun TabCapsule(tabs: List<TabItem>, onSidebar: () -> Unit, modifier: Modifier) {
     val ios = LocalIos.current
+    val tint = controlTint()
     val spots = remember { mutableStateMapOf<Int, Rect>() }
     val slide = remember { Animatable(Rect.Zero, Rect.VectorConverter) }
     val spot = spots[tabs.indexOfFirst { it.chosen }]
@@ -235,7 +238,7 @@ private fun TabCapsule(tabs: List<TabItem>, onSidebar: () -> Unit, modifier: Mod
             Icon(painterResource(R.drawable.f7_sidebar_left), contentDescription = null, tint = ios.label, modifier = Modifier.size(22.dp).mirrored())
         }
         tabs.forEachIndexed { index, tab ->
-            val color by animateColorAsState(if (tab.chosen) ios.tint else ios.label, label = "tab color")
+            val color by animateColorAsState(if (tab.chosen) tint else ios.label, label = "tab color")
             Box(
                 Modifier
                     .onPlaced { spots[index] = it.boundsInParent() }
@@ -272,7 +275,7 @@ private fun Sidebar(tabs: List<TabItem>, part: () -> Float, over: Boolean, onClo
             .padding(horizontal = 10.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
-        GlassButton(R.drawable.tabs_top, "Hide Sidebar", Modifier.align(Alignment.End), onClick = onClose)
+        CompositionLocalProvider(LocalIos provides ios.beside()) { GlassButton(R.drawable.tabs_top, "Hide Sidebar", Modifier.align(Alignment.End), onClick = onClose) }
         Spacer(Modifier.height(19.dp))
         tabs.forEach { tab ->
             Row(
@@ -302,7 +305,8 @@ fun SplitView(list: (@Composable () -> Unit)?, page: @Composable () -> Unit) {
     val pane = frame.copy(side = 16.dp, top = if (alone) BarRow + BarGap else 0.dp, pane = true, capsule = 0.dp)
     Row(Modifier.fillMaxSize()) {
         if (list != null) {
-            CompositionLocalProvider(LocalPageFrame provides pane.copy(inset = 16.dp, list = true), LocalIos provides if (alone) ios.beside() else ios) {
+            // The open row takes its gray from what it lies on.
+            CompositionLocalProvider(LocalPageFrame provides pane.copy(inset = 16.dp, list = true), LocalIos provides if (alone) ios.beside() else ios.copy(sideChosen = ios.pressed)) {
                 Box(Modifier.width(SideWidth).fillMaxHeight()) { list() }
             }
             if (!alone) Box(Modifier.width(1.dp).fillMaxHeight().background(ios.separator))

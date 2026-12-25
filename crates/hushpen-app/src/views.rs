@@ -6,6 +6,8 @@ use gpui_kit::assets::IconName;
 pub enum View {
     Home,
     History,
+    /// Voice notes and recorded meetings.
+    Notes,
     /// Audio files to transcribe and text to read aloud, each started by hand.
     Manual,
     Dictionary,
@@ -16,9 +18,10 @@ pub enum View {
 }
 
 impl View {
-    pub const ALL: [View; 8] = [
+    pub const ALL: [View; 9] = [
         View::Home,
         View::History,
+        View::Notes,
         View::Manual,
         View::Dictionary,
         View::Models,
@@ -29,9 +32,10 @@ impl View {
 
     /// The sidebar rows. Manual has none: it opens from the Transcribe and Read aloud tabs on
     /// Home, and its title stays Home.
-    pub const SIDEBAR: [View; 7] = [
+    pub const SIDEBAR: [View; 8] = [
         View::Home,
         View::History,
+        View::Notes,
         View::Dictionary,
         View::Models,
         View::Devices,
@@ -44,6 +48,7 @@ impl View {
         match self {
             View::Home => "Home",
             View::History => "History",
+            View::Notes => "Notes",
             View::Manual => "Manual",
             View::Dictionary => "Dictionary",
             View::Models => "Models",
@@ -60,6 +65,7 @@ impl View {
         match self {
             View::Home => "home",
             View::History => "history",
+            View::Notes => "notes",
             View::Manual => "files",
             View::Dictionary => "dictionary",
             View::Models => "models",
@@ -81,6 +87,7 @@ impl View {
         match self {
             View::Home => IconName::House,
             View::History => IconName::Clock,
+            View::Notes => IconName::NotebookPen,
             View::Manual => IconName::Files,
             View::Dictionary => IconName::BookA,
             View::Models => IconName::Cpu,
@@ -107,6 +114,7 @@ mod tests {
             [
                 "Home",
                 "History",
+                "Notes",
                 "Manual",
                 "Dictionary",
                 "Models",
@@ -129,7 +137,7 @@ mod tests {
         }
         keys.sort_unstable();
         keys.dedup();
-        assert_eq!(keys.len(), 8);
+        assert_eq!(keys.len(), 9);
     }
 
     #[test]

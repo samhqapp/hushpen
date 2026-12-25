@@ -67,6 +67,6 @@ fun OnlineScreen(repository: PhoneRepository, onBack: (() -> Unit)?) {
             field("Speech", draft.speechModel, { save(draft.copy(speechModel = it)) }, "Model name", keyboard = plain, modifier = Modifier.testTag("online.speech"))
             field("Cleanup", draft.cleanupModel, { save(draft.copy(cleanupModel = it)) }, "Model name", keyboard = plain, modifier = Modifier.testTag("online.cleanup"))
         }
-        ListGroup { button("Test Connection", enabled = draft.baseUrl.isNotBlank(), busy = testing, detail = result ?: "Asks the server for its models. Sends no text or audio.") { test() } }
+        ListGroup(lone = true) { button("Test Connection", enabled = draft.baseUrl.isNotBlank(), busy = testing, detail = result ?: "Gets the list of models. Sends no text or audio.") { test() } }
     }
 }

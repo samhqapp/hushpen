@@ -13,6 +13,7 @@ final class PhoneScreensUITests: XCTestCase {
         let suffix = environment["HUSHPEN_SHOTS_SUFFIX"] ?? "light"
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         continueAfterFailure = false
+        phone.launchArguments += ["-onboarded", "YES"]
         phone.launchEnvironment["HUSHPEN_TEST_HISTORY"] = "demo"
         if suffix == "large" { phone.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"] }
         phone.launch()
@@ -21,7 +22,20 @@ final class PhoneScreensUITests: XCTestCase {
         func shot(_ name: String) {
             try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name)-\(suffix).png"))
         }
-        if suffix != "large" { shot("home") }
+        shot("home")
+        if suffix != "large" {
+            element("home.quickSettings").tap()
+            sleep(1)
+            shot("quick-settings")
+            element("quick.done").tap()
+            phone.tab("Notes").tap()
+            sleep(1)
+            shot("notes")
+            phone.descendants(matching: .any).matching(identifier: "notes.row").matching(NSPredicate(format: "label CONTAINS %@", "Beta release")).firstMatch.tap()
+            sleep(1)
+            shot("meeting")
+            phone.navigationBars.buttons.firstMatch.tap()
+        }
         phone.tab("History").tap()
         sleep(1)
         shot("history")

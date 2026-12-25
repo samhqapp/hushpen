@@ -2,6 +2,7 @@
 
 mod dictation;
 mod dictionary;
+mod downloads;
 mod engine;
 mod gifs;
 mod history;
@@ -10,6 +11,7 @@ mod memory;
 mod models;
 mod online;
 mod remote_client;
+mod speakers;
 mod system_llm;
 mod threads;
 mod voice;
@@ -31,6 +33,7 @@ pub use online::{
     OnlineEndpoint, online_cleanup, online_models, online_rewrite, online_transcribe,
 };
 pub use remote_client::{RemoteClient, RemoteDesktop};
+pub use speakers::{SpeakerLabels, SpeakerTurn, StepProgress};
 pub use system_llm::{
     CleanupOptions, CleanupProfile, CleanupResult, SystemCleanup, SystemLlm, clean_text,
     clean_text_prompted, clean_text_with, cleanup_profiles, valid_cleanup_prompt,

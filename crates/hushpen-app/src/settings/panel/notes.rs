@@ -1,0 +1,121 @@
+//! Voice notes and calls: when a dictation becomes a note, and when a call is offered.
+
+use super::Page;
+use crate::meetings::{IGNORED_SETTING, MODE_SETTING};
+use crate::settings::{Settings, slots};
+use gpui_kit::{AnyElement, App};
+use hushpen_core::meeting;
+
+const DETECT: [(&str, &str); 4] = [
+    ("off", "Off"),
+    ("careful", "Only clear commands"),
+    ("balanced", "Most commands"),
+    ("eager", "Every command"),
+];
+
+const MODES: [(&str, &str); 3] = [
+    ("off", "Off"),
+    ("ask", "Ask first"),
+    ("auto", "Automatically"),
+];
+
+/// The apps of the list. A call without a name has none to turn off.
+const APPS: [(meeting::App, &str); 6] = [
+    (meeting::App::Zoom, "Zoom"),
+    (meeting::App::Teams, "Microsoft Teams"),
+    (meeting::App::Meet, "Google Meet"),
+    (meeting::App::Slack, "Slack"),
+    (meeting::App::Discord, "Discord"),
+    (meeting::App::Webex, "Webex"),
+];
+
+fn label(choices: &[(&str, &'static str)], stored: &str, fallback: &'static str) -> String {
+    let found = choices.iter().find(|(key, _)| *key == stored);
+    found.map_or(fallback, |(_, label)| *label).to_owned()
+}
+
+fn options(choices: &[(&str, &str)], stored: &str) -> Vec<(String, String, bool)> {
+    choices
+        .iter()
+        .map(|(key, label)| ((*key).to_owned(), (*label).to_owned(), *key == stored))
+        .collect()
+}
+
+pub fn detect(page: &Page, cx: &mut App) -> AnyElement {
+    let key = crate::controller::NOTES_SETTING;
+    let stored = page.settings.read(cx).stored_str(key);
+    let menu = page.picker_open(key, cx).then(|| {
+        page.options(
+            key,
+            options(&DETECT, &stored),
+            &page.options,
+            Settings::set_note_detection,
+        )
+    });
+    let detail = "Say \u{201c}Take a note\u{201d} first, and the words are saved, not typed.";
+    page.menu(
+        key,
+        "Voice notes",
+        detail,
+        label(&DETECT, &stored, DETECT[1].1),
+        slots::NOTES,
+        menu,
+    )
+}
+
+pub fn meetings(page: &Page, cx: &mut App) -> AnyElement {
+    let stored = page.settings.read(cx).stored_str(MODE_SETTING);
+    let menu = page.picker_open(MODE_SETTING, cx).then(|| {
+        page.options(
+            MODE_SETTING,
+            options(&MODES, &stored),
+            &page.options,
+            Settings::set_meetings,
+        )
+    });
+    page.menu(
+        MODE_SETTING,
+        "Record calls",
+        "When another app uses the microphone for a call.",
+        label(&MODES, &stored, MODES[1].1),
+        slots::MEETINGS,
+        menu,
+    )
+}
+
+pub fn ignored(page: &Page, cx: &mut App) -> AnyElement {
+    let stored = page.settings.read(cx).storage.settings.get(IGNORED_SETTING);
+    let off = |app: meeting::App| {
+        let on = stored
+            .as_ref()
+            .and_then(|map| map.get(app.key())?.as_bool());
+        on == Some(true)
+    };
+    let named = APPS.into_iter().filter(|(app, _)| off(*app));
+    let named: Vec<&str> = named.map(|(_, name)| name).collect();
+    let value = match named.as_slice() {
+        [] => "None".to_owned(),
+        [one] => (*one).to_owned(),
+        more => format!("{} apps", more.len()),
+    };
+    let menu = page.picker_open(IGNORED_SETTING, cx).then(|| {
+        let choices = APPS
+            .into_iter()
+            .map(|(app, name)| (app.key().to_owned(), name.to_owned(), off(app)))
+            .collect();
+        page.options(
+            IGNORED_SETTING,
+            choices,
+            &page.options,
+            Settings::toggle_ignored_call,
+        )
+    });
+    page.menu(
+        IGNORED_SETTING,
+        "Never ask for",
+        "Calls in these apps are never offered or recorded.",
+        value,
+        slots::MEETINGS_IGNORED,
+        menu,
+    )
+}

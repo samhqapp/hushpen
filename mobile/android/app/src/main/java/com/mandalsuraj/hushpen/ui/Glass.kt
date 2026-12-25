@@ -128,7 +128,7 @@ fun GlassWord(text: String, modifier: Modifier = Modifier, color: Color = LocalI
 
 /** The main action of a page: a blue capsule with a white word. A new word, such as Copied, fades in over the old one. */
 @Composable
-fun MainButton(text: String, modifier: Modifier = Modifier, icon: Int? = null, fill: Color = LocalIos.current.tint, enabled: Boolean = true, onClick: () -> Unit) {
+fun MainButton(text: String, modifier: Modifier = Modifier, icon: Int? = null, fill: Color = controlTint(), enabled: Boolean = true, onClick: () -> Unit) {
     val touch = remember { MutableInteractionSource() }
     val press = touch.press()
     AnimatedContent(

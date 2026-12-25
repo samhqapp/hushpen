@@ -115,7 +115,7 @@ fun SettingsScreen(model: SettingsViewModel, onboarding: OnboardingViewModel, ac
     val days = remember(shorter != null) { shorter ?: 0 }
     IosAlert(
         shorter != null, "Delete Older Dictations?", "Every dictation older than ${keepLabel(days).lowercase()} is deleted from this $device. This cannot be undone.", "Delete",
-        onConfirm = { model.updateHistory { it.copy(keepDays = days) } }, onClose = { shorter = null }, destructive = true,
+        onConfirm = { model.updateHistory { it.copy(keepDays = days) } }, onClose = { shorter = null },
     )
 }
 

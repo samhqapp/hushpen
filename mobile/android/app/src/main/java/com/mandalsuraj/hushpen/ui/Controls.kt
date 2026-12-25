@@ -169,6 +169,7 @@ fun <T> IosSegments(options: List<Pair<T, String>>, chosen: T, onPick: (T) -> Un
 @Composable
 fun IosSlider(label: String, steps: List<Int>, value: Int, onValue: (Int) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, spoken: (Int) -> String = { "$it" }) {
     val colors = LocalIos.current
+    val tint = controlTint()
     val index = steps.indexOf(value).coerceAtLeast(0)
     val last = steps.lastIndex.coerceAtLeast(1)
     val change by rememberUpdatedState(onValue)
@@ -221,8 +222,8 @@ fun IosSlider(label: String, steps: List<Int>, value: Int, onValue: (Int) -> Uni
         val round = CornerRadius(line / 2)
         if (focused) drawRoundRect(colors.pressed, cornerRadius = CornerRadius(size.height / 2))
         drawRoundRect(colors.track, Offset(0f, top), Size(size.width, line), round)
-        if (flipped) drawRoundRect(colors.tint, Offset(left, top), Size(size.width - left, line), round)
-        else drawRoundRect(colors.tint, Offset(0f, top), Size(left + knob.width / 2, line), round)
+        if (flipped) drawRoundRect(tint, Offset(left, top), Size(size.width - left, line), round)
+        else drawRoundRect(tint, Offset(0f, top), Size(left + knob.width / 2, line), round)
         val knobTop = (size.height - knob.height) / 2
         // A soft edge, so the white knob shows on a white row.
         for (ring in 3 downTo 1) {

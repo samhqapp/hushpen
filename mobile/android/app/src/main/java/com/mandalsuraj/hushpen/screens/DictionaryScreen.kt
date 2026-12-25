@@ -2,6 +2,7 @@ package com.mandalsuraj.hushpen.screens
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,11 +58,12 @@ fun DictionaryScreen(model: DictionaryViewModel, onBack: (() -> Unit)?) {
         val new = id == NEW_WORD
         IosSheet(if (new) "New Word" else "Word", { editing = null }, { model.save(id.takeUnless { new }, write, heard) }, canFinish = write.isNotBlank()) { close ->
             val first = if (new) Modifier.firstFocus() else Modifier
-            ListGroup(footer = "Hushpen writes the word exactly as you type it here. \"Heard As\" is the wrong text it writes today, such as \"hush pen\".") {
-                field("Write", write, { write = it }, "Hushpen", modifier = first)
-                field("Heard As", heard, { heard = it }, "Optional")
+            ListGroup(footer = "Hushpen writes the word exactly as you type it here. \"Heard As\" is the wrong text it writes today, such as \"hush\u00A0pen\".") {
+                // Every dictation spells the word as it stands here, so no capital letter comes by itself.
+                field("Write", write, { write = it }, "Hushpen", keyboard = KeyboardOptions.Default, modifier = first)
+                field("Heard As", heard, { heard = it }, "Optional", keyboard = KeyboardOptions.Default)
             }
-            if (!new) ListGroup { danger("Delete Word", "Delete this word?", null, "Delete") { model.delete(id).also { close() } } }
+            if (!new) ListGroup(lone = true) { danger("Delete Word", "Delete this word?", null, "Delete") { model.delete(id).also { close() } } }
         }
     }
 }

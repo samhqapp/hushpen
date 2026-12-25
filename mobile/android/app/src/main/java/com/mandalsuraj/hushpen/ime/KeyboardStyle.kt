@@ -165,8 +165,8 @@ internal enum class KeyScreen {
 internal class KeyLabels(val letter: Float, val capital: Float, val word: Float, val icon: Float, val hint: Float) {
     companion object {
         val Phone = KeyLabels(letter = 24f, capital = 21f, word = 17f, icon = 22.5f, hint = 10f)
-        val Tablet = KeyLabels(letter = 21f, capital = 20f, word = 15f, icon = 26f, hint = 12f)
-        val Wide = KeyLabels(letter = 25f, capital = 25f, word = 19f, icon = 27f, hint = 15f)
+        val Tablet = KeyLabels(letter = 21f, capital = 20f, word = 14f, icon = 26f, hint = 12f)
+        val Wide = KeyLabels(letter = 25f, capital = 25f, word = 18f, icon = 27f, hint = 15f)
     }
 }
 
@@ -182,12 +182,13 @@ internal class PadPlaces(
     val stop: Float,
     val stopSign: Float,
     val stopSize: Float,
-    /** The room beside the row under the emoji. */
+    /** The room beside the row under the emoji, and how many letter keys wide its last key is. */
     val categories: PaddingValues,
+    val hide: Float,
 ) {
     companion object {
-        val Tablet = PadPlaces(DpSize(7.dp, 5.dp), 9f, 19f, stop = 10.5f, stopSign = 27f, stopSize = 20f, PaddingValues(start = 2.5.dp, end = 12.dp))
-        val Wide = PadPlaces(DpSize(10.dp, 9.dp), 15f, 25f, stop = 16.5f, stopSign = 36f, stopSize = 30f, PaddingValues(start = 16.dp, end = 27.dp))
+        val Tablet = PadPlaces(DpSize(7.dp, 5.dp), 9f, 19f, stop = 10.5f, stopSign = 27f, stopSize = 20f, PaddingValues(start = 2.5.dp, end = 12.dp), .9f)
+        val Wide = PadPlaces(DpSize(10.dp, 9.dp), 15f, 25f, stop = 16.5f, stopSign = 36f, stopSize = 30f, PaddingValues(start = 16.dp, end = 27.dp), .65f)
     }
 }
 

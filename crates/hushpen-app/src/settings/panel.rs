@@ -8,6 +8,7 @@ mod endpoint;
 mod engine;
 mod flow_bar;
 mod general;
+mod notes;
 mod shortcuts;
 mod storage;
 mod updates;
@@ -250,6 +251,9 @@ fn rows_of(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
         RowId::FlowBarPosition => vec![flow_bar::position(page, cx)],
         RowId::DataFolder => vec![storage::data_folder(page, cx)],
         RowId::Retention => vec![storage::retention(page, cx)],
+        RowId::VoiceNotes => vec![notes::detect(page, cx)],
+        RowId::Meetings => vec![notes::meetings(page, cx)],
+        RowId::MeetingsIgnored => vec![notes::ignored(page, cx)],
         RowId::UpdateCheck => vec![updates::check(page, cx)],
         RowId::AutoInstall => vec![updates::auto_install(page, cx)],
         RowId::UpdateStatus => updates::status(page, cx),

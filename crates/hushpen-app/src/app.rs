@@ -16,9 +16,11 @@ use crate::import::{self, Import, Parts as ImportParts};
 use crate::instance::{self, Start};
 use crate::llm_host::LlmHost;
 use crate::main_window;
+use crate::meetings::{Meetings, Parts as MeetingParts};
 use crate::mic::{self, CpalBackend, Mic};
 use crate::models::{self, Models};
 use crate::native::native_handle;
+use crate::notes::Notes;
 use crate::onboarding::{Onboarding, Parts as OnboardingParts, SystemGuide};
 use crate::read_aloud::{Parts as ReadParts, ReadAloud, ReadFailed};
 use crate::settings::{AiParts, Parts as SettingsParts, Settings};
@@ -324,6 +326,48 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                     cx,
                 )
             });
+            let meetings = cx.new(|cx| {
+                Meetings::new(
+                    MeetingParts {
+                        storage: Rc::clone(&dictation_storage),
+                        controller: controller.clone(),
+                        models: models.clone(),
+                        mic: mic.clone(),
+                        record: crate::meetings::system_recorder(),
+                        run: import::host_runner(&engine),
+                        spawn: models::thread_spawner(),
+                        clock: monotonic_clock(),
+                    },
+                    cx,
+                )
+            });
+            meetings.update(cx, |meetings, _| {
+                meetings.watch(hushpen_platform::meeting_probe::probe)
+            });
+            {
+                let quitting = meetings.clone();
+                cx.on_app_quit(move |cx| {
+                    quitting.update(cx, |meetings, _| meetings.quit());
+                    async {}
+                })
+                .detach();
+            }
+            let notes = handle
+                .update(cx, |_, window, cx| {
+                    cx.new(|cx| {
+                        Notes::new(
+                            Rc::clone(&dictation_storage),
+                            controller.clone(),
+                            meetings.clone(),
+                            window,
+                            cx,
+                        )
+                    })
+                })
+                .ok();
+            if let Some(notes) = &notes {
+                shell.update(cx, |shell, cx| shell.attach_notes(notes.clone(), cx));
+            }
             let read_aloud = handle
                 .update(cx, |_, window, cx| {
                     cx.new(|cx| {
@@ -449,9 +493,12 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
             {
                 let dictating = controller.clone();
                 let importing = import.clone();
+                let meeting = meetings.clone();
                 settings_view.update(cx, |settings, _| {
                     settings.attach_in_flight(Rc::new(move |cx| {
-                        dictating.read(cx).in_flight() || importing.read(cx).busy()
+                        dictating.read(cx).in_flight()
+                            || importing.read(cx).busy()
+                            || meeting.read(cx).busy()
                     }))
                 });
             }
@@ -569,8 +616,9 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                     mic.clone(),
                 )
             });
-            flow_bar.update(cx, |bar, _| {
+            flow_bar.update(cx, |bar, cx| {
                 bar.on_open_history(open_history(shell.clone(), history.clone()));
+                bar.attach_meetings(meetings.clone(), cx);
                 let shell = shell.clone();
                 bar.on_open_models(Rc::new(move |cx| {
                     shell.update(cx, |shell, cx| shell.select(View::Models, cx));
@@ -583,10 +631,11 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                 &Surfaces {
                     controller,
                     flow_bar: flow_bar.clone(),
+                    meetings: meetings.clone(),
                     shell: shell.clone(),
                 },
             );
-            let tray = tray::install(cx, &tray_controller);
+            let tray = tray::install(cx, &tray_controller, &meetings);
             if wayland {
                 // Holds the shell while no window does, so its views and state survive a close.
                 let (storage, shell, tray) = (Rc::clone(&storage), shell.clone(), tray.clone());
@@ -642,7 +691,10 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                 }
                 crate::hook::attach_llm(cx, Rc::clone(&llm), hook_storage);
                 crate::hook::attach_flow_bar(cx, flow_bar, flow_bar_host);
-                crate::hook::attach_tray(cx, tray_controller, tray.is_some());
+                crate::hook::attach_tray(cx, tray_controller, meetings.clone(), tray.is_some());
+                if let Some(notes) = notes {
+                    crate::hook::attach_notes(cx, notes, meetings);
+                }
                 crate::hook::attach_mic(cx, mic);
                 crate::hook::attach_shortcuts(cx, shortcuts);
                 crate::hook::attach_settings_view(cx, settings_view, handle);

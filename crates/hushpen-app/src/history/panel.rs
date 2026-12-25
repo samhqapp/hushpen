@@ -69,6 +69,7 @@ pub fn outcome(row: &Row) -> String {
         _ => match row.insert_outcome.as_deref() {
             Some("pasted") => "Pasted".to_owned(),
             Some("copied_only") => "Copied, not pasted".to_owned(),
+            Some("note") => "Saved as note".to_owned(),
             _ => "Saved".to_owned(),
         },
     }

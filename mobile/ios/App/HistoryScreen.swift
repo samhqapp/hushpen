@@ -5,6 +5,7 @@ import UIKit
 struct HistoryScreen: View {
     let history: HistoryModel
     let models: ModelsModel
+    let notes: NotesModel
 
     var body: some View {
         @Bindable var history = history
@@ -18,7 +19,15 @@ struct HistoryScreen: View {
                         .padding(.horizontal, 4)
                         .padding(.top, 10)
                         .accessibilityAddTraits(.isHeader)
-                    ForEach(group.entries) { HistoryCard(entry: $0, style: .list) }
+                    ForEach(group.entries) { entry in
+                        HistoryCard(entry: entry, style: .list)
+                            .contextMenu {
+                                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = entry.text }
+                                ShareLink(item: entry.text)
+                                Button("Save as Note", systemImage: "note.text.badge.plus") { notes.add(text: entry.text) }
+                                Button("Delete", systemImage: "trash", role: .destructive) { Task { await history.delete(entry.id) } }
+                            }
+                    }
                 }
                 if history.hasMore {
                     ProgressView().frame(maxWidth: .infinity).padding(.vertical, 12)
@@ -41,7 +50,7 @@ struct HistoryScreen: View {
         .navigationTitle("History")
         .toolbarTitleDisplayMode(.large)
         .searchable(text: $history.query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
-        .navigationDestination(for: HistoryEntry.self) { HistoryDetail(entry: $0, history: history, models: models) }
+        .navigationDestination(for: HistoryEntry.self) { HistoryDetail(entry: $0, history: history, models: models, notes: notes) }
         .task(id: history.query) {
             if !history.query.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
             if !Task.isCancelled { await history.refresh() }
@@ -142,6 +151,8 @@ struct HistoryDetail: View {
     let entry: HistoryEntry
     let history: HistoryModel
     let models: ModelsModel
+    let notes: NotesModel
+    @State private var saved = false
     @Environment(\.dismiss) private var dismiss
     @State private var showsOriginal = false
     @State private var deleting = false
@@ -188,12 +199,13 @@ struct HistoryDetail: View {
         .toolbarVisibility(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button("Copy cleaned up text", systemImage: "doc.on.doc") { copy(entry.text) }
-                    if !entry.rawText.isEmpty { Button("Copy original", systemImage: "doc.on.doc") { copy(entry.rawText) } }
-                    Button("Delete", systemImage: "trash", role: .destructive) { deleting = true }
-                } label: { Image(systemName: "ellipsis") }
-                    .accessibilityLabel("More")
+                Button(saved ? "Saved as a note" : "Save as Note", systemImage: saved ? "checkmark" : "note.text.badge.plus") {
+                    notes.add(text: shown)
+                    saved = true
+                }
+                .contentTransition(.symbolEffect(.replace))
+                .disabled(saved)
+                .accessibilityIdentifier("history.saveNote")
             }
         }
         .safeAreaInset(edge: .bottom) { actions }

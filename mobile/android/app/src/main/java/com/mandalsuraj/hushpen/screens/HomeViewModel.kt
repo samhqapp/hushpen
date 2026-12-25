@@ -24,10 +24,15 @@ class HomeViewModel(private val data: HomeData) : ViewModel() {
     val recent: StateFlow<List<HistoryItem>?> = mutableRecent
     private val mutableStorage = MutableStateFlow<StorageUsage?>(null)
     val storage: StateFlow<StorageUsage?> = mutableStorage
+    private val mutableLoaded = MutableStateFlow(false)
+
+    /** The history was read, or could not be. */
+    val loaded: StateFlow<Boolean> = mutableLoaded
 
     fun refresh() = viewModelScope.launch {
         quietly { mutableActivity.value = data.activity() }
         quietly { mutableRecent.value = data.recent() }
+        mutableLoaded.value = true
         quietly { mutableStorage.value = data.storage() }
     }
 
@@ -42,6 +47,7 @@ class HomeViewModel(private val data: HomeData) : ViewModel() {
 
     companion object {
         const val RECENT = 3
+        const val NOTES = 2
         const val STORAGE_CARD_BYTES = 1_000_000_000L
 
         fun showsStorage(usage: StorageUsage?) = usage != null && usage.total > STORAGE_CARD_BYTES

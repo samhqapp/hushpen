@@ -55,7 +55,7 @@ private func part(_ value: Double, of goal: Double?) -> Double {
     return value / goal
 }
 
-private struct RingsCard: View {
+struct RingsCard: View {
     let summary: StatsSummary
     let size: CGFloat
 

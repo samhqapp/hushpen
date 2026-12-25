@@ -18,10 +18,12 @@ use hushpen_app::enhance::{Parts as EnhanceParts, Tuning};
 use hushpen_app::files::Files;
 use hushpen_app::history::History;
 use hushpen_app::import::{Import, ImportRunner, Parts as ImportParts};
+use hushpen_app::meetings::{Meetings, Parts as MeetingParts};
 use hushpen_app::mic::Mic;
 use hushpen_app::models::{self, Models};
 use hushpen_app::net::endpoint::UreqTransport;
 use hushpen_app::net::update::CheckError;
+use hushpen_app::notes::Notes;
 use hushpen_app::onboarding::{Guide, Onboarding, Parts as OnboardingParts};
 use hushpen_app::read_aloud::{Parts as ReadParts, ReadAloud};
 use hushpen_app::settings::endpoint::EndpointForm;
@@ -32,6 +34,7 @@ use hushpen_app::storage::{self, Storage};
 use hushpen_app::theme::{Appearance, space};
 use hushpen_app::updater::{Checker, Parts as UpdaterParts, SystemInstaller, Updater, wall_clock};
 use hushpen_core::error::ENGINE_BAD_AUDIO;
+use hushpen_core::notes::{Kind, structure};
 use hushpen_core::onboarding::{Session, Step};
 use hushpen_core::os::Os;
 use hushpen_core::remote::manage::{
@@ -50,6 +53,7 @@ use hushpen_speech::{Pcm, SpeechEngine, SpeechError, Voice, VoiceQuality};
 use hushpen_store::data_dir::DataDir;
 use hushpen_store::history::{self, Row};
 use hushpen_store::settings::{RemoteDevice, RemoteSettings, Routes, Transport};
+use hushpen_store::{meeting, note};
 use image::RgbaImage;
 use serde_json::json;
 use std::cell::RefCell;
@@ -135,6 +139,13 @@ pub enum Scene {
     /// The newest row with two learned-word suggestions stacked under it.
     HistoryLearn,
     Dictionary,
+    /// Notes, a to-do list, a reminder, and a recorded call in one list.
+    Notes,
+    NotesEmpty,
+    /// The to-do list with one thing done.
+    NoteDetail,
+    /// A call with a named speaker and one that has only a number.
+    MeetingDetail,
     Files(FilesShot),
     /// The speech models, with the default one and Whisper Base downloaded.
     Models,
@@ -398,6 +409,10 @@ impl Scene {
             Scene::HistoryLearn => "history-learn".into(),
             Scene::HistoryReadDetail => "history-read-detail".into(),
             Scene::Dictionary => "dictionary".into(),
+            Scene::Notes => "notes".into(),
+            Scene::NotesEmpty => "notes-empty".into(),
+            Scene::NoteDetail => "notes-detail".into(),
+            Scene::MeetingDetail => "notes-meeting".into(),
             Scene::Files(shot) => shot.name().into(),
             Scene::Models => "models".into(),
             Scene::ModelsBottom => "models-bottom".into(),
@@ -451,6 +466,10 @@ impl Scene {
             Scene::HistoryLearn,
             Scene::HistoryReadDetail,
             Scene::Dictionary,
+            Scene::Notes,
+            Scene::NotesEmpty,
+            Scene::NoteDetail,
+            Scene::MeetingDetail,
             Scene::Models,
             Scene::ModelsBottom,
             Scene::ModelsDetails,
@@ -1033,6 +1052,60 @@ fn seed_kokoro_mix(storage: &Storage) {
     }
 }
 
+/// A call, then a to-do list with one thing done, a reminder, and a note, newest first.
+fn seed_notes(storage: &Storage) {
+    let db = &storage.database;
+    let mut call = meeting::begin(Some("zoom"), "Zoom meeting", true, FIRST_AT);
+    call.state = meeting::State::Waiting;
+    call.duration_ms = 1_934_000;
+    meeting::save(db, &call).expect("save a meeting");
+    let turns = [
+        (0, 0, "Shall we start with the budget?"),
+        (
+            6_000,
+            1,
+            "Yes. The hosting costs went up by a third since the summer.",
+        ),
+        (
+            15_000,
+            2,
+            "I can send the numbers today, and a list of what we could turn off.",
+        ),
+        (24_000, 0, "Good. Then we decide on Friday."),
+    ];
+    let turns = turns.map(|(start_ms, speaker, text)| meeting::Turn {
+        start_ms,
+        end_ms: start_ms + 5_000,
+        speaker,
+        text: text.to_owned(),
+    });
+    let labels = [(0, "You"), (1, "Speaker 1"), (2, "Speaker 2")];
+    let labels = labels.map(|(number, label)| (number, label.to_owned()));
+    meeting::write_down(db, &call.id, &turns, &labels).expect("write a meeting down");
+    meeting::name_speaker(db, &call.id, 1, "Priya").expect("name a speaker");
+    for (index, (kind, spoken)) in [
+        (
+            Kind::Todo,
+            "Buy milk, call the dentist, and send the invoice.",
+        ),
+        (Kind::Reminder, "Water the plants tomorrow at nine."),
+        (
+            Kind::Note,
+            "The door code of the office is on the last page of the lease.",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let at = FIRST_AT - (index as i64 + 1) * 3_600_000;
+        let note = note::Note::new(structure(kind, spoken), spoken, "dictation", at);
+        note::save(db, &note, &[]).expect("save a note");
+        if kind == Kind::Todo {
+            note::set_done(db, &note.id, 0, true, at).expect("tick a thing to do");
+        }
+    }
+}
+
 fn seed_dictionary(storage: &Storage) {
     for (phrase, heard) in [
         ("Hushpen", "hush pen"),
@@ -1329,6 +1402,7 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
             seed_suggestions(&storage);
         }
         Scene::Dictionary => seed_dictionary(&storage),
+        Scene::Notes | Scene::NoteDetail | Scene::MeetingDetail => seed_notes(&storage),
         Scene::ShortcutRecorder => {
             let settings = &storage.settings;
             settings
@@ -1621,6 +1695,30 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                         History::new(Rc::clone(&storage), controller.clone(), window, cx)
                     });
                     let dictionary = cx.new(|cx| Dictionary::new(Rc::clone(&storage), window, cx));
+                    let meetings = cx.new(|cx| {
+                        Meetings::new(
+                            MeetingParts {
+                                storage: Rc::clone(&storage),
+                                controller: controller.clone(),
+                                models: models.clone(),
+                                mic: mic.clone(),
+                                record: Arc::new(|_| unreachable!("no scene records")),
+                                run: queue_runner(),
+                                spawn: models::thread_spawner(),
+                                clock: Rc::new(|| 0),
+                            },
+                            cx,
+                        )
+                    });
+                    let notes = cx.new(|cx| {
+                        Notes::new(
+                            Rc::clone(&storage),
+                            controller.clone(),
+                            meetings,
+                            window,
+                            cx,
+                        )
+                    });
                     let manual = matches!(scene, Scene::Files(_));
                     let reads = manual
                         || matches!(
@@ -1696,6 +1794,7 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                         shell.attach_about(about, cx);
                         shell.attach_history(history, cx);
                         shell.attach_dictionary(dictionary, cx);
+                        shell.attach_notes(notes, cx);
                         if let Some(files) = files {
                             shell.attach_files(files, cx);
                         }
@@ -1865,6 +1964,15 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             click(cx, handle, "history.row.0");
         }
         Scene::Dictionary => click(cx, handle, "sidebar.dictionary"),
+        Scene::Notes | Scene::NotesEmpty => click(cx, handle, "sidebar.notes"),
+        Scene::NoteDetail => {
+            click(cx, handle, "sidebar.notes");
+            click(cx, handle, "notes.row.1");
+        }
+        Scene::MeetingDetail => {
+            click(cx, handle, "sidebar.notes");
+            click(cx, handle, "notes.row.0");
+        }
         // Manual has no sidebar row: it opens from the Transcribe and Read aloud tabs.
         Scene::Files(FilesShot::Empty) => click(cx, handle, "files.mode.transcribe"),
         Scene::Files(FilesShot::DragOver) => {

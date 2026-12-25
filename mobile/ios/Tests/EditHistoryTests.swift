@@ -103,14 +103,14 @@ final class EditHistoryTests: XCTestCase {
         XCTAssertFalse(history.canUndo)
     }
 
-    func testLevelUsesAFewCoarseStepsAndRoundTrips() {
+    func testLevelStaysInItsStepsAndRoundTrips() {
         XCTAssertEqual(FlowLevel.encode(7), UInt8(FlowLevel.steps))
         XCTAssertEqual(FlowLevel.encode(-1), 0)
-        XCTAssertEqual(FlowLevel.encode(0.5), 4)
+        XCTAssertEqual(FlowLevel.decode(FlowLevel.encode(0.5)), 0.5, accuracy: 0.01)
         XCTAssertEqual(FlowLevel.decode(0), 0)
         XCTAssertEqual(FlowLevel.decode(UInt8(FlowLevel.steps)), 1)
         XCTAssertEqual(FlowLevel.decode(200), 1)
-        XCTAssertEqual(Set((0...100).map { FlowLevel.encode(Double($0) / 100) }).count, FlowLevel.steps + 1)
+        XCTAssertEqual(Set((0...1000).map { FlowLevel.encode(Double($0) / 1000) }).count, FlowLevel.steps + 1)
         XCTAssertEqual(FlowLevel.normalized(decibels: -80), 0)
         XCTAssertEqual(FlowLevel.normalized(decibels: 0), 1)
         XCTAssertLessThan(FlowLevel.normalized(decibels: -40), FlowLevel.normalized(decibels: -20))

@@ -81,8 +81,8 @@ fun PresetsScreen(repository: PhoneRepository, onBack: (() -> Unit)?) {
                 field("Prompt", prompt, { prompt = it.take(PresetStore.PromptLimit) }, "Write short, friendly sentences.", lines = 6, showLabel = false, modifier = Modifier.testTag("presets.prompt"))
             }
             val remove = { work.run { repository.deletePreset(id) }.also { close() } }
-            if (preset.builtIn) ListGroup { danger("Reset Prompt", "Reset this prompt?", "Your changes to it are lost.", "Reset", onConfirm = remove) }
-            else if (!new) ListGroup { danger("Delete Preset", "Delete this preset?", null, "Delete", onConfirm = remove) }
+            if (preset.builtIn) ListGroup(lone = true) { danger("Reset Prompt", "Reset this prompt?", "Your changes to it are lost.", "Reset", onConfirm = remove) }
+            else if (!new) ListGroup(lone = true) { danger("Delete Preset", "Delete this preset?", null, "Delete", onConfirm = remove) }
         }
     }
 }

@@ -48,6 +48,10 @@ impl Controller {
             queue.push_back(AppEvent::Inserted { session });
             return;
         }
+        if self.save_note(session, &text) {
+            queue.push_back(AppEvent::Inserted { session });
+            return;
+        }
         self.last_text = Some(text.clone());
         let ready_unix_ms = unix_ms();
         let run = self.run_of(session);

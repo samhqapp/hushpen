@@ -91,6 +91,24 @@ class GifsTest {
         assertFalse(gifs.list.value.loading)
     }
 
+    @Test fun typingWaitsForTheWordAndGoingBackToAnEarlierOneDoesNot() = runTest {
+        val gifs = gifs()
+        val halfway = launch { gifs.typed("ca") }
+        advanceTimeBy(100)
+        halfway.cancel()
+        launch { gifs.typed("cat ") }
+        advanceTimeBy(201)
+        settle()
+        assertEquals(listOf("cat 1"), asked)
+        gifs.show("dog")
+        settle()
+        val before = testScheduler.currentTime
+        gifs.typed("cat")
+        assertEquals("What is here shows at once.", before, testScheduler.currentTime)
+        assertEquals("cat-1-0", gifs.list.value.tiles.first().gif.id)
+        assertEquals(listOf("cat 1", "dog 1"), asked)
+    }
+
     @Test fun onlyTheNewestWordsAreAskedAndTheSameOnesOnce() = runTest {
         val gifs = gifs()
         gifs.show("ca")

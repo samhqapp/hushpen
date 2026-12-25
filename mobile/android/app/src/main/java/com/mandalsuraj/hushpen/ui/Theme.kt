@@ -56,6 +56,8 @@ data class IosColors(
     val tertiary: Color,
     val separator: Color,
     val tint: Color,
+    /** The tint of a page's controls while a question is open over them. */
+    val asleep: Color,
     val green: Color,
     val red: Color,
     val orange: Color,
@@ -97,8 +99,8 @@ data class IosColors(
     /** The same colors on a sheet, which Apple lifts off the page in Dark. */
     fun raised() = if (dark) copy(page = Color(0xFF1C1C1E), item = Color(0xFF2C2C2E), track = Color(0xFF424245), separator = Color(0xFF444448), glass = Color(0xFF363639)) else this
 
-    /** The same colors in the list half of a split view. */
-    fun beside() = copy(page = side, field = sideField)
+    /** The same colors in the sidebar and in the list half of a split view. */
+    fun beside() = copy(page = side, field = sideField, glass = sideField)
 
     companion object {
         val Light = IosColors(
@@ -111,6 +113,7 @@ data class IosColors(
             tertiary = Color(0xFFC5C5C7),
             separator = Color(0xFFE8E8E8),
             tint = Color(0xFF0088FF),
+            asleep = Color(0xFFB6B6B8),
             green = Color(0xFF34C759),
             red = Color(0xFFFF383C),
             orange = Color(0xFFFF8D28),
@@ -145,6 +148,7 @@ data class IosColors(
             tertiary = Color(0xFF5A5A5E),
             separator = Color(0xFF38383B),
             tint = Color(0xFF0091FF),
+            asleep = Color(0xFF5C5C5C),
             green = Color(0xFF30D158),
             red = Color(0xFFFF4245),
             orange = Color(0xFFFF9230),

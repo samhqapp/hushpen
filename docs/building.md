@@ -127,6 +127,26 @@ desktop-app access. Open Settings opens `ms-settings:privacy-microphone`.
 The hook row offers Retry when shortcuts in other apps are unavailable. Only microphone
 readiness blocks Continue on Windows.
 
+## Notes, calls, and speakers
+
+The rules live in `hushpen-core` with no system calls, so every platform can use them:
+
+- `notes` decides whether a transcript is a note. It runs before any cleanup and answers "type
+  it" whenever it is unsure. `tests/golden/note_ordinary.txt` holds 1,000 ordinary sentences;
+  the test fails if one of them becomes a note at any level. A model of AI cleanup that follows
+  instructions may take back the offer to keep unsure words. It never saves a note.
+- `meeting` decides when to offer a recording. It gets one `Snapshot` a second: the programs
+  that hold the microphone. A new platform implements `hushpen_core::meeting::Probe`.
+- `speakers` finds the talk in a track and groups it by voice, with no model file. It keeps no
+  voice print.
+
+A recorded call is two files, the microphone and the sound of the call app, so "You" and "Them"
+are known before any grouping. Only Windows has the call detection and the second file today.
+Elsewhere a meeting can be recorded from the microphone.
+
+The Windows part reads which programs use the microphone and nothing else, except the titles of a
+browser that holds it. The app logs neither titles nor words.
+
 ## Windows packages
 
 On x64 Windows, install the pinned packaging tool and build both packages:

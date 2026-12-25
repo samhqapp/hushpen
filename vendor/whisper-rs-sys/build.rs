@@ -224,7 +224,8 @@ fn main() {
         }
     }
 
-    if cfg!(target_os = "windows") {
+    // The target and not the host: Windows also builds this for Android.
+    if target.contains("windows") {
         config.cxxflag("/utf-8");
         println!("cargo:rustc-link-lib=advapi32");
     }

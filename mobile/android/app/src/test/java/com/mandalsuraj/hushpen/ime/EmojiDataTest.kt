@@ -1,6 +1,7 @@
 package com.mandalsuraj.hushpen.ime
 
 import androidx.compose.foundation.lazy.LazyListItemInfo
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -73,5 +74,13 @@ class EmojiDataTest {
         assertNull(title(4, 0, 0, 3))
         assertNull(title(0, 0, 6, 9))
         assertNull(titleAt(emptyList(), 0, 1, 100f, 12f))
+    }
+
+    @Test fun theEdgeCutsTheLastColumnOnEveryWidth() {
+        for (width in 300..1400) for ((usual, cut) in listOf(45.5f to .67f, 62f to .26f)) {
+            val step = columnStep(width.dp, usual.dp, cut)
+            assertEquals("$width wide", cut, width.dp / step % 1, .001f)
+            assertTrue("$width wide", step / usual.dp in .9f..1.1f)
+        }
     }
 }

@@ -52,6 +52,7 @@ final class ModelsModel {
     private(set) var verifying = false
     private(set) var busy = false
     var notice = ""
+    @ObservationIgnored var changed: () -> Void = {}
 
     init(repository: PhoneRepository) { self.repository = repository }
 
@@ -85,6 +86,17 @@ final class ModelsModel {
             try await repository.download(id: id, progress: callback)
         } catch { notice = phoneError(error) }
         await refresh()
+        changed()
+    }
+
+    func delete(_ id: String) async {
+        guard !busy, downloading == nil else { return }
+        busy = true
+        defer { busy = false }
+        do { try await repository.delete(id: id) }
+        catch { notice = phoneError(error) }
+        await refresh()
+        changed()
     }
 
     func cancelDownload() { repository.catalog.cancelDownload() }
@@ -96,6 +108,7 @@ final class ModelsModel {
         do { try await repository.selectModel(id: id) }
         catch { notice = phoneError(error) }
         await refresh()
+        changed()
     }
 
     func verify(_ id: String) async {
