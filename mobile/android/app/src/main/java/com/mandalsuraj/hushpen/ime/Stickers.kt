@@ -7,8 +7,10 @@ import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.util.LruCache
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.PickVisualMediaRequest
@@ -85,8 +87,14 @@ object Stickers {
         override fun sizeOf(key: String, value: ImageBitmap) = value.asAndroidBitmap().allocationByteCount
     }
 
-    /** The picture picker has just closed, so the keyboard opens with the stickers, as it was left. */
-    @Volatile internal var picked = false
+    /** When the picture picker closed. */
+    @Volatile internal var closedAt = 0L
+
+    /**
+     * After the picture picker the keyboard opens with the stickers, as it was left. Android can connect the same field
+     * twice in a row, so this holds for a moment and not for one opening.
+     */
+    internal fun back() = SystemClock.uptimeMillis() - closedAt < 2_000
 
     fun folder(context: Context) = File(context.filesDir, "stickers")
 
@@ -183,14 +191,20 @@ class StickerPickerActivity : ComponentActivity() {
                 val text = if (failed == 1) "One picture could not be added." else "$failed pictures could not be added."
                 Toast.makeText(applicationContext, text, Toast.LENGTH_LONG).show()
             }
-            Stickers.picked = true
             finish()
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // This page shows nothing itself. With the keyboard's focus it would hide the keyboard, which then can stay away.
+        window.addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
         if (savedInstanceState == null) picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
+
+    override fun finish() {
+        Stickers.closedAt = SystemClock.uptimeMillis()
+        super.finish()
     }
 }
 

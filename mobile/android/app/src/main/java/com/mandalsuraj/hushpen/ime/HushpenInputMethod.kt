@@ -203,7 +203,8 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         if (!back) field = info.packageName to info.inputType
         // Every opening shows the letters first, also in the field it was closed in.
         val same = restarting || back
-        traits.value = EditorTraits.of(info, if (same) traits.value.opening else Opening())
+        val stickers = Stickers.back()
+        traits.value = EditorTraits.of(info, if (same) traits.value.opening else Opening(stickers))
         if (model.inputOpen) model.refreshInput(allowsDictation(info))
         else model.openInput(allowsDictation(info), ::insertDictation)
         life.handleLifecycleEvent(Lifecycle.Event.ON_START)
@@ -213,7 +214,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         model.setSelection(around.selected)
         model.clipboard.start()
         model.warm()
-        if (!same && model.prefs.value.autoStart && model.state.value.canDictate && model.state.value.phase == "idle") model.toggle()
+        if (!same && !stickers && model.prefs.value.autoStart && model.state.value.canDictate && model.state.value.phase == "idle") model.toggle()
     }
 
     override fun onTrimMemory(level: Int) {

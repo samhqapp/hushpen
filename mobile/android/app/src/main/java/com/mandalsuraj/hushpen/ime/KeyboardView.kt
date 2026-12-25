@@ -73,10 +73,10 @@ import kotlin.math.roundToInt
 internal enum class Panel { None, Quick, Clipboard, Presets, Language, Emoji }
 
 /** What one opening of the keyboard shows. The service holds it, because Android builds the view again when the screen turns. */
-internal class Opening {
-    val panel = mutableStateOf(Panel.None)
+internal class Opening(stickers: Boolean = false) {
+    val panel = mutableStateOf(if (stickers) Panel.Emoji else Panel.None)
     val fromQuick = mutableStateOf(false)
-    val emoji = EmojiState()
+    val emoji = EmojiState().apply { if (stickers) page = EmojiPage.Stickers }
 }
 
 @Composable
@@ -159,12 +159,6 @@ private fun Keyboard(
         else -> ResultsHeight
     }
     LaunchedEffect(searching) { model.searchKeys(searching) }
-    LaunchedEffect(opening) {
-        if (!Stickers.picked) return@LaunchedEffect
-        Stickers.picked = false
-        emoji.page = EmojiPage.Stickers
-        panel = Panel.Emoji
-    }
     SideEffect {
         feedback.prefs = prefs
         board.prefs = prefs
