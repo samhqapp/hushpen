@@ -123,7 +123,7 @@ final class KeyboardModel {
 
     private func handle(_ event: KeyEvent) {
         switch event {
-        case .down: keyFeedback()
+        case let .down(key): keyFeedback(for: key)
         case .accents: controller?.tick()
         case let .trackpad(on): if on { controller?.tick() }
         case let .move(steps): controller?.moveCursor(steps)
@@ -172,6 +172,9 @@ final class KeyboardModel {
     }
 
     func keyFeedback() { controller?.keyFeedback() }
+
+    /// The keys that do not type a sign feel a little heavier.
+    func keyFeedback(for key: KeyID) { controller?.keyFeedback(strong: key.character == nil && key != .space) }
 
     /// The capital that the text asks for. A finger on shift knows better.
     func follow(capital: Bool) {
@@ -229,7 +232,7 @@ final class KeyboardModel {
     func cancel() { controller?.cancel() }
     func stop() { controller?.stop() }
     func explainAccess() { controller?.explainAccess() }
-    func startInPlace() { controller?.startInPlace() }
+    func startInPlace(orOpen open: @escaping (URL) -> Void) { controller?.startInPlace(orOpen: open) }
     func copy() { controller?.copyRescuedText() }
     func dismiss() { controller?.dismissFailure() }
     func undoEdit() { controller?.undoEdit() }

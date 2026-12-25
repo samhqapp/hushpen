@@ -33,8 +33,6 @@ final class FlowUITests: XCTestCase {
 
         phone.terminate()
         startFromKeyboard()
-        // The hand-off page has no buttons. Cancel in the pill starts a new session, so Recover
-        // is out of reach there; Done in the pill ends this one.
         editor.activate()
         XCTAssertTrue(element("keyboard.finish", in: editor).waitForExistence(timeout: 10))
         element("keyboard.finish", in: editor).tap()
@@ -156,6 +154,27 @@ final class FlowUITests: XCTestCase {
             editor.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x, dy: point.y)).tap()
             let typed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in (field.value as? String)?.count == index + 1 }, object: nil)
             XCTAssertEqual(XCTWaiter().wait(for: [typed], timeout: 5), .completed, "nothing typed at \(point)")
+        }
+    }
+
+    /// After a trip to another app iOS adds an empty strip over the keyboard. VoiceOver must still find the tools.
+    func testTheToolsKeepTheirPlaceAfterAnotherApp() {
+        openEditor()
+        let space = element("keyboard.space", in: editor)
+        func tools(_ name: String) -> CGFloat {
+            sleep(1)
+            attach(editor, name: name, keep: true)
+            return space.frame.maxY - element("keyboard.settings", in: editor).frame.midY
+        }
+        let fresh = tools("Without a strip"), bottom = space.frame.maxY
+        XCTAssertLessThan(fresh, 300, "iOS lost the place of the tools")
+        for round in 1...2 {
+            phone.activate()
+            sleep(1)
+            editor.activate()
+            XCTAssertTrue(space.waitForExistence(timeout: 10))
+            XCTAssertEqual(tools("With a strip \(round)"), fresh, accuracy: 1)
+            XCTAssertEqual(space.frame.maxY, bottom, accuracy: 1, "iOS lost the place of the keys")
         }
     }
 
@@ -333,6 +352,20 @@ final class FlowUITests: XCTestCase {
     }
 
     /// The keyboard's process outlives an app that dies, and iOS does not tell the keyboard that was open there.
+    func testTheMicrophoneStartsAgainInPlaceAndOpensAnAppThatIsGone() {
+        testKeyboardStopsBackgroundFlowWithoutOpeningTheApp()
+        XCTAssertTrue(element("keyboard.mic", in: editor).waitForExistence(timeout: 10))
+        element("keyboard.mic", in: editor).tap()
+        XCTAssertTrue(element("keyboard.finish", in: editor).waitForExistence(timeout: 5), "starts without a trip to the app")
+        XCTAssertEqual(editor.state, .runningForeground)
+        attach(editor, name: "Listening in place", keep: true)
+        element("keyboard.cancel", in: editor).tap()
+        XCTAssertTrue(element("keyboard.mic", in: editor).waitForExistence(timeout: 10))
+        phone.terminate()
+        element("keyboard.mic", in: editor).tap()
+        waitForText("listening", id: "dictation.state", in: phone, timeout: 30)
+    }
+
     func testTheKeyboardOfADeadAppTakesNoText() {
         openEditor()
         editor.terminate()
@@ -466,7 +499,6 @@ final class FlowUITests: XCTestCase {
         attach(phone, name: "App recording", keep: true)
     }
 
-    /// The hand-off page has no Cancel or Done; the pill in the keyboard holds them.
     private func cancelFromKeyboard() {
         editor.activate()
         XCTAssertTrue(element("keyboard.cancel", in: editor).waitForExistence(timeout: 10))

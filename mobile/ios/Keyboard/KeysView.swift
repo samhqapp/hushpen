@@ -49,7 +49,7 @@ struct KeysView: View {
         .accessibilityIdentifier(cap.id)
         .accessibilityAddTraits([.isButton, .isKeyboardKey])
         .accessibilityAction {
-            model.keyFeedback()
+            model.keyFeedback(for: cap.key)
             model.press(cap.key)
         }
         .accessibilityHidden(cap.key == .globe || cap.key == .dictate)
@@ -149,7 +149,9 @@ private struct KeyView: View, Equatable {
         case .undo: icon("arrow.uturn.backward")
         case .redo: icon("arrow.uturn.forward")
         case .dismiss: icon("keyboard.chevron.compact.down")
-        default: EmptyView()
+        // Apple's iPad leaves its space bar empty.
+        case .space: if !metrics.isPad { word("space") }
+        case .character: EmptyView()
         }
     }
 
@@ -239,7 +241,7 @@ private struct GlobeTouch: UIViewRepresentable {
         button.accessibilityIdentifier = "keyboard.next"
         if let controller {
             button.addTarget(controller, action: #selector(UIInputViewController.handleInputModeList(from:with:)), for: .allTouchEvents)
-            button.addAction(UIAction { [weak controller] _ in controller?.keyFeedback() }, for: .touchDown)
+            button.addAction(UIAction { [weak controller] _ in controller?.keyFeedback(strong: true) }, for: .touchDown)
         }
         return button
     }

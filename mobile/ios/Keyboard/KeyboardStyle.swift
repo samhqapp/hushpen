@@ -41,6 +41,8 @@ enum Palette {
     /// The ink of a control that cannot act now. A color, not a fade.
     static let dimInk = Color(uiColor: .tertiaryLabel)
     static let buttonTint = Color(light: 0x3C3C43, dark: 0xFFFFFF, lightAlpha: 0.12, darkAlpha: 0.16)
+    /// Behind the bars of the voice.
+    static let wave = Color(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.7, darkAlpha: 0.1)
     static let group = Color(light: 0xFFFFFF, dark: 0x363638)
 }
 

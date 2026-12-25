@@ -216,7 +216,16 @@ The WAV hook exists only in debug builds. The extension links no Rust model
 engine and never records. It starts a flow through the app's session URL.
 Recording can continue after the user returns to the keyboard. The keyboard
 sends session-scoped stop and cancel commands through the App Group and
-Darwin notifications. It receives changes only while visible, without polling.
+Darwin notifications. It receives changes only while visible. While a dictation
+runs it also looks once a second, because a notification can get lost. The app
+sends its loudness, or a sign once a second while it makes text; after 8 seconds
+without one the keyboard ends the dictation and says that the app was closed.
+
+iOS lets no keyboard record and gives an app no way back to the app before it,
+so the first dictation opens Hushpen and the page asks for one swipe. After that
+the app keeps one audio engine running (`App/Microphone.swift`) and a dictation
+only adds a file to it. When the keyboard asks and gets no answer in 0.9 seconds,
+the same tap opens the app.
 The keyboard inserts finished text by itself at the cursor the field has then,
 so typing while the app transcribes does not cancel it. It consumes the result
 once before inserting. iOS reports no result for an insert, so the keyboard
@@ -248,10 +257,15 @@ Android cancels its deadline and releases local capture on hide. The speech
 model stays for the minutes chosen in the keyboard settings; a low-memory
 callback releases it at once.
 
-iOS opens its audio session only for recording, unless the user chose "Keep
-microphone ready". Then the session stays open for 5, 15 or 60 minutes after a
-dictation, nothing is recorded meanwhile, and the next dictation starts from the
-keyboard without opening the app. It is off by default. ActivityKit lifecycle logic
+iOS opens its audio session with the first dictation and keeps it open for the
+time chosen under "Keep microphone ready": 5 minutes by default, 15, 60 or off.
+Nothing is recorded meanwhile, and the next dictation starts from the keyboard
+without opening the app. Every dictation and typing with the keyboard starts the
+time again. The session mixes with other apps and allows vibration; without that,
+iOS mutes the vibration of every keyboard while a microphone is open.
+The keyboard vibrates through Core Haptics (`Keyboard/KeyHaptics.swift`), because
+iOS 27.3 drops the `UIFeedbackGenerator` taps of a keyboard extension on an iPhone.
+ActivityKit lifecycle logic
 tracks the active flow and ends at completion, cancellation, failure, or expiry.
 The embedded ActivityConfiguration widget defines its display. Display on a
 physical phone remains unverified.

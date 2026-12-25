@@ -26,6 +26,11 @@ final class KeyboardController: UIInputViewController {
     private var keyboardType: UIKeyboardType?
     /// When the space bar was last typed: a second one soon after makes a period.
     private var spacedAt: TimeInterval = 0
+    private var refreshing: Task<Void, Never>?
+    private var watching: Task<Void, Never>?
+    /// The last sign of the app during a dictation.
+    private var heardAt: TimeInterval = 0
+    private var touchedAt: TimeInterval = 0
     /// The last word was picked in the bar and brought its own space.
     private var ownSpace = false
     /// The last correction. Delete right after it brings the typed word back.
@@ -38,21 +43,18 @@ final class KeyboardController: UIInputViewController {
         inputView = ClickingInputView(frame: .zero, inputViewStyle: .keyboard)
     }
 
-    private let haptic = UIImpactFeedbackGenerator(style: .light)
-    private let selection = UISelectionFeedbackGenerator()
+    private let motor = KeyHaptics()
 
     /// The accents opened, or the space bar became a trackpad.
     func tick() {
-        guard hasFullAccess, model.haptics else { return }
-        selection.selectionChanged()
+        if model.haptics { motor.play(.tick) }
     }
 
-    /// The click honors the user's Keyboard Clicks setting. The haptic needs Full Access.
-    func keyFeedback() {
+    /// The motor goes before the click, so it is felt as the finger lands. The click honors the user's Keyboard Clicks
+    /// setting.
+    func keyFeedback(strong: Bool = false) {
+        if model.haptics { motor.play(strong ? .strong : .letter) }
         UIDevice.current.playInputClick()
-        guard hasFullAccess, model.haptics else { return }
-        haptic.impactOccurred()
-        haptic.prepare()
     }
 
     override func viewDidLoad() {
@@ -104,6 +106,8 @@ final class KeyboardController: UIInputViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         visible = true
+        // A keyboard shows only in an app that is in front, also when iOS did not say that it came back.
+        hostActive = true
         model.needsGlobe = needsInputModeSwitchKey
         startRefreshing()
         readField()
@@ -120,7 +124,10 @@ final class KeyboardController: UIInputViewController {
             }
             if levelObservation == nil {
                 levelObservation = try FlowLevel.Observer { [weak self] level in
-                    MainActor.assumeIsolated { self?.model.level = level }
+                    MainActor.assumeIsolated {
+                        self?.model.level = level
+                        self?.heardAt = ProcessInfo.processInfo.systemUptime
+                    }
                 }
             }
         } catch { model.pill = .notice(error.localizedDescription) }
@@ -145,18 +152,25 @@ final class KeyboardController: UIInputViewController {
         // The strip's mic hint is our dictation control, so iOS must not draw its own below the keyboard. The flag
         // only reaches the system once the keyboard is attached to the field, so viewDidLoad is too early.
         hasDictationKey = true
+        // iOS holds back touches near the edges of the screen for its own swipes, so Q, A and P would come late.
+        view.window?.gestureRecognizers?.forEach { $0.delaysTouchesBegan = false }
         // UIKit promises the window here, not in viewWillAppear.
         refresh()
+        if model.haptics { motor.start() }
+        touch()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         visible = false
+        motor.stop()
         model.keys.cancelAll()
         model.open(.keys)
         model.emoji.forget()
         model.gifs.forget()
         suggesting?.cancel()
+        refreshing?.cancel()
+        watching?.cancel()
         observation = nil
         levelObservation = nil
         history.clear()
@@ -167,7 +181,7 @@ final class KeyboardController: UIInputViewController {
         super.textDidChange(textInput)
         contextEvents += 1
         dropStaleHistory()
-        refresh()
+        refreshSoon()
         readField()
         followText()
     }
@@ -176,7 +190,7 @@ final class KeyboardController: UIInputViewController {
         super.selectionDidChange(textInput)
         contextEvents += 1
         dropStaleHistory()
-        refresh()
+        refreshSoon()
         followText()
     }
 
@@ -199,6 +213,60 @@ final class KeyboardController: UIInputViewController {
     private var document: UUID? {
         // UIKit can return nil for this required property while input fields change.
         (textDocumentProxy as? NSObject)?.value(forKey: "documentIdentifier") as? UUID
+    }
+
+    /// Reading the session and the settings takes files, and the host reports every key two or three times. It waits
+    /// for a pause in the typing, so the keys never wait for it.
+    private func refreshSoon() {
+        refreshing?.cancel()
+        refreshing = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            self?.refresh()
+        }
+    }
+
+    /// The keyboard is in use, so the app keeps its microphone ready.
+    private func touch() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - touchedAt > FlowTouch.pause, model.speech?.startsInPlace() == true else { return }
+        touchedAt = now
+        FlowTouch.post()
+    }
+
+    /// While a dictation runs, looks once a second: a notice can get lost, and iOS does not tell a keyboard that the
+    /// app is gone.
+    private func watch() {
+        guard watching == nil else { return }
+        heardAt = ProcessInfo.processInfo.systemUptime
+        watching = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, self.model.pill == .listening || self.model.pill == .transcribing else { break }
+                self.refresh()
+                if ProcessInfo.processInfo.systemUptime - self.heardAt > Self.silence { self.appIsGone() }
+            }
+            self?.watching = nil
+        }
+    }
+
+    /// The app sends a sign at least once a second. After this long without one it is gone.
+    private static let silence: TimeInterval = 8
+
+    private func appIsGone() {
+        guard let store, let session = try? store.current(), session.state == .recording else { return }
+        try? store.cancel(id: session.id)
+        forgetMicrophone()
+        model.url = try? store.begin().url
+        showFailure("Hushpen was closed. Tap the microphone to start again.")
+    }
+
+    /// The app does not hold the microphone any more, so the next tap opens it.
+    private func forgetMicrophone() {
+        guard var speech = SpeechStatus.read() else { return }
+        speech.readyUntil = nil
+        speech.write()
+        model.speech = speech
     }
 
     private func refresh() {
@@ -227,6 +295,7 @@ final class KeyboardController: UIInputViewController {
                     model.url = nil
                     if model.listeningSince != current.createdAt { model.listeningSince = current.createdAt }
                     model.pill = current.command == .stop ? .transcribing : .listening
+                    watch()
                     return
                 case .pending:
                     model.url = current.url
@@ -583,7 +652,7 @@ final class KeyboardController: UIInputViewController {
     private func typed() {
         insertion = nil
         if model.pill == .inserted { model.pill = .idle }
-        refresh()
+        touch()
     }
 
     func undo() {
@@ -609,22 +678,24 @@ final class KeyboardController: UIInputViewController {
     }
 
     /// Starts a dictation in the app, which still holds the microphone from the last one. The user stays where they are.
-    func startInPlace() {
-        keyFeedback()
+    /// iOS can have ended the app meanwhile. Then it does not answer, and the same tap opens it.
+    func startInPlace(orOpen open: @escaping (URL) -> Void) {
         do {
-            guard let store, let session = try store.current(), session.state == .pending else { return refresh() }
+            guard let store, model.pill != .starting else { return }
+            var session = try store.current()
+            if session?.state != .pending { session = try store.begin() }
+            guard let session else { return }
             model.pill = .starting
+            model.url = session.url
             try store.startInPlace(id: session.id)
             Task { [weak self] in
-                try? await Task.sleep(for: .seconds(2.5))
+                try? await Task.sleep(for: .seconds(0.9))
                 guard let self, self.model.pill == .starting else { return }
-                // iOS ended the app meanwhile, so the next tap opens it.
-                var speech = SpeechStatus.read()
-                speech?.readyUntil = nil
-                speech?.write()
+                // The answer is there, and only its notice got lost.
+                guard let current = try? store.current(), current.id == session.id, current.state == .pending else { return self.refresh() }
+                self.forgetMicrophone()
                 self.model.pill = .idle
-                self.model.url = try? store.begin().url
-                self.showFailure("Tap the microphone again to open Hushpen.")
+                open(session.url)
             }
         } catch { model.pill = .notice(error.localizedDescription) }
     }

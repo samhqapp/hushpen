@@ -9,7 +9,7 @@ struct KeyboardView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Bar(model: model).frame(height: model.metrics.bar)
+            Bar(model: model).padding(.bottom, model.metrics.barFoot).frame(height: model.metrics.bar)
             if model.query != nil {
                 SearchResults(model: model).frame(height: model.resultsHeight)
             }
@@ -26,6 +26,8 @@ struct KeyboardView: View {
             .zIndex(1)
             Color.clear.frame(height: model.metrics.bottom)
         }
+        // iOS can give the keyboard more height than it asked for. The tools stay at the top edge.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         // iOS gives a keyboard no touch where it painted nothing: the middle of an icon, or the gap between two keys.
         .background(Color.black.opacity(0.001))
         .focusEffectDisabled()
@@ -111,14 +113,16 @@ private struct Strip: View {
         case .listening:
             HStack(spacing: 0) {
                 Part(order: 0) { round("xmark", label: "Cancel dictation", id: "keyboard.cancel", action: model.cancel) }
-                Spacer(minLength: 0)
                 Part(order: 1) {
-                    HStack(spacing: 20) {
+                    HStack(spacing: 10) {
+                        Waveform(level: model.level).foregroundStyle(Palette.blue).frame(height: 24)
                         Elapsed(since: model.listeningSince)
-                        Curve(level: model.level).accessibilityHidden(true)
                     }
+                    .padding(.horizontal, 14)
+                    .frame(height: VoicePill.size.height)
+                    .background(Palette.wave, in: Capsule())
                 }
-                Spacer(minLength: 0)
+                .padding(.leading, 8)
             }
         case .transcribing:
             HStack(spacing: 0) {
@@ -177,7 +181,7 @@ private struct Strip: View {
             Image(systemName: symbol)
                 .font(.system(size: 19))
                 .foregroundStyle(!enabled ? Palette.dimInk : on ? Palette.blue : Palette.label.opacity(0.75))
-                .frame(width: 44, height: model.metrics.bar)
+                .frame(width: 44, height: model.metrics.tool)
                 .contentShape(Rectangle())
         }
         .buttonStyle(TapStyle(onPress: model.keyFeedback))
@@ -219,7 +223,7 @@ private struct Strip: View {
                 .foregroundStyle(Palette.label)
                 .frame(width: 34, height: 34)
                 .glassEffect(.regular.tint(Palette.buttonTint).interactive(), in: Circle())
-                .contentShape(Circle().inset(by: -5))
+                .contentShape(Circle().inset(by: -3)) // no higher than `KeyMetrics.tool`
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -343,56 +347,6 @@ private struct Elapsed: View {
     }
 }
 
-/// Eases the shown level toward the latest reading, so a reading every 80 ms looks smooth.
-private final class LevelSmoother {
-    private var value = 0.0
-    private var last: TimeInterval?
-
-    func step(toward target: Double, at time: TimeInterval) -> Double {
-        let elapsed = last.map { min(max(time - $0, 0), 0.1) } ?? 0.1
-        last = time
-        value += (target - value) * (1 - exp(-elapsed * 12))
-        return value
-    }
-}
-
-/// One blue line, 2 pt with round caps: a sine that travels left to right. Its height follows `level`
-/// (0...1) and tapers (amplitude x sin(pi x)): flat at both ends, tallest in the middle.
-/// With Reduce Motion the curve stands still.
-private struct Curve: View {
-    static let width: CGFloat = 96
-    static let height: CGFloat = 28
-    static let cycles = 2.5
-    /// Cycles a second.
-    static let speed = 0.8
-
-    let level: Double
-    @State private var smoother = LevelSmoother()
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        TimelineView(.animation(paused: reduceMotion)) { context in
-            let time = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate
-            let shown = reduceMotion ? level : smoother.step(toward: level, at: time)
-            let amount = 0.1 + 0.9 * shown
-            Canvas { graphics, size in
-                var path = Path()
-                let steps = Int(size.width / 2)
-                for step in 0...steps {
-                    let x = Double(step) / Double(steps)
-                    let wave = sin(2 * .pi * (Self.cycles * x - Self.speed * time))
-                    let y = size.height / 2 - (size.height / 2 - 1) * amount * sin(.pi * x) * wave
-                    let point = CGPoint(x: x * size.width, y: y)
-                    if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
-                }
-                graphics.stroke(path, with: .foreground, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-            }
-            .foregroundStyle(Palette.blue)
-            .frame(width: Self.width, height: Self.height)
-        }
-    }
-}
-
 // MARK: - Voice
 
 /// Always at the end of the bar. Blue with a microphone when a dictation can start, gray with a light that crosses it
@@ -434,7 +388,7 @@ struct VoicePill: View {
             .overlay { if look == .loading { Shimmer().clipShape(Capsule()) } }
             .frame(width: Self.size.width, height: Self.size.height)
             .animation(.easeOut(duration: 0.2), value: gray)
-            .frame(height: model.metrics.bar)
+            .frame(height: model.metrics.tool)
             .contentShape(Rectangle())
     }
 }
@@ -444,13 +398,14 @@ struct DictateLink<Label: View>: View {
     let model: KeyboardModel
     var id = "keyboard.mic"
     @ViewBuilder let label: Label
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         Group {
             if !model.fullAccess {
                 Button(action: model.explainAccess) { label }.accessibilityLabel("Dictation needs Full Access")
             } else if model.speech?.startsInPlace() == true, model.url != nil {
-                Button(action: model.startInPlace) { label }.accessibilityLabel("Dictate")
+                Button { model.startInPlace { openURL($0) } } label: { label }.accessibilityLabel("Dictate")
             } else if let url = model.url {
                 Link(destination: url) { label }.accessibilityLabel("Dictate")
             } else {
