@@ -25,7 +25,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.io.FileDescriptor
 import java.io.RandomAccessFile
+import java.io.SyncFailedException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
@@ -60,6 +62,22 @@ internal class Silence {
     }
 }
 
+/** Android keeps new sound in memory for a while, and a phone that turns off loses it. Says when it must go to the disk. */
+internal class Unsaved {
+    private var bytes = 0
+
+    fun due(count: Int): Boolean {
+        bytes += count
+        if (bytes < MOST_MS / 1000 * Microphone.SAMPLE_RATE * 2) return false
+        bytes = 0
+        return true
+    }
+
+    companion object {
+        const val MOST_MS = 10_000
+    }
+}
+
 internal class Microphone(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var recorder: AudioRecord? = null
@@ -87,8 +105,12 @@ internal class Microphone(private val context: Context) {
         session.incrementAndGet()
     }
 
-    /** The lock comes before the change of threads. Otherwise a [stop] right behind this could run first and leave the microphone on. */
-    suspend fun start(file: File, maxBytes: Long, settings: MicSettings = MicSettings(), onFailure: (Throwable) -> Unit) = operation.withLock { withContext(Dispatchers.IO) {
+    /**
+     * A [lasting] recording survives a phone that turns off, except for its last seconds.
+     *
+     * The lock comes before the change of threads. Otherwise a [stop] right behind this could run first and leave the microphone on.
+     */
+    suspend fun start(file: File, maxBytes: Long, settings: MicSettings = MicSettings(), lasting: Boolean = false, onFailure: (Throwable) -> Unit) = operation.withLock { withContext(Dispatchers.IO) {
         require(maxBytes in 1..Int.MAX_VALUE.toLong() - 44) { "Invalid recording limit." }
         check(recorder == null) { "Microphone is already recording." }
         val record = open(context)
@@ -113,6 +135,8 @@ internal class Microphone(private val context: Context) {
                     output.write(wavHeader(0))
                     val buffer = ByteArray(READ_BYTES)
                     val silence = Silence()
+                    val unsaved = Unsaved()
+                    var saving: Job? = null
                     while (true) {
                         // After a stop Android still hands out the sound it holds, and then 0.
                         val stopped = !running.get()
@@ -125,6 +149,8 @@ internal class Microphone(private val context: Context) {
                             publishLevel(owner, loudness(buffer, count), silent)
                             check(output.length() + count <= maxBytes + 44) { "The recording reached its maximum length." }
                             output.write(buffer, 0, count)
+                            // Beside the reader: a slow disk must not hold up the sound.
+                            if (lasting && unsaved.due(count) && saving?.isActive != true) saving = scope.launch { save(output.fd) }
                         }
                     }
                     val length = output.length() - 44
@@ -186,6 +212,13 @@ internal class Microphone(private val context: Context) {
 
         /** 5 s. Android throws away what nobody reads in time, and a phone that loads a model can hold the reader up. */
         private const val BUFFER_BYTES = SAMPLE_RATE * 2 * 5
+
+        /** The recording goes on when this fails: Android still writes the sound to the disk, only later. */
+        private fun save(file: FileDescriptor) = try {
+            file.sync()
+        } catch (problem: SyncFailedException) {
+            Log.w("Hushpen", "The recording is not on the disk yet.", problem)
+        }
 
         internal fun open(context: Context): AudioRecord {
             if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {

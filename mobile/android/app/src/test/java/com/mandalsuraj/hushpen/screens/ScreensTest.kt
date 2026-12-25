@@ -58,6 +58,7 @@ import com.mandalsuraj.hushpen.notes.NoteKind
 import com.mandalsuraj.hushpen.notes.NoteLine
 import com.mandalsuraj.hushpen.notes.NoteProgress
 import com.mandalsuraj.hushpen.notes.NoteState
+import com.mandalsuraj.hushpen.notes.Notes
 import com.mandalsuraj.hushpen.notes.Recording
 import com.mandalsuraj.hushpen.ui.HushpenTheme
 import com.mandalsuraj.hushpen.ui.LocalIos
@@ -367,6 +368,20 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         compose.waitForIdle()
         assertEquals(listOf("again:m"), fake.actions)
         checkLayout()
+    }
+
+    @Test fun aMeetingWhoseSpeakersWereNotLabeledShowsItsWordsAndTheReason() {
+        fake.sound = File("meeting.wav")
+        fake.labels.value = SpeakerModel(ready = true, bytes = 108_664_384)
+        fake.all.value = listOf(meeting.copy(lines = emptyList(), names = emptyMap(), problem = Notes.NO_LABELS))
+        show { NoteScreen(notes, modelsPage, "m", actions, { asked += "models" }, { }) { } }
+        compose.onNodeWithText(Notes.NO_LABELS).assertIsDisplayed()
+        checkLayout()
+        picture("meeting-label-failure")
+        toMiddle(hasTestTag("note.text")).assertIsDisplayed()
+        toMiddle(hasText("Label Speakers") and hasClickAction()).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("again:m"), fake.actions)
     }
 
     @Test fun aNoteInWorkSaysHowFarItIsAndAFailedOneCanBeTriedAgain() {
