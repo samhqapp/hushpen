@@ -676,7 +676,8 @@ fn a_file_that_cannot_be_opened_says_so_under_the_queue(cx: &mut TestAppContext)
     let info = fixture
         .import
         .read_with(cx, |import, _| import.info().map(str::to_owned));
-    assert!(info.unwrap().contains("could not be opened"));
+    let info = info.unwrap();
+    assert!(info.contains("moved.wav") && info.contains("could not be opened"));
 }
 
 #[gpui_kit::test]

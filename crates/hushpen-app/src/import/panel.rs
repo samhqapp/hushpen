@@ -493,7 +493,9 @@ fn queue(palette: Palette, import: &Entity<Import>, view: Snapshot) -> impl Into
 
 /// Space on the queue: shows the file of the selected row. Returns that file.
 pub fn look_at_selected(import: &Entity<Import>, cx: &mut App) -> Option<PathBuf> {
-    let path = import.read(cx).preview_path()?;
+    let view = import.read(cx);
+    let path = view.preview_path()?;
+    let name = view.item(view.selected?).ok()?.name.clone();
     let shown = path.clone();
     // The panel takes key, and AppKit tells the window at once: not in this update.
     let queue = import.downgrade();
@@ -501,8 +503,9 @@ pub fn look_at_selected(import: &Entity<Import>, cx: &mut App) -> Option<PathBuf
         if let Err(error) = extras::quick_look(shown) {
             log::warn!("the file was not opened: {error}");
             let _ = queue.update(cx, |import, cx| {
-                import.info =
-                    Some("The file could not be opened. Check that it was not moved.".to_owned());
+                import.info = Some(format!(
+                    "\u{201c}{name}\u{201d} could not be opened. Check that it was not moved."
+                ));
                 cx.notify();
             });
         }
