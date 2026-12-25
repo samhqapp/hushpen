@@ -843,7 +843,7 @@ class KeyboardSmokeTest {
         repeat(2) {
             openEditor().use {
                 touch(reveal("Clipboard"), 0)
-                reveal("Back to the keys")
+                reveal("Show the Keyboard")
             }
         }
     }
