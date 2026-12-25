@@ -17,7 +17,7 @@ use objc2_core_audio::{
     kAudioProcessPropertyIsRunningOutput, kAudioProcessPropertyPID,
 };
 use objc2_foundation::{NSBundle, NSOperatingSystemVersion, NSProcessInfo, NSString};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::c_void;
 use std::ptr::NonNull;
 
@@ -26,8 +26,9 @@ unsafe extern "C" {
     fn AXUIElementCreateApplication(pid: i32) -> CFTypeRef;
 }
 
-/// Safari records through this WebKit process, and its windows belong to Safari.
-const WEBKIT: &str = "com.apple.WebKit.GPU";
+/// Safari records and plays through WebKit XPC helpers whose windows belong to Safari.
+const WEBKIT_GPU: &str = "com.apple.WebKit.GPU";
+const WEBKIT_CONTENT: &str = "com.apple.WebKit.WebContent";
 const SAFARI: &str = "com.apple.Safari";
 
 /// The recording of the other side needs a process tap, which works from macOS 14.6.
@@ -50,12 +51,100 @@ impl Probe for MacProbe {
     }
 }
 
+/// One Core Audio process object read from the HAL.
+struct ObservedProcess {
+    pid: i32,
+    app: Option<String>,
+    bundle_id: Option<String>,
+    input: bool,
+    output: bool,
+}
+
+/// Maps Safari's WebKit XPC helpers to Safari so recording and playback merge under one app and
+/// window titles are read from Safari.
+fn canonical_bundle_id(id: &str) -> &str {
+    if id.eq_ignore_ascii_case(WEBKIT_GPU) || id.eq_ignore_ascii_case(WEBKIT_CONTENT) {
+        SAFARI
+    } else {
+        id
+    }
+}
+
+fn is_own_process(
+    pid: i32,
+    own_pid: i32,
+    app: Option<&str>,
+    own_app: Option<&str>,
+    bundle_id: Option<&str>,
+) -> bool {
+    pid == own_pid
+        || (app.is_some() && app == own_app)
+        || bundle_id.is_some_and(|id| {
+            let lower = id.to_ascii_lowercase();
+            lower == "io.github.surajmandalcell.hushpen"
+                || lower.starts_with("io.github.surajmandalcell.hushpen.")
+                || lower == "app.hushpen"
+                || lower.starts_with("app.hushpen.")
+                || lower == "com.samhq.hushpen"
+                || lower.starts_with("com.samhq.hushpen.")
+        })
+}
+
+/// Turns observed Core Audio processes into the `Program` list, leaving this app out.
+fn collect_programs(
+    observed: &[ObservedProcess],
+    own_pid: i32,
+    own_app: Option<&str>,
+    mut fetch_titles: impl FnMut(&str) -> Vec<String>,
+) -> Vec<Program> {
+    let mut recording: BTreeMap<String, String> = BTreeMap::new();
+    let mut playing: HashSet<String> = HashSet::new();
+    for proc in observed {
+        if !proc.input && !proc.output {
+            continue;
+        }
+        if is_own_process(
+            proc.pid,
+            own_pid,
+            proc.app.as_deref(),
+            own_app,
+            proc.bundle_id.as_deref(),
+        ) {
+            continue;
+        }
+        let Some(raw_id) = proc.bundle_id.as_deref() else {
+            continue;
+        };
+        let canonical = canonical_bundle_id(raw_id);
+        let key = canonical.to_ascii_lowercase();
+        if proc.input {
+            recording.entry(key.clone()).or_insert_with(|| canonical.to_owned());
+        }
+        if proc.output {
+            playing.insert(key);
+        }
+    }
+    recording
+        .into_iter()
+        .map(|(key, name)| Program {
+            titles: if needs_titles(&name) {
+                fetch_titles(&name)
+            } else {
+                Vec::new()
+            },
+            playing: playing.contains(&key),
+            // The recording takes the whole output, so no process is named.
+            process: 0,
+            name,
+        })
+        .collect()
+}
+
 /// One entry for each app that records, without this one.
 fn programs() -> Vec<Program> {
     let own_pid = i32::try_from(std::process::id()).unwrap_or(0);
     let own_app = app_bundle(own_pid);
-    let mut recording = BTreeMap::new();
-    let mut playing = Vec::new();
+    let mut observed = Vec::new();
     for object in process_objects() {
         let flag = |selector| number::<u32>(object, selector) == Some(1);
         let input = flag(kAudioProcessPropertyIsRunningInput);
@@ -67,35 +156,26 @@ fn programs() -> Vec<Program> {
             continue;
         };
         let app = app_bundle(pid);
-        if pid == own_pid || (app.is_some() && app == own_app) {
-            continue;
-        }
         // A helper counts as the app it is part of.
         let id = app
-            .and_then(|path| bundle_id(&path))
+            .as_deref()
+            .and_then(bundle_id)
             .or_else(|| text(object, kAudioProcessPropertyBundleID));
-        let Some(id) = id else { continue };
-        if input {
-            recording.insert(id.clone(), ());
-        }
-        if output {
-            playing.push(id);
-        }
+        observed.push(ObservedProcess {
+            pid,
+            app,
+            bundle_id: id,
+            input,
+            output,
+        });
     }
-    recording
-        .into_keys()
-        .map(|name| Program {
-            titles: if needs_titles(&name) {
-                titles(if name == WEBKIT { SAFARI } else { &name })
-            } else {
-                Vec::new()
-            },
-            playing: playing.contains(&name),
-            // The recording takes the whole output, so no process is named.
-            process: 0,
-            name,
-        })
-        .collect()
+    collect_programs(&observed, own_pid, own_app.as_deref(), titles)
+}
+
+/// The outermost `.app` folder that holds the program of a process.
+fn app_bundle_in_path(path: &str) -> Option<&str> {
+    let end = path.find(".app/")? + ".app".len();
+    Some(&path[..end])
 }
 
 /// The outermost `.app` folder that holds the program of a process.
@@ -105,8 +185,7 @@ fn app_bundle(pid: i32) -> Option<String> {
     let length =
         unsafe { libc::proc_pidpath(pid, buffer.as_mut_ptr().cast(), buffer.len() as u32) };
     let path = std::str::from_utf8(buffer.get(..usize::try_from(length).ok()?)?).ok()?;
-    let end = path.find(".app/")? + ".app".len();
-    Some(path[..end].to_owned())
+    app_bundle_in_path(path).map(str::to_owned)
 }
 
 fn bundle_id(path: &str) -> Option<String> {
@@ -237,4 +316,119 @@ fn titles(id: &str) -> Vec<String> {
         }
     }
     titles
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hushpen_core::meeting::{App, app_of};
+
+    #[test]
+    fn app_bundle_finds_outermost_app_for_nested_helpers() {
+        assert_eq!(
+            app_bundle_in_path(
+                "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/132/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper"
+            ),
+            Some("/Applications/Google Chrome.app")
+        );
+        assert_eq!(
+            app_bundle_in_path("/Applications/zoom.us.app/Contents/MacOS/zoom.us"),
+            Some("/Applications/zoom.us.app")
+        );
+        assert_eq!(
+            app_bundle_in_path(
+                "/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.GPU.xpc/Contents/MacOS/com.apple.WebKit.GPU"
+            ),
+            None
+        );
+        assert_eq!(app_bundle_in_path("/usr/local/bin/hushpen"), None);
+    }
+
+    #[test]
+    fn safari_webkit_input_merges_with_safari_output_and_reads_safari_titles() {
+        let observed = vec![
+            ObservedProcess {
+                pid: 101,
+                app: None,
+                bundle_id: Some(WEBKIT_GPU.to_owned()),
+                input: true,
+                output: false,
+            },
+            ObservedProcess {
+                pid: 102,
+                app: Some("/Applications/Safari.app".to_owned()),
+                bundle_id: Some(SAFARI.to_owned()),
+                input: false,
+                output: true,
+            },
+        ];
+        let mut asked_titles_for = Vec::new();
+        let found = collect_programs(&observed, 999, None, |id| {
+            asked_titles_for.push(id.to_owned());
+            vec!["Meet - abc-defg-hij".to_owned()]
+        });
+        assert_eq!(asked_titles_for, [SAFARI]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, SAFARI);
+        assert!(found[0].playing, "WebKit input and Safari output merge");
+        assert_eq!(app_of(&found[0]), Some(App::Meet));
+    }
+
+    #[test]
+    fn own_process_and_own_bundle_are_excluded_and_playing_is_case_insensitive() {
+        let observed = vec![
+            ObservedProcess {
+                pid: 500,
+                app: Some("/Applications/Hushpen.app".to_owned()),
+                bundle_id: Some("io.github.surajmandalcell.hushpen".to_owned()),
+                input: true,
+                output: true,
+            },
+            ObservedProcess {
+                pid: 501,
+                app: None,
+                bundle_id: Some("io.github.surajmandalcell.hushpen.helper".to_owned()),
+                input: true,
+                output: false,
+            },
+            ObservedProcess {
+                pid: 600,
+                app: Some("/Applications/zoom.us.app".to_owned()),
+                bundle_id: Some("us.zoom.xos".to_owned()),
+                input: true,
+                output: false,
+            },
+            ObservedProcess {
+                pid: 601,
+                app: Some("/Applications/zoom.us.app".to_owned()),
+                bundle_id: Some("US.ZOOM.XOS".to_owned()),
+                input: false,
+                output: true,
+            },
+        ];
+        let found = collect_programs(
+            &observed,
+            500,
+            Some("/Applications/Hushpen.app"),
+            |_| panic!("Zoom should not fetch window titles"),
+        );
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "us.zoom.xos");
+        assert!(found[0].playing);
+        assert_eq!(app_of(&found[0]), Some(App::Zoom));
+    }
+
+    /// Runs on any macOS host: reading Core Audio process objects works and leaves this app out.
+    #[test]
+    fn a_look_works_on_macos_and_leaves_this_app_out() {
+        let mut probe = MacProbe;
+        for _ in 0..2 {
+            let seen = probe.snapshot();
+            assert!(!seen.in_call);
+            assert!(seen.using_mic.iter().all(|program| {
+                let lower = program.name.to_ascii_lowercase();
+                lower != "app.hushpen" && !lower.starts_with("app.hushpen.")
+            }));
+        }
+    }
 }
