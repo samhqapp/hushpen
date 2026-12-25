@@ -123,8 +123,8 @@ targets:
   HushpenTests:
     type: bundle.unit-test
     platform: iOS
-    # The app has the core's own GifSearch, so the keyboard's compiles into the tests.
-    sources: [Tests, Keyboard/GifSearch.swift]
+    # The app has the core's own GifSearch and none of the key colors, so the keyboard's compile into the tests.
+    sources: [Tests, Keyboard/GifSearch.swift, Keyboard/KeyboardStyle.swift]
     dependencies:
       - target: Hushpen
     settings:
