@@ -41,7 +41,7 @@ fun RemoteScreen(repository: PhoneRepository, onBack: (() -> Unit)?) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                "Not reachable. Hushpen must be open on the computer."
+                "Not reachable. The Hushpen server program must run on the computer."
             }
         }
     }
@@ -72,7 +72,7 @@ fun RemoteScreen(repository: PhoneRepository, onBack: (() -> Unit)?) {
                 danger("Forget This Computer", "Forget ${computer.name}?", "Pair it again to use it later.", "Forget") { work.run { repository.forgetDesktop(computer.id) } }
             }
         }
-        ListGroup("Pair a Computer", "On the computer, start pairing in Hushpen to see the code and the address. Both devices must be on the same network.") {
+        ListGroup("Pair a Computer", "The Hushpen server program on the computer shows the code: run \"hushpen-host pair\". The code works for 2 minutes. The address is the computer's address on your network.") {
             field("Code", code, { code = it.filter(Char::isDigit).take(8) }, "8 digits", keyboard = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.testTag("remote.code"))
             field("Address", address, { address = it.trim() }, "192.168.1.20:47321", keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri), modifier = Modifier.testTag("remote.address"))
             button("Pair", enabled = code.length == 8 && address.isNotBlank(), busy = pairing) { pair() }
