@@ -172,6 +172,7 @@ fn ci_yml_has_an_android_suite_that_runs_the_device_tests_and_no_desktop_build()
     for step in [
         "inputs.suite == 'android'",
         "mobile/build-core.sh android",
+        "testDebugUnitTest",
         "for api in 29 37.0",
         "mobile/android/device_tests.sh",
     ] {
