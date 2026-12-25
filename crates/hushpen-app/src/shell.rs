@@ -398,7 +398,7 @@ impl Shell {
             if view == View::Settings {
                 self.return_to = self.active;
             }
-            self.active = view;
+            let left = std::mem::replace(&mut self.active, view);
             self.content_scroll.set_offset(Point::default());
             hook::record_event("view", view.key());
             if let Some(storage) = &self.storage
@@ -432,8 +432,14 @@ impl Shell {
             if let Some(settings) = &self.settings {
                 settings.update(cx, |settings, cx| {
                     settings.dismiss_prompt(cx);
-                    // Home, Models and Devices draw it too, and it is about the view just left.
-                    settings.notice = None;
+                    // These views draw it, so it was seen. A failure that came in on another
+                    // view stays until one of them shows it.
+                    if matches!(
+                        left,
+                        View::Home | View::Models | View::Devices | View::Settings
+                    ) {
+                        settings.notice = None;
+                    }
                 });
             }
             if let Some(dictionary) = &self.dictionary {

@@ -13,6 +13,7 @@ use gpui_kit::{
     ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
     div, px,
 };
+use hushpen_core::remote::ModelKind::Speech;
 
 /// The last entry of the speech model menu, which opens Models. No model has this id.
 const MORE: &str = "more";
@@ -60,11 +61,17 @@ fn speech_model(page: &Page, cx: &mut App) -> Option<AnyElement> {
     const TITLE: &str = "Speech model";
     page.settings.read(cx).ai.as_ref()?;
     let Some(choices) = page.settings.read(cx).speech_choices(cx) else {
+        let remote = page.settings.read(cx).storage.settings.remote();
+        let detail = if remote.route(Speech).ids().is_empty() {
+            "No device is set for speech"
+        } else {
+            "On the device or server set in Devices"
+        };
         return Some(ui::labeled_row(
             page.palette,
             settings_id("quick.model.row"),
             TITLE,
-            Some("On the device or server set in Devices".to_owned()),
+            Some(detail.to_owned()),
             open_devices(page, "quick.devices", slots::QUICK_MODEL),
         ));
     };

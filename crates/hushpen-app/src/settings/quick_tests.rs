@@ -14,6 +14,7 @@ use gpui_kit::{
 };
 use hushpen_core::os::Os;
 use hushpen_core::remote::THIS_COMPUTER;
+use hushpen_store::settings::RemoteSettings;
 use serde_json::json;
 use std::rc::Rc;
 
@@ -139,27 +140,41 @@ fn with_this_computer_as_the_backup_home_names_devices(cx: &mut TestAppContext) 
     remote.enabled = true;
     remote.devices = vec![host("server", Os::Linux)];
     remote.routes.speech = vec!["server".into(), THIS_COMPUTER.into()];
-    home.rig.storage.settings.set_remote(&remote).unwrap();
-    home.shell.update(cx, |_, cx| cx.notify());
-    frame(cx, &home);
-    assert!(present(cx, &home, "settings.quick.devices"));
-    assert!(!present(cx, &home, "settings.quick.model"));
+    let detail = |cx: &mut TestAppContext, remote: &RemoteSettings| {
+        home.rig.storage.settings.set_remote(remote).unwrap();
+        home.shell.update(cx, |_, cx| cx.notify());
+        frame(cx, &home);
+        assert!(present(cx, &home, "settings.quick.devices"));
+        assert!(!present(cx, &home, "settings.quick.model"));
+        cx.update_window(home.handle, |_, window, _| {
+            let detail = window.find("settings.quick.model.row.detail");
+            detail.label().unwrap().to_owned()
+        })
+        .unwrap()
+    };
+    assert!(detail(cx, &remote).contains("set in Devices"));
+
+    remote.routes.speech = vec![THIS_COMPUTER.into()];
+    remote.no_local_models = true;
+    assert_eq!(detail(cx, &remote), "No device is set for speech");
 }
 
 #[gpui_kit::test]
-fn a_notice_of_another_page_does_not_follow_to_home(cx: &mut TestAppContext) {
+fn a_notice_waits_until_a_view_shows_it_and_then_stays_there(cx: &mut TestAppContext) {
     let home = home(cx, &[PARAKEET_ID]);
-    let settings = home.settings.clone();
-    settings.update(cx, |me, cx| {
-        me.notice = Some("Launch at login could not be changed.".into());
-        cx.notify();
-    });
-    frame(cx, &home);
-    assert!(present(cx, &home, "settings.quick.notice"));
-    for view in [View::Settings, View::Home] {
+    let go = |cx: &mut TestAppContext, view| {
         home.shell.update(cx, |shell, cx| shell.select(view, cx));
         frame(cx, &home);
-    }
+    };
+    go(cx, View::History);
+    home.settings.update(cx, |me, cx| {
+        me.notice = Some("The data folder could not be moved.".into());
+        cx.notify();
+    });
+    go(cx, View::Dictionary);
+    go(cx, View::Settings);
+    assert!(present(cx, &home, "settings.notice"));
+    go(cx, View::Home);
     assert!(!present(cx, &home, "settings.quick.notice"));
 }
 
