@@ -8,6 +8,8 @@ final class Microphone: NSObject, AVAudioRecorderDelegate {
     private var holder: AVAudioEngine?
     var failed: ((String) -> Void)?
     var finished: (() -> Void)?
+    /// Another app or a call took the microphone while it was only held open.
+    var lost: (() -> Void)?
     private var interruption: NSObjectProtocol?
     private var sessionActive = false
     private let level = FlowLevel.Publisher()
@@ -20,8 +22,9 @@ final class Microphone: NSObject, AVAudioRecorderDelegate {
                   type == AVAudioSession.InterruptionType.began.rawValue else { return }
             // The session stays active while text is made, so only a live recording counts as interrupted.
             Task { @MainActor in
-                guard let self, self.recorder != nil else { return }
-                self.failed?("Recording was interrupted. Start again from the keyboard.")
+                guard let self else { return }
+                if self.recorder != nil { self.failed?("Recording was interrupted. Start again from the keyboard.") }
+                else if self.holdingMicrophone { self.lost?() }
             }
         }
     }
@@ -77,7 +80,9 @@ final class Microphone: NSObject, AVAudioRecorderDelegate {
     }
 
     /// Whether the microphone stays open after the take, to keep the app running.
-    var holdingMicrophone: Bool { holder != nil }
+    var holdingMicrophone: Bool { holder != nil || fixtureHeld }
+    /// A test recording has no microphone to hold.
+    private var fixtureHeld = false
 
     /// Runs on the audio thread, so it must not inherit the main actor (Swift traps on that).
     private nonisolated static func discard(_: AVAudioPCMBuffer, _: AVAudioTime) {}
@@ -115,6 +120,7 @@ final class Microphone: NSObject, AVAudioRecorderDelegate {
     /// A test recording has no live microphone, so its own loudness drives the level.
     func meter(fixture url: URL) {
         guard let data = try? Data(contentsOf: url), data.count > 44 else { return }
+        fixtureHeld = true
         let begin = Date()
         startMeter {
             let start = Int(Date().timeIntervalSince(begin) * 16_000)
@@ -132,6 +138,7 @@ final class Microphone: NSObject, AVAudioRecorderDelegate {
     #endif
 
     func release() {
+        fixtureHeld = false
         if let holder {
             holder.inputNode.removeTap(onBus: 0)
             holder.stop()

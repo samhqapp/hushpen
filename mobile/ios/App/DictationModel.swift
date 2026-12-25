@@ -9,7 +9,7 @@ final class DictationModel {
     private let repository: PhoneRepository
     private let store: FlowSessionStore
     private let microphone = Microphone()
-    private let activity = DictationActivity()
+    private let activity = PhoneActivity()
     private var machine: Dictation
     private var flow: FlowSession?
     private var generation = UUID()
@@ -29,8 +29,13 @@ final class DictationModel {
     /// No speech model is ready, so nothing was recorded.
     private(set) var needsModel = false
     var notice = ""
-    /// Called after a finished dictation is kept in the phone history.
-    var kept: (@MainActor () -> Void)?
+    /// Called after a finished dictation is kept in the phone history, with its text.
+    var kept: (@MainActor (String) -> Void)?
+    /// The microphone stays open until then, so the keyboard can start the next dictation without opening the app.
+    private(set) var readyUntil: Date?
+    private var readyTimer: Task<Void, Never>?
+    private var asks: FlowSessionObservation?
+    private var listeningSince = Date()
 
     init(repository: PhoneRepository, store: FlowSessionStore) throws {
         self.repository = repository
@@ -46,7 +51,79 @@ final class DictationModel {
             guard let self, self.state == "listening" else { return }
             self.send(.toggle)
         }
+        microphone.lost = { [weak self] in self?.endReady() }
+        report()
     }
+
+    // MARK: Ready microphone
+
+    /// Tells the keyboard about the speech model and the microphone.
+    func report(_ model: SpeechStatus.Model? = nil) {
+        SpeechStatus(model: model ?? (repository.speechReady ? .ready : .missing), readyUntil: readyUntil).write()
+    }
+
+    /// Loads the speech model while the keyboard shows that it does.
+    private func prepare() {
+        report(.loading)
+        Task {
+            await repository.prepareSpeech()
+            report()
+        }
+    }
+
+    /// After a dictation: closes the microphone, or keeps it open for as long as the person chose.
+    private func rest() {
+        let minutes = KeyboardSetting.readyMinutes
+        guard minutes > 0, microphone.holdingMicrophone else { return endReady() }
+        do { asks = try FlowSessionObservation { [weak self] in Task { @MainActor in await self?.answer() } } }
+        catch { return endReady() }
+        let until = Date().addingTimeInterval(Double(minutes) * 60)
+        readyUntil = until
+        report()
+        readyTimer?.cancel()
+        readyTimer = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(minutes * 60)) } catch { return }
+            self?.endReady()
+        }
+        showReady()
+    }
+
+    private func showReady() {
+        guard let readyUntil else { return }
+        PhoneActivity.actions = { [weak self] _ in self?.endReady() }
+        activity.show(.ready, id: UUID(), state: .init(phase: "ready", until: readyUntil), stale: readyUntil)
+    }
+
+    /// Closes the waiting microphone. A dictation that runs goes on, and its microphone closes at its end.
+    func endReady() {
+        readyTimer?.cancel()
+        readyTimer = nil
+        asks = nil
+        if readyUntil != nil {
+            readyUntil = nil
+            PhoneActivity.actions = nil
+            report()
+        }
+        guard !busy else { return }
+        activity.end()
+        microphone.release()
+    }
+
+    /// The keyboard asks for a dictation without opening the app.
+    private func answer() async {
+        guard let until = readyUntil, until > Date(), !busy, let asked = try? store.current(),
+              asked.state == .pending, asked.command == .record else { return }
+        await open(url: asked.url)
+        if !active, state == "listening" { prepare() }
+    }
+
+    /// Ends a request that cannot start now, and lets the keyboard say why.
+    func refuse(url: URL, _ message: String) {
+        guard let asked = try? store.request(for: url) else { return }
+        try? store.fail(id: asked.id, message: message)
+    }
+
+    // MARK: Dictation
 
     func open(url: URL) async {
         needsModel = false
@@ -91,8 +168,8 @@ final class DictationModel {
         setBackground(background: !value)
         updateBackgroundTask()
         // The person went back to their app and speaks there. Loaded any earlier, the model would use the GPU.
-        if !value, state == "listening" { repository.prepareSpeech() }
-        if value { handleSignal() }
+        if !value, state == "listening" { prepare() }
+        if value { handleSignal(); report() }
     }
 
     /// Ends the dictation. A `failure` tells the keyboard why no text came; without one the session is cancelled.
@@ -107,8 +184,8 @@ final class DictationModel {
         jobs.values.forEach { $0.cancel() }
         jobs.removeAll()
         repository.releaseSpeech()
-        microphone.stop()
-        microphone.release()
+        microphone.stop(keepAlive: readyUntil != nil)
+        if readyUntil == nil { microphone.release() }
         for file in audio.values { try? FileManager.default.removeItem(at: file) }
         audio.removeAll()
         notes.removeAll()
@@ -122,6 +199,7 @@ final class DictationModel {
         busy = false
         recoverable = false
         state = "idle"
+        showReady()
     }
 
     private func scheduleWake() {
@@ -181,7 +259,11 @@ final class DictationModel {
             recoverable = snapshot.recoverableSession != nil
             busy = ["listening", "transcribing", "cleaning"].contains(state)
             if cancelled, let flow { try store.cancel(id: flow.id) }
-            if busy, let flow { activity.update(session: flow, phase: state) }
+            if busy, let flow {
+                // A dictation has no buttons of its own: the keyboard has them.
+                PhoneActivity.actions = nil
+                activity.show(.dictation, id: flow.id, state: .init(phase: state, since: state == "listening" ? listeningSince : nil), stale: flow.expiresAt)
+            } else if readyUntil != nil { showReady() }
             else { activity.end() }
             updateBackgroundTask()
             if !busy && !recoverable && state != "done" && flow != nil {
@@ -201,6 +283,7 @@ final class DictationModel {
             let file = folder.appendingPathComponent("session-\(UUID().uuidString).wav")
             audio[session] = file
             notes[session] = RunNotes()
+            listeningSince = Date()
             #if DEBUG
             let documentsWav = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("flow-test.wav")
             let fixture = ProcessInfo.processInfo.environment["HUSHPEN_TEST_WAV"].map {
@@ -217,16 +300,16 @@ final class DictationModel {
             try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: file.path)
         case let .stopCapture(session, keep):
             // The microphone stays open until the text goes in: that keeps iOS from suspending the app in the background.
-            microphone.stop(keepAlive: keep)
+            microphone.stop(keepAlive: keep || readyUntil != nil)
             notes[session]?.stoppedAt = Date()
             if keep, let flow { try store.stop(id: flow.id) }
             if !keep {
-                microphone.release()
+                if readyUntil == nil { microphone.release() }
                 dropAudio(session)
             }
         case .holdCapture:
-            microphone.stop()
-            microphone.release()
+            microphone.stop(keepAlive: readyUntil != nil)
+            if readyUntil == nil { microphone.release() }
         case let .dropAudio(session):
             dropAudio(session)
         case let .transcribe(session):
@@ -273,9 +356,9 @@ final class DictationModel {
             send(.inserted(session: session))
             self.flow = nil
             observation = nil
-            activity.end()
+            busy = false
             endBackgroundTask()
-            microphone.release()
+            rest()
             timer?.cancel()
             timer = nil
         case let .saveRow(session, status, text, _):
@@ -299,7 +382,7 @@ final class DictationModel {
         Task { [repository, weak self] in
             do {
                 _ = try await Task.detached { try repository.history.save(entry: entry) }.value
-                self?.kept?()
+                self?.kept?(text)
             } catch {
                 Logger(subsystem: "com.mandalsuraj.hushpen", category: "History").error("History was not saved: \(error.localizedDescription, privacy: .public)")
             }
