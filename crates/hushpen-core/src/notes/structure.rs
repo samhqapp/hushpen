@@ -49,16 +49,31 @@ const ACTIONS: &[&str] = &[
 /// Words before an opening that do not change it: "And I need to …".
 const JOINERS: &[&str] = &["and", "also", "then", "so", "but", "okay", "ok"];
 
+/// Verbs that start the next thing of a spoken list: "buy milk, call Ana, and send the
+/// invoice". Verbs that go on with the thing before, such as "ask" in "call Ana and ask", are
+/// left out.
+const VERBS: &[&str] = &[
+    "add", "book", "bring", "buy", "call", "cancel", "clean", "collect", "cook", "draft", "email",
+    "feed", "file", "finish", "fix", "install", "invite", "mail", "message", "order", "pack",
+    "pay", "pick", "plan", "post", "prepare", "print", "publish", "renew", "repair", "reply",
+    "return", "review", "schedule", "send", "ship", "sign", "submit", "text", "update", "visit",
+    "wash", "water", "write",
+];
+
 pub fn structure(kind: Kind, text: &str) -> Draft {
     let (body, tags) = take_tags(text.trim());
     let sentences = sentences(&body);
     let items = sentences
         .iter()
-        .filter_map(|sentence| {
-            action_in(sentence).or_else(|| {
-                // Everything said in a to-do or a reminder is something to do.
-                (kind != Kind::Note).then(|| item_text(sentence))?
-            })
+        .flat_map(|sentence| {
+            // Everything said in a to-do or a reminder is something to do.
+            let item = action_in(sentence)
+                .or_else(|| (kind != Kind::Note).then(|| item_text(sentence))?);
+            // A reminder has one time for all its words, so it stays whole.
+            match item {
+                Some(item) if kind != Kind::Reminder => things(&item),
+                item => item.into_iter().collect(),
+            }
         })
         .map(|text| ActionItem { text, done: false })
         .collect();
@@ -114,6 +129,38 @@ fn sentences(text: &str) -> Vec<&str> {
         .map(str::trim)
         .filter(|sentence| sentence.chars().any(char::is_alphanumeric))
         .collect()
+}
+
+/// The things of a spoken list, or the one thing. A new one starts after a comma or an "and"
+/// when a verb of [`VERBS`] follows, so "buy milk, eggs, and bread" stays one.
+fn things(item: &str) -> Vec<String> {
+    let starts_verb = |text: &str| VERBS.iter().any(|verb| after_prefix(text, verb).is_some());
+    let mut found = Vec::new();
+    let mut start = 0;
+    for (at, _) in item.match_indices(' ') {
+        // A space of the "and" that started this thing.
+        if at < start {
+            continue;
+        }
+        let next = &item[at + 1..];
+        let joined = ["and then", "and", "then"]
+            .iter()
+            .find_map(|word| after_prefix(next, word))
+            .map(str::trim_start);
+        let before = &item[start..at];
+        if !(before.ends_with([',', ';']) || joined.is_some())
+            || !starts_verb(joined.unwrap_or(next))
+            || !starts_verb(&item[start..])
+            // "Go and buy milk" is one thing.
+            || before.split_whitespace().count() < 2
+        {
+            continue;
+        }
+        found.extend(item_text(before));
+        start = item.len() - joined.unwrap_or(next).len();
+    }
+    found.extend(item_text(&item[start..]));
+    found
 }
 
 /// `text` without `prefix`, in any case, when a word ends there.
@@ -288,6 +335,43 @@ mod tests {
             ["Buy oat milk", "Call the bank", "Water the plants"]
         );
         assert!(draft.items.iter().all(|item| !item.done));
+    }
+
+    #[test]
+    fn a_spoken_list_of_things_to_do_becomes_one_item_each() {
+        for (text, want) in [
+            (
+                "Buy milk, call the dentist, and send the invoice.",
+                &["Buy milk", "Call the dentist", "Send the invoice"][..],
+            ),
+            (
+                "pay the rent and then book the train",
+                &["Pay the rent", "Book the train"],
+            ),
+            ("Buy milk, eggs, and bread.", &["Buy milk, eggs, and bread"]),
+            (
+                "Call Ana, the new manager, about the lease.",
+                &["Call Ana, the new manager, about the lease"],
+            ),
+            (
+                "Call Ana and ask about the lease.",
+                &["Call Ana and ask about the lease"],
+            ),
+            ("Go and buy milk.", &["Go and buy milk"]),
+            ("Write and send the letter.", &["Write and send the letter"]),
+            (
+                "Order the bookshelf, booking comes later.",
+                &["Order the bookshelf, booking comes later"],
+            ),
+        ] {
+            let draft = structure(Kind::Todo, text);
+            assert_eq!(items(&draft), want);
+            assert_eq!(draft.body, text, "the words stay as spoken");
+        }
+        let reminder = structure(Kind::Reminder, "Buy milk and call Ana at nine.");
+        assert_eq!(items(&reminder), ["Buy milk and call Ana at nine"]);
+        let prose = note("We bought milk, call it a day, and send love.");
+        assert!(prose.items.is_empty());
     }
 
     #[test]

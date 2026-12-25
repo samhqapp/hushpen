@@ -252,7 +252,7 @@ fn detail_rows(palette: Palette, notes: &Entity<Notes>, open: Open, cx: &App) ->
         .child(delete);
     let title = ui::row(palette).child(div().flex_1().min_w_0().child(ui::field(
         palette,
-        hook::id("notes", "title"),
+        hook::id("notes", "name"),
         "Title",
         view.title_input(),
     )));
@@ -326,7 +326,8 @@ fn note_rows(
             let id = hook::indexed("notes", "segment", index);
             timed_row(palette, id, time, segment.text.trim().to_owned())
         }));
-    } else {
+    } else if note.kind == NoteKind::Note || note.items.is_empty() {
+        // Everything said in a to-do or a reminder is one of its items.
         rows.push(words(palette, hook::id("notes", "body"), note.body));
     }
     let focus = notes.read(cx).item_focus.clone();

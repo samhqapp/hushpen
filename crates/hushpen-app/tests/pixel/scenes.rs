@@ -1081,9 +1081,9 @@ fn seed_notes(storage: &Storage) {
     for (index, (kind, spoken)) in [
         (
             Kind::Todo,
-            "buy milk, call the dentist, and send the invoice",
+            "Buy milk, call the dentist, and send the invoice.",
         ),
-        (Kind::Reminder, "water the plants tomorrow at nine"),
+        (Kind::Reminder, "Water the plants tomorrow at nine."),
         (
             Kind::Note,
             "The door code of the office is on the last page of the lease.",
