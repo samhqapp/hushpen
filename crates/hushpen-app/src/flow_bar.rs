@@ -31,6 +31,7 @@ use hushpen_core::dictation::{AppEvent, State};
 use hushpen_core::flow_bar::{
     Ask, BarState, Display, Drag, Input, Release, Spot, place, state_for,
 };
+use hushpen_core::onboarding::KeyGate;
 use hushpen_core::os::Os;
 use hushpen_platform::window::{Pointer, WindowHandle};
 use motion::{Mode, Motion};
@@ -577,9 +578,13 @@ impl FlowBar {
     /// start that preflight refuses shows its reason on the bar.
     ///
     /// Without a speech model the main window opens on Models too: the reason names that screen,
-    /// and the bar can be off.
+    /// and the bar can be off. Before the setup is finished the window opens on the setup.
     pub fn toggle(&mut self, cx: &mut Context<Self>) {
         let refused = self.send(AppEvent::FlowBarClick, cx);
+        if refused && self.controller.read(cx).gate() == KeyGate::Closed {
+            crate::main_window::show(cx);
+            return;
+        }
         let blocker = self.controller.read(cx).blocker(cx);
         if refused
             && blocker.is_some_and(|blocker| blocker.models_link)

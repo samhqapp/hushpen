@@ -214,7 +214,9 @@ pub fn profile(page: &Page, cx: &mut App) -> AnyElement {
         let me = page.settings.read(cx);
         let current = me.cleanup_profile();
         let target = me.cleanup_target();
-        let detail = if current == Profile::Auto {
+        let detail = if !me.stored_bool("cleanup.llm.enabled") {
+            "Used only while AI cleanup is on."
+        } else if current == Profile::Auto {
             "Uses the destination app. Unknown apps use General."
         } else if ai_cleanup::profile_of(&me.storage, current).edited_for(target) {
             "How the cleaned text reads. Edited."

@@ -26,7 +26,7 @@ use hushpen_core::export::Format;
 
 use hushpen_store::history::Row;
 
-const EMPTY_TEXT: &str = "No transcripts yet. Dictate something and it shows here.";
+const EMPTY_TEXT: &str = "No transcripts yet. Press Record on Home, or use your shortcut.";
 
 const TITLE_CHARS: usize = 160;
 
@@ -254,7 +254,10 @@ pub fn audio_note(row: &Row, available: bool) -> Option<String> {
         };
         format!("{gone}. Read aloud again speaks the text once more.")
     } else if row.audio_removed_at.is_some() {
-        format!("{AUDIO_REMOVED}. This transcript cannot be played or transcribed again.")
+        format!(
+            "{AUDIO_REMOVED}. This transcript cannot be played or transcribed again. The setting \
+             \u{201c}Keep dictation audio\u{201d} says how long audio stays."
+        )
     } else {
         "The audio of this transcript is not available, so it cannot be played or transcribed \
          again."

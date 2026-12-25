@@ -98,8 +98,19 @@ pub fn render(
         .child(
             div()
                 .flex()
+                .items_center()
                 .justify_end()
                 .gap(px(space::SM))
+                .children((!can_continue).then(|| {
+                    let text = first(step);
+                    ui::secondary(palette)
+                        .id(hook::id("onboarding", "first"))
+                        .test_support()
+                        .aria_label(text)
+                        .flex_1()
+                        .min_w_0()
+                        .child(text)
+                }))
                 .children((mode == Mode::Setup && step != Step::Permissions).then(|| {
                     ui::button(
                         palette,
@@ -122,6 +133,17 @@ pub fn render(
                 )),
         );
     motion::arrive(page, arrival, motion::TRAVEL)
+}
+
+/// What Continue waits for.
+fn first(step: Step) -> &'static str {
+    match step {
+        Step::Permissions => "To continue, every item above must be ready.",
+        Step::MicTest => "To continue, press Test and speak.",
+        Step::Model => "To continue, download a speech model.",
+        Step::Practice => "To continue, dictate a few words.",
+        Step::Updates => "",
+    }
 }
 
 fn header(palette: Palette, step: Step, mode: Mode, lost: bool) -> impl IntoElement + use<> {
