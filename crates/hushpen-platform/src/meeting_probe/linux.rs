@@ -36,7 +36,7 @@ impl Probe for LinuxProbe {
     }
 }
 
-// shortcut: no time limit; a PipeWire server that hangs stops all sound of the desktop anyway.
+// shortcut: no time limit on pw-dump, add one if a look ever hangs while sound still works.
 pub fn graph() -> Option<Graph> {
     let run = Command::new("pw-dump")
         .stdin(Stdio::null())
