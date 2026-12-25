@@ -341,7 +341,13 @@ pub(crate) fn model_controls(
     if !rows.is_empty()
         && let Some(message) = notice
     {
-        rows.push(notice_of(&page, "source.notice", message));
+        let id = "source.notice";
+        // On Devices itself there is no page to open.
+        rows.push(if view == crate::views::View::Devices {
+            ui::notice_row(palette, settings_id(id), message, Notice::Alert, None)
+        } else {
+            notice_of(&page, id, message)
+        });
     }
     let title = if view == crate::views::View::Models {
         "Models on this computer"

@@ -430,7 +430,11 @@ impl Shell {
                 tuning.update(cx, |tuning, cx| tuning.dismiss(cx));
             }
             if let Some(settings) = &self.settings {
-                settings.update(cx, |settings, cx| settings.dismiss_prompt(cx));
+                settings.update(cx, |settings, cx| {
+                    settings.dismiss_prompt(cx);
+                    // Home, Models and Devices draw it too, and it is about the view just left.
+                    settings.notice = None;
+                });
             }
             if let Some(dictionary) = &self.dictionary {
                 dictionary.update(cx, |dictionary, cx| dictionary.dismiss_preview(cx));

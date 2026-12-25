@@ -2,6 +2,7 @@
 
 use super::{AiParts, Parts, Settings};
 use crate::controller::testkit::{PARAKEET_ID, Rig, SMALL_ID, rig, settle};
+use crate::devices::tests::host;
 use crate::history::History;
 use crate::shell::Shell;
 use crate::theme::{self, space};
@@ -11,6 +12,8 @@ use gpui_kit::{
     AnyWindowHandle, AppContext as _, Bounds, Entity, Point, TestAppContext, WindowBounds,
     WindowOptions, px, size,
 };
+use hushpen_core::os::Os;
+use hushpen_core::remote::THIS_COMPUTER;
 use serde_json::json;
 use std::rc::Rc;
 
@@ -18,6 +21,7 @@ struct Home {
     rig: Rig,
     handle: AnyWindowHandle,
     shell: Entity<Shell>,
+    settings: Entity<Settings>,
 }
 
 fn home(cx: &mut TestAppContext, models: &[&str]) -> Home {
@@ -69,10 +73,15 @@ fn home(cx: &mut TestAppContext, models: &[&str]) -> Home {
     shell.update(cx, |shell, cx| {
         shell.attach_dictation(rig.dictation.clone(), cx);
         shell.attach_history(history, cx);
-        shell.attach_settings(settings, cx);
+        shell.attach_settings(settings.clone(), cx);
         shell.select(View::Home, cx);
     });
-    let home = Home { rig, handle, shell };
+    let home = Home {
+        rig,
+        handle,
+        shell,
+        settings,
+    };
     frame(cx, &home);
     home
 }
@@ -121,6 +130,37 @@ fn home_changes_the_same_settings_as_the_pages(cx: &mut TestAppContext) {
     click(cx, &home, "settings.quick.model");
     click(cx, &home, "settings.quick.model.option.more");
     assert_eq!(shown(cx), View::Models);
+}
+
+#[gpui_kit::test]
+fn with_this_computer_as_the_backup_home_names_devices(cx: &mut TestAppContext) {
+    let home = home(cx, &[PARAKEET_ID, SMALL_ID]);
+    let mut remote = home.rig.storage.settings.remote();
+    remote.enabled = true;
+    remote.devices = vec![host("server", Os::Linux)];
+    remote.routes.speech = vec!["server".into(), THIS_COMPUTER.into()];
+    home.rig.storage.settings.set_remote(&remote).unwrap();
+    home.shell.update(cx, |_, cx| cx.notify());
+    frame(cx, &home);
+    assert!(present(cx, &home, "settings.quick.devices"));
+    assert!(!present(cx, &home, "settings.quick.model"));
+}
+
+#[gpui_kit::test]
+fn a_notice_of_another_page_does_not_follow_to_home(cx: &mut TestAppContext) {
+    let home = home(cx, &[PARAKEET_ID]);
+    let settings = home.settings.clone();
+    settings.update(cx, |me, cx| {
+        me.notice = Some("Launch at login could not be changed.".into());
+        cx.notify();
+    });
+    frame(cx, &home);
+    assert!(present(cx, &home, "settings.quick.notice"));
+    for view in [View::Settings, View::Home] {
+        home.shell.update(cx, |shell, cx| shell.select(view, cx));
+        frame(cx, &home);
+    }
+    assert!(!present(cx, &home, "settings.quick.notice"));
 }
 
 #[gpui_kit::test]

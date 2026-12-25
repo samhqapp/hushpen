@@ -5,7 +5,7 @@ use crate::models::{ModelState, Models};
 use gpui_kit::{App, Context, Entity};
 use hushpen_core::catalog::{Catalog, ModelEntry};
 use hushpen_core::endpoint::Preset;
-use hushpen_core::remote::ModelKind::Speech;
+use hushpen_core::remote::{ModelKind::Speech, THIS_COMPUTER};
 use serde_json::json;
 use std::rc::Rc;
 
@@ -169,10 +169,12 @@ impl Settings {
     }
 
     /// The speech model of this computer and the downloaded ones it can change to, as
-    /// `(id, name)`. `None` while a route sends every dictation to another device.
+    /// `(id, name)`. `None` while another device comes first: this computer is then at most the
+    /// backup.
     pub(super) fn speech_choices(&self, cx: &App) -> Option<SpeechChoices> {
         let ai = self.ai.as_ref()?;
-        if !self.storage.settings.remote().local_allowed_for(Speech) {
+        let route = self.storage.settings.remote().route(Speech);
+        if route.ids().first().is_none_or(|id| id != THIS_COMPUTER) {
             return None;
         }
         let models = ai.models.read(cx);
