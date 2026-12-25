@@ -258,7 +258,7 @@ pub static ROWS: &[RowMeta] = &[
         MeetingsIgnored,
         Recording,
         "meetings.ignored",
-        "Never ask for",
+        "Never record calls in",
         MEETING,
     )
     .under(Meetings)

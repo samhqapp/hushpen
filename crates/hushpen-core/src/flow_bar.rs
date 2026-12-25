@@ -81,7 +81,7 @@ impl Ask {
             Ask::NoteSaved | Ask::NoteKept => "Saved as note".to_owned(),
             Ask::KeepNote => "Keep as note?".to_owned(),
             Ask::Record(app) => format!("Record this {}?", app.noun()),
-            Ask::Recording { tell: true, .. } => "Tell the others that you record".to_owned(),
+            Ask::Recording { tell: true, .. } => "Tell the others you are recording".to_owned(),
             Ask::Recording { seconds, .. } => format!("Recording {}", clock(seconds)),
             Ask::StillRecording => "Still recording. Stop?".to_owned(),
         }
@@ -90,7 +90,7 @@ impl Ask {
     /// What the button at the right end does.
     pub fn button(self) -> &'static str {
         match self {
-            Ask::NoteSaved => "Insert instead",
+            Ask::NoteSaved => "Insert as text",
             Ask::KeepNote => "Keep as note",
             Ask::NoteKept => "Remove note",
             Ask::Record(_) => "Record",

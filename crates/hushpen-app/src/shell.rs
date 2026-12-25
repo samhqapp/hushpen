@@ -204,6 +204,10 @@ impl Shell {
     /// Shows the voice notes and the meetings in the Notes view and repaints when they change.
     pub fn attach_notes(&mut self, notes: Entity<Notes>, cx: &mut Context<Self>) {
         cx.observe(&notes, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&notes, |shell, _, _: &notes::OpenModels, cx| {
+            shell.select(View::Models, cx)
+        })
+        .detach();
         self.notes = Some(notes);
         cx.notify();
     }
