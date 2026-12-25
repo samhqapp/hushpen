@@ -4,7 +4,7 @@
 //! cannot single the program out. Other systems have no source yet, and a meeting then records
 //! the microphone only.
 
-use crate::capture::{CaptureEvent, EventSink, Msg};
+use crate::capture::{EventSink, Msg};
 use crate::error::CaptureError;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -77,6 +77,7 @@ pub(crate) fn start(
     tx: Sender<Msg>,
     sink: EventSink,
 ) -> Result<(SystemSound, Scope), CaptureError> {
+    use crate::capture::CaptureEvent;
     use std::sync::mpsc;
     use std::time::Duration;
 
