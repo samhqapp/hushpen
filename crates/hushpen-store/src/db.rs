@@ -192,8 +192,92 @@ const SCHEMA_V7: &str = "
 ALTER TABLE transcript ADD COLUMN stages TEXT;
 ";
 
+/// Version 8 adds voice notes and recorded meetings. Neither refers to the history with a
+/// foreign key: a note outlives the history row it came from.
+const SCHEMA_V8: &str = "
+CREATE TABLE note (
+  num INTEGER PRIMARY KEY,
+  id TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL CHECK (kind IN ('note','todo','reminder')),
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  spoken TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  source TEXT NOT NULL,
+  transcript_id TEXT,
+  meeting_id TEXT
+);
+CREATE INDEX note_created ON note(created_at DESC);
+CREATE TABLE note_item (
+  note_id TEXT NOT NULL REFERENCES note(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  done INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (note_id, position)
+);
+CREATE TABLE note_tag (
+  note_id TEXT NOT NULL REFERENCES note(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  tag TEXT NOT NULL,
+  PRIMARY KEY (note_id, tag)
+);
+CREATE INDEX note_tag_tag ON note_tag(tag);
+CREATE TABLE note_segment (
+  note_id TEXT NOT NULL REFERENCES note(id) ON DELETE CASCADE,
+  idx INTEGER NOT NULL,
+  start_ms INTEGER NOT NULL,
+  end_ms INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  PRIMARY KEY (note_id, idx)
+);
+CREATE VIRTUAL TABLE note_fts USING fts5(
+  title, body, content='note', content_rowid='num', tokenize='trigram remove_diacritics 1'
+);
+CREATE TRIGGER note_fts_insert AFTER INSERT ON note BEGIN
+  INSERT INTO note_fts(rowid, title, body) VALUES (new.num, new.title, new.body);
+END;
+CREATE TRIGGER note_fts_delete AFTER DELETE ON note BEGIN
+  INSERT INTO note_fts(note_fts, rowid, title, body)
+  VALUES ('delete', old.num, old.title, old.body);
+END;
+CREATE TRIGGER note_fts_update AFTER UPDATE ON note BEGIN
+  INSERT INTO note_fts(note_fts, rowid, title, body)
+  VALUES ('delete', old.num, old.title, old.body);
+  INSERT INTO note_fts(rowid, title, body) VALUES (new.num, new.title, new.body);
+END;
+CREATE TABLE meeting (
+  id TEXT NOT NULL UNIQUE,
+  app TEXT,
+  title TEXT NOT NULL,
+  started_at INTEGER NOT NULL,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL CHECK (state IN ('recording','waiting','ready','failed')),
+  error TEXT,
+  mic_path TEXT,
+  system_path TEXT
+);
+CREATE INDEX meeting_started ON meeting(started_at DESC);
+CREATE TABLE meeting_turn (
+  meeting_id TEXT NOT NULL REFERENCES meeting(id) ON DELETE CASCADE,
+  idx INTEGER NOT NULL,
+  start_ms INTEGER NOT NULL,
+  end_ms INTEGER NOT NULL,
+  speaker INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  PRIMARY KEY (meeting_id, idx)
+);
+CREATE TABLE meeting_speaker (
+  meeting_id TEXT NOT NULL REFERENCES meeting(id) ON DELETE CASCADE,
+  speaker INTEGER NOT NULL,
+  label TEXT NOT NULL,
+  name TEXT,
+  PRIMARY KEY (meeting_id, speaker)
+);
+";
+
 pub const MIGRATIONS: &[&str] = &[
-    SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7,
+    SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
 ];
 
 /// The `user_version` this build writes.

@@ -8,7 +8,8 @@ use gpui_kit::{
 };
 use hushpen_core::os::Os;
 use hushpen_platform::window::{
-    ChromeError, Frame, WindowHandle, hide, pin_overlay, place_overlay, show_unfocused,
+    ChromeError, Frame, WindowHandle, hide, hide_from_capture, pin_overlay, place_overlay,
+    show_unfocused,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -48,6 +49,14 @@ pub struct PopUp {
     show_call: Call,
     /// The window is a Wayland layer-shell overlay, which the app sizes but cannot move.
     layer: bool,
+    /// The window is left out of a shared screen.
+    private: bool,
+}
+
+fn keep_private(window: WindowHandle, private: bool) {
+    if let Err(error) = hide_from_capture(window, private) {
+        log::warn!("the flow bar may show in a shared screen: {error}");
+    }
 }
 
 /// On Wayland the pop-up is a layer-shell overlay, bottom centre: a plain pop-up is a normal
@@ -93,11 +102,14 @@ impl PopUp {
             hide_call: hide,
             show_call: show_unfocused,
             layer: false,
+            private: false,
         }
     }
 
     fn open(&mut self, bounds: Bounds<Pixels>, cx: &mut App) -> Option<Native> {
         let view = self.view.upgrade()?;
+        let private = view.read(cx).about_a_call();
+        self.private = private;
         // Without a display, GPUI on Windows opens a window that lies on another screen on the
         // primary one, at its default size.
         let display_id = cfg!(target_os = "windows")
@@ -165,6 +177,9 @@ impl PopUp {
                     if let Err(error) = pin_overlay(native) {
                         log::warn!("the flow bar could not be pinned on top: {error}");
                     }
+                    if private {
+                        keep_private(native, true);
+                    }
                 }))
             }
             Err(error) => {
@@ -211,6 +226,9 @@ impl Host for PopUp {
             self.waits = 0;
             let show_call = self.show_call;
             let layer = self.layer;
+            let view = self.view.upgrade();
+            let private = view.is_some_and(|view| view.read(cx).about_a_call());
+            let turned = std::mem::replace(&mut self.private, private) != private;
             let placed = handle.update(cx, |_, window, _| {
                 if layer {
                     // A layer surface keeps its bottom-centre anchor; only its size follows.
@@ -235,6 +253,9 @@ impl Host for PopUp {
                 };
                 let native = native_handle(window);
                 Box::new(move || {
+                    if turned {
+                        keep_private(native, private);
+                    }
                     if let Err(error) = place_overlay(native, frame) {
                         log::warn!("the flow bar could not move: {error}");
                     }

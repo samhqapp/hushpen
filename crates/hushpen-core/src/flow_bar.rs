@@ -3,6 +3,7 @@
 
 use crate::dictation::State;
 use crate::error::{INSERT_KEYBOARD_GRABBED, INSERT_SECURE_FIELD};
+use crate::meeting::App;
 
 /// How long an error or a blocked notice stays on the bar after the pipeline went idle again.
 /// The pipeline itself clears a failure after two seconds, which is too short to read the
@@ -38,6 +39,83 @@ pub enum BarState {
     Learn,
     /// The fixed word was just added to the Dictionary, with an Undo button.
     Learned,
+    /// A note or a meeting has something to say, with one button.
+    Ask(Ask),
+}
+
+/// What a note or a meeting says on the bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    /// The words became a note and were not typed. The button types them instead.
+    NoteSaved,
+    /// The words were typed, and they sound like a note too. The button keeps them as one.
+    KeepNote,
+    /// They were kept. The button takes the note away again.
+    NoteKept,
+    /// A call is on. The button records it.
+    Record(App),
+    /// A recording runs. The button stops it.
+    Recording {
+        seconds: u32,
+        /// The first moments also say that the others should know.
+        tell: bool,
+    },
+    /// The call is over, or nobody has talked for a while. The button stops the recording.
+    StillRecording,
+}
+
+impl Ask {
+    pub fn key(self) -> &'static str {
+        match self {
+            Ask::NoteSaved => "note-saved",
+            Ask::KeepNote => "note-keep",
+            Ask::NoteKept => "note-kept",
+            Ask::Record(_) => "meeting-offer",
+            Ask::Recording { .. } => "meeting-recording",
+            Ask::StillRecording => "meeting-stop",
+        }
+    }
+
+    pub fn text(self) -> String {
+        match self {
+            Ask::NoteSaved | Ask::NoteKept => "Saved as note".to_owned(),
+            Ask::KeepNote => "Keep as note?".to_owned(),
+            Ask::Record(app) => format!("Record this {}?", app.noun()),
+            Ask::Recording { tell: true, .. } => "Tell the others that you record".to_owned(),
+            Ask::Recording { seconds, .. } => format!("Recording {}", clock(seconds)),
+            Ask::StillRecording => "Still recording. Stop?".to_owned(),
+        }
+    }
+
+    /// What the button at the right end does.
+    pub fn button(self) -> &'static str {
+        match self {
+            Ask::NoteSaved => "Insert instead",
+            Ask::KeepNote => "Keep as note",
+            Ask::NoteKept => "Remove note",
+            Ask::Record(_) => "Record",
+            Ask::Recording { .. } | Ask::StillRecording => "Stop recording",
+        }
+    }
+
+    /// What the button at the left end does, for a question that can be turned down.
+    pub fn dismiss(self) -> Option<&'static str> {
+        match self {
+            Ask::Record(_) => Some("Not now"),
+            Ask::StillRecording => Some("Keep recording"),
+            _ => None,
+        }
+    }
+}
+
+/// "4:07", and "1:04:07" from an hour on.
+pub fn clock(seconds: u32) -> String {
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
 }
 
 impl BarState {
@@ -53,6 +131,7 @@ impl BarState {
             BarState::Cancelled => "cancelled",
             BarState::Learn => "learn",
             BarState::Learned => "learned",
+            BarState::Ask(ask) => ask.key(),
         }
     }
 
@@ -86,6 +165,7 @@ pub struct Input<'a> {
     pub recover: bool,
     /// A fixed word on offer for the Dictionary, and whether it was just added.
     pub learn: Option<(&'a str, bool)>,
+    pub ask: Option<Ask>,
     pub flash: Option<(u64, &'a str)>,
     pub row: Option<&'a str>,
 }
@@ -116,12 +196,15 @@ pub fn state_for(display: &mut Display, input: Input<'_>, now_ms: u64) -> Shown 
         display.refusal = Some(message.to_owned());
         display.update(BarState::Blocked, now_ms);
     }
-    let state = with_learn(
-        with_recover(
-            with_undo(display.update(derived, now_ms), input.undo),
-            input.recover,
+    let state = with_ask(
+        with_learn(
+            with_recover(
+                with_undo(display.update(derived, now_ms), input.undo),
+                input.recover,
+            ),
+            input.learn.map(|(_, added)| added),
         ),
-        input.learn.map(|(_, added)| added),
+        input.ask,
     );
     if !state.is_failure() {
         display.refusal = None;
@@ -133,6 +216,7 @@ pub fn state_for(display: &mut Display, input: Input<'_>, now_ms: u64) -> Shown 
             input.learn.map_or("", |(word, _)| word),
             state == BarState::Learned,
         ),
+        BarState::Ask(ask) => ask.text(),
         BarState::Error | BarState::Blocked => display
             .refusal
             .clone()
@@ -200,6 +284,16 @@ pub fn with_learn(shown: BarState, added: Option<bool>) -> BarState {
     match (shown, added) {
         (BarState::Idle, Some(false)) => BarState::Learn,
         (BarState::Idle, Some(true)) => BarState::Learned,
+        (other, _) => other,
+    }
+}
+
+/// A note or a meeting speaks in place of the idle pill only. A dictation that became a note has
+/// no text that went in, so it takes the place of that flash too.
+pub fn with_ask(shown: BarState, ask: Option<Ask>) -> BarState {
+    match (shown, ask) {
+        (BarState::Idle, Some(ask)) => BarState::Ask(ask),
+        (BarState::Result, Some(ask @ (Ask::NoteSaved | Ask::NoteKept))) => BarState::Ask(ask),
         (other, _) => other,
     }
 }
@@ -420,9 +514,56 @@ mod tests {
             undo: false,
             recover: false,
             learn: None,
+            ask: None,
             flash: None,
             row: None,
         }
+    }
+
+    #[test]
+    fn a_note_or_a_meeting_speaks_only_when_nothing_else_does() {
+        let record = Ask::Record(App::Zoom);
+        assert_eq!(
+            with_ask(BarState::Idle, Some(record)),
+            BarState::Ask(record)
+        );
+        for news in [
+            BarState::Listening,
+            BarState::Transcribing,
+            BarState::Result,
+            BarState::Undo,
+            BarState::Error,
+            BarState::Learn,
+        ] {
+            assert_eq!(with_ask(news, Some(record)), news);
+            assert_eq!(with_ask(news, None), news);
+        }
+        assert_eq!(
+            with_ask(BarState::Result, Some(Ask::NoteSaved)),
+            BarState::Ask(Ask::NoteSaved),
+            "nothing was pasted"
+        );
+        assert_eq!(BarState::Ask(record).key(), "meeting-offer");
+        assert!(!BarState::Ask(record).is_failure());
+    }
+
+    #[test]
+    fn a_recording_shows_its_time() {
+        let shown = |seconds| {
+            Ask::Recording {
+                seconds,
+                tell: false,
+            }
+            .text()
+        };
+        assert_eq!(shown(0), "Recording 0:00");
+        assert_eq!(shown(247), "Recording 4:07");
+        assert_eq!(shown(3_847), "Recording 1:04:07");
+        assert_eq!(
+            Ask::Record(App::Meet).text(),
+            "Record this Google Meet call?"
+        );
+        assert_eq!(Ask::Record(App::Call).text(), "Record this call?");
     }
 
     #[test]

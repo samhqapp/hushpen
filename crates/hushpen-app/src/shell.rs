@@ -13,6 +13,7 @@ use crate::import::ImportRequest;
 use crate::mic::Mic;
 use crate::models::{self, Models};
 use crate::motion;
+use crate::notes::{self, Notes};
 use crate::onboarding::{self, Onboarding};
 use crate::read_aloud::{ReadAloud, ReadRequest};
 use crate::settings::{self, Settings};
@@ -55,6 +56,7 @@ pub struct Shell {
     /// without this handle the bar would be released at the end of start-up.
     flow_bar: Option<Entity<FlowBar>>,
     dictionary: Option<Entity<Dictionary>>,
+    notes: Option<Entity<Notes>>,
     history: Option<Entity<History>>,
     files: Option<Entity<Files>>,
     shortcuts: Option<Entity<Shortcuts>>,
@@ -95,6 +97,7 @@ impl Shell {
             dictation: None,
             flow_bar: None,
             dictionary: None,
+            notes: None,
             history: None,
             files: None,
             shortcuts: None,
@@ -195,6 +198,13 @@ impl Shell {
     pub fn attach_dictionary(&mut self, dictionary: Entity<Dictionary>, cx: &mut Context<Self>) {
         cx.observe(&dictionary, |_, _, cx| cx.notify()).detach();
         self.dictionary = Some(dictionary);
+        cx.notify();
+    }
+
+    /// Shows the voice notes and the meetings in the Notes view and repaints when they change.
+    pub fn attach_notes(&mut self, notes: Entity<Notes>, cx: &mut Context<Self>) {
+        cx.observe(&notes, |_, _, cx| cx.notify()).detach();
+        self.notes = Some(notes);
         cx.notify();
     }
 
@@ -911,6 +921,12 @@ impl Shell {
                 .models
                 .as_ref()
                 .and_then(|models| models.read(cx).search_field_state().cloned()),
+            View::Notes => self
+                .notes
+                .as_ref()
+                .map(|notes| notes.read(cx))
+                .filter(|notes| notes.open().is_none())
+                .map(|notes| notes.search_input().clone()),
             _ => None,
         };
         if let Some(search) = search {
@@ -949,6 +965,10 @@ impl Shell {
             (_, _, Some(dictionary), _, View::Dictionary) => {
                 dictionary::panel::render(dictionary, cx).into_any_element()
             }
+            (_, _, _, _, View::Notes) => match &self.notes {
+                Some(notes) => notes::panel::render(notes, cx).into_any_element(),
+                None => placeholder(view, palette).into_any_element(),
+            },
             (_, _, _, _, View::Manual) => match &self.files {
                 Some(files) => files::panel::render(files, cx).into_any_element(),
                 None => placeholder(view, palette).into_any_element(),
@@ -1181,16 +1201,21 @@ impl Render for Shell {
                     });
                 // The content of a newly picked view fades in and rises into place; the sidebar
                 // and the title bar stay still.
-                // Settings pages and History details arrive the same way.
+                // Settings pages, History details, and open notes arrive the same way.
                 let page = (self.active == View::Settings).then(|| self.settings_page(cx));
                 let history_detail = self.active == View::History
                     && self
                         .history
                         .as_ref()
                         .is_some_and(|history| history.read(cx).detail().is_some());
+                let note_open = self.active == View::Notes
+                    && self
+                        .notes
+                        .as_ref()
+                        .is_some_and(|notes| notes.read(cx).open().is_some());
                 let arrival = motion::change(
                     hook::id("content", "view"),
-                    (self.active, page, history_detail),
+                    (self.active, page, history_detail || note_open),
                     motion::BASE,
                     window,
                     cx,
@@ -1454,6 +1479,7 @@ mod tests {
         for (view, id) in View::SIDEBAR.into_iter().zip([
             "sidebar.home",
             "sidebar.history",
+            "sidebar.notes",
             "sidebar.dictionary",
             "sidebar.models",
             "sidebar.devices",
@@ -1548,11 +1574,11 @@ mod tests {
         assert_eq!(active(cx), View::History);
         press(cx, handle, "tab");
         assert!(
-            focused(cx, handle, "sidebar.dictionary"),
+            focused(cx, handle, "sidebar.notes"),
             "Tab also moves between items"
         );
         press(cx, handle, "space");
-        assert_eq!(active(cx), View::Dictionary);
+        assert_eq!(active(cx), View::Notes);
         press(cx, handle, "end");
         assert!(focused(cx, handle, "sidebar.about"));
         press(cx, handle, "down");

@@ -123,6 +123,7 @@ impl Controller {
     /// can fail leaves the rule text as the answer; the pipeline hears `Cleaned` either way.
     pub(super) fn clean(&mut self, session: u64, raw: String, queue: &mut VecDeque<AppEvent>) {
         let rule = self.rule_cleanup(&raw);
+        let noted = self.takes_note(session, &raw);
         let (found, eager) = {
             let run = self.run_of(session);
             if let Some(draft) = &mut run.draft {
@@ -141,7 +142,7 @@ impl Controller {
             lock(&found).cleaned(&record);
             *last.lock().unwrap_or_else(|p| p.into_inner()) = Some((session, record));
         };
-        if !self.ai_wanted() || rule.trim().is_empty() {
+        if noted || !self.ai_wanted() || rule.trim().is_empty() {
             if let Some((_, eager)) = &eager {
                 eager.cancel();
             }
@@ -428,6 +429,7 @@ impl Controller {
         let whole = self.models.read(cx).effective() != SPEECH_UNIFIED;
         let draft = self.begin_draft(whole);
         self.runs.insert(session, super::runs::Run::default());
+        self.run_of(session).note.asked = std::mem::take(&mut self.note_next);
         match self.mic.update(cx, |mic, cx| {
             mic.start(crate::mic::CaptureUse::Dictation, cx)
         }) {
@@ -843,11 +845,18 @@ impl Controller {
                 && self.history_revision != saved
                 && let Some(row_id) = self.last_row.clone()
             {
-                let ai_text = self.ai_text_of(session);
-                self.offer_undo(session, row_id.clone(), ai_text.as_deref());
-                if let Some(pasted) = &text {
-                    self.hint_real_words(&row_id, pasted);
-                    self.watch_paste(session, row_id, pasted);
+                let noted = self.run_of(session).note.saved.is_some();
+                self.note_row(session, &row_id, text.as_deref());
+                if noted {
+                    // Nothing was typed, so there is no paste to undo or to learn from.
+                    self.undo = None;
+                } else {
+                    let ai_text = self.ai_text_of(session);
+                    self.offer_undo(session, row_id.clone(), ai_text.as_deref());
+                    if let Some(pasted) = &text {
+                        self.hint_real_words(&row_id, pasted);
+                        self.watch_paste(session, row_id, pasted);
+                    }
                 }
             }
         }
@@ -893,6 +902,7 @@ impl Controller {
         }
         self.watch_undo(cx);
         self.watch_learn(cx);
+        self.watch_notes(cx);
         if self.machine.state() != State::Idle || self.machine.holds() {
             let _ = self.dispatch(AppEvent::Tick, cx);
         }
@@ -906,6 +916,7 @@ impl Controller {
             && self.undo.is_none()
             && self.shown_ai.is_none()
             && !self.learning()
+            && self.note_offer.is_none()
     }
 
     /// Hook events for the state change, and the Esc grab that follows the session.

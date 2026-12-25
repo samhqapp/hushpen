@@ -1,0 +1,305 @@
+//! WASAPI loopback, of one process tree or of the default output.
+#![allow(unsafe_code)]
+
+use super::Scope;
+use crate::capture::{Msg, Source};
+use crate::error::CaptureError;
+use std::mem::{ManuallyDrop, size_of};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::time::{Duration, Instant};
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Media::Audio::{
+    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK,
+    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, AUDIOCLIENT_ACTIVATION_PARAMS,
+    AUDIOCLIENT_ACTIVATION_PARAMS_0, AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
+    AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS, ActivateAudioInterfaceAsync,
+    IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
+    IActivateAudioInterfaceCompletionHandler_Impl, IAudioCaptureClient, IAudioClient,
+    IMMDeviceEnumerator, MMDeviceEnumerator, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
+    VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, WAVEFORMATEX, eConsole, eRender,
+};
+use windows::Win32::System::Com::StructuredStorage::{
+    PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0,
+};
+use windows::Win32::System::Com::{
+    BLOB, CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+    CoUninitialize,
+};
+use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+use windows::Win32::System::Variant::VT_BLOB;
+use windows::core::{IUnknown, Interface, Ref, implement};
+
+const RATE: u32 = 48_000;
+const CHANNELS: u16 = 2;
+const FRAME_BYTES: u16 = CHANNELS * 4;
+/// `WAVE_FORMAT_IEEE_FLOAT`.
+const FLOAT: u16 = 3;
+/// The buffer Windows keeps, in units of 100 ns: 200 ms.
+const BUFFER: i64 = 2_000_000;
+const WAIT_MS: u32 = 100;
+/// How often the default output is looked up, to follow a headset that connects.
+const DEVICE_POLL: Duration = Duration::from_secs(1);
+
+fn failed(error: windows::core::Error) -> CaptureError {
+    CaptureError::unavailable(format!("the computer's sound: {error}"))
+}
+
+/// COM on this thread.
+pub(super) struct Com;
+
+impl Com {
+    pub(super) fn new() -> Result<Self, CaptureError> {
+        // SAFETY: a successful call is balanced by the drop, on the same thread.
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
+            .ok()
+            .map_err(failed)?;
+        Ok(Self)
+    }
+}
+
+impl Drop for Com {
+    fn drop(&mut self) {
+        // SAFETY: `new` initialized COM on this thread.
+        unsafe { CoUninitialize() };
+    }
+}
+
+struct Wake(HANDLE);
+
+impl Drop for Wake {
+    fn drop(&mut self) {
+        // SAFETY: this value owns the handle.
+        let _ = unsafe { CloseHandle(self.0) };
+    }
+}
+
+pub(super) struct Stream {
+    client: IAudioClient,
+    capture: IAudioCaptureClient,
+    wake: Wake,
+    /// The output this stream reads, for `Scope::Computer`.
+    device: Option<String>,
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        // SAFETY: the client is live. A stream that already failed cannot stop, which is fine.
+        let _ = unsafe { self.client.Stop() };
+    }
+}
+
+pub(super) fn open(scope: Scope) -> Result<Stream, CaptureError> {
+    match scope {
+        Scope::Program(id) => start(program_client(id).map_err(failed)?, None),
+        Scope::Computer => {
+            let (client, device) = output_client().map_err(failed)?;
+            start(client, Some(device))
+        }
+    }
+    .map_err(failed)
+}
+
+fn default_output() -> windows::core::Result<(windows::Win32::Media::Audio::IMMDevice, String)> {
+    // SAFETY: COM runs on this thread, and the id is task memory that is freed once.
+    unsafe {
+        let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        let device = devices.GetDefaultAudioEndpoint(eRender, eConsole)?;
+        let id = device.GetId()?;
+        let name = id.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(id.0.cast()));
+        Ok((device, name))
+    }
+}
+
+fn output_client() -> windows::core::Result<(IAudioClient, String)> {
+    let (device, name) = default_output()?;
+    // SAFETY: the device is live on this thread.
+    Ok((unsafe { device.Activate(CLSCTX_ALL, None)? }, name))
+}
+
+#[implement(IActivateAudioInterfaceCompletionHandler)]
+struct Activated(Sender<()>);
+
+impl IActivateAudioInterfaceCompletionHandler_Impl for Activated_Impl {
+    fn ActivateCompleted(
+        &self,
+        _operation: Ref<'_, IActivateAudioInterfaceAsyncOperation>,
+    ) -> windows::core::Result<()> {
+        let _ = self.0.send(());
+        Ok(())
+    }
+}
+
+fn program_client(id: u32) -> windows::core::Result<IAudioClient> {
+    let mut params = AUDIOCLIENT_ACTIVATION_PARAMS {
+        ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
+        Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
+            ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
+                TargetProcessId: id,
+                ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
+            },
+        },
+    };
+    // The blob points at `params`. Nothing may free it, so the value is never dropped.
+    let request = ManuallyDrop::new(PROPVARIANT {
+        Anonymous: PROPVARIANT_0 {
+            Anonymous: ManuallyDrop::new(PROPVARIANT_0_0 {
+                vt: VT_BLOB,
+                wReserved1: 0,
+                wReserved2: 0,
+                wReserved3: 0,
+                Anonymous: PROPVARIANT_0_0_0 {
+                    blob: BLOB {
+                        cbSize: size_of::<AUDIOCLIENT_ACTIVATION_PARAMS>() as u32,
+                        pBlobData: (&raw mut params).cast(),
+                    },
+                },
+            }),
+        },
+    });
+    let (done, finished) = mpsc::channel();
+    let handler: IActivateAudioInterfaceCompletionHandler = Activated(done).into();
+    // SAFETY: `request` and `params` outlive the wait below, and the handler is agile, as
+    // every object of `implement` is.
+    let operation = unsafe {
+        ActivateAudioInterfaceAsync(
+            VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+            &IAudioClient::IID,
+            Some(&*request),
+            &handler,
+        )?
+    };
+    // Windows reads the request during the call; the wait is for its answer.
+    let _ = finished.recv_timeout(Duration::from_secs(3));
+    let mut result = windows::core::HRESULT(0);
+    let mut client: Option<IUnknown> = None;
+    // SAFETY: both out pointers are live. An operation that is not done gives an error.
+    unsafe { operation.GetActivateResult(&mut result, &mut client)? };
+    result.ok()?;
+    client
+        .ok_or_else(windows::core::Error::empty)?
+        .cast::<IAudioClient>()
+}
+
+fn start(client: IAudioClient, device: Option<String>) -> windows::core::Result<Stream> {
+    let format = WAVEFORMATEX {
+        wFormatTag: FLOAT,
+        nChannels: CHANNELS,
+        nSamplesPerSec: RATE,
+        nAvgBytesPerSec: RATE * u32::from(FRAME_BYTES),
+        nBlockAlign: FRAME_BYTES,
+        wBitsPerSample: 32,
+        cbSize: 0,
+    };
+    // SAFETY: the client is live, the format outlives the call, and `Stream` keeps the event
+    // open as long as the client uses it.
+    unsafe {
+        client.Initialize(
+            AUDCLNT_SHAREMODE_SHARED,
+            AUDCLNT_STREAMFLAGS_LOOPBACK
+                | AUDCLNT_STREAMFLAGS_EVENTCALLBACK
+                | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
+                | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+            BUFFER,
+            0,
+            &format,
+            None,
+        )?;
+        let wake = Wake(CreateEventW(None, false, false, None)?);
+        client.SetEventHandle(wake.0)?;
+        let capture = client.GetService()?;
+        client.Start()?;
+        Ok(Stream {
+            client,
+            capture,
+            wake,
+            device,
+        })
+    }
+}
+
+/// The clock of the packets, in units of 100 ns.
+fn packet_clock() -> u64 {
+    let (mut count, mut frequency) = (0, 0);
+    // SAFETY: both out pointers are live. These calls cannot fail since Windows XP.
+    unsafe {
+        let _ = QueryPerformanceCounter(&mut count);
+        let _ = QueryPerformanceFrequency(&mut frequency);
+    }
+    (i128::from(count) * 10_000_000 / i128::from(frequency.max(1))) as u64
+}
+
+/// Sends every packet until `stop`. An output that goes away or changes is opened again.
+pub(super) fn run(
+    mut stream: Stream,
+    scope: Scope,
+    tx: &Sender<Msg>,
+    stop: &AtomicBool,
+) -> Result<(), CaptureError> {
+    let mut next_poll = Instant::now() + DEVICE_POLL;
+    let mut lost = false;
+    while !stop.load(Ordering::SeqCst) {
+        if lost {
+            std::thread::sleep(Duration::from_millis(u64::from(WAIT_MS)));
+            match open(scope) {
+                Ok(opened) => (stream, lost) = (opened, false),
+                // No output right now, such as between two headsets. The file gets silence.
+                Err(_) => continue,
+            }
+        }
+        // SAFETY: the stream owns the event.
+        unsafe { WaitForSingleObject(stream.wake.0, WAIT_MS) };
+        if let Err(error) = drain(&stream.capture, tx) {
+            log::info!("the computer's sound broke off and opens again: {error}");
+            lost = true;
+        }
+        if stream.device.is_some() && Instant::now() >= next_poll {
+            next_poll = Instant::now() + DEVICE_POLL;
+            lost |= default_output().is_ok_and(|(_, now)| Some(now) != stream.device);
+        }
+    }
+    let _ = drain(&stream.capture, tx);
+    Ok(())
+}
+
+fn drain(capture: &IAudioCaptureClient, tx: &Sender<Msg>) -> windows::core::Result<()> {
+    // SAFETY: the client is live. A buffer holds `frames` frames of the format from `start`
+    // until it is released, and is copied before that.
+    unsafe {
+        while capture.GetNextPacketSize()? > 0 {
+            let (mut data, mut frames, mut flags, mut clock) = (std::ptr::null_mut(), 0, 0, 0);
+            capture.GetBuffer(&mut data, &mut frames, &mut flags, None, Some(&mut clock))?;
+            let count = frames as usize * usize::from(CHANNELS);
+            let silent = flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0;
+            let samples = if silent || data.is_null() {
+                vec![0.0; count]
+            } else {
+                std::slice::from_raw_parts(data.cast::<f32>(), count).to_vec()
+            };
+            capture.ReleaseBuffer(frames)?;
+            if count == 0 {
+                continue;
+            }
+            // The clock names the first frame, and the file wants the time after the last one.
+            let age = Duration::from_nanos(packet_clock().saturating_sub(clock) * 100);
+            let length = Duration::from_secs_f64(f64::from(frames) / f64::from(RATE));
+            let now = Instant::now();
+            let at = if clock == 0 || age > Duration::from_secs(5) {
+                now
+            } else {
+                now.checked_sub(age).unwrap_or(now) + length
+            };
+            let _ = tx.send(Msg::Frames {
+                source: Source::Mic,
+                rate: RATE,
+                channels: CHANNELS,
+                data: samples,
+                at,
+            });
+        }
+    }
+    Ok(())
+}
