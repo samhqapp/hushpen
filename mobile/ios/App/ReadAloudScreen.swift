@@ -345,6 +345,7 @@ struct ReadAloudScreen: View {
             PasteButton(payloadType: String.self) { pasted in
                 Task { @MainActor in text = pasted.joined(separator: "\n") }
             }
+            .buttonBorderShape(.capsule)
         }
         Section {
             mainButton
