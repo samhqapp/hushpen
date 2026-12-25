@@ -3,6 +3,7 @@
 //! and their menus ([`menu`]), and the tooltips ([`tooltip`]). Colors come from the
 //! [`Palette`] the view passes in.
 
+mod announced;
 mod controls;
 mod fade;
 mod group;
@@ -13,6 +14,9 @@ mod rows;
 mod sheet;
 mod tooltip;
 
+pub(crate) use announced::announced;
+#[cfg(test)]
+pub(crate) use controls::switch_frame;
 pub use controls::{
     Kind, Slider, back_button, button, field, icon_button, icon_button_enabled, quiet_icon_button,
     search_field, segmented, swap_icon_button, switch, track,

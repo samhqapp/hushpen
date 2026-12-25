@@ -676,6 +676,12 @@ impl Meetings {
     }
 
     fn reply(&mut self, reply: Reply, cx: &mut Context<Self>) {
+        // The tray can ask while the data folder moves, and the new audio would be left behind.
+        if matches!(reply, Reply::Record) && self.storage.moving.get() {
+            self.refusal = Some("The data folder is moving. Record again when it is done.".into());
+            cx.notify();
+            return;
+        }
         let effect = self.prompter.reply((self.clock)(), reply);
         self.run_effect(effect, cx);
     }

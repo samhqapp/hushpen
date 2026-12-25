@@ -407,6 +407,12 @@ impl Database {
         Ok(())
     }
 
+    /// Refuses every write while on, for the time a data folder move copies the file.
+    pub fn freeze(&self, on: bool) -> Result<()> {
+        self.conn.pragma_update(None, "query_only", on)?;
+        Ok(())
+    }
+
     pub fn report(&self) -> &Report {
         &self.report
     }

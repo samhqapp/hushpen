@@ -13,6 +13,8 @@ pub struct Storage {
     pub settings: SettingsStore,
     pub secrets: std::sync::Arc<Secrets>,
     pub database: Database,
+    /// Set while the data folder moves. No dictation or import starts then.
+    pub moving: std::cell::Cell<bool>,
 }
 
 /// Opens settings and the history database and writes the start-up log line.
@@ -39,6 +41,7 @@ pub fn open(data: DataDir) -> Result<Storage> {
         settings,
         secrets,
         database,
+        moving: Default::default(),
     })
 }
 

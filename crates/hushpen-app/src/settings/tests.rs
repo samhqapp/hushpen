@@ -686,6 +686,7 @@ fn a_failed_move_shows_the_code_and_changes_nothing(cx: &mut TestAppContext) {
 
     rig.settings
         .update(cx, |me, cx| me.finish_move(Some(target.clone()), cx));
+    cx.run_until_parked();
 
     read(cx, &rig, |me| {
         assert_eq!(me.move_state, MoveState::Failed(DATA_FOLDER_MOVE_FAILED));
@@ -711,6 +712,19 @@ fn a_finished_move_restarts_into_the_new_folder(cx: &mut TestAppContext) {
 
     rig.settings
         .update(cx, |me, cx| me.finish_move(Some(target.clone()), cx));
+    assert_eq!(
+        read(cx, &rig, |me| me.move_state.clone()),
+        MoveState::Moving
+    );
+    assert!(rig.storage.moving.get(), "no dictation starts");
+    assert!(
+        rig.storage
+            .settings
+            .set("history.audioRetention", json!("never"))
+            .is_err(),
+        "no setting is written to the old folder"
+    );
+    cx.run_until_parked();
 
     assert_eq!(
         read(cx, &rig, |me| me.move_state.clone()),
@@ -736,6 +750,29 @@ fn a_finished_move_restarts_into_the_new_folder(cx: &mut TestAppContext) {
     }
 }
 
+#[gpui_kit::test]
+fn a_stopped_move_keeps_the_old_folder_and_resumes_writing(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let target = rig._tmp.path().join("stopped");
+
+    rig.settings.update(cx, |me, cx| {
+        me.finish_move(Some(target.clone()), cx);
+        me.stop_move(cx);
+    });
+    cx.run_until_parked();
+
+    assert_eq!(read(cx, &rig, |me| me.move_state.clone()), MoveState::Idle);
+    assert!(read(cx, &rig, |me| me.notice.clone()).is_some_and(|n| n.contains("stopped")));
+    assert!(rig.storage.data.database_path().is_file());
+    assert!(!target.join("history/history.db").exists());
+    assert!(!rig.storage.moving.get());
+    rig.storage
+        .settings
+        .set("history.audioRetention", json!("never"))
+        .unwrap();
+    assert_eq!(*rig.restarts.lock().unwrap(), 0);
+}
+
 #[cfg(target_os = "windows")]
 #[gpui_kit::test]
 fn a_failed_restart_keeps_the_original_data_folder_active(cx: &mut TestAppContext) {
@@ -746,6 +783,7 @@ fn a_failed_restart_keeps_the_original_data_folder_active(cx: &mut TestAppContex
         me.restart = Rc::new(|_, _, _, _| Err(std::io::Error::other("helper stopped")));
         me.finish_move(Some(target.clone()), cx);
     });
+    cx.run_until_parked();
     assert_eq!(
         read(cx, &rig, |me| me.move_state.clone()),
         MoveState::Failed(DATA_FOLDER_MOVE_FAILED)
