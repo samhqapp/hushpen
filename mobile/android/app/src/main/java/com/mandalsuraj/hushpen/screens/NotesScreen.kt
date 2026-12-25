@@ -75,8 +75,8 @@ import com.mandalsuraj.hushpen.ui.tap
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 
-/** So many found notes show before "Show All". */
-private const val FOUND_AT_FIRST = 3
+/** So many found notes show before "Show All". With more, a new recording would land under the screen's edge. */
+private const val FOUND_AT_FIRST = 1
 
 /**
  * Records a voice note or a meeting, offers the notes found among the dictations, and lists all that were kept.
