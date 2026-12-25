@@ -77,6 +77,8 @@
   15 minutes, an hour, or Off.
 - The iPhone keyboard's microphone is blue when you can speak, and gray with a
   moving light while the speech model loads.
+- On a sideways iPhone, the keyboard's rows are as low as Apple's, so you see
+  more of your text.
 - The phone apps show the most used settings first. Rare ones are in a closed
   Advanced group at the end of a page.
 - Phones no longer act as a server for other devices, and the desktop app no
