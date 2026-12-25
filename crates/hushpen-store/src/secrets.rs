@@ -16,6 +16,7 @@ use std::sync::Mutex;
 const KEY_FIELD: &str = "endpointApiKey";
 /// Online cleanup's key with the address it was typed for: `{"key": "...", "url": "..."}`.
 const ONLINE_FIELD: &str = "onlineApiKey";
+const HUGGING_FACE_FIELD: &str = "huggingFaceToken";
 const NOISE_FIELD: &str = "noiseStaticPrivateKey";
 const PAIR_FIELD: &str = "pairOffer";
 const CLIENTS_FIELD: &str = "pairedClients";
@@ -159,6 +160,22 @@ impl Secrets {
         }
         let value = key.map(|key| serde_json::json!({ "key": key, "url": url.trim() }));
         self.set_field(ONLINE_FIELD, value)
+    }
+
+    /// The access token of the user's Hugging Face account, for models with terms to accept.
+    pub fn hugging_face_token(&self) -> Option<String> {
+        let state = self.lock();
+        let token = state.get(HUGGING_FACE_FIELD)?.as_str()?;
+        key_is_valid(token).then(|| token.to_owned())
+    }
+
+    /// Saves the token, or removes it for `None` or blank text.
+    pub fn set_hugging_face_token(&self, token: Option<&str>) -> Result<()> {
+        let token = token.map(str::trim).filter(|token| !token.is_empty());
+        if token.is_some_and(|token| !key_is_valid(token)) {
+            return Err(Error::InvalidSetting(HUGGING_FACE_FIELD.into()));
+        }
+        self.set_field(HUGGING_FACE_FIELD, token.map(Value::from))
     }
 
     pub fn noise_private_key(&self) -> Option<[u8; 32]> {
@@ -351,6 +368,20 @@ mod tests {
         );
         secrets.set_online_api_key(None, openrouter).unwrap();
         assert_eq!(secrets.online_api_key(openrouter), None);
+    }
+
+    #[test]
+    fn the_hugging_face_token_is_saved_private_and_can_be_removed() {
+        let (tmp, secrets) = open();
+        assert_eq!(secrets.hugging_face_token(), None);
+        secrets.set_hugging_face_token(Some(" hf_test ")).unwrap();
+        assert_eq!(mode(&tmp.path().join("secrets.json")), 0o600);
+        let reopened = Secrets::open(tmp.path()).unwrap();
+        assert_eq!(reopened.hugging_face_token().as_deref(), Some("hf_test"));
+        let error = secrets.set_hugging_face_token(Some("hf two")).unwrap_err();
+        assert!(!error.to_string().contains("hf two"));
+        secrets.set_hugging_face_token(Some(" ")).unwrap();
+        assert_eq!(secrets.hugging_face_token(), None);
     }
 
     #[test]

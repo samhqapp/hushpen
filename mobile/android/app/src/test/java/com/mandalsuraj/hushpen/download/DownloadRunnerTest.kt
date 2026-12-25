@@ -50,6 +50,17 @@ class DownloadRunnerTest {
         assertEquals(null, status.value.modelId)
     }
 
+    @Test fun aRefusedTokenIsNotTriedAgain() = runTest {
+        val status = MutableStateFlow(DownloadStatus())
+        var tries = 0
+        val runner = DownloadRunner(status, fetch = { tries++; error("detail=MODEL_ACCESS_NEEDED: Hugging Face did not accept the token.") }, online = { true }, sleep = { })
+        runner.enqueue("neutts-mini-1-q8_0")
+        runner.drain()
+        assertEquals(1, tries)
+        assertEquals(true, status.value.failure?.needsAccess)
+        assertFalse(DownloadFailure("base", "DOWNLOAD_FAILED: timeout").needsAccess)
+    }
+
     @Test fun startingTheSameModelAgainClearsItsOldFailure() = runTest {
         val status = MutableStateFlow(DownloadStatus(failure = DownloadFailure("base", "DOWNLOAD_FAILED: offline")))
         val runner = DownloadRunner(status, fetch = { }, online = { true }, sleep = { })

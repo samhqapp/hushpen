@@ -47,6 +47,8 @@ if (process.argv.includes('--write')) {
 const errors = [];
 const check = (ok, message) => { if (!ok) errors.push(message); };
 const seen = { title: new Map(), description: new Map(), canonical: new Map() };
+const linked = new Set();
+const modified = new Map();
 const VOID = new Set('area base br col embed hr img input link meta source track wbr'.split(' '));
 
 const target = (from, href) => {
@@ -75,8 +77,10 @@ for (const file of [...pages, '404.html']) {
     const t = target(file, href);
     check(t.exists, `${file}: broken link ${href}`);
     if (t.exists && t.hash) check(read(t.file).includes(`id="${t.hash}"`), `${file}: missing anchor ${href}`);
+    if (file !== '404.html' && t.file !== file) linked.add(t.file);
   }
   if (file === '404.html') continue;
+  check((clean.match(/<h1\b/g) ?? []).length === 1, `${file}: needs exactly one h1`);
 
   const meta = name => html.match(new RegExp(`<meta (?:name|property)="${name}" content="([^"]+)"`))?.[1];
   const values = {
@@ -89,6 +93,9 @@ for (const file of [...pages, '404.html']) {
     check(!seen[kind].has(value), `${file}: same ${kind} as ${seen[kind].get(value)}`);
     seen[kind].set(value, file);
   }
+  check(text(values.title ?? '').length <= 65, `${file}: title over 65 characters`);
+  const length = text(values.description ?? '').length;
+  check(length >= 70 && length <= 180, `${file}: description has ${length} characters, want 70 to 180`);
   check(values.canonical === ORIGIN + urlPath(file), `${file}: wrong canonical`);
   for (const name of ['og:title', 'og:description', 'og:url', 'og:image', 'twitter:card', 'twitter:title', 'twitter:description', 'twitter:image']) {
     check(meta(name), `${file}: no ${name}`);
@@ -107,7 +114,13 @@ for (const file of [...pages, '404.html']) {
   const a = node('SoftwareApplication');
   check(a?.offers?.price === '0' && a.softwareVersion === version && a.downloadUrl && a.screenshot,
     `${file}: SoftwareApplication missing or stale (run with --write)`);
-  if (file !== 'index.html') check(node('BreadcrumbList')?.itemListElement?.length > 1, `${file}: no BreadcrumbList`);
+  modified.set(ORIGIN + urlPath(file), nodes.map(n => n.dateModified).filter(Boolean).sort().at(-1));
+  if (file !== 'index.html') {
+    const crumbs = node('BreadcrumbList')?.itemListElement ?? [];
+    check(crumbs.length > 1, `${file}: no BreadcrumbList`);
+    check(crumbs.every((c, i) => c.position === i + 1 && c.name && c.item) && crumbs.at(-1)?.item === ORIGIN + urlPath(file),
+      `${file}: BreadcrumbList must be numbered and end at this page`);
+  }
   if (file !== 'support.html') {
     const want = faqs(html);
     check(JSON.stringify(node('FAQPage')?.mainEntity ?? []) === JSON.stringify(want), `${file}: FAQPage differs from visible Q&A`);
@@ -122,9 +135,18 @@ const locs = [...read('sitemap.xml').matchAll(/<loc>([^<]+)<\/loc>/g)].map(m => 
 check(new Set(locs).size === locs.length, 'sitemap.xml: duplicate URL');
 for (const file of pages) check(locs.includes(ORIGIN + urlPath(file)), `sitemap.xml: missing ${file}`);
 for (const loc of locs) check(pages.some(f => ORIGIN + urlPath(f) === loc), `sitemap.xml: no page for ${loc}`);
+for (const file of pages) check(file === 'index.html' || linked.has(file), `${file}: orphan, no other page links to it`);
+const tomorrow = new Date(Date.now() + 864e5).toISOString().slice(0, 10); // the author's day can be ahead of UTC
+for (const [, entry] of read('sitemap.xml').matchAll(/<url>([\s\S]*?)<\/url>/g)) {
+  const loc = entry.match(/<loc>([^<]+)/)?.[1];
+  const date = entry.match(/<lastmod>([^<]+)/)?.[1] ?? '';
+  check(/^\d{4}-\d\d-\d\d$/.test(date) && !Number.isNaN(Date.parse(date)) && date <= tomorrow, `sitemap.xml: bad or future lastmod for ${loc}`);
+  check(!modified.get(loc) || date >= modified.get(loc), `sitemap.xml: lastmod for ${loc} is older than its dateModified`);
+}
 
 const llms = read('llms.txt');
 check(llms.startsWith('# Hushpen\n\n> '), 'llms.txt: needs a title and summary');
+for (const file of pages) check(llms.includes(`(${ORIGIN}${urlPath(file)})`), `llms.txt: missing ${file}`);
 for (const [, url] of llms.matchAll(/(https:\/\/hushpen\.samhq\.app[^\s)`]*)/g)) {
   check(target('index.html', url.slice(ORIGIN.length) || '/').exists, `llms.txt: broken ${url}`);
 }

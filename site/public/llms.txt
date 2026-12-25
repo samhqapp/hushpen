@@ -14,7 +14,7 @@
 - Dictation into any app with a global shortcut
 - Optional AI cleanup with a local model (S1-mini by Superwhisper for English, or Qwen3.5 2B) or your own OpenAI-compatible endpoint. Off until you turn it on.
 - Read aloud with local Kokoro 82M voices
-- Audio file transcription with TXT, SRT, VTT and JSON export
+- Audio file transcription (WAV, MP3, FLAC, M4A, AIFF, Ogg Vorbis) with TXT, SRT, VTT and JSON export. Video files are not supported yet.
 - Personal dictionary and searchable history
 - Pairing with your own computers to run models on them
 
@@ -42,7 +42,12 @@ Models download from Hugging Face only when you ask.
 
 - [Home](https://hushpen.samhq.app/): overview and questions
 - [Speech to text](https://hushpen.samhq.app/speech-to-text): install steps and model guide
-- [Dictation apps compared](https://hushpen.samhq.app/dictation-apps)
+- [Dictation for Mac](https://hushpen.samhq.app/dictation-for-mac): Homebrew, permissions, shortcuts, Apple silicon
+- [Dictation for Windows](https://hushpen.samhq.app/dictation-for-windows): install without admin rights, shortcuts, preview limits
+- [Dictation for Linux](https://hushpen.samhq.app/dictation-for-linux): packages, X11 and Wayland, graphics card or processor
+- [Transcribe audio to text](https://hushpen.samhq.app/transcribe-audio-to-text): file types, SRT subtitles, which model to use
+- [Dictation apps compared](https://hushpen.samhq.app/dictation-apps): price, offline use, platforms, speed and speech models
+- [Hushpen and built-in dictation](https://hushpen.samhq.app/built-in-dictation): next to Apple Dictation and Windows voice typing
 - [Wispr Flow alternative](https://hushpen.samhq.app/wispr-flow-alternative)
 - [Superwhisper alternative](https://hushpen.samhq.app/superwhisper-alternative)
 - [MacWhisper alternative](https://hushpen.samhq.app/macwhisper-alternative)

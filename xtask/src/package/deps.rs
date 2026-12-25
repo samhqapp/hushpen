@@ -58,6 +58,7 @@ const SHIPPED: &[&str] = &[
     "libtranscribe.so",
     "libggml.so",
     "libggml-base.so",
+    "libneutts.so",
 ];
 
 /// Libraries every libc-based system has; they need no package line.

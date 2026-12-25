@@ -249,13 +249,9 @@ fn call_in(title: &str) -> Option<App> {
         || named("zoom")
     {
         Some(App::Zoom)
-    } else if title == "cisco webex meetings"
-        || named("webex")
-        || named("cisco webex meetings")
-    {
+    } else if title == "cisco webex meetings" || named("webex") || named("cisco webex meetings") {
         Some(App::Webex)
-    } else if (title.contains(" - slack") || title.contains(" | slack"))
-        && title.contains("huddle")
+    } else if (title.contains(" - slack") || title.contains(" | slack")) && title.contains("huddle")
     {
         Some(App::Slack)
     } else if named("discord") || title.contains("| discord") {

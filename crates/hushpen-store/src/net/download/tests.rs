@@ -161,6 +161,53 @@ fn blocked_start_urls_are_refused_before_any_request_and_leave_no_file() {
 }
 
 #[test]
+fn a_gated_file_needs_the_token_which_never_goes_to_the_cdn() {
+    let body = payload(5000);
+    let server = TestServer::start({
+        let body = body.clone();
+        move |request, stream| match (request.path.as_str(), request.header("authorization")) {
+            ("/cdn/blob", _) => respond_with_range(stream, request, &body),
+            (_, Some("Bearer hf_good")) => {
+                respond(
+                    stream,
+                    "302 Found",
+                    &[("Location", "/cdn/blob".into())],
+                    b"",
+                );
+            }
+            (_, Some(_)) => respond(stream, "403 Forbidden", &[], b""),
+            (_, None) => respond(stream, "401 Unauthorized", &[], b""),
+        }
+    });
+    let get = |token: Option<&str>| {
+        let folders = Folders::new();
+        let policy = Policy::loopback();
+        let fetcher = UreqFetcher::with_token(&policy, token.map(str::to_owned));
+        let spec = folders.spec(server.url("/gated"), &body);
+        run(&Downloader::new(policy, Box::new(fetcher)), &spec)
+    };
+    for token in [None, Some("hf_bad")] {
+        let failure = get(token).unwrap_err();
+        assert_eq!(failure.code, MODEL_ACCESS_NEEDED);
+        assert!(!failure.detail.contains("hf_bad"));
+    }
+    assert_eq!(get(Some("hf_good")), Ok(Outcome::Done));
+    let last = server.seen().pop().unwrap();
+    assert_eq!(last.path, "/cdn/blob");
+    assert_eq!(last.header("authorization"), None);
+
+    let policy = Policy::model_download();
+    assert!(policy.takes_token(&https("huggingface.co", START_PATH)));
+    for url in [
+        https("cdn.hf.co", START_PATH),
+        https("huggingface.co.evil.example", START_PATH),
+        http("huggingface.co", START_PATH),
+    ] {
+        assert!(!policy.takes_token(&url), "{url}");
+    }
+}
+
+#[test]
 fn a_redirect_to_a_hugging_face_cdn_host_is_followed_and_the_file_is_verified() {
     let body = payload(5000);
     for cdn in ["cas-bridge.xethub.hf.co", "us.aws.cdn.hf.co"] {

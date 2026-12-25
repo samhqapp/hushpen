@@ -19,9 +19,13 @@ fi
 out=$CARGO_TARGET_DIR/mobile
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2}
 
+windows() { [[ $(uname -s) = MINGW* || $(uname -s) = MSYS* ]]; } # Git Bash
+
 android_setup() {
   export ANDROID_HOME=${ANDROID_HOME:-/Volumes/External1TB/Data/Library/Android/sdk}
   export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358
+  # llama.cpp and NeuTTS read this name first, and GitHub's runners set it to an older NDK.
+  export ANDROID_NDK=$ANDROID_NDK_HOME
   [[ -f $ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake ]] || {
     echo "Install Android NDK 28.2.13676358 with sdkmanager." >&2; exit 1;
   }
@@ -120,7 +124,55 @@ speakers_runtime() {
   speakers_library arm64-v8a aarch64-linux-android libtranscribe_arm82 -DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16
 }
 
+# The source of NeuTTS, which has no built library for phones. Its use reports are compiled out: no address to send
+# them to, and off for every caller.
+neutts_source() {
+  local commit=508ae30ef672c0c523365d1671fbbd29851ada4d # 2.0.1, the version crates/hushpen-tts/src/neutts.rs asks for
+  neutts=$out/cache/neutts
+  if [[ $(git -C "$neutts" rev-parse --verify --quiet HEAD 2>/dev/null) != "$commit" || ! -f $neutts/runtime/VERSION ]]; then
+    rm -rf "$neutts"
+    git init --quiet "$neutts"
+    git -C "$neutts" fetch --quiet --depth 1 https://github.com/neuphonic/neutts "$commit"
+    git -C "$neutts" checkout --quiet FETCH_HEAD
+  fi
+  git -C "$neutts" submodule --quiet update --init --depth 1 runtime/third_party/ggml
+  export NEUTTS_TELEMETRY_DEFAULT=-1 NEUTTS_TELEMETRY_URL=
+}
+
+# Its own script needs a JDK, make, curl, unzip, zip, and Python 3, and clang on Linux.
+neutts_runtime() {
+  if ! windows; then
+    neutts_source
+    "$neutts/runtime/scripts/build_android.sh" --abi arm64-v8a,x86_64 --out "$out/neutts/android"
+  fi
+  local abi
+  for abi in arm64-v8a x86_64; do
+    cp "$out/neutts/android/libs/$abi/libneutts.so" "$out/android/jniLibs/$abi/"
+  done
+}
+
+# A dynamic framework, because its ggml has the same names as the one in the core.
+neutts_framework() {
+  neutts_source
+  # The framework says what the reports collect. Without them it collects nothing.
+  plutil -replace NSPrivacyCollectedDataTypes -json '[]' "$neutts/runtime/apple/PrivacyInfo.xcprivacy"
+  rm -rf "$out/ios/NeuTTS.xcframework"
+  # Its script also builds tools for the Mac, which clang would build for iOS with the target of ios() set.
+  env -u IPHONEOS_DEPLOYMENT_TARGET "$neutts/runtime/scripts/build_apple.sh" --slices "ios ios-sim" --out "$out/neutts/apple"
+  cp -R "$out/neutts/apple/NeuTTS.xcframework" "$out/ios/"
+}
+
 android() {
+  if windows; then # The script of NeuTTS builds only on Linux and the Mac. Say so before the long part.
+    local abi
+    for abi in arm64-v8a x86_64; do
+      [[ -f $out/neutts/android/libs/$abi/libneutts.so ]] || {
+        echo "NeuTTS does not build in Git Bash. Run 'bash mobile/build-core.sh android' in WSL, or copy" \
+          "mobile/neutts/android from its CARGO_TARGET_DIR to $out/neutts/android and run this again." >&2
+        exit 1
+      }
+    done
+  fi
   android_setup
   cargo ndk -t arm64-v8a -t x86_64 -P 29 --link-libcxx-shared -o "$out/android/jniLibs" \
     build --locked --release -p hushpen-mobile --lib
@@ -135,6 +187,7 @@ android() {
   mv "$out/android/arm82/arm64-v8a/libhushpen_mobile.so" "$out/android/jniLibs/arm64-v8a/libhushpen_mobile_arm82.so"
   voice_runtime
   speakers_runtime
+  neutts_runtime
 }
 
 ios() {
@@ -155,6 +208,7 @@ ios() {
     -library "$CARGO_TARGET_DIR/aarch64-apple-ios/release/libhushpen_mobile.a" -headers "$headers" \
     -library "$CARGO_TARGET_DIR/aarch64-apple-ios-sim/release/libhushpen_mobile.a" -headers "$headers" \
     -output "$out/ios/HushpenCore.xcframework"
+  neutts_framework
 }
 
 case "$mode" in

@@ -16,12 +16,8 @@ const HOOK_DIR: &str = "crates/hushpen-testhook/src/";
 const REMOTE_DIRS: [&str; 2] = ["crates/hushpen-remote/src/", "crates/hushpen-host/src/"];
 const DECODE_DIR: &str = "crates/hushpen-engine/src/child/";
 const AUDIO_DIR: &str = "crates/hushpen-audio/";
-/// App files that decode audio themselves: the Audio enhance take is a WAV the app wrote, and a
-/// voice clip reads at most 60 s of a file on a worker thread that catches a decoder panic.
-const APP_DECODE_FILES: [&str; 2] = [
-    "crates/hushpen-app/src/enhance.rs",
-    "crates/hushpen-app/src/voices/clip.rs",
-];
+/// App files that decode audio themselves: the Audio enhance take is a WAV the app wrote.
+const APP_DECODE_FILES: [&str; 1] = ["crates/hushpen-app/src/enhance.rs"];
 
 /// The shared update API of the apps (D-14). It gets the anonymous active-user count while
 /// updates are on, and no other file may name it.
@@ -668,9 +664,9 @@ mod tests {
         let line = "use hushpen_audio::decode::Windows;";
         assert!(violations("crates/hushpen-engine/src/child/import.rs", line).is_empty());
         assert_eq!(violations("crates/hushpen-app/src/main.rs", line).len(), 1);
-        assert!(violations("crates/hushpen-app/src/voices/clip.rs", line).is_empty());
+        assert!(violations("crates/hushpen-app/src/enhance.rs", line).is_empty());
         assert_eq!(
-            violations("crates/hushpen-app/src/voices/mod.rs", line).len(),
+            violations("crates/hushpen-app/src/voices.rs", line).len(),
             1
         );
     }

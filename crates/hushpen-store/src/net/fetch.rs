@@ -27,12 +27,22 @@ pub trait Fetcher: Send + Sync {
 
 pub struct UreqFetcher {
     agent: ureq::Agent,
+    token: Option<(Policy, String)>,
 }
 
 impl UreqFetcher {
     pub fn new(policy: &Policy) -> Self {
         // Purpose::ModelDownload. Hosts: huggingface.co, then *.hf.co.
         Self::with_https_only(policy.https_only())
+    }
+
+    /// For a gated model: sends the user's access token, only to the hosts of
+    /// [`Policy::takes_token`].
+    pub fn with_token(policy: &Policy, token: Option<String>) -> Self {
+        Self {
+            token: token.map(|token| (*policy, token)),
+            ..Self::new(policy)
+        }
     }
 
     /// For the update check: GitHub over HTTPS, or one address that a test build was given.
@@ -48,6 +58,7 @@ impl UreqFetcher {
             .build();
         Self {
             agent: ureq::Agent::new_with_config(config),
+            token: None,
         }
     }
 }
@@ -61,6 +72,11 @@ impl Fetcher for UreqFetcher {
             .header("Accept-Encoding", "identity");
         if let Some(from) = range_from {
             request = request.header("Range", format!("bytes={from}-"));
+        }
+        if let Some((policy, token)) = &self.token
+            && policy.takes_token(url)
+        {
+            request = request.header("Authorization", format!("Bearer {token}"));
         }
         let response = request
             .call()

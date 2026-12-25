@@ -14,6 +14,7 @@ import com.mandalsuraj.hushpen.notes.Notes
 import com.mandalsuraj.hushpen.notes.PhoneMicrophone
 import com.mandalsuraj.hushpen.notes.RecordingService
 import com.mandalsuraj.hushpen.notes.RepositorySpeech
+import com.mandalsuraj.hushpen.screens.RepositoryClone
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +41,12 @@ class PhoneApplication : Application() {
                     throw IOException("Platform HTTP is disabled. Rust owns network access.")
             } else null
         }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        // Not in the background: no page may have a recording in there yet.
+        RepositoryClone.visits(cacheDir).deleteRecursively()
     }
 
     val repository by lazy { PhoneRepository(this) }

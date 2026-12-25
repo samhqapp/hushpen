@@ -11,7 +11,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 @Immutable
-data class DownloadFailure(val modelId: String, val message: String)
+data class DownloadFailure(val modelId: String, val message: String) {
+    /** Hugging Face wants a token, or another one. */
+    val needsAccess get() = ACCESS_NEEDED in message
+}
+
+private const val ACCESS_NEEDED = "MODEL_ACCESS_NEEDED"
 
 @Immutable
 data class DownloadStatus(
@@ -51,7 +56,7 @@ class Downloads(private val context: Context) : DownloadControl {
 
 object DownloadRetry {
     const val ATTEMPTS = 6
-    private val final = listOf("MODEL_HASH_MISMATCH", "MODEL_HOST_BLOCKED", "MODEL_NO_SPACE", "already running", "unknown model")
+    private val final = listOf("MODEL_HASH_MISMATCH", "MODEL_HOST_BLOCKED", "MODEL_NO_SPACE", ACCESS_NEEDED, "already running", "unknown model")
 
     fun retryable(message: String?): Boolean = message == null || final.none { message.contains(it, ignoreCase = true) }
 

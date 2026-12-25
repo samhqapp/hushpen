@@ -128,6 +128,10 @@ fn section_text(kind: ModelKind) -> (&'static str, &'static str) {
             "Fixes grammar and punctuation when AI cleanup is on.",
         ),
         ModelKind::Voice => ("Text to Speech", "Reads text and files aloud."),
+        ModelKind::VoiceExtra => (
+            "NeuTTS add-ons",
+            "Optional parts of NeuTTS. To make a voice from a recording, download the voice encoder.",
+        ),
         ModelKind::Speakers => ("Speaker labels", "Tells who said what in a meeting."),
     }
 }
@@ -1039,6 +1043,8 @@ pub(super) fn languages_text(languages: Languages) -> &'static str {
         Languages::English => "English only",
         Languages::European => "25 European languages",
         Languages::Cohere => "14 languages",
+        Languages::NeuTts => "9 languages",
+        Languages::Japanese => "Japanese",
     }
 }
 
@@ -1134,6 +1140,7 @@ pub(super) fn section_names(kind: ModelKind) -> &'static [&'static str] {
         ModelKind::Speech => &["speech to text", "speech recognition"],
         ModelKind::Cleanup => &["text cleanup"],
         ModelKind::Voice => &["text to speech", "voices"],
+        ModelKind::VoiceExtra => &["neutts add-ons", "text to speech", "voices"],
         ModelKind::Speakers => &["speaker labels", "meetings"],
     }
 }

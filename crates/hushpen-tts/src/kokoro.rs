@@ -1,5 +1,5 @@
 //! The Kokoro model on sherpa-onnx: the worker's real backend. It hands Phonon models to
-//! [`crate::phonon`], which needs no library.
+//! [`crate::phonon`], which needs no library, and NeuTTS models to [`crate::neutts`].
 
 use crate::backend::{Backend, CancelFlag, JobError, LoadError, LoadSpec, Session, TtsEngine};
 use crate::clean::Cleaner;
@@ -49,8 +49,10 @@ impl SherpaBackend {
 
 impl Backend for SherpaBackend {
     fn load(&self, spec: &LoadSpec) -> Result<Box<dyn Session>, LoadError> {
-        if spec.engine == TtsEngine::Phonon {
-            return crate::phonon::load(spec);
+        match spec.engine {
+            TtsEngine::Kokoro => {}
+            TtsEngine::Phonon => return crate::phonon::load(spec),
+            TtsEngine::NeuTts => return crate::neutts::load(&runtime::neutts_path(), spec),
         }
         let failed = |detail: String| LoadError { detail };
         if let Some(missing) = FILES.iter().find(|file| !spec.dir.join(file).is_file()) {

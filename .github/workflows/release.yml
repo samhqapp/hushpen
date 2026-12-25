@@ -267,6 +267,7 @@ jobs:
             unzip -l "$apk" "lib/$abi/libhushpen_mobile.so" | grep -F "lib/$abi/libhushpen_mobile.so"
             unzip -l "$apk" "lib/$abi/libc++_shared.so" | grep -F "lib/$abi/libc++_shared.so"
             unzip -l "$apk" "lib/$abi/libtranscribe.so" | grep -F "lib/$abi/libtranscribe.so"
+            unzip -l "$apk" "lib/$abi/libneutts.so" | grep -F "lib/$abi/libneutts.so"
           done
           unzip -l "$apk" lib/arm64-v8a/libhushpen_mobile_arm82.so | grep -F libhushpen_mobile_arm82.so
           unzip -l "$apk" lib/arm64-v8a/libtranscribe_arm82.so | grep -F libtranscribe_arm82.so

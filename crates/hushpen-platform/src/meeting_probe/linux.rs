@@ -16,7 +16,7 @@ use x11rb::rust_connection::RustConnection;
 
 /// `pw-dump` costs about 10 ms of processor time, so not every second.
 const LOOK_EVERY: Duration = Duration::from_secs(3);
-/// How long it rests after `pw-dump` is missing or finds no server.
+/// How long it rests while `pw-dump` is missing or has never found a server.
 const RETRY: Duration = Duration::from_secs(30);
 /// A wedged PipeWire daemon must never stall the UI or probe thread.
 const PW_DUMP_TIMEOUT: Duration = Duration::from_secs(2);
@@ -25,17 +25,25 @@ const PW_DUMP_TIMEOUT: Duration = Duration::from_secs(2);
 pub struct LinuxProbe {
     seen: Snapshot,
     next: Option<Instant>,
+    /// PipeWire has answered before.
+    worked: bool,
+}
+
+impl LinuxProbe {
+    /// How long to rest after a look. A server that restarts or is slow once must be back before
+    /// the detector takes the call for ended, and stops its recording.
+    fn rest(&mut self, answered: bool) -> Duration {
+        self.worked |= answered;
+        if self.worked { LOOK_EVERY } else { RETRY }
+    }
 }
 
 impl Probe for LinuxProbe {
     fn snapshot(&mut self) -> Snapshot {
         if self.next.is_none_or(|next| Instant::now() >= next) {
-            let (seen, wait) = match graph() {
-                Some(graph) => (look(&graph), LOOK_EVERY),
-                None => (Snapshot::default(), RETRY),
-            };
-            self.seen = seen;
-            self.next = Some(Instant::now() + wait);
+            let graph = graph();
+            self.seen = graph.as_ref().map(look).unwrap_or_default();
+            self.next = Some(Instant::now() + self.rest(graph.is_some()));
         }
         self.seen.clone()
     }
@@ -168,7 +176,8 @@ fn programs(graph: &Graph, tree: &Tree, own: u32) -> Vec<Program> {
 }
 
 /// Whether an X11 `WM_CLASS` property belongs to `binary` (for sandboxed browsers whose PID is
-/// hidden). Strips packaging suffixes such as `-bin`, `-esr`, `-browser`, and `-stable`.
+/// hidden). Strips packaging suffixes such as `-bin`, `-esr`, `-browser`, and `-stable`. Edge and
+/// Chromium name their windows after the product, not after the program.
 fn wm_class_matches(class: &str, binary: &str) -> bool {
     let class = class.to_ascii_lowercase();
     let binary = binary.to_ascii_lowercase();
@@ -180,7 +189,15 @@ fn wm_class_matches(class: &str, binary: &str) -> bool {
         .or_else(|| binary.strip_suffix("-beta"))
         .or_else(|| binary.strip_suffix("-nightly"))
         .unwrap_or(&binary);
-    !stem.is_empty() && (class.contains(&binary) || class.contains(stem))
+    let product = match stem {
+        "msedge" => "microsoft-edge",
+        "chrome" => "chromium",
+        _ => stem,
+    };
+    !stem.is_empty()
+        && [&binary, stem, product]
+            .iter()
+            .any(|name| class.contains(name))
 }
 
 /// The titles of the windows of a program: those of its process, or those whose class names it,
@@ -371,6 +388,15 @@ mod tests {
     }
 
     #[test]
+    fn a_server_that_answered_once_is_asked_again_before_a_call_counts_as_ended() {
+        let mut probe = LinuxProbe::default();
+        assert_eq!(probe.rest(false), RETRY, "a computer without PipeWire");
+        assert_eq!(probe.rest(true), LOOK_EVERY);
+        let ends = Duration::from_millis(hushpen_core::meeting::Timing::default().end_ms);
+        assert!(probe.rest(false) + 2 * PW_DUMP_TIMEOUT < ends);
+    }
+
+    #[test]
     fn the_real_processes_lead_up_from_this_test() {
         let mut tree = Tree::default();
         let own = std::process::id();
@@ -387,15 +413,18 @@ mod tests {
             "vivaldi-stable\0Vivaldi-stable\0",
             "vivaldi-bin"
         ));
-        assert!(wm_class_matches(
-            "chromium\0Chromium\0",
-            "chromium-browser"
-        ));
+        assert!(wm_class_matches("chromium\0Chromium\0", "chromium-browser"));
         assert!(wm_class_matches(
             "google-chrome\0Google-chrome\0",
             "google-chrome-stable"
         ));
+        assert!(wm_class_matches(
+            "microsoft-edge\0Microsoft-edge\0",
+            "msedge"
+        ));
+        assert!(wm_class_matches("chromium\0Chromium\0", "chrome"));
         assert!(!wm_class_matches("Navigator\0firefox\0", "chrome"));
+        assert!(!wm_class_matches("ledger\0Ledger\0", "msedge"));
     }
 
     #[test]

@@ -4,6 +4,13 @@
 
 ### New
 
+- **Read aloud in your own voice.** Record one or two sentences or choose an
+  audio file, and NeuTTS Mini 1 reads in that voice. The recording and the voice
+  stay on your device. It needs one more download of 49 MB.
+- **Read aloud in 9 languages.** NeuTTS Mini 1 has 22 voices in English, French,
+  German, Spanish, Portuguese, Italian, Korean, Chinese, and Japanese, in 79 MB.
+  Japanese needs one more download. Its maker asks you to accept its terms on
+  Hugging Face first, and Hushpen shows the steps.
 - **Word suggestions on the Android keyboard.** Up to three words from the
   phone's spell checker show over the keys. Turn them off in Keyboard Settings.
 - **More of Hushpen on the iPhone.** A custom dictionary, cleanup presets, your
@@ -14,6 +21,9 @@
 - **Better speaker labels on a computer.** Download Nemotron 3 Diarization in
   Models and meetings tell up to 8 voices apart with it. It runs on your
   computer, and without it Hushpen compares how the voices sound, as before.
+- **Calls on Mac and Linux.** Hushpen notices a call in Zoom, Teams, or a
+  browser, offers to record it, and keeps your words apart from the others'. It
+  needs macOS 14.6, or Linux with PipeWire. Wayland can hide a call in a browser.
 - **A new Android app.** It looks and works like an iPhone app: the same lists,
   switches, sheets, and page motion. On a tablet it has a tab bar at the top, a
   sidebar, and a list beside the page.
@@ -30,6 +40,10 @@
 - **Emoji and stickers.** The Android keyboard has an emoji panel with search,
   skin tones, and recent emoji. Add your own pictures and GIFs as stickers. They
   stay on the phone until you send one.
+- **GIF search in the Android keyboard.** The emoji panel has a GIF page that finds
+  GIFs on KLIPY. It is off until you turn it on, because KLIPY gets your search
+  words, your network address, and which GIFs you look at. While it is off,
+  nothing is sent.
 - **Clipboard history.** The Android keyboard keeps copied text and pictures for
   30 days, up to 200 items, and pinned ones until you delete them. It skips
   passwords.

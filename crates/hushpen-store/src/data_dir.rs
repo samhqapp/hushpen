@@ -230,6 +230,11 @@ impl DataDir {
         self.root.join("models").join("tts")
     }
 
+    /// The voices made from a recording, see [`crate::voices`]. Created by the first one.
+    pub fn voices_dir(&self) -> PathBuf {
+        self.root.join("voices")
+    }
+
     /// Where the models that tell the speakers of a meeting apart live. The folder is created by
     /// the model manager.
     pub fn speaker_models_dir(&self) -> PathBuf {

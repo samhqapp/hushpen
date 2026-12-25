@@ -48,7 +48,7 @@ details.faq[open] summary::after { transform: translateY(2px) rotate(225deg); }
 .brew code::-webkit-scrollbar { display: none; }
 .brew .k-copy { flex: none; width: 22px; height: 22px; border-radius: 5px; }
 .brew .k-copy svg { width: 13px; height: 13px; }
-html[data-os="windows"] .brew, html[data-os^="linux"] .brew { display: none; }
+html[data-os="windows"] .brew:not(.keep), html[data-os^="linux"] .brew:not(.keep) { display: none; }
 @media (max-width: 420px) { .brew code { font-size: 11px; } }
 
 /* Terminal with the Ayu Dark profile. The title bar and cursor colors are mixed from the profile's

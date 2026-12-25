@@ -254,7 +254,7 @@ pub struct Tts {
 // no state of it in thread-local storage.
 unsafe impl Send for Tts {}
 
-fn c_text(text: &str) -> Result<CString, String> {
+pub(crate) fn c_text(text: &str) -> Result<CString, String> {
     CString::new(text).map_err(|_| "a text holds a NUL byte".to_owned())
 }
 

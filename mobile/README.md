@@ -6,13 +6,25 @@ when missing. Android requires NDK 28.2.13676358 under `ANDROID_HOME`.
 iOS requires Xcode on the Mac. The `android`, `ios`, and `bindings` arguments
 build one part. Use `check` to check the toolchains.
 On Windows run it in Git Bash, for `android` and `bindings`, with
-`CARGO_TARGET_DIR` as a path such as `/c/data/hushpen/target`.
+`CARGO_TARGET_DIR` as a path such as `/c/data/hushpen/target`. NeuTTS (below)
+does not build there: run `android` in WSL instead, or copy the folder
+`mobile/neutts/android` of a Linux, WSL, or Mac build into the target folder first.
 
 Outputs live under `$CARGO_TARGET_DIR/mobile`: Android libraries in
 `android/jniLibs`, Swift and Kotlin in `bindings`, and the device/simulator
 XCFramework in `ios/HushpenCore.xcframework`. iOS devices use Metal; the iOS
-simulator uses CPU. Android uses CPU. QNN and Core ML acceleration remain a
-later decision.
+simulator uses CPU. Android uses CPU. QNN and Core ML acceleration of the speech
+models remain a later decision.
+
+NeuTTS, the voice model that can read in a cloned voice, is a library of its own.
+`build-core.sh` builds it from a pinned commit with the scripts of its source:
+`libneutts.so` for Android, which also needs JDK 17, make, curl, unzip, zip, and
+Python 3, plus clang on Linux, and the dynamic `ios/NeuTTS.xcframework`, which
+only the app embeds. Its usage reports are compiled out. The core opens it when
+it is needed (`crates/hushpen-tts/src/neutts.rs`). On an iPhone with an A15 or
+later the optional Core ML files run parts of it on the Neural Engine. A cloned
+voice is a folder in the app's own storage, with the recording, its words, and
+the voice. It is never uploaded.
 
 Android gets two arm64 libraries. `libhushpen_mobile.so` runs on every chip.
 `libhushpen_mobile_arm82.so` needs the dot product and half precision
@@ -91,6 +103,8 @@ microphone foreground service, and turns one recording after the other into
 text. It reads them in parts of at most 20 seconds that end at a pause, so a
 dictation from the keyboard can go first (`SpeechTurns.kt`): the part it stops is
 read again after it. A recording that was cut off is picked up at the next start.
+New sound is written through to the disk every 10 seconds, so a phone that turns
+off loses only the last seconds.
 Notes are also offered from the dictations that read like one, such as "remind me
 to" (`NoteFinder.kt`: rules on the device, English only). Nothing becomes a note
 without a tap on Keep.
@@ -102,7 +116,7 @@ commit and the core opens when it is needed (`crates/hushpen-tts/src/diarize.rs`
 The recording is heard as a stream, so its length does not change the memory it
 needs. The model misses some short and quiet speech, so the words between two
 turns go to the person who spoke before (`notes/SpeakerStretches.kt`). Without
-the model a meeting is plain text. `crates/hushpen-tts/tests/speakers.rs` runs the
+the model, or when it fails, a meeting is plain text. `crates/hushpen-tts/tests/speakers.rs` runs the
 real model.
 
 `ScreensTest` lays out and draws Home, the notes and the first launch on the

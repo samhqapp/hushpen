@@ -50,6 +50,8 @@ mod tray;
 #[cfg(feature = "test-automation")]
 mod updates;
 #[cfg(feature = "test-automation")]
+mod voices;
+#[cfg(feature = "test-automation")]
 pub use about::attach as attach_about;
 #[cfg(feature = "test-automation")]
 pub use automation::{
@@ -96,6 +98,8 @@ pub use shortcuts::attach as attach_shortcuts;
 pub use tray::attach as attach_tray;
 #[cfg(feature = "test-automation")]
 pub use updates::attach as attach_updates;
+#[cfg(feature = "test-automation")]
+pub use voices::attach as attach_voices;
 
 /// Records a timestamped event for `hookctl events`. Does nothing in a build
 /// without the test hook.

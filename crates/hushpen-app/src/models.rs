@@ -5,6 +5,7 @@
 //! sha256. Slow work (downloads, hashing) runs on worker threads. They send [`ModelEvent`]s into
 //! a channel and one task on the main thread applies them, so the UI never waits on a download.
 
+pub mod access;
 mod details;
 pub(crate) mod files;
 mod in_use;
@@ -25,7 +26,7 @@ use gpui_kit::{Context, FocusHandle};
 use hushpen_core::catalog::{Catalog, Languages, ModelEntry, ModelKind};
 #[cfg(test)]
 use hushpen_core::error::{DOWNLOAD_FAILED, MODEL_HOST_BLOCKED};
-use hushpen_core::error::{MODEL_HASH_MISMATCH, MODEL_NO_SPACE};
+use hushpen_core::error::{MODEL_ACCESS_NEEDED, MODEL_HASH_MISMATCH, MODEL_NO_SPACE};
 use hushpen_core::models::{self as policy, Completion, Downloads};
 pub use hushpen_core::models::{ModelState, Notice, Retry};
 use hushpen_store::model_files;
@@ -124,6 +125,7 @@ pub struct Models {
     /// The row whose details sheet is open.
     details: Option<usize>,
     pub(crate) sheet_focus: SheetFocus,
+    access: access::Access,
     search: search::Search,
     picker: remote::Picker,
     /// The device picker: its button, then its options; see [`remote::PICKER_SLOTS`].
@@ -190,6 +192,7 @@ impl Models {
             .into_iter()
             .chain(offered)
             .chain(&catalog.voice)
+            .chain(&catalog.voice_extras)
             .chain(catalog.speakers.iter().filter(|_| machine.speakers))
             .map(|entry| Row {
                 entry: entry.clone(),
@@ -212,6 +215,7 @@ impl Models {
             cancels: HashMap::new(),
             details: None,
             sheet_focus: SheetFocus::new(cx),
+            access: access::Access::new(cx),
             search: search::Search::default(),
             picker: remote::Picker::default(),
             picker_focus: (0..remote::PICKER_SLOTS)
@@ -376,6 +380,10 @@ impl Models {
             .filter(|row| row.state == ModelState::Ready)
     }
 
+    pub fn row(&self, id: &str) -> Option<&Row> {
+        self.index_of(id).map(|index| &self.rows[index])
+    }
+
     fn index_of(&self, id: &str) -> Option<usize> {
         self.rows.iter().position(|row| row.entry.id == id)
     }
@@ -461,7 +469,10 @@ impl Models {
         if done.clear_notice {
             self.notice = None;
         }
-        if let Some(notice) = done.notice {
+        if completion == Completion::Failed(MODEL_ACCESS_NEEDED) && done.state.is_some() {
+            // The sheet says what to do, so no notice repeats it.
+            self.ask_access(id, true, cx);
+        } else if let Some(notice) = done.notice {
             self.notice = Some(notice);
             self.offer_retry(id);
         }
@@ -576,7 +587,8 @@ impl Models {
     }
 
     /// Starts a download, or resumes the partial files of an earlier try. Refused when the disk
-    /// has less room than the files still to fetch, plus 10%.
+    /// has less room than the files still to fetch, plus 10%. A model with terms opens the access
+    /// sheet first while no token is saved.
     pub fn download(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let index = self.index_or_err(id)?;
         self.rows[index].state.download(id)?;
@@ -584,6 +596,10 @@ impl Models {
         if let Some(state) = self.downloads.queue_restart(id, entry.bytes()) {
             self.rows[index].state = state;
             cx.notify();
+            return Ok(());
+        }
+        if entry.gated && !self.has_token() {
+            self.ask_access(id, false, cx);
             return Ok(());
         }
         let specs = files::missing_specs(&self.storage.data, &entry);
@@ -646,10 +662,24 @@ impl Models {
     }
 
     /// Deletes the files and their stamps. Deleting the default speech model makes another
-    /// downloaded one the default.
+    /// downloaded one the default, and the add-ons of a voice model go with it.
     pub fn delete(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let index = self.index_or_err(id)?;
         self.rows[index].state.delete(id)?;
+        let extras: Vec<(String, ModelState)> = self
+            .of_kind(ModelKind::VoiceExtra)
+            .1
+            .iter()
+            .filter(|row| row.entry.id != id && row.entry.voice_folder() == id)
+            .map(|row| (row.entry.id.clone(), row.state))
+            .collect();
+        for (extra, state) in extras {
+            match state {
+                ModelState::Downloading { .. } => self.cancel(&extra, cx)?,
+                ModelState::Ready | ModelState::Failed => self.delete(&extra, cx)?,
+                ModelState::NotDownloaded | ModelState::Verifying => {}
+            }
+        }
         files::remove(&self.storage.data, &self.rows[index].entry)
             .map_err(|error| format!("could not delete {id}: {error}"))?;
         self.rows[index].state = ModelState::NotDownloaded;
@@ -707,7 +737,10 @@ impl Models {
                             Languages::English => "english",
                             Languages::European => "european",
                             Languages::Cohere => "cohere",
+                            Languages::NeuTts => "neutts",
+                            Languages::Japanese => "japanese",
                         },
+                        "gated": row.entry.gated,
                         "state": row.state.key(),
                         "updating": row.updating,
                         "progress": row.state.percent(),
@@ -729,7 +762,10 @@ impl Models {
             "query": self.search.query,
             "models": list(ModelKind::Speech),
             "llm_models": list(ModelKind::Cleanup),
+            "access": self.access_model(),
+            "has_token": self.has_token(),
             "voice_models": list(ModelKind::Voice),
+            "voice_extras": list(ModelKind::VoiceExtra),
             "speaker_models": list(ModelKind::Speakers),
         })
     }
@@ -839,15 +875,28 @@ fn no_space_text(name: &str, needed: u64, free: u64) -> String {
     )
 }
 
-/// The transfer the app uses: Hugging Face only, over the real HTTP client.
-pub fn production_transfer() -> Arc<Transfer> {
+/// The transfer the app uses: Hugging Face only, over the real HTTP client. Only the files of a
+/// model with terms are fetched with the user's token; every other download stays anonymous.
+pub fn production_transfer(secrets: Arc<hushpen_store::secrets::Secrets>) -> Arc<Transfer> {
     use crate::net::download::Downloader;
     use crate::net::fetch::UreqFetcher;
     use crate::net::policy::Policy;
     let policy = Policy::model_download();
-    let downloader = Downloader::new(policy, Box::new(UreqFetcher::new(&policy)))
-        .with_observer(crate::net::record);
-    Arc::new(move |spec, cancel, progress| downloader.run(spec, cancel, progress))
+    let downloader = move |token: Option<String>| {
+        Downloader::new(policy, Box::new(UreqFetcher::with_token(&policy, token)))
+            .with_observer(crate::net::record)
+    };
+    let anonymous = downloader(None);
+    Arc::new(move |spec, cancel, progress| {
+        let gated = hushpen_core::catalog::embedded()
+            .models()
+            .any(|entry| entry.gated && entry.files.iter().any(|file| file.url == spec.url));
+        if gated {
+            downloader(secrets.hugging_face_token()).run(spec, cancel, progress)
+        } else {
+            anonymous.run(spec, cancel, progress)
+        }
+    })
 }
 
 /// What a test's library asked to open.
@@ -884,7 +933,7 @@ mod llm_tests;
 #[cfg(test)]
 mod sheet_tests;
 #[cfg(test)]
-mod testkit;
+pub(crate) mod testkit;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

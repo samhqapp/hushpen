@@ -2,7 +2,7 @@ import AVFoundation
 import Foundation
 import Observation
 
-/// Records a voice note or a meeting. It goes on in the background and while the phone is locked.
+/// Records a voice note, a meeting or a sentence to clone a voice from. It goes on in the background and while the phone is locked.
 @Observable @MainActor
 final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
     static let barCount = 56
@@ -22,6 +22,12 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
     /// Tests have no microphone. The file stands in for it.
     @ObservationIgnored private var fixture: (levels: [Float], began: Date, before: Double)?
     #endif
+    @ObservationIgnored private let longest: TimeInterval
+
+    init(longest: TimeInterval = VoiceRecorder.longest) {
+        self.longest = longest
+        super.init()
+    }
 
     func start(url: URL) async throws {
         #if DEBUG
@@ -49,7 +55,7 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
             ])
             next.delegate = self
             next.isMeteringEnabled = true
-            guard next.record(forDuration: Self.longest) else { throw MobileError.Failed(detail: "The microphone could not start.") }
+            guard next.record(forDuration: longest) else { throw MobileError.Failed(detail: "The microphone could not start.") }
             recorder = next
         } catch {
             try? audio.setActive(false, options: .notifyOthersOnDeactivation)
@@ -85,7 +91,7 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
         #endif
         do {
             try AVAudioSession.sharedInstance().setActive(true)
-            guard recorder?.record(forDuration: max(1, Self.longest - seconds)) == true else { throw MobileError.Failed(detail: "") }
+            guard recorder?.record(forDuration: max(1, longest - seconds)) == true else { throw MobileError.Failed(detail: "") }
             paused = false
             changed?()
         } catch { finish("The microphone is in use by another app. What was recorded is kept.") }
