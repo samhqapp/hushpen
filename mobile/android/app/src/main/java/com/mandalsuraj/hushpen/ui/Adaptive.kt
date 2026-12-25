@@ -113,6 +113,9 @@ class TabCover {
 
     /** Searches in the bar, where a tablet has its tabs. */
     var searches by mutableIntStateOf(0)
+
+    /** Taps on the tab that is open already. Its first page goes to its top, as on an iPhone. */
+    var again by mutableIntStateOf(0)
 }
 
 val LocalTabCover = staticCompositionLocalOf { TabCover() }
@@ -135,8 +138,9 @@ private fun Modifier.holdsSpareFocus(): Modifier {
 
 /** Apple's app frame. A phone has the floating tab bar. A tablet has the tabs in a capsule at the top, or in a sidebar. */
 @Composable
-fun AppFrame(tabs: List<TabItem>, tabBar: Boolean, content: @Composable () -> Unit) {
+fun AppFrame(items: List<TabItem>, tabBar: Boolean, content: @Composable () -> Unit) {
     val cover = remember { TabCover() }
+    val tabs = items.map { tab -> if (tab.chosen) TabItem(tab.label, tab.icon, tab.line, true) { cover.again++; tab.onClick() } else tab }
     var sidebar by rememberSaveable { mutableStateOf(false) }
     val density = LocalDensity.current
     BoxWithConstraints(Modifier.fillMaxSize().holdsSpareFocus().background(LocalIos.current.page).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {

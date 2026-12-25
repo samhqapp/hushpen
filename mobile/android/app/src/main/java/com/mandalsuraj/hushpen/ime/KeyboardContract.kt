@@ -193,7 +193,7 @@ data class EnterKey(val description: String, val icon: Int, val action: Boolean 
                 EditorInfo.IME_ACTION_SEND -> EnterKey("Send", R.drawable.f7_arrow_up, action = true)
                 EditorInfo.IME_ACTION_NEXT -> EnterKey("Next", R.drawable.f7_chevron_right)
                 EditorInfo.IME_ACTION_PREVIOUS -> EnterKey("Previous", R.drawable.f7_chevron_left)
-                EditorInfo.IME_ACTION_DONE -> EnterKey("Done", R.drawable.f7_checkmark_alt, action = true)
+                EditorInfo.IME_ACTION_DONE -> EnterKey("Done", R.drawable.f7_checkmark, action = true)
                 else -> Return
             }
         }

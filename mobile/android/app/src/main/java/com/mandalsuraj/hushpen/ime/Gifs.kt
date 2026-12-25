@@ -370,7 +370,7 @@ internal class Gifs(
 internal fun GifGrid(board: Board, model: KeyboardViewModel, words: String, modifier: Modifier) {
     val prefs by model.prefs.collectAsState()
     if (!prefs.gifs) {
-        Box(modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
+        Box(modifier.fillMaxWidth().padding(horizontal = board.metrics.edge, vertical = Gap)) {
             Group(board) { SwitchRow(board, "GIF Search", false, GIF_NOTICE) { model.update { it.copy(gifs = true) } } }
         }
         return
@@ -389,7 +389,7 @@ internal fun GifGrid(board: Board, model: KeyboardViewModel, words: String, modi
         StaggeredGridCells.Adaptive(if (board.metrics.pad == null) 112.dp else 150.dp),
         modifier.fillMaxWidth().edgeFade(scroll).shimmer(list.tiles.isEmpty(), board.style.key.copy(alpha = .7f)),
         state = scroll,
-        contentPadding = PaddingValues(Gap),
+        contentPadding = PaddingValues(horizontal = board.metrics.edge, vertical = Gap),
         verticalItemSpacing = Gap,
         horizontalArrangement = Arrangement.spacedBy(Gap),
         flingBehavior = appleFling(),
@@ -414,7 +414,7 @@ internal fun GifStrip(board: Board, model: KeyboardViewModel, query: String, hei
         LazyRow(
             Modifier.fillMaxSize().edgeFade(scroll, vertical = false).shimmer(list.tiles.isEmpty(), board.style.key.copy(alpha = .7f)),
             state = scroll,
-            contentPadding = PaddingValues(Gap),
+            contentPadding = PaddingValues(horizontal = board.metrics.edge, vertical = Gap),
             horizontalArrangement = Arrangement.spacedBy(Gap),
             flingBehavior = appleFling(),
         ) {
@@ -451,7 +451,7 @@ private fun GifNote(board: Board, text: String, retry: Boolean, again: () -> Uni
         Text(text, color = board.style.hint, fontSize = 14.sp, lineHeight = 18.sp, textAlign = TextAlign.Center)
         if (retry) {
             Text(
-                "Try Again", color = board.style.action, fontSize = 16.sp, lineHeight = 20.sp,
+                "Try Again", color = board.style.tint, fontSize = 16.sp, lineHeight = 20.sp,
                 modifier = Modifier
                     .actionSemantics("Try Again", true, again)
                     .clickable(remember { MutableInteractionSource() }, indication = null) {

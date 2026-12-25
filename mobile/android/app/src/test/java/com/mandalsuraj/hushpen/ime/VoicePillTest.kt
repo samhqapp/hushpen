@@ -27,5 +27,5 @@ class VoicePillTest {
     }
 
     @Test fun theKeyAmongTheKeysKeepsItsBlueMicrophone() =
-        assertEquals(KeyboardStyle.Dark.voice, voiceLook(KeyboardState(voice = Voice.Ready), KeyboardStyle.Dark).ink)
+        assertEquals(KeyboardStyle.Dark.tint, voiceLook(KeyboardState(voice = Voice.Ready), KeyboardStyle.Dark).ink)
 }

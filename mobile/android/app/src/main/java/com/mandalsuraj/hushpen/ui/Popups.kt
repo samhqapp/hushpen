@@ -231,35 +231,45 @@ fun IosMenu(open: Boolean, anchor: Anchor, items: List<MenuItem>, onClose: () ->
 fun IosConfirm(open: Boolean, anchor: Anchor, title: String, message: String?, action: String, onConfirm: () -> Unit, onClose: () -> Unit) = Overlay(open, dimmed = false, onOutside = onClose, onBack = onClose) { shown, origin ->
     val ios = LocalIos.current
     val from = remember { anchor.bounds }
-    var tip by remember { mutableStateOf(Tip(.5f, atBottom = true)) }
+    var tip by remember { mutableStateOf(TransformOrigin(.5f, 1f)) }
     Column(
         Modifier
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .layout { measurable, constraints ->
-                val margin = 8.dp.roundToPx()
                 val body = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
                 layout(constraints.maxWidth, constraints.maxHeight) {
                     val at = from.translate(-(coordinates?.positionOnScreen() ?: origin))
-                    val above = at.top - body.height >= margin
-                    val x = (at.center.x - body.width / 2f).roundToInt().coerceIn(margin, (constraints.maxWidth - body.width - margin).coerceAtLeast(margin))
-                    tip = Tip(((at.center.x - x) / body.width).coerceIn(.2f, .8f), atBottom = above)
-                    body.place(x, (if (above) at.top - body.height else at.bottom).roundToInt().coerceIn(0, (constraints.maxHeight - body.height).coerceAtLeast(0)))
+                    // The card itself keeps 8 from the screen's sides. Around it is the room of the arrow.
+                    val first = 8.dp.toPx() - Bubble.Arrow.toPx()
+                    val last = constraints.maxWidth - body.width - first
+                    val middle = at.center.x - body.width / 2f
+                    // Over the control, or under it. At a side of the screen the card stands beside it when it has room there, as Apple's does.
+                    val leans = middle !in first..last
+                    val left = leans && at.left - body.width >= first
+                    val right = !left && leans && at.right <= last
+                    val above = at.top - body.height >= first
+                    val x = if (left) at.left - body.width else if (right) at.right else middle.coerceAtMost(last).coerceAtLeast(first)
+                    val y = if (left || right) at.center.y - body.height / 2f else if (above) at.top - body.height else at.bottom
+                    val arrow = Bubble.Arrow.toPx()
+                    val top = y.coerceAtMost(constraints.maxHeight - body.height + arrow).coerceAtLeast(-arrow)
+                    fun spot(center: Float, start: Float, length: Int) = (center - start).coerceAtMost(length - Bubble.Least.toPx()).coerceAtLeast(Bubble.Least.toPx()) / length
+                    tip = if (left || right) TransformOrigin(if (left) 1f else 0f, spot(at.center.y, top, body.height)) else TransformOrigin(spot(at.center.x, x, body.width), if (above) 1f else 0f)
+                    body.place(x.roundToInt(), top.roundToInt())
                 }
             }
             .graphicsLayer {
                 val part = shown()
-                transformOrigin = TransformOrigin(tip.at, if (tip.atBottom) 1f else 0f)
+                transformOrigin = tip
                 scaleX = .5f + .5f * part
                 scaleY = .5f + .5f * part
                 alpha = (part * 1.6f).coerceIn(0f, 1f)
             }
             // As wide as its words, up to where Apple's wraps them.
-            .widthIn(240.dp, 288.dp)
+            .widthIn(240.dp + Bubble.Arrow * 2, 288.dp + Bubble.Arrow * 2)
             .width(IntrinsicSize.Max)
-            .card(tip, ios.card, ios.separator)
+            .card(Bubble(tip), ios.card, ios.separator)
             .semantics { paneTitle = title }
-            .padding(vertical = Tip.Height)
-            .padding(16.dp),
+            .padding(Bubble.Arrow + 16.dp),
     ) {
         Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 5.dp))
         if (message != null) Text(message, style = MaterialTheme.typography.bodyMedium, color = ios.secondary, modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 7.5.dp))
@@ -268,27 +278,57 @@ fun IosConfirm(open: Boolean, anchor: Anchor, title: String, message: String?, a
     }
 }
 
-/** A rounded card with Apple's little arrow at [at] of its width, on the side of the control. The other side keeps the same room. */
-private data class Tip(val at: Float, val atBottom: Boolean) : Shape {
+/** A rounded card with Apple's little arrow. Its [tip] lies on one of the four sides, and all sides keep the same room for it. */
+private data class Bubble(val tip: TransformOrigin) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline = with(density) {
-        val tall = Height.toPx()
-        val half = 13.dp.toPx()
-        val x = size.width * at
-        val edge = if (atBottom) size.height - tall else tall
-        val point = if (atBottom) size.height else 0f
-        val card = Path().apply { addRoundRect(RoundRect(0f, tall, size.width, size.height - tall, CornerRadius(34.dp.toPx()))) }
+        val card = Rect(Offset.Zero, size).deflate(Arrow.toPx())
+        val round = 34.dp.toPx()
+        val left = tip.pivotFractionX == 0f
+        val right = tip.pivotFractionX == 1f
+        val top = !left && !right && tip.pivotFractionY == 0f
+        val beside = left || right
+        val at = if (beside) size.height * tip.pivotFractionY else size.width * tip.pivotFractionX
+        /** A point of the arrow: [along] from its middle and [out] of the card. */
+        fun point(along: Float, out: Float): Offset {
+            val step = at + Foot.toPx() * along
+            val far = Arrow.toPx() * out
+            return if (left) Offset(card.left - far, step) else if (right) Offset(card.right + far, step) else Offset(step, if (top) card.top - far else card.bottom + far)
+        }
+        // The corner next to the arrow gets smaller when the arrow comes close to it.
+        val before = CornerRadius(minOf(round, at - Foot.toPx() - if (beside) card.top else card.left))
+        val after = CornerRadius(minOf(round, (if (beside) card.bottom else card.right) - at - Foot.toPx()))
+        val usual = CornerRadius(round)
+        val body = Path().apply {
+            addRoundRect(
+                RoundRect(
+                    card,
+                    topLeft = if (left || top) before else usual,
+                    topRight = if (right) before else if (top) after else usual,
+                    bottomRight = if (left || top) usual else after,
+                    bottomLeft = if (left) after else if (right || top) usual else before,
+                ),
+            )
+        }
         val arrow = Path().apply {
-            moveTo(x - half * 1.5f, edge)
-            quadraticTo(x - half * .9f, edge, x - half * .45f, edge + (point - edge) * .6f)
-            quadraticTo(x, point + (point - edge) * .12f, x + half * .45f, edge + (point - edge) * .6f)
-            quadraticTo(x + half * .9f, edge, x + half * 1.5f, edge)
+            fun curve(by: Offset, to: Offset) = quadraticTo(by.x, by.y, to.x, to.y)
+            point(-1f, 0f).let { moveTo(it.x, it.y) }
+            curve(point(-.6f, 0f), point(-.3f, .6f))
+            curve(point(0f, 1.12f), point(.3f, .6f))
+            curve(point(.6f, 0f), point(1f, 0f))
             close()
         }
-        Outline.Generic(Path().apply { op(card, arrow, PathOperation.Union) })
+        Outline.Generic(Path().apply { op(body, arrow, PathOperation.Union) })
     }
 
     companion object {
-        val Height = 13.dp
+        /** How far the arrow sticks out of the card. */
+        val Arrow = 13.dp
+
+        /** Half of its foot. */
+        private val Foot = 19.5.dp
+
+        /** From the end of a side, with the arrow's room, to the nearest place of the tip. */
+        val Least = Arrow + Foot + 8.dp
     }
 }
 

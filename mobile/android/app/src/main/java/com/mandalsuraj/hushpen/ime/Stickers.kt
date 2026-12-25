@@ -201,7 +201,7 @@ internal fun StickerPage(board: Board, model: KeyboardViewModel, modifier: Modif
         GridCells.Adaptive(76.dp),
         modifier.fillMaxWidth().edgeFade(scroll),
         state = scroll,
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+        contentPadding = PaddingValues(horizontal = board.metrics.edge, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
         flingBehavior = appleFling(),
@@ -209,8 +209,8 @@ internal fun StickerPage(board: Board, model: KeyboardViewModel, modifier: Modif
         item {
             Tile(board, "Add stickers", null, { model.addStickers() }) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(painterResource(R.drawable.f7_plus), contentDescription = null, tint = style.action, modifier = Modifier.size(26.dp))
-                    Text("Add", color = style.action, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp))
+                    Icon(painterResource(R.drawable.f7_plus), contentDescription = null, tint = style.tint, modifier = Modifier.size(26.dp))
+                    Text("Add", color = style.tint, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp))
                 }
             }
         }

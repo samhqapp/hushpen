@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -104,7 +105,7 @@ internal fun PanelArea(
 ) {
     val list = panel == Panel.Presets || panel == Panel.Language
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-        Column(Modifier.widthIn(max = if (list) ListWidth else Dp.Unspecified).fillMaxSize().padding(horizontal = 8.dp)) {
+        Column(Modifier.widthIn(max = if (list) ListWidth else Dp.Unspecified).fillMaxSize().padding(horizontal = board.metrics.edge)) {
             when (panel) {
                 Panel.Quick -> QuickPanel(board, model, prefs, state, drag, wide, show, run)
                 Panel.Clipboard -> ClipboardPanel(board, model, prefs, back) { show(Panel.None) }
@@ -124,13 +125,16 @@ private fun PanelHeader(board: Board, title: String, back: (() -> Unit)?, close:
             overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.Center).padding(horizontal = if (action == null) 48.dp else 92.dp),
         )
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-            if (back != null) RoundAction(board, "Back", R.drawable.f7_chevron_left, onClick = back)
+            if (back != null) RoundAction(board, "Back", R.drawable.f7_chevron_left, Modifier.offset(x = -Outward), back)
             Spacer(Modifier.weight(1f))
             action?.invoke(this)
-            RoundAction(board, "Back to the keys", R.drawable.f7_keyboard, onClick = close)
+            RoundAction(board, "Back to the keys", R.drawable.f7_keyboard, Modifier.offset(x = Outward), close)
         }
     }
 }
+
+/** The room for a finger beside the circle of a round button. Out by this much the circle itself ends on the panel's edge. */
+private val Outward = 8.dp
 
 @Composable
 internal fun Group(board: Board, content: @Composable ColumnScope.() -> Unit) {
@@ -253,7 +257,7 @@ private fun QuickPanel(
         }
         Group(board) {
             PressRow(board, "All Keyboard Settings", null, Role.Button, onClick = board.actions.openSettings) {
-                Icon(painterResource(R.drawable.f7_arrow_up_right), contentDescription = null, tint = board.style.controls.tertiary, modifier = Modifier.size(16.dp))
+                Icon(painterResource(R.drawable.f7_arrow_up_right_bold), contentDescription = null, tint = board.style.controls.tertiary, modifier = Modifier.size(15.dp))
             }
         }
     }
@@ -289,8 +293,8 @@ private fun <T> PickList(board: Board, items: List<T>, id: (T) -> String, name: 
             Column(Modifier.clip(RoundedCornerShape(top, top, bottom, bottom)).background(colors.item)) {
                 PressRow(board, name(item), if (id(item) == chosen) "Selected" else "Not selected", Role.RadioButton, onClick = { pick(item) }) {
                     Icon(
-                        painterResource(R.drawable.f7_checkmark_alt), contentDescription = null, tint = colors.tint,
-                        modifier = Modifier.size(20.dp).alpha(if (id(item) == chosen) 1f else 0f),
+                        painterResource(R.drawable.f7_checkmark_bold), contentDescription = null, tint = colors.tint,
+                        modifier = Modifier.size(19.dp).alpha(if (id(item) == chosen) 1f else 0f),
                     )
                 }
                 if (index < items.lastIndex) RowLine()
@@ -347,7 +351,7 @@ private fun ClipboardPanel(board: Board, model: KeyboardViewModel, prefs: Keyboa
         }.distinctUntilChanged().filter { it }.collect { hub.more() }
     }
     PanelHeader(board, "Clipboard", back, close) {
-        if (clips.any { !it.pinned }) RoundAction(board, "Delete every clip that is not pinned", R.drawable.f7_trash, onClick = hub::clear)
+        if (clips.any { !it.pinned }) RoundAction(board, "Delete every clip that is not pinned", R.drawable.f7_trash, Modifier.offset(x = Outward), hub::clear)
     }
     if (!prefs.clipboard) {
         Group(board) {
@@ -449,7 +453,7 @@ private fun ClipCard(board: Board, model: KeyboardViewModel, clip: Clip, chosen:
                 )
             }
             if (clip.pinned) {
-                Icon(painterResource(R.drawable.f7_pin_fill), contentDescription = null, tint = style.action, modifier = Modifier.align(Alignment.TopEnd).padding(7.dp).size(14.dp))
+                Icon(painterResource(R.drawable.f7_pin_fill), contentDescription = null, tint = style.tint, modifier = Modifier.align(Alignment.TopEnd).padding(7.dp).size(14.dp))
             }
         }
     }
@@ -457,7 +461,7 @@ private fun ClipCard(board: Board, model: KeyboardViewModel, clip: Clip, chosen:
 
 @Composable
 private fun RowScope.ClipAction(board: Board, icon: Int, label: String, onClick: () -> Unit) {
-    val red = label == "Delete"
+    val color = if (label == "Delete") board.style.error else board.style.tint
     Column(
         Modifier
             .weight(1f)
@@ -470,7 +474,7 @@ private fun RowScope.ClipAction(board: Board, icon: Int, label: String, onClick:
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(painterResource(icon), contentDescription = null, tint = if (red) board.style.error else board.style.action, modifier = Modifier.size(22.dp))
-        Text(label, color = if (red) board.style.error else board.style.action, fontSize = 13.sp, modifier = Modifier.padding(top = 3.dp))
+        Icon(painterResource(icon), contentDescription = null, tint = color, modifier = Modifier.size(22.dp))
+        Text(label, color = color, fontSize = 13.sp, modifier = Modifier.padding(top = 3.dp))
     }
 }

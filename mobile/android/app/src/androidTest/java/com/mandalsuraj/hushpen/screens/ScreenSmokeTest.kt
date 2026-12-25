@@ -65,15 +65,21 @@ class ScreenSmokeTest {
     private fun shows(text: String) = compose.waitUntil("\"$text\" is on the page", 10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     private fun gone(text: String) = compose.waitUntil("\"$text\" is gone", 10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty() }
     private fun back() = compose.onNodeWithContentDescription("Back").performClick()
-    private fun search() = compose.onNode(hasText("Search") and SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText))
+    private val field = hasText("Search") and SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText)
+    private fun search() = compose.onNode(field)
     private fun insets(view: View) = checkNotNull(ViewCompat.getRootWindowInsets(view))
+    private fun barEnd() = with(compose.density) { BarRow.toPx() } + compose.runOnIdle {
+        insets(compose.activity.window.decorView).getInsets(WindowInsetsCompat.Type.statusBars()).top
+    }
 
-    /** Scrolls to a row, and on until the tab bar that floats over the end of the page does not cover it. Returns once the row stands still. */
+    /** Scrolls to a row, and on until no bar covers it: a covered row takes no tap. Returns once the row stands still. */
     private fun reach(title: String): SemanticsNodeInteraction {
         val row = row(title).performScrollTo()
         fun place() = row.fetchSemanticsNode().boundsInRoot
-        val covered = place().bottom - tab("Home").fetchSemanticsNode().boundsInRoot.top
-        if (covered > 0) compose.onNode(hasScrollAction() and hasAnyDescendant(hasText(title))).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, covered) }
+        val top = compose.onAllNodes(field).fetchSemanticsNodes().firstOrNull()?.boundsInRoot?.bottom ?: barEnd()
+        val bottom = tab("Home").fetchSemanticsNode().boundsInRoot.top
+        val covered = (place().bottom - bottom).coerceAtLeast(0f) + (place().top - top).coerceAtMost(0f)
+        if (covered != 0f) compose.onNode(hasScrollAction() and hasAnyDescendant(hasText(title))).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, covered) }
         compose.waitUntil("\"$title\" stands still", 10_000) {
             val before = place()
             SystemClock.sleep(150)
@@ -87,9 +93,7 @@ class ScreenSmokeTest {
         tab("Settings").performClick()
         shows("Keep History")
         val inPage = isFocused() and !SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
-        val top = with(compose.density) { BarRow.toPx() } + compose.runOnIdle {
-            insets(compose.activity.window.decorView).getInsets(WindowInsetsCompat.Type.statusBars()).top
-        }
+        val top = barEnd()
         val bottom = tab("Home").fetchSemanticsNode().boundsInRoot.top
         val seen = mutableSetOf<Int>()
         try {

@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -42,6 +43,7 @@ internal class KeyboardStyle(
     val hint: Color,
     /** How much of the label's color the second sign of an iPad key has. */
     val sign: Float,
+    /** The blue of a filled key or pill, and what stands on it. Blue icons and words have the [tint]. */
     val action: Color,
     val onAction: Color,
     val error: Color,
@@ -54,13 +56,14 @@ internal class KeyboardStyle(
     val tabIcon: Color,
     val otherTab: Color,
     val field: Color,
-    /** The microphone of the voice key and the voice pill: once the speech model is ready, and until then. */
-    val voice: Color,
+    /** The microphone of the voice key and the voice pill until the speech model is ready. */
     val waiting: Color,
     val shimmer: Color,
     /** Switches, segments and grouped rows inside the keyboard. */
     val controls: IosColors,
 ) {
+    val tint = controls.tint
+
     /** The title over a group of emoji, the same in Light and Dark. */
     val title = Color(0xFFA5A6A9)
 
@@ -87,7 +90,6 @@ internal class KeyboardStyle(
             tabIcon = Color(0xFF000000),
             otherTab = Color(0xFF6C6D70),
             field = Color(0xFFEFF0F5),
-            voice = Color(0xFF007AFF),
             waiting = Color(0xFF8E8E93),
             shimmer = Color(0xCCFFFFFF),
             controls = IosColors.Light.copy(page = Color(0xFFE2E3E8)),
@@ -114,8 +116,6 @@ internal class KeyboardStyle(
             tabIcon = Color(0xFFA0A0A2),
             otherTab = Color(0xFF69696A),
             field = Color(0xFF3B3B3C),
-            // Apple's blue for Dark with more contrast. The usual one is hard to see on a gray key.
-            voice = Color(0xFF409CFF),
             waiting = Color(0xFF98989D),
             shimmer = Color(0xCCFFFFFF),
             controls = IosColors.Dark.copy(
@@ -160,13 +160,13 @@ internal enum class KeyScreen {
     }
 }
 
-/** The sizes of what stands on the keys, at Apple's own row height. On an iPad only the comma and the period have the size of a [symbol]. */
+/** The sizes of what stands on the keys, at Apple's own row height. A small [letter] is set bigger than a [capital], a digit or a sign. */
 @Immutable
-internal class KeyLabels(val letter: Float, val symbol: Float, val word: Float, val icon: Float, val hint: Float) {
+internal class KeyLabels(val letter: Float, val capital: Float, val word: Float, val icon: Float, val hint: Float) {
     companion object {
-        val Phone = KeyLabels(letter = 25f, symbol = 22f, word = 18f, icon = 22.5f, hint = 10f)
-        val Tablet = KeyLabels(letter = 22f, symbol = 20f, word = 15f, icon = 26f, hint = 12f)
-        val Wide = KeyLabels(letter = 26f, symbol = 30f, word = 19f, icon = 27f, hint = 15f)
+        val Phone = KeyLabels(letter = 24f, capital = 21f, word = 17f, icon = 22.5f, hint = 10f)
+        val Tablet = KeyLabels(letter = 21f, capital = 20f, word = 15f, icon = 26f, hint = 12f)
+        val Wide = KeyLabels(letter = 25f, capital = 25f, word = 19f, icon = 27f, hint = 15f)
     }
 }
 
@@ -181,10 +181,13 @@ internal class PadPlaces(
     /** The same two for the comma and the period. Their signs are as big and as dark as they are. */
     val stop: Float,
     val stopSign: Float,
+    val stopSize: Float,
+    /** The room beside the row under the emoji. */
+    val categories: PaddingValues,
 ) {
     companion object {
-        val Tablet = PadPlaces(DpSize(7.dp, 5.dp), letter = 9f, sign = 19f, stop = 10.5f, stopSign = 27f)
-        val Wide = PadPlaces(DpSize(10.dp, 9.dp), letter = 15f, sign = 25f, stop = 16.5f, stopSign = 36f)
+        val Tablet = PadPlaces(DpSize(7.dp, 5.dp), 9f, 19f, stop = 10.5f, stopSign = 27f, stopSize = 20f, PaddingValues(start = 2.5.dp, end = 12.dp))
+        val Wide = PadPlaces(DpSize(10.dp, 9.dp), 15f, 25f, stop = 16.5f, stopSign = 36f, stopSize = 30f, PaddingValues(start = 16.dp, end = 27.dp))
     }
 }
 
@@ -206,11 +209,19 @@ internal data class KeyMetrics(
     val rowHeight get() = row.dp
     private val scale get() = row / base
     private val half get() = 1 + (scale - 1) / 2
-    val letterSize get() = (labels.letter * scale).sp
-    val symbolSize get() = (labels.symbol * scale).sp
     val wordSize get() = (labels.word * half).sp
     val iconSize get() = (labels.icon * half).dp
     val hintSize get() = (labels.hint * half).sp
+
+    /** The outer edge of the first and the last key of a row. What stands over or in the place of the keys ends there too. */
+    val edge get() = side + gap / 2
+
+    /** The line on which the letters, digits and signs of a phone stand, over the lower edge of their key. */
+    val baseline get() = (rowHeight - rowGap) / 2 - line(6.7f)
+
+    /** The size of a letter, a digit or a sign on its key. */
+    fun size(text: String) = scaled(if (text[0].isLowerCase()) labels.letter else labels.capital)
+    fun scaled(size: Float) = (size * scale).sp
 
     /** A line of [pad] at this row height. */
     fun line(at: Float) = (at * scale).dp

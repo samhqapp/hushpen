@@ -733,7 +733,10 @@ class KeyboardSmokeTest {
             "pizza".forEach { click("$it") }
             touch(reveal("pizza"), 0)
             expectText(scenario, "😀🍕")
-            click("Close the search")
+            click("Clear the search")
+            reveal("Search Emoji")
+            assertEquals("An empty search has nothing to clear.", null, find("Clear the search"))
+            click("Emoji")
             click("Letters")
             click("h")
             expectText(scenario, "😀🍕h")

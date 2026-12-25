@@ -55,6 +55,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -63,10 +65,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -84,6 +90,7 @@ import androidx.compose.ui.zIndex
 import com.mandalsuraj.hushpen.R
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 /** What the app's frame leaves a page. */
@@ -148,7 +155,7 @@ fun ListScreen(
     val scroll = rememberScrollState()
     val band = rememberOverscrollEffect()
     val usual = LocalBringIntoViewSpec.current
-    val list = remember(scroll, band) { PageList(scroll, scroll.interactionSource, band as? BandEffect, { scroll.value }) { scroll.scrollTo(0) } }
+    val list = remember(scroll, band) { PageList(scroll, scroll.interactionSource, band as? BandEffect, { scroll.value }) { if (it) scroll.animateScrollTo(0) else scroll.scrollTo(0) } }
     Page(title, above, subtitle, onBack, null, actions, search, empty, list) { padding, head ->
         Column(Modifier.fillMaxSize().imePadding().verticalScroll(scroll, band, flingBehavior = appleFling()).padding(padding)) {
             head()
@@ -172,7 +179,9 @@ fun LazyListScreen(
 ) {
     val band = rememberOverscrollEffect()
     val list = remember(state, band) {
-        PageList(state, state.interactionSource, band as? BandEffect, { if (state.firstVisibleItemIndex > 0) Int.MAX_VALUE else state.firstVisibleItemScrollOffset }) { state.scrollToItem(0) }
+        PageList(state, state.interactionSource, band as? BandEffect, { if (state.firstVisibleItemIndex > 0) Int.MAX_VALUE else state.firstVisibleItemScrollOffset }) {
+            if (it) state.animateScrollToItem(0) else state.scrollToItem(0)
+        }
     }
     Page(title, null, null, onBack, leading, actions, search, empty, list) { padding, head ->
         LazyColumn(Modifier.fillMaxSize().imePadding(), state, padding, flingBehavior = appleFling(), overscrollEffect = band) {
@@ -182,8 +191,8 @@ fun LazyListScreen(
     }
 }
 
-/** What a page's bar needs to know of the list under it. [offset] is how far the list went from its top, in pixels. */
-private class PageList(val scroll: ScrollableState, val drags: InteractionSource, val band: BandEffect?, val offset: () -> Int, val toTop: suspend () -> Unit)
+/** What a page's bar needs to know of the list under it. [offset] is how far the list went from its top, in pixels. [toTop] can move there or be there at once. */
+private class PageList(val scroll: ScrollableState, val drags: InteractionSource, val band: BandEffect?, val offset: () -> Int, val toTop: suspend (moves: Boolean) -> Unit)
 
 /** A page whose content scrolls by itself, such as a web view. Its title stays small and in the bar. */
 @Composable
@@ -258,7 +267,7 @@ private fun Page(
     val barred by remember { derivedStateOf { part < 1f } }
     val under by remember(density, tall, list) { derivedStateOf { list.offset() > with(density) { (tall - 8.dp).coerceAtLeast(0.dp).toPx() } } }
     // The page shows nothing until 10 below the bar, or below a field that stays there. While the large title is up there is nothing to hide.
-    val fade by remember(density, bar, row, tall, stays, list) {
+    val fade = remember(density, bar, row, tall, stays, list) {
         derivedStateOf {
             val sweep = if (tall == 0.dp) 1f else with(density) { ((list.offset() - (tall - EdgeDepth).toPx()) / EdgeDepth.toPx()).coerceIn(0f, 1f) }
             bar + lerp(lerp(row - EdgeDepth, if (stays) BarRoom * 2 else row, sweep), row, part)
@@ -273,12 +282,16 @@ private fun Page(
         alpha = (1f - 3f * part).coerceAtLeast(0f)
         compositingStrategy = CompositingStrategy.ModulateAlpha
     }
+    val cover = LocalTabCover.current
+    LaunchedEffect(cover, list, onBack == null) {
+        // Each on its own: a finger that stops one move ends only that one.
+        if (onBack == null) snapshotFlow { cover.again }.drop(1).collect { launch { list.toTop(true) } }
+    }
     Box(Modifier.fillMaxSize().background(LocalIos.current.page)) {
         // Over the list, but before it for the Tab key.
         if (barred && above == null) PageBar(title, subtitle, frame.pane || subtitle != null || under, Modifier.zIndex(1f).padding(top = bar).then(fades), leading ?: onBack?.let { { BackButton(it) } }, actions)
         if (search != null) {
             val scope = rememberCoroutineScope()
-            val cover = LocalTabCover.current
             val hides = open && frame.capsule > 0.dp
             DisposableEffect(hides) {
                 if (hides) cover.searches++
@@ -286,7 +299,7 @@ private fun Page(
             }
             fun ask(query: String) {
                 search.onQuery(query)
-                scope.launch { list.toTop() }
+                scope.launch { list.toTop(false) }
             }
             Box(Modifier.zIndex(1f)) {
                 SearchBar(
@@ -309,7 +322,7 @@ private fun Page(
             }
         }
         Box(
-            Modifier.fillMaxSize().edgeFade(list.scroll, start = { fade }, end = bottom).layout { page, room ->
+            Modifier.fillMaxSize().edgeFade(list.scroll, start = { fade.value }, end = bottom).deafWhereHidden(fade, bottom).layout { page, room ->
                 val up = rise().roundToInt()
                 val shown = page.measure(room.copy(minHeight = room.minHeight + up, maxHeight = room.maxHeight + up))
                 layout(shown.width, shown.height - up) { shown.place(0, -up) }
@@ -327,6 +340,15 @@ private fun Page(
             Modifier.fillMaxSize().padding(top = bar + if (open) BarRoom else row + tall + if (search == null) 0.dp else SearchRoom).windowInsetsPadding(keyboard.union(WindowInsets(bottom = bottom))),
             Alignment.Center,
         ) { EmptyText(empty) }
+    }
+}
+
+/** A row that is hidden under a bar takes no tap. A finger that starts there can still scroll the page. */
+private fun Modifier.deafWhereHidden(top: State<Dp>, bottom: Dp) = pointerInput(top, bottom) {
+    awaitPointerEventScope {
+        while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach {
+            if (it.changedToDown() && (it.position.y < top.value.toPx() || it.position.y >= size.height - bottom.toPx())) it.consume()
+        }
     }
 }
 
@@ -436,9 +458,9 @@ fun noResults(query: String) = Empty(R.drawable.f7_search, "No Results for \"${q
 @Composable
 fun EmptyText(empty: Empty, modifier: Modifier = Modifier) {
     val ios = LocalIos.current
-    Column(modifier.fillMaxWidth().padding(horizontal = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(painterResource(empty.icon), contentDescription = null, tint = ios.secondary, modifier = Modifier.size(56.dp))
-        Text(empty.title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp))
-        Text(empty.text, style = MaterialTheme.typography.bodyMedium, color = ios.secondary, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
+    Column(modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(painterResource(empty.icon), contentDescription = null, tint = ios.secondary, modifier = Modifier.size(47.dp))
+        Text(empty.title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 18.5.dp))
+        Text(empty.text, fontSize = 20.sp, lineHeight = 25.sp, color = ios.secondary, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 3.5.dp))
     }
 }

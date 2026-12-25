@@ -14,9 +14,11 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -55,12 +57,14 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import com.mandalsuraj.hushpen.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -191,7 +195,7 @@ internal fun KeyArea(
             PadRows(board, model, state, prefs, enterKey, more, flip, voice, emoji)
             return@Column
         }
-        if (prefs.numberRow) KeyRow { KeyboardLayout.NumberRow.forEach { CharKey(board, it, metrics.symbolSize) } }
+        if (prefs.numberRow) KeyRow { KeyboardLayout.NumberRow.forEach { CharKey(board, it) } }
         if (state.symbols) SymbolRows(board, prefs.numberRow, more, flip) else LetterRows(board, model, state, prefs)
         KeyRow {
             SymbolsKey(board, model, state, 1.25f)
@@ -205,12 +209,11 @@ internal fun KeyArea(
 
 @Composable
 private fun ColumnScope.LetterRows(board: Board, model: KeyboardViewModel, state: KeyboardState, prefs: KeyboardPrefs) {
-    val size = board.metrics.letterSize
     val upper = state.shift || state.capsLock
     val rows = KeyboardLayout.letters(prefs.layout).rows
     val digits = prefs.numberHints && !prefs.numberRow
     KeyRow {
-        rows[0].forEachIndexed { index, key -> CharKey(board, key, size, upper, hint = KeyboardLayout.hint(0, index, digits, prefs.symbolHints)) }
+        rows[0].forEachIndexed { index, key -> CharKey(board, key, upper, hint = KeyboardLayout.hint(0, index, digits, prefs.symbolHints)) }
     }
     KeyRow {
         // The outer letters also take the half key of empty board beside them.
@@ -218,26 +221,25 @@ private fun ColumnScope.LetterRows(board: Board, model: KeyboardViewModel, state
         rows[1].forEachIndexed { index, key ->
             val lead = if (index == 0) pad else 0f
             val trail = if (index == rows[1].lastIndex) pad else 0f
-            CharKey(board, key, size, upper, 1f + lead + trail, lead, trail, KeyboardLayout.hint(1, index, digits, prefs.symbolHints))
+            CharKey(board, key, upper, 1f + lead + trail, lead, trail, KeyboardLayout.hint(1, index, digits, prefs.symbolHints))
         }
     }
     KeyRow {
         ShiftKey(board, model, state, 1.5f, SIDE_KEY_SPACE)
-        rows[2].forEachIndexed { index, key -> CharKey(board, key, size, upper, hint = KeyboardLayout.hint(2, index, digits, prefs.symbolHints)) }
+        rows[2].forEachIndexed { index, key -> CharKey(board, key, upper, hint = KeyboardLayout.hint(2, index, digits, prefs.symbolHints)) }
         BackspaceKey(board)
     }
 }
 
 @Composable
 private fun ColumnScope.SymbolRows(board: Board, numberRow: Boolean, more: Boolean, flip: () -> Unit) {
-    val size = board.metrics.symbolSize
     val first = if (numberRow) KeyboardLayout.More[if (more) 1 else 0] else if (more) KeyboardLayout.More[0] else KeyboardLayout.Numbers[0]
     val second = if (more && !numberRow) KeyboardLayout.More[1] else KeyboardLayout.Numbers[1]
-    KeyRow { first.forEach { CharKey(board, KeyText(it), size) } }
-    KeyRow { second.forEach { CharKey(board, KeyText(it), size) } }
+    KeyRow { first.forEach { CharKey(board, KeyText(it)) } }
+    KeyRow { second.forEach { CharKey(board, KeyText(it)) } }
     KeyRow {
         MoreKey(board, more, flip, 1.5f, SIDE_KEY_SPACE)
-        KeyboardLayout.Numbers[2].forEach { CharKey(board, KeyText(it), size, weight = 1.4f) }
+        KeyboardLayout.Numbers[2].forEach { CharKey(board, KeyText(it), weight = 1.4f) }
         BackspaceKey(board)
     }
 }
@@ -255,7 +257,7 @@ private fun ColumnScope.PadRows(
     val keys: @Composable RowScope.(PadRow) -> Unit = { row -> row.keys.forEachIndexed { index, key -> PadChar(board, key, upper, row.signs.getOrNull(index)) } }
     if (prefs.numberRow) KeyRow { KeyboardLayout.NumberRow.forEach { PadChar(board, it, upper, null, 1.25f) } }
     KeyRow {
-        PadTap(board, "Tab", R.drawable.f7_arrow_right_to_line, 1.25f, left) { board.actions.pad(PadKey.Tab) }
+        PadTap(board, "Tab", R.drawable.tab_arrow, 1.25f, left) { board.actions.pad(PadKey.Tab) }
         keys(rows[0])
         BackspaceKey(board, 1.25f, 0f, corner = right)
     }
@@ -299,14 +301,22 @@ private fun RowScope.ShiftKey(board: Board, model: KeyboardViewModel, state: Key
 @Composable
 private fun RowScope.MoreKey(board: Board, more: Boolean, flip: () -> Unit, weight: Float, trail: Float = 0f, corner: Alignment? = null) =
     TapKey(board, if (more) "Symbols" else "More symbols", weight, flip, trail, corner = corner) {
-        KeyLabel(if (more) "123" else "#+=", board.style.label, board.metrics.wordSize)
+        // Both are smaller than the word in the bottom row of a phone, as Apple's are.
+        if (corner == null) KeyLabel(if (more) "123" else "#+=", board.style.label, board.metrics.wordSize * if (more) .91f else .78f, raised = true)
+        else CornerWord(board, if (more) "123" else "#+=", if (more) 1f else .92f)
     }
 
 @Composable
 private fun RowScope.SymbolsKey(board: Board, model: KeyboardViewModel, state: KeyboardState, weight: Float, corner: Alignment? = null) =
     TapKey(board, if (state.symbols) "Letters" else "Symbols", weight, model::symbols, onTyped = model::letters, corner = corner) {
-        KeyLabel(if (state.symbols) "ABC" else if (corner == null) "123" else ".?123", board.style.label, board.metrics.wordSize)
+        if (corner == null) KeyLabel(if (state.symbols) "ABC" else "123", board.style.label, board.metrics.wordSize)
+        else CornerWord(board, if (state.symbols) "ABC" else ".?123")
     }
+
+/** A word in the corner of an iPad's key, set a little wider and lower than the font would. */
+@Composable
+private fun CornerWord(board: Board, text: String, part: Float = 1f) =
+    KeyLabel(text, board.style.label, board.metrics.wordSize * part, Modifier.offset(y = 1.dp), spacing = .03.em)
 
 /** Shift and delete are a little narrower than their cell, as Apple's are. */
 private const val SIDE_KEY_SPACE = .1875f
@@ -316,25 +326,41 @@ private fun ColumnScope.KeyRow(content: @Composable RowScope.() -> Unit) {
     Row(Modifier.weight(1f).fillMaxWidth(), content = content)
 }
 
+/** The font's own forms for signs beside capitals: the middle of `+`, `(` or `-` is the middle of a capital. */
+private val Raised = TextStyle(fontFeatureSettings = "case")
+
+/** [raised] sets a sign as Apple's iPhone does, which leaves only the colon low. An iPad raises none. */
 @Composable
-internal fun KeyLabel(text: String, color: Color, size: TextUnit, modifier: Modifier = Modifier) {
+internal fun KeyLabel(text: String, color: Color, size: TextUnit, modifier: Modifier = Modifier, raised: Boolean = false, spacing: TextUnit = TextUnit.Unspecified) {
     Text(
-        text,
+        // The font's bar is far taller than Apple's. This letter is a bar as high as a capital.
+        if (text == "|") "\u01C0" else text,
         modifier,
         color = color,
         fontSize = size,
         lineHeight = size,
+        letterSpacing = spacing,
         fontWeight = FontWeight.Normal,
         maxLines = 1,
         softWrap = false,
         overflow = TextOverflow.Clip,
+        style = if (raised && text != ":") LocalTextStyle.current.merge(Raised) else LocalTextStyle.current,
     )
 }
 
 @Composable
 internal fun KeyIcon(board: Board, icon: Int, tint: Color, size: Dp = board.metrics.iconSize) {
-    Icon(painterResource(icon), contentDescription = null, tint = tint, modifier = Modifier.ink(icon).size(size))
+    val shown = Thin[icon].takeIf { board.metrics.pad != null } ?: icon
+    Icon(painterResource(shown), contentDescription = null, tint = tint, modifier = Modifier.ink(icon).size(size))
 }
+
+/** The lines on an iPad's keys are thinner than on a phone's. */
+private val Thin = mapOf(
+    R.drawable.f7_shift to R.drawable.f7_shift_light,
+    R.drawable.f7_delete_left to R.drawable.f7_delete_left_light,
+    R.drawable.f7_return to R.drawable.f7_return_light,
+    R.drawable.f7_arrow_uturn_left to R.drawable.f7_arrow_uturn_left_light,
+)
 
 /** Takes the empty edge of an icon's box out of the layout: in the corner of an iPad key stands the ink itself. A centered icon stays where it is. */
 internal fun Modifier.ink(icon: Int) = layout { measurable, constraints ->
@@ -347,15 +373,16 @@ internal fun Modifier.ink(icon: Int) = layout { measurable, constraints ->
 
 /** The empty edge inside an icon's box, beside the ink and under it, as parts of the box. Read from the paths of the icons. */
 private fun emptyEdge(icon: Int) = when (icon) {
-    R.drawable.f7_arrow_right_to_line -> Offset(.131f, .181f)
+    R.drawable.tab_arrow -> Offset(.066f, .177f)
     R.drawable.f7_arrow_uturn_left, R.drawable.f7_arrow_uturn_right, R.drawable.f7_search -> Offset(.105f, .106f)
-    R.drawable.f7_capslock, R.drawable.f7_capslock_fill, R.drawable.f7_smiley, R.drawable.f7_smiley_fill -> Offset(.066f, .067f)
+    R.drawable.f7_capslock, R.drawable.f7_capslock_fill -> Offset(.066f, .067f)
+    R.drawable.ms_mood, R.drawable.ms_mood_fill -> Offset(.104f, .104f)
     R.drawable.f7_mic_fill -> Offset(.215f, .066f)
     R.drawable.f7_keyboard_chevron_compact_down -> Offset(0f, .082f)
     R.drawable.f7_arrow_right -> Offset(.111f, .183f)
     R.drawable.f7_arrow_up -> Offset(.183f, .105f)
     R.drawable.f7_chevron_left, R.drawable.f7_chevron_right -> Offset(.295f, .136f)
-    R.drawable.f7_checkmark_alt -> Offset(.171f, .253f)
+    R.drawable.f7_checkmark -> Offset(.138f, .142f)
     // Shift, delete and return.
     else -> Offset(.052f, .114f)
 }
@@ -472,9 +499,10 @@ internal fun RowScope.KeyCell(
 
 @Composable
 private fun RowScope.CharKey(
-    board: Board, key: KeyText, size: TextUnit, upper: Boolean = false, weight: Float = 1f, lead: Float = 0f, trail: Float = 0f, hint: String? = null,
+    board: Board, key: KeyText, upper: Boolean = false, weight: Float = 1f, lead: Float = 0f, trail: Float = 0f, hint: String? = null,
 ) {
     val style = board.style
+    val metrics = board.metrics
     val text = if (upper) key.high else key.low
     KeyCell(
         board,
@@ -490,8 +518,10 @@ private fun RowScope.CharKey(
         },
         track = { touch, id -> trackChar(board, touch, id, key, hint) },
     ) {
-        KeyLabel(text, style.label, size)
-        if (hint != null) KeyLabel(hint, style.hint, board.metrics.hintSize, Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = 4.dp))
+        // Apple sets these three a little under the line of the others.
+        val line = if (text in ".,_") metrics.baseline - metrics.line(3f) else metrics.baseline
+        KeyLabel(text, style.label, metrics.size(text), Modifier.onLine(line, above = false), raised = true)
+        if (hint != null) KeyLabel(hint, style.hint, metrics.hintSize, Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = 4.dp))
     }
 }
 
@@ -512,7 +542,11 @@ private fun RowScope.PadChar(board: Board, key: KeyText, upper: Boolean, sign: S
             board.actions.type(board.text(key))
         },
         track = { touch, id -> trackChar(board, touch, id, key, null, pull) },
-    ) { if (pull == null) KeyLabel(text, style.label, board.metrics.letterSize) else PadLabels(board, text, key in KeyboardLayout.PadStops, pull) }
+    ) {
+        // Alone on its key a sign is bigger than a letter, and both stand a little under the middle.
+        if (pull == null) KeyLabel(text, style.label, board.metrics.size(text) * if (text[0].isLetterOrDigit()) 1f else 1.2f, Modifier.padding(top = 2.dp))
+        else PadLabels(board, text, key in KeyboardLayout.PadStops, pull)
+    }
 }
 
 /** The letter below and its sign above. The further the key is pulled down, the more the sign takes the letter's place. */
@@ -521,8 +555,8 @@ private fun PadLabels(board: Board, text: String, stop: Boolean, pull: Pull) {
     val style = board.style
     val metrics = board.metrics
     val places = metrics.pad ?: return
-    val size = if (stop) metrics.symbolSize else metrics.letterSize
-    val small = if (stop) metrics.symbolSize else metrics.hintSize
+    val size = if (stop) metrics.scaled(places.stopSize) else metrics.size(text)
+    val small = if (stop) size else metrics.hintSize
     val line = metrics.line(if (stop) places.stopSign else places.sign)
     KeyLabel(
         text, style.label, size,
@@ -539,7 +573,7 @@ private fun PadLabels(board: Board, text: String, stop: Boolean, pull: Pull) {
             val middle = line.toPx() - small.toPx() * .36f
             val rest = if (stop) 1f else style.sign
             alpha = rest + (1f - rest) * pull.part
-            scaleX = 1f + (metrics.letterSize.value / small.value - 1f) * pull.part
+            scaleX = 1f + (metrics.size(pull.sign).value / small.value - 1f) * pull.part
             scaleY = scaleX
             translationY = pull.part * (this.size.height / 2 - middle)
             transformOrigin = TransformOrigin(.5f, middle / this.size.height)
@@ -658,7 +692,8 @@ private fun RowScope.EmojiKey(board: Board, weight: Float, open: () -> Unit, men
                 }
             }
         },
-    ) { KeyIcon(board, if (board.style.dark) R.drawable.f7_smiley_fill else R.drawable.f7_smiley, board.style.label) }
+        // This icon has more empty room around its ring than the others.
+    ) { KeyIcon(board, if (board.style.dark) R.drawable.ms_mood_fill else R.drawable.ms_mood, board.style.label, board.metrics.iconSize * 1.09f) }
 }
 
 @Composable
