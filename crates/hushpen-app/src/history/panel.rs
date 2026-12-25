@@ -229,6 +229,7 @@ pub(super) fn engine_name(key: &str) -> String {
     match key {
         "kokoro" => "Kokoro",
         "phonon" => "Phonon",
+        "neutts" => "NeuTTS",
         "system" => "System voice",
         "chatterbox-turbo" => "Chatterbox Turbo",
         "chatterbox-nano" => "Chatterbox Nano",

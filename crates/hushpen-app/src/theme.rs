@@ -308,6 +308,8 @@ pub mod size {
     pub const QUEUE_RING: f32 = 24.0;
     /// The text to read aloud: about seven lines before it scrolls.
     pub const TEXT_AREA_HEIGHT: f32 = 132.0;
+    /// The words in the recording of a voice: about three lines, all that 8 seconds hold.
+    pub const WORDS_AREA_HEIGHT: f32 = 72.0;
     /// The progress bar of a file in the Manual queue, and the percent and time left after it.
     pub const QUEUE_PROGRESS_WIDTH: f32 = 120.0;
     pub const QUEUE_STATUS_WIDTH: f32 = 96.0;

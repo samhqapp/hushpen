@@ -54,7 +54,8 @@ pub fn matches(row: &Row, query: &str) -> bool {
 }
 
 impl Models {
-    /// Builds the search field of the title row. It needs a window, so the caller attaches it.
+    /// Builds the search field of the title row and the field of the access sheet. They need a
+    /// window, so the caller attaches them.
     pub fn attach_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let field = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         cx.subscribe_in(&field, window, |this, input, event: &InputEvent, _, cx| {
@@ -67,6 +68,7 @@ impl Models {
         self.search.field = Some(field);
         self.search.clear = Some(cx.focus_handle().tab_stop(true));
         self.search.benchmarks = Some(cx.focus_handle().tab_stop(true));
+        self.attach_access(window, cx);
     }
 
     /// Shares the scroll position of the content pane, so a new query starts at the top.

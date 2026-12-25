@@ -7,10 +7,11 @@
 //! it. A worker crash or hang ends the chunk in a `SPEECH_*` error, never a wait without end.
 
 use crate::worker_bin::worker_path;
+use hushpen_core::catalog::ModelEntry;
 use hushpen_core::error;
 use hushpen_core::threads::auto_threads;
 use hushpen_core::tts_protocol::TtsEngine;
-use hushpen_core::{kokoro, phonon};
+use hushpen_core::{kokoro, neutts, phonon};
 use hushpen_engine::{
     ChildSpec, EngineLog, Failure, Timing, TtsClient, TtsJobHandle, TtsOutcome, TtsReply, TtsSpec,
     TtsStatus, TtsWork,
@@ -18,10 +19,13 @@ use hushpen_engine::{
 use hushpen_speech::{Pcm, SpeechEngine, SpeechError, Voice, VoiceQuality};
 use hushpen_store::data_dir::DataDir;
 use hushpen_store::model_files;
+use hushpen_store::voices::Library;
 use serde_json::{Map, Value};
 use std::ffi::OsString;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::Duration;
 
 /// The longest wait for the next piece of audio: a cold model load and one long sentence on a
@@ -33,16 +37,18 @@ const PIECE_TIMEOUT: Duration = Duration::from_secs(30);
 pub enum VoiceModel {
     Kokoro,
     Phonon,
+    NeuTts,
 }
 
 impl VoiceModel {
-    pub const ALL: [Self; 2] = [Self::Kokoro, Self::Phonon];
+    pub const ALL: [Self; 3] = [Self::Kokoro, Self::Phonon, Self::NeuTts];
 
     /// The catalog id, also the model's folder in `models/tts/`.
     pub fn id(self) -> &'static str {
         match self {
             Self::Kokoro => kokoro::MODEL_ID,
             Self::Phonon => phonon::MODEL_ID,
+            Self::NeuTts => neutts::MODEL_ID,
         }
     }
 
@@ -50,6 +56,7 @@ impl VoiceModel {
         match self {
             Self::Kokoro => "Kokoro",
             Self::Phonon => "Phonon",
+            Self::NeuTts => "NeuTTS",
         }
     }
 
@@ -62,10 +69,12 @@ impl VoiceModel {
         match self {
             Self::Kokoro => TtsEngine::Kokoro,
             Self::Phonon => TtsEngine::Phonon,
+            Self::NeuTts => TtsEngine::NeuTts,
         }
     }
 
-    fn voices(self) -> Vec<Voice> {
+    /// The voices that come with the model and can speak with the parts that are downloaded.
+    fn voices(self, models_dir: &Path) -> Vec<Voice> {
         let voice = |id: &str, name: String, language: &str| Voice {
             id: id.to_owned(),
             name,
@@ -81,12 +90,23 @@ impl VoiceModel {
                 .iter()
                 .map(|each| voice(each.id, each.name.to_owned(), each.language()))
                 .collect(),
+            Self::NeuTts => {
+                let japanese = extras(models_dir).contains(&neutts::JAPANESE_ID);
+                neutts::VOICES
+                    .iter()
+                    .filter(|each| japanese || each.language != "ja")
+                    .map(|each| voice(each.id, each.name.to_owned(), each.language))
+                    .collect()
+            }
         }
     }
 }
 
 struct State {
     client: Option<TtsClient>,
+    /// The add-ons of NeuTTS that were there when the worker started. Its library looks for them
+    /// only as it loads, so the worker starts again when they change.
+    extras: Vec<&'static str>,
     /// The load the running worker was last given. `None` after a failed one, so the next read
     /// asks for the model again.
     applied: Option<TtsSpec>,
@@ -96,6 +116,8 @@ struct State {
 
 pub struct TtsHost {
     models_dir: PathBuf,
+    /// The voices the user made.
+    library: Library,
     log_path: PathBuf,
     program: PathBuf,
     state: Arc<Mutex<State>>,
@@ -116,11 +138,13 @@ impl TtsHost {
     pub(crate) fn with_program(data: &DataDir, program: PathBuf) -> Self {
         Self {
             models_dir: data.tts_models_dir(),
+            library: Library::new(data.voices_dir()),
             log_path: data.tts_log_path(),
             program,
             state: Arc::new(Mutex::new(State {
                 local_models_allowed: true,
                 client: None,
+                extras: Vec::new(),
                 applied: None,
                 idle_secs: hushpen_core::tts_protocol::DEFAULT_IDLE_SECS,
             })),
@@ -201,6 +225,16 @@ impl TtsHost {
             ));
         }
         wanted.idle_secs = state.idle_secs;
+        if model == VoiceModel::NeuTts {
+            let extras = extras(&self.models_dir);
+            if state.extras != extras {
+                state.extras = extras;
+                state.applied = None;
+                if let Some(client) = state.client.take() {
+                    std::thread::spawn(move || client.shutdown());
+                }
+            }
+        }
         let client = state
             .client
             .get_or_insert_with(|| self.start_client())
@@ -264,7 +298,7 @@ impl SpeechEngine for ModelVoice {
         if !downloaded(&self.host.models_dir, self.model) {
             return Err(not_installed(&self.host.models_dir, self.model));
         }
-        Ok(self.model.voices())
+        Ok(self.model.voices(&self.host.models_dir))
     }
 
     fn speak(&self, text: &str, voice: Option<&str>, speed: f32) -> Result<Pcm, SpeechError> {
@@ -289,7 +323,7 @@ impl SpeechEngine for ModelVoice {
     ) -> Result<(), SpeechError> {
         let job = self.host.client(self.model)?.run(TtsWork {
             text: text.to_owned(),
-            voice: voice.map(str::to_owned),
+            voice: voice.map(|id| self.worker_voice(id)),
             speed,
         });
         loop {
@@ -320,6 +354,87 @@ impl SpeechEngine for ModelVoice {
                 }
             }
         }
+    }
+}
+
+impl ModelVoice {
+    /// What the worker takes for voice `id`: the folder of a voice the user made, else the id.
+    fn worker_voice(&self, id: &str) -> String {
+        if self.model == VoiceModel::NeuTts
+            && neutts::find_voice(id).is_none()
+            && let Some(folder) = self.host.library.folder(id)
+        {
+            return folder.to_string_lossy().into_owned();
+        }
+        id.to_owned()
+    }
+}
+
+/// The ids of the downloaded add-ons of NeuTTS.
+fn extras(models_dir: &Path) -> Vec<&'static str> {
+    let extras = hushpen_core::catalog::embedded().voice_extras.iter();
+    extras
+        .filter(|entry| entry_ready(models_dir, entry))
+        .map(|entry| entry.id.as_str())
+        .collect()
+}
+
+/// The longest a voice takes to be made on a slow computer, with room to spare.
+const MAKE_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// Makes the voice of the recording in `folder` in a worker process of its own, so the encoder's
+/// memory is free again after. Returns the library's warnings ([`neutts::warning`]) or why there
+/// is no voice. Blocks for some seconds.
+pub fn make_voice(models_dir: &Path, folder: &Path) -> Result<u32, String> {
+    let program = worker_path("hushpen-tts", "HUSHPEN_TTS_BIN");
+    make_voice_with(&program, models_dir, folder, MAKE_TIMEOUT)
+}
+
+fn make_voice_with(
+    program: &Path,
+    models_dir: &Path,
+    folder: &Path,
+    timeout: Duration,
+) -> Result<u32, String> {
+    let model = models_dir.join(neutts::MODEL_ID);
+    let mut command = Command::new(program);
+    command
+        .arg("--make-voice")
+        .arg(&model)
+        .arg(model.join(neutts::ENCODER_FILE))
+        .arg(folder)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        // CREATE_NO_WINDOW: a worker of the windowless app opens no console window.
+        use std::os::windows::process::CommandExt as _;
+        command.creation_flags(0x0800_0000);
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("the voice worker did not start: {error}"))?;
+    let (send, answer) = mpsc::channel();
+    if let Some(mut output) = child.stdout.take() {
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            let _ = output.read_to_string(&mut text);
+            let _ = send.send(text);
+        });
+    }
+    let answer = answer.recv_timeout(timeout);
+    // After an answer the process is ending by itself; without one it is stuck.
+    if answer.is_err() {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+    let answer = answer.map_err(|_| "the voice worker did not answer in time".to_owned())?;
+    let last = answer.lines().last().unwrap_or_default();
+    match (last.strip_prefix("done "), last.strip_prefix("error ")) {
+        (Some(warnings), _) => Ok(warnings.trim().parse().unwrap_or(0)),
+        (_, Some(why)) => Err(why.to_owned()),
+        _ => Err("the voice worker stopped early".to_owned()),
     }
 }
 
@@ -361,10 +476,13 @@ fn speech_error(failure: &Failure) -> SpeechError {
 
 /// Whether every file of `model` is there with a matching `.verified` stamp.
 pub fn downloaded(models_dir: &Path, model: VoiceModel) -> bool {
-    let dir = models_dir.join(model.id());
-    let Some(entry) = hushpen_core::catalog::embedded().voice(model.id()) else {
-        return false;
-    };
+    hushpen_core::catalog::embedded()
+        .voice(model.id())
+        .is_some_and(|entry| entry_ready(models_dir, entry))
+}
+
+fn entry_ready(models_dir: &Path, entry: &ModelEntry) -> bool {
+    let dir = models_dir.join(entry.voice_folder());
     entry.files.iter().all(|file| {
         model_files::check(&dir.join(&file.file), file.bytes, &file.sha256)
             == model_files::Check::Ready
@@ -412,6 +530,61 @@ mod tests {
             model_files::write_stamp(&path, &file.sha256).unwrap();
         }
         dir
+    }
+
+    #[test]
+    fn japanese_voices_need_their_dictionary_and_an_own_voice_is_its_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let data = DataDir::open(root.path()).unwrap();
+        let dir = stamped_model(&data.tts_models_dir(), VoiceModel::NeuTts);
+        let host = host(&data);
+        let japanese = || {
+            let voices = host.engine(VoiceModel::NeuTts).voices().unwrap();
+            voices.iter().any(|voice| voice.language == "ja")
+        };
+        assert!(!japanese());
+        let entry = hushpen_core::catalog::embedded()
+            .voice_extra(neutts::JAPANESE_ID)
+            .unwrap();
+        for file in &entry.files {
+            let path = dir.join(&file.file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let file_on_disk = std::fs::File::create(&path).unwrap();
+            file_on_disk.set_len(file.bytes).unwrap();
+            model_files::write_stamp(&path, &file.sha256).unwrap();
+        }
+        assert!(japanese());
+
+        let voice = ModelVoice {
+            host: Arc::clone(&host),
+            model: VoiceModel::NeuTts,
+        };
+        assert_eq!(voice.worker_voice("amelia"), "amelia");
+        let own = data.voices_dir().join("v12");
+        assert_eq!(voice.worker_voice("v12"), own.to_string_lossy());
+        assert_eq!(voice.worker_voice("../v12"), "../v12", "never a path");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_voice_maker_gives_warnings_or_a_reason_and_never_hangs() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let run = |name: &str, body: &str, timeout: Duration| {
+            let program = dir.path().join(name);
+            std::fs::write(&program, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            make_voice_with(&program, dir.path(), dir.path(), timeout)
+        };
+        let long = Duration::from_secs(20);
+        assert_eq!(run("good", "echo 'done 17'", long), Ok(17));
+        assert_eq!(
+            run("bad", "echo 'error too short'; exit 1", long),
+            Err("too short".into())
+        );
+        assert!(run("dies", "exit 9", long).unwrap_err().contains("early"));
+        let stuck = run("stuck", "exec sleep 30", Duration::from_millis(200));
+        assert!(stuck.unwrap_err().contains("in time"));
     }
 
     #[test]
