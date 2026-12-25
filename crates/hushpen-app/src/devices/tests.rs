@@ -31,7 +31,7 @@ fn rig(cx: &mut TestAppContext) -> (tempfile::TempDir, Rc<Storage>, Entity<Devic
     (dir, storage, devices.unwrap())
 }
 
-fn host(id: &str, os: Os) -> RemoteDevice {
+pub(crate) fn host(id: &str, os: Os) -> RemoteDevice {
     RemoteDevice {
         device: Device {
             id: id.into(),
@@ -485,9 +485,27 @@ fn an_empty_list_shows_add_without_a_pointer(cx: &mut TestAppContext) {
             .unwrap()
     });
     frame(cx, &view);
+    let help = |cx: &mut TestAppContext| {
+        cx.update_window(view.handle, |_, window, _| {
+            window
+                .find("devices.speech.empty")
+                .label()
+                .map(str::to_owned)
+        })
+        .unwrap()
+        .unwrap()
+    };
+    assert!(help(cx).contains("+ Add"));
     click(cx, &view, "devices.device.this-computer.add");
     assert!(present(cx, &view, "devices.speech.this-computer"));
     assert!(!present(cx, &view, "devices.device.this-computer.add"));
+
+    // With local models off no row can fill the list, so its text names no such button.
+    view.devices
+        .update(cx, |state, cx| state.set_no_local(true, cx).unwrap());
+    frame(cx, &view);
+    assert!(!present(cx, &view, "devices.device.this-computer.add"));
+    assert!(!help(cx).contains("+ Add"));
 }
 
 #[gpui_kit::test]
@@ -1243,7 +1261,15 @@ fn endpoint_sheet_saves_edits_and_removes_both_routes(cx: &mut TestAppContext) {
     click(cx, &view, "devices.endpoint.provider");
     click(cx, &view, "devices.endpoint.provider.claude");
     click(cx, &view, "devices.endpoint.speech.enabled");
-    assert!(present(cx, &view, "devices.endpoint.roles.help"));
+    let help = |cx: &mut TestAppContext| {
+        view.devices.read_with(cx, |state, _| {
+            endpoint::roles_help(state.endpoint.as_ref().unwrap()).unwrap()
+        })
+    };
+    assert!(help(cx).contains("speech-to-text"));
+    click(cx, &view, "devices.endpoint.cleanup.enabled");
+    assert!(help(cx).contains("at least one"), "why Save is gray");
+    click(cx, &view, "devices.endpoint.cleanup.enabled");
     click(cx, &view, "devices.endpoint.save");
     assert!(
         present(cx, &view, "devices.sheet.notice"),

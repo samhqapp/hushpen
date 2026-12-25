@@ -173,6 +173,18 @@ impl Devices {
         }
     }
 
+    /// Whether a device under Your devices has + Add for the empty list of `kind`.
+    fn can_fill(&self, kind: ModelKind) -> bool {
+        let remote = &self.settings;
+        let device = |device: &RemoteDevice| device.device.serves.contains(kind);
+        remote.enabled
+            && (self.serves(THIS_COMPUTER).contains(kind)
+                || remote.devices.iter().any(device)
+                || remote.endpoints.iter().any(|e| e.serves.contains(kind))
+                || (kind == ModelKind::Cleanup
+                    && self.setting(super::KEEP_ONLINE) == Some(json!(true))))
+    }
+
     fn route_ids(&self, kind: ModelKind) -> &[String] {
         match kind {
             ModelKind::Speech => &self.settings.routes.speech,
@@ -374,10 +386,15 @@ fn route_section(
         .filter_map(|id| route_row(palette, devices, state, kind, key, &route, id, cx))
         .collect();
     if rows.is_empty() {
+        let help = if state.can_fill(kind) {
+            "No device runs this. Click + Add on a device below, or drag the device here."
+        } else {
+            "No device runs this. Add a device or an API service below."
+        };
         rows.push(ui::notice_row(
             palette,
             hook::id("devices", &format!("{key}.empty")),
-            "No device runs this. Click + Add on a device below, or drag the device here.".into(),
+            help.into(),
             Notice::Info,
             None,
         ));
