@@ -5,9 +5,14 @@ use super::{Page, audio, cleanup, notice_of, open_devices, rows_of, settings_id}
 use crate::dictation::Dictation;
 use crate::settings::search::RowId;
 use crate::settings::{Settings, slots};
+use crate::theme::{size, space};
 use crate::ui::{self, Kind};
 use crate::views::View;
-use gpui_kit::{AnyElement, App, Entity, IntoElement as _};
+use gpui_kit::{
+    AnyElement, App, Entity, FontWeight, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    div, px,
+};
 
 /// The last entry of the speech model menu, which opens Models. No model has this id.
 const MORE: &str = "more";
@@ -30,13 +35,24 @@ pub(crate) fn quick(
     if let Some(message) = settings.read(cx).notice.clone() {
         rows.push(notice_of(&page, "quick.notice", message));
     }
-    ui::titled_section(
-        page.palette,
-        settings_id("quick.heading"),
-        "Quick settings",
-        ui::group(settings_id("quick"), page.palette, rows),
-        None,
-    )
+    const TITLE: &str = "Quick settings";
+    // The type of Home's own Recent title, not the larger one of the Settings pages.
+    let title = ui::secondary(page.palette)
+        .id(settings_id("quick.heading"))
+        .test_support()
+        .role(Role::Heading)
+        .aria_label(TITLE)
+        .px(px(size::ROW_PADDING))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(TITLE);
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(space::XS + space::XXS))
+        .w_full()
+        .child(title)
+        .child(ui::group(settings_id("quick"), page.palette, rows))
+        .into_any_element()
 }
 
 /// The downloaded speech models of this computer, or the page to go to when there is no choice.
