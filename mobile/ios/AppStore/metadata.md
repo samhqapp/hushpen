@@ -50,7 +50,7 @@ PRIVACY
 
 DICTATE IN ANY APP
 - A full keyboard with a microphone button above the keys: Messages, Notes, Mail, and other apps that use the system keyboard.
-- Hushpen records only after you tap the microphone. The keyboard itself never records and has no network code.
+- Hushpen records only after you tap the microphone. The keyboard itself never records. It uses the internet only for GIF search, and only after you turn GIF search on.
 - Undo the last insertion with one tap.
 - A Live Activity and the Dynamic Island show that Hushpen is listening while you use another app.
 
@@ -62,17 +62,19 @@ SPEECH MODELS
 - Whisper Large v3 Turbo Q5 (574 MB): other languages, such as Hindi.
 - Whisper Small Q5 (190 MB): many languages.
 - Whisper Base Q5 (60 MB): the smallest, for older or slower devices.
-Hushpen lists only the models that fit the memory of your device. Each model is checked against a fixed checksum after it downloads.
+Hushpen lists only the models that fit the memory of your device. Each model is checked against a fixed checksum after it downloads. You can delete a model at any time.
 
 TEXT CLEANUP
-Rules on the device remove filler words, fix capitals and spacing, and turn spoken punctuation into punctuation marks. You can also turn on cleanup with a model: Apple's on-device system model where the device has it, or a downloaded cleanup model (484 MB, on devices with 4 GB of memory or more). Cleanup with a model is off until you turn it on.
+Rules on the device remove filler words, fix capitals and spacing, and turn spoken punctuation into punctuation marks. You can also turn on cleanup with a model: Apple's on-device AI model where the device has it, or a downloaded cleanup model (484 MB, on devices with 4 GB of memory or more). Cleanup with a model is off until you turn it on.
 
 ABOUT FULL ACCESS
-The keyboard asks for Full Access for one reason: to receive the text Hushpen makes and put it in the app you are typing in. The keyboard has no network code. Full Access never sends what you type anywhere.
+The keyboard asks for Full Access for one reason: to receive the text Hushpen makes and put it in the app you are typing in. Hushpen never sends what you type in an app anywhere. GIF search is off until you turn it on. Then it sends the words you type in the GIF search field to KLIPY, a GIF service.
 
 Hushpen needs iOS 26 or later and 60 to 939 MB of storage for a speech model. Questions, bugs, and ideas: hushpen.samhq.app/support
 Source code: github.com/samhqapp/hushpen
 ```
+
+The keyboard has GIF search only when the build has a key for it (`HUSHPEN_KLIPY_KEY`). For a build without the key, take the sentences about GIF search out of the description and the review notes.
 
 ## Version fields
 
@@ -101,8 +103,9 @@ Copyright: `2026 Suraj Mandal`
 - Primary: Productivity. Secondary: Utilities.
 - Price: Free. No in-app purchases. No subscriptions.
 - Availability: all territories. Platforms: iPhone and iPad.
-- Content rights: the app contains no third-party content. It uses open-source
-  libraries and models under their licenses (listed in Settings, Open-source licenses).
+- Content rights: the app uses open-source libraries and models under their licenses
+  (listed in Settings > Advanced > Open-source licenses). With a GIF key the keyboard also
+  shows GIFs from KLIPY, which is third-party content. Without one there is none.
 
 ## Age rating
 
@@ -128,9 +131,12 @@ Answer every question None or No. The result is 4+.
 
 Answer: Data Not Collected. Tracking: No.
 
+Check this answer before the upload of a build with a GIF key. When a person turns GIF search on, KLIPY gets the search words, the network address and which GIFs the person looks at, and may use them for ads. That can mean another answer here, and in the age rating (Advertising, user-generated content).
+
 - No account, analytics, advertising, or crash-reporting SDK is in the app, the keyboard, or the widget.
 - Audio, text, and settings stay on the device. The keyboard and the app share dictated text only through the App Group `group.com.mandalsuraj.hushpen`.
-- The only internet use is the download of a speech, cleanup or voice model from huggingface.co when the user taps Download. Hushpen sends no identifier or content in it. Like any file host, the server sees the request address.
+- The app uses the internet only to download a speech, cleanup, speaker or voice model when the user taps Download. Hushpen sends no identifier or content in it. Like any file host, the server sees the request address.
+- The keyboard uses the internet only for GIF search, in a build with a GIF key and after the user turned it on.
 - The privacy manifest `Shared/PrivacyInfo.xcprivacy` declares no tracking, no collected data types, and the required-reason APIs.
 - Export compliance: the app bundles the Noise protocol (ChaCha20-Poly1305, X25519, BLAKE2s) in its shared library, though no iOS feature uses it, so the Info.plist leaves out `ITSAppUsesNonExemptEncryption` and App Store Connect asks the export compliance questions for each build. The owner answers them.
 
@@ -146,21 +152,21 @@ Notes (4000):
 Hushpen is a free, open source dictation app. There is no account or login. All speech recognition runs on the device. Source: https://github.com/samhqapp/hushpen
 
 To review the main feature (about 3 minutes):
-1. Open Hushpen. On Home, under Finish setup, tap Speech model, then tap the download button for "Whisper Base Q5" (60 MB). Wait until it shows "In use".
+1. Open Hushpen. The first pages explain the setup. Tap Get Started, then Not Now on each page, then Done. On Home, under Finish setup, tap Speech model, then tap the download button for "Whisper Base Q5" (60 MB). Wait until it shows "In use".
 2. On Home, tap Microphone, Allow.
 3. Open Settings > General > Keyboard > Keyboards > Add New Keyboard > Hushpen. Then tap Hushpen in the list and turn on Allow Full Access.
 4. Open Notes or Messages and tap a text field. Hold the globe key and choose Hushpen.
-5. Tap the microphone button above the keys. The keyboard cannot record, so it opens Hushpen, which shows "Swipe back to your app and speak." over a short swipe demo.
+5. Tap the microphone button above the keys. The keyboard cannot record, so it opens Hushpen, which shows "Go back and keep talking" over a short swipe demo.
 6. Swipe right on the bar at the bottom of the screen (or tap the back-to-app link in the status bar) to return to Notes. Speak a sentence, then tap the check mark in the pill above the keys. The text appears at the cursor by itself. The undo button in the pill removes it.
 
-Why Full Access: the keyboard extension can only read the text that the app made through the App Group container (group.com.mandalsuraj.hushpen) with Full Access. The keyboard has no network code, no microphone access, and no analytics.
+Why Full Access: the keyboard extension can only read the text that the app made through the App Group container (group.com.mandalsuraj.hushpen) with Full Access. The keyboard has no microphone access and no analytics. It uses the network only for GIF search (KLIPY), which is off until the user turns it on.
 
 Permissions:
 - Microphone: records speech after the user taps the microphone button. Audio is deleted after the text is made.
 - Background audio: lets a recording continue after the user returns to the app they were typing in. A Live Activity shows the state. Read Aloud also goes on in the background until the text ends.
-- Internet: only to download the speech, cleanup or voice model the user picks, from huggingface.co. The file is checked against a fixed SHA-256 checksum.
+- Internet: the app uses it only to download the speech, cleanup, speaker or voice model the user picks. Each file is checked against a fixed SHA-256 checksum. The keyboard uses it only for GIF search, after the user turns it on.
 
-Optional features that need other hardware (you can skip them): Cleanup with the Apple system model needs a device that supports it and is off by default (Settings > Use Text Cleanup).
+Optional features that need other hardware (you can skip them): Cleanup with Apple's on-device AI model needs a device that supports it and is off by default (Settings > Use Text Cleanup).
 
 Encryption: the app's shared library contains the Noise protocol (standard ChaCha20-Poly1305, X25519, BLAKE2s), but no feature of the iOS app uses it. Downloads use HTTPS.
 ```

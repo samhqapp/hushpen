@@ -112,17 +112,12 @@ struct DictationScreen: View {
                 action("Close", symbol: "xmark", id: "dictation.close", prominent: true, action: close)
             } else {
                 action("Close", symbol: "xmark", id: "dictation.close", action: close)
-                if microphoneDenied { action("Open Settings", symbol: "gear", id: "dictation.settings", prominent: true, action: openSettings) }
+                if microphoneDenied { action("Open Settings", symbol: "gear", id: "dictation.settings", prominent: true, action: openSystemSettings) }
             }
         }
     }
 
     private var microphoneDenied: Bool { AVAudioApplication.shared.recordPermission == .denied }
-
-    private func openSettings() {
-        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
-        UIApplication.shared.open(url)
-    }
 
     private func copy() {
         UIPasteboard.general.string = model.result

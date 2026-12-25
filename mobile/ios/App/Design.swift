@@ -47,16 +47,77 @@ struct ReadyMark: View {
     }
 }
 
+/// A message with this text gets a button that opens the switch it is about.
+let microphoneOffNotice = "Allow the microphone in Settings."
+
+/// The page of Hushpen in the Settings app.
+@MainActor func openSystemSettings() {
+    guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+    UIApplication.shared.open(url)
+}
+
 /// One line of help or trouble at the top of a list.
 struct NoticeRow: View {
     let text: String
+    /// Takes the message away. Nil where it goes by itself.
+    var close: (() -> Void)?
 
     var body: some View {
-        Label {
-            Text(text).font(.subheadline)
-        } icon: {
-            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+        HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 0) {
+                Label {
+                    Text(text).font(.subheadline)
+                } icon: {
+                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+                }
+                if text == microphoneOffNotice {
+                    Button(action: openSystemSettings) { Text("Open Settings").font(.subheadline.weight(.semibold)).frame(minHeight: 44).contentShape(Rectangle()) }
+                        .buttonStyle(.borderless)
+                }
+            }
+            if let close {
+                Spacer(minLength: 0)
+                GlyphButton(symbol: "xmark", label: "Close message", size: 15, color: .secondary, action: close)
+                    .padding(.vertical, -12).padding(.trailing, -14)
+            }
         }
+    }
+}
+
+/// The label of a button or link that opens a page: a card with a title, a quiet reading and a chevron.
+struct CardRow: View {
+    let title: String
+    let symbol: String
+    var detail: String?
+    var value = ""
+
+    var body: some View {
+        HStack {
+            RowTitle(title: title, symbol: symbol, detail: detail)
+            Spacer(minLength: 8)
+            Text(value).foregroundStyle(.secondary)
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color(.tertiaryLabel)).accessibilityHidden(true)
+        }
+        .card()
+        .contentShape(Rectangle())
+    }
+}
+
+/// For a page without dictations: how to make the first one.
+@MainActor var howToDictate: String {
+    "To dictate, tap a text field in any app, hold the globe key and choose Hushpen. Then tap the blue microphone button above the keys. Your dictations stay on this \(deviceKind)."
+}
+
+/// The same as a card, with the button that opens a text field in Hushpen once everything is set up.
+struct FirstDictation: View {
+    let practice: (() -> Void)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(howToDictate).font(.subheadline).foregroundStyle(.secondary)
+            if let practice { Button("Try Dictation", action: practice).buttonStyle(.glassProminent) }
+        }
+        .card()
     }
 }
 

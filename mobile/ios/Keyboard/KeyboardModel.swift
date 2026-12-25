@@ -232,6 +232,7 @@ final class KeyboardModel {
     func cancel() { controller?.cancel() }
     func stop() { controller?.stop() }
     func explainAccess() { controller?.explainAccess() }
+    func retry() { controller?.retry() }
     func startInPlace(orOpen open: @escaping (URL) -> Void) { controller?.startInPlace(orOpen: open) }
     func copy() { controller?.copyRescuedText() }
     func dismiss() { controller?.dismissFailure() }

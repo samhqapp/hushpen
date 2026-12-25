@@ -417,7 +417,7 @@ struct ReadAloudScreen: View {
 
     private func detail(_ entry: VoiceModel) -> String {
         guard model.downloading == entry.id else { return sizeLabel(entry.bytes) }
-        if model.verifying { return "Checking the file" }
+        if model.verifying { return "Verifying the file" }
         return model.total > 0 ? "Downloading \(sizeLabel(model.progress)) of \(sizeLabel(model.total))" : "Downloading"
     }
 

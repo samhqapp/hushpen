@@ -14,36 +14,38 @@ struct QuickSettingsScreen: View {
     @AppStorage(NotesModel.findNotesKey) private var findNotes = true
     @Environment(\.dismiss) private var dismiss
 
+    private static let columns = [GridItem(.adaptive(minimum: 150), spacing: 12)]
+
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
+                    Button(action: showModels) { CardRow(title: "Speech model", symbol: "waveform", value: speechName ?? "Download") }
+                        .buttonStyle(CardPress())
+                        .accessibilityIdentifier("quick.models")
+                    LazyVGrid(columns: Self.columns, spacing: 12) {
                         Tile(title: "Text Cleanup", symbol: "sparkles", id: "cleanup", isOn: Binding(get: { settings.cleanupEnabled }, set: { on in Task { await settings.setCleanup(on) } }))
                             .disabled(settings.busy)
-                        Tile(title: "Find Notes", symbol: "note.text", id: "findNotes", isOn: $findNotes)
+                        Tile(title: "Save Spoken Notes", symbol: "note.text", id: "findNotes", isOn: $findNotes)
+                    }
+                    if !settings.notice.isEmpty { NoticeRow(text: settings.notice) { settings.notice = "" }.card() }
+                    ReadyPicker().card()
+                    if !onboarding.fullAccess {
+                        Button(action: onboarding.openSettings) {
+                            CardRow(title: "Allow Full Access", symbol: "lock.open", detail: "The switches below work after you allow it for the Hushpen keyboard.")
+                        }
+                        .buttonStyle(CardPress())
+                        .accessibilityIdentifier("quick.fullAccess")
+                    }
+                    LazyVGrid(columns: Self.columns, spacing: 12) {
                         Tile(title: "Suggestions", symbol: "text.bubble", id: "suggestions", isOn: $suggestions)
                         Tile(title: "Auto-Correction", symbol: "textformat.abc.dottedunderline", id: "correction", isOn: $correction)
                         // An iPad has no motor.
                         if UIDevice.current.userInterfaceIdiom == .phone {
                             Tile(title: "Vibration", symbol: "iphone.radiowaves.left.and.right", id: "haptics", isOn: $haptics)
                         }
-                        Tile(title: "Left-Handed", symbol: "hand.point.left", id: "leftHanded", isOn: $leftHanded)
+                        Tile(title: "Left-handed keyboard", symbol: "hand.point.left", id: "leftHanded", isOn: $leftHanded)
                     }
-                    ReadyPicker().card()
-                    Button(action: showModels) {
-                        HStack {
-                            RowTitle(title: "Speech model", symbol: "waveform")
-                            Spacer(minLength: 8)
-                            Text(speechName ?? "Get").foregroundStyle(.secondary)
-                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color(.tertiaryLabel)).accessibilityHidden(true)
-                        }
-                        .card()
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(CardPress())
-                    .accessibilityIdentifier("quick.models")
-                    if !settings.notice.isEmpty { NoticeRow(text: settings.notice).card() }
                 }
                 .padding(16)
             }
@@ -79,7 +81,8 @@ private struct Tile: View {
                     Text(isOn ? "On" : "Off").font(.subheadline).foregroundStyle(Color.secondary)
                 }
             }
-            .card()
+            // As tall as its neighbor when only one of the titles takes two lines.
+            .card(fill: true)
             .contentShape(Rectangle())
         }
         .buttonStyle(CardPress())
@@ -107,7 +110,7 @@ struct ReadyPicker: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .accessibilityIdentifier("settings.ready")
-            Text("After a dictation, the next one starts from the keyboard without opening Hushpen. Typing with the Hushpen keyboard or dictating starts the time again. The orange dot stays on until the time is over. Nothing is recorded while it waits.")
+            Text("After a dictation, the next one starts from the keyboard without opening Hushpen. Typing with the Hushpen keyboard or dictating starts the time again. The orange dot stays on until the time is over. Nothing is recorded while it waits. Choose Off to turn the waiting microphone off now.")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }

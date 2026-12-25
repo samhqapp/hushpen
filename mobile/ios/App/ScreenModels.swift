@@ -33,10 +33,7 @@ final class OnboardingModel {
         refresh()
     }
 
-    func openSettings() {
-        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
-        UIApplication.shared.open(url)
-    }
+    func openSettings() { openSystemSettings() }
 }
 
 @Observable @MainActor
@@ -54,7 +51,12 @@ final class ModelsModel {
     var notice = ""
     @ObservationIgnored var changed: () -> Void = {}
 
-    init(repository: PhoneRepository) { self.repository = repository }
+    init(repository: PhoneRepository) {
+        self.repository = repository
+        if repository.settingsDamaged {
+            notice = "The settings file was damaged. Hushpen kept it under another name and started with the default settings. Choose your speech model again in Models."
+        }
+    }
 
     var speechReady: Bool { models.contains { $0.id == selectedModel && $0.status == .ready } }
 
