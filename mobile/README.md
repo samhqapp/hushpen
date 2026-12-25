@@ -61,8 +61,7 @@ export ANDROID_HOME=/Volumes/External1TB/Data/Library/Android/sdk
 export HUSHPEN_MOBILE_CORE=/Volumes/External1TB/data/_custom/droid/hushpen/target/macos-arm64/mobile
 export HUSHPEN_ANDROID_BUILD_DIR="${AGENT_DATA_DIR:-/Volumes/External1TB/data/_custom/droid}/hushpen/android-build"
 cd mobile/android
-./gradlew testDebugUnitTest assembleDebug
-./gradlew connectedDebugAndroidTest
+./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest
 ```
 
 Gradle output and the project cache use `HUSHPEN_ANDROID_BUILD_DIR`. Keep
@@ -92,13 +91,13 @@ it stays off until the user turns it on. KLIPY does not allow keeping its
 pictures: they stay in memory and go when the keyboard closes. Only a GIF that
 is sent becomes a file, for ten minutes, because the other app reads it there.
 
-For instrumentation, install the debug APK before staging fixtures with
-`adb shell run-as com.mandalsuraj.hushpen`. Put the spoken WAV at
-`files/ime-test.wav` and the pinned Whisper Base Q5 file at
-`files/hushpen/models/whisper/ggml-base-q5_1.bin`. Tests verify the model
-through Rust. They enable and select the IME, drive default keyboard controls,
-run real speech, and check undo and input changes.
-The WAV hook exists only in debug builds.
+`mobile/android/device_tests.sh <ggml-base-q5_1.bin>` runs every device test on
+the running emulator. It installs the debug app new and adds the pinned Whisper
+Base Q5 model and the spoken clip from the engine's fixtures. Tests verify the
+model through Rust. They enable and select the IME, drive default keyboard
+controls, run real speech, and check undo and input changes. The app reads the
+clip in place of the microphone, only in debug builds. To run the tests on
+GitHub on Android 10 and Android 17, dispatch `ci.yml` with `suite=android`.
 
 `PhoneModelsTest` checks the physical-RAM catalog without extra model fixtures.
 Its cleanup, Turbo load, and selection-restart tests require

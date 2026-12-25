@@ -163,6 +163,22 @@ fn the_other_suites_skip_the_updater_job_and_the_updater_skips_theirs() {
     ));
 }
 
+#[test]
+fn ci_yml_has_an_android_suite_that_runs_the_device_tests_and_no_desktop_build() {
+    let text = source(workflows_dir().join("ci.yml"));
+    assert!(text.contains("- android"));
+    assert!(text.contains("inputs.suite != 'updater' && inputs.suite != 'android'"));
+    let android = job(&text, "android");
+    for step in [
+        "inputs.suite == 'android'",
+        "mobile/build-core.sh android",
+        "for api in 29 37.0",
+        "mobile/android/device_tests.sh",
+    ] {
+        assert!(android.contains(step), "{step} missing");
+    }
+}
+
 fn release_yml() -> String {
     source(workflows_dir().join("release.yml"))
 }
