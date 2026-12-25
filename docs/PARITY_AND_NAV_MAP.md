@@ -227,7 +227,7 @@ computer the count starts at the main window on Home, on a phone at the Home tab
 | Choose the AI cleanup model after that | **3 more → 2 more**: the AI model menu is on the same page | 2 more: Models, the model | 2 more: Models, the model |
 | Change a shortcut | 3 and the keys: Settings, Shortcuts, the field | Does not apply | Does not apply |
 | Change the microphone | 4: Settings, Audio, Microphone, the device | Does not apply | Does not apply |
-| Pair a phone with a computer | First time **4 → 3**: Devices, Add Device, Pair. Later 3. | Not possible | **5 → 6**: Settings, Advanced, Remote Devices, Code, Address, Pair |
+| Pair a phone with a computer | No page. The command `hushpen-host pair` shows the code. | Not possible | **5 → 6**: Settings, Advanced, Remote Devices, Code, Address, Pair |
 | Open the page for a missing permission | 2: Settings, Permissions. From a notice **2 → 1**: Open Permissions. | 1 from Home. During a dictation **not possible → 1**: Open Settings. | 1 from Home. 2 from the keyboard, the button stays for 12 seconds. |
 | Turn the keyboard on | Does not apply | 1 on Home, then about 4 in iOS Settings | 6, most of them in Android's own pages |
 | Export or share one transcript | 4 and the save dialog: History, the row, Export, the format | 3: History, the card, Share. No file formats. | 3: History, the entry, Share |
@@ -305,9 +305,8 @@ macOS, Windows and Linux have the same screens. A row names the system where it 
 | Model details | Models > the (i) button | Description, languages, accuracy, speed, compression, memory, size, license, status, source, folder, checksum, Delete, Done |
 | Devices | Sidebar > Devices | Use models on other devices, Do not load models on this computer, the order for speech and for cleanup, Your devices with Add API Service and Add Device, Cleanup options, AI cleanup (where it runs) |
 | Right-click menus in Devices | Right-click a row | Move, add to or remove from a list, Details, Share, Forget |
-| Add a Device > Nearby | Devices > Add Device, or Models > Device > Add Device | Phones found, Search Again, QR code, 8-digit code, then the number to compare, Cancel, Pair |
-| Add a Device > Remote | The same sheet, second tab | Search, machines with Set Up, a field for another machine, six setup steps |
-| Add a Device > Online cleanup | The same sheet, third tab | Service, Address, Model, API key, free models, Cancel, Add |
+| Add a Device > Remote | Devices > Add Device, or Models > Device > Add Device | Search, machines with Set Up, a field for another machine, six setup steps |
+| Add a Device > Online cleanup | The same sheet, second tab | Service, Address, Model, API key, free models, Cancel, Add |
 | Add or Edit API Service | Devices > Add API Service, or Details of a service | Provider, Name, Base URL, API key, Load Model List, Speech-to-text, Text cleanup, Remove, Cancel, Save |
 | Device details | Devices > the (i) button of a device | In memory, Run on, Threads, Keep the speech model loaded, When the model is not used, Status with Check Now, Name, Remove Device, Share |
 | Share a server | Devices > Share on a server | Share this server, Local network, Tailscale, addresses with Copy, new key, people with a key, Revoke, Generate key |
@@ -329,7 +328,7 @@ macOS, Windows and Linux have the same screens. A row names the system where it 
 | Setup 3: Speech model | After step 2 | Eight models with download, Back, Continue |
 | Setup 4: Shortcut practice | After step 3 | "Hold the key, say a sentence, then let go.", Record, the text, Back, Continue |
 | Setup 5: Updates | After step 4 | Check for updates, Back, Finish |
-| Repair page | Opens at start when a permission or the microphone is gone | The Permissions rows, Continue |
+| Repair page | Opens at start when a permission is gone | The Permissions rows, Continue |
 | Update banner | Above every page while an update waits | Version, Not now, Download and install, Restart to update, or Open release page |
 | About page | Sidebar > About | Version, Check for Updates, links, licenses, log folder, Animation, This copy of Hushpen |
 | About window | Tray > About Hushpen, macOS menu > About Hushpen | Version, Check for Updates, Website, Licenses, Forum, Support |
@@ -408,7 +407,7 @@ Two pairs were the same problem and are one row each: the shortcut notice on Set
 | 55 | Share a server, the server is too old | "Run Add Device again" has no button. | Open |
 | 56 | Setup 2, no sound was heard | No choice of microphone, no Back, no Skip. With the wrong default microphone the setup cannot be finished. | Fixed here: a microphone menu and Back. The test still has to pass. |
 | 57 | Setup 4, no usable speech model | It always said "Download the speech model first.", and there was no way back to that step. | Fixed here: it shows the real reason, and Back opens the model step. |
-| 58 | Repair page, no microphone connected | It covered the whole app until a microphone was connected, and said that a permission was lost. | Fixed here: Continue works, and the text says that the microphone is missing. |
+| 58 | Repair page, no microphone connected | It covered the whole app until a microphone was connected, and said that a permission was lost. | Fixed: without a microphone the app opens as usual. |
 | 59 | Setup, Continue is gray | It did not say what is missing. | Fixed here: a line beside it says what to do first. |
 | 60 | Add a Device > Remote on Windows | The SSH config file was never found, so the list was empty. | Fixed here: Hushpen looks in the Windows user folder. |
 | 61 | Record meeting on macOS and Linux | It recorded only the own microphone and did not say so. | Fixed here: the list and the meeting say "Recording your microphone only, not the computer's sound". |
@@ -582,11 +581,7 @@ the speech model loaded".
 | Asleep (Devices) | Models unloaded |
 | Asleep on the lists means this rule unloaded the models. | The list of devices says "Models unloaded" after this happens. |
 | Like other models | Same rule as the speech model |
-| Pick where to look. Hushpen sets up what it finds. | Nearby: a phone. Remote: your server. Online cleanup: an API service. |
 | Where to look | Kind of device to add |
-| Pairing keeps a key on both sides, so every frame is encrypted. | Pairing saves a key on both devices, which encrypts what they send. |
-| Hushpen found · {name} | Found on this network · {name} |
-| Open Server mode on a phone. It shows here. | Open Server mode in Hushpen on the phone, and it appears in this list. |
 | From ~/.ssh/config and tailscale status. A machine in both shows once. | From your SSH config and Tailscale. A machine in both is listed once. |
 | The host listens on port 47321. Audio uses the pairing key, not SSH. | The server uses port 47321. The pairing key, not SSH, encrypts the audio. |
 | An invented machine name as the example in the field for another machine | An example of a server name and of an address |
@@ -621,10 +616,9 @@ the speech model loaded".
 | The words could not be read. The microphone works. Try again in a moment. | The speech could not be turned into text. The microphone works. Try again in a moment. |
 | Download the speech model first. (for every reason) | The real reason |
 
-Three texts stay as they are. "Server mode" is the name of the page in the phone app. "Benchmarks"
-opens a web page with test results. "Off unless you turn it on. Hushpen never updates by itself." is
-plain, but Settings also has "Install updates automatically", so the second sentence is true only
-while that switch is off.
+Two texts stay as they are. "Benchmarks" opens a web page with test results. "Off unless you turn it
+on. Hushpen never updates by itself." is plain, but Settings also has "Install updates
+automatically", so the second sentence is true only while that switch is off.
 
 **Notes and meetings**
 
