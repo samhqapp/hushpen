@@ -96,6 +96,8 @@ final class VoiceDraft {
             clip = try await model.makeClip(from: source, to: next)
             if let file { try? FileManager.default.removeItem(at: file) }
             file = next
+            // The listening to the clip before no longer counts, and it does not end this itself.
+            listening = false
             player.open(next)
             preparing = false
         } catch {
