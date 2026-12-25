@@ -120,10 +120,11 @@ fn check_tts_runtime(dir: &Path, problems: &mut Vec<String>) {
             problems,
             text.trim()
                 == format!(
-                    "sherpa-onnx {}\nonnxruntime {}\ntranscribe {}",
+                    "sherpa-onnx {}\nonnxruntime {}\ntranscribe {}\nneutts {}",
                     crate::tts_runtime::SHERPA_VERSION,
                     crate::tts_runtime::ONNXRUNTIME_VERSION,
-                    crate::tts_runtime::TRANSCRIBE_VERSION
+                    crate::tts_runtime::TRANSCRIBE_VERSION,
+                    crate::tts_runtime::NEUTTS_VERSION
                 ),
             format!("hushpen-tts --check-runtime printed {:?}", text.trim()),
         ),
@@ -252,6 +253,7 @@ fn verify_deb(
         "./usr/lib/hushpen/hushpen-tts\n",
         "./usr/lib/hushpen/libsherpa-onnx-c-api.so\n",
         "./usr/lib/hushpen/libonnxruntime.so\n",
+        "./usr/lib/hushpen/libneutts.so\n",
         "./usr/lib/hushpen/THIRD-PARTY-NOTICES.html\n",
         "./usr/lib/hushpen/install-kind\n",
         "./usr/share/applications/hushpen.desktop\n",
@@ -333,6 +335,7 @@ fn verify_rpm(
         "/usr/lib/hushpen/hushpen-tts",
         "/usr/lib/hushpen/libsherpa-onnx-c-api.so",
         "/usr/lib/hushpen/libonnxruntime.so",
+        "/usr/lib/hushpen/libneutts.so",
         "/usr/lib/hushpen/THIRD-PARTY-NOTICES.html",
         "/usr/bin/hushpen",
         "/usr/share/applications/hushpen.desktop",

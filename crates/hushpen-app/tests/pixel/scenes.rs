@@ -33,7 +33,10 @@ use hushpen_app::shortcuts::{KeyControl, Shortcuts};
 use hushpen_app::storage::{self, Storage};
 use hushpen_app::theme::{Appearance, space};
 use hushpen_app::updater::{Checker, Parts as UpdaterParts, SystemInstaller, Updater, wall_clock};
+use hushpen_app::voices::{Parts as VoiceParts, VoiceLibrary};
+use hushpen_audio::voice_clip::Clip;
 use hushpen_core::error::ENGINE_BAD_AUDIO;
+use hushpen_core::neutts;
 use hushpen_core::notes::{Kind, structure};
 use hushpen_core::onboarding::{Session, Step};
 use hushpen_core::os::Os;
@@ -50,6 +53,7 @@ use hushpen_speech::{Pcm, SpeechEngine, SpeechError, Voice, VoiceQuality};
 use hushpen_store::data_dir::DataDir;
 use hushpen_store::history::{self, Row};
 use hushpen_store::settings::{RemoteDevice, RemoteSettings, Routes, Transport};
+use hushpen_store::voices::Library;
 use hushpen_store::{meeting, note};
 use image::RgbaImage;
 use serde_json::json;
@@ -156,6 +160,10 @@ pub enum Scene {
     ModelsNoMatch,
     /// Models with S1-mini downloaded: "Ready" sits in the AI model row, with no row of its own.
     ModelsCleanupReady,
+    /// The Hugging Face token sheet, opened by the download of NeuTTS.
+    ModelsAccess,
+    /// The sheet of the voices made from a recording, over Read aloud.
+    Voices(VoicesShot),
     /// The Home language pop-up, which has a hundred options, so it has a search field.
     Menu(MenuShot),
     About,
@@ -243,6 +251,29 @@ pub enum SettingsShot {
     MemoryUnload,
 }
 
+/// What the sheet of the user's own voices shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VoicesShot {
+    /// A new voice before its recording.
+    New,
+    /// A new voice with its recording and its words, ready to save.
+    Filled,
+    /// The voices there are.
+    List,
+}
+
+impl VoicesShot {
+    pub const ALL: [VoicesShot; 3] = [VoicesShot::New, VoicesShot::Filled, VoicesShot::List];
+
+    fn key(self) -> &'static str {
+        match self {
+            VoicesShot::New => "voices-new",
+            VoicesShot::Filled => "voices-new-filled",
+            VoicesShot::List => "voices",
+        }
+    }
+}
+
 /// What an open long pop-up shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuShot {
@@ -287,10 +318,12 @@ pub enum FilesShot {
     ReadKokoroMenuFiltered,
     /// Phonon as the voice model, with its list of voices open.
     ReadPhonon,
+    /// NeuTTS as the voice model, with its list of voices open: the user's own ones lead.
+    ReadNeutts,
 }
 
 impl FilesShot {
-    pub const ALL: [FilesShot; 8] = [
+    pub const ALL: [FilesShot; 9] = [
         FilesShot::Empty,
         FilesShot::DragOver,
         FilesShot::Queue,
@@ -299,6 +332,7 @@ impl FilesShot {
         FilesShot::ReadKokoroMixMenu,
         FilesShot::ReadKokoroMenuFiltered,
         FilesShot::ReadPhonon,
+        FilesShot::ReadNeutts,
     ];
 
     fn reads_aloud(self) -> bool {
@@ -309,6 +343,7 @@ impl FilesShot {
                 | FilesShot::ReadKokoroMixMenu
                 | FilesShot::ReadKokoroMenuFiltered
                 | FilesShot::ReadPhonon
+                | FilesShot::ReadNeutts
         )
     }
 
@@ -331,6 +366,7 @@ impl FilesShot {
             FilesShot::ReadKokoroMixMenu => "files-read-aloud-kokoro-mix-menu",
             FilesShot::ReadKokoroMenuFiltered => "files-read-aloud-kokoro-menu-filtered",
             FilesShot::ReadPhonon => "files-read-aloud-phonon",
+            FilesShot::ReadNeutts => "files-read-aloud-neutts",
         }
     }
 }
@@ -393,6 +429,8 @@ impl Scene {
             Scene::ModelsSearch => "models-search".into(),
             Scene::ModelsNoMatch => "models-search-empty".into(),
             Scene::ModelsCleanupReady => "models-cleanup-ready".into(),
+            Scene::ModelsAccess => "models-access".into(),
+            Scene::Voices(shot) => shot.key().into(),
             Scene::Menu(shot) => format!("menu-{}", shot.key()),
             Scene::About => "about".into(),
             Scene::AboutBottom => "about-bottom".into(),
@@ -449,10 +487,12 @@ impl Scene {
             Scene::ModelsSearch,
             Scene::ModelsNoMatch,
             Scene::ModelsCleanupReady,
+            Scene::ModelsAccess,
             Scene::About,
             Scene::AboutBottom,
             Scene::AboutChecked,
         ];
+        scenes.extend(VoicesShot::ALL.into_iter().map(Scene::Voices));
         scenes.extend(MenuShot::ALL.into_iter().map(Scene::Menu));
         scenes.extend(FilesShot::ALL.into_iter().map(Scene::Files));
         scenes.extend(SettingsShot::ALL.into_iter().map(Scene::Settings));
@@ -526,6 +566,8 @@ impl Scene {
         matches!(
             self,
             Scene::ModelsDetails
+                | Scene::ModelsAccess
+                | Scene::Voices(_)
                 | Scene::EnhanceTune
                 | Scene::EnhanceFind
                 | Scene::PromptQwen
@@ -960,6 +1002,38 @@ fn seed_kokoro_mix(storage: &Storage) {
     }
 }
 
+/// NeuTTS and its voice encoder downloaded, and the voice model of Read aloud.
+fn seed_neutts(storage: &Storage) {
+    let catalog = hushpen_core::catalog::embedded();
+    let model = catalog.voice(neutts::MODEL_ID).expect("NeuTTS");
+    let encoder = catalog
+        .voice_extra(neutts::ENCODER_ID)
+        .expect("the voice encoder");
+    for entry in [model, encoder] {
+        let folder = storage.data.tts_models_dir().join(entry.voice_folder());
+        seed_files(&folder, entry);
+    }
+}
+
+/// Two voices the user made, the newest one in French.
+fn seed_voices(storage: &Storage) {
+    let library = Library::new(storage.data.voices_dir());
+    for (name, words, language, seconds, at) in [
+        ("My voice", "The bus was late again.", "en", 6, 0),
+        ("Priya", "Le bus est encore en retard.", "fr", 7, 1),
+    ] {
+        let reference = neutts::Reference::new(words, language).expect("the words of a voice");
+        let at = u64::try_from(FIRST_AT).expect("a time") + at * 86_400_000;
+        let draft = library
+            .begin(name, reference, seconds * 1_000, at)
+            .expect("begin a voice");
+        for file in [neutts::CLIP_FILE, neutts::VOICE_FILE] {
+            std::fs::write(draft.folder().join(file), b"voice").expect("write a voice file");
+        }
+        draft.finish().expect("add the voice");
+    }
+}
+
 /// A call, then a to-do list with one thing done, a reminder, and a note, newest first.
 fn seed_notes(storage: &Storage) {
     let db = &storage.database;
@@ -1060,6 +1134,27 @@ impl SpeechEngine for KokoroVoices {
                 id: voice.id.into(),
                 name: voice.name(),
                 language: voice.language().into(),
+                quality: VoiceQuality::Default,
+            })
+            .collect())
+    }
+
+    fn speak(&self, _: &str, _: Option<&str>, _: f32) -> Result<Pcm, SpeechError> {
+        Err(SpeechError::failed("the scenes play no sound"))
+    }
+}
+
+/// NeuTTS with all its own voices.
+struct NeuttsVoices;
+
+impl SpeechEngine for NeuttsVoices {
+    fn voices(&self) -> Result<Vec<Voice>, SpeechError> {
+        Ok(neutts::VOICES
+            .iter()
+            .map(|voice| Voice {
+                id: voice.id.into(),
+                name: voice.name.into(),
+                language: voice.language.into(),
                 quality: VoiceQuality::Default,
             })
             .collect())
@@ -1331,8 +1426,20 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
             if shot.on_kokoro() {
                 seed_kokoro_mix(&storage);
             }
+            if shot == FilesShot::ReadNeutts {
+                seed_neutts(&storage);
+                seed_voices(&storage);
+            }
+        }
+        Scene::Voices(shot) => {
+            seed_model(&storage);
+            seed_neutts(&storage);
+            if shot == VoicesShot::List {
+                seed_voices(&storage);
+            }
         }
         Scene::Models
+        | Scene::ModelsAccess
         | Scene::ModelsBottom
         | Scene::ModelsDetails
         | Scene::ModelsSearch
@@ -1413,6 +1520,8 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
     let mut cx = headless_in(appearance);
     let devices_entity: Rc<RefCell<Option<Entity<Devices>>>> = Rc::default();
     let devices_slot = Rc::clone(&devices_entity);
+    let voices_entity: Rc<RefCell<Option<Entity<VoiceLibrary>>>> = Rc::default();
+    let voices_slot = Rc::clone(&voices_entity);
     let handle = cx
         .open_window(size(px(space::WINDOW_WIDTH), px(height)), |window, cx| {
             let shell = cx.new(|cx| Shell::new(window, cx));
@@ -1426,7 +1535,7 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                         opener: Rc::new(SystemOpener),
                         speakers: true,
                     },
-                    models::production_transfer(),
+                    models::production_transfer(Arc::clone(&storage.secrets)),
                     models::thread_spawner(),
                     None,
                     cx,
@@ -1629,7 +1738,7 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                             cx,
                         )
                     });
-                    let manual = matches!(scene, Scene::Files(_));
+                    let manual = matches!(scene, Scene::Files(_) | Scene::Voices(_));
                     let reads = manual
                         || matches!(
                             scene,
@@ -1642,6 +1751,7 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                                     storage: Rc::clone(&storage),
                                     kokoro: Arc::new(KokoroVoices),
                                     phonon: Arc::new(KokoroVoices),
+                                    neutts: Arc::new(NeuttsVoices),
                                     spawn: models::thread_spawner(),
                                     silent: true,
                                 },
@@ -1687,6 +1797,26 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                         }
                         cx.new(|cx| Files::new(Rc::clone(&storage), import, read.clone(), cx))
                     });
+                    if let (Scene::Voices(_), Some(read)) = (scene, &read) {
+                        let voices = cx.new(|cx| {
+                            VoiceLibrary::new(
+                                VoiceParts {
+                                    storage: Rc::clone(&storage),
+                                    mic: Some(mic.clone()),
+                                    models: models.clone(),
+                                    read: read.clone(),
+                                    hear: Arc::new(|_, _, _| JobOutcome::Cancelled),
+                                    make: Arc::new(|_| unreachable!("no scene makes a voice")),
+                                    spawn: models::thread_spawner(),
+                                    silent: true,
+                                },
+                                window,
+                                cx,
+                            )
+                        });
+                        shell.update(cx, |shell, cx| shell.attach_voices(voices.clone(), cx));
+                        *voices_slot.borrow_mut() = Some(voices);
+                    }
                     if scene.on_devices() {
                         let devices = cx.new(|cx| Devices::new(Rc::clone(&storage), window, cx));
                         devices.update(cx, |devices, cx| devices.set_health(device_health(), cx));
@@ -1731,11 +1861,54 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
     if let (Scene::DevicesShare, Some(devices)) = (scene, devices_entity.borrow().as_ref()) {
         stage_share(&mut cx, devices);
     }
+    if let (Scene::Voices(VoicesShot::Filled), Some(voices)) =
+        (scene, voices_entity.borrow().as_ref())
+    {
+        stage_voice(&mut cx, handle, voices, &data.join("take.wav"));
+    }
     let image = cx.capture_screenshot(handle).expect("capture the window");
     let nodes = cx
         .update_window(handle, |_, window, _| nodes_of(window))
         .expect("read the elements");
     Shot { image, nodes }
+}
+
+/// Loads a six-second recording into the sheet of a new voice and types its words.
+fn stage_voice(
+    cx: &mut HeadlessAppContext,
+    handle: gpui_kit::AnyWindowHandle,
+    voices: &Entity<VoiceLibrary>,
+    path: &std::path::Path,
+) {
+    let rate = neutts::SAMPLE_RATE as f32;
+    let tone = |n: usize| 0.3 * (n as f32 * 220.0 * std::f32::consts::TAU / rate).sin();
+    let clip = Clip {
+        samples: (0..(6.0 * rate) as usize).map(tone).collect(),
+        cut: false,
+    };
+    clip.write(path).expect("write the recording");
+    cx.update_window(handle, |_, _, cx| {
+        voices.update(cx, |voices, cx| voices.load_file(path.to_path_buf(), cx))
+    })
+    .expect("load the recording");
+    // The file is read on a thread, and then a speech model that answers nothing.
+    for _ in 0..50 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        cx.run_until_parked();
+        if cx.update(|cx| voices.read(cx).clip().is_some() && !voices.read(cx).hearing()) {
+            break;
+        }
+    }
+    cx.update_window(handle, |_, _, cx| {
+        voices.update(cx, |voices, cx| {
+            voices.set_words(
+                "I have lived in this town for ten years, and I still get lost.".into(),
+                cx,
+            )
+        })
+    })
+    .expect("type the words");
+    cx.run_until_parked();
 }
 
 /// What the Office server reports in memory. With `keep`, Load before you speak is on and the
@@ -1830,6 +2003,11 @@ fn stage_share(cx: &mut HeadlessAppContext, devices: &Entity<Devices>) {
     cx.run_until_parked();
 }
 
+fn pick_neutts(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle) {
+    click(cx, handle, "read.model");
+    click(cx, handle, "read.model.option.neutts");
+}
+
 /// Opens the view of `scene` and does what it shows.
 fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: Scene) {
     match scene {
@@ -1906,7 +2084,8 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             | FilesShot::ReadKokoroMix
             | FilesShot::ReadKokoroMixMenu
             | FilesShot::ReadKokoroMenuFiltered
-            | FilesShot::ReadPhonon),
+            | FilesShot::ReadPhonon
+            | FilesShot::ReadNeutts),
         ) => {
             click(cx, handle, "files.mode.readAloud");
             click(cx, handle, "read.text");
@@ -1927,6 +2106,10 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             if shot == FilesShot::ReadPhonon {
                 click(cx, handle, "read.model");
                 click(cx, handle, "read.model.option.phonon");
+                click(cx, handle, "read.voice");
+            }
+            if shot == FilesShot::ReadNeutts {
+                pick_neutts(cx, handle);
                 click(cx, handle, "read.voice");
             }
             if shot == FilesShot::ReadKokoroMenuFiltered {
@@ -1958,6 +2141,19 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             cx.run_until_parked();
             // The queue sits under the drop zone and the options.
             scroll_by(cx, handle, -5_000.0);
+        }
+        Scene::Voices(_) => {
+            click(cx, handle, "files.mode.readAloud");
+            pick_neutts(cx, handle);
+            click_scrolled(cx, handle, "read.own");
+        }
+        Scene::ModelsAccess => {
+            click(cx, handle, "sidebar.models");
+            let index = hushpen_core::catalog::embedded()
+                .models()
+                .position(|entry| entry.id == neutts::MODEL_ID)
+                .expect("NeuTTS in the catalog");
+            click_scrolled(cx, handle, &format!("models.download.{index}"));
         }
         Scene::Models | Scene::ModelsCleanupReady => click(cx, handle, "sidebar.models"),
         Scene::ModelsBottom => {

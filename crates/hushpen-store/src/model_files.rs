@@ -192,6 +192,22 @@ pub fn remove(model: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Deletes the files `names` of a model in `dir` with their stamps, and the folders in `dir` that
+/// this leaves empty. A name can be in a folder, such as `japanese/sys.dic`.
+pub fn remove_all<'a>(dir: &Path, names: impl IntoIterator<Item = &'a str>) -> io::Result<()> {
+    for name in names {
+        let file = dir.join(name);
+        remove(&file)?;
+        for folder in file.ancestors().skip(1).take_while(|folder| *folder != dir) {
+            // It fails for a folder that still holds something, which then stays.
+            if fs::remove_dir(folder).is_err() {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The bytes the user may still write on the volume that holds `path`.
 pub fn free_bytes(path: &Path) -> io::Result<u64> {
     #[cfg(target_os = "windows")]
@@ -354,6 +370,22 @@ mod tests {
         assert!(!path.exists());
         assert!(!stamp_path(&path).exists());
         remove(&path).unwrap();
+    }
+
+    #[test]
+    fn remove_all_takes_its_files_and_empty_folders_and_leaves_the_rest() {
+        let tmp = tempfile::tempdir().unwrap();
+        for name in ["a.gguf", "words/one.dic", "words/two.dic", "words/deep/x"] {
+            let path = tmp.path().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, BODY).unwrap();
+        }
+        remove_all(tmp.path(), ["words/one.dic", "words/deep/x"]).unwrap();
+        assert!(!tmp.path().join("words/deep").exists());
+        assert!(tmp.path().join("words/two.dic").is_file());
+        remove_all(tmp.path(), ["words/two.dic", "words/gone.dic"]).unwrap();
+        assert!(!tmp.path().join("words").exists());
+        assert!(tmp.path().join("a.gguf").is_file());
     }
 
     #[test]

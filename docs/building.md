@@ -35,7 +35,7 @@ The first build compiles whisper.cpp and llama.cpp, and takes several minutes.
 
 You get four programs in `target/release`: `hushpen`, `hushpen-asr` (the speech engine), `hushpen-llm` (the local AI cleanup model), and `hushpen-tts` (the voices for Read aloud). Keep them in one folder, with the small `ggml-silero-v5.1.2.bin` speech detector beside them. `hushpen` starts the other three from there.
 
-Read aloud with the Kokoro voice also needs the sherpa-onnx libraries next to `hushpen-tts` (in `Contents/Frameworks` of an `.app`), and the speaker labels of a meeting need the transcribe.cpp libraries there. One command fetches the pinned, checksummed copies of both:
+Read aloud with the Kokoro voice also needs the sherpa-onnx libraries next to `hushpen-tts` (in `Contents/Frameworks` of an `.app`), the NeuTTS voices need the NeuTTS library there, and the speaker labels of a meeting need the transcribe.cpp libraries. One command fetches the pinned, checksummed copies of all three (on Linux it unpacks one with Python 3):
 
 ```sh
 cargo xtask tts-runtime --dir target/release
@@ -111,8 +111,8 @@ cargo xtask tts-runtime --target windows-x64 --dir target/debug
 ```
 
 Keep every DLL beside `hushpen-tts.exe`: `sherpa-onnx-c-api.dll`,
-`onnxruntime.dll`, and `onnxruntime_providers_shared.dll` for Read aloud, and
-`transcribe.dll` with the `ggml*.dll` files for speaker labels. Downloads verify
+`onnxruntime.dll`, `onnxruntime_providers_shared.dll`, and `neutts.dll` for Read
+aloud, and `transcribe.dll` with the `ggml*.dll` files for speaker labels. Downloads verify
 the archive and each DLL by size and SHA-256. The speaker DLLs need the Visual
 C++ runtime; where it is missing, Models offers no speaker model and meetings
 compare the voices by their sound.

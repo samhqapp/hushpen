@@ -1,7 +1,7 @@
 //! The Read aloud side of the Manual view: the text, the voice options, and Play and Export.
 //! The voice rows also make the Read aloud page of Settings, under the hook ids of its scope.
 
-use super::{Menu, ReadAloud, weight_position};
+use super::{Menu, NeuVoice, ReadAloud, weight_position};
 use crate::hook;
 use crate::theme::{self, Palette, radius, size, space};
 use crate::tts_host::VoiceModel;
@@ -234,6 +234,11 @@ pub fn voice_rows(
             let menu = open.then(|| phonon_menu(read, scope, voice, &view.focus.options));
             (voice.name.to_owned(), voice.group.to_owned(), menu)
         }
+        VoiceModel::NeuTts => {
+            let voice = view.neutts_voice();
+            let menu = open.then(|| neutts_menu(read, scope, &voice, view));
+            (voice.name, voice.group, menu)
+        }
     };
     rows.push(ui::labeled_row(
         palette,
@@ -253,14 +258,51 @@ pub fn voice_rows(
             toggle(read, Menu::Voice),
         ),
     ));
+    if model == VoiceModel::NeuTts {
+        rows.push(own_voices_row(palette, read, scope, view));
+    }
     rows
 }
 
-/// What sets the two voice models apart, in one line.
+/// The voices the user made: how many there are, and the way to make one or change them.
+fn own_voices_row(
+    palette: Palette,
+    read: &Entity<ReadAloud>,
+    scope: &str,
+    view: &ReadAloud,
+) -> AnyElement {
+    let (detail, label) = match view.own_voices().len() {
+        0 => (
+            "Make a voice from a short recording".to_owned(),
+            "Clone a Voice\u{2026}",
+        ),
+        1 => ("1 voice".to_owned(), "Manage Voices\u{2026}"),
+        count => (format!("{count} voices"), "Manage Voices\u{2026}"),
+    };
+    let open = read.clone();
+    ui::labeled_row(
+        palette,
+        hook::id(scope, "own.row"),
+        "Your voices",
+        Some(detail),
+        ui::button(
+            palette,
+            hook::id(scope, "own"),
+            label,
+            Kind::Plain,
+            Some(&view.focus.own),
+            true,
+            move |_: &mut Window, cx: &mut App| open.update(cx, |read, cx| read.open_voices(cx)),
+        ),
+    )
+}
+
+/// What sets the voice models apart, in one line.
 fn model_detail(model: VoiceModel) -> &'static str {
     match model {
         VoiceModel::Kokoro => "Voices can be mixed",
         VoiceModel::Phonon => "Smaller download, uses less memory",
+        VoiceModel::NeuTts => "9 languages, can clone a voice",
     }
 }
 
@@ -323,8 +365,47 @@ fn phonon_menu(
         })
 }
 
+/// The voices the user made, a hairline, then the voices of NeuTTS. The search takes a name or a
+/// language.
+fn neutts_menu(
+    read: &Entity<ReadAloud>,
+    scope: &str,
+    chosen: &NeuVoice,
+    view: &ReadAloud,
+) -> ui::Menu {
+    let close = read.clone();
+    let mut list = ui::Menu::new(hook::id(scope, "voice.list"), move |cx| {
+        close.update(cx, |read, cx| read.close_menu(cx))
+    });
+    let own = view.own_voices().len();
+    let voices = view.neutts_voices();
+    for (index, (voice, focus)) in voices.into_iter().zip(&view.focus.options).enumerate() {
+        let read = read.clone();
+        let found = format!("{} {}", voice.name, voice.group).to_lowercase();
+        let selected = voice.id == chosen.id;
+        let id = voice.id;
+        list = list
+            .option(
+                hook::indexed(scope, "voice.option", index),
+                voice.name,
+                Some(voice.group),
+                selected,
+                focus,
+                move |_, cx| {
+                    // Each id comes from the voices the setter checks against.
+                    let _ = read.update(cx, |read, cx| read.set_voice(&id, cx));
+                },
+            )
+            .keep(move |query| found.contains(&query.trim().to_lowercase()));
+        if index + 1 == own {
+            list = list.separator();
+        }
+    }
+    list
+}
+
 /// The mix of Kokoro voices: the weight of the voice, each voice mixed in with its weight, and
-/// Add Voice. Phonon has none.
+/// Add Voice. The other models have none.
 pub fn blend_rows(
     palette: Palette,
     read: &Entity<ReadAloud>,

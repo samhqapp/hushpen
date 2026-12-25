@@ -1,11 +1,20 @@
 package com.mandalsuraj.hushpen.data
 
 import android.content.SharedPreferences
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import com.mandalsuraj.hushpen.core.Model
 import com.mandalsuraj.hushpen.core.ModelStatus
 import com.mandalsuraj.hushpen.core.OnlineEndpoint
+import java.security.KeyStore
+import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
-class OnlineStore(private val preferences: SharedPreferences) {
+/** [key] encrypts the token. A test gives its own, because only a device has the Android Keystore. */
+class OnlineStore(private val preferences: SharedPreferences, private val key: () -> SecretKey = ::keystoreKey) {
     fun read() = OnlinePrefs(
         enabled = preferences.getBoolean("enabled", false),
         baseUrl = preferences.getString("baseUrl", "").orEmpty(),
@@ -25,6 +34,54 @@ class OnlineStore(private val preferences: SharedPreferences) {
         .putBoolean("useForSpeech", prefs.useForSpeech)
         .putBoolean("useForCleanup", prefs.useForCleanup)
         .commit()
+
+    fun hasModelToken() = sealedToken().isNotEmpty()
+
+    /**
+     * The person's Hugging Face token, for models that sit behind terms. It is kept encrypted, and [read] leaves it out.
+     * Empty when the Keystore cannot open it any more, so the app asks for it again.
+     */
+    fun modelToken(): String {
+        val sealed = sealedToken().ifEmpty { return "" }
+        return try {
+            val bytes = Base64.getDecoder().decode(sealed)
+            val cipher = Cipher.getInstance(TokenCipher)
+            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, IvBytes))
+            String(cipher.doFinal(bytes, IvBytes, bytes.size - IvBytes))
+        } catch (_: Exception) { // The Keystore throws checked and unchecked ones.
+            ""
+        }
+    }
+
+    /** False when the token could not be saved. */
+    fun writeModelToken(token: String): Boolean {
+        val plain = token.trim().ifEmpty { return preferences.edit().remove("modelToken").commit() }
+        val sealed = try {
+            val cipher = Cipher.getInstance(TokenCipher)
+            cipher.init(Cipher.ENCRYPT_MODE, key())
+            Base64.getEncoder().encodeToString(cipher.iv + cipher.doFinal(plain.toByteArray()))
+        } catch (_: Exception) {
+            return false
+        }
+        return preferences.edit().putString("modelToken", sealed).commit()
+    }
+
+    private fun sealedToken() = preferences.getString("modelToken", "").orEmpty()
+}
+
+private const val TokenCipher = "AES/GCM/NoPadding"
+private const val IvBytes = 12
+
+/** An AES key that never leaves the Android Keystore, made on first use. */
+private fun keystoreKey(): SecretKey {
+    val alias = "modelToken"
+    (KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey(alias, null) as? SecretKey)?.let { return it }
+    val use = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+        .setKeySize(256)
+        .build()
+    return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply { init(use) }.generateKey()
 }
 
 fun OnlinePrefs.trimmed() = copy(baseUrl = baseUrl.trim(), apiKey = apiKey.trim(), speechModel = speechModel.trim(), cleanupModel = cleanupModel.trim())

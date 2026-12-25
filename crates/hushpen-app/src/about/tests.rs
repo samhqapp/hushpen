@@ -106,7 +106,7 @@ impl Rig {
                 Rc::clone(&self.storage),
                 hushpen_core::catalog::embedded(),
                 crate::models::Machine::test(),
-                crate::models::production_transfer(),
+                crate::models::production_transfer(Arc::clone(&self.storage.secrets)),
                 crate::models::thread_spawner(),
                 None,
                 cx,

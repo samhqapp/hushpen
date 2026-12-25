@@ -16,6 +16,9 @@ pub const FORUM_URL: &str = "https://forum.samhq.app/";
 /// The SamHQ support mailbox.
 pub const SUPPORT_URL: &str = "mailto:support@samhq.app";
 
+/// Where a Hugging Face account makes the access token for a model with terms to accept.
+pub const HUGGING_FACE_TOKENS_URL: &str = "https://huggingface.co/settings/tokens";
+
 #[cfg(test)]
 mod tests {
     use super::*;

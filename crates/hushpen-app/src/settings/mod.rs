@@ -236,7 +236,7 @@ impl Section {
         match self {
             Section::Shortcuts => Some("Click a shortcut, then press the keys. Esc cancels."),
             Section::ReadAloud => Some(
-                "The read-aloud shortcut and the Read aloud tab on Home use this voice. Both voice \
+                "The read-aloud shortcut and the Read aloud tab on Home use this voice. All voice \
                  models run on this computer.",
             ),
             Section::Cleanup => None,

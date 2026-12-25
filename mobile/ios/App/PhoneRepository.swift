@@ -95,8 +95,10 @@ final class PhoneRepository: @unchecked Sendable {
     static func open() async throws -> PhoneRepository {
         try await Task.detached {
             let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-            let sessions = FileManager.default.temporaryDirectory.appendingPathComponent("dictation", isDirectory: true)
-            if FileManager.default.fileExists(atPath: sessions.path) { try FileManager.default.removeItem(at: sessions) }
+            // Recordings that are left when iOS ends the app.
+            for left in [FileManager.default.temporaryDirectory.appendingPathComponent("dictation", isDirectory: true), VoiceDraft.root] where FileManager.default.fileExists(atPath: left.path) {
+                try FileManager.default.removeItem(at: left)
+            }
             let repository = try PhoneRepository(data: base.appendingPathComponent("hushpen", isDirectory: true))
             #if DEBUG
             if let source = ProcessInfo.processInfo.environment["HUSHPEN_TEST_MODEL"] {
@@ -142,11 +144,15 @@ final class PhoneRepository: @unchecked Sendable {
     }
 
     /// Whether a dictation can become text. It looks at sizes and saved checks only, so it can run just before a recording.
-    var speechReady: Bool { speechElsewhere || catalog.models().contains { $0.id == selectedModel && $0.status == .ready } }
+    var speechReady: Bool { speechElsewhere || speechHere }
+
+    /// Whether the phone itself has the speech model. The recording of a voice must not leave it.
+    var speechHere: Bool { catalog.models().contains { $0.id == selectedModel && $0.status == .ready } }
 
     /// Turns a recording into text where the person chose: on a paired computer, on their server, or here.
-    private func heard(_ wav: URL, keepLoaded: Bool) throws -> Transcript {
-        let chosen = choices
+    /// With `onlyHere` it stays on the phone whatever they chose.
+    private func heard(_ wav: URL, keepLoaded: Bool, onlyHere: Bool = false) throws -> Transcript {
+        let chosen = onlyHere ? choices.onThisPhone : choices
         // A computer is asked for a model by name, also on a phone that has none itself.
         let model = !chosen.speechModel.isEmpty ? chosen.speechModel
             : catalog.models().first { $0.kind == .speech && $0.recommended }?.id ?? ""
@@ -302,9 +308,9 @@ final class PhoneRepository: @unchecked Sendable {
         Task.detached { [self] in speech.withLock { try? engine.unload() } }
     }
 
-    func transcribe(wav: URL) async throws -> Transcript {
+    func transcribe(wav: URL, onlyHere: Bool = false) async throws -> Transcript {
         try Task.checkCancellation()
-        let task = Task.detached { [self] in try heard(wav, keepLoaded: false) }
+        let task = Task.detached { [self] in try heard(wav, keepLoaded: false, onlyHere: onlyHere) }
         return try await withTaskCancellationHandler {
             try await task.value
         } onCancel: { [engine, remote] in

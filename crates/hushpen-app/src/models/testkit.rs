@@ -12,9 +12,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-pub(super) type Work = Rc<RefCell<VecDeque<Box<dyn FnOnce() + Send>>>>;
+pub(crate) type Work = Rc<RefCell<VecDeque<Box<dyn FnOnce() + Send>>>>;
 
-pub(super) struct Rig {
+pub(crate) struct Rig {
     pub models: Entity<Models>,
     pub storage: Rc<Storage>,
     pub work: Work,
@@ -44,7 +44,7 @@ impl Rig {
 }
 
 /// A catalog that lives as long as the test binary, as the embedded one does.
-pub(super) fn leak(catalog: Value) -> &'static Catalog {
+pub(crate) fn leak(catalog: Value) -> &'static Catalog {
     Box::leak(Box::new(Catalog::parse(&catalog.to_string()).unwrap()))
 }
 
@@ -60,7 +60,7 @@ pub(super) fn queue() -> (Work, Spawner) {
 }
 
 /// A library on a Linux computer with 8 GB. `prepare` writes files or settings before it opens.
-pub(super) fn rig(
+pub(crate) fn rig(
     cx: &mut TestAppContext,
     catalog: &'static Catalog,
     transfer: Arc<Transfer>,
@@ -97,7 +97,7 @@ pub(super) fn rig(
 
 /// Runs the queued worker jobs on this thread and applies the events they send, until nothing
 /// is left to do.
-pub(super) fn settle(cx: &mut TestAppContext, rig: &Rig) {
+pub(crate) fn settle(cx: &mut TestAppContext, rig: &Rig) {
     loop {
         cx.run_until_parked();
         let Some(job) = rig.work.borrow_mut().pop_front() else {

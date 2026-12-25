@@ -29,9 +29,10 @@ use crate::shortcuts::Shortcuts;
 use crate::storage::{self, Storage};
 use crate::theme::{self, space};
 use crate::tray::{self, Surfaces};
-use crate::tts_host::{TtsHost, VoiceModel};
+use crate::tts_host::{self, TtsHost, VoiceModel};
 use crate::updater::{self, FeedChecker, Parts as UpdaterParts, SystemInstaller, Updater};
 use crate::views::View;
+use crate::voices::{Parts as VoiceParts, VoiceLibrary};
 use crate::window_chrome::{
     HEIGHT_KEY, clamp_height, main_window_options, remember_height, size_limits,
 };
@@ -255,6 +256,7 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                 mic
             });
             shell.update(cx, |shell, cx| shell.attach_mic(mic.clone(), cx));
+            let model_transfer = models::production_transfer(Arc::clone(&storage.secrets));
             let models = cx.new(|cx| {
                 Models::new(
                     models_storage,
@@ -263,7 +265,7 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                         opener: Rc::new(SystemOpener),
                         speakers: crate::meetings::speaker_library(),
                     },
-                    models::production_transfer(),
+                    model_transfer,
                     models::thread_spawner(),
                     Some(models_engine),
                     cx,
@@ -377,6 +379,7 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                                 storage: Rc::clone(&dictation_storage),
                                 kokoro: voice_models.engine(VoiceModel::Kokoro),
                                 phonon: voice_models.engine(VoiceModel::Phonon),
+                                neutts: voice_models.engine(VoiceModel::NeuTts),
                                 spawn: models::thread_spawner(),
                                 silent: false,
                             },
@@ -410,6 +413,27 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                 )
             });
             shell.update(cx, |shell, cx| shell.attach_files(files.clone(), cx));
+            let voices = read_aloud.clone().and_then(|read| {
+                let models_dir = storage.data.tts_models_dir();
+                let parts = VoiceParts {
+                    storage: Rc::clone(&dictation_storage),
+                    mic: Some(mic.clone()),
+                    models: models.clone(),
+                    read,
+                    hear: import::host_runner(&engine),
+                    make: Arc::new(move |folder| tts_host::make_voice(&models_dir, folder)),
+                    spawn: models::thread_spawner(),
+                    silent: false,
+                };
+                handle
+                    .update(cx, |_, window, cx| {
+                        cx.new(|cx| VoiceLibrary::new(parts, window, cx))
+                    })
+                    .ok()
+            });
+            if let Some(voices) = &voices {
+                shell.update(cx, |shell, cx| shell.attach_voices(voices.clone(), cx));
+            }
             crate::files::extras::install(cx, shell.downgrade(), files.clone(), opened, opened_paths);
             let shortcuts =
                 cx.new(|cx| Shortcuts::new(Rc::clone(&dictation_storage), Platform::current(), cx));
@@ -497,6 +521,7 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                 let importing = import.clone();
                 let downloading = models.clone();
                 let meeting = meetings.clone();
+                let making = voices.clone();
                 settings_view.update(cx, |settings, _| {
                     settings.attach_in_flight(Rc::new(move |cx| {
                         dictating.read(cx).in_flight()
@@ -506,6 +531,7 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                                 matches!(row.state, crate::models::ModelState::Downloading { .. })
                             })
                             || meeting.read(cx).busy()
+                            || making.as_ref().is_some_and(|voices| voices.read(cx).busy())
                     }))
                 });
             }
@@ -716,6 +742,9 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                 crate::hook::attach_files(cx, files, import);
                 if let Some(read_aloud) = read_aloud {
                     crate::hook::attach_read_aloud(cx, read_aloud);
+                }
+                if let Some(voices) = voices {
+                    crate::hook::attach_voices(cx, voices);
                 }
                 if let Some(dictionary) = dictionary {
                     crate::hook::attach_dictionary(cx, dictionary);

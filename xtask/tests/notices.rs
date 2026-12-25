@@ -15,7 +15,7 @@ fn notices() -> String {
     fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
 }
 
-const SECTIONS: [(&str, &str); 22] = [
+const SECTIONS: [(&str, &str); 25] = [
     (
         "speaker-labels",
         "Speaker labels of the iPhone and iPad app",
@@ -40,6 +40,9 @@ const SECTIONS: [(&str, &str); 22] = [
     ("llm-models", "LLM models"),
     ("kokoro-model", "Kokoro voice model"),
     ("phonon-model", "Phonon voice model"),
+    ("neutts", "NeuTTS"),
+    ("neutts-voice-encoder", "NeuTTS Voice Encoder"),
+    ("open-jtalk-dictionary", "Open JTalk dictionary"),
     ("misaki", "misaki"),
 ];
 
@@ -71,6 +74,10 @@ fn the_notices_carry_the_license_texts_the_sections_name() {
         "Qwen3.5 2B",
         "Kokoro 82M",
         "Phonon 31M English",
+        "NeuTTS Open License v1.1",
+        "recordings in FLEURS by Google",
+        "Creative Commons Attribution-ShareAlike 4.0 International",
+        "Nara Institute of Science and Technology",
         "Mark Borgerding",
         "NVIDIA Parakeet TDT 0.6B v3",
         "Creative Commons Attribution 4.0 International",

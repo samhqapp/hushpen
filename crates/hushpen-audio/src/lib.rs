@@ -15,6 +15,7 @@ pub mod playback;
 pub mod resample;
 pub mod session;
 pub mod system_sound;
+pub mod voice_clip;
 
 pub use capture::{Capture, CaptureEvent, EventSink, Finished, new_session_path, warm_microphone};
 pub use cue::CuePlayer;
