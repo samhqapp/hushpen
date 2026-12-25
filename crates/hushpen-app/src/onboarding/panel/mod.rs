@@ -42,6 +42,13 @@ pub fn render(
         cx,
     );
     let continue_focus = onboarding.read(cx).continue_focus.clone();
+    let lost = onboarding.read(cx).lost_a_permission(cx);
+    let back_focus = onboarding.read(cx).back_focus.clone();
+    let can_go_back = onboarding.read(cx).previous(cx).is_some();
+    let back = {
+        let onboarding = onboarding.clone();
+        move |_: &mut Window, cx: &mut App| onboarding.update(cx, |me, cx| me.back(cx))
+    };
     let body = match step {
         Step::Permissions => permissions::view(palette, onboarding, cx).into_any_element(),
         Step::MicTest => mic_test::view(palette, onboarding, cx).into_any_element(),
@@ -73,7 +80,7 @@ pub fn render(
         .pt(px(space::SM))
         .pb(px(space::XXL))
         .gap(px(space::LG))
-        .child(header(palette, step, mode))
+        .child(header(palette, step, mode, lost))
         .child(body)
         .children(notice.map(|message| {
             ui::group(
@@ -88,24 +95,49 @@ pub fn render(
                 )],
             )
         }))
-        .child(div().flex().justify_end().child(ui::button(
-            palette,
-            hook::id("onboarding", "continue"),
-            label,
-            Kind::Default,
-            Some(&continue_focus),
-            can_continue,
-            advance,
-        )));
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(space::SM))
+                .children((mode == Mode::Setup && step != Step::Permissions).then(|| {
+                    ui::button(
+                        palette,
+                        hook::id("onboarding", "back"),
+                        "Back",
+                        Kind::Plain,
+                        Some(&back_focus),
+                        can_go_back,
+                        back,
+                    )
+                }))
+                .child(ui::button(
+                    palette,
+                    hook::id("onboarding", "continue"),
+                    label,
+                    Kind::Default,
+                    Some(&continue_focus),
+                    can_continue,
+                    advance,
+                )),
+        );
     motion::arrive(page, arrival, motion::TRAVEL)
 }
 
-fn header(palette: Palette, step: Step, mode: Mode) -> impl IntoElement + use<> {
-    let (eyebrow, title, detail) = if mode == Mode::Repair {
+fn header(palette: Palette, step: Step, mode: Mode, lost: bool) -> impl IntoElement + use<> {
+    let (eyebrow, title, detail) = if mode == Mode::Repair && !lost {
+        (
+            "No microphone".to_owned(),
+            "Microphone".to_owned(),
+            "Hushpen needs a microphone to dictate. Connect one now, or continue without it."
+                .to_owned(),
+        )
+    } else if mode == Mode::Repair {
         (
             "Permissions changed".to_owned(),
             "Permissions".to_owned(),
-            "Hushpen lost something it was allowed to use before. Allow it again to go on."
+            "Your system no longer lets Hushpen use something it could use before. Allow it again \
+             to continue."
                 .to_owned(),
         )
     } else {

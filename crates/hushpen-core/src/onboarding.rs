@@ -55,6 +55,10 @@ impl Step {
     pub fn next(self) -> Option<Step> {
         Self::ALL.get(self.index() + 1).copied()
     }
+
+    pub fn previous(self) -> Option<Step> {
+        self.index().checked_sub(1).map(|index| Self::ALL[index])
+    }
 }
 
 /// The step to open at, from the stored `onboarding.step`. A value that is empty or unknown
@@ -167,7 +171,7 @@ pub const HINT_NO_SOUND: &str =
 pub const HINT_NO_SPEECH: &str =
     "Sound was heard, but no words. Speak a little closer to the microphone and try again.";
 pub const HINT_TRANSCRIPT_FAILED: &str =
-    "The words could not be read. The microphone works. Try again in a moment.";
+    "The speech could not be turned into text. The microphone works. Try again in a moment.";
 pub const NOTE_NO_MODEL: &str =
     "The microphone works. You will see the words after you download the speech model.";
 
