@@ -53,7 +53,7 @@ pub fn render(read: &Entity<ReadAloud>, cx: &mut App) -> impl IntoElement + use<
             palette,
             hook::id(SCOPE, "voice.heading"),
             "Voice",
-            ui::group(hook::id(SCOPE, "voice"), palette, rows),
+            ui::group(hook::id(SCOPE, "voice.group"), palette, rows),
             None,
         ));
     let notices = notice_rows(palette, read, SCOPE, cx);
