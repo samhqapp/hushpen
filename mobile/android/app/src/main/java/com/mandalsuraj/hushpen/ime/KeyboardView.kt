@@ -178,8 +178,11 @@ private fun Keyboard(
             "failed" -> feedback.reject()
         }
     }
+    // The listener for the tools stays through every opening, and each opening has its own pages.
     val pins by rememberUpdatedState(prefs.pins)
     val now by rememberUpdatedState(state)
+    val use by rememberUpdatedState(run)
+    val edit by rememberUpdatedState({ if (panel != Panel.Quick) show(Panel.Quick) })
     val height = metrics.areaHeight(if (prefs.numberRow) 5 else 4)
     // Android's own row under the keys, with its hide and switch buttons, counts as a tappable element.
     val systemBars = WindowInsets.navigationBars.union(WindowInsets.tappableElement).union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
@@ -203,7 +206,7 @@ private fun Keyboard(
         Modifier
             .fillMaxWidth()
             .onGloballyPositioned { board.frame = it.boundsInRoot() }
-            .toolTouch(board, drag, { pins }, { it.enabled(now) }, { if (panel != Panel.Quick) show(Panel.Quick) }, run) { order -> model.update { it.copy(pins = order) } },
+            .toolTouch(board, drag, { pins }, { it.enabled(now) }, { edit() }, { use(it) }) { order -> model.update { it.copy(pins = order) } },
     ) {
         Column(
             Modifier

@@ -220,7 +220,8 @@ final class NotesModel {
 
     private func plan(_ id: UUID, _ audio: URL) async -> [Note.Part] {
         guard let note = note(id) else { return [] }
-        var turns: [SpeakerTurn] = []
+        // The phone core has a type of the same name.
+        var turns: [Speakers.SpeakerTurn] = []
         if note.kind == .meeting, speakersReady, Self.labelsSpeakers {
             findingSpeakers = true
             defer { findingSpeakers = false }

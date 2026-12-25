@@ -104,8 +104,12 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         get() = preferences.getBoolean(WELCOMED, false)
         set(value) = preferences.edit().putBoolean(WELCOMED, value).apply()
     private val initialization = Mutex()
+    private val turns = SpeechTurns {
+        if (engineHolder.isInitialized()) engine.cancel()
+        if (remoteHolder.isInitialized()) remoteClient.cancel()
+    }
     /** One user of the speech engine at a time. A device test holds it to keep the model from loading. */
-    internal val speech = Mutex()
+    internal val speech get() = turns.engine
     private val cleanupSelection = Mutex()
     private val settings = Mutex()
     @Volatile private var ready = false
@@ -275,10 +279,8 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         if (ready) catalog.cancelDownload()
     }
 
-    fun cancelSpeech() {
-        if (engineHolder.isInitialized()) engine.cancel()
-        if (remoteHolder.isInitialized()) remoteClient.cancel()
-    }
+    /** Ends the dictation in work, and never a recording that the app reads. */
+    fun cancelSpeech() = turns.cancel()
 
     internal fun shutdown() {
         if (localHolder.isInitialized()) local.shutdown()
@@ -341,7 +343,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             }
             return@withContext
         }
-        speech.withLock {
+        turns.use {
             if (engineHolder.isInitialized()) unloadSpeech()
             if (!preferences.edit().putString("speechModel", id).commit()) {
                 preferences.edit().putString("speechModel", mutableSelected.value).commit()
@@ -372,9 +374,9 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     suspend fun loadSelectedModel(): SpeechRoute = withContext(Dispatchers.IO) {
         initialize()
         if (!localSpeech()) return@withContext SpeechRoute.Remote
-        speech.withLock {
+        turns.use {
             currentCoroutineContext().ensureActive()
-            if (!localSpeech()) return@withLock SpeechRoute.Remote
+            if (!localSpeech()) return@use SpeechRoute.Remote
             val model = mutableSelected.value
             loadSpeech(model)
             SpeechRoute.Local(model)
@@ -389,13 +391,13 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         val endpoint = mutableOnline.value.speechEndpoint()
         if (desktop != null) {
             lastModel = model
-            return@withContext remoteClient.transcribe(desktop, wav.absolutePath, model, language(), prompt).text
+            return@withContext turns.first { remoteClient.transcribe(desktop, wav.absolutePath, model, language(), prompt).text }
         }
         if (endpoint != null) {
             lastModel = endpoint.model
             return@withContext onlineTranscribe(endpoint, wav.absolutePath, language(), prompt).text
         }
-        speech.withLock {
+        turns.use {
             currentCoroutineContext().ensureActive()
             loadSpeech(model)
             lastModel = model
@@ -404,20 +406,25 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         }
     }
 
-    /** The words of a note's recording, which can be an hour long. It does not count as a dictation. */
+    /** The words of a short part of a note's recording. It does not count as a dictation, and lets one go first. */
     suspend fun transcribeRecording(wav: File): String = withContext(Dispatchers.IO) {
         initialize()
-        val model = mutableSelected.value
-        val prompt = dictionary.prompt(model)
-        val desktop = speechDesktop()
-        val endpoint = mutableOnline.value.speechEndpoint()
-        when {
-            desktop != null -> remoteClient.transcribe(desktop, wav.absolutePath, model, language(), prompt).text
-            endpoint != null -> onlineTranscribe(endpoint, wav.absolutePath, language(), prompt).text
-            else -> speech.withLock {
+        turns.read(again = true, prepare = {
+            if (localSpeech()) {
+                val model = mutableSelected.value
+                check(catalog.models().any { it.id == model && it.status == ModelStatus.READY }) { NO_SPEECH_MODEL }
                 loadSpeech(model)
-                currentCoroutineContext().ensureActive()
-                engine.importFile(wav.absolutePath, language(), prompt).text
+            }
+        }) {
+            currentCoroutineContext().ensureActive()
+            val model = mutableSelected.value
+            val prompt = dictionary.prompt(model)
+            val desktop = speechDesktop()
+            val endpoint = mutableOnline.value.speechEndpoint()
+            when {
+                desktop != null -> remoteClient.transcribe(desktop, wav.absolutePath, model, language(), prompt).text
+                endpoint != null -> onlineTranscribe(endpoint, wav.absolutePath, language(), prompt).text
+                else -> engine.importFile(wav.absolutePath, language(), prompt).text
             }
         }
     }
@@ -442,7 +449,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     suspend fun startLive(wav: File, onPartial: (String) -> Unit): ULong = withContext(Dispatchers.IO) {
         initialize()
         check(localSpeech()) { "Live preview needs a speech model on this device." }
-        speech.withLock {
+        turns.use {
             val model = mutableSelected.value
             loadSpeech(model)
             lastModel = model
@@ -451,13 +458,20 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
                 delay(10)
                 waited += 10
             }
+            currentCoroutineContext().ensureActive()
             engine.startLive(wav.absolutePath, language(), dictionary.prompt(model), object : LivePartial {
                 override fun text(text: String) = onPartial(text)
-            })
+            }).also { turns.live(true) }
         }
     }
 
-    suspend fun finishLive(job: ULong): String = withContext(Dispatchers.IO) { engine.finishLive(job).text }
+    suspend fun finishLive(job: ULong): String = withContext(Dispatchers.IO) {
+        try {
+            engine.finishLive(job).text
+        } finally {
+            turns.live(false)
+        }
+    }
 
     suspend fun cleanup(raw: String): String = withContext(Dispatchers.IO) {
         initialize()
@@ -483,28 +497,27 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         rules().copy(outcome = "error")
     }
 
-    private suspend fun onDevice(work: () -> CleanupResult): CleanupResult {
-        system.setLocal(local)
-        if (!nativeSystem.available() && local.ready()) releaseSpeech()
+    /** No recording brings the speech model back into the memory while the cleanup model is there. */
+    private suspend fun <T> beside(needed: Boolean, work: () -> T): T = turns.first {
+        if (needed) releaseSpeech()
         cleaning.incrementAndGet()
-        return try {
+        try {
             work()
         } finally {
             cleaning.decrementAndGet()
         }
     }
 
+    private suspend fun onDevice(work: () -> CleanupResult): CleanupResult {
+        system.setLocal(local)
+        return beside(!nativeSystem.available() && local.ready(), work)
+    }
+
     suspend fun rewrite(text: String, instruction: String): String = withContext(Dispatchers.IO) {
         initialize()
         val edits = mutableSelectedCleanup.value != "s1-mini" && local.ready()
         editSystem.setLocal(if (edits) local else null)
-        if (edits && !editNative.available()) releaseSpeech()
-        cleaning.incrementAndGet()
-        var done = try {
-            editSystem.rewrite(text, instruction)
-        } finally {
-            cleaning.decrementAndGet()
-        }
+        var done = beside(edits && !editNative.available()) { editSystem.rewrite(text, instruction) }
         val desktop = mutableRemote.value.cleanupDesktop()
         if (done.outcome != Used && desktop != null) {
             done = runCatching { remoteClient.rewrite(desktop, text, instruction) }.getOrDefault(done)
@@ -527,7 +540,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             initialize()
             val previous = mutableDictation.value
             val prefs = change(previous)
-            if (prefs.threads != previous.threads && engineHolder.isInitialized()) speech.withLock {
+            if (prefs.threads != previous.threads && engineHolder.isInitialized()) turns.use {
                 engine.setThreads(prefs.threads.toUInt())
                 mutableLoaded.value = null
             }
@@ -760,7 +773,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         initialize()
         val speechModels = catalog.models().filter { it.kind == ModelKind.SPEECH && it.status == ModelStatus.READY }.map { it.id }
         val model = modelId?.takeIf { it in speechModels } ?: mutableSelected.value.takeIf { it in speechModels }
-            ?: error("Download a speech model first.")
+            ?: error(NO_MODEL)
         val folder = File(context.cacheDir, "import").apply { mkdirs() }
         val type = context.contentResolver.getType(uri)
         val extension = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(type)
@@ -772,7 +785,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             context.contentResolver.openInputStream(uri)?.use { input -> source.outputStream().use(input::copyTo) }
                 ?: error("The shared file could not be opened.")
             val prompt = dictionary.prompt(model)
-            speech.withLock {
+            turns.read(again = false) {
                 try {
                     loadSpeech(model)
                     val text = try {
@@ -830,18 +843,15 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     override suspend fun delete(id: String) = deleteStorage(listOf(StorageScanner.ModelPrefix + id))
 
-    private fun deleteModel(id: String) {
+    private suspend fun deleteModel(id: String) {
         if (mutableDownload.value.modelId == id) return
         if (id == mutableSelectedCleanup.value) {
             if (cleaning.get() > 0) return
             if (localHolder.isInitialized()) local.unload()
         }
-        if (!speech.tryLock()) return
-        try {
+        turns.use {
             if (engineHolder.isInitialized()) unloadSpeech()
             catalog.delete(id)
-        } finally {
-            speech.unlock()
         }
     }
 
@@ -897,6 +907,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     }
 
     private companion object {
+        const val NO_MODEL = "Download a speech model first."
         const val Used = "used"
     }
 }
