@@ -16,7 +16,7 @@ use std::time::Instant;
 mod x11;
 
 #[cfg(target_os = "macos")]
-mod macos;
+pub(crate) mod macos;
 
 #[cfg(target_os = "windows")]
 mod windows;

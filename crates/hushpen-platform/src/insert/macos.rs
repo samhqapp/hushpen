@@ -9,7 +9,7 @@
 
 #[cfg(feature = "test-automation")]
 mod background;
-mod guard;
+pub(crate) mod guard;
 mod live;
 
 use super::{

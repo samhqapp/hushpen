@@ -133,6 +133,24 @@ fn a_call_is_recorded_and_written_down_with_both_sides(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn a_meeting_without_words_from_the_computer_is_not_split_into_you_and_them(
+    cx: &mut TestAppContext,
+) {
+    let fixture = Fixture::new(cx);
+    fixture.world.lock().unwrap().them = String::new();
+    for _ in 0..2 {
+        fixture.meetings.update(cx, |me, cx| me.toggle(cx));
+        settle(cx, &fixture.rig);
+    }
+    let [meeting] = &fixture.list()[..] else {
+        panic!("one meeting")
+    };
+    let speakers = store::speakers(&fixture.rig.storage.database, &meeting.id).unwrap();
+    let names: Vec<_> = speakers.iter().map(|s| s.shown()).collect();
+    assert_eq!(names, ["Speaker 1"]);
+}
+
+#[gpui_kit::test]
 fn the_end_of_the_call_asks_and_then_stops_the_recording(cx: &mut TestAppContext) {
     let fixture = Fixture::new(cx);
     fixture.pass(cx, 10, &zoom());

@@ -1,9 +1,13 @@
 //! Which programs use the microphone now, for the meeting detector of `hushpen_core::meeting`.
 //!
-//! Windows has one. On the other systems `probe` gives nothing, and the meeting offer is off.
+//! Windows asks WASAPI, Linux asks PipeWire, macOS asks Core Audio.
 
 use hushpen_core::meeting::Probe;
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(target_os = "windows")]
 mod windows;
 
@@ -11,17 +15,29 @@ mod windows;
 pub fn probe() -> Option<Box<dyn Probe>> {
     #[cfg(target_os = "windows")]
     return Some(Box::new(windows::WindowsProbe::default()));
-    #[cfg(not(target_os = "windows"))]
-    None
+    // PipeWire may start after the app, so the probe stays and looks again.
+    #[cfg(target_os = "linux")]
+    return Some(Box::new(linux::LinuxProbe::default()));
+    #[cfg(target_os = "macos")]
+    return macos::supported().then(|| Box::new(macos::MacProbe) as Box<dyn Probe>);
 }
 
-/// Whether this system can notice a meeting.
-pub const fn supported() -> bool {
-    cfg!(target_os = "windows")
+/// Whether this system can notice a meeting: on Linux it needs PipeWire and `pw-dump`, on
+/// macOS version 14.6.
+pub fn supported() -> bool {
+    #[cfg(target_os = "windows")]
+    return true;
+    #[cfg(target_os = "linux")]
+    {
+        static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *SUPPORTED.get_or_init(|| linux::graph().is_some())
+    }
+    #[cfg(target_os = "macos")]
+    return macos::supported();
 }
 
 /// The running processes, to find the program a helper process belongs to.
-#[cfg(any(target_os = "windows", test))]
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
 mod tree {
     use std::collections::{HashMap, HashSet};
 

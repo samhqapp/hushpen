@@ -63,6 +63,16 @@ pub fn detect(page: &Page, cx: &mut App) -> AnyElement {
     )
 }
 
+/// Wayland shows no window titles of other apps, so a call in a web page can go unnoticed.
+fn calls_detail() -> &'static str {
+    use hushpen_platform::keys::session::{Session, detect};
+    if cfg!(target_os = "linux") && detect() == Session::Wayland {
+        "When an app uses the microphone for a call. Wayland can hide a call in a browser."
+    } else {
+        "When another app uses the microphone for a call."
+    }
+}
+
 pub fn meetings(page: &Page, cx: &mut App) -> AnyElement {
     let stored = page.settings.read(cx).stored_str(MODE_SETTING);
     let menu = page.picker_open(MODE_SETTING, cx).then(|| {
@@ -76,7 +86,7 @@ pub fn meetings(page: &Page, cx: &mut App) -> AnyElement {
     page.menu(
         MODE_SETTING,
         "Record calls",
-        "When another app uses the microphone for a call.",
+        calls_detail(),
         label(&MODES, &stored, MODES[1].1),
         slots::MEETINGS,
         menu,

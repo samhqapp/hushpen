@@ -735,12 +735,17 @@ fn verify_app_bundle(
             format!("Info.plist {key} is {got:?}, not {want:?}"),
         );
     }
-    let mic = plist_value(&plist, "NSMicrophoneUsageDescription").unwrap_or_default();
-    need(
-        &mut problems,
-        !mic.trim().is_empty(),
-        "Info.plist has no NSMicrophoneUsageDescription",
-    );
+    for key in [
+        "NSMicrophoneUsageDescription",
+        "NSAudioCaptureUsageDescription",
+    ] {
+        let text = plist_value(&plist, key).unwrap_or_default();
+        need(
+            &mut problems,
+            !text.trim().is_empty(),
+            format!("Info.plist has no {key}"),
+        );
+    }
     need(
         &mut problems,
         app.join("Contents/Resources").join(NOTICES).is_file(),
