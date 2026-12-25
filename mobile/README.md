@@ -104,7 +104,7 @@ commit and the core opens when it is needed (`crates/hushpen-tts/src/diarize.rs`
 The recording is heard as a stream, so its length does not change the memory it
 needs. The model misses some short and quiet speech, so the words between two
 turns go to the person who spoke before (`notes/SpeakerStretches.kt`). Without
-the model a meeting is plain text. `crates/hushpen-tts/tests/speakers.rs` runs the
+the model, or when it fails, a meeting is plain text. `crates/hushpen-tts/tests/speakers.rs` runs the
 real model.
 
 `ScreensTest` lays out and draws Home, the notes and the first launch on the
