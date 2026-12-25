@@ -393,7 +393,7 @@ impl Controller {
         };
         if refused {
             hook::record_event("onboarding", "key-blocked");
-            return Err("onboarding is not finished: no dictation can start yet".into());
+            return Err("Finish setup in the Hushpen window first.".into());
         }
         if command {
             return self.command_preflight(now, adopted, cx);
@@ -405,7 +405,7 @@ impl Controller {
         if let Some(blocker) = self.blocker(cx) {
             self.refused = Some(blocker.code);
             hook::record_event("dictation", &format!("blocked {}", blocker.code));
-            return Err(format!("{}: {}", blocker.code, blocker.message));
+            return Err(blocker.message);
         }
         self.refused = None;
         self.selection = None;

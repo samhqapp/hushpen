@@ -145,7 +145,8 @@ fn routes_choose_the_first_ready_device_then_local_or_refuse() {
     );
     assert_eq!(
         Refusal::NoReadyDevice.message(),
-        "No device in the route is ready. Check Devices or add This computer to the list."
+        "None of the devices set to run this is ready. Open Devices and check them, or add This \
+         computer to the list."
     );
 }
 

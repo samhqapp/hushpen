@@ -281,7 +281,7 @@ fn with_ai_off_the_chord_starts_no_session_and_reads_no_selection(cx: &mut TestA
     let (code, message) = flash(cx, &rig).unwrap();
     assert_eq!(code, "COMMAND_NEEDS_AI");
     assert!(
-        message.contains("AI cleanup") && message.contains("endpoint"),
+        message.contains("AI cleanup") && message.contains("edit by voice"),
         "{message}"
     );
     assert_eq!(machine_state(cx, &rig), State::Idle);

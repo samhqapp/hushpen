@@ -305,8 +305,8 @@ pub fn checks(os: Os, capabilities: Capabilities, facts: &Facts) -> Vec<Check> {
                 "Input Monitoring",
                 Permission::InputMonitoring,
                 facts,
-                "Hushpen can hear the hold key.",
-                "Allow Input Monitoring so Hushpen can hear the hold key.",
+                "Hushpen can detect when you press the hold key.",
+                "Allow Input Monitoring so Hushpen can detect when you press the hold key.",
             ),
         ],
         Os::Windows => vec![
@@ -327,11 +327,11 @@ pub fn checks(os: Os, capabilities: Capabilities, facts: &Facts) -> Vec<Check> {
             },
             Check {
                 id: CheckId::GlobalKeys,
-                title: "Global keys",
+                title: "Shortcuts in other apps",
                 detail: if facts.keys && capabilities.global_keys {
                     "The hold key can start a dictation from any app."
                 } else {
-                    "Global keys are not running. Use the record button in Hushpen instead."
+                    "Shortcuts are not working right now. Use the Record button in Hushpen instead."
                 }
                 .to_owned(),
                 status: if facts.keys && capabilities.global_keys {
@@ -350,8 +350,9 @@ pub fn checks(os: Os, capabilities: Capabilities, facts: &Facts) -> Vec<Check> {
             if !capabilities.global_keys || !capabilities.paste {
                 rows.push(Check {
                     id: CheckId::X11Session,
-                    title: "X11 session",
-                    detail: "Global keys and paste need an X11 session".to_owned(),
+                    title: "Display system (X11)",
+                    detail: "Shortcuts in other apps and paste work only on X11, not on Wayland."
+                        .to_owned(),
                     status: Status::NeedsAttention,
                     actions: [Some(Action::LearnMore), None],
                     blocking: false,
@@ -360,9 +361,10 @@ pub fn checks(os: Os, capabilities: Capabilities, facts: &Facts) -> Vec<Check> {
             } else if !facts.keys {
                 rows.push(Check {
                     id: CheckId::GlobalKeys,
-                    title: "Global keys",
-                    detail: "Global keys are not running. Use the record button in Hushpen instead."
-                        .to_owned(),
+                    title: "Shortcuts in other apps",
+                    detail:
+                        "Shortcuts are not working right now. Use the Record button in Hushpen instead."
+                            .to_owned(),
                     status: Status::NeedsAttention,
                     actions: [Some(Action::Retry), None],
                     blocking: false,
@@ -374,7 +376,8 @@ pub fn checks(os: Os, capabilities: Capabilities, facts: &Facts) -> Vec<Check> {
                 rows.push(Check {
                     id: CheckId::TrayWatcher,
                     title: "Tray icon",
-                    detail: "No tray watcher was found. Keep the Hushpen window open to use its controls."
+                    detail: "This desktop does not show tray icons. Keep the Hushpen window open to \
+                             use its controls."
                         .to_owned(),
                     status: Status::Info,
                     actions: [Some(Action::LearnMore), None],
@@ -651,7 +654,10 @@ mod tests {
             ]
         );
         assert_eq!(rows[0].status, Status::NeedsAttention);
-        assert_eq!(rows[0].detail, "Global keys and paste need an X11 session");
+        assert_eq!(
+            rows[0].detail,
+            "Shortcuts in other apps and paste work only on X11, not on Wayland."
+        );
         assert_eq!(rows[1].status, Status::Info);
         assert_eq!(rows[2].status, Status::Info);
         assert!(checks_ready(&rows));

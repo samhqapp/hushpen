@@ -89,7 +89,7 @@
       "url": "https://huggingface.co/mudler/parakeet-cpp-gguf/resolve/07a08a3a405d20c5434b9a1442f6e6cf571f57ad/tdt_ctc-110m-q8_0.gguf",
       "license": "CC-BY-4.0",
       "languages": "english",
-      "description": "The smallest download, 178 MB. English only. No translation.",
+      "description": "A 178 MB download. English only. No translation.",
       "speed": 5,
       "accuracy": 4.5,
       "quantization": "Q8_0",

@@ -102,7 +102,7 @@ Remove the copy when GPUI does all of this itself.
 
 Inference defaults to CPU, with `GGML_NATIVE=OFF` and an AVX2/FMA/F16C/BMI2
 baseline. Setup and the app both say so on a processor without AVX2. The `vulkan` feature in the engine and LLM crates is optional and
-off by default. Windows supports Unload; it does not support Page out.
+off by default. Windows supports Unload; it does not support Move to disk.
 
 Fetch the pinned Windows speech DLLs with:
 
@@ -115,16 +115,16 @@ Keep all three DLLs beside `hushpen-tts.exe`: `sherpa-onnx-c-api.dll`,
 the archive and each DLL by size and SHA-256.
 
 Windows stores data in the roaming AppData known folder under `Hushpen`.
-`HUSHPEN_DATA_DIR` and the saved folder choice still override it. Endpoint
+`HUSHPEN_DATA_DIR` and the saved folder choice still override it. API service
 keys and the single-instance pipe allow only the current user. Text for an
 app with higher privileges stays on the clipboard with an administrator
 notice. A green runner proves builds and unit tests, not interactive
 behavior on Windows hardware.
 
-Onboarding and Settings show Microphone, Admin apps, and Global keys.
+Onboarding and Settings show Microphone, Admin apps, and Shortcuts in other apps.
 Microphone consent reads the current user's privacy settings, including
 desktop-app access. Open Settings opens `ms-settings:privacy-microphone`.
-The hook row offers Retry when global keys are unavailable. Only microphone
+The hook row offers Retry when shortcuts in other apps are unavailable. Only microphone
 readiness blocks Continue on Windows.
 
 ## Windows packages
@@ -168,7 +168,7 @@ workspace tests, dependency checks, and all four program version checks.
 
 ## Linux notes
 
-- Hushpen needs X11 for global keys and paste. On Wayland, onboarding and Settings explain this limit; microphone setup can continue.
+- Hushpen needs X11 for shortcuts in other apps and paste. On Wayland, onboarding and Settings explain this limit; microphone setup can continue.
 - It needs a Vulkan or OpenGL driver to draw the window. On Debian and Ubuntu, `mesa-vulkan-drivers` or `libgl1-mesa-dri` is enough.
 - The tray needs a StatusNotifier host. Without one, onboarding and Settings show an information row.
 

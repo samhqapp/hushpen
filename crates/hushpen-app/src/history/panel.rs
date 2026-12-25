@@ -26,8 +26,6 @@ use hushpen_core::export::Format;
 
 use hushpen_store::history::Row;
 
-use hushpen_store::suggestion::Kind as SuggestionKind;
-
 const EMPTY_TEXT: &str = "No transcripts yet. Dictate something and it shows here.";
 
 const TITLE_CHARS: usize = 160;
@@ -70,7 +68,7 @@ pub fn outcome(row: &Row) -> String {
         "failed" => "Failed".to_owned(),
         _ => match row.insert_outcome.as_deref() {
             Some("pasted") => "Pasted".to_owned(),
-            Some("copied_only") => "Copied only".to_owned(),
+            Some("copied_only") => "Copied, not pasted".to_owned(),
             _ => "Saved".to_owned(),
         },
     }
@@ -229,6 +227,7 @@ pub(super) fn is_read(row: &Row) -> bool {
 pub(super) fn engine_name(key: &str) -> String {
     match key {
         "kokoro" => "Kokoro",
+        "phonon" => "Phonon",
         "system" => "System voice",
         "chatterbox-turbo" => "Chatterbox Turbo",
         "chatterbox-nano" => "Chatterbox Nano",
@@ -243,7 +242,8 @@ pub fn audio_note(row: &Row, available: bool) -> Option<String> {
         return None;
     }
     Some(if is_import(row) {
-        "The audio of an imported file is not kept, so it cannot be played or reprocessed."
+        "Hushpen does not keep the audio of a file you transcribed, so it cannot be played or \
+         transcribed again."
             .to_owned()
     } else if is_read(row) {
         let gone = if row.audio_removed_at.is_some() {
@@ -253,9 +253,10 @@ pub fn audio_note(row: &Row, available: bool) -> Option<String> {
         };
         format!("{gone}. Read aloud again speaks the text once more.")
     } else if row.audio_removed_at.is_some() {
-        format!("{AUDIO_REMOVED}. This transcript cannot be played or reprocessed.")
+        format!("{AUDIO_REMOVED}. This transcript cannot be played or transcribed again.")
     } else {
-        "The audio of this transcript is not available, so it cannot be played or reprocessed."
+        "The audio of this transcript is not available, so it cannot be played or transcribed \
+         again."
             .to_owned()
     })
 }
@@ -502,15 +503,15 @@ fn list_view(
     list_group(palette, rows)
 }
 
-/// A suggestion under its row: "Zorvonto → Zorvanta" with Add, Never, and ✕. A hint for a
-/// real word, made while AI cleanup was off, asks "cloud → Claude?" and Add fixes only this row.
+/// A suggestion under its row: "Write “Zorvanta” instead of “Zorvonto”?" with Add, Never suggest
+/// this, and ✕. On a hint for a real word, made while AI cleanup was off, Add fixes only this row.
 fn strip_row(palette: Palette, history: &Entity<History>, strip: Strip) -> AnyElement {
     let Strip { suggestion, focus } = strip;
     let id = suggestion.id;
-    let text = match suggestion.kind {
-        SuggestionKind::Hint => format!("{} \u{2192} {}?", suggestion.heard, suggestion.write),
-        _ => format!("{} \u{2192} {}", suggestion.heard, suggestion.write),
-    };
+    let text = format!(
+        "Write \u{201c}{}\u{201d} instead of \u{201c}{}\u{201d}?",
+        suggestion.write, suggestion.heard
+    );
     let press = |answer: Answer| {
         let history = history.clone();
         move |_: &mut Window, cx: &mut App| {
@@ -538,7 +539,7 @@ fn strip_row(palette: Palette, history: &Entity<History>, strip: Strip) -> AnyEl
         .child(ui::button(
             palette,
             hook::id("history.suggestion.never", &id.to_string()),
-            "Never",
+            "Never suggest this",
             Kind::Plain,
             Some(never_focus),
             true,
@@ -549,7 +550,7 @@ fn strip_row(palette: Palette, history: &Entity<History>, strip: Strip) -> AnyEl
             hook::id("history.suggestion.hide", &id.to_string()),
             IconName::X,
             "Hide".to_owned(),
-            "Hide until reprocessed",
+            "Hide this suggestion",
             hide_focus,
             press(Answer::Hide),
         ))

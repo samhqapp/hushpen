@@ -109,7 +109,7 @@ fn slot_name(slot: Slot) -> &'static str {
         Slot::Hold => "the hold key",
         Slot::HandsFree => "hands-free",
         Slot::PasteLast => "paste last",
-        Slot::Command => "command mode",
+        Slot::Command => "edit by voice",
         Slot::ReadAloud => "read aloud",
         Slot::CleanSelection => "clean up selection",
     }
