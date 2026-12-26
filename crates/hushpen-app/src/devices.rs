@@ -336,12 +336,31 @@ impl Devices {
     pub fn online_ready(&self) -> bool {
         let service = self.online_service_saved();
         let url = service.url(&self.text("cleanup.online.url"));
-        self.ready(service, &url, &self.online_model(), false)
+        self.missing(service, &url, &self.online_model(), false)
+            .is_none()
     }
 
-    fn ready(&self, service: Service, url: &str, model: &str, typed_key: bool) -> bool {
+    /// What online cleanup still needs, as the sheet says it.
+    fn missing(
+        &self,
+        service: Service,
+        url: &str,
+        model: &str,
+        typed_key: bool,
+    ) -> Option<&'static str> {
         let key = typed_key || self.storage.secrets.online_api_key(url).is_some();
-        !model.is_empty() && !url.is_empty() && (key || service == Service::Custom)
+        if url.is_empty() {
+            Some("Enter the address to continue.")
+        } else if !key && service != Service::Custom {
+            Some("Enter the API key to continue.")
+        } else if model.is_empty() {
+            Some(match service {
+                Service::OpenRouter => "Choose a model to continue.",
+                Service::Custom => "Enter the model to continue.",
+            })
+        } else {
+            None
+        }
     }
 
     /// The sheet's address: OpenRouter's own, or what is typed for Custom.
@@ -369,10 +388,10 @@ impl Devices {
             .is_some()
     }
 
-    /// The sheet holds enough for Add.
-    pub fn draft_ready(&self, cx: &gpui_kit::App) -> bool {
+    /// What the sheet still needs before Add works. `None` when it holds enough.
+    pub fn draft_missing(&self, cx: &gpui_kit::App) -> Option<&'static str> {
         let typed = !self.typed_key(cx).is_empty();
-        self.ready(
+        self.missing(
             self.online_service,
             &self.draft_url(cx),
             &self.draft_model(cx),
@@ -470,7 +489,7 @@ impl Devices {
     /// Puts online cleanup into the cleanup route before this computer and turns models on
     /// other devices on.
     pub fn add_online(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
-        if !self.draft_ready(cx) {
+        if self.draft_missing(cx).is_some() {
             return Err("Online cleanup needs a model, an address, and a key.".into());
         }
         let (url, typed) = (self.draft_url(cx), self.typed_key(cx));
@@ -778,6 +797,19 @@ impl Devices {
         }
     }
 
+    /// Opens the details of `id` once the current update ends, for a caller without the window.
+    pub fn open_detail_later(&mut self, id: &str, cx: &mut Context<Self>) {
+        let (window, devices, id) = (self.window, cx.entity(), id.to_owned());
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                devices.update(cx, |devices, cx| {
+                    devices.focus.opened_by(&format!("device.{id}.info"));
+                    devices.open_detail(&id, window, cx);
+                });
+            });
+        });
+    }
+
     pub fn rename(&mut self, id: &str, name: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let mut next = self.settings.clone();
         let device = next
@@ -995,4 +1027,4 @@ impl Devices {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

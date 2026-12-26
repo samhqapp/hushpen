@@ -87,7 +87,7 @@ pub struct History {
     resume: Mutex<Option<Resume>>,
 }
 
-const EXPORT_PAGE: usize = 500;
+const PAGE_SIZE: usize = 500;
 
 fn words(text: &str) -> u32 {
     u32::try_from(text.split_whitespace().count()).unwrap_or(u32::MAX)
@@ -178,16 +178,10 @@ impl History {
             created_at: cursor.created_ms,
             id: cursor.id,
         });
-        let page = history::page(&db, &query, after.as_ref(), limit.max(1) as usize)
-            .map_err(MobileError::failed)?;
-        let mut entries = Vec::with_capacity(page.rows.len());
-        for row in page.rows {
-            let took = took_ms(&db, &row.id)?;
-            entries.push(entry_of(row, took));
-        }
+        let (entries, next) = read_entries(&db, &query, after, 0, limit)?;
         Ok(HistoryPage {
             entries,
-            next: page.next.map(|cursor| HistoryCursor {
+            next: next.map(|cursor| HistoryCursor {
                 created_ms: cursor.created_at,
                 id: cursor.id,
             }),
@@ -209,17 +203,11 @@ impl History {
             Some(resume) => (Some(resume.cursor), 0),
             None => (None, offset as usize),
         };
-        let page = history::page(&db, &query, after.as_ref(), skip + limit as usize)
-            .map_err(MobileError::failed)?;
-        let mut entries = Vec::with_capacity(limit as usize);
-        for row in page.rows.into_iter().skip(skip) {
-            let took = took_ms(&db, &row.id)?;
-            entries.push(entry_of(row, took));
-        }
-        if let Some(cursor) = page.next {
+        let (entries, next) = read_entries(&db, &query, after, skip, limit)?;
+        if let (Some(cursor), Some(offset)) = (next, offset.checked_add(limit)) {
             *lock(&self.resume) = Some(Resume {
                 query,
-                offset: offset.saturating_add(limit),
+                offset,
                 cursor,
             });
         }
@@ -237,7 +225,9 @@ impl History {
         Ok(HistoryTotals {
             words: rows.iter().map(|row| u64::from(row.words)).sum(),
             dictations: rows.len() as u64,
-            spoken_ms: rows.iter().map(|row| row.spoken_ms).sum(),
+            spoken_ms: rows
+                .iter()
+                .fold(0u64, |sum, row| sum.saturating_add(row.spoken_ms)),
         })
     }
 
@@ -256,7 +246,7 @@ impl History {
         let mut after = None;
         loop {
             let page =
-                history::page(&db, "", after.as_ref(), EXPORT_PAGE).map_err(MobileError::failed)?;
+                history::page(&db, "", after.as_ref(), PAGE_SIZE).map_err(MobileError::failed)?;
             rows.extend(page.rows);
             match page.next {
                 Some(cursor) => after = Some(cursor),
@@ -347,6 +337,33 @@ impl History {
     }
 }
 
+// Both numbers come from the phone. Never allocate for the requested count or add
+// the full offset and limit together on a 32-bit device.
+fn read_entries(
+    db: &Database,
+    query: &str,
+    mut after: Option<Cursor>,
+    mut skip: usize,
+    limit: u32,
+) -> Result<(Vec<HistoryEntry>, Option<Cursor>), MobileError> {
+    let limit = limit.max(1) as usize;
+    let mut entries = Vec::new();
+    loop {
+        let count = skip.saturating_add(limit - entries.len()).min(PAGE_SIZE);
+        let page = history::page(db, query, after.as_ref(), count).map_err(MobileError::failed)?;
+        let skipped = skip.min(page.rows.len());
+        skip -= skipped;
+        for row in page.rows.into_iter().skip(skipped) {
+            let took = took_ms(db, &row.id)?;
+            entries.push(entry_of(row, took));
+        }
+        after = page.next;
+        if after.is_none() || entries.len() == limit {
+            return Ok((entries, after));
+        }
+    }
+}
+
 fn item_of(row: Row) -> Item {
     Item {
         id: row.id,
@@ -418,6 +435,28 @@ mod tests {
             language: "en".into(),
             cleanup: "used".into(),
         }
+    }
+
+    #[test]
+    fn history_handles_extreme_phone_counts_and_durations() {
+        let dir = tempfile::tempdir().unwrap();
+        let history = History::new(dir.path().to_str().unwrap().into()).unwrap();
+        for at in 1..=3 {
+            let mut row = entry(at, "a", 0);
+            row.spoken_ms = u64::MAX;
+            history.save(row).unwrap();
+        }
+        assert_eq!(history.totals(0).unwrap().spoken_ms, u64::MAX);
+        assert_eq!(history.list(String::new(), u32::MAX, 1).unwrap().len(), 2);
+        assert!(
+            history
+                .list(String::new(), u32::MAX, u32::MAX)
+                .unwrap()
+                .is_empty()
+        );
+        let all = history.page(String::new(), None, u32::MAX).unwrap();
+        assert_eq!(all.entries.len(), 3);
+        assert!(all.next.is_none());
     }
 
     #[test]

@@ -2,6 +2,15 @@ use super::*;
 use crate::cleanup::{Options, clean};
 
 #[test]
+fn corrections_strip_nested_wrappers_but_keep_inner_punctuation() {
+    assert_eq!(
+        correction("Please ask ‘Jo’.", "Please ask [O’Neil]."),
+        Some(("O’Neil".into(), "Jo".into()))
+    );
+    assert_eq!(correction("Please ask Jo.", "Please ask “Jo”."), None);
+}
+
+#[test]
 fn edits_need_shared_context_and_preserve_names_and_software_spelling() {
     for (heard, write) in [
         ("jose", "José"),
@@ -161,6 +170,49 @@ fn non_ascii_words_match_ignoring_case() {
         "Uber and Uber, größe"
     );
     assert_eq!(run("ß", &entries), "ss");
+}
+
+#[test]
+fn replacements_preserve_accents_and_untouched_spelling() {
+    let input = "🙂 cafe\u{301}, CAFÉ! cafe / cafe\u{301}ine / É";
+    let plain = [replace(1, "cafe", "shop")];
+    assert_eq!(
+        run(input, &plain),
+        "🙂 cafe\u{301}, CAFÉ! shop / cafe\u{301}ine / É"
+    );
+    assert!(!contains_phrase("cafe\u{301}", "cafe"));
+    assert!(!contains_phrase("cafe\u{301}ine", "ine"));
+    assert!(contains_phrase("CAFÉ", "cafe\u{301}"));
+    assert!(contains_phrase("á\u{323}", "a\u{323}\u{301}"));
+    let both = [replace(1, "cafe", "shop"), replace(2, "café", "Café Noir")];
+    assert_eq!(
+        run(input, &both),
+        "🙂 Café Noir, Café Noir! shop / cafe\u{301}ine / É"
+    );
+    assert_eq!(
+        validate("other", Some("CAFE\u{301}"), &both, None),
+        Err(Refusal::DuplicateHeardAs("CAFE\u{301}".to_owned()))
+    );
+}
+
+#[test]
+fn a_partial_decomposition_cannot_replace_a_symbol_or_a_dotted_letter() {
+    assert_eq!(
+        run("≠ = İ i", &[replace(1, "=", "eq"), replace(2, "i", "I")]),
+        "≠ eq İ I"
+    );
+    assert!(!contains_phrase("≠", "="));
+    assert!(contains_phrase("ΟΣ", "ος"));
+}
+
+#[test]
+fn overlapping_phrases_consume_the_leftmost_match_only() {
+    let entries = [
+        replace(1, "a b", "X"),
+        replace(2, "b c", "Y"),
+        replace(3, "X c", "Z"),
+    ];
+    assert_eq!(run("a b c, b c", &entries), "X c, Y");
 }
 
 #[test]

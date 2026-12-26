@@ -128,7 +128,24 @@ pub(super) fn in_memory(
             hook::id("devices", "memory.error"),
             error.clone(),
             ui::Notice::Failure,
-            None,
+            Some({
+                let (devices, id) = (devices.clone(), id.clone());
+                ui::button(
+                    palette,
+                    hook::id("devices", "memory.retry"),
+                    "Try Again",
+                    ui::Kind::Plain,
+                    Some(&state.focus.get("memory.retry", cx)),
+                    true,
+                    move |_, cx| {
+                        devices.update(cx, |state, cx| {
+                            state.watch_memory(&id, cx);
+                            cx.notify();
+                        })
+                    },
+                )
+                .into_any_element()
+            }),
         )],
         (None, None) => vec![ui::notice_row(
             palette,

@@ -15,6 +15,13 @@ use gpui_kit::{
 };
 use hushpen_core::language;
 
+/// The page where the user fixes what a notice says.
+#[derive(Clone, Copy)]
+enum Fix {
+    Models,
+    Cleanup,
+}
+
 struct Snapshot {
     phase: Phase,
     /// The cleanup model is loading, so the wait is longer than usual.
@@ -23,7 +30,7 @@ struct Snapshot {
     transcript: String,
     /// A failed Command Mode edit has no transcript to wait for: the error says it all.
     show_transcript: bool,
-    notice: Option<(String, bool)>,
+    notice: Option<(String, Option<Fix>)>,
     /// Why the global keys are off, shown as plain information rather than an error.
     keys_notice: Option<String>,
     language_notice: Option<&'static str>,
@@ -43,63 +50,7 @@ pub fn render(
     all: bool,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
-    let view = {
-        let me = dictation.read(cx);
-        let blocker = me.blocker(cx);
-        let off = me.picker_off_reason(cx);
-        let language = me.language(cx);
-        let phase = me.phase(cx);
-        let detected = me
-            .detected(cx)
-            .filter(|code| *code != "und")
-            .map(|code| language::label(code).to_owned())
-            .filter(|_| phase == Phase::Done);
-        let detail = match (off, detected) {
-            (Some(reason), _) => reason.to_owned(),
-            (None, Some(name)) => format!("Detected: {name}"),
-            (None, None) if language == language::AUTO => "Detects the language you speak".into(),
-            (None, None) => String::new(),
-        };
-        let notice = match (me.notice(cx), blocker) {
-            (Some(notice), _) if phase != Phase::Listening => Some((
-                notice.message.clone(),
-                notice.code == hushpen_core::error::COMMAND_NEEDS_GENERAL_MODEL,
-            )),
-            (_, Some(blocker)) if !phase.busy() => Some((blocker.message, blocker.models_link)),
-            _ if me.no_microphone(cx) && !phase.busy() => Some((
-                "No microphone was found. Connect one to dictate.".into(),
-                false,
-            )),
-            _ => None,
-        };
-        // Stop stays usable while listening; a start needs a microphone.
-        let can_record = me.can_record(cx) && (phase == Phase::Listening || !me.no_microphone(cx));
-        let preparing = phase == Phase::Transcribing && me.preparing_ai(cx);
-        Snapshot {
-            phase,
-            preparing,
-            status: if preparing {
-                "Preparing the AI model".into()
-            } else {
-                status_text(phase, can_record)
-            },
-            transcript: me.transcript(cx).to_owned(),
-            show_transcript: !(phase == Phase::Failed
-                && me.ran_command(cx)
-                && me.transcript(cx).is_empty()),
-            notice,
-            keys_notice: me.keys_notice(cx).map(str::to_owned),
-            language_notice: me.language_notice(cx).or(off
-                .is_some()
-                .then_some("For another language, choose another speech model in Models.")),
-            can_record,
-            language,
-            detail,
-            picker_open: me.picker_open(),
-            picker_off: off.is_some(),
-            codes: me.picker_codes(),
-        }
-    };
+    let view = snapshot(dictation, cx);
     let (record_focus, copy_focus, link_focus, language_focus, option_focus) = {
         let me = dictation.read(cx);
         (
@@ -115,37 +66,40 @@ pub fn render(
     let mut rows: Vec<AnyElement> =
         vec![header(palette, dictation, &view, &record_focus, &copy_focus).into_any_element()];
     let [models_focus, keys_focus, language_link_focus] = &link_focus;
-    if let Some((message, link)) = view.notice.clone() {
+    if let Some((message, fix)) = view.notice.clone() {
         rows.push(ui::notice_row(
             palette,
             hook::id("home", "notice"),
             message,
             Notice::Alert,
-            link.then(|| open_models(palette, shell, "notice.models", models_focus)),
+            fix.map(|fix| match fix {
+                Fix::Models => open_models(palette, shell, "notice.models", models_focus),
+                Fix::Cleanup => open_settings(
+                    palette,
+                    shell,
+                    "notice.cleanup",
+                    "Open Cleanup",
+                    SettingsPage::Cleanup,
+                    models_focus,
+                ),
+            }),
         ));
     }
     if let Some(message) = view.keys_notice.clone() {
-        let shell = shell.clone();
-        let open = ui::button(
-            palette,
-            hook::id("home", "keys-notice.permissions"),
-            "Open Permissions",
-            Kind::Plain,
-            Some(keys_focus),
-            true,
-            move |_, cx| {
-                shell.update(cx, |shell, cx| {
-                    shell.open_settings(SettingsPage::Permissions, cx)
-                })
-            },
-        );
         // Why the global keys are off is plain information, not an error.
         rows.push(ui::notice_row(
             palette,
             hook::id("home", "keys-notice"),
             message,
             Notice::Info,
-            Some(open.into_any_element()),
+            Some(open_settings(
+                palette,
+                shell,
+                "keys-notice.permissions",
+                "Open Permissions",
+                SettingsPage::Permissions,
+                keys_focus,
+            )),
         ));
     }
     if view.show_transcript && (all || !view.transcript.is_empty()) {
@@ -172,6 +126,119 @@ pub fn render(
         ));
     }
     ui::group(hook::id("home", "dictation"), palette, rows)
+}
+
+/// The language alone, as a row of a settings group, and the notice when the speech model does
+/// not know it.
+pub(crate) fn language_setting(
+    dictation: &Entity<Dictation>,
+    open_models: impl Fn(&mut App) + 'static,
+    cx: &App,
+) -> Vec<AnyElement> {
+    let view = snapshot(dictation, cx);
+    let palette = theme::palette(cx);
+    let me = dictation.read(cx);
+    let toggle = {
+        let dictation = dictation.clone();
+        move |cx: &mut App| {
+            dictation.update(cx, |me, cx| {
+                let _ = me.toggle_picker(cx);
+            });
+        }
+    };
+    let mut rows = vec![ui::menu_row(
+        palette,
+        &view.detail,
+        language_pop_up(dictation, &view, &me.language_focus, &me.option_focus),
+        toggle,
+    )];
+    // An English-only model says so under the title, and has no language to pick.
+    if let Some(message) = view.language_notice.filter(|_| !view.picker_off) {
+        let open = ui::button(
+            palette,
+            hook::id("home", "language-notice.models"),
+            "Open Models",
+            Kind::Plain,
+            Some(&me.link_focus[2]),
+            true,
+            move |_, cx| open_models(cx),
+        );
+        rows.push(ui::notice_row(
+            palette,
+            hook::id("home", "language-notice"),
+            message.to_owned(),
+            Notice::Info,
+            Some(open.into_any_element()),
+        ));
+    }
+    rows
+}
+
+fn snapshot(dictation: &Entity<Dictation>, cx: &App) -> Snapshot {
+    let me = dictation.read(cx);
+    let blocker = me.blocker(cx);
+    let off = me.picker_off_reason(cx);
+    let language = me.language(cx);
+    let phase = me.phase(cx);
+    let detected = me
+        .detected(cx)
+        .filter(|code| *code != "und")
+        .map(|code| language::label(code).to_owned())
+        .filter(|_| phase == Phase::Done);
+    let detail = match (off, detected) {
+        (Some(reason), _) => reason.to_owned(),
+        (None, Some(name)) => format!("Detected: {name}"),
+        (None, None) if language == language::AUTO => "Detects the language you speak".into(),
+        (None, None) => String::new(),
+    };
+    let notice = match (me.notice(cx), blocker) {
+        _ if !phase.busy()
+            && let Some((code, message)) = me.command_needs(cx) =>
+        {
+            let fix = if code == hushpen_core::error::COMMAND_NEEDS_AI {
+                Fix::Cleanup
+            } else {
+                Fix::Models
+            };
+            Some((message.to_owned(), Some(fix)))
+        }
+        (Some(notice), _) if phase != Phase::Listening => Some((notice.message.clone(), None)),
+        (_, Some(blocker)) if !phase.busy() => {
+            Some((blocker.message, blocker.models_link.then_some(Fix::Models)))
+        }
+        _ if me.no_microphone(cx) && !phase.busy() => Some((
+            "No microphone was found. Connect one to dictate.".into(),
+            None,
+        )),
+        _ => None,
+    };
+    // Stop stays usable while listening; a start needs a microphone.
+    let can_record = me.can_record(cx) && (phase == Phase::Listening || !me.no_microphone(cx));
+    let preparing = phase == Phase::Transcribing && me.preparing_ai(cx);
+    Snapshot {
+        phase,
+        preparing,
+        status: if preparing {
+            "Preparing the AI model".into()
+        } else {
+            status_text(phase, can_record)
+        },
+        transcript: me.transcript(cx).to_owned(),
+        show_transcript: !(phase == Phase::Failed
+            && me.ran_command(cx)
+            && me.transcript(cx).is_empty()),
+        notice,
+        keys_notice: me.keys_notice(cx).map(str::to_owned),
+        language_notice: me.language_notice(cx).or(off
+            .is_some()
+            .then_some("For another language, choose another speech model in Models.")),
+        can_record,
+        language,
+        detail,
+        picker_open: me.picker_open(),
+        picker_off: off.is_some(),
+        codes: me.picker_codes(),
+    }
 }
 
 fn status_text(phase: Phase, can_record: bool) -> String {
@@ -283,6 +350,28 @@ fn open_models(
     .into_any_element()
 }
 
+/// The button of a notice whose fix is on a page of Settings.
+fn open_settings(
+    palette: Palette,
+    shell: &Entity<Shell>,
+    id: &str,
+    label: &'static str,
+    page: SettingsPage,
+    focus: &FocusHandle,
+) -> AnyElement {
+    let shell = shell.clone();
+    ui::button(
+        palette,
+        hook::id("home", id),
+        label,
+        Kind::Plain,
+        Some(focus),
+        true,
+        move |_, cx| shell.update(cx, |shell, cx| shell.open_settings(page, cx)),
+    )
+    .into_any_element()
+}
+
 /// The transcript, or the placeholder that says what happens now. The block is centered in the
 /// group, and a long transcript keeps every line centered.
 fn transcript_row(palette: Palette, view: &Snapshot) -> impl IntoElement + use<> {
@@ -353,18 +442,27 @@ fn language_row(
     )
     .child(ui::pop_up(
         palette,
-        ui::PopUp {
-            id: hook::id("home", "language"),
-            label: "Language",
-            current: language::label(&view.language).to_owned(),
-            enabled: !view.picker_off,
-            focus,
-            menu: view
-                .picker_open
-                .then(|| menu(dictation, view, option_focus)),
-        },
+        language_pop_up(dictation, view, focus, option_focus),
         toggle,
     ))
+}
+
+fn language_pop_up<'a>(
+    dictation: &Entity<Dictation>,
+    view: &Snapshot,
+    focus: &'a FocusHandle,
+    option_focus: &[FocusHandle],
+) -> ui::PopUp<'a> {
+    ui::PopUp {
+        id: hook::id("home", "language"),
+        label: "Language",
+        current: language::label(&view.language).to_owned(),
+        enabled: !view.picker_off,
+        focus,
+        menu: view
+            .picker_open
+            .then(|| menu(dictation, view, option_focus)),
+    }
 }
 
 fn menu(dictation: &Entity<Dictation>, view: &Snapshot, focus: &[FocusHandle]) -> ui::Menu {

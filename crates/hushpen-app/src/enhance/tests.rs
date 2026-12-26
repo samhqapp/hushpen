@@ -472,6 +472,9 @@ fn a_broken_engine_ends_the_search_with_a_plain_message(cx: &mut TestAppContext)
         "it stops at the first failure"
     );
     assert!(label(cx, &rig, "enhance.notice").contains("Models"));
+    click(cx, &rig, "enhance.models");
+    assert!(!present(cx, &rig, "enhance.models"), "the sheet closes");
+    assert!(rig.tuning.read_with(cx, |me, _| me.page().is_none()));
 }
 
 #[gpui_kit::test]

@@ -21,7 +21,7 @@
 
 ## Offline use and privacy
 
-Local models process speech on your device. A paired computer or an external service receives data only when you choose it. On desktop, turn off "Share anonymous usage" in Settings to stop anonymous usage telemetry. It is on by default. Crash reports require your approval.
+Local models process speech on your device. A paired computer or an external service receives data only when you choose it. See https://hushpen.samhq.app/privacy for full privacy details.
 
 ## In development since 2.7.2
 
