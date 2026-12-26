@@ -44,7 +44,7 @@ final class KeyboardController: UIInputViewController {
     /// When the space bar was last typed: a second one soon after makes a period.
     private var spacedAt: TimeInterval = 0
     private var refreshing: Task<Void, Never>?
-    private var watching: Task<Void, Never>?
+    private let watching = RecordingWatch()
     /// The last sign of the app during a dictation.
     private var heardAt: TimeInterval = 0
     private var touchedAt: TimeInterval = 0
@@ -205,6 +205,7 @@ final class KeyboardController: UIInputViewController {
 
     @objc private func pauseHost() {
         hostActive = false
+        watching.cancel()
         model.keys.cancelAll()
         if model.pill == .listening || model.pill == .transcribing { model.pill = .idle }
         observation = nil
@@ -250,7 +251,7 @@ final class KeyboardController: UIInputViewController {
         model.gifs.forget()
         suggesting?.cancel()
         refreshing?.cancel()
-        watching?.cancel()
+        watching.cancel()
         observation = nil
         levelObservation = nil
         history.clear()
@@ -318,28 +319,26 @@ final class KeyboardController: UIInputViewController {
 
     /// While a dictation runs, looks once a second: a notice can get lost, and iOS does not tell a keyboard that the
     /// app is gone.
-    private func watch() {
-        guard watching == nil else { return }
+    private func watch(_ id: UUID) {
+        guard watching.id != id else { return }
         heardAt = ProcessInfo.processInfo.systemUptime
-        watching = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-                guard let self, self.model.pill == .listening || self.model.pill == .transcribing else { break }
-                self.refresh()
-                if ProcessInfo.processInfo.systemUptime - self.heardAt > Self.silence { self.appIsGone() }
-            }
-            self?.watching = nil
+        watching.start(id) { [weak self] in
+            guard let self, hostActive, visible, viewIfLoaded?.window != nil else { return }
+            refresh()
+            guard !Task.isCancelled, watching.id == id, hasFullAccess,
+                  model.pill == .listening || model.pill == .transcribing else { return }
+            if ProcessInfo.processInfo.systemUptime - heardAt > Self.silence { appIsGone(id) }
         }
     }
 
     /// The app sends a sign at least once a second. After this long without one it is gone.
     private static let silence: TimeInterval = 8
 
-    private func appIsGone() {
-        guard let store, let session = try? store.current(), session.state == .recording else { return }
-        try? store.cancel(id: session.id)
+    private func appIsGone(_ id: UUID) {
+        guard let next = try? store?.expireRecording(id: id) else { return }
+        watching.cancel()
         forgetMicrophone()
-        model.url = try? store.begin().url
+        model.url = next.url
         showFailure("Hushpen was closed. Tap the microphone to start again.")
     }
 
@@ -360,6 +359,7 @@ final class KeyboardController: UIInputViewController {
         let speech = SpeechStatus.read()
         if model.speech != speech { model.speech = speech }
         guard hasFullAccess else {
+            watching.cancel()
             model.url = nil
             model.pill = .idle
             return
@@ -370,6 +370,8 @@ final class KeyboardController: UIInputViewController {
             var damaged = false
             var current: FlowSession?
             do { current = try store.current() } catch FlowSessionError.damaged { damaged = true }
+            if current?.state != .recording { watching.cancel() }
+            var expected = current
             if let current {
                 switch current.state {
                 case .recording:
@@ -377,12 +379,13 @@ final class KeyboardController: UIInputViewController {
                     model.url = nil
                     if model.listeningSince != current.createdAt { model.listeningSince = current.createdAt }
                     model.pill = current.command == .stop ? .transcribing : .listening
-                    watch()
+                    watch(current.id)
                     return
                 case .pending:
                     // An edit that never started must not take over the next dictation.
                     if let selection = current.selection, model.pill != .starting, textDocumentProxy.selectedText != selection {
-                        model.url = try store.begin().url
+                        guard let next = try store.begin(replacing: current) else { return refreshSoon() }
+                        model.url = next.url
                         settle()
                         return
                     }
@@ -391,17 +394,22 @@ final class KeyboardController: UIInputViewController {
                     if current.command != .record || model.pill != .starting { settle() }
                     return
                 case .completed:
-                    try deliver(current.id, from: store, replacing: current.selection)
+                    guard let text = try store.consume(id: current.id) else { return refreshSoon() }
+                    deliver(text, replacing: current.selection)
+                    expected?.state = .consumed
+                    expected?.text = nil
                 case .failed:
                     // The next session replaces the failed one, so the reason shows once.
-                    model.url = try store.begin().url
+                    guard let next = try store.begin(replacing: current) else { return refreshSoon() }
+                    model.url = next.url
                     showFailure(current.message ?? "Dictation failed. Try again.")
                     return
                 case .cancelled, .consumed:
                     break
                 }
             }
-            model.url = try store.begin().url
+            guard let next = try store.begin(replacing: expected) else { return refreshSoon() }
+            model.url = next.url
             settle()
             if damaged { showFailure("The last dictation could not be read. Try again.") }
         } catch {
@@ -458,8 +466,7 @@ final class KeyboardController: UIInputViewController {
 
     /// Inserts finished text at the cursor the field has now. The session is consumed first so a
     /// second refresh cannot insert it again.
-    private func deliver(_ id: UUID, from store: FlowSessionStore, replacing selection: String?) throws {
-        guard let text = try store.consume(id: id) else { return }
+    private func deliver(_ text: String, replacing selection: String?) {
         let proxy = textDocumentProxy
         // An edit goes over the text it was made from, or it is only copied.
         if let selection, proxy.selectedText != selection {
@@ -783,8 +790,8 @@ final class KeyboardController: UIInputViewController {
         do {
             guard let store, model.pill != .starting else { return }
             var session = try store.current()
-            if session?.state != .pending { session = try store.begin() }
-            guard let session else { return }
+            if session?.state != .pending { session = try store.begin(replacing: session) }
+            guard let session else { return refresh() }
             model.pill = .starting
             model.url = session.url
             try store.startInPlace(id: session.id)
@@ -805,7 +812,8 @@ final class KeyboardController: UIInputViewController {
         guard let selection = textDocumentProxy.selectedText, !selection.isEmpty else { return }
         do {
             guard let store, model.pill != .starting else { return }
-            let session = try store.begin()
+            let current = try store.current()
+            guard current?.command != .record, let session = try store.begin(replacing: current) else { return refresh() }
             try store.edit(id: session.id, selection: selection)
             model.url = session.url
             if model.speech?.startsInPlace() == true { startInPlace(orOpen: open) } else { open(session.url) }

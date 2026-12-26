@@ -16,6 +16,67 @@ final class FlowSessionTests: XCTestCase {
         try FileManager.default.removeItem(at: root)
     }
 
+    func testTimeoutCannotEraseAResultOrReplaceAnotherSession() throws {
+        let app = try FlowSessionStore(root: root)
+        let first = try store.begin(now: now)
+        let recording = try app.request(for: first.url, now: now)
+        XCTAssertNil(try store.begin(replacing: first, now: now))
+        try app.complete(id: recording.id, text: "Saved", now: now)
+        XCTAssertNil(try store.expireRecording(id: recording.id, now: now))
+        XCTAssertThrowsError(try store.cancel(id: recording.id, now: now))
+        XCTAssertEqual(try store.consume(id: recording.id, now: now), "Saved")
+        XCTAssertNil(try app.consume(id: recording.id, now: now))
+        XCTAssertNil(try store.expireRecording(id: recording.id, now: now))
+        let consumed = try store.current(now: now)
+        let second = try app.begin(now: now)
+        _ = try app.request(for: second.url, now: now)
+        XCTAssertNil(try store.begin(replacing: consumed, now: now))
+        XCTAssertNil(try store.begin(replacing: nil, now: now))
+        XCTAssertNil(try store.expireRecording(id: first.id, now: now))
+        XCTAssertTrue(try app.mayRecord(id: second.id, now: now))
+        let next = try XCTUnwrap(store.expireRecording(id: second.id, now: now))
+        XCTAssertEqual(next.state, .pending)
+        XCTAssertEqual(try app.current(now: now), next)
+    }
+
+    @MainActor
+    func testCancellingASleepingWatchCannotWriteOrClearItsSuccessor() async throws {
+        let watch = RecordingWatch()
+        let local = try XCTUnwrap(store)
+        let first = try local.begin()
+        _ = try local.request(for: first.url)
+        watch.start(first.id) { _ = try? local.expireRecording(id: first.id) }
+        let old = try XCTUnwrap(watch.task)
+        await Task.yield()
+        let second = UUID()
+        watch.start(second) {}
+        defer { watch.cancel() }
+        await old.value
+        XCTAssertEqual(watch.id, second)
+        XCTAssertTrue(try local.mayRecord(id: first.id))
+    }
+
+    func testPulseRetriesMissedCommandsAndIgnoresLateSignals() throws {
+        let app = try FlowSessionStore(root: root)
+        for cancel in [false, true] {
+            let request = try store.begin(now: now)
+            _ = try app.request(for: request.url, now: now)
+            if cancel { try store.cancel(id: request.id, now: now) }
+            else { try store.stop(id: request.id, now: now) }
+            XCTAssertThrowsError(try DictationModel.signal(for: request.id, state: "listening") {
+                throw CocoaError(.fileReadNoPermission)
+            })
+            func pulse(_ state: String) throws -> DictationModel.Signal? {
+                try DictationModel.signal(for: request.id, state: state) { try app.current(now: now) }
+            }
+            XCTAssertEqual(try pulse("listening"), cancel ? .cancel : .finish)
+            XCTAssertNil(try pulse(cancel ? "cancelled" : "transcribing"))
+            let next = try store.begin(now: now)
+            XCTAssertEqual(try pulse("listening"), .superseded)
+            XCTAssertEqual(try app.current(now: now), next)
+        }
+    }
+
     func testResultIsHandedOverOnceWhereverTheCursorIsNow() throws {
         let request = try store.begin(now: now)
         let claimed = try store.request(for: request.url, now: now)
