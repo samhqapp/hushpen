@@ -182,3 +182,27 @@ fn the_search_finds_titles_words_and_names() {
     assert_eq!(found("ana"), [first.id.as_str()]);
     assert!(found("nobody").is_empty());
 }
+
+#[test]
+fn sound_that_cannot_be_removed_does_not_keep_the_older_sound() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = open(tmp.path());
+    let older = made(&db, tmp.path(), 1_000);
+    let mut stuck = made(&db, tmp.path(), 2_000);
+    // A path that leaves the data folder is refused on every system, like a file held open.
+    stuck.mic_path = Some("meetings/../outside.wav".into());
+    meeting::save(&db, &stuck).unwrap();
+    let now = SOUND_DAYS * DAY_MS + 100_000;
+    assert_eq!(meeting::sweep(&db, tmp.path(), now, u64::MAX).unwrap(), 1);
+    assert_eq!(
+        meeting::get(&db, &older.id).unwrap().unwrap().mic_path,
+        None
+    );
+    assert!(
+        meeting::get(&db, &stuck.id)
+            .unwrap()
+            .unwrap()
+            .mic_path
+            .is_some()
+    );
+}

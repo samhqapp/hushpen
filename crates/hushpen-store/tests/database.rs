@@ -325,3 +325,63 @@ fn version_2_keeps_every_older_row_and_takes_read_aloud_rows() {
         .count();
     assert_eq!(backups, 1);
 }
+
+#[test]
+fn a_damaged_database_is_set_aside_and_a_new_one_opens() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("history").join("history.db");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    // A power cut can leave the file at its size with its first pages empty.
+    let damaged = [vec![0; 512], vec![0x5a; 7_680]].concat();
+    std::fs::write(&path, &damaged).unwrap();
+    std::fs::write(tmp.path().join("history/history.db-wal"), b"old journal").unwrap();
+
+    let db = Database::open(&path).unwrap();
+    assert_eq!(db.user_version().unwrap(), SCHEMA_VERSION);
+    assert!(!db.read_only());
+    drop(db);
+    let aside: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.to_string_lossy().contains(".corrupt-"))
+        .filter(|path| !path.to_string_lossy().ends_with("-wal"))
+        .collect();
+    assert_eq!(aside.len(), 1);
+    assert_eq!(std::fs::read(&aside[0]).unwrap(), damaged);
+}
+
+#[test]
+fn a_migration_that_keeps_failing_leaves_one_backup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("history").join("history.db");
+    let v1 = "CREATE TABLE a(x INTEGER);";
+    Database::open_with_migrations(&path, &[v1]).unwrap();
+    for _ in 0..3 {
+        assert!(Database::open_with_migrations(&path, &[v1, "NOT SQL;"]).is_err());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let backups = std::fs::read_dir(tmp.path().join("history").join("backups"))
+        .unwrap()
+        .count();
+    assert_eq!(backups, 1);
+}
+
+/// Explorer and sync tools set the attribute on folders, and Windows still writes in them.
+#[cfg(target_os = "windows")]
+#[test]
+fn the_read_only_attribute_of_the_folder_does_not_stop_history() {
+    let tmp = tempfile::tempdir().unwrap();
+    let folder = tmp.path().join("history");
+    let db = Database::open(&folder.join("history.db")).unwrap();
+    let set = |on: bool| {
+        let mut permissions = std::fs::metadata(&folder).unwrap().permissions();
+        permissions.set_readonly(on);
+        std::fs::set_permissions(&folder, permissions).unwrap();
+    };
+    set(true);
+    let locked = db.is_locked_read_only();
+    let written = std::fs::write(folder.join("probe"), b"x");
+    set(false);
+    written.unwrap();
+    assert!(!locked);
+}

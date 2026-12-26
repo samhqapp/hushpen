@@ -278,6 +278,9 @@ impl FileDecoder {
         };
         let channels = buffer.spec().channels().count().max(1);
         let rate = buffer.spec().rate();
+        if rate > MAX_RATE {
+            return Err(failed(format!("The sample rate {rate} Hz is not valid.")));
+        }
         let resampler = match self.resampler.as_mut() {
             Some(resampler) => resampler,
             None => self.resampler.insert(
@@ -293,6 +296,10 @@ impl FileDecoder {
         Ok(true)
     }
 }
+
+/// The highest rate any recorder writes. The resampler's memory grows with the rate in the file's
+/// header, so a damaged header could ask for more memory than the computer has.
+const MAX_RATE: u32 = 768_000;
 
 const OPUS: &str = "Opus is not supported yet.";
 const VIDEO: &str = "Video files are not supported yet. Import the audio as a separate file.";
@@ -543,6 +550,18 @@ mod tests {
         }
         assert_eq!(total, 16_000 * 300);
         assert!(largest <= 16_000 / 4, "one read gave {largest} samples");
+    }
+
+    /// The resampler for this rate would ask for tens of gigabytes, which ends the process.
+    #[test]
+    fn a_header_with_an_impossible_rate_is_a_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rate.wav");
+        write_wav(&path, 16_000, 1, 1_600);
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[24..28].copy_from_slice(&4_294_967_291_u32.to_le_bytes());
+        std::fs::write(&path, bytes).unwrap();
+        assert!(run(&path).is_err());
     }
 
     #[test]

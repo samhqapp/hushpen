@@ -54,9 +54,11 @@ pub fn prepare(text: &str, format: TextFormat) -> Result<String, SpeechError> {
     if text.len() > MAX_TEXT_BYTES {
         return Err(too_long());
     }
+    // A voice worker takes text as a C string, which a zero byte would end.
+    let text = text.replace('\0', " ");
     let plain = match format {
         TextFormat::Plain => text.trim().to_owned(),
-        TextFormat::Markdown => markdown_to_text(text),
+        TextFormat::Markdown => markdown_to_text(&text),
     };
     if plain.len() > MAX_TEXT_BYTES {
         return Err(too_long());
@@ -238,6 +240,14 @@ mod tests {
     fn plain_text_keeps_its_symbols() {
         let text = prepare("  # not a heading *really*  \n", TextFormat::Plain).unwrap();
         assert_eq!(text, "# not a heading *really*");
+    }
+
+    #[test]
+    fn a_zero_byte_in_a_file_becomes_a_space() {
+        for format in [TextFormat::Plain, TextFormat::Markdown] {
+            let text = prepare("one\0two", format).unwrap();
+            assert!(!text.contains('\0'), "{format:?} {text:?}");
+        }
     }
 
     #[test]

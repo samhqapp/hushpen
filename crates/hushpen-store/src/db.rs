@@ -4,11 +4,12 @@
 //! one transaction together with its `user_version` bump. A database that
 //! needs a migration is copied to `history/backups/` first. A database with a
 //! newer `user_version` than this build knows opens read-only
-//! (`HISTORY_NEWER_SCHEMA`).
+//! (`HISTORY_NEWER_SCHEMA`). A damaged one is renamed to
+//! `history.db.corrupt-<ms>` and a new one takes its place (`HISTORY_CORRUPT`).
 
 use crate::{Error, Result, time};
 use rusqlite::functions::FunctionFlags;
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, ErrorCode, OpenFlags};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -307,7 +308,15 @@ pub struct Database {
 
 impl Database {
     pub fn open(path: &Path) -> Result<Self> {
-        Self::open_with_migrations(path, MIGRATIONS)
+        match Self::open_with_migrations(path, MIGRATIONS) {
+            Err(Error::Sqlite(error)) if is_damaged(&error) => {
+                // The app must start without its history too, as it does without its settings.
+                set_aside(path)?;
+                log::error!("HISTORY_CORRUPT a new history database was started: {error}");
+                Self::open_with_migrations(path, MIGRATIONS)
+            }
+            opened => opened,
+        }
     }
 
     pub fn open_with_migrations(path: &Path, migrations: &[&str]) -> Result<Self> {
@@ -387,7 +396,9 @@ impl Database {
     pub fn is_locked_read_only(&self) -> bool {
         let readonly =
             |path: &Path| fs::metadata(path).is_ok_and(|meta| meta.permissions().readonly());
-        readonly(&self.path) || self.path.parent().is_some_and(readonly)
+        // On Windows the attribute of a folder does not stop writes in it. Explorer and sync
+        // tools set it for their own use.
+        readonly(&self.path) || cfg!(unix) && self.path.parent().is_some_and(readonly)
     }
 
     pub fn user_version(&self) -> Result<i64> {
@@ -422,6 +433,34 @@ impl Database {
     pub fn report(&self) -> &Report {
         &self.report
     }
+}
+
+fn is_damaged(error: &rusqlite::Error) -> bool {
+    matches!(
+        error.sqlite_error_code(),
+        Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)
+    )
+}
+
+/// Renames a damaged database with its journal files, so SQLite still finds them together.
+fn set_aside(path: &Path) -> Result<()> {
+    let aside = format!("{}.corrupt-{}", path.display(), time::now_unix_ms());
+    fs::rename(path, &aside)
+        .map_err(|e| Error::io(format!("could not set {} aside", path.display()), e))?;
+    for journal in ["-wal", "-shm"] {
+        let from = PathBuf::from(format!("{}{journal}", path.display()));
+        match fs::rename(&from, format!("{aside}{journal}")) {
+            // A journal of the old file must never be read into the new one.
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(Error::io(
+                    format!("could not set {} aside", from.display()),
+                    e,
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 fn migrate(conn: &Connection, sql: &str, version: i64) -> Result<()> {
@@ -468,6 +507,19 @@ fn back_up(conn: &Connection, db_path: &Path, from_version: i64) -> Result<()> {
         time::now_unix_ms()
     ));
     conn.execute("VACUUM INTO ?1", [target.to_string_lossy().as_ref()])?;
+    // A migration that fails runs again at every start. Only its newest copy stays, or the
+    // copies fill the disk.
+    let same_version = format!("history-v{from_version}-");
+    for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let old = entry.path() != target
+            && entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(&same_version);
+        if old && let Err(error) = fs::remove_file(entry.path()) {
+            log::warn!("could not remove an old history backup: {error}");
+        }
+    }
     Ok(())
 }
 

@@ -296,11 +296,17 @@ pub(crate) fn fetch_model(
 ) -> io::Result<PathBuf> {
     let (folder, pin) = pin(incoming, kind)?;
     let dest = data.join(folder).join(&pin.file);
-    if !dest.exists() {
+    let partial = data
+        .join("cache/downloads")
+        .join(format!("{}.download", pin.file));
+    if dest.exists() {
+        let _one = lock(&FETCHING);
+        stamp_whole_file(&dest, pin.bytes, &pin.sha256)?;
+    } else {
         let _one = lock(&FETCHING);
         if !dest.exists() {
             let free = hushpen_store::model_files::free_bytes(data)?;
-            if !hushpen_store::model_files::has_room(free, pin.bytes) {
+            if !hushpen_store::model_files::has_room(free, bytes_left(&partial, pin.bytes)) {
                 return Err(io::Error::other(format!(
                     "the host has {} MB free, {} needs {} MB",
                     free >> 20,
@@ -313,9 +319,7 @@ pub(crate) fn fetch_model(
                 url: pin.url.clone(),
                 bytes: pin.bytes,
                 sha256: pin.sha256.clone(),
-                partial: data
-                    .join("cache/downloads")
-                    .join(format!("{}.download", pin.file)),
+                partial,
                 dest: dest.clone(),
             })
             .map_err(|detail| {
@@ -328,6 +332,33 @@ pub(crate) fn fetch_model(
         }
     }
     model_path(data, incoming, kind)
+}
+
+/// The bytes a download still writes: it goes on from the partial file of an earlier try.
+fn bytes_left(partial: &Path, bytes: u64) -> u64 {
+    bytes - std::fs::metadata(partial).map_or(0, |meta| meta.len().min(bytes))
+}
+
+/// A file without a valid stamp, such as one copied from another disk, is hashed once. Only the
+/// pinned bytes get a stamp, so a damaged file is still refused.
+fn stamp_whole_file(model: &Path, bytes: u64, sha256: &str) -> io::Result<()> {
+    use hushpen_store::model_files::{Check, check, verify};
+    if check(model, bytes, sha256) == Check::NeedsHash {
+        verify(model, bytes, sha256, |_| true)?;
+    }
+    Ok(())
+}
+
+/// Deletes the recordings a killed host left behind. Call it before the first session.
+pub fn clear_recordings(data: &Path) {
+    let Ok(entries) = std::fs::read_dir(data.join("cache/remote")) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if let Err(problem) = std::fs::remove_file(entry.path()) {
+            log::warn!("REMOTE_RECORDING_KEPT {problem}");
+        }
+    }
 }
 
 /// The real transfer: Hugging Face only, pinned size and sha256, `.verified` stamp on success.
@@ -891,6 +922,42 @@ mod tests {
             .is_err()
         );
     }
+    #[test]
+    fn a_partial_file_counts_toward_the_space_a_download_needs() {
+        let directory = tempfile::tempdir().unwrap();
+        let partial = directory.path().join("a.download");
+        assert_eq!(bytes_left(&partial, 100), 100);
+        std::fs::write(&partial, [0; 60]).unwrap();
+        assert_eq!(bytes_left(&partial, 100), 40);
+        assert_eq!(bytes_left(&partial, 50), 0);
+    }
+
+    #[test]
+    fn a_whole_file_without_a_stamp_gets_one_and_a_damaged_file_does_not() {
+        use hushpen_store::model_files::{hash_file, is_verified};
+        let directory = tempfile::tempdir().unwrap();
+        let model = directory.path().join("a.bin");
+        std::fs::write(&model, b"model").unwrap();
+        let sha256 = hash_file(&model, |_| true).unwrap();
+        std::fs::write(&model, b"wrong").unwrap();
+        stamp_whole_file(&model, 5, &sha256).unwrap();
+        assert!(!is_verified(&model));
+        std::fs::write(&model, b"model").unwrap();
+        stamp_whole_file(&model, 5, &sha256).unwrap();
+        assert!(is_verified(&model));
+    }
+
+    #[test]
+    fn recordings_of_a_killed_host_are_deleted_at_the_next_start() {
+        let directory = tempfile::tempdir().unwrap();
+        clear_recordings(directory.path());
+        let cache = directory.path().join("cache/remote");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("left.wav"), b"RIFF").unwrap();
+        clear_recordings(directory.path());
+        assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 0);
+    }
+
     #[test]
     fn unknown_model_paths_are_refused() {
         let directory = tempfile::tempdir().unwrap();

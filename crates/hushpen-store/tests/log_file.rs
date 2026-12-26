@@ -85,3 +85,41 @@ fn a_logged_line_is_in_the_file_after_the_logger_is_dropped() {
         "{log}"
     );
 }
+
+/// A log viewer or a virus scanner can hold the file without letting others rename it.
+#[cfg(target_os = "windows")]
+#[test]
+fn a_log_that_another_program_holds_keeps_its_lines_and_the_old_files() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("hushpen.log");
+    fs::write(tmp.path().join("hushpen.log.1"), "older\n").unwrap();
+    fs::write(tmp.path().join("hushpen.log.2"), "oldest\n").unwrap();
+    let mut file = RotatingFile::open(&path, 10, LOG_FILES).unwrap();
+    file.write_line("12345678\n").unwrap();
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0)
+        .open(&path)
+        .unwrap();
+
+    file.write_line("second\n").unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "12345678\nsecond\n");
+    let old = |n: u32| fs::read_to_string(tmp.path().join(format!("hushpen.log.{n}"))).unwrap();
+    assert_eq!((old(1), old(2)), ("older\n".into(), "oldest\n".into()));
+    assert!(
+        file.write_line("a line past twice the size\n").is_err(),
+        "the file has a limit even then"
+    );
+
+    drop(held);
+    file.write_line("third\n").unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "third\n");
+    assert_eq!(
+        (old(1), old(2)),
+        ("12345678\nsecond\n".into(), "older\n".into())
+    );
+    assert_eq!(names(tmp.path()).len(), 3);
+}

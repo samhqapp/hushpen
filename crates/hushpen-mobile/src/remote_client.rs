@@ -106,9 +106,11 @@ fn address_of(typed: &str) -> Result<String, MobileError> {
             "Enter the address of the computer, such as 192.168.1.20.",
         ));
     }
-    let has_port = typed
-        .rsplit_once(':')
-        .is_some_and(|(host, port)| port.parse::<u16>().is_ok() && !host.ends_with(':'));
+    let has_port = typed.rsplit_once(':').is_some_and(|(host, port)| {
+        // The last group of a bare IPv6 address, such as fd00::1:20, is not a port.
+        let whole = !host.contains(':') || (host.starts_with('[') && host.ends_with(']'));
+        port.parse::<u16>().is_ok() && whole
+    });
     Ok(if has_port {
         typed.to_owned()
     } else if typed.contains(':') {
@@ -193,7 +195,12 @@ impl RemoteClient {
         let offer = QrPayload::parse(&payload).map_err(|_| {
             MobileError::invalid("This is not a Hushpen pairing code, or it expired.")
         })?;
-        let address = address_of(&format!("{}:{}", offer.host, offer.port))?;
+        let host = offer.host.trim_matches(['[', ']']);
+        let address = address_of(&if host.contains(':') {
+            format!("[{host}]:{}", offer.port)
+        } else {
+            format!("{host}:{}", offer.port)
+        })?;
         let session = RemoteStream::connect_qr(
             address.clone(),
             &self.identity,
@@ -577,6 +584,35 @@ mod tests {
     }
 
     #[test]
+    fn a_cancel_while_the_phone_still_connects_stops_the_dictation() {
+        let folder = tempfile::tempdir().unwrap();
+        let client = RemoteClient::new(folder.path().to_string_lossy().into_owned()).unwrap();
+        let computer = TestComputer::open();
+        lock(&client.saved).push(Saved {
+            name: "Desk".into(),
+            address: format!("127.0.0.1:{}", computer.port),
+            key: computer.identity.public(),
+        });
+        let id = client.desktops()[0].id.clone();
+        let wav = folder.path().join("a.wav");
+        std::fs::write(&wav, b"RIFF").unwrap();
+        let model = catalog::embedded().whisper[0].id.clone();
+        let dictation = {
+            let client = Arc::clone(&client);
+            let wav = wav.to_string_lossy().into_owned();
+            std::thread::spawn(move || client.transcribe(id, wav, model, None, None))
+        };
+        // The computer has not answered yet, so the phone still waits for the handshake.
+        std::thread::sleep(Duration::from_millis(300));
+        client.cancel();
+        let peer = computer.accept(vec![client.identity.public()], None);
+        let problem = dictation.join().unwrap().unwrap_err();
+        assert!(problem.to_string().contains("cancelled"), "{problem}");
+        assert!(lock(&client.speech).is_none());
+        drop(peer);
+    }
+
+    #[test]
     fn it_pairs_by_code_and_by_qr_then_reaches_only_the_saved_computer() {
         let folder = tempfile::tempdir().unwrap();
         let data = folder.path().to_string_lossy().into_owned();
@@ -647,6 +683,9 @@ mod tests {
         assert_eq!(address_of("192.168.1.20").unwrap(), "192.168.1.20:47321");
         assert_eq!(address_of(" mac.local:5000 ").unwrap(), "mac.local:5000");
         assert_eq!(address_of("fe80::1").unwrap(), "[fe80::1]:47321");
+        assert_eq!(address_of("fd00::1:20").unwrap(), "[fd00::1:20]:47321");
+        assert_eq!(address_of("[fd00::1:20]").unwrap(), "[fd00::1:20]:47321");
+        assert_eq!(address_of("[fd00::1]:5000").unwrap(), "[fd00::1]:5000");
         assert!(address_of("two words").is_err());
         assert_eq!(model(false).unwrap().1, PromptFamily::S1Mini);
         assert_eq!(model(true).unwrap().1, PromptFamily::Qwen35);

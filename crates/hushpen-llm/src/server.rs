@@ -19,6 +19,7 @@ use hushpen_core::protocol::{DecodeError, Frame, FrameError, FrameKind, read_fra
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::io::{Read, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -414,7 +415,10 @@ impl Worker {
                         job,
                         spec: job_spec,
                     } => {
-                        self.run_job(session, job, &job_spec, load_ms);
+                        if !self.run_job(session, job, &job_spec, load_ms) {
+                            let again = remembered.clone().unwrap_or_else(|| spec.clone());
+                            return SessionEnd::Reload(again);
+                        }
                         load_ms = 0;
                     }
                     Work::Load(new) if new.same_model(spec) => {
@@ -435,17 +439,33 @@ impl Worker {
                 }
             }
         };
-        self.backend
-            .with_session(spec, &mut body)
-            .map_err(|failure| (failure, waiting))
+        // A panic must not end this thread: the worker would still answer pings and never do
+        // another job.
+        catch_unwind(AssertUnwindSafe(|| {
+            self.backend.with_session(spec, &mut body)
+        }))
+        .unwrap_or_else(|_| {
+            Err(LoadError {
+                detail: "the model stopped while it loaded".into(),
+            })
+        })
+        .map_err(|failure| (failure, waiting))
     }
 
-    fn run_job(&self, session: &mut dyn Session, job: u64, spec: &JobSpec, load_ms: u64) {
+    /// False when the job panicked: the model may be half way through and must load again.
+    fn run_job(&self, session: &mut dyn Session, job: u64, spec: &JobSpec, load_ms: u64) -> bool {
         let Some(cancel) = self.start(job) else {
-            return;
+            return true;
         };
         let started = Instant::now();
-        let event = match session.run(spec, &cancel) {
+        let ran = catch_unwind(AssertUnwindSafe(|| session.run(spec, &cancel)));
+        let whole = ran.is_ok();
+        let event = match ran.unwrap_or_else(|_| {
+            Err(JobError::failed(
+                error::LLM_GENERATE_FAILED,
+                "the model stopped at this text",
+            ))
+        }) {
             Ok(output) => {
                 let mut stats = output.stats;
                 stats.load_ms = load_ms;
@@ -460,6 +480,7 @@ impl Worker {
             Err(JobError::Failed { code, detail }) => LlmEvent::error(Some(job), code, detail),
         };
         self.finish(job, &event);
+        whole
     }
 
     /// Marks the job as running. `None` when a cancel already settled it.
