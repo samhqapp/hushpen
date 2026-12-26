@@ -1,7 +1,10 @@
-//! The phone's own dictation history: the shared `history.db`, written and read on this phone only.
+//! The phone's dictation history in the shared `history.db`. Sync is opt-in.
 //!
 //! The shared table has no column for "took" (the seconds from the end of speech to the text),
 //! so the phone keeps it in a small table of its own that goes with the row.
+
+mod sync;
+pub use sync::{SyncCursor, SyncNote};
 
 use crate::{MobileError, lock};
 use hushpen_core::export::{self, Format, Item};
@@ -435,6 +438,52 @@ mod tests {
             language: "en".into(),
             cleanup: "used".into(),
         }
+    }
+
+    #[test]
+    fn phone_sync_round_trips_notes_history_edits_and_deletions() {
+        let dir = tempfile::tempdir().unwrap();
+        let open =
+            |name: &str| History::new(dir.path().join(name).to_str().unwrap().into()).unwrap();
+        let (a, b) = (open("a"), open("b"));
+        let key = vec![77; 32];
+        let id = a.save(entry(1000, "phone dictation", 123)).unwrap();
+        let note = SyncNote {
+            id: id.clone(),
+            title: "title".into(),
+            body: "body".into(),
+            created_ms: 1000,
+            updated_ms: 1000,
+        };
+        a.sync_save_note(note.clone()).unwrap();
+        assert!(a.sync_export(vec![0; 31], None).is_err());
+        let source = a.sync_id().unwrap();
+        let page = a.sync_export(key.clone(), None).unwrap();
+        assert!(b.sync_apply(vec![22; 32], page.clone()).is_err());
+        assert!(b.sync_cursor(source.clone()).unwrap().is_none());
+        assert_eq!(b.sync_apply(key.clone(), page.clone()).unwrap(), 2);
+        assert_eq!(b.sync_apply(key.clone(), page).unwrap(), 0);
+        assert_eq!(b.sync_notes().unwrap(), [note.clone()]);
+        assert_eq!(b.last_text().unwrap().as_deref(), Some("phone dictation"));
+        let edit = SyncNote {
+            title: "edited".into(),
+            updated_ms: 1001,
+            ..note
+        };
+        b.sync_save_note(edit.clone()).unwrap();
+        a.sync_apply(key.clone(), b.sync_export(key.clone(), None).unwrap())
+            .unwrap();
+        assert_eq!(a.sync_notes().unwrap(), [edit]);
+        assert_eq!(a.list(String::new(), 1, 0).unwrap()[0].took_ms, 123);
+        a.sync_delete_note(id).unwrap();
+        a.prune(1001).unwrap();
+        drop(b);
+        let b = open("b");
+        let cursor = b.sync_cursor(source).unwrap().unwrap();
+        let page = a.sync_export(key.clone(), Some(cursor)).unwrap();
+        assert_eq!(b.sync_apply(key, page).unwrap(), 2);
+        assert!(b.sync_notes().unwrap().is_empty());
+        assert!(b.last_text().unwrap().is_none());
     }
 
     #[test]
