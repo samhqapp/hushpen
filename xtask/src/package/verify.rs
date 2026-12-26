@@ -584,6 +584,9 @@ fn verify_failed_update(setup: &Path, install: &Path) -> Result<Vec<String>, Str
     let old = install.join("hushpen.exe");
     fs::write(&old, b"the old version")
         .map_err(|e| format!("cannot mark {}: {e}", old.display()))?;
+    // Simulate an upgrade that adds a resource before reaching a locked worker.
+    let added = install.join(NOTICES);
+    fs::remove_file(&added).map_err(|e| format!("cannot remove {}: {e}", added.display()))?;
     let mut open = fs::OpenOptions::new();
     open.read(true);
     #[cfg(windows)]
@@ -592,9 +595,10 @@ fn verify_failed_update(setup: &Path, install: &Path) -> Result<Vec<String>, Str
         // FILE_SHARE_READ: others can read the file but not rename it.
         open.share_mode(1);
     }
+    let worker = install.join(super::binary_name(Target::WindowsX64, TTS_BINARY));
     let locked = open
-        .open(install.join(NOTICES))
-        .map_err(|e| format!("cannot lock {NOTICES}: {e}"))?;
+        .open(&worker)
+        .map_err(|e| format!("cannot lock {}: {e}", worker.display()))?;
     let update = Command::new(setup)
         .arg("/S")
         .output()
@@ -609,6 +613,11 @@ fn verify_failed_update(setup: &Path, install: &Path) -> Result<Vec<String>, Str
         &mut problems,
         fs::read(&old).is_ok_and(|bytes| bytes == b"the old version"),
         "a failed Windows update did not bring the old version back",
+    );
+    need(
+        &mut problems,
+        !added.exists(),
+        "a failed Windows update left a newly added resource behind",
     );
     let left = fs::read_dir(install)
         .map_err(|e| format!("cannot list {}: {e}", install.display()))?
@@ -629,6 +638,11 @@ fn verify_failed_update(setup: &Path, install: &Path) -> Result<Vec<String>, Str
         &mut problems,
         fs::read(&old).is_ok_and(|bytes| bytes.starts_with(b"MZ")),
         "Windows setup did not update after a failed update",
+    );
+    need(
+        &mut problems,
+        added.is_file(),
+        "Windows setup did not install the new resource on retry",
     );
     Ok(problems)
 }

@@ -153,12 +153,21 @@ FunctionEnd
   ${EndIf}
   ${If} $R9 = 0
     !insertmacro Move "${NAME}.new" "${NAME}"
+    ${If} $R9 = 0
+      IntOp $R8 $R8 + 1
+    ${EndIf}
   ${EndIf}
 !macroend
 
 !macro Undo NAME
-  ${If} ${FileExists} "$INSTDIR\${NAME}.old"
+  ; Swap stops at the first failure. Remove exactly the files already installed,
+  ; including any that had no previous version. The last backup may still need
+  ; restoring if its replacement failed to move into place.
+  ${If} $R8 > 0
     Delete "$INSTDIR\${NAME}"
+    IntOp $R8 $R8 - 1
+  ${EndIf}
+  ${If} ${FileExists} "$INSTDIR\${NAME}.old"
     Rename "$INSTDIR\${NAME}.old" "$INSTDIR\${NAME}"
   ${EndIf}
 !macroend
@@ -174,6 +183,7 @@ Section Install
   ${EndIf}
   !insertmacro EachFile DeleteOld
   ClearErrors
+  StrCpy $R8 0
   StrCpy $R9 0
   File /a "/oname=hushpen.exe.new" "{{main_binary_path}}"
   {{#each resources}}
