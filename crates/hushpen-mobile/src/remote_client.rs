@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod sync;
+pub use sync::{SyncPhase, SyncStatus};
 
 // Secrets keeps a snapshot. Serialize read-modify-write across client instances
 // so saving a sync code cannot overwrite a newly created pairing identity.
@@ -64,6 +65,7 @@ pub struct RemoteClient {
     resolver: Resolver,
     saved: Mutex<Vec<Saved>>,
     speech: Mutex<Option<Speech>>,
+    sync: Arc<Mutex<SyncStatus>>,
 }
 
 struct Speech {
@@ -160,6 +162,7 @@ impl RemoteClient {
         .map_err(MobileError::failed)?;
         let file = config.join("desktops.json");
         Ok(Arc::new(Self {
+            sync: sync::shared_status(&data),
             data,
             saved: Mutex::new(read(&file)?),
             file,
