@@ -10,6 +10,11 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 class MonoResampler(inputRate: Int, private val channels: Int) {
+    init {
+        // Both loops must advance, even when a decoder reports malformed audio metadata.
+        require(inputRate > 0 && channels > 0) { "Invalid audio sample rate or channel count." }
+    }
+
     private val step = inputRate.toDouble() / TargetRate
     private var position = 0.0
     private var consumed = 0L

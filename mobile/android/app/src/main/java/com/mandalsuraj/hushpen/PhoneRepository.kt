@@ -43,6 +43,7 @@ import com.mandalsuraj.hushpen.core.validCleanupPrompt
 import com.mandalsuraj.hushpen.data.AudioDecoder
 import com.mandalsuraj.hushpen.data.OnlineStore
 import com.mandalsuraj.hushpen.data.PcmPlayer
+import com.mandalsuraj.hushpen.data.PlaybackSession
 import com.mandalsuraj.hushpen.data.PresetStore
 import com.mandalsuraj.hushpen.data.ReadAloudPrefs
 import com.mandalsuraj.hushpen.data.RemotePrefs
@@ -149,7 +150,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     private val mutableLabels = MutableStateFlow(SpeakerModel())
     /** The models that label the speakers of a meeting. */
     val speakerLabels: StateFlow<SpeakerModel> = mutableLabels
-    @Volatile private var player: PcmPlayer? = null
+    private val playback = PlaybackSession()
     private val onlineStore = OnlineStore(context.getSharedPreferences("online", Context.MODE_PRIVATE))
     private val scanner by lazy { StorageScanner(context.filesDir, context.cacheDir, dataDir) }
     private val cleaning = AtomicInteger()
@@ -948,7 +949,8 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     /** The voices cannot change while one of them speaks, and a stop takes a moment. */
     private suspend fun endSpeaking() {
         stopSpeaking()
-        withTimeoutOrNull(5_000) { while (player != null) delay(50) }
+        withTimeoutOrNull(5_000) { while (playback.busy) delay(50) }
+        check(!playback.busy) { "Read aloud is still stopping. Try again in a moment." }
     }
 
     suspend fun voiceChoices(modelId: String): List<VoiceChoice> = withContext(Dispatchers.IO) { speaker.voices(modelId) }
@@ -977,24 +979,23 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     val voiceHeard: StateFlow<Boolean> = mutableHeard
 
     suspend fun speak(text: String, prefs: ReadAloudPrefs = mutableReadAloud.value): Unit = withContext(Dispatchers.IO) {
-        check(player == null) { "Read aloud is already speaking." }
         val scope = this
         val output = PcmPlayer({ mutableHeard.value = true }) { scope.isActive }
-        player = output
-        try {
-            speaker.speak(prefs.model, text, prefs.voice.ifEmpty { null }, prefs.speed, output)
-            output.finish()
-        } finally {
-            output.release()
-            mutableHeard.value = false
-            player = null
+        playback.play(stop = {
+            output.stop()
+            if (speakerHolder.isInitialized()) speaker.stop()
+        }) {
+            try {
+                speaker.speak(prefs.model, text, prefs.voice.ifEmpty { null }, prefs.speed, output)
+                output.finish()
+            } finally {
+                output.release()
+                mutableHeard.value = false
+            }
         }
     }
 
-    fun stopSpeaking() {
-        if (speakerHolder.isInitialized()) speaker.stop()
-        player?.stop()
-    }
+    fun stopSpeaking() = playback.stop()
 
     private companion object {
         const val NO_MODEL = "Download a speech model first."

@@ -45,7 +45,9 @@ class PcmPlayer(private val heard: () -> Unit = {}, private val active: () -> Bo
     override fun audio(sampleRate: UInt, pcm: ByteArray): Boolean {
         if (stopped || !active()) return false
         val out = track ?: open(sampleRate.toInt()).also {
+            // Keep the track reachable by release() even when starting playback throws.
             track = it
+            it.play()
             heard()
         }
         if (!write(out, pcm)) return false
@@ -112,7 +114,6 @@ class PcmPlayer(private val heard: () -> Unit = {}, private val active: () -> Bo
             .setTransferMode(AudioTrack.MODE_STREAM)
             .setBufferSizeInBytes(maxOf(least, rate))
             .build()
-            .also(AudioTrack::play)
     }
 
     private companion object {
