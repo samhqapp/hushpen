@@ -6,6 +6,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug)]
 pub enum Error {
+    Sync(hushpen_core::sync::Error),
     Io {
         context: String,
         source: io::Error,
@@ -36,6 +37,7 @@ impl Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Sync(error) => error.fmt(f),
             Self::Io { context, source } => write!(f, "{context}: {source}"),
             Self::Sqlite(error) => write!(f, "database error: {error}"),
             Self::ForeignDataFolder(path) => {
@@ -65,5 +67,11 @@ impl std::error::Error for Error {
 impl From<rusqlite::Error> for Error {
     fn from(error: rusqlite::Error) -> Self {
         Self::Sqlite(error)
+    }
+}
+
+impl From<hushpen_core::sync::Error> for Error {
+    fn from(error: hushpen_core::sync::Error) -> Self {
+        Self::Sync(error)
     }
 }

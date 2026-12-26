@@ -19,7 +19,7 @@ const COLUMNS: &str = "id, created_at, kind, status, error_code, duration_ms, mo
     transcribe_ms, cleanup_ms, network_ms, process_ms, stages";
 
 /// One `transcript` row.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Row {
     pub id: String,
     /// Unix milliseconds.
@@ -48,12 +48,14 @@ pub struct Row {
     pub target_app: Option<String>,
     pub source_name: Option<String>,
     /// Relative to the data folder, a recording or its compact archive.
+    #[serde(skip)]
     pub audio_path: Option<String>,
+    #[serde(skip)]
     pub audio_removed_at: Option<i64>,
 }
 
 /// One `segment` row: a piece of the text with its time span.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Segment {
     pub idx: i64,
     pub start_ms: i64,
@@ -62,7 +64,7 @@ pub struct Segment {
 }
 
 /// A row with its segments: what a delete takes out and an undo puts back.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Stored {
     pub row: Row,
     pub segments: Vec<Segment>,
@@ -186,7 +188,7 @@ pub fn save(db: &Database, row: &Row, segments: &[Segment]) -> Result<()> {
 fn insert_row(db: &Database, row: &Row, segments: &[Segment]) -> Result<()> {
     ensure_writable(db)?;
     in_savepoint(db, |conn| {
-        insert(conn, row)?;
+        insert(conn, row, false)?;
         insert_segments(conn, &row.id, segments)
     })
 }
@@ -361,11 +363,37 @@ pub(crate) fn in_savepoint<T>(
     }
 }
 
-fn insert(conn: &rusqlite::Connection, row: &Row) -> rusqlite::Result<()> {
+/// Keep local recordings, phone timings and references intact on a remote edit.
+/// The caller owns the enclosing transaction.
+pub(crate) fn apply_remote(db: &Database, stored: &Stored) -> Result<()> {
+    let conn = db.connection();
+    insert(conn, &stored.row, true)?;
+    conn.execute(
+        "DELETE FROM segment WHERE transcript_id = ?1",
+        [&stored.row.id],
+    )?;
+    insert_segments(conn, &stored.row.id, &stored.segments)?;
+    Ok(())
+}
+
+pub(crate) fn synced_fields() -> impl Iterator<Item = &'static str> {
+    COLUMNS
+        .split(", ")
+        .filter(|key| !matches!(*key, "id" | "audio_path" | "audio_removed_at"))
+}
+
+fn insert(conn: &rusqlite::Connection, row: &Row, update: bool) -> rusqlite::Result<()> {
+    let mut conflict = String::new();
+    if update {
+        let fields = synced_fields()
+            .map(|key| format!("{key}=excluded.{key}"))
+            .collect::<Vec<_>>();
+        conflict = format!(" ON CONFLICT(id) DO UPDATE SET {}", fields.join(", "));
+    }
     conn.execute(
         &format!(
             "INSERT INTO transcript ({COLUMNS}) VALUES \
-             (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)"
+             (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26){conflict}"
         ),
         params![
             row.id,
