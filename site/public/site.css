@@ -36,7 +36,7 @@ h3 { font-size: var(--h3); line-height: 1.3; font-weight: 600; letter-spacing: -
 p, li { text-wrap: pretty; }
 .in { width: min(100% - 48px, var(--w)); margin-inline: auto; }
 .ic { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; } .ic-b { fill: currentColor; stroke: none; }
-:root { --accent: #1f1c17; }
+:root { --accent: #1f1c17; --spring: linear(0, .062, .203, .375, .544, .692, .812, .902, .965, 1.005, 1.027, 1.037, 1.038, 1.035, 1.029, 1.022, 1.016, 1.01, 1.006, 1.003, 1.001, 1, .999, .999, 1); }
 .nb { white-space: nowrap; }
 .skip { position: fixed; z-index: 1000; top: 8px; left: 8px; padding: 10px 16px; border-radius: 8px; transform: translateY(-150%); } .skip:focus { transform: none; background: #424245; color: #fff; }
 #why { display: block; scroll-margin-top: 76px; }
@@ -71,22 +71,30 @@ input[type=range] { appearance: none; width: 100%; height: 28px; background: non
 .rng::-webkit-slider-thumb { appearance: none; width: 22px; height: 22px; margin-top: -9px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / .08), 0 2px 6px rgb(0 0 0 / .18); }
 .rng::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--ink) 14%, transparent); } .rng::-moz-range-thumb { width: 22px; height: 22px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / .08), 0 2px 6px rgb(0 0 0 / .18); }
 
-/* Nav: always the white bar */
-.nav { position: sticky; top: 0; z-index: 20; background: #fff; color: var(--ink); } .nav > .in { display: flex; align-items: center; gap: 24px; height: 60px; }
+/* Nav: open at the page top. On scroll the full-width header draws in to a centered glass bar, and the way up lifts it a little.
+   It changes with transform and opacity only: its box in the page keeps one height, so nothing under it moves.
+   --cap: the space left and right of the bar. --in-l and --in-r (site.js): how far the name and the buttons move in to stand inside it. */
+:root { --settle: cubic-bezier(.22, 1, .36, 1); --cap: max(12px, (100% - 912px) / 2); --wide: 1.22; }
+@media (max-width: 1120px) { :root { --wide: 1.02; } } /* a wider start would reach past the screen and add sideways scroll */
+.nav { position: sticky; top: 0; z-index: 20; color: var(--ink); pointer-events: none; } .nav :is(a, button, .nav-p) { pointer-events: auto; }
+.nav > .in { display: flex; align-items: center; gap: 24px; height: 72px; }
+.nav::before, .nav::after { content: ""; position: absolute; inset: 9px var(--cap); z-index: -1; border-radius: 22px; opacity: 0; }
+.nav::before { background: rgb(254 253 251 / .84); -webkit-backdrop-filter: saturate(1.5) blur(18px); backdrop-filter: saturate(1.5) blur(18px); box-shadow: 0 0 0 1px rgb(66 52 30 / .09), 0 1px 2px rgb(66 52 30 / .05), 0 10px 24px -14px rgb(66 52 30 / .26); transition: opacity .3s, transform .5s var(--settle); }
+.nav::after { box-shadow: 0 22px 44px -16px rgb(66 52 30 / .34), 0 6px 14px -6px rgb(66 52 30 / .14); transition: opacity .35s; }
+.scrolled .nav::before, .nav:has(.nav-m[aria-expanded=true])::before, .scrolled.nav-up .nav::after { opacity: 1; } .nav:has(.nav-m[aria-expanded=true])::before { background: #fff; }
+:root:not(.scrolled) .nav:not(:has(.nav-m[aria-expanded=true]))::before { transform: scale(var(--wide), 1.08); }
+.brand, .nav-r { transition: transform .5s var(--settle); } .scrolled .brand { transform: translateX(var(--in-l, 0)); } .scrolled .nav-r { transform: translateX(calc(-1 * var(--in-r, 0px))); }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 16px; letter-spacing: -.01em; white-space: nowrap; }
 .nav nav { display: flex; gap: 4px; margin-inline: auto; } .nav nav a { padding: 8px 12px; border-radius: 10px; font-size: 14px; color: var(--ink-2); white-space: nowrap; transition: color .15s, background .15s; } .nav nav a:hover, .nav nav a:focus-visible { color: var(--ink); background: rgb(0 0 0 / .04); }
 .nav-r { display: flex; align-items: center; gap: 8px; } .nav-gh, .nav-m { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; color: var(--ink-2); transition: background .15s; } :is(.nav-gh, .nav-m):is(:hover, :focus-visible) { background: rgb(0 0 0 / .05); }
 .nav-m { display: none; } .nav-m .ic { grid-area: 1/1; } .nav-m[aria-expanded=false] .ic + .ic, .nav-m[aria-expanded=true] .ic:first-child { opacity: 0; }
-.nav-p { position: absolute; inset: 100% 0 auto; padding: 8px 16px 20px; background: #fff; box-shadow: 0 24px 40px -20px rgb(0 0 0 / .18); } .nav-p a { display: block; padding: 12px 8px; border-radius: 10px; } .nav-p a:hover, .nav-p a:focus-visible { background: rgb(0 0 0 / .04); }
-/* The line with a short tick in the app color. On a phone it belongs to the page top: it leaves once you scroll or open the menu. */
-.hairline { position: absolute; inset: auto 0 0; pointer-events: none; transition: opacity .2s; height: 2px; background: linear-gradient(90deg, transparent, rgb(20 20 19 / .1) 8%, rgb(20 20 19 / .1) 92%, transparent) bottom/100% 1px no-repeat; }
+.nav-p { position: absolute; inset: calc(100% - 1px) 12px auto; padding: 8px 16px 20px; border-radius: 22px; background: #fff; box-shadow: 0 0 0 1px rgb(66 52 30 / .09), 0 24px 44px -16px rgb(66 52 30 / .34); } .nav-p a { display: block; padding: 12px 8px; border-radius: 10px; } .nav-p a:hover, .nav-p a:focus-visible { background: rgb(0 0 0 / .04); }
+/* A short coral tick on the bottom edge of the bar, under the nav link in use. site.js moves it (100 px wide here, scaled to the word) and shows it with .tick. */
+.hairline { position: absolute; inset: auto 0 0; height: 2px; pointer-events: none; transform: translateY(-9px); }
 /* The tick fades out at both ends, over a very faint warm light. It reaches 20% past the text, so the solid part is almost as wide as the word. */
-.hairline u { position: absolute; bottom: 0; height: 2px; } .hairline u::before, .hairline u::after { content: ""; position: absolute; inset: 0 -20%; }
-.hairline u::before { background: linear-gradient(90deg, transparent 0%, var(--accent) 24%, var(--accent) 76%, transparent 100%); }
-.hairline u::after { z-index: -1; inset: -7px -16%; background: radial-gradient(closest-side, rgb(240 101 79 / .3), rgb(240 101 79 / .1) 50%, transparent); } .nav nav a[aria-current] { color: var(--ink); }
-
-.nav:has(.nav-m[aria-expanded=true]) .hairline { opacity: 0; }
-@media (max-width: 760px) { .scrolled .hairline { opacity: 0; } .nav { transition: box-shadow .2s; } .scrolled .nav { box-shadow: 0 8px 24px -16px rgb(66 52 30 / .3); } }
+.hairline u { position: absolute; left: 0; bottom: 0; width: 100px; height: 2px; transform-origin: 0 50%; opacity: 0; transition: transform .62s var(--spring), opacity .2s; } .nav.tick .hairline u { opacity: 1; } .hairline u::before, .hairline u::after { content: ""; position: absolute; inset: 0 -20%; }
+.hairline u::before { background: linear-gradient(90deg, transparent, #f0553f 26%, #f0553f 74%, transparent); }
+.hairline u::after { z-index: -1; inset: -5px -10%; opacity: .6; background: radial-gradient(closest-side, rgb(240 101 79 / .3), rgb(240 101 79 / .1) 50%, transparent); } .nav nav a[aria-current] { color: var(--ink); }
 
 /* Hero: centered window */
 .hero { padding-top: clamp(48px, 6vw, 88px); text-align: center; } .hero .in { display: flex; flex-direction: column; align-items: center; }

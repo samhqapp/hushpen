@@ -43,15 +43,38 @@
   document.addEventListener('click', (e) => { if (!panel.hidden && !e.target.closest('.nav')) menu(false); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !panel.hidden) { menu(false); m.focus(); } });
 
-  // The tick on the header line sits under the nav item of the section on screen, as wide as its text. At the page top it sits under the name.
-  const links = $$('nav a', nav), here = links.find((a) => a.getAttribute('aria-current') === 'page');
+  // The tick on the header line sits under the nav link you point at, else under the link of the section on screen, as wide as its text.
+  // With no such link it fades out where it is: at the page top, and on small screens, where the links are hidden. It never sits under the name.
+  const links = $$('nav a', nav), here = links.find((a) => a.getAttribute('aria-current') === 'page'), bar = $('nav', nav), u = $('.hairline u', nav);
+  let over = null;
   const tick = () => {
     const at = here || links.findLast((a) => a.hash && document.getElementById(a.hash.slice(1))?.getBoundingClientRect().top <= innerHeight * .4);
     if (!here) links.forEach((a) => { if (a === at) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current'); });
-    const r = document.createRange(); r.selectNodeContents(at?.offsetWidth ? at : $('.brand', nav));
-    const b = r.getBoundingClientRect(), u = $('.hairline u', nav);
-    u.style.left = b.left - nav.getBoundingClientRect().left + 'px'; u.style.width = b.width + 'px';
+    const to = over || at, on = !!to?.offsetWidth;
+    if (on) {
+      const r = document.createRange(); r.selectNodeContents(to);
+      const b = r.getBoundingClientRect(), jump = getComputedStyle(u).opacity < .1; // from hidden it appears in place, from link to link it glides
+      if (jump) u.style.transition = 'none';
+      u.style.transform = `translateX(${b.left - nav.getBoundingClientRect().left}px) scaleX(${b.width / 100})`; // the tick is 100 px wide in the CSS
+      if (jump) { u.getBoundingClientRect(); u.style.transition = ''; }
+    }
+    nav.classList.toggle('tick', on);
   };
-  const onScroll = () => { document.documentElement.classList.toggle('scrolled', scrollY > 12); tick(); };
-  addEventListener('scroll', onScroll, { passive: true }); addEventListener('resize', tick); document.fonts.ready.then(tick); onScroll();
+  const point = (a) => { if (a !== over) { over = a; tick(); } };
+  bar.addEventListener('pointerover', (e) => point(e.target.closest('a') || over)); bar.addEventListener('pointerleave', () => point(null));
+  bar.addEventListener('focusin', (e) => { if (e.target.matches(':focus-visible')) point(e.target); }); bar.addEventListener('focusout', () => point(null));
+
+  // The floating bar (site.css): .scrolled draws the header in, .nav-up lifts it on the way up, and --in-l and --in-r say how far
+  // the name and the buttons move in to stand inside it. 912 is the width of the bar, as in --cap.
+  const root = document.documentElement; let last = scrollY;
+  const fit = () => {
+    const w = nav.clientWidth, side = (w - $('.in', nav).offsetWidth) / 2, cap = Math.max(12, (w - 912) / 2), px = (n) => Math.max(0, n) + 'px';
+    nav.style.setProperty('--in-l', px(cap + (w > 760 ? 18 : 14) - side)); nav.style.setProperty('--in-r', px(cap + 9 - side)); tick();
+  };
+  const onScroll = () => {
+    const y = Math.max(0, Math.min(scrollY, root.scrollHeight - innerHeight)); // no bounce past the ends
+    if (y !== last) root.classList.toggle('nav-up', y < last);
+    last = y; root.classList.toggle('scrolled', scrollY > 12); tick();
+  };
+  addEventListener('scroll', onScroll, { passive: true }); addEventListener('resize', fit); document.fonts.ready.then(fit); fit(); onScroll();
 })();
