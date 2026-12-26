@@ -19,7 +19,7 @@ mod x11;
 pub(crate) mod macos;
 
 #[cfg(target_os = "windows")]
-mod windows;
+pub(crate) mod windows;
 
 #[cfg(feature = "test-automation")]
 pub mod test_target;
@@ -113,8 +113,6 @@ pub trait Inserter: Send + Sync {
     /// Starts reading the focused field of `target` after a paste, to learn a word the user
     /// fixes there. `None` for a secure field, another app in front, or a field whose text
     /// cannot be read. Call it off the main thread.
-    // shortcut: only macOS reads the field (AXValue); Linux and Windows learn nothing until
-    // AT-SPI and UI Automation text reads are added for them.
     fn watch(&self, _target: &Target) -> Option<Box<dyn FieldWatch>> {
         None
     }

@@ -3,8 +3,9 @@
 #![allow(unsafe_code)]
 
 mod clipboard;
+mod field;
 
-use super::{Inserter, Target, UndoError, plan, undo_guard};
+use super::{FieldWatch, Inserter, Target, UndoError, plan, undo_guard};
 use crate::keyboard_layout::OWN_KEYS;
 use clipboard::Board;
 use hushpen_core::insert::flow::{self, ChordError, Request, Step};
@@ -24,7 +25,7 @@ use windows::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, IUIAutomationTextPattern, UIA_TextPatternId,
+    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTextPattern, UIA_TextPatternId,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
@@ -95,6 +96,10 @@ impl Inserter for WindowsInserter {
             ChordError::HigherIntegrity | ChordError::NoPermission => UndoError::NoPermission,
             ChordError::Unavailable => UndoError::Unavailable,
         })
+    }
+
+    fn watch(&self, target: &Target) -> Option<Box<dyn FieldWatch>> {
+        field::watch(target)
     }
 }
 
@@ -210,9 +215,9 @@ struct Field {
     text: Option<String>,
 }
 
-struct Com(bool);
+pub(crate) struct Com(bool);
 impl Com {
-    fn start() -> Option<Self> {
+    pub(crate) fn start() -> Option<Self> {
         // SAFETY: This thread balances each successful COM initialization with one uninitialization.
         let result = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         if result.is_ok() {
@@ -233,14 +238,25 @@ impl Drop for Com {
     }
 }
 
-/// The field with the keyboard focus. The callers check that the target window is in front.
-fn focused_field() -> Option<Field> {
+/// Runs `read` with the element that has the keyboard focus. The callers check that the target
+/// window is in front.
+fn with_focused<T>(
+    read: impl FnOnce(&IUIAutomation, &IUIAutomationElement) -> Option<T>,
+) -> Option<T> {
     let _com = Com::start()?;
-    // SAFETY: COM is initialized on this thread and the returned interfaces do not escape it.
-    unsafe {
+    // SAFETY: COM is initialized on this thread and the interfaces do not escape `read`.
+    let (automation, element) = unsafe {
         let automation: IUIAutomation =
             CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
         let element = automation.GetFocusedElement().ok()?;
+        (automation, element)
+    };
+    read(&automation, &element)
+}
+
+fn focused_field() -> Option<Field> {
+    // SAFETY: `with_focused` keeps COM initialized while the interfaces are used.
+    with_focused(|_, element| unsafe {
         let pid = u32::try_from(element.CurrentProcessId().ok()?).ok()?;
         let password = element.CurrentIsPassword().ok()?.as_bool();
         let text = if password {
@@ -269,7 +285,7 @@ fn focused_field() -> Option<Field> {
             password,
             text,
         })
-    }
+    })
 }
 
 /// The modifiers that change what a chord does while they are held.
