@@ -9,7 +9,9 @@ use std::mem::{ManuallyDrop, size_of};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::{CloseHandle, E_ABORT, ERROR_TIMEOUT, HANDLE, WAIT_FAILED};
+use windows::Win32::Foundation::{
+    CloseHandle, E_ABORT, ERROR_TIMEOUT, HANDLE, WAIT_FAILED, WAIT_OBJECT_0,
+};
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
     AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK,
@@ -51,6 +53,14 @@ const DEVICE_POLL: Duration = Duration::from_secs(1);
 
 pub(super) fn supported() -> bool {
     true
+}
+
+/// A synchronous driver call can outlast cancellation. Let the WAV writer
+/// finish after two seconds even if WASAPI is still releasing the endpoint.
+pub(super) fn wait_for_exit(thread: &std::thread::JoinHandle<()>) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    // SAFETY: the borrowed join handle owns this thread handle for the entire wait.
+    unsafe { WaitForSingleObject(HANDLE(thread.as_raw_handle()), 2_000) == WAIT_OBJECT_0 }
 }
 
 fn failed(error: windows::core::Error) -> CaptureError {
