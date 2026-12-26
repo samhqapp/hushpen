@@ -31,16 +31,16 @@ Local models process speech on your device. A paired computer or an external ser
 
 ## Local speech models
 
-Models download from Hugging Face only when you ask.
+Models download from Hugging Face only when you ask. Each line gives the download size, memory after loading, words right out of 100 on 36 English clips, and the time to transcribe 1 minute of speech. Measured on an Apple M4 Pro Mac.
 
-- Cohere Transcribe 2 Nano (shown as Hushpen C Nano), 504 MB, default, 14 languages
-- Parakeet TDT-CTC 110M (Hushpen P Mini), 178 MB, English only
-- Nemotron Unified (Hushpen N), 939 MB, English and 24 other European languages, text shows as you speak
-- Parakeet v3 (Hushpen P), 416 MB, English and 24 other European languages
-- Cohere Transcribe 2 (Hushpen C), 1.25 GB, 14 languages
-- Whisper Large v3 Turbo (Hushpen Turbo), 574 MB, Hindi and many more
-- Whisper Small (Hushpen Small), 190 MB, translates speech to English
-- Whisper Base (Hushpen Base), 60 MB, for older computers
+- Cohere Transcribe 2 Nano (shown as Hushpen C Nano), 504 MB, 675 MB memory, 94.2, 0.69 s, default, 14 languages
+- Parakeet TDT-CTC 110M (Hushpen P Mini), 178 MB, 310 MB memory, 93.8, 0.42 s, English only
+- Nemotron Unified (Hushpen N), 939 MB, 1.1 GB memory, 94.5, 0.80 s, English and 24 other European languages, text shows as you speak
+- Parakeet v3 (Hushpen P), 416 MB, 620 MB memory, 93.6, 0.57 s, English and 24 other European languages
+- Cohere Transcribe 2 (Hushpen C), 1.25 GB, 1.3 GB memory, 94.6, 1.14 s, 14 languages
+- Whisper Large v3 Turbo (Hushpen Turbo), 574 MB, 840 MB memory, 95.0, 2.76 s, Hindi and many more
+- Whisper Small (Hushpen Small), 190 MB, 450 MB memory, 75.4, 1.51 s, translates speech to English
+- Whisper Base (Hushpen Base), 60 MB, 260 MB memory, 71.5, 0.66 s, for older computers
 
 ## Install
 

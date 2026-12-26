@@ -22,6 +22,8 @@ const text = html => html.replace(/<[^>]+>/g, '')
   .replace(/\s+/g, ' ').trim();
 const faqs = html => [...bare(html).matchAll(/<details class="(?:faq"|fold" data-faq)[^>]*>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/g)]
   .map(([, q, a]) => ({ '@type': 'Question', name: text(q), acceptedAnswer: { '@type': 'Answer', text: text(a) } }));
+const titleOf = html => text(html.match(/<title>([^<]+)<\/title>/)?.[1] ?? '');
+const descriptionOf = html => text(html.match(/<meta name="description" content="([^"]+)"/)?.[1] ?? '');
 const graphOf = data => data['@graph'] ?? [(({ '@context': _, ...node }) => node)(data)];
 
 const appBase = graphOf(JSON.parse([...read('index.html').matchAll(LD)][0][1])).find(n => n['@type'] === 'SoftwareApplication');
@@ -38,6 +40,9 @@ if (process.argv.includes('--write')) {
       if (i < 0) graph.push(node); else graph[i] = { ...graph[i], ...node };
     };
     put('SoftwareApplication', app);
+    const page = graph.find(n => n['@id'] === ORIGIN + urlPath(file) + '#page');
+    page.name = titleOf(html);
+    page.description = descriptionOf(html);
     const key = file.replace(/\.html$/, '');
     if (CRUMB_NAMES[key]) {
       put('BreadcrumbList', { '@type': 'BreadcrumbList', itemListElement: ['Hushpen', CRUMB_NAMES[key]].map((name, i) => (
@@ -108,7 +113,7 @@ for (const file of [...templates, '404.html']) {
   check((clean.match(/<link\b[^>]*\srel="canonical"/gi) ?? []).length === 1, `${file}: needs exactly one canonical`);
   check(values.canonical === ORIGIN + urlPath(file), `${file}: wrong canonical`);
   check(meta('og:url') === values.canonical, `${file}: og:url differs from canonical`);
-  for (const name of ['og:title', 'og:description', 'og:url', 'og:image', 'twitter:card', 'twitter:title', 'twitter:description', 'twitter:image']) {
+  for (const name of ['og:title', 'og:description', 'og:url', 'og:image', 'og:image:alt', 'twitter:card', 'twitter:title', 'twitter:description', 'twitter:image', 'twitter:image:alt']) {
     check(meta(name), `${file}: no ${name}`);
   }
 
@@ -124,6 +129,13 @@ for (const file of [...templates, '404.html']) {
   check(nodes.every(n => n['@type']), `${file}: node without @type`);
   const page = nodes.find(n => n['@id'] === values.canonical + '#page');
   check(page && page.url === values.canonical, `${file}: JSON-LD page URL and @id must match the canonical`);
+  check(page?.name === titleOf(html) && page?.description === descriptionOf(html),
+    `${file}: JSON-LD page name or description differs from the title or meta description (run with --write)`);
+  if (file === 'benchmarks.html') {
+    const d = node('Dataset');
+    check(d?.name && d.description?.length >= 50 && d.creator?.name && d.variableMeasured?.length && d.url === values.canonical,
+      `${file}: Dataset needs a name, a description of 50 characters or more, a creator, variableMeasured and the page URL`);
+  }
   const a = node('SoftwareApplication');
   check(a?.offers?.price === '0' && a.softwareVersion === version && a.downloadUrl && a.screenshot,
     `${file}: SoftwareApplication missing or stale (run with --write)`);
@@ -140,6 +152,31 @@ for (const file of [...templates, '404.html']) {
   const faqNodes = nodes.filter(n => n['@type'] === 'FAQPage');
   check(faqNodes.length === (want.length ? 1 : 0) && JSON.stringify(faqNodes[0]?.mainEntity ?? []) === JSON.stringify(want),
     `${file}: FAQPage differs from visible Q&A (run with --write)`);
+}
+
+for (const file of readdirSync(root, { recursive: true })) {
+  if (file === 'privacy.html' || !/\.(html|js|css|txt|md|xml|sh|ps1)$/.test(file)) continue;
+  const term = read(file).match(/telemetry|indiecrumb|share anonymous/i)?.[0];
+  check(!term, `${file}: "${term}" belongs only on /privacy`);
+}
+
+// Home, the comparison page and each alternative page must agree on where an app runs.
+const cells = (html, row, label) => {
+  const tr = [...bare(html).matchAll(/<tr\b[\s\S]*?<\/tr>/g)].find(([r]) => text(r.match(/<th\b[\s\S]*?<\/th>/)?.[0] ?? '') === row)?.[0] ?? '';
+  return text(tr.match(new RegExp(`<td\\b[^>]*data-l="${label}"[^>]*>([\\s\\S]*?)</td>`))?.[1] ?? '');
+};
+const home = read('index.html');
+for (const [name, slug] of [['Wispr Flow', 'wispr-flow'], ['Superwhisper', 'superwhisper'], ['MacWhisper', 'macwhisper'], ['Aqua Voice', 'aqua-voice'], ['Willow', 'willow-voice']]) {
+  const file = `${slug}-alternative.html`;
+  const claims = {
+    'index.html': [...['Windows', 'Linux'].filter(row => cells(home, row, name) !== 'No'), cells(home, 'Phones', name)].join(' '),
+    'dictation-apps.html': cells(read('dictation-apps.html'), name, 'Platforms'),
+    [file]: cells(read(file), 'Platforms', name),
+  };
+  for (const system of ['Windows', 'Linux', 'Android']) {
+    const says = Object.entries(claims).map(([page, claim]) => `${page} ${claim.includes(system) ? 'yes' : 'no'}`);
+    check(new Set(says.map(s => s.split(' ')[1])).size === 1, `${name} on ${system}: pages disagree (${says.join(', ')})`);
+  }
 }
 
 const robots = read('robots.txt');

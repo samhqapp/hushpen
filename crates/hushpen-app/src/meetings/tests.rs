@@ -68,6 +68,35 @@ impl Fixture {
 }
 
 #[gpui_kit::test]
+fn changing_detection_with_an_offer_open_respects_the_new_settings(cx: &mut TestAppContext) {
+    let fixture = Fixture::new(cx);
+    fixture.pass(cx, 6, &zoom());
+    assert_eq!(fixture.ask(cx), Some(Ask::Record(Call::Zoom)));
+    fixture.set(MODE_SETTING, json!("off"));
+    fixture.pass(cx, 1, &zoom());
+    assert_eq!(fixture.ask(cx), None);
+    fixture.set(IGNORED_SETTING, json!({"zoom": true}));
+    fixture.set(MODE_SETTING, json!("ask"));
+    fixture.meetings.update(cx, |me, cx| {
+        me.look(None, cx);
+        assert!(me.looking.load(Ordering::Relaxed));
+    });
+    let mut calls = zoom();
+    calls.using_mic.push(Program {
+        name: "com.apple.FaceTime".into(),
+        playing: true,
+        ..Program::default()
+    });
+    fixture.pass(cx, 6, &calls);
+    assert_eq!(fixture.ask(cx), Some(Ask::Record(Call::FaceTime)));
+    fixture.answer(cx, false);
+    fixture.pass(cx, 160, &Snapshot::default());
+    fixture.pass(cx, 10, &calls);
+    assert_eq!(fixture.ask(cx), None);
+    assert!(fixture.world.lock().unwrap().asked.is_empty());
+}
+
+#[gpui_kit::test]
 fn nothing_is_recorded_before_the_user_says_yes(cx: &mut TestAppContext) {
     let fixture = Fixture::new(cx);
     fixture.pass(cx, 10, &zoom());
@@ -78,6 +107,24 @@ fn nothing_is_recorded_before_the_user_says_yes(cx: &mut TestAppContext) {
     assert!(fixture.list().is_empty());
     let open = fixture.meetings.read_with(cx, |me, _| me.open_call());
     assert_eq!(open, Some(Call::Zoom), "the tray still offers it");
+}
+
+#[gpui_kit::test]
+fn an_automatic_title_never_replaces_a_name_given_while_recording(cx: &mut TestAppContext) {
+    for custom in [None, Some("Planning")] {
+        let fixture = Fixture::new(cx);
+        fixture.world.lock().unwrap().you = "The launch moved to Friday.".into();
+        fixture.pass(cx, 6, &zoom());
+        fixture.answer(cx, true);
+        if let Some(title) = custom {
+            store::rename(&fixture.rig.storage.database, &fixture.list()[0].id, title).unwrap();
+        }
+        fixture.answer(cx, true);
+        assert_eq!(
+            fixture.list()[0].title,
+            custom.unwrap_or("The launch moved to Friday")
+        );
+    }
 }
 
 #[gpui_kit::test]

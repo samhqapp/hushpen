@@ -81,6 +81,11 @@ impl Drop for SystemSound {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         if let Some(thread) = self.thread.take() {
+            #[cfg(target_os = "windows")]
+            if !platform::wait_for_exit(&thread) {
+                log::warn!("Windows did not release the audio stream in time");
+                return;
+            }
             let _ = thread.join();
         }
     }
@@ -156,6 +161,26 @@ fn wait(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_stuck_driver_cannot_hold_the_recording_open() {
+        let (release, blocked) = mpsc::channel();
+        let (finished, exited) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let sound = SystemSound {
+            stop: Arc::clone(&stop),
+            thread: Some(std::thread::spawn(move || {
+                // If Drop waits forever, this timeout fails the test instead.
+                let released = blocked.recv_timeout(Duration::from_secs(6)).is_ok();
+                finished.send(released).unwrap();
+            })),
+        };
+        drop(sound);
+        assert!(stop.load(Ordering::SeqCst));
+        release.send(()).expect("stop waited for the stuck driver");
+        assert!(exited.recv_timeout(Duration::from_secs(2)).unwrap());
+    }
 
     #[test]
     fn a_program_that_does_not_open_falls_back_to_the_whole_output() {

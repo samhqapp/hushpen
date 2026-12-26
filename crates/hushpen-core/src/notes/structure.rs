@@ -107,7 +107,7 @@ pub fn title(sentence: &str) -> String {
 
 /// The sentences and lines of `text`. A dot inside a word, such as `3.5` or `hushpen.app`,
 /// ends nothing.
-fn sentences(text: &str) -> Vec<&str> {
+pub(crate) fn sentences(text: &str) -> Vec<&str> {
     let mut found = Vec::new();
     let mut start = 0;
     let mut chars = text.char_indices().peekable();
@@ -164,14 +164,14 @@ fn things(item: &str) -> Vec<String> {
 }
 
 /// `text` without `prefix`, in any case, when a word ends there.
-fn after_prefix<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+pub(crate) fn after_prefix<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
     let head = text.get(..prefix.len())?;
     let rest = &text[prefix.len()..];
     (head.eq_ignore_ascii_case(prefix) && !rest.starts_with(|c: char| c.is_alphanumeric()))
         .then_some(rest)
 }
 
-fn action_in(sentence: &str) -> Option<String> {
+pub(crate) fn action_in(sentence: &str) -> Option<String> {
     let mut text = sentence.trim_start_matches(['-', '*', '•', ' ']);
     if let Some(rest) = text.strip_prefix("[ ]") {
         return item_text(rest);

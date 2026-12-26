@@ -73,6 +73,10 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .cp-tbl.models th:first-child { width: 24%; }
 .cp-tbl.models td:nth-child(2) { width: 14%; }
 .cp-tbl.models td:nth-child(3) { width: 22%; }
+.cp-tbl.guide thead th:nth-child(1) { width: 19%; }
+.cp-tbl.guide thead th:nth-child(2) { width: 12%; }
+.cp-tbl.guide thead th:nth-child(3) { width: 16%; }
+.cp-tbl.guide thead th:nth-child(4) { width: 22%; }
 .cp-tbl.models th small { display: block; margin-top: 2px; font-size: 12.5px; font-weight: 400; color: var(--acc); }
 .cp-s > .cp-note, .cp-note { max-width: none; margin-top: 12px; font-size: 13px; line-height: 1.5; color: var(--ink2); }
 .cp-note a { text-decoration: underline; text-decoration-color: rgba(0, 0, 0, .22); text-underline-offset: 3px; }

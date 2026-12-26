@@ -54,6 +54,69 @@ fn files_in(folder: &Path) -> Vec<String> {
 }
 
 #[gpui_kit::test]
+fn the_history_hook_omits_meeting_titles_and_turns(cx: &mut TestAppContext) {
+    use hushpen_store::meeting;
+    let view = open(cx);
+    let db = &view.rig.storage.database;
+    let call = meeting::begin(Some("zoom"), "Private title", true, 150);
+    meeting::save(db, &call).unwrap();
+    let turn = meeting::Turn {
+        start_ms: 0,
+        end_ms: 1500,
+        speaker: 0,
+        text: "Private turn".into(),
+    };
+    meeting::write_down(db, &call.id, &[turn], &[(0, "You".into())]).unwrap();
+    reload(cx, &view);
+    let hook = state(cx, &view);
+    assert_eq!(hook["rows"][0]["kind"], "meeting");
+    assert!(!hook.to_string().contains("Private"));
+}
+
+#[gpui_kit::test]
+fn meeting_links_share_the_cursor_and_export_the_latest_speaker_name(cx: &mut TestAppContext) {
+    use hushpen_store::meeting;
+    let view = open(cx);
+    let db = &view.rig.storage.database;
+    for index in 0..PAGE {
+        seed(&view, &format!("row-{index}"), index as i64 * 100, "Memo");
+    }
+    let call = meeting::begin(Some("zoom"), "Budget call", true, 150);
+    meeting::save(db, &call).unwrap();
+    let turn = meeting::Turn {
+        start_ms: 1000,
+        end_ms: 2300,
+        speaker: 1,
+        text: "We agreed to ship.".into(),
+    };
+    meeting::write_down(db, &call.id, &[turn], &[(1, "Other person".into())]).unwrap();
+    reload(cx, &view);
+    view.history.update(cx, |history, cx| {
+        history.load_more(cx);
+        assert_eq!(history.rows().len(), PAGE + 1);
+        assert_eq!(history.rows()[PAGE - 2].id, call.id);
+        assert_eq!(history.rows()[PAGE].id, "row-0");
+        meeting::name_speaker(db, &call.id, 1, "Ana").unwrap();
+        history.set_query("Ana".into(), cx);
+        assert_eq!(history.rows().len(), 1);
+    });
+    frame(cx, &view);
+    click(cx, &view, "history.select");
+    click(cx, &view, "history.row.0");
+    let out = tempfile::tempdir().unwrap();
+    for (format, expected) in [
+        ("txt", "[0:01] Ana: We agreed to ship."),
+        ("srt", "Ana: We agreed to ship."),
+    ] {
+        click(cx, &view, &format!("history.export-{format}"));
+        let target = out.path().join(format!("call.{format}"));
+        pick(cx, &view, Some(target.clone()));
+        assert!(fs::read_to_string(target).unwrap().contains(expected));
+    }
+    assert!(history::get(db, &call.id).unwrap().is_none());
+}
+
+#[gpui_kit::test]
 fn three_selected_rows_export_to_one_file_in_each_format(cx: &mut TestAppContext) {
     let view = open(cx);
     three_rows(cx, &view);
