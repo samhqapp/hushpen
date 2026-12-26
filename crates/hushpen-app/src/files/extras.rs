@@ -143,7 +143,20 @@ pub fn queue_done_notification(body: String) -> SystemNotification {
     }
 }
 
-pub use hushpen_platform::file_services::quick_look;
+/// Shows a file: in Quick Look on macOS, in its own app elsewhere.
+pub fn quick_look(path: PathBuf) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        hushpen_platform::file_services::quick_look(path);
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        // The system answers before its app looks for the file, so a moved file fails here.
+        std::fs::metadata(&path)?;
+        hushpen_platform::permissions::open_path(&path)
+    }
+}
 
 /// The paths of `file://` URLs, as the Dock and Open With send them. Other URLs are left out.
 pub fn file_paths(urls: Vec<String>) -> Vec<PathBuf> {

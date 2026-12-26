@@ -308,6 +308,15 @@ impl Shortcuts {
         !self.off.contains(&slot)
     }
 
+    /// What the line under the rows adds while a shortcut is off: its keys are gray then.
+    pub fn off_help(&self) -> &'static str {
+        if self.off.is_empty() {
+            ""
+        } else {
+            " Turn a shortcut on to change its keys."
+        }
+    }
+
     /// Whether `slot` holds its factory default.
     pub fn is_default(&self, slot: Slot) -> bool {
         *self.value(slot) == Setting::default_for(slot, self.platform)

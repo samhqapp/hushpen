@@ -13,6 +13,9 @@ can be off where a system dialog is involved. Linux is named only where it diffe
 "Wave 2" marks what the branch `feat/hushpen-197-parity-wave2` added after that. Its iPhone code is
 **not built yet**: it was written without a Mac. See section 8.
 
+"Wave 3" marks what was added after that, on the desktop only. It was built and tested on Linux, not
+on macOS or Windows.
+
 Contents:
 
 1. [Features](#1-features)
@@ -47,7 +50,7 @@ Contents:
 | Edit by voice (Command Mode) | Yes | Yes | **Wave 2**, not built yet: on selected text | Yes, on selected text |
 | History | Yes | Yes | Yes. **Wave 2**, not built yet: export | Yes |
 | Pairing with another device | Yes, it can also serve | Yes, it can also serve | **Wave 2**, not built yet: by typed code | Yes, by typed code |
-| Quick settings | No | No | In the keyboard and in the app | In the keyboard and in the app |
+| Quick settings | **Wave 3**, on Home | **Wave 3**, on Home | In the keyboard and in the app | In the keyboard and in the app |
 | Keyboard or shortcuts | 6 shortcuts | 6 shortcuts, no Fn key | Keyboard with suggestions and auto-correction | Keyboard. **Wave 2**: suggestions from Android's spell checker, no auto-correction |
 | Permissions page | Yes | Yes | Yes | Yes |
 
@@ -129,7 +132,7 @@ The tables show the order in this branch now. "None" means the page has no Advan
 | Page | Most used | Less used | Advanced |
 |---|---|---|---|
 | Sidebar | Home, History, Notes, Dictionary | Models, Devices, Settings, About | None |
-| Home | Dictation: status, Copy, Record, the last text | Four number tiles, Words per day, Recent | None |
+| Home | Dictation: status, Copy, Record, the last text. Quick settings: Language, Speech model, AI cleanup, then Microphone, Sounds, Mute other audio while dictating | Four number tiles, Words per day, Recent | None |
 | Home > Transcribe | Drop zone with Choose Files | Options (Model, Language, Translate to English), Queue | None |
 | Home > Read aloud | Text, Play, Export Audio | Voice model, Voice, Speed | Mix voices, Format |
 | History | Search, Select, Clear all | The list, Show more | None |
@@ -224,16 +227,16 @@ computer the count starts at the main window on Home, on a phone at the Home tab
 |---|---|---|---|
 | Dictate inside Hushpen | **3 → 1**: Record on Home | **Only in the first setup → 2**: Try Dictation, the microphone | 2: the Try It field, the microphone |
 | Dictate in another app | 0: hold the shortcut. 2: tray, Start dictation. | 1, then a swipe back. With "Keep microphone ready": 1. | 1: the microphone in the keyboard. 0 with "Start Dictating When the Keyboard Opens". |
-| Change the speech model | 2: Models, Set as default | 3: Settings, Models, the model. 4 from the keyboard. | 3: Settings, Models, the model. 2 from Home. From the keyboard **5 → 3**: gear, Speech Model, the model. |
-| Change the dictation language | 4: Settings, Dictation, Language, the language | No such setting | **4 → 3**: Settings, Language, the language |
+| Change the speech model | 2: Speech model on Home, the model | 3: Settings, Models, the model. 4 from the keyboard. | 3: Settings, Models, the model. 2 from Home. From the keyboard **5 → 3**: gear, Speech Model, the model. |
+| Change the dictation language | **4 → 2**: Language on Home, the language | No such setting | **4 → 3**: Settings, Language, the language |
 | Download a voice | 2 and a scroll: Models, download. 3 from Read aloud. | **Not possible → 3**: Settings, Read Aloud, download | 3: Settings, Read Aloud, download |
 | Read a text aloud | 2: Read aloud, Play. 0 with the shortcut on selected text. | **Not possible → 3**: Settings, Read Aloud, Play | 3: Settings, Read Aloud, Speak. 2 from the keyboard on selected text. |
 | Add a dictionary word | 2: Dictionary, Add | **Not possible → 4**: Settings, Dictionary, Add a Word, Done | 3: Dictionary on Home, plus, Done |
 | Copy the last dictation | 1: Copy on Home | 2: the first card, Copy. **New**: 1 on the page that shows the finished text. | **2 → 1**: the copy icon on Home |
-| Turn on AI cleanup | 3: Settings, Cleanup, the switch | 2: Settings, Use Text Cleanup | 1: the switch on Home |
-| Choose the AI cleanup model after that | **3 more → 2 more**: the AI model menu is on the same page | 2 more: Models, the model | 2 more: Models, the model |
+| Turn on AI cleanup | **3 → 1**: the switch on Home | 2: Settings, Use Text Cleanup | 1: the switch on Home |
+| Choose the AI cleanup model after that | 4: Settings, Cleanup, AI model, the model | 2 more: Models, the model | 2 more: Models, the model |
 | Change a shortcut | 3 and the keys: Settings, Shortcuts, the field | Does not apply | Does not apply |
-| Change the microphone | 4: Settings, Audio, Microphone, the device | Does not apply | Does not apply |
+| Change the microphone | **4 → 2**: Microphone on Home, the device | Does not apply | Does not apply |
 | Pair a phone with a computer | No page. The command `hushpen-host pair` shows the code. | **Not possible → 4** and the code and address: Settings, Advanced, Paired Computer, Pair | **5 → 6**: Settings, Advanced, Remote Devices, Code, Address, Pair |
 | Open the page for a missing permission | 2: Settings, Permissions. From a notice **2 → 1**: Open Permissions. | 1 from Home. During a dictation **not possible → 1**: Open Settings. | 1 from Home. 2 from the keyboard, the button stays for 12 seconds. |
 | Turn the keyboard on | Does not apply | 1 on Home, then about 4 in iOS Settings | 6, most of them in Android's own pages |
@@ -259,7 +262,6 @@ None of these is started.
 | Switch for the GPU | Windows |
 | Learn a word from a correction in another app | Windows |
 | Pairing by QR code | iOS |
-| Quick settings | macOS, Windows |
 | Auto-correction in the keyboard | Android |
 | Snippets | All platforms |
 
@@ -271,8 +273,7 @@ The numbers are the rows in sections 7 to 9.
 
 | Platform | Rows |
 |---|---|
-| Desktop | 11, 14, 15, 16, 20, 27, 28, 33, 34, 36, 38, 41, 42, 47, 49 to 51, 53 to 55, 68 |
-| Desktop, one part of the row | 4, 6 |
+| Desktop | None |
 | iOS | None. Row 1 is by design. |
 | Android, one part of the row | 6 |
 
@@ -295,13 +296,13 @@ macOS, Windows and Linux have the same screens. A row names the system where it 
 | Screen | How to get there | What is on it |
 |---|---|---|
 | Main window | Start Hushpen, or tray > Show Hushpen | Sidebar: Home, History, Notes, Dictionary, Models, Devices, Settings, About. Title. Search on Settings and Models. The close button hides the window to the tray, or minimizes it when there is no tray. |
-| Home | Sidebar > Home | Dictation (status, Copy, Record, notices, the last text), four number tiles, Words per day, Recent with a Copy button on each row, Show more |
+| Home | Sidebar > Home | Dictation (status, Copy, Record, notices, the last text), Quick settings (Language, Speech model, AI cleanup, Microphone, Sounds, Mute other audio while dictating), four number tiles, Words per day, Recent with a Copy button on each row, Show more |
 | Transcribe | Home > Transcribe tab, or drop an audio file on the window | Drop zone with Choose Files, notices, Options (Model, Language, Translate to English), Queue with Copy, Export, Show in History, Retry, Remove |
 | Read aloud | Home > Read aloud tab, or drop a text file on the window | Status, Export Audio, Play, the text, Open Text File, Voice model, Voice, Speed, notices, Advanced (Mix voices, Format) |
 | History | Sidebar > History, or Home > Show more | Search, Select, Clear all, the list, suggestions with Add and Never suggest this, Show more |
 | History, choosing rows | History > Select | Number of rows, All, TXT, SRT, VTT, JSON |
 | History detail | A row in History or in Recent | Back, Copy original, Copy, Export, Transcribe again, Delete, the player, the text in each step, App, Model, Language, Result, When, Timing |
-| Dictionary | Sidebar > Dictionary | Write as, Heard as, Add, Add a word from a correction, your words, Word lists |
+| Dictionary | Sidebar > Dictionary | Write as, Heard as, Add, Add a word from a correction (Use copied text, Edit last dictation), your words, Word lists |
 | Word list preview | Dictionary > Word lists > Preview | Name, number of words, the words, Done |
 | Models | Sidebar > Models | Device menu, Benchmarks (web page), Speech model in use now, Models on this computer, Speech to Text, Text cleanup, Text to Speech |
 | Model details | Models > the (i) button | Description, languages, accuracy, speed, compression, memory, size, license, status, source, folder, checksum, Delete, Done |
@@ -355,58 +356,58 @@ Two pairs were the same problem and are one row each: the shortcut notice on Set
 | 1 | Home | No way to start a dictation. The only Record button was on Settings > Dictation. | Fixed here: Record is at the top of Home. The empty list still does not name the shortcut. |
 | 2 | Dictation bar and tray, no speech model | The message began with an error code and named Models, with nothing to click. With the bar off, nothing showed. | Fixed here: the code is gone, and the window opens on Models. |
 | 3 | Dictation bar and tray, setup not finished | A text for developers and no button. | Fixed here: the text is "Finish setup in the Hushpen window first.", and the window opens. |
-| 4 | Dictation panel, Edit by voice needs AI cleanup or another model | The notice named a page and had no button. | Open for AI cleanup that is off: the text is fixed, the button is missing. Fixed here for another model: Open Models. |
+| 4 | Dictation panel, Edit by voice needs AI cleanup or another model | The notice named a page and had no button. | Fixed in wave 3: Home shows the reason until it is gone, with Open Cleanup when AI cleanup is off and Open Models when it needs another model. Until then the reason showed only on the flow bar, for a moment. |
 | 5 | Dictation panel, shortcuts are off | The notice had no button. | Fixed here: Open Permissions. |
-| 6 | Settings > Audio, microphone problem | The notice had no button. | Open for "No microphone is available": no Try Again. Fixed here for a missing permission: Open Permissions. |
+| 6 | Settings > Audio, microphone problem | The notice had no button. | Fixed here for a missing permission: Open Permissions. Fixed in wave 3 for "No microphone is available" and a microphone that does not start: Try Again. |
 | 7 | Transcribe, no speech model | Choose Files was off, and the notice had no button. | Fixed here: Open Models on the Model row. |
 | 8 | Transcribe, Model row | It said "Change it in Models" without a link. | Fixed here: Open Models. |
 | 9 | Transcribe, Translate to English is off | The reason showed only under the mouse pointer. | Fixed here: the reason is on the row. |
 | 10 | Read aloud, the voices could not be listed | "Try again in a moment", but no button. | Fixed here: Try Again. |
-| 11 | Read aloud, Format | A menu with one choice, WAV. | Open. It moved to Advanced. |
+| 11 | Read aloud, Format | A menu with one choice, WAV. | Fixed in wave 3: plain text. |
 | 12 | History, empty | "Dictate something" without saying how. | Fixed here: it names Record on Home and the shortcut. |
 | 13 | History detail, audio gone | It did not say why the audio is gone or where to change it. | Fixed here: it names the setting "Keep dictation audio". |
-| 14 | Dictionary, Add a word from a correction | The steps were hard to follow, and the last dictation is not on the page. | Open. The text is clear now, but the person still has to copy the text by hand. |
-| 15 | Transcribe queue on Windows and Linux | The space bar does nothing. Quick Look is macOS only. | Open |
-| 16 | Export on macOS and Windows | When the system's save dialog fails, there is no second way. | Open |
+| 14 | Dictionary, Add a word from a correction | The steps were hard to follow, and the last dictation is not on the page. | Fixed in wave 3: Edit last dictation opens the text on the page, and Use correction fills in the word. Use copied text still works. |
+| 15 | Transcribe queue on Windows and Linux | The space bar does nothing. Quick Look is macOS only. | Fixed in wave 3: the space bar opens the selected file in its app, and the page says so when the file is not there anymore. |
+| 16 | Export on macOS and Windows | When the system's save dialog fails, there is no second way. | Fixed in wave 3: the file is saved in the folder the dialog would have opened, under a free name, and the notice names it. |
 | 17 | A page that could not load | "Nothing here yet." | Fixed here: the text says to quit Hushpen and open it again. |
 | 18 | Dictation panel, processor too old | The text did not say that a model on another device still works. | Fixed here: it says so and names Devices. |
 | 19 | Settings > Cleanup, AI cleanup on | A large download started, and the page did not show the model or the progress. | Fixed here: the AI model row is on the page. |
-| 20 | Settings > Cleanup, no model fits this computer | A notice without a next step. | Open. "Device for AI cleanup" with Open Devices is on the same page now. |
+| 20 | Settings > Cleanup, no model fits this computer | A notice without a next step. | Fixed in wave 3: the notice says that another device can run it and has Open Devices. |
 | 21 | Settings > Cleanup, the download failed | No way to try again on the page. | Fixed here: Download is on the AI model row. |
 | 22 | Settings > Cleanup, where AI cleanup runs | The setting is in Devices, and the page did not say so. | Fixed here: Device for AI cleanup with Open Devices. |
 | 23 | Settings > Cleanup, profiles | Profiles can be changed while AI cleanup is off, where they do nothing. | Fixed here: the row says "Used only while AI cleanup is on." |
 | 24 | Edit by voice, wrong model | The message sent people to Settings > Cleanup, which had no model menu. | Fixed here: it names Models, and the menu is on both pages. |
 | 25 | Settings > Shortcuts, shortcuts do not work | The text named the Permissions page without a link. | Fixed here: Open Permissions. |
 | 26 | Settings > Shortcuts, other reasons | No Retry on the page. | Fixed here: Open Permissions, where Retry is. |
-| 27 | Settings > Shortcuts, a shortcut that is off | The field is gray and does nothing, without a reason. | Open |
-| 28 | Find best settings, the speech model failed | The text names Models. The sheet has to be closed first, and there is no button. | Open |
+| 27 | Settings > Shortcuts, a shortcut that is off | The field is gray and does nothing, without a reason. | Fixed in wave 3: while a shortcut is off, the line under the list says to turn it on to change its keys. |
+| 28 | Find best settings, the speech model failed | The text names Models. The sheet has to be closed first, and there is no button. | Fixed in wave 3: Open Models, which also closes the sheet. |
 | 29 | Settings > Dictation, the model does not know the language | The text named Models without a link. | Fixed here: Open Models. |
 | 30 | Settings > Dictation, Language is off for an English model | The reason showed, the way out did not. | Fixed here: a line with Open Models. |
 | 31 | Settings > Advanced, Data folder | Change was gray while the microphone recorded, without a reason. | Fixed here: Change stays on, and a click says why it has to wait. |
 | 32 | Devices, API key with a space | Nothing happened. The error was never shown. | Fixed here: the error shows under the field. |
-| 33 | About window, a link does not open | Nothing shows. The error shows only on the About page. | Open |
-| 34 | Settings search for "language" | It does not find the dictation language. | Open |
+| 33 | About window, a link does not open | Nothing shows. The error shows only on the About page. | Fixed in wave 3: the error takes the last line of the window. |
+| 34 | Settings search for "language" | It does not find the dictation language. | Fixed in wave 3: the search shows the Language row. |
 | 35 | Settings > Read aloud, help text | It named a page "Manual" that no label uses. | Fixed here: "the Read aloud tab on Home". |
-| 36 | Models, When the model is not used, on macOS and Windows | A menu with one choice, Unload. | Open |
+| 36 | Models, When the model is not used, on macOS and Windows | A menu with one choice, Unload. | Fixed in wave 3: plain text. |
 | 37 | Settings, rows that depend on a switch | Position and Sound volume stayed on while their switch was off. | Fixed here: they are hidden while the switch is off. |
-| 38 | Permissions > Microphone, Linux | No button and no steps. | Open |
+| 38 | Permissions > Microphone, Linux | No button and no steps. | Fixed in wave 3: Learn more shows the steps while no microphone is found. |
 | 39 | Settings > Audio, Linux without a tool for the sound output | "Mute other audio" could be switched on but did nothing. | Fixed here: the switch is off and gives the reason. |
 | 40 | Models, Text cleanup help | It sent people to Settings, where the model menu was not. | Fixed here: it names the group on the same page. |
-| 41 | Models, no device is ready | The text names Devices and has no button. | Open. The text is clearer. |
-| 42 | Models, the memory rule of a server | The text names Devices and has no button. | Open. The text says where in Devices. |
+| 41 | Models, no device is ready | The text names Devices and has no button. | Fixed in wave 3: Open Devices. |
+| 42 | Models, the memory rule of a server | The text names Devices and has no button. | Fixed in wave 3: Open Devices opens the details of that server. |
 | 43 | Models, a delete or a download that cannot start | The click did nothing that could be seen. | Fixed here: the reason shows at the top of the page. |
 | 44 | Models, a failed download | The notice has no Try Again and cannot be closed. | Fixed in wave 2: the notice has Try Again, which continues the download, and Dismiss. |
 | 45 | Devices, the first switch is off | Add Device and Add API Service were gray, without a reason. | Fixed here: both work. |
 | 46 | Pairing while the first switch is off | The new device was saved but never used. | Fixed here: pairing turns the switch on. |
-| 47 | Devices, an empty list | "+ Add" shows only under the mouse pointer. The keyboard cannot reach it. | Open |
+| 47 | Devices, an empty list | "+ Add" shows only under the mouse pointer. The keyboard cannot reach it. | Fixed in wave 3: while a list is empty, "+ Add" always shows on the devices that can fill it. When none can, the text says to add a device or an API service. |
 | 48 | Add a Device > Remote, setup failed | No Try Again and no way back to the list. | Fixed in wave 2: Try Again sets up the same machine, and Back shows the list. |
-| 49 | Add a Device > Online cleanup | Add is gray and does not say what is missing. | Open |
-| 50 | Add API Service | The button is gray until one of two switches is on, without a reason. | Open |
-| 51 | Device details, When the model is not used | Gray without a reason when the device has only one rule. | Open |
+| 49 | Add a Device > Online cleanup | Add is gray and does not say what is missing. | Fixed in wave 3: a line under the fields names the next thing to enter. |
+| 50 | Add API Service | The button is gray until one of two switches is on, without a reason. | Fixed in wave 3: a line under the switches says so, also for Claude, which has no speech-to-text. |
+| 51 | Device details, When the model is not used | Gray without a reason when the device has only one rule. | Fixed in wave 3: plain text. |
 | 52 | Device details, Load | "No model is picked for this part yet." did not say where to pick one. | Fixed here: "Choose a model in Models first." |
-| 53 | Device details, In memory could not be read | No Try Again. | Open |
-| 54 | Share a server, no address | The sheet has to be closed and opened to check again. | Open |
-| 55 | Share a server, the server is too old | "Run Add Device again" has no button. | Open |
+| 53 | Device details, In memory could not be read | No Try Again. | Fixed in wave 3: Try Again. |
+| 54 | Share a server, no address | The sheet has to be closed and opened to check again. | Fixed in wave 3: Check Again. |
+| 55 | Share a server, the server is too old | "Run Add Device again" has no button. | Fixed in wave 3: Add Device, with the address of the server filled in when it was added over SSH. |
 | 56 | Setup 2, no sound was heard | No choice of microphone, no Back, no Skip. With the wrong default microphone the setup cannot be finished. | Fixed here: a microphone menu and Back. The test still has to pass. |
 | 57 | Setup 4, no usable speech model | It always said "Download the speech model first.", and there was no way back to that step. | Fixed here: it shows the real reason, and Back opens the model step. |
 | 58 | Repair page, no microphone connected | It covered the whole app until a microphone was connected, and said that a permission was lost. | Fixed: without a microphone the app opens as usual. |
@@ -419,7 +420,7 @@ Two pairs were the same problem and are one row each: the shortcut notice on Set
 | 65 | An open meeting that records | It could not be stopped from its own page. | Fixed here: Stop recording. |
 | 66 | Notes, empty | "Say 'Take a note'" also showed when voice notes were off. | Fixed here: then it names only New note. |
 | 67 | A meeting without words yet | Copy was gray without a reason. | Fixed here: the reason shows under the mouse pointer. |
-| 68 | A meeting whose recording is gone | "Try again" can never work. | Open. It happens only when a person deletes the files: Hushpen keeps the recording until the transcript is there. |
+| 68 | A meeting whose recording is gone | "Try again" can never work. | Fixed in wave 3: the button is gone once Hushpen knows that the recording was deleted. Hushpen itself keeps the recording until the transcript is there. |
 | 69 | The recording of a meeting | It is deleted after 7 days, or earlier when recordings take too much space. The app did not say so. | Fixed here: Record calls says it. |
 | 70 | A meeting longer than 2 hours | The recording stopped without a message. | Fixed here: the bar and the Notes page say why. |
 | 71 | Meeting settings on macOS and Linux | There were none, so a search for "meeting" found nothing. | Fixed from macOS 14.6, and on Linux with PipeWire. Elsewhere Hushpen cannot notice a call. |
@@ -455,7 +456,7 @@ the speech model loaded".
 | 1 more voice fits | You can add 1 more voice |
 | {n} more voices fit | You can add {n} more voices |
 | Weight | Amount |
-| For Export Audio | The file type Export Audio saves |
+| For Export Audio | The file type Export Audio saves: 16-bit, 24 kHz, mono |
 | `Search or @a, >=b, @uk` (search field of the voice list) | Name, accent or gender |
 | `@a >=b b- @female @male @us @uk` (hint of the voice list) | A is the best quality, F the worst. (The short codes still work.) |
 | A letter such as "A-" behind a voice | The letter stays. The line above the list says what it means. |
@@ -480,9 +481,9 @@ the speech model loaded".
 | Text cleanup (LLM) | AI cleanup |
 | Stage times overlap or include work before Stop. | These steps ran at the same time, or started before you stopped speaking, so they do not add up to the total. |
 | Learn a correction | Add a word from a correction |
-| Copy your corrected last dictation. Review the change above, then choose Add. | Fix a word in your last dictation, copy all of it, press Use copied text, then Add. |
+| Copy your corrected last dictation. Review the change above, then choose Add. | Fix a word in your last dictation, then Add. |
 | Compare clipboard | Use copied text |
-| Copy the full last dictation with one short correction. Keep at least two other words unchanged. | Copy your whole last dictation with one word or phrase fixed. Keep at least two other words. |
+| Copy the full last dictation with one short correction. Keep at least two other words unchanged. | Fix one word or phrase in your whole last dictation. Keep at least two other words. |
 | Packs | Word lists |
 | Words of a pack that is on count like your own. Your words come first. | Hushpen uses these lists together with your own words. Your own words come first. |
 | Use this pack | Use this word list |
@@ -498,7 +499,7 @@ the speech model loaded".
 | A start at login shows only the tray icon. | When Hushpen starts at login, it shows only its tray icon. (macOS: menu bar icon) |
 | Hands-free | Dictate without holding a key |
 | Starts a session. Use it again to stop. | Use the shortcut to start dictating. Use it again to stop. |
-| Off. Hands-free still starts with this key. | Off. Pressing this key twice still starts dictation. |
+| Off. Hands-free still starts with this key. | Off. Pressing twice still dictates. Turn it on to change it. |
 | Command mode | Edit by voice |
 | Hold to speak an instruction for the selected text. | Hold the key and say what to change in the selected text. |
 | Global keys are not running. | Shortcuts are not working right now. |
@@ -572,7 +573,7 @@ the speech model loaded".
 | Pages out after {n} minutes idle (Linux) | Moves to disk after {n} minutes idle |
 | Page out (Linux, model in use) | Move to disk |
 | In use (cleanup model) | Used for cleanup |
-| {rule} · change it in Devices | {rule}. Change it in Devices, in the details of this server. |
+| {rule} · change it in Devices | {rule}, with an Open Devices button that shows the details of this server |
 | No device in the route is ready. Check Devices or add This computer to the list. | None of the devices set to run this is ready. Open Devices and check them, or add This computer to the list. |
 | Asleep (Models, a server) | Not answering |
 | Quantization | Compression |

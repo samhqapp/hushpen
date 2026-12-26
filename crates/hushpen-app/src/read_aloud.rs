@@ -62,7 +62,6 @@ pub fn speaker(read: &Entity<ReadAloud>) -> crate::controller::Speaker {
 }
 
 pub const SPEED_SETTING: &str = "readAloud.speed";
-pub const FORMAT_SETTING: &str = "readAloud.format";
 /// The voice model: [`VoiceModel::key`].
 pub const MODEL_SETTING: &str = "readAloud.model";
 /// The Phonon voice; empty for [`phonon::DEFAULT_VOICE`].
@@ -141,7 +140,6 @@ pub enum Menu {
     Voice,
     /// The voice of this place in the blend, from 0.
     Blend(usize),
-    Format,
 }
 
 /// What is spoken: when any of it changes, audio made before no longer fits.
@@ -249,7 +247,6 @@ pub(crate) struct Focus {
     pub blend: Vec<[FocusHandle; 3]>,
     pub add: FocusHandle,
     pub speed: FocusHandle,
-    pub format: FocusHandle,
     pub advanced: FocusHandle,
     /// The button of the line that says why the voice model cannot speak.
     pub models: FocusHandle,
@@ -290,7 +287,6 @@ impl ReadAloud {
                 .collect(),
             add: tab(cx),
             speed: tab(cx),
-            format: tab(cx),
             advanced: tab(cx),
             models: tab(cx),
             preview: tab(cx),
@@ -604,7 +600,6 @@ impl ReadAloud {
                 .max(phonon::VOICES.len())
                 .max(self.own.len() + neutts::VOICES.len()),
             Menu::Model => VoiceModel::ALL.len(),
-            Menu::Format => 1,
         };
         while self.focus.options.len() < rows {
             self.focus.options.push(cx.focus_handle().tab_stop(true));
@@ -788,13 +783,6 @@ impl ReadAloud {
         }
         let twentieths = (f64::from(speed.clamp(MIN_SPEED, MAX_SPEED)) * 20.0).round();
         self.set(SPEED_SETTING, json!(twentieths / 20.0))?;
-        cx.notify();
-        Ok(())
-    }
-
-    pub fn set_format(&mut self, format: &str, cx: &mut Context<Self>) -> Result<(), String> {
-        self.set(FORMAT_SETTING, json!(format))?;
-        self.menu = None;
         cx.notify();
         Ok(())
     }

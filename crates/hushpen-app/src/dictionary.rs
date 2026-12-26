@@ -26,9 +26,13 @@ pub struct Dictionary {
     /// The entry the form is changing, or `None` while it adds a new one.
     editing: Option<i64>,
     message: Option<String>,
+    /// The last dictation, open on the page to fix a word in it, and its text before that.
+    correction: Option<(Entity<InputState>, String)>,
     pub(crate) submit_focus: FocusHandle,
     pub(crate) cancel_focus: FocusHandle,
     learn_focus: FocusHandle,
+    /// Edit Last Dictation, and the button of its field.
+    correct_focus: [FocusHandle; 2],
     /// Edit and Delete of each row.
     pub(crate) row_focus: Vec<[FocusHandle; 2]>,
     /// The switch and Preview of each pack.
@@ -89,9 +93,14 @@ impl Dictionary {
             heard,
             editing: None,
             message: None,
+            correction: None,
             submit_focus: cx.focus_handle().tab_stop(true),
             cancel_focus: cx.focus_handle().tab_stop(true),
             learn_focus: cx.focus_handle().tab_stop(true),
+            correct_focus: [
+                cx.focus_handle().tab_stop(true),
+                cx.focus_handle().tab_stop(true),
+            ],
             row_focus: Vec::new(),
             pack_focus: packs::all()
                 .iter()
@@ -251,7 +260,64 @@ impl Dictionary {
         Ok(())
     }
 
+    fn last_dictation(&self) -> Result<String, &'static str> {
+        hushpen_store::history::latest_dictation_text(&self.storage.database)
+            .map_err(|_| "Could not read History.")?
+            .ok_or("Dictate something first and keep it in History.")
+    }
+
+    /// Opens the last dictation on the page to fix a word in it, or closes it.
+    fn edit_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.message = None;
+        if self.correction.take().is_none() {
+            match self.last_dictation() {
+                Ok(text) => {
+                    // The field has one line and drops a line break without a space.
+                    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                    let input = cx.new(|cx| InputState::new(window, cx));
+                    input.update(cx, |input, cx| {
+                        input.set_value(text.clone(), window, cx);
+                        input.focus(window, cx);
+                    });
+                    cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+                        if matches!(event, InputEvent::PressEnter { .. }) {
+                            this.learn_from_edit(window, cx);
+                        }
+                    })
+                    .detach();
+                    self.correction = Some((input, text));
+                }
+                Err(message) => self.message = Some(message.to_owned()),
+            }
+        }
+        cx.notify();
+    }
+
+    fn learn_from_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((input, original)) = self.correction.clone() else {
+            return;
+        };
+        let edited = input.read(cx).value().to_string();
+        self.learn(Some(original), Some(edited), window, cx);
+        if self.message.is_none() {
+            self.correction = None;
+        }
+    }
+
     fn learn_from_copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+        self.learn(None, copied, window, cx);
+    }
+
+    /// Fills the form with the word that `edited` changes in `original`, or in the last
+    /// dictation without one.
+    fn learn(
+        &mut self,
+        original: Option<String>,
+        edited: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let result = (|| {
             if self.editing.is_some()
                 || !self.phrase.read(cx).value().is_empty()
@@ -259,15 +325,11 @@ impl Dictionary {
             {
                 return Err("Finish or clear the current entry first.");
             }
-            let original = hushpen_store::history::latest_dictation_text(&self.storage.database)
-                .map_err(|_| "Could not read History.")?
-                .ok_or("Dictate something first and keep it in History.")?;
-            let edited = cx
-                .read_from_clipboard()
-                .and_then(|item| item.text())
-                .ok_or("Copy the corrected dictation first.")?;
-            let (phrase, heard) = hushpen_core::dictionary::correction(&original, &edited)
-                .ok_or("Copy your whole last dictation with one word or phrase fixed. Keep at least two other words.")?;
+            let original = original.map_or_else(|| self.last_dictation(), Ok)?;
+            let edited = edited.ok_or("Copy the corrected dictation first.")?;
+            let (phrase, heard) = hushpen_core::dictionary::correction(&original, &edited).ok_or(
+                "Fix one word or phrase in your whole last dictation. Keep at least two other words.",
+            )?;
             self.fill(&phrase, &heard, window, cx);
             self.phrase.update(cx, |input, cx| input.focus(window, cx));
             Ok(())

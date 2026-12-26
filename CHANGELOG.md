@@ -18,6 +18,11 @@
   selected text by voice.
 - **Try Again where things stopped.** A failed model download and a failed
   setup of a remote computer can be run again or closed.
+- **Quick settings on Home.** On a computer, change the language, the speech
+  model, AI cleanup, the microphone, and the sounds without opening Settings.
+- **Fewer places to get stuck on a computer.** Messages that name a page have a
+  button to it, gray buttons say what is missing, and more failures have Try
+  Again. In Dictionary, fix a word in your last dictation right on the page.
 - **Better speaker labels on a computer.** Download Nemotron 3 Diarization in
   Models and meetings tell up to 8 voices apart with it. It runs on your
   computer, and without it Hushpen compares how the voices sound, as before.
