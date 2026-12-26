@@ -368,6 +368,23 @@ fn centiseconds_to_ms(value: i64) -> u64 {
 mod tests {
     use super::*;
 
+    #[cfg(all(target_arch = "aarch64", target_os = "linux"))]
+    #[test]
+    fn linked_ggml_honors_the_arm_linux_llamafile_setting() {
+        // ggml disables this path for custom targets with SVE or i8mm.
+        if option_env!("GGML_CPU_ARM_ARCH").is_some() {
+            return;
+        }
+        let expected = match option_env!("GGML_LLAMAFILE") {
+            None | Some("ON") => true,
+            Some("OFF") => false,
+            _ => return, // Other CMake boolean spellings are outside this check.
+        };
+        // SAFETY: this probe returns a compile-time constant and takes no arguments.
+        let enabled = unsafe { whisper_rs_sys::ggml_cpu_has_llamafile() } != 0;
+        assert_eq!(enabled, expected, "check the GGML_LLAMAFILE build setting");
+    }
+
     #[test]
     fn auto_prefers_system_languages_when_the_audio_supports_one() {
         let preferred = [0, 1];
