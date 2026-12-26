@@ -67,7 +67,7 @@ data class KeyboardState(
 class KeyboardViewModel(
     private val context: Context,
     private val repository: PhoneRepository,
-) : ViewModel() {
+) : ViewModel(), KeyModel {
     private val mutableState = MutableStateFlow(KeyboardState())
     val state = mutableState.asStateFlow()
     val prefs = repository.keyboardPrefs
@@ -288,7 +288,7 @@ class KeyboardViewModel(
         if (state.value.canDictate != canDictate) mutableState.value = state.value.copy(canDictate = canDictate)
     }
 
-    fun update(change: (KeyboardPrefs) -> KeyboardPrefs) = settle { repository.updateKeyboard(change) }
+    override fun update(change: (KeyboardPrefs) -> KeyboardPrefs) = settle { repository.updateKeyboard(change) }
     fun useEmoji(emoji: String) = settle { repository.useEmoji(emoji) }
     fun setEmojiTone(emoji: String, toned: String) = settle { repository.setEmojiTone(emoji, toned) }
     fun loadStickers() = settle(pictures) { Stickers.load(context) }
@@ -398,15 +398,15 @@ class KeyboardViewModel(
         }
     }
 
-    fun toggle() = dictate(DictationEvent.Toggle)
-    fun finish() = send(DictationEvent.HomeToggle)
-    fun holdDown() = dictate(DictationEvent.HoldDown)
-    fun holdUp() = send(DictationEvent.HoldUp)
+    override fun toggle() = dictate(DictationEvent.Toggle)
+    override fun finish() = send(DictationEvent.HomeToggle)
+    override fun holdDown() = dictate(DictationEvent.HoldDown)
+    override fun holdUp() = send(DictationEvent.HoldUp)
     fun cancel() = send(DictationEvent.Cancel)
     fun recover() = send(DictationEvent.Recover)
 
     /** One tap shifts the next letter. A quick second tap locks capitals, as on iOS. */
-    fun shiftTap() {
+    override fun shiftTap() {
         val now = SystemClock.uptimeMillis()
         val current = state.value
         autoShifted = false
@@ -419,7 +419,7 @@ class KeyboardViewModel(
     }
 
     /** The Caps lock key of a tablet. */
-    fun capsLock() {
+    override fun capsLock() {
         autoShifted = false
         mutableState.value = state.value.copy(capsLock = !state.value.capsLock, shift = false)
     }
@@ -455,12 +455,12 @@ class KeyboardViewModel(
         if (!on) autoShift(shiftAfterSearch)
     }
 
-    fun symbols() {
+    override fun symbols() {
         symbolTyped = false
         mutableState.value = mutableState.value.copy(symbols = !state.value.symbols)
     }
 
-    fun letters() {
+    override fun letters() {
         mutableState.value = mutableState.value.copy(symbols = false)
     }
 

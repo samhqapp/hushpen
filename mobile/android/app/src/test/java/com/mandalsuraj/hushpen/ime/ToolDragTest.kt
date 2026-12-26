@@ -52,6 +52,15 @@ class ToolDragTest {
         assertEquals("The bar keeps the new order until it is saved.", pins + Edit, drag.order)
     }
 
+    @Test fun aBarWithRoomAtBothEndsCountsFromItsFirstTool() = runTest {
+        val drag = drag().apply { lead = 40f }
+        drag.begin(first, Edit, pins, Offset(20f, 120f))
+        drag.move(first, Offset(drag.bar.left + 20f, 20f))
+        assertEquals("Before the first tool.", listOf(Edit) + pins, drag.order)
+        drag.move(first, Offset(drag.bar.left + 40f + drag.slot * 1.5f, 20f))
+        assertEquals(1, drag.order?.indexOf(Edit))
+    }
+
     @Test fun onlyTheFirstFingerControlsTheDrag() = runTest {
         val drag = drag()
         assertTrue(drag.begin(first, Undo, pins, Offset(50f, 20f)))

@@ -127,7 +127,7 @@ internal fun keyboardSections(model: SettingsViewModel): List<Section> {
             toggle("GIF Search", keys.gifs, words = "klipy emoji stickers") { on -> update { it.copy(gifs = on) } }
         }
         advanced {
-            toggle("Resize Handle", keys.resizeHandle, "Drag the top edge to resize", "size height") { on -> update { it.copy(resizeHandle = on) } }
+            toggle("Drag to Resize", keys.resizeHandle, "Drag the top edge of the keyboard to change its height", "size height handle") { on -> update { it.copy(resizeHandle = on) } }
             toggle("Key Borders", keys.keyBorders, words = "layout") { on -> update { it.copy(keyBorders = on) } }
             slider("Long Press Delay", KeyboardPrefs.LongPressChoices, keys.longPressMs, { "$it ms" }, "typing hold time") { delay -> update { it.copy(longPressMs = delay) } }
             menu("Clips to Keep", KeyboardPrefs.ClipCountChoices, keys.clipMaxItems, { "$it Clips" }, words = "clipboard at most", enabled = keys.clipboard) { most -> update { it.copy(clipMaxItems = most) } }

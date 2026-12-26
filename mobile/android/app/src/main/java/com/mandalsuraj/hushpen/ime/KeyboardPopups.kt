@@ -91,8 +91,8 @@ internal class ChoiceFrame(private val choices: Choices, private val key: Rect, 
     fun center(index: Int) = Offset(pad + cell * (index % choices.columns + .5f), height - tall / 2 - pitch * (index / choices.columns))
 }
 
-private val SoftShadow = Shadow(radius = 18.dp, color = Color.Black, offset = DpOffset(0.dp, 6.dp), alpha = .17f)
-internal fun Modifier.floating(shape: Shape, fill: Color) = dropShadow(shape, SoftShadow).background(fill, shape)
+internal fun Modifier.floating(shape: Shape, style: KeyboardStyle) =
+    dropShadow(shape, Shadow(radius = 14.dp, color = Color.Black, offset = DpOffset(0.dp, 4.dp), alpha = style.popupShadow)).background(style.popup, shape)
 
 @Composable
 internal fun PopupLayer(board: Board) {
@@ -116,7 +116,7 @@ private fun Letter(board: Board, popup: KeyPopup, shown: Boolean) {
             }
             .graphicsLayer { alpha = if (shown) 1f else 0f }
             .size(KeyMetrics.CalloutWidth, KeyMetrics.CalloutHeight)
-            .floating(RoundedCornerShape(KeyMetrics.CalloutRadius), board.style.popup)
+            .floating(RoundedCornerShape(KeyMetrics.CalloutRadius), board.style)
             .clearAndSetSemantics {},
         contentAlignment = Alignment.Center,
     ) { KeyLabel(popup.label, board.style.label, KeyMetrics.CalloutSize, raised = true) }
@@ -132,7 +132,7 @@ private fun Accents(board: Board, choices: Choices, frame: ChoiceFrame, chosen: 
         Modifier
             .offset { IntOffset(frame.left.roundToInt(), frame.top.roundToInt()) }
             .size(wide, tall)
-            .floating(RoundedCornerShape(KeyMetrics.AccentRadius), style.popup)
+            .floating(RoundedCornerShape(KeyMetrics.AccentRadius), style)
             .clearAndSetSemantics {},
     ) {
         choices.items.forEachIndexed { index, item ->
@@ -143,9 +143,9 @@ private fun Accents(board: Board, choices: Choices, frame: ChoiceFrame, chosen: 
                         IntOffset((center.x - cell.toPx() / 2).roundToInt(), (center.y - high.toPx() / 2).roundToInt())
                     }
                     .size(cell, high)
-                    .background(if (index == chosen) style.picked else Color.Transparent, RoundedCornerShape(KeyMetrics.AccentPick)),
+                    .background(if (index == chosen) style.action else Color.Transparent, RoundedCornerShape(KeyMetrics.AccentPick)),
                 contentAlignment = Alignment.Center,
-            ) { KeyLabel(item, style.label, KeyMetrics.AccentSize, raised = true) }
+            ) { KeyLabel(item, if (index == chosen) style.onAction else style.label, KeyMetrics.AccentSize, raised = true) }
         }
     }
 }
@@ -247,7 +247,7 @@ internal fun BoxScope.MenuLayer(board: Board, hand: OneHanded) {
                     transformOrigin = TransformOrigin(.2f, 1f)
                 }
                 .width(KeyMetrics.MenuWidth)
-                .floating(RoundedCornerShape(KeyMetrics.MenuRadius), style.popup)
+                .floating(RoundedCornerShape(KeyMetrics.MenuRadius), style)
                 .onGloballyPositioned { menu.frame = it.boundsInRoot() }
                 .padding(vertical = KeyMetrics.MenuPadding),
         ) {

@@ -229,6 +229,19 @@ internal data class EditorTraits(val learns: Boolean = true, val opening: Openin
     }
 }
 
+/** What the keys can change by themselves. */
+internal interface KeyModel {
+    fun update(change: (KeyboardPrefs) -> KeyboardPrefs)
+    fun shiftTap()
+    fun capsLock()
+    fun symbols()
+    fun letters()
+    fun toggle()
+    fun finish()
+    fun holdDown()
+    fun holdUp()
+}
+
 /** Another keyboard the user has turned on, by the name Android shows for it. */
 @Immutable
 data class OtherKeyboard(val id: String, val name: String)

@@ -23,25 +23,30 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mandalsuraj.hushpen.ui.IosColors
 
-/** Colors read from Apple's iOS 27 keyboard. Every key has the same fill, letters and functions alike. */
+/** Colors after Apple's iOS 27 keyboard. The keys that type stand out from the board, and all the others share one quieter fill. */
 @Immutable
 internal class KeyboardStyle(
     val dark: Boolean,
     val board: Color,
     /** The hairline along the top of the board. */
     val edge: Color,
+    /** Letters, digits, signs and the space bar. */
     val key: Color,
+    /** Shift, delete, 123, emoji, voice, a plain return, and the other keys that type nothing. */
+    val function: Color,
+    /** The lower edge of every key. */
+    val shadow: Color,
     /** A letter under a finger. Its callout shows the letter bigger. */
     val keyPressed: Color,
-    /** The same on an iPad, which has no callouts. */
+    /** The same on a tablet, which has no callouts, so the key itself has to answer. */
     val padPressed: Color,
-    /** Space, delete, return, shift and 123 under a finger. */
+    /** The space bar and the function keys under a finger. */
     val functionPressed: Color,
     /** Every key while the space bar works as a trackpad. */
     val ghost: Color,
     val label: Color,
     val hint: Color,
-    /** How much of the label's color the second sign of an iPad key has. */
+    /** How much of the label's color the second sign of a tablet key has. */
     val sign: Float,
     /** The blue of a filled key or pill, and what stands on it. Blue icons and words have the [tint]. */
     val action: Color,
@@ -49,7 +54,8 @@ internal class KeyboardStyle(
     val error: Color,
     val icon: Color,
     val popup: Color,
-    /** The chosen accent or menu row, on a popup. */
+    val popupShadow: Float,
+    /** The chosen menu row, on a popup. */
     val picked: Color,
     /** The circle of the chosen emoji category, its icon, and the icons of the others. */
     val tab: Color,
@@ -73,24 +79,27 @@ internal class KeyboardStyle(
             board = Color(0xFFE2E3E8),
             edge = Color.Transparent,
             key = Color(0xFFFFFFFF),
+            function = Color(0xFFCBCED6),
+            shadow = Color(0x2E000000),
             keyPressed = Color(0xFFDDDDDD),
-            padPressed = Color(0xFFE7E8EC),
-            functionPressed = Color(0xFFC4C5C9),
+            padPressed = Color(0xFFD0D2D9),
+            functionPressed = Color(0xFFB2B5BE),
             ghost = Color(0xFFF1F2F6),
             label = Color(0xFF000000),
             hint = Color(0x993C3C43),
-            sign = .25f,
+            sign = .45f,
             action = Color(0xFF007AFF),
             onAction = Color(0xFFFFFFFF),
             error = Color(0xFFFF3B30),
             icon = Color(0xFF3C3C43),
             popup = Color(0xFFFFFFFF),
+            popupShadow = .17f,
             picked = Color(0xFFE4E4E6),
             tab = Color(0xFFBDBFCA),
             tabIcon = Color(0xFF000000),
             otherTab = Color(0xFF6C6D70),
             field = Color(0xFFEFF0F5),
-            waiting = Color(0xFF8E8E93),
+            waiting = Color(0xFF76767B),
             shimmer = Color(0xCCFFFFFF),
             controls = IosColors.Light.copy(page = Color(0xFFE2E3E8)),
         )
@@ -98,20 +107,23 @@ internal class KeyboardStyle(
             dark = true,
             board = Color(0xFF222223),
             edge = Color(0xFF38383B),
-            key = Color(0xFF464646),
-            keyPressed = Color(0xFF696969),
-            padPressed = Color(0xFF303031),
-            functionPressed = Color(0xFF838383),
+            key = Color(0xFF4C4C4F),
+            function = Color(0xFF353538),
+            shadow = Color(0x59000000),
+            keyPressed = Color(0xFF6C6C70),
+            padPressed = Color(0xFF6C6C70),
+            functionPressed = Color(0xFF707074),
             ghost = Color(0xFF38383A),
             label = Color(0xFFFFFFFF),
             hint = Color(0x99EBEBF5),
-            sign = .3f,
+            sign = .5f,
             action = Color(0xFF007AFF),
             onAction = Color(0xFFFFFFFF),
             error = Color(0xFFFF453A),
             icon = Color(0xFFD1D1D6),
-            popup = Color(0xFF4A4A4B),
-            picked = Color(0xFF6E6E71),
+            popup = Color(0xFF57575B),
+            popupShadow = .4f,
+            picked = Color(0xFF747478),
             tab = Color(0xFF363638),
             tabIcon = Color(0xFFA0A0A2),
             otherTab = Color(0xFF69696A),
@@ -165,30 +177,23 @@ internal enum class KeyScreen {
 internal class KeyLabels(val letter: Float, val capital: Float, val word: Float, val icon: Float, val hint: Float) {
     companion object {
         val Phone = KeyLabels(letter = 24f, capital = 21f, word = 17f, icon = 22.5f, hint = 10f)
-        val Tablet = KeyLabels(letter = 21f, capital = 20f, word = 14f, icon = 26f, hint = 12f)
-        val Wide = KeyLabels(letter = 25f, capital = 25f, word = 18f, icon = 27f, hint = 15f)
+        val Tablet = KeyLabels(letter = 24f, capital = 22f, word = 16f, icon = 24f, hint = 12f)
+        val Wide = KeyLabels(letter = 28f, capital = 26f, word = 18f, icon = 27f, hint = 14f)
     }
 }
 
-/** Where Apple puts what stands on an iPad's keys, at its own row height. The lines are baselines. */
+/** What only the keys of a tablet have, at Apple's own row height. */
 @Immutable
 internal class PadPlaces(
-    /** From the outer lower corner of a key to the ink of the icon in it, or to the word. */
-    val corner: DpSize,
-    /** A letter over the lower edge of its key, and its gray sign under the upper edge. */
-    val letter: Float,
-    val sign: Float,
-    /** The same two for the comma and the period. Their signs are as big and as dark as they are. */
-    val stop: Float,
-    val stopSign: Float,
-    val stopSize: Float,
+    /** From the upper right corner of a key to the ink of its small sign. */
+    val sign: DpSize,
     /** The room beside the row under the emoji, and how many letter keys wide its last key is. */
     val categories: PaddingValues,
     val hide: Float,
 ) {
     companion object {
-        val Tablet = PadPlaces(DpSize(7.dp, 5.dp), 9f, 19f, stop = 10.5f, stopSign = 27f, stopSize = 20f, PaddingValues(start = 2.5.dp, end = 12.dp), .9f)
-        val Wide = PadPlaces(DpSize(10.dp, 9.dp), 15f, 25f, stop = 16.5f, stopSign = 36f, stopSize = 30f, PaddingValues(start = 16.dp, end = 27.dp), .65f)
+        val Tablet = PadPlaces(DpSize(6.dp, 6.dp), PaddingValues(start = 2.5.dp, end = 12.dp), .9f)
+        val Wide = PadPlaces(DpSize(9.dp, 9.dp), PaddingValues(start = 16.dp, end = 27.dp), .65f)
     }
 }
 
@@ -202,8 +207,11 @@ internal data class KeyMetrics(
     val gap: Dp,
     val rowGap: Dp,
     val side: Dp,
+    /** The bar over the keys, and the room over and under it. With the gap of the first row there is as much under the tools as over them. */
     val barHeight: Dp,
-    /** Set for the keys of an iPad: a second sign on each letter, and no bigger letter over a pressed key. */
+    val barTop: Dp,
+    val barFoot: Dp,
+    /** Set for the keys of a tablet: a second sign on each letter, and no bigger letter over a pressed key. */
     val pad: PadPlaces? = null,
     val radius: Dp = Radius,
 ) {
@@ -217,15 +225,14 @@ internal data class KeyMetrics(
     /** The outer edge of the first and the last key of a row. What stands over or in the place of the keys ends there too. */
     val edge get() = side + gap / 2
 
-    /** The line on which the letters, digits and signs of a phone stand, over the lower edge of their key. */
-    val baseline get() = (rowHeight - rowGap) / 2 - line(6.7f)
-
     /** The size of a letter, a digit or a sign on its key. */
     fun size(text: String) = scaled(if (text[0].isLowerCase()) labels.letter else labels.capital)
-    fun scaled(size: Float) = (size * scale).sp
 
-    /** A line of [pad] at this row height. */
-    fun line(at: Float) = (at * scale).dp
+    private fun scaled(size: Float) = (size * scale).sp
+
+    /** Everything over the first row of keys. */
+    val barRoom get() = barTop + barHeight + barFoot
+
     fun areaHeight(rows: Int) = rowHeight * rows + BottomInset
 
     companion object {
@@ -238,16 +245,19 @@ internal data class KeyMetrics(
         fun of(step: Int, screen: KeyScreen = KeyScreen.Phone): KeyMetrics {
             val at = step.coerceIn(0, KeyboardPrefs.HeightSteps - 1)
             return when (screen) {
-                KeyScreen.Phone -> KeyMetrics(Phone[at], 54f, KeyLabels.Phone, 6.3.dp, 11.dp, 3.85.dp, (42 + at * 2).dp)
-                KeyScreen.Short -> KeyMetrics(Short[at], 54f, KeyLabels.Phone, 6.3.dp, 7.dp, 3.85.dp, 40.dp)
-                KeyScreen.Tablet -> KeyMetrics(Tablet[at], 64f, KeyLabels.Tablet, 10.dp, 9.dp, 4.dp, 50.dp, PadPlaces.Tablet, 10.dp)
-                KeyScreen.Wide -> KeyMetrics(Wide[at], 86f, KeyLabels.Wide, 14.dp, 12.dp, 8.dp, 50.dp, PadPlaces.Wide, 12.dp)
+                KeyScreen.Phone -> KeyMetrics(Phone[at], 54f, KeyLabels.Phone, 6.3.dp, 11.dp, 3.85.dp, 40.dp, barTop = 9.dp, barFoot = 4.dp)
+                KeyScreen.Short -> KeyMetrics(Short[at], 54f, KeyLabels.Phone, 6.3.dp, 7.dp, 3.85.dp, 40.dp, barTop = 6.dp, barFoot = 2.5.dp)
+                KeyScreen.Tablet -> KeyMetrics(Tablet[at], 64f, KeyLabels.Tablet, 10.dp, 9.dp, 4.dp, 44.dp, barTop = 8.dp, barFoot = 3.5.dp, PadPlaces.Tablet, 10.dp)
+                KeyScreen.Wide -> KeyMetrics(Wide[at], 86f, KeyLabels.Wide, 14.dp, 12.dp, 8.dp, 44.dp, barTop = 8.dp, barFoot = 2.dp, PadPlaces.Wide, 12.dp)
             }
         }
 
         val Radius = 9.dp
+        val KeyEdge = 1.dp
+
+        /** How far under the room over the bar a finger still takes the top edge of the board. */
+        val EdgeReach = 3.dp
         val BottomInset = 2.dp
-        val HandleHeight = 14.dp
         val TrackpadStep = 9.dp
         val ResizeStep = 22.dp
         val BoardRadius = 26.dp

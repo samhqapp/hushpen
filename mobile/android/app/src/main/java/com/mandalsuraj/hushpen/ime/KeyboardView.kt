@@ -185,7 +185,7 @@ private fun Keyboard(
     val under = systemBars.getBottom(LocalDensity.current)
     LaunchedEffect(view, under) { view.requestLayout() }
     val wide = screen.screenWidthDp.dp * (if (prefs.oneHanded == OneHanded.Off) 1f else KeyMetrics.OneHandedWidth) >= KeyMetrics.Columns
-    val most = screen.screenHeightDp.dp * KeyMetrics.TallestBoard - KeyMetrics.HandleHeight - metrics.barHeight
+    val most = screen.screenHeightDp.dp * KeyMetrics.TallestBoard - metrics.barRoom
     val tall = maxOf(height, minOf(if (wide) KeyMetrics.ColumnsHeight else height + KeyMetrics.PanelRoom, most))
     val raised = panel == Panel.Quick || fromQuick
     val target = if (raised) with(LocalDensity.current) { (tall - height).toPx() } else 0f
@@ -226,49 +226,51 @@ private fun Keyboard(
                 .clip(KeyMetrics.Board)
                 .windowInsetsPadding(systemBars),
         ) {
-            ResizeHandle(board, model, prefs.resizeHandle)
-            Row(Modifier.fillMaxWidth()) {
-                if (prefs.oneHanded == OneHanded.Right) SideStrip(board, model, OneHanded.Right)
-                Column(Modifier.weight(KeyMetrics.OneHandedWidth)) {
-                    BoardBar(
-                        opening, state, prefs, model, board, drag, panel, run, { show(Panel.Quick) },
-                        if (panel == Panel.Emoji) ({
-                            EmojiField(board, emoji, prefs.gifs)
-                            if (beside) Box(Modifier.weight(1.6f)) {
-                                if (searching && emoji.page != EmojiPage.Gifs) EmojiResults(board, model, emoji, traits.learns, Modifier.fillMaxWidth())
-                            }
-                        }) else null,
-                    )
-                    Pages(
-                        opening,
-                        panel,
-                        fadeIn(tween(140)),
-                        fadeOut(tween(100)),
-                        // Each page keeps its own height while the board moves, so no key is laid out again.
-                        Modifier.clipToBounds().layout { measurable, constraints ->
-                            val content = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
-                            val shown = (if (searching) height + found else height).roundToPx() + lift.value.roundToInt()
-                            layout(content.width, shown) { content.place(0, 0) }
-                        },
-                    ) { shown ->
-                        when {
-                            shown == Panel.Emoji && emoji.query == null ->
-                                EmojiPanel(board, model, emoji, traits.learns, { model.letters(); panel = Panel.None }, Modifier.height(height))
-                            shown == Panel.Emoji -> Column {
-                                val gifs = emoji.page == EmojiPage.Gifs
-                                if (gifs) GifStrip(board, model.gifs, model.sending, model::sendGif, emoji.query.orEmpty(), found)
-                                else if (!beside) EmojiResults(board, model, emoji, traits.learns, Modifier.fillMaxWidth())
-                                KeyArea(board, model, state, prefs, if (gifs) SearchGifs else SearchDone, emoji::done, { show(Panel.Quick) }, voice = false)
-                            }
-                            shown == Panel.None -> KeyArea(board, model, state, prefs, enterKey, { show(Panel.Emoji) }, { show(Panel.Quick) })
-                            else -> {
-                                val high = remember { raised }
-                                PanelArea(shown, board, model, prefs, state, drag, wide, if (fromQuick) ({ show(Panel.Quick) }) else null, ::show, run, Modifier.height(if (high) tall else height))
+            Box {
+                Row(Modifier.fillMaxWidth()) {
+                    if (prefs.oneHanded == OneHanded.Right) SideStrip(board, model, OneHanded.Right)
+                    Column(Modifier.weight(KeyMetrics.OneHandedWidth)) {
+                        BoardBar(
+                            opening, state, prefs, model, board, drag, panel, run, { show(Panel.Quick) },
+                            if (panel == Panel.Emoji) ({
+                                EmojiField(board, emoji, prefs.gifs)
+                                if (beside) Box(Modifier.weight(1.6f)) {
+                                    if (searching && emoji.page != EmojiPage.Gifs) EmojiResults(board, model, emoji, traits.learns, Modifier.fillMaxWidth())
+                                }
+                            }) else null,
+                        )
+                        Pages(
+                            opening,
+                            panel,
+                            fadeIn(tween(140)),
+                            fadeOut(tween(100)),
+                            // Each page keeps its own height while the board moves, so no key is laid out again.
+                            Modifier.clipToBounds().layout { measurable, constraints ->
+                                val content = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+                                val shown = (if (searching) height + found else height).roundToPx() + lift.value.roundToInt()
+                                layout(content.width, shown) { content.place(0, 0) }
+                            },
+                        ) { shown ->
+                            when {
+                                shown == Panel.Emoji && emoji.query == null ->
+                                    EmojiPanel(board, model, emoji, traits.learns, { model.letters(); panel = Panel.None }, Modifier.height(height))
+                                shown == Panel.Emoji -> Column {
+                                    val gifs = emoji.page == EmojiPage.Gifs
+                                    if (gifs) GifStrip(board, model.gifs, model.sending, model::sendGif, emoji.query.orEmpty(), found)
+                                    else if (!beside) EmojiResults(board, model, emoji, traits.learns, Modifier.fillMaxWidth())
+                                    KeyArea(board, model, state, prefs, if (gifs) SearchGifs else SearchDone, emoji::done, { show(Panel.Quick) }, voice = false)
+                                }
+                                shown == Panel.None -> KeyArea(board, model, state, prefs, enterKey, { show(Panel.Emoji) }, { show(Panel.Quick) })
+                                else -> {
+                                    val high = remember { raised }
+                                    PanelArea(shown, board, model, prefs, state, drag, wide, if (fromQuick) ({ show(Panel.Quick) }) else null, ::show, run, Modifier.height(if (high) tall else height))
+                                }
                             }
                         }
                     }
+                    if (prefs.oneHanded == OneHanded.Left) SideStrip(board, model, OneHanded.Left)
                 }
-                if (prefs.oneHanded == OneHanded.Left) SideStrip(board, model, OneHanded.Left)
+                if (prefs.resizeHandle) ResizeEdge(board, model)
             }
         }
         PopupLayer(board)
@@ -307,17 +309,16 @@ private fun RowScope.SideStrip(board: Board, model: KeyboardViewModel, hand: One
     }
 }
 
-/** Drag up or down to change the height. Without the handle the board keeps the same room over the bar, only less of it. */
+/** Drag the top edge of the board up or down to change its height. It shows nothing until a finger moves on it. */
 @Composable
-private fun ResizeHandle(board: Board, model: KeyboardViewModel, shown: Boolean) {
-    if (!shown) return Box(Modifier.fillMaxWidth().height(KeyMetrics.HandleHeight / 2))
+private fun ResizeEdge(board: Board, model: KeyboardViewModel) {
     val style = board.style
     var target by remember { mutableIntStateOf(-1) }
     val current by rememberUpdatedState(board.prefs.heightStep)
     Box(
         Modifier
             .fillMaxWidth()
-            .height(KeyMetrics.HandleHeight)
+            .height(board.metrics.barTop + KeyMetrics.EdgeReach)
             .clearAndSetSemantics {
                 contentDescription = "Keyboard height"
                 stateDescription = "${current + 1} of ${KeyboardPrefs.HeightSteps}"
@@ -352,16 +353,11 @@ private fun ResizeHandle(board: Board, model: KeyboardViewModel, shown: Boolean)
             }
             .drawBehind {
                 val picked = target
-                if (picked < 0) {
-                    val width = 36.dp.toPx()
-                    val tall = 4.dp.toPx()
-                    drawRoundRect(style.hint.copy(alpha = .35f), Offset((size.width - width) / 2, (size.height - tall) / 2), Size(width, tall), CornerRadius(tall / 2))
-                } else {
-                    val gap = 14.dp.toPx()
-                    val left = (size.width - gap * (KeyboardPrefs.HeightSteps - 1)) / 2
-                    for (index in 0 until KeyboardPrefs.HeightSteps) {
-                        drawCircle(if (index == picked) style.tint else style.hint, (if (index == picked) 4.5f else 3f).dp.toPx(), Offset(left + gap * index, size.height / 2))
-                    }
+                if (picked < 0) return@drawBehind
+                val gap = 14.dp.toPx()
+                val left = (size.width - gap * (KeyboardPrefs.HeightSteps - 1)) / 2
+                for (index in 0 until KeyboardPrefs.HeightSteps) {
+                    drawCircle(if (index == picked) style.tint else style.hint, (if (index == picked) 4.5f else 3f).dp.toPx(), Offset(left + gap * index, size.height / 2))
                 }
             },
     )
