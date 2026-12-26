@@ -122,6 +122,8 @@ pub struct Strip {
 /// What History asks of the window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HistoryRequest {
+    /// Meetings are edited and deleted in Notes.
+    OpenMeeting(String),
     /// Read this text aloud again in the Manual view.
     ReadAloud(String),
 }
@@ -286,6 +288,14 @@ impl History {
     }
 
     pub fn open(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        if self
+            .rows
+            .iter()
+            .any(|row| row.id == id && row.kind == "meeting")
+        {
+            cx.emit(HistoryRequest::OpenMeeting(id.to_owned()));
+            return Ok(());
+        }
         let row = history::get(&self.storage.database, id)
             .map_err(|error| error.to_string())?
             .ok_or("That transcript is no longer in the history.")?;
@@ -338,7 +348,16 @@ impl History {
     }
 
     pub fn copy(&mut self, id: Option<&str>, cx: &mut Context<Self>) -> Result<(), String> {
-        let text = self.row(id).and_then(|row| Self::text_of(&row));
+        let text = if let Some(id) =
+            id.filter(|id| self.rows.iter().any(|r| r.id == *id && r.kind == "meeting"))
+        {
+            export::meeting_item(&self.storage.database, id)
+                .map_err(|error| error.to_string())?
+                .and_then(|item| item.final_text)
+                .ok_or_else(|| "This meeting has no text.".to_owned())
+        } else {
+            self.row(id).and_then(|row| Self::text_of(&row))
+        };
         match text {
             Ok(text) => {
                 self.copy_text(text, "copied", cx);
@@ -472,7 +491,7 @@ impl History {
                 "id": row.id,
                 "created_at": row.created_at,
                 "status": row.status,
-                "title": panel::title(row),
+                "title": (row.kind != "meeting").then(|| panel::title(row)),
                 "kind": row.kind,
                 "source_name": row.source_name,
                 "meta": panel::meta(row),

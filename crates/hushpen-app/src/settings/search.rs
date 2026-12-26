@@ -149,7 +149,8 @@ impl RowMeta {
 }
 
 const MEETING: &[&str] = &[
-    "meeting", "call", "zoom", "teams", "meet", "slack", "discord", "webex", "record", "ask",
+    "meeting", "call", "zoom", "teams", "meet", "slack", "discord", "webex", "facetime", "record",
+    "ask",
 ];
 
 const SHORTCUT: &[&str] = &["shortcut", "hotkey", "keyboard", "key", "disable"];

@@ -6,6 +6,7 @@
 //! up once, and stays quiet for a while after it.
 
 mod detector;
+pub mod notes;
 pub mod pipewire;
 mod prompt;
 pub mod script;
@@ -59,18 +60,20 @@ pub enum App {
     Slack,
     Discord,
     Webex,
+    FaceTime,
     /// A call that the system reports without a name.
     Call,
 }
 
 impl App {
-    pub const ALL: [App; 7] = [
+    pub const ALL: [App; 8] = [
         App::Zoom,
         App::Teams,
         App::Meet,
         App::Slack,
         App::Discord,
         App::Webex,
+        App::FaceTime,
         App::Call,
     ];
 
@@ -83,6 +86,7 @@ impl App {
             App::Slack => "slack",
             App::Discord => "discord",
             App::Webex => "webex",
+            App::FaceTime => "facetime",
             App::Call => "call",
         }
     }
@@ -100,6 +104,7 @@ impl App {
             App::Slack => "Slack huddle",
             App::Discord => "Discord call",
             App::Webex => "Webex call",
+            App::FaceTime => "FaceTime call",
             App::Call => "call",
         }
     }
@@ -113,6 +118,7 @@ impl App {
             App::Slack => "Slack huddle",
             App::Discord => "Discord call",
             App::Webex => "Webex meeting",
+            App::FaceTime => "FaceTime call",
             App::Call => "Call",
         }
     }
@@ -122,22 +128,26 @@ impl App {
 const MEETING_APPS: &[(&str, App)] = &[
     ("zoom", App::Zoom),
     ("zoom.real", App::Zoom),
+    ("zoom workplace", App::Zoom),
     ("us.zoom.xos", App::Zoom),
     ("us.zoom.videomeetings", App::Zoom),
     ("teams", App::Teams),
     ("teams-for-linux", App::Teams),
+    ("microsoft teams", App::Teams),
     ("ms-teams", App::Teams),
     ("ms-teams_modulehost", App::Teams),
     ("com.microsoft.teams", App::Teams),
     ("com.microsoft.teams2", App::Teams),
     ("com.google.android.apps.tachyon", App::Meet),
     ("com.google.meetings", App::Meet),
+    ("com.google.android.apps.meetings", App::Meet),
     ("slack", App::Slack),
     ("com.tinyspeck.slackmacgap", App::Slack),
     ("com.slack", App::Slack),
     ("discord", App::Discord),
     ("discordptb", App::Discord),
     ("discordcanary", App::Discord),
+    ("com.discord", App::Discord),
     ("com.hnc.discord", App::Discord),
     ("com.hnc.discordptb", App::Discord),
     ("com.hnc.discordcanary", App::Discord),
@@ -146,6 +156,9 @@ const MEETING_APPS: &[(&str, App)] = &[
     ("ciscocollabhost", App::Webex),
     ("com.webex.meetingmanager", App::Webex),
     ("cisco-systems.spark", App::Webex),
+    ("com.cisco.webexmeetingsapp", App::Webex),
+    ("facetime", App::FaceTime),
+    ("com.apple.facetime", App::FaceTime),
 ];
 
 /// A browser is in a call only when a window title says so.
@@ -161,6 +174,10 @@ const BROWSERS: &[&str] = &[
     // Names on Linux.
     "google-chrome",
     "google-chrome-stable",
+    "google chrome",
+    "microsoft-edge",
+    "microsoft-edge-stable",
+    "safari",
     "brave-browser",
     "chromium-browser",
     "firefox-bin",
@@ -189,7 +206,12 @@ const BROWSERS: &[&str] = &[
 
 /// Lower case, without the `.exe` of Windows.
 fn plain_name(name: &str) -> String {
-    let name = name.to_lowercase();
+    let name = name
+        .trim()
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .to_lowercase();
     name.strip_suffix(".exe").unwrap_or(&name).to_owned()
 }
 
@@ -210,13 +232,18 @@ pub fn app_of(program: &Program) -> Option<App> {
         return Some(*app);
     }
     is_browser(&name)
-        .then(|| program.titles.iter().find_map(|title| call_in(title)))
+        .then(|| {
+            program
+                .titles
+                .iter()
+                .find_map(|title| call_in(title, program.playing))
+        })
         .flatten()
 }
 
 /// The call a browser window shows. Meet writes "Meet - abc-defg-hij" or "Meet – Weekly sync",
 /// so the mark after the word matters: "Meet the team" is a web page.
-fn call_in(title: &str) -> Option<App> {
+fn call_in(title: &str, playing: bool) -> Option<App> {
     let title = title.trim().to_lowercase();
     // A tab that has news starts with a count: "(2) Meet - …".
     let title = match title
@@ -235,27 +262,35 @@ fn call_in(title: &str) -> Option<App> {
                 .any(|mark| rest.starts_with(mark))
         })
     };
-    if named("meet") || named("google meet") {
+    // Match whole title components. A tutorial about "Microsoft Teams settings"
+    // and a chat tab with a microphone open are weak evidence for a call.
+    let component = |name: &str| {
+        title
+            .split(['|', '–', '—'])
+            .flat_map(|part| part.split(" - "))
+            .any(|part| part.trim() == name)
+    };
+    if named("meet") || named("google meet") || (playing && component("google meet")) {
         Some(App::Meet)
-    } else if title == "microsoft teams"
-        || title.contains("| microsoft teams")
-        || named("microsoft teams")
-    {
+    } else if component("microsoft teams") && (playing || title.contains("meeting")) {
         Some(App::Teams)
-    } else if title == "zoom meeting"
-        || title == "zoom workplace"
-        || named("zoom meeting")
-        || named("zoom workplace")
-        || named("zoom")
+    } else if component("zoom meeting")
+        || (playing && (component("zoom workplace") || component("zoom")))
     {
         Some(App::Zoom)
-    } else if title == "cisco webex meetings" || named("webex") || named("cisco webex meetings") {
+    } else if component("cisco webex meetings")
+        || component("webex meeting")
+        || (playing && component("webex"))
+    {
         Some(App::Webex)
-    } else if (title.contains(" - slack") || title.contains(" | slack")) && title.contains("huddle")
+    } else if (component("slack") && title.split_whitespace().any(|word| word == "huddle"))
+        || component("slack huddle")
     {
         Some(App::Slack)
-    } else if named("discord") || title.contains("| discord") {
+    } else if playing && component("discord") {
         Some(App::Discord)
+    } else if playing && component("facetime") {
+        Some(App::FaceTime)
     } else {
         None
     }
@@ -306,6 +341,10 @@ mod tests {
             ("com.hnc.discordptb", App::Discord),
             ("com.hnc.discordcanary", App::Discord),
             ("CiscoCollabHost.exe", App::Webex),
+            ("com.apple.FaceTime", App::FaceTime),
+            ("FaceTime", App::FaceTime),
+            (r"C:\Apps\ms-teams.exe", App::Teams),
+            ("/opt/zoom/zoom", App::Zoom),
             ("zoom", App::Zoom),
             ("teams-for-linux", App::Teams),
             ("Discord", App::Discord),
@@ -326,6 +365,9 @@ mod tests {
             ("Zoom Meeting", App::Zoom),
             ("Zoom Workplace - Google Chrome", App::Zoom),
             ("Cisco Webex Meetings", App::Webex),
+            ("Budget — Webex Meeting", App::Webex),
+            ("Budget | Google Meet - Google Chrome", App::Meet),
+            ("FaceTime - Google Chrome", App::FaceTime),
             ("Huddle | #general | Slack - Google Chrome", App::Slack),
             ("#general | My server | Discord - Brave", App::Discord),
         ] {
@@ -353,6 +395,9 @@ mod tests {
         }
         for title in [
             "Meet the team - Google Chrome",
+            "How to use | Microsoft Teams settings",
+            "Chat | Discordance",
+            "How to huddle - Slack tips",
             "Meeting notes - Google Docs - Google Chrome",
             "Zoom lenses for beginners - Google Chrome",
             "(new) Meet - abc",
@@ -363,6 +408,15 @@ mod tests {
             assert_eq!(app_of(&program("chrome.exe", &[title])), None, "{title}");
         }
         assert_eq!(app_of(&program("chrome.exe", &[])), None);
+        for title in [
+            "Chat | Microsoft Teams",
+            "Discord | Friends",
+            "Zoom Workplace",
+        ] {
+            let mut browser = program("microsoft-edge-stable", &[title]);
+            browser.playing = false;
+            assert_eq!(app_of(&browser), None, "{title}");
+        }
     }
 
     #[test]

@@ -9,7 +9,7 @@ use gpui_kit::{
     AnyWindowHandle, Bounds, Point, TestAppContext, WindowBounds, WindowOptions, px, size,
 };
 use hushpen_core::notes::{Kind, structure};
-use hushpen_store::meeting::State;
+use hushpen_store::meeting::{State, Turn};
 
 struct Page {
     rig: Rig,
@@ -213,6 +213,81 @@ fn the_undo_of_a_delete_goes_away_by_itself(cx: &mut TestAppContext) {
     cx.executor().advance_clock(UNDO_WINDOW);
     page.frame(cx);
     assert!(!page.present(cx, "notes.undo"));
+}
+
+#[gpui_kit::test]
+fn a_generated_title_refreshes_an_open_meeting_without_erasing_edits(cx: &mut TestAppContext) {
+    let page = open(cx);
+    let id = page.add_meeting(cx, "Budget call", 1_000);
+    page.click(cx, "notes.row.0");
+    let input = page
+        .notes
+        .read_with(cx, |notes, _| notes.title_input().clone());
+    let title = |cx: &mut TestAppContext| input.read_with(cx, |input, _| input.value().to_string());
+    meeting::rename(&page.rig.storage.database, &id, "Friday budget").unwrap();
+    page.changed(cx);
+    assert_eq!(title(cx), "Friday budget");
+    page.click(cx, "notes.name");
+    page.type_text(cx, " now");
+    let edited = title(cx);
+    assert_ne!(edited, "Friday budget");
+    meeting::rename(&page.rig.storage.database, &id, "New title").unwrap();
+    page.changed(cx);
+    assert_eq!(title(cx), edited);
+}
+
+#[gpui_kit::test]
+fn a_history_link_opens_the_same_meeting_in_notes(cx: &mut TestAppContext) {
+    let page = open(cx);
+    let id = page.add_meeting(cx, "Budget call", 1_000);
+    let history = cx
+        .update_window(page.handle, |_, window, cx| {
+            cx.new(|cx| {
+                crate::history::History::new(
+                    Rc::clone(&page.rig.storage),
+                    page.rig.controller.clone(),
+                    window,
+                    cx,
+                )
+            })
+        })
+        .unwrap();
+    page.shell.update(cx, |shell, cx| {
+        shell.attach_history(history, cx);
+        shell.select(View::History, cx);
+    });
+    page.frame(cx);
+    page.click(cx, "history.row.0");
+    assert!(page.present(cx, "notes.summary"));
+    assert_eq!(
+        page.notes.read_with(cx, |notes, _| notes.open_id()),
+        Some(id)
+    );
+}
+
+#[gpui_kit::test]
+fn both_meeting_exports_use_the_saved_names_and_turns(cx: &mut TestAppContext) {
+    let page = open(cx);
+    let id = page.add_meeting(cx, "Budget call", 1_000);
+    meeting::name_speaker(&page.rig.storage.database, &id, 2, "Ana").unwrap();
+    page.click(cx, "notes.row.0");
+    assert!(page.present(cx, "notes.summary") && page.present(cx, "notes.actions"));
+    let dir = tempfile::tempdir().unwrap();
+    for (button, extension, expected) in [
+        ("notes.export.0", "md", "- [ ] Ana: I will send it."),
+        ("notes.export.1", "txt", "[1:05] Ana: I will send it."),
+    ] {
+        page.click(cx, button);
+        cx.simulate_new_path_selection(|_| Some(dir.path().join("call")));
+        page.frame(cx);
+        let content =
+            std::fs::read_to_string(dir.path().join(format!("call.{extension}"))).unwrap();
+        assert!(
+            content.contains(expected) && content.contains("Budget call"),
+            "{content}"
+        );
+        assert!(page.present(cx, "notes.saved"));
+    }
 }
 
 #[gpui_kit::test]

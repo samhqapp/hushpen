@@ -6,6 +6,7 @@ use gpui_kit::{AsyncApp, Context};
 use hushpen_core::export::{self, Format, Item};
 use hushpen_store::db::Database;
 use hushpen_store::history::{self, Row};
+use hushpen_store::meeting;
 use serde_json::{Value, json};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -251,6 +252,9 @@ fn items(database: &Database, ids: &[String]) -> Result<Vec<Item>, String> {
     let mut items = Vec::new();
     for id in ids {
         let Some(row) = history::get(database, id).map_err(|error| error.to_string())? else {
+            if let Some(item) = meeting_item(database, id).map_err(|error| error.to_string())? {
+                items.push(item);
+            }
             continue;
         };
         let segments = history::segments(database, id).map_err(|error| error.to_string())?;
@@ -260,6 +264,38 @@ fn items(database: &Database, ids: &[String]) -> Result<Vec<Item>, String> {
         return Err("Those transcripts are no longer in the history.".to_owned());
     }
     Ok(items)
+}
+
+/// A meeting shares the History export path without duplicating its transcript
+/// in the dictation table. Resolve speaker names at export time.
+pub(super) fn meeting_item(db: &Database, id: &str) -> hushpen_store::Result<Option<Item>> {
+    let Some(meeting) = meeting::get(db, id)?.filter(|m| m.state == meeting::State::Ready) else {
+        return Ok(None);
+    };
+    let notes = crate::meetings::notes_for(
+        &meeting,
+        meeting::turns(db, id)?,
+        &meeting::speakers(db, id)?,
+    );
+    let text = notes.render(hushpen_core::meeting::notes::Format::Plain);
+    Ok(Some(Item {
+        id: meeting.id,
+        created_at_ms: meeting.started_at,
+        kind: "meeting".into(),
+        status: "completed".into(),
+        duration_ms: notes.duration_ms,
+        final_text: (!notes.turns.is_empty()).then_some(text),
+        segments: notes
+            .turns
+            .into_iter()
+            .map(|turn| export::Segment {
+                start_ms: turn.start_ms,
+                end_ms: turn.end_ms,
+                text: format!("{}: {}", turn.speaker, turn.text),
+            })
+            .collect(),
+        ..Item::default()
+    }))
 }
 
 fn item_of(row: &Row, segments: &[history::Segment]) -> Item {
@@ -299,7 +335,11 @@ fn suggested_name(format: Format, items: &[Item]) -> String {
     format!("{stem}.{}", format.extension())
 }
 
-fn write_export(mut path: PathBuf, extension: &str, content: &str) -> Result<PathBuf, String> {
+pub(crate) fn write_export(
+    mut path: PathBuf,
+    extension: &str,
+    content: &str,
+) -> Result<PathBuf, String> {
     let inferred = path.extension().is_none();
     if inferred {
         path.set_extension(extension);

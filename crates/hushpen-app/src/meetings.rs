@@ -28,6 +28,7 @@ use hushpen_core::error::{
     ENGINE_NO_MODEL, ENGINE_NO_SPEECH, HISTORY_WRITE_FAILED, IMPORT_DECODE_FAILED,
 };
 use hushpen_core::flow_bar::Ask;
+use hushpen_core::meeting::notes::{Notes as MeetingNotes, Turn as NamedTurn};
 use hushpen_core::meeting::script::{Line, Script, of_call, of_room};
 use hushpen_core::meeting::{
     self as rules, Detector, Effect, Mode, Moment, Probe, Prompter, Reply, Snapshot, StopReason,
@@ -60,6 +61,39 @@ const TELL_MS: u64 = 6_000;
 const LOST_MS: u64 = 5_000;
 /// A shorter recording was a slip and is not kept.
 const SHORTEST_MS: u64 = 2_000;
+
+/// Read only the speakers still referenced by a turn. A retry can leave a
+/// previously named speaker with no words in the new transcript.
+pub(crate) fn notes_for(
+    meeting: &Meeting,
+    turns: Vec<store::Turn>,
+    speakers: &[store::Speaker],
+) -> MeetingNotes {
+    let turns = turns
+        .into_iter()
+        .map(|turn| {
+            let speaker = speakers
+                .iter()
+                .find(|s| s.speaker == turn.speaker)
+                .map_or_else(
+                    || format!("Speaker {}", turn.speaker),
+                    |s| s.shown().to_owned(),
+                );
+            NamedTurn {
+                speaker,
+                start_ms: turn.start_ms,
+                end_ms: turn.end_ms,
+                text: turn.text,
+            }
+        })
+        .collect();
+    MeetingNotes::new(
+        &meeting.title,
+        meeting.started_at,
+        meeting.duration_ms,
+        turns,
+    )
+}
 
 const NOT_OPENED: &str = "Only your side was recorded. The computer's sound did not open.";
 /// macOS gives silence and no error when the user did not allow the computer's sound, and has no
@@ -257,7 +291,8 @@ impl Meetings {
                     let look = looking.load(Ordering::Relaxed);
                     let seen = probe.as_mut().filter(|_| look).map(|p| p.snapshot());
                     // The daily clean-up runs with the detection off too.
-                    let tick = ticking.load(Ordering::Relaxed) || second % 3_600 == 0;
+                    // While off, re-read the mode without probing the microphone.
+                    let tick = !look || ticking.load(Ordering::Relaxed) || second % 3_600 == 0;
                     if (seen.is_some() || tick) && events.unbounded_send(Event::Look(seen)).is_err()
                     {
                         break;
@@ -284,11 +319,6 @@ impl Meetings {
         self.ticking.store(recording, Ordering::Relaxed);
     }
 
-    fn ignored(&self, app: rules::App) -> bool {
-        let stored = self.storage.settings.get(IGNORED_SETTING);
-        stored.is_some_and(|map| map.get(app.key()).and_then(Value::as_bool) == Some(true))
-    }
-
     fn handle(&mut self, event: Event, cx: &mut Context<Self>) {
         match event {
             Event::Look(seen) => self.look(seen.as_ref(), cx),
@@ -305,12 +335,35 @@ impl Meetings {
     /// Runs once a second.
     pub(crate) fn look(&mut self, seen: Option<&Snapshot>, cx: &mut Context<Self>) {
         let now = (self.clock)();
+        let mode = self.mode();
+        let ignored = self
+            .storage
+            .settings
+            .get(IGNORED_SETTING)
+            .unwrap_or_default();
+        let allowed = |app: rules::App| {
+            mode != Mode::Off && ignored.get(app.key()).and_then(Value::as_bool) != Some(true)
+        };
+        let disabled = self.detector.current().filter(|app| !allowed(*app));
+        if !self.recording()
+            && let Some(app) = disabled
+        {
+            let effect = self
+                .prompter
+                .call(now, rules::Event::Ended { app }, mode, true);
+            self.run_effect(effect, cx);
+            cx.notify();
+        }
+        if (mode == Mode::Off || disabled.is_some()) && !self.recording() {
+            self.detector = Detector::default();
+            self.process = None;
+        }
         if let Some(seen) = seen
-            && let Some(event) = self.detector.update(now, seen)
+            && let Some(event) = self.detector.update_allowed(now, seen, allowed)
         {
             let app = match event {
                 rules::Event::Started { app, .. } => {
-                    self.process = seen.process_of(app);
+                    self.process = self.detector.process();
                     hook::record_event("meeting", &format!("call {}", app.key()));
                     app
                 }
@@ -320,8 +373,7 @@ impl Meetings {
                     app
                 }
             };
-            let (mode, ignored) = (self.mode(), self.ignored(app));
-            let effect = self.prompter.call(now, event, mode, ignored);
+            let effect = self.prompter.call(now, event, mode, !allowed(app));
             self.run_effect(effect, cx);
             // The tray offers a call, so it draws its menu again.
             cx.notify();
@@ -557,6 +609,10 @@ impl Meetings {
             self.say(missing);
         }
         let (db, root) = (&self.storage.database, self.storage.data.root());
+        // The user can rename a recording before its audio devices close.
+        if let Ok(Some(saved)) = store::get(db, &meeting.id) {
+            meeting.title = saved.title;
+        }
         let saved = match length_ms {
             Ok(ms) if ms < SHORTEST_MS => store::delete(db, root, &meeting.id).map(|_| ()),
             Ok(ms) => {
@@ -685,13 +741,37 @@ impl Meetings {
                 if let Err(error) = store::write_down(db, id, &turns, &speakers) {
                     log::error!("{HISTORY_WRITE_FAILED} a meeting was not saved: {error}");
                     self.not_written(id, "The transcript could not be saved.");
+                } else {
+                    if let Err(error) = self.suggest_title(id, turns) {
+                        log::warn!("the meeting title could not be saved: {error}");
+                    }
+                    self.controller
+                        .update(cx, |controller, cx| controller.history_changed(cx));
+                    hook::record_event("meeting", "written");
                 }
-                hook::record_event("meeting", "written");
             }
         }
         self.revision += 1;
         self.write_next(cx);
         cx.notify();
+    }
+
+    fn suggest_title(&self, id: &str, turns: Vec<store::Turn>) -> hushpen_store::Result<()> {
+        let db = &self.storage.database;
+        let Some(mut meeting) = store::get(db, id)? else {
+            return Ok(());
+        };
+        let default = meeting
+            .app
+            .as_deref()
+            .and_then(rules::App::from_key)
+            .map_or("Meeting", rules::App::title);
+        if meeting.title == default && !turns.is_empty() {
+            meeting.title.clear();
+            let notes = notes_for(&meeting, turns, &store::speakers(db, id)?);
+            store::rename(db, id, &notes.title)?;
+        }
+        Ok(())
     }
 
     fn read_list(&self) -> Vec<Meeting> {
@@ -828,6 +908,8 @@ impl Meetings {
         }
         let (db, root) = (&self.storage.database, self.storage.data.root());
         store::delete(db, root, id).map_err(|error| error.to_string())?;
+        self.controller
+            .update(cx, |controller, cx| controller.history_changed(cx));
         self.revision += 1;
         hook::record_event("meeting", "deleted");
         cx.notify();
@@ -848,6 +930,9 @@ impl Meetings {
         match tracks.stop() {
             Ok(ms) => {
                 let mut meeting = live.meeting;
+                if let Ok(Some(saved)) = store::get(&self.storage.database, &meeting.id) {
+                    meeting.title = saved.title;
+                }
                 meeting.duration_ms = i64::try_from(ms).unwrap_or(0);
                 meeting.state = State::Waiting;
                 if let Err(error) = store::save(&self.storage.database, &meeting) {
