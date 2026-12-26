@@ -96,8 +96,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
-data class DownloadState(val modelId: String? = null, val done: ULong = 0u, val total: ULong = 0u, val verifying: Boolean = false)
-
 /** [bytes] is what the download takes. It is 0 until the app has looked. */
 data class SpeakerModel(val ready: Boolean = false, val bytes: Long = 0) {
     /** The app has looked, and it is not here. */
@@ -180,7 +178,8 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     override val words: StateFlow<List<DictionaryEntry>> = mutableWords
     @Volatile var totalMemory: ULong = 0u
         private set
-    private val mutableDownload = MutableStateFlow(DownloadState())
+    private val downloadFiles = DownloadFiles()
+    private val mutableDownload = downloadFiles.progress
     override val download: StateFlow<DownloadState> = mutableDownload
     private val mutableSystemAvailable = MutableStateFlow(false)
     override val systemAvailable: StateFlow<Boolean> = mutableSystemAvailable
@@ -232,9 +231,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     override suspend fun download(id: String) = withContext(Dispatchers.IO) {
         initialize()
-        check(mutableDownload.compareAndSet(DownloadState(), DownloadState(modelId = id))) {
-            "A model download is already running."
-        }
+        downloadFiles.begin(id)
         if (id == SPEAKER_LABELS) return@withContext try {
             labeler.download(reporting(id))
             readSpeakerModel()
@@ -836,6 +833,10 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     suspend fun deleteStorage(ids: List<String>) = withContext(Dispatchers.IO) {
         initialize()
+        downloadFiles.delete(ids) { deleteItems(ids) }
+    }
+
+    private suspend fun deleteItems(ids: List<String>) {
         ids.forEach { id ->
             runCatching {
                 when {
@@ -863,7 +864,6 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     override suspend fun delete(id: String) = deleteStorage(listOf(StorageScanner.ModelPrefix + id))
 
     private suspend fun deleteModel(id: String) {
-        if (mutableDownload.value.modelId == id) return
         if (id == mutableSelectedCleanup.value) {
             if (cleaning.get() > 0) return
             if (localHolder.isInitialized()) local.unload()
@@ -965,7 +965,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     suspend fun deleteVoice(id: String) = withContext(Dispatchers.IO) {
         try {
-            speaker.delete(id)
+            downloadFiles.delete(listOf(StorageScanner.VoicePrefix + id)) { speaker.delete(id) }
         } finally {
             readVoices()
         }
