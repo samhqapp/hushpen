@@ -96,7 +96,7 @@ struct SyncSection: View {
                     try await Task.sleep(for: .milliseconds(500))
                     status = try await repository.syncStatus()
                 }
-            } catch { error = message }
+            } catch { self.error = message }
         }
     }
 }
