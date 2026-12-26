@@ -8,7 +8,7 @@ mod models;
 mod session;
 pub mod share;
 pub use models::{preload, restore_run_on};
-pub use session::serve_session;
+pub use session::{clear_recordings, serve_session};
 
 use hushpen_core::idle::{Idle, IdleAction};
 use hushpen_core::memory;
