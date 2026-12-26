@@ -5,6 +5,7 @@
 //! output that looks like something else falls back to the rule text.
 
 use crate::dictionary;
+use std::collections::HashSet;
 
 /// Longest output, as a multiple of the input length (in characters), plus [`SLACK_CHARS`].
 const MAX_RATIO_PERCENT: usize = 150;
@@ -62,8 +63,9 @@ pub fn check(input: &str, output: &str) -> Result<String, Rejection> {
     if output.chars().count() > limit {
         return Err(Rejection::TooLong);
     }
-    let least = (words(input).len() * MIN_WORDS_PERCENT / 100).saturating_sub(SLACK_WORDS);
-    if words(output).len() < least {
+    let (a, b) = (words(input), words(output));
+    let least = (a.len() * MIN_WORDS_PERCENT / 100).saturating_sub(SLACK_WORDS);
+    if b.len() < least {
         return Err(Rejection::TooShort);
     }
     let lower = output.to_lowercase();
@@ -73,10 +75,11 @@ pub fn check(input: &str, output: &str) -> Result<String, Rejection> {
     {
         return Err(Rejection::Refusal);
     }
-    if overlap_percent(input, output) < MIN_OVERLAP_PERCENT {
+    if overlap_percent(&a, &b) < MIN_OVERLAP_PERCENT {
         return Err(Rejection::LowOverlap);
     }
-    if longest_dropped_run(input, output) > MAX_DROPPED_RUN {
+    let pairs = super::align(&a, &b).ok_or(Rejection::TooLong)?;
+    if longest_dropped_run(a.len(), &pairs) > MAX_DROPPED_RUN {
         return Err(Rejection::DroppedRun);
     }
     Ok(output.to_owned())
@@ -85,33 +88,18 @@ pub fn check(input: &str, output: &str) -> Result<String, Rejection> {
 /// The most input words lost in one stretch: the words between two words the output kept in
 /// order (longest common subsequence), less the output words in the same stretch, so a rewrite
 /// ("three hundred and twenty" as "320") loses little and a dropped sentence loses all of it.
-fn longest_dropped_run(input: &str, output: &str) -> usize {
-    let (a, b) = (words(input), words(output));
-    let (n, m) = (a.len(), b.len());
-    // kept[i][j]: the most words a[i..] and b[j..] share in order.
-    let mut kept = vec![vec![0u16; m + 1]; n + 1];
-    for i in (0..n).rev() {
-        for j in (0..m).rev() {
-            kept[i][j] = if a[i] == b[j] {
-                kept[i + 1][j + 1] + 1
-            } else {
-                kept[i + 1][j].max(kept[i][j + 1])
-            };
-        }
-    }
-    let (mut i, mut j, mut lost, mut added, mut worst) = (0, 0, 0usize, 0usize, 0usize);
-    while i < n && j < m {
-        if a[i] == b[j] {
-            worst = worst.max(lost.saturating_sub(added));
-            (lost, added) = (0, 0);
-            (i, j) = (i + 1, j + 1);
-        } else if kept[i + 1][j] >= kept[i][j + 1] {
-            (lost, i) = (lost + 1, i + 1);
+fn longest_dropped_run(input_len: usize, pairs: &[Option<usize>]) -> usize {
+    let (mut start, mut added, mut worst) = (0, 0, 0);
+    for &pair in pairs {
+        if let Some(i) = pair {
+            worst = worst.max((i - start).saturating_sub(added));
+            start = i + 1;
+            added = 0;
         } else {
-            (added, j) = (added + 1, j + 1);
+            added += 1;
         }
     }
-    worst.max((lost + n - i).saturating_sub(added + m - j))
+    worst.max((input_len - start).saturating_sub(added))
 }
 
 /// Like [`check`], and the output must also still have every phrase in `keep` (the dictionary
@@ -159,29 +147,19 @@ pub fn check_command(selection: &str, output: &str) -> Result<String, Rejection>
 }
 
 /// The share of the output's distinct words that the input also has, from 0 to 100.
-fn overlap_percent(input: &str, output: &str) -> usize {
-    let known = words(input);
-    let mut seen = Vec::new();
-    for word in words(output) {
-        if !seen.contains(&word) {
-            seen.push(word);
-        }
-    }
+fn overlap_percent(input: &[String], output: &[String]) -> usize {
+    let known: HashSet<_> = input.iter().collect();
+    let seen: HashSet<_> = output.iter().collect();
     if seen.is_empty() {
         return 0;
     }
-    let shared = seen.iter().filter(|word| known.contains(word)).count();
+    let shared = seen.intersection(&known).count();
     shared * 100 / seen.len()
 }
 
 fn words(text: &str) -> Vec<String> {
     text.split_whitespace()
-        .map(|word| {
-            word.chars()
-                .filter(|c| c.is_alphanumeric() || *c == '\'' || *c == '\u{2019}')
-                .flat_map(char::to_lowercase)
-                .collect::<String>()
-        })
+        .map(|word| super::word_key(word, true))
         .filter(|word| !word.is_empty())
         .collect()
 }
@@ -191,6 +169,16 @@ mod tests {
     use super::*;
 
     const RULE: &str = "So I think we should meet on Tuesday, no wait, Wednesday at three PM.";
+
+    #[test]
+    fn long_unchanged_text_passes_but_oversized_rewrites_fall_back() {
+        let input = "one two ".repeat(2_000);
+        assert!(check(&input, &input).is_ok());
+        assert_eq!(
+            check(&input, &"two one ".repeat(2_000)),
+            Err(Rejection::TooLong)
+        );
+    }
 
     #[test]
     fn a_normal_cleaned_sentence_passes() {
@@ -313,6 +301,12 @@ mod tests {
             check(rule, "Paris, a large city on the Seine."),
             Err(Rejection::LowOverlap)
         );
+    }
+
+    #[test]
+    fn accent_encoding_does_not_change_the_overlap() {
+        assert!(check("cafe\u{301}", "Café.").is_ok());
+        assert_eq!(check("cafe\u{301}", "Cafe."), Err(Rejection::LowOverlap));
     }
 
     #[test]

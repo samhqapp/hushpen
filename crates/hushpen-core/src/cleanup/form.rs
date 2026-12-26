@@ -14,11 +14,7 @@ struct Word<'a> {
 
 impl Word<'_> {
     fn key(&self) -> String {
-        self.core
-            .chars()
-            .filter(|c| c.is_alphanumeric())
-            .flat_map(char::to_lowercase)
-            .collect()
+        super::word_key(self.core, false)
     }
 
     /// Whether a sentence ends after this word: a stop mark, not an ellipsis, or a line break.
@@ -42,7 +38,7 @@ fn split(text: &str) -> Vec<Word<'_>> {
         let next = after.trim_start();
         let space = &after[..after.len() - next.len()];
         let start = chunk.find(char::is_alphanumeric).unwrap_or(chunk.len());
-        let stop = chunk.rfind(char::is_alphanumeric).map_or(start, |at| {
+        let stop = chunk.rfind(super::word_char).map_or(start, |at| {
             at + chunk[at..].chars().next().map_or(0, char::len_utf8)
         });
         words.push(Word {
@@ -56,34 +52,6 @@ fn split(text: &str) -> Vec<Word<'_>> {
     words
 }
 
-/// For each word of `b`, the word of `a` it matches in the longest common run of keys.
-fn align(a: &[String], b: &[String]) -> Vec<Option<usize>> {
-    let (n, m) = (a.len(), b.len());
-    let mut kept = vec![vec![0u16; m + 1]; n + 1];
-    for i in (0..n).rev() {
-        for j in (0..m).rev() {
-            kept[i][j] = if a[i] == b[j] && !a[i].is_empty() {
-                kept[i + 1][j + 1] + 1
-            } else {
-                kept[i + 1][j].max(kept[i][j + 1])
-            };
-        }
-    }
-    let mut pairs = vec![None; m];
-    let (mut i, mut j) = (0, 0);
-    while i < n && j < m {
-        if a[i] == b[j] && !a[i].is_empty() {
-            pairs[j] = Some(i);
-            (i, j) = (i + 1, j + 1);
-        } else if kept[i + 1][j] >= kept[i][j + 1] {
-            i += 1;
-        } else {
-            j += 1;
-        }
-    }
-    pairs
-}
-
 fn is_i_word(core: &str) -> bool {
     matches!(
         core.replace('\u{2019}', "'").to_lowercase().as_str(),
@@ -92,7 +60,7 @@ fn is_i_word(core: &str) -> bool {
 }
 
 fn capitalized(core: &str) -> String {
-    if core.contains(['@', '/']) {
+    if core.contains(['@', '/']) || core.chars().skip(1).any(char::is_uppercase) {
         return core.to_owned();
     }
     let mut chars = core.chars();
@@ -107,7 +75,9 @@ pub fn restore_form(rule: &str, model: &str) -> String {
     let source = split(rule);
     let words = split(model);
     let keys = |words: &[Word]| words.iter().map(Word::key).collect::<Vec<_>>();
-    let pairs = align(&keys(&source), &keys(&words));
+    let Some(pairs) = super::align(&keys(&source), &keys(&words)) else {
+        return rule.to_owned();
+    };
     let mut out = String::with_capacity(model.len() + 16);
     let mut capital = true;
     for (j, word) in words.iter().enumerate() {
@@ -153,6 +123,25 @@ pub fn restore_form(rule: &str, model: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::restore_form;
+
+    #[test]
+    fn a_combining_accent_belongs_to_the_word_even_before_new_punctuation() {
+        assert_eq!(restore_form("Cafe\u{301}.", "cafe\u{301}!"), "Cafe\u{301}!");
+    }
+
+    #[test]
+    fn mixed_case_names_keep_their_spelling_at_sentence_starts() {
+        assert_eq!(
+            restore_form("iPhone works. eBay too.", "iphone works ebay too"),
+            "iPhone works. eBay too."
+        );
+    }
+
+    #[test]
+    fn oversized_rewrites_keep_the_rule_text() {
+        let rule = "One two ".repeat(2_000);
+        assert_eq!(restore_form(&rule, &"two one ".repeat(2_000)), rule);
+    }
 
     #[test]
     fn kept_words_take_back_their_spelling_and_capitals() {
