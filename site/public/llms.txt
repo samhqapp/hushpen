@@ -57,6 +57,7 @@ Models download from Hugging Face only when you ask.
 - [Privacy policy](https://hushpen.samhq.app/privacy)
 - [Support](https://hushpen.samhq.app/support)
 - [About](https://hushpen.samhq.app/about)
-- [Press kit](https://hushpen.samhq.app/press/)
+- [Press kit](https://samhq.app/press/?app=hushpen)
+- [Patch notes](https://hushpen.samhq.app/patchnotes)
 - [Terms of use](https://hushpen.samhq.app/terms)
 - [Source code](https://github.com/samhqapp/hushpen)
