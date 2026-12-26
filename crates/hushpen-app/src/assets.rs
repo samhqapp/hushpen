@@ -93,7 +93,10 @@ icon_assets!(
         ChevronLeft,
         // Online cleanup in Devices.
         Cloud,
-        CircleDot
+        CircleDot,
+        // Shows and hides the sync key in Devices.
+        Eye,
+        EyeOff
     ]
 );
 
