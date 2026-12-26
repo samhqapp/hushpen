@@ -62,7 +62,8 @@ fn socket_exists(path: &Path) -> bool {
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::fs::FileTypeExt;
-        path.metadata().is_ok_and(|meta| meta.file_type().is_socket())
+        path.metadata()
+            .is_ok_and(|meta| meta.file_type().is_socket())
     }
     #[cfg(not(target_os = "linux"))]
     path.exists()

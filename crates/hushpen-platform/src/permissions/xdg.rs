@@ -97,7 +97,10 @@ mod tests {
         for name in ["--help", "mailto:notes", "my notes.txt"] {
             let expected = std::env::current_dir().unwrap().join(name);
             open_path(Path::new(name), |command| {
-                assert_eq!(command.get_args().collect::<Vec<_>>(), [expected.as_os_str()]);
+                assert_eq!(
+                    command.get_args().collect::<Vec<_>>(),
+                    [expected.as_os_str()]
+                );
                 Ok(())
             })
             .unwrap();
