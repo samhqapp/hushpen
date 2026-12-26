@@ -54,7 +54,7 @@ marked as available were already present on master.
 | Edit by voice (Command Mode) | Yes | Yes | Yes, on selected text | Yes, on selected text |
 | History and export | Yes | Yes | Yes | Yes |
 | Pairing for remote processing | Yes, also a host | Yes, also a host | Typed code or QR scan on supported devices | Typed code or QR scan with Google Play services |
-| Notes or history sync between devices | No | No | No | No |
+| Notes or history sync between devices | Yes, between computers through a paired server | Yes, between computers through a paired server | No, see section 6 | No, see section 6 |
 | Quick settings | **Wave 3**, on Home | **Wave 3**, on Home | In the keyboard and in the app | In the keyboard and in the app |
 | Keyboard or shortcuts | 6 shortcuts | 6 shortcuts, no Fn key | Keyboard with suggestions and auto-correction | Spell checker suggestions and optional auto-correction |
 | Permissions page | Yes | Yes | Yes | Yes |
@@ -145,7 +145,7 @@ The tables show the order in this branch now. "None" means the page has no Advan
 | Notes | Search, Record meeting, New note | The list | None |
 | Dictionary | Add a word | Add a word from a correction, your words, Word lists | None |
 | Models | Speech model in use now (folded), Models on this computer | Speech to Text, Text cleanup, Text to Speech | None |
-| Devices | Use models on other devices, Do not load models on this computer | Speech to Text, Text cleanup, Your devices, Cleanup options, AI cleanup | None |
+| Devices | Use models on other devices, Do not load models on this computer | Speech to Text, Text cleanup, Your devices, Cleanup options, AI cleanup, Sync | None |
 | Settings > General | Launch at login, Start hidden, Show the dictation bar, Position | Check for updates, Install updates automatically, Check now, Share anonymous usage | Show between dictations |
 | Settings > Dictation | Record, the last text, Language | Keep dictation audio, Voice notes, Record calls and Never record calls in (Windows, macOS 14.6, and Linux with PipeWire) | Maximum length |
 | Settings > Shortcuts | Hold to dictate, Dictate without holding a key, Paste last transcript | Read aloud, Clean up selection, Edit by voice | Default shortcuts |
@@ -261,7 +261,13 @@ computer the count starts at the main window on Home, on a phone at the Home tab
 |---|---|
 | Live insertion into another app while speaking | Windows |
 | GPU switch and an accelerated speech backend in the packaged build | Windows |
-| Sync of notes and history | All four. Pairing routes work to a computer. It does not copy saved data. |
+| Sync of notes and history | iOS and Android. A phone has no place to enter the sync key and runs no sync. |
+
+Computers sync notes and history through a server from Your devices. The first computer makes a
+sync key in Devices > Sync, and each other computer enters it. The server stores the data sealed
+with that key and cannot read it. Recordings stay on the device that made them. This was built
+and tested on Windows, not on macOS or Linux, and a server set up before this needs Set Up run
+again.
 
 The QR scanners need camera checks on both phones and an iOS build. Android spelling and
 transcription retry also need device checks.
@@ -305,7 +311,7 @@ macOS, Windows and Linux have the same screens. A row names the system where it 
 | Word list preview | Dictionary > Word lists > Preview | Name, number of words, the words, Done |
 | Models | Sidebar > Models | Device menu, Benchmarks (web page), Speech model in use now, Models on this computer, Speech to Text, Text cleanup, Text to Speech |
 | Model details | Models > the (i) button | Description, languages, accuracy, speed, compression, memory, size, license, status, source, folder, checksum, Delete, Done |
-| Devices | Sidebar > Devices | Use models on other devices, Do not load models on this computer, the order for speech and for cleanup, Your devices with Add API Service and Add Device, Cleanup options, AI cleanup (where it runs) |
+| Devices | Sidebar > Devices | Use models on other devices, Do not load models on this computer, the order for speech and for cleanup, Your devices with Add API Service and Add Device, Cleanup options, AI cleanup (where it runs), Sync with Start Sync and Enter Sync Key, or Sync Now, the sync key with Show and Copy, and Stop Syncing |
 | Right-click menus in Devices | Right-click a row | Move, add to or remove from a list, Details, Share, Forget |
 | Add a Device > Remote | Devices > Add Device, or Models > Device > Add Device | Search, machines with Set Up, a field for another machine, six setup steps |
 | Add a Device > Online cleanup | The same sheet, second tab | Service, Address, Model, API key, free models, Cancel, Add |
