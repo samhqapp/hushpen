@@ -158,6 +158,9 @@ class MainActivity : ComponentActivity() {
         val entry by nav.currentBackStackEntryAsState()
         val (tab, screen) = entry.place()
         val changes by repository.historyChanges.collectAsStateWithLifecycle()
+        LaunchedEffect(changes) {
+            if (changes > 0 && tab != Tab.History && history.state.value.loaded) history.refresh()
+        }
         val actions = setupActions()
         LifecycleResumeEffect(tab, screen, changes) {
             refresh(tab, screen)

@@ -468,6 +468,49 @@ mod tests {
     }
 
     #[test]
+    fn native_edits_relay_once_and_deletions_survive_reconnect() {
+        use hushpen_core::sync::{GroupKey, relay::Memory};
+
+        let dir = tempfile::tempdir().unwrap();
+        let open =
+            |name: &str| History::new(dir.path().join(name).to_str().unwrap().into()).unwrap();
+        let (ios, android) = (open("ios"), open("android"));
+        let key = GroupKey::generate().unwrap();
+        let mut relay = Memory::default();
+        let mut note = SyncNote {
+            id: "5FAE39FE-E24B-475C-8580-9EC3AD994E35".into(),
+            title: String::new(),
+            body: "First".into(),
+            created_ms: 10,
+            updated_ms: 11,
+        };
+        ios.sync_save_note(note.clone()).unwrap();
+        let id = ios.save(entry(10, "history", 1)).unwrap();
+        ios.run_sync(&key, &mut relay).unwrap();
+        assert_eq!(android.run_sync(&key, &mut relay).unwrap().received, 2);
+        assert_eq!(android.sync_notes().unwrap(), [note.clone()]);
+        note.title = "Edited".into();
+        note.body = "Two\n\nparagraphs".into();
+        note.updated_ms = 12;
+        android.sync_save_note(note.clone()).unwrap();
+        android.delete(id).unwrap();
+        android.run_sync(&key, &mut relay).unwrap();
+        assert_eq!(ios.run_sync(&key, &mut relay).unwrap().received, 2);
+        assert!(ios.last_text().unwrap().is_none());
+        assert_eq!(ios.sync_notes().unwrap(), [note.clone()]);
+        note.updated_ms = 13;
+        ios.sync_save_note(note.clone()).unwrap();
+        assert_eq!(ios.sync_notes().unwrap()[0].updated_ms, 12);
+        ios.sync_delete_note(note.id).unwrap();
+        ios.run_sync(&key, &mut relay).unwrap();
+        drop(android);
+        let android = open("android");
+        assert_eq!(android.run_sync(&key, &mut relay).unwrap().received, 1);
+        assert!(android.sync_notes().unwrap().is_empty());
+        assert_eq!(android.run_sync(&key, &mut relay).unwrap().received, 0);
+    }
+
+    #[test]
     fn phone_sync_round_trips_notes_history_edits_and_deletions() {
         let dir = tempfile::tempdir().unwrap();
         let open =

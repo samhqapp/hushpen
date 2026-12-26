@@ -108,7 +108,7 @@ internal class FakeNotes : NotesData {
         recording.value = null
     }
     override suspend fun again(id: String) { actions += "again:$id" }
-    override suspend fun rename(id: String, title: String) = all.update { notes -> notes?.map { if (it.id == id) it.copy(title = title) else it } }
+    override suspend fun edit(id: String, title: String, body: String) = all.update { notes -> notes?.map { if (it.id == id) it.copy(title = title, text = body) else it } }
     override suspend fun name(id: String, speaker: Int, name: String) = all.update { notes -> notes?.map { if (it.id == id) it.copy(names = it.names + (speaker to name)) else it } }
     override suspend fun delete(ids: Collection<String>) = all.update { notes -> notes?.filter { it.id !in ids } }
     override suspend fun keep(found: FoundNote) {
@@ -441,14 +441,16 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         show { NoteScreen(notes, modelsPage, "v", actions, { }, { }) { } }
         picture("voice")
         fun title(type: SemanticsNodeInteraction.() -> Unit): String {
-            compose.onNodeWithContentDescription("Rename Note").performClick()
+            compose.onNodeWithContentDescription("Edit Note").performClick()
             compose.waitForIdle()
-            compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText)).type()
+            compose.onNodeWithTag("note.editTitle").type()
+            compose.onNodeWithTag("note.editBody").performTextReplacement("Mix the batter.")
             compose.onNodeWithContentDescription("Done").performClick()
             compose.waitForIdle()
             return fake.all.value!!.single().title
         }
         assertEquals("Cake", title { performTextReplacement("Cake") })
+        assertEquals("Mix the batter.", fake.all.value!!.single().text)
         assertEquals("The cursor stands behind the words.", "Cake recipe", title { performTextInput(" recipe") })
     }
 

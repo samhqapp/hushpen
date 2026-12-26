@@ -98,7 +98,7 @@ fun NoteScreen(model: NotesViewModel, models: ModelsViewModel, id: String, actio
             if (note.kind == NoteKind.Meeting) "Meeting" else if (note.kind == NoteKind.Voice) "Voice Note" else "Note", onBack,
             actions = {
                 sound?.let { file -> GlassButton(if (player.playing) R.drawable.f7_stop_fill else R.drawable.f7_play_fill, if (player.playing) "Stop Playing" else "Play Recording") { if (player.playing) player.stop() else player.play(file, 0) } }
-                if (written) GlassButton(R.drawable.f7_pencil, "Rename Note") { titling = true }
+                if (note.state == NoteState.Done) GlassButton(R.drawable.f7_pencil, "Edit Note") { titling = true }
             },
         ) {
             val side = Modifier.padding(horizontal = 16.dp)
@@ -142,9 +142,13 @@ fun NoteScreen(model: NotesViewModel, models: ModelsViewModel, id: String, actio
 
     if (titling) {
         var title by rememberSaveable(id) { mutableStateOf(note.title) }
-        IosSheet("Title", { titling = false }, { model.rename(id, title) }, canFinish = title.isNotBlank()) {
+        var body by rememberSaveable(id) { mutableStateOf(note.text) }
+        IosSheet("Edit Note", { titling = false }, { model.edit(id, title, body) }, canFinish = title.isNotBlank() || body.isNotBlank()) {
             val first = Modifier.firstFocus()
-            ListGroup { field("Title", title, { title = it }, "Title", showLabel = false, modifier = first) }
+            ListGroup {
+                field("Title", title, { title = it }, "Title", showLabel = false, modifier = first.testTag("note.editTitle"))
+                field("Text", body, { body = it }, "Text", lines = 8, showLabel = false, modifier = Modifier.testTag("note.editBody"))
+            }
         }
     }
     naming?.let { speaker ->

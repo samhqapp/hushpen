@@ -43,7 +43,7 @@ class RepositoryNotes(private val repository: PhoneRepository, private val notes
     override suspend fun stop() = notes.stop()
     override suspend fun discard() = notes.discard()
     override suspend fun again(id: String) = notes.again(id)
-    override suspend fun rename(id: String, title: String) = notes.rename(id, title)
+    override suspend fun edit(id: String, title: String, body: String) = notes.rename(id, title, body)
     override suspend fun name(id: String, speaker: Int, name: String) = notes.name(id, speaker, name)
     override suspend fun delete(ids: Collection<String>) = notes.delete(ids)
     override suspend fun keep(found: FoundNote) = notes.keep(found)

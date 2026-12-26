@@ -135,7 +135,7 @@ final class PhoneRepository: @unchecked Sendable {
     /// Mirror only local edits to finished notes. Recordings stay in NoteStore.
     func saveNoteForSync(_ note: Note, updatedMs: Int64) async throws {
         guard note.state == .done else { return }
-        let row = SyncNote(id: note.id.uuidString, title: note.title, body: note.text,
+        let row = SyncNote(id: note.syncID, title: note.title, body: note.text,
                            createdMs: Int64(note.createdAt.timeIntervalSince1970 * 1000), updatedMs: updatedMs)
         try await Task.detached { [history] in try history.syncSaveNote(note: row) }.value
     }
@@ -152,10 +152,18 @@ final class PhoneRepository: @unchecked Sendable {
         try await Task.detached { [remote] in try remote.syncStatus() }.value
     }
 
-    func syncNow(id: String) async throws -> SyncStatus {
-        let status = try await Task.detached { [remote, history] in
+    @MainActor weak var notesModel: NotesModel?
+    @MainActor weak var historyModel: HistoryModel?
+
+    @MainActor func syncNow(id: String) async throws -> SyncStatus {
+        try await notesModel?.prepareSync()
+        let result = await Task.detached { [remote, history] in
             try remote.syncNow(history: history, computer: id)
-        }.value
+        }.result
+        // Earlier pages may have committed even if the last request failed.
+        await historyModel?.refresh()
+        try notesModel?.mergeSync()
+        let status = try result.get()
         if status.phase == .synced {
             UserDefaults.standard.set(Date.now.timeIntervalSince1970, forKey: "lastSynced")
         }

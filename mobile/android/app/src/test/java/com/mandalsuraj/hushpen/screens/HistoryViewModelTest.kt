@@ -45,6 +45,23 @@ class HistoryViewModelTest {
         }
     }
 
+    @Test fun incomingRefreshKeepsSearchAndDropsDeletedSelectionsAndStalePages() = runTest(dispatcher) {
+        val data = FakeHistory(8)
+        val model = HistoryViewModel(data, pageSize = 2)
+        model.search("even")
+        advanceUntilIdle()
+        model.toggle("2")
+        data.readDelay = 100
+        model.loadMore()
+        advanceTimeBy(5)
+        data.rows = listOf(data.rows.first().copy(id = "new", text = "even newer"), data.rows.first())
+        model.refresh()
+        advanceUntilIdle()
+        assertEquals(listOf("new"), model.state.value.items.map { it.id })
+        assertTrue(model.state.value.selected.isEmpty())
+        assertEquals("even", model.state.value.query)
+    }
+
     @Test fun pagesLoadNewestFirstUntilTheEnd() = runTest(dispatcher) {
         val data = FakeHistory(12)
         val model = HistoryViewModel(data, pageSize = 5)

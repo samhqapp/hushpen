@@ -58,6 +58,6 @@ class PhoneApplication : Application(), NotesHost {
         Log.e("Hushpen", "Work in the background failed.", problem)
     })
     override val notes by lazy {
-        Notes(NoteStore(this), RepositorySpeech(repository), PhoneMicrophone(this, repository), background, onWork = { RecordingService.follow(this, it) })
+        Notes(NoteStore(this), RepositorySpeech(repository), PhoneMicrophone(this, repository), background, sync = repository, onWork = { RecordingService.follow(this, it) })
     }
 }
