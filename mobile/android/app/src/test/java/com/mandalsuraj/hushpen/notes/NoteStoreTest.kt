@@ -1,6 +1,7 @@
 package com.mandalsuraj.hushpen.notes
 
 import android.app.Application
+import com.mandalsuraj.hushpen.data.HistoryItem
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -9,6 +10,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -94,5 +96,57 @@ class NoteStoreTest {
             it.handle("7")
         }
         store().use { assertEquals(setOf("7"), it.handled()) }
+    }
+
+    @Test fun suggestionsStayPendingUntilKeptAndTheFirstDecisionSurvivesRestart() = runTest {
+        val history = listOf(
+            "Remind me to call Ana.",
+            "Note to self, take the train.",
+            "Action items: check the dates.",
+            "The action item is to send the draft.",
+            "We discussed the action items yesterday.",
+        ).mapIndexed { index, text -> HistoryItem(index.toString(), text, "", 5, 2_000, null) }
+        store().use { db ->
+            val notes = notes(db)
+            notes.resume()
+            runCurrent()
+            val pending = Notes.found(history, notes.handled.value)
+            assertEquals(listOf(FoundKind.Reminder, FoundKind.Note, FoundKind.Meeting, FoundKind.Meeting), pending.map { it.kind })
+            assertTrue(db.all().isEmpty())
+            assertTrue(db.handled().isEmpty())
+            notes.putAway(pending[1])
+            notes.keep(pending[1]) // A stale tap after dismissal.
+            assertTrue(db.all().isEmpty())
+            notes.keep(pending[0])
+            notes.keep(pending[0])
+            assertEquals(history[0].text, db.all().single().text)
+        }
+        store().use { db ->
+            val notes = notes(db)
+            notes.resume()
+            runCurrent()
+            val kept = notes.all.value!!.single()
+            assertEquals(NoteKind.Found, kept.kind)
+            assertEquals("0", kept.source)
+            assertEquals(listOf("2", "3"), Notes.found(history, notes.handled.value).map { it.id })
+            notes.delete(listOf(kept.id))
+            notes.keep(NoteFinder.find(history.first())!!)
+            assertTrue(db.all().isEmpty())
+        }
+    }
+
+    @Test fun aFailedKeepLeavesTheSuggestionPending() = runTest {
+        val found = FoundNote("42", FoundKind.Note, "Train", "Note to self, take the train.", 1)
+        store().use { db ->
+            db.writableDatabase.execSQL("CREATE TEMP TRIGGER fail_save BEFORE INSERT ON notes BEGIN SELECT RAISE(ABORT, 'full'); END")
+            assertTrue(runCatching { notes(db).keep(found) }.isFailure)
+        }
+        store().use { db ->
+            assertTrue(db.handled().isEmpty())
+            assertTrue(db.all().isEmpty())
+            notes(db).keep(found)
+            assertEquals(setOf(found.id), db.handled())
+            assertEquals(found.id, db.all().single().source)
+        }
     }
 }

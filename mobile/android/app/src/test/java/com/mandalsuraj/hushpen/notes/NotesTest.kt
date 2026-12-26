@@ -41,7 +41,11 @@ class NotesTest {
         }
         override fun audio(id: String) = File(folder, "$id.wav")
         override fun handled() = done.toSet()
-        override fun handle(source: String) { done += source }
+        override fun handle(source: String, keep: Note?) {
+            if (source in done) return
+            if (keep != null) put(keep)
+            done += source
+        }
     }
 
     internal class Speech : NoteSpeech {

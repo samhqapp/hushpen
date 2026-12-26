@@ -314,14 +314,14 @@ class Notes(
 
     suspend fun keep(found: FoundNote) = withContext(io) {
         changes.withLock {
-            shelf.put(Note(UUID.randomUUID().toString(), NoteKind.Found, found.title, found.text, found.createdMs, source = found.id))
-            shelf.handle(found.id)
+            val note = Note(UUID.randomUUID().toString(), NoteKind.Found, found.title, found.text, found.createdMs, source = found.id)
+            shelf.handle(found.id, note)
         }
         read()
     }
 
     suspend fun putAway(found: FoundNote) = withContext(io) {
-        shelf.handle(found.id)
+        changes.withLock { shelf.handle(found.id) }
         read()
     }
 
