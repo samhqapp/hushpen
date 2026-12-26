@@ -70,7 +70,10 @@ pub fn when(text: &str, now: i64) -> Option<i64> {
         .split(|c: char| !(c.is_alphanumeric() || c == ':' || c == '\''))
         .filter(|word| !word.is_empty())
         .collect();
-    if words.iter().any(|word| UNREAD_DATES.contains(word)) || has_ordinal(&words) {
+    if words.iter().any(|word| UNREAD_DATES.contains(word))
+        || has_ordinal(&words)
+        || has_may_date(&words)
+    {
         return None;
     }
     let mut found = None;
@@ -92,7 +95,7 @@ pub fn when(text: &str, now: i64) -> Option<i64> {
         }
     }
     match found? {
-        Hit::After(secs) => Some(now + secs),
+        Hit::After(secs) => now.checked_add(secs),
         Hit::At(clock) => at(&words, clock, now),
     }
 }
@@ -116,6 +119,15 @@ fn has_ordinal(words: &[&str]) -> bool {
             word.strip_suffix(end)
                 .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
         })
+    })
+}
+
+/// "May" can also be a name or a verb. Only treat it as a month in date phrases.
+fn has_may_date(words: &[&str]) -> bool {
+    words.windows(2).any(|pair| match pair {
+        ["in" | "next" | "this", "may"] => true,
+        ["may", day] | [day, "may"] => day.parse::<u32>().is_ok(),
+        _ => false,
     })
 }
 
@@ -161,7 +173,7 @@ fn after(words: &[&str]) -> Option<(i64, usize)> {
         "day" | "days" => DAY,
         _ => return None,
     };
-    (1..=1000).contains(&n).then_some((n * each, used + 1))
+    (1..=1000).contains(&n).then(|| (n * each, used + 1))
 }
 
 /// The words after `at`: `9`, `9:30 pm`, `nine thirty`, `noon`, `7 o'clock`.
@@ -262,7 +274,12 @@ fn at(words: &[&str], mut clock: Clock, now: i64) -> Option<i64> {
     // 1970-01-01 was a Thursday.
     let weekday = (today + 4).rem_euclid(7);
     let named = WEEKDAYS.iter().position(|day| has(day));
-    if WEEKDAYS.iter().filter(|day| has(day)).count() + usize::from(has("tomorrow")) > 1 {
+    let today_named = has("today") || has("tonight");
+    if WEEKDAYS.iter().filter(|day| has(day)).count()
+        + usize::from(has("tomorrow"))
+        + usize::from(today_named)
+        > 1
+    {
         return None;
     }
     let day = if has("tomorrow") {
@@ -270,27 +287,29 @@ fn at(words: &[&str], mut clock: Clock, now: i64) -> Option<i64> {
     } else if let Some(named) = named {
         let ahead = (named as i64 - weekday).rem_euclid(7);
         Some(today + ahead)
-    } else if has("today") || has("tonight") {
+    } else if today_named {
         Some(today)
     } else {
         None
     };
-    let on = |day: i64, hour: i64| day * DAY + hour * 3600 + clock.minute * 60;
+    // Compare small offsets so even midnight at the limits of i64 cannot overflow.
+    let now_in_day = now.rem_euclid(DAY);
+    let on = |day: i64, hour: i64| (day - today) * DAY + hour * 3600 + clock.minute * 60;
     // With no am or pm, 1 to 6 mean the afternoon and 7 to 12 the hour as said.
     let usual = |hour: i64| match hour {
         1..=6 if !clock.sure => hour + 12,
         _ => hour,
     };
-    match day {
+    let time = match day {
         Some(day) => {
             let mut time = on(day, usual(clock.hour));
-            if time <= now && !clock.sure && clock.hour < 12 {
+            if time <= now_in_day && !clock.sure && clock.hour < 12 {
                 time = on(day, clock.hour + 12);
             }
-            if time <= now && named.is_some() {
+            if time <= now_in_day && named.is_some() {
                 time += 7 * DAY;
             }
-            (time > now).then_some(time)
+            (time > now_in_day).then_some(time)
         }
         None => {
             // The next time the clock reads it, in either half of the day when unsure.
@@ -303,10 +322,11 @@ fn at(words: &[&str], mut clock: Clock, now: i64) -> Option<i64> {
                 .into_iter()
                 .flat_map(|day| hours.iter().map(move |&hour| (day, hour)))
                 .map(|(day, hour)| on(day, hour))
-                .filter(|&time| time > now)
+                .filter(|&time| time > now_in_day)
                 .min()
         }
-    }
+    }?;
+    now.checked_add(time - now_in_day)
 }
 
 #[cfg(test)]
@@ -328,6 +348,7 @@ mod tests {
                 on(1, 9, 0),
             ),
             ("Call Ana at 3 p.m.", on(0, 15, 0)),
+            ("Call May at 3 p.m.", on(0, 15, 0)),
             ("send it at 5:30pm today", on(0, 17, 30)),
             ("at nine tonight take the bins out", on(0, 21, 0)),
             ("stand up in 20 minutes", on(0, 10, 20)),
@@ -345,17 +366,33 @@ mod tests {
     }
 
     #[test]
+    fn out_of_range_reminders_do_not_overflow() {
+        assert_eq!(when("in 9223372036854775807 days", NOW), None);
+        assert_eq!(when("in 1001 days", NOW), None);
+        assert_eq!(when("in 1000 days", NOW), on(1000, 10, 0));
+        assert_eq!(when("in a minute", i64::MAX), None);
+        assert_eq!(when("at noon", i64::MAX), None);
+        assert_eq!(when("in a minute", i64::MAX - 60), Some(i64::MAX));
+        let noon = i64::MIN + DAY - i64::MIN.rem_euclid(DAY) + 12 * 3600;
+        assert_eq!(when("tomorrow at noon", i64::MIN), Some(noon));
+    }
+
+    #[test]
     fn unclear_times_stay_notes() {
         for text in [
             "call the dentist tomorrow",
             "pay rent on Friday",
             "meet at the station",
             "call on March 3 at 9",
+            "call on May 3 at 9",
+            "call on 3 May at 9",
+            "renew in May at noon",
             "submit it on the 21st at 9",
             "call at 9 and at 10",
             "next week at 9",
             "sales are up at 9 percent",
             "tomorrow or Monday at 9",
+            "today or tomorrow at 9",
         ] {
             assert_eq!(when(text, NOW), None, "{text}");
         }
