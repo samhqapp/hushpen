@@ -83,4 +83,20 @@
     details.open = false;
     details.querySelector('summary').focus();
   });
+
+  // Both scrolling lists contain duplicate items for the animation loop.
+  // Pausing exposes one complete, wrapping list, including on a phone.
+  document.querySelectorAll('[data-langs], .qt-mq').forEach(row => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'motion-toggle';
+    const subject = row.hasAttribute('data-langs') ? 'languages' : 'benchmark results';
+    const update = () => {
+      button.textContent = row.classList.contains('paused') ? 'Resume' : 'Pause';
+      button.setAttribute('aria-label', button.textContent + ' scrolling ' + subject);
+    };
+    button.addEventListener('click', () => { row.classList.toggle('paused'); update(); });
+    update();
+    row.before(button);
+  });
 })();

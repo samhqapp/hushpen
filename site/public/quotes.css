@@ -56,10 +56,18 @@
   .qt-mq ul { gap: 40px; padding-right: 40px; }
 }
 
-/* Reduce Motion: nothing moves; each row becomes a row you can swipe */
+.motion-toggle { justify-self: start; padding: 5px 10px; border-radius: 8px; font-size: 14px; font-weight: 500; color: var(--ink2); background: rgba(0, 0, 0, .06); }
+.b-hero + .motion-toggle { margin-top: 20px; }
+.motion-toggle + .qt-gap { margin-top: 8px; }
+.qt-mq.paused, .k-marq.paused { mask-image: none; }
+.qt-mq.paused { margin-inline: 0; padding-inline: 0; }
+.qt-mq.paused .qt-mq-t, .k-marq.paused .k-marq-in { animation: none; width: auto; flex-wrap: wrap; gap: 12px 24px; }
+.qt-mq.paused ul { flex-wrap: wrap; gap: 20px; padding: 0; }
+.qt-mq.paused ul[aria-hidden], .k-marq.paused [aria-hidden] { display: none; }
 @media (prefers-reduced-motion: reduce) {
-  .qt-mq { overflow-x: auto; mask-image: none; scroll-snap-type: x mandatory; }
-  .qt-mq-t { animation: none; }
-  .qt-mq ul[aria-hidden] { display: none; }
-  .qt-mq li { scroll-snap-align: start; }
+  .motion-toggle, .qt-mq ul[aria-hidden], .k-marq [aria-hidden] { display: none; }
+  .qt-mq, .k-marq { mask-image: none; }
+  .qt-mq { margin-inline: 0; padding-inline: 0; }
+  .qt-mq-t, .k-marq-in { animation: none; width: auto; flex-wrap: wrap; gap: 12px 24px; }
+  .qt-mq ul { flex-wrap: wrap; gap: 20px; padding: 0; }
 }

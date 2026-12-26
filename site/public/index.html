@@ -175,9 +175,9 @@
     <div class="t ai" data-reveal>
       <div class="lab"><h3>AI cleanup, when you want it</h3><p>Rewrites it as a message, email or note.</p></div>
       <div class="demo ai-d" x-data="aiProfiles">
-        <div class="seg" data-noedit role="radiogroup" aria-label="Profile"><i class="seg-i" :style="`transform:translateX(${cur * 100}%)`"></i><template x-for="(p, i) in list" :key="p.n"><button type="button" role="radio" :aria-checked="String(i === cur)" @click="pick(i)" x-text="p.n"></button></template></div>
+        <div class="seg" data-noedit role="radiogroup" aria-label="Profile" @focusin="user = true" @keydown="move($event)"><i class="seg-i" :style="`transform:translateX(${cur * 100}%)`"></i><template x-for="(p, i) in list" :key="p.n"><button type="button" role="radio" :aria-checked="String(i === cur)" :tabindex="i === cur ? 0 : -1" @click="pick(i)" x-text="p.n"></button></template></div>
         <div class="ai-raw"><small>Heard</small><span>hi team the docs the tests and the numbers all look good can we ship friday thanks</span></div>
-        <div class="ai-out"><template x-for="(p, i) in list" :key="p.n"><p :class="{ on: i === cur }" x-text="p.t"></p></template></div>
+        <div class="ai-out"><template x-for="(p, i) in list" :key="p.n"><p :class="{ on: i === cur }" :aria-hidden="String(i !== cur)" x-text="p.t"></p></template></div>
       </div>
     </div>
     <div class="t cm" data-reveal style="--i:1">
@@ -399,7 +399,9 @@
   </div></section>
 
   <section class="cta-wrap grp" data-g="get" id="get">
-    <div class="bigicon" id="pricing" data-reveal><button type="button" data-noedit aria-label="Hushpen"><img src="assets/icon-512.webp" alt="" width="512" height="512" loading="lazy"></button><h2>Hushpen is free.</h2><p class="bi-sub">Open source, and it runs on your own computer.</p><div class="row"><a class="bk1" data-dl href="https://github.com/samhqapp/hushpen/releases/latest"><svg class="ap" aria-hidden="true"><use href="#i-apple"/></svg><span class="tx"><span data-dl-t>Download for Mac</span><small data-dl-s>Free · Apple silicon</small></span></a><a class="ghb" data-gh href="https://github.com/samhqapp/hushpen" target="_blank" rel="noopener"><svg aria-hidden="true"><use href="#i-gh"/></svg><span>View on GitHub</span></a></div><ul class="meta" data-dl-meta><li>Latest version</li><li>macOS 13 or later</li><li><a href="https://github.com/samhqapp/hushpen/releases" target="_blank" rel="noopener">Other downloads</a></li></ul><button type="button" class="brew" data-copy="brew install --cask samhqapp/tap/hushpen" aria-label="Copy the Homebrew install command"><span>Or with Homebrew:</span><span class="chip"><code>brew install --cask samhqapp/tap/hushpen</code><span class="k-copy"></span></span></button></div>
+    <div class="bigicon" id="pricing" data-reveal>
+      <img src="assets/icon-512.webp" alt="" width="512" height="512" loading="lazy">
+      <h2>Hushpen is free.</h2><p class="bi-sub">Open source, and it runs on your own computer.</p><div class="row"><a class="bk1" data-dl href="https://github.com/samhqapp/hushpen/releases/latest"><svg class="ap" aria-hidden="true"><use href="#i-apple"/></svg><span class="tx"><span data-dl-t>Download for Mac</span><small data-dl-s>Free · Apple silicon</small></span></a><a class="ghb" data-gh href="https://github.com/samhqapp/hushpen" target="_blank" rel="noopener"><svg aria-hidden="true"><use href="#i-gh"/></svg><span>View on GitHub</span></a></div><ul class="meta" data-dl-meta><li>Latest version</li><li>macOS 13 or later</li><li><a href="https://github.com/samhqapp/hushpen/releases" target="_blank" rel="noopener">Other downloads</a></li></ul><button type="button" class="brew" data-copy="brew install --cask samhqapp/tap/hushpen" aria-label="Copy the Homebrew install command"><span>Or with Homebrew:</span><span class="chip"><code>brew install --cask samhqapp/tap/hushpen</code><span class="k-copy"></span></span></button></div>
   </section>
 
 </main>

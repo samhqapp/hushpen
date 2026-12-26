@@ -1,6 +1,9 @@
 /* Tile motion (tiles.js). Each feature tile plays its demo as a short looping scene on a stage that
    fills the tile's demo area. Shots are opaque, so a crossfade lays the new shot over the old one. */
-.tmo-host > :not(.tmo) { display: none !important; }
+.tmo-host > :not(.tmo, .tmo-next) { display: none !important; }
+.tmo-next { position: absolute; inset: 0; border-radius: 14px; }
+.tmo-next:focus-visible { background: transparent !important; }
+.tmo-next:focus-visible::after { content: "Next scene"; position: absolute; right: 8px; bottom: 8px; padding: 5px 10px; border-radius: 6px; color: white; background: #424245; }
 .tmo { position: absolute; inset: 0; overflow: hidden; isolation: isolate; border-radius: 14px; background: #F5F5F7; box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .06); container: tmo / size; color: var(--ink); font: 15px/1.42 var(--text); letter-spacing: -.012em; text-align: left; cursor: inherit; }
 .tmo:not(.live) * { animation-play-state: paused !important; }
 .tmo-cam, .tmo-shot, .tmo-in { position: absolute; inset: 0; }

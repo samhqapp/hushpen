@@ -49,10 +49,17 @@
       this.io = new IntersectionObserver(([e]) => { this.live = e.isIntersecting; el.classList.toggle('live', this.live); this.sync(); });
       this.io.observe(el);
       document.addEventListener('visibilitychange', () => this.sync());
-      if (host.hasAttribute('data-noedit') || this.cine) el.addEventListener('click', () => { this.skip = true; });
+      if (!calm && (host.hasAttribute('data-noedit') || this.cine)) {
+        const next = this.next = document.createElement('button');
+        next.type = 'button';
+        next.className = 'tmo-next';
+        next.setAttribute('aria-label', `Next scene in ${tile.querySelector('h3').textContent}`);
+        next.addEventListener('click', () => { this.skip = true; });
+        host.append(next);
+      }
     }
 
-    destroy() { this.tok++; this.io.disconnect(); this.el.remove(); this.host.classList.remove('tmo-host'); }
+    destroy() { this.tok++; this.io.disconnect(); this.next?.remove(); this.el.remove(); this.host.classList.remove('tmo-host'); }
 
     // The camera is a script animation, which the stylesheet cannot pause off screen, so a scene
     // that scrolls away holds it until it is back.
