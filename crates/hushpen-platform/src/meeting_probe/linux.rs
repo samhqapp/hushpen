@@ -460,6 +460,28 @@ mod tests {
     }
 
     #[test]
+    fn cancelling_a_stalled_dump_reaps_the_child_and_discards_its_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        let mut command = Command::new("sh");
+        command
+            .current_dir(dir.path())
+            .args(["-c", "printf '[]'; echo $$ > pid; exec sleep 30"]);
+        let started = Instant::now();
+        let bytes = pw_dump::output(command, pw_dump::TIMEOUT, || {
+            std::fs::metadata(&pid_file).is_ok_and(|file| file.len() > 0)
+        });
+        assert_eq!(bytes, None);
+        assert!(started.elapsed() < pw_dump::TIMEOUT, "waited for timeout");
+        let pid = std::fs::read_to_string(pid_file).unwrap();
+        let child = format!("/proc/{}", pid.trim());
+        assert!(
+            !std::path::Path::new(&child).exists(),
+            "child still present"
+        );
+    }
+
+    #[test]
     fn closing_stdout_does_not_remove_the_exit_deadline() {
         let mut command = Command::new("sh");
         command.args(["-c", "printf '[]'; exec 1>&-; exec sleep 10"]);
