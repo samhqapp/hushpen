@@ -1,4 +1,4 @@
-//! WASAPI loopback, of one process tree or of the default output.
+//! WASAPI loopback, of one process tree or of everything except Hushpen's own sounds.
 #![allow(unsafe_code)]
 
 use super::Scope;
@@ -18,8 +18,10 @@ use windows::Win32::Media::Audio::{
     AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS, ActivateAudioInterfaceAsync,
     IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
     IActivateAudioInterfaceCompletionHandler_Impl, IAudioCaptureClient, IAudioClient,
-    IMMDeviceEnumerator, MMDeviceEnumerator, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
-    VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, WAVEFORMATEX, eConsole, eRender,
+    IMMDeviceEnumerator, MMDeviceEnumerator, PROCESS_LOOPBACK_MODE,
+    PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+    PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+    WAVEFORMATEX, eConsole, eRender,
 };
 use windows::Win32::System::Com::StructuredStorage::{
     PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0,
@@ -85,7 +87,7 @@ pub(super) struct Stream {
     client: IAudioClient,
     capture: IAudioCaptureClient,
     wake: Wake,
-    /// The output this stream reads, for `Scope::Computer`.
+    /// The one output this stream reads, where it cannot follow the programs.
     device: Option<String>,
 }
 
@@ -98,13 +100,27 @@ impl Drop for Stream {
 
 pub(super) fn open(scope: Scope) -> Result<Stream, CaptureError> {
     match scope {
-        Scope::Program(id) => start(program_client(id).map_err(failed)?, None),
-        Scope::Computer => {
-            let (client, device) = output_client().map_err(failed)?;
-            start(client, Some(device))
-        }
+        Scope::Program(id) => process_client(id, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE)
+            .and_then(|client| start(client, None)),
+        Scope::Computer => computer(),
     }
     .map_err(failed)
+}
+
+/// Everything the computer plays except this app, so Hushpen's cues and Read aloud are not in
+/// the other side of a call. A Windows that cannot leave a program out gives the default output.
+fn computer() -> windows::core::Result<Stream> {
+    // The first way also opens on a PC with no output, and would record only silence.
+    let (client, device) = output_client()?;
+    process_client(
+        std::process::id(),
+        PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+    )
+    .and_then(|others| start(others, None))
+    .or_else(|error| {
+        log::info!("the computer's sound includes Hushpen's own: {error}");
+        start(client, Some(device))
+    })
 }
 
 fn default_output() -> windows::core::Result<(windows::Win32::Media::Audio::IMMDevice, String)> {
@@ -138,13 +154,14 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for Activated_Impl {
     }
 }
 
-fn program_client(id: u32) -> windows::core::Result<IAudioClient> {
+/// The sound of process `id` and its children, or of every other program.
+fn process_client(id: u32, mode: PROCESS_LOOPBACK_MODE) -> windows::core::Result<IAudioClient> {
     let mut params = AUDIOCLIENT_ACTIVATION_PARAMS {
         ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
         Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
             ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
                 TargetProcessId: id,
-                ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
+                ProcessLoopbackMode: mode,
             },
         },
     };
@@ -328,4 +345,84 @@ fn drain(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    use std::f64::consts::TAU;
+
+    const TONE: f64 = 1_234.0;
+    /// About -60 dB, which nobody hears.
+    const VOLUME: f32 = 0.001;
+
+    /// How loud the test tone is in one second of `scope`.
+    fn tone_in(scope: Scope) -> f64 {
+        let stream = open(scope).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let pool = Pool::new();
+        let until = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < until {
+            // SAFETY: the stream owns the event.
+            unsafe { WaitForSingleObject(stream.wake.0, WAIT_MS) };
+            drain(&stream.capture, &tx, &pool).unwrap();
+        }
+        drop(tx);
+        let left: Vec<f32> = rx
+            .into_iter()
+            .filter_map(|message| match message {
+                Msg::Frames { data, .. } => Some(data),
+                _ => None,
+            })
+            .flat_map(|data| {
+                data.chunks(usize::from(CHANNELS))
+                    .map(|frame| frame[0])
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        if left.is_empty() {
+            return 0.0;
+        }
+        let (mut sine, mut cosine) = (0.0, 0.0);
+        for (at, sample) in left.iter().enumerate() {
+            let phase = TAU * TONE * at as f64 / f64::from(RATE);
+            sine += f64::from(*sample) * phase.sin();
+            cosine += f64::from(*sample) * phase.cos();
+        }
+        2.0 * sine.hypot(cosine) / left.len() as f64
+    }
+
+    /// Needs an output, which a build server does not have.
+    #[test]
+    #[ignore = "plays a very quiet tone on the default output"]
+    fn the_sound_of_the_computer_leaves_out_our_own() {
+        let device = cpal::default_host().default_output_device().unwrap();
+        let config = device.default_output_config().unwrap().config();
+        let (channels, rate) = (usize::from(config.channels), f64::from(config.sample_rate));
+        let mut at = 0_u64;
+        let playing = device
+            .build_output_stream(
+                config,
+                move |data: &mut [f32], _| {
+                    for frame in data.chunks_mut(channels) {
+                        frame.fill(VOLUME * (TAU * TONE * at as f64 / rate).sin() as f32);
+                        at += 1;
+                    }
+                },
+                |error| panic!("{error}"),
+                None,
+            )
+            .unwrap();
+        playing.play().unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let _com = Com::new().unwrap();
+        let ours = tone_in(Scope::Program(std::process::id()));
+        let others = tone_in(Scope::Computer);
+        assert!(ours > f64::from(VOLUME) / 4.0, "the tone plays: {ours}");
+        assert!(
+            others < ours / 10.0,
+            "{others} of {ours} is in the recording"
+        );
+    }
 }

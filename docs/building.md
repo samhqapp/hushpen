@@ -151,9 +151,9 @@ are known before any grouping.
 
 | System | Who uses the microphone | Sound of the call |
 | --- | --- | --- |
-| Windows | WASAPI sessions | The call program, or the whole output |
+| Windows | WASAPI sessions | The call program, or the whole output without Hushpen's own sounds |
 | Linux with PipeWire | `pw-dump` | The one stream of the call program, or the whole output |
-| macOS 14.6 and later | Core Audio process objects | The whole output (process tap) |
+| macOS 14.6 and later | Core Audio process objects | The whole output without Hushpen's own sounds (process tap) |
 
 Window titles come from the window system. A native Wayland browser shows none, so its calls are
 not noticed. Without PipeWire and `pw-dump`, or before macOS 14.6, no call is offered and a
