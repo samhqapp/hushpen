@@ -5,7 +5,7 @@ use super::tree::Tree;
 use crate::x11util::{fail, intern, with_x11};
 use hushpen_core::meeting::pipewire::{self, Graph};
 use hushpen_core::meeting::{Probe, Program, Snapshot, needs_titles};
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, Window};
@@ -113,25 +113,27 @@ fn is_named(tree: &Tree, id: u32, binary: &str) -> bool {
 
 /// One entry for each program that records, without this app.
 fn programs(graph: &Graph, tree: &Tree, own: u32) -> Vec<Program> {
-    let mut found: BTreeMap<&str, u32> = BTreeMap::new();
+    let mut found = BTreeSet::new();
     for stream in graph.streams.iter().filter(|stream| stream.input) {
         let known = is_named(tree, stream.pid, &stream.binary);
         if stream.binary.starts_with("hushpen") || (known && tree.is_under(stream.pid, own)) {
             continue;
         }
         let process = if known { tree.root(stream.pid) } else { 0 };
-        let slot = found.entry(&stream.binary).or_default();
-        *slot = (*slot).max(process);
+        found.insert((stream.binary.as_str(), process));
     }
     found
         .into_iter()
         .map(|(name, process)| Program {
             name: name.to_owned(),
             titles: Vec::new(),
-            playing: graph
-                .streams
-                .iter()
-                .any(|stream| !stream.input && stream.binary == name),
+            playing: graph.streams.iter().any(|stream| {
+                !stream.input
+                    && stream.binary == name
+                    && (process == 0
+                        || !is_named(tree, stream.pid, name)
+                        || tree.root(stream.pid) == process)
+            }),
             process,
         })
         .collect()
@@ -162,6 +164,20 @@ fn wm_class_matches(class: &str, binary: &str) -> bool {
             .any(|name| class.contains(name))
 }
 
+/// Only fall back to the window class when the process identity is unavailable.
+/// Separate instances of the same browser have the same class.
+fn window_matches(
+    tree: &Tree,
+    process: u32,
+    window_pid: Option<u32>,
+    class_matches: impl FnOnce() -> bool,
+) -> bool {
+    match window_pid {
+        Some(id) if process != 0 && tree.name(id).is_some() => tree.is_under(id, process),
+        _ => class_matches(),
+    }
+}
+
 /// The titles of the windows of a program: those of its process, or those whose class names it,
 /// for a program in a sandbox.
 fn titles(tree: &mut Tree, binary: &str, process: u32) -> Vec<String> {
@@ -178,10 +194,9 @@ fn titles(tree: &mut Tree, binary: &str, process: u32) -> Vec<String> {
         for window in windows.value32().into_iter().flatten() {
             let id = read(conn, window, pid, AtomEnum::CARDINAL.into())
                 .and_then(|bytes| Some(u32::from_ne_bytes(bytes.get(..4)?.try_into().ok()?)));
-            let ours = id.is_some_and(|id| {
+            if let Some(id) = id {
                 add_with_parents(tree, id);
-                process != 0 && tree.is_under(id, process)
-            });
+            }
             let named = || {
                 read(
                     conn,
@@ -191,7 +206,7 @@ fn titles(tree: &mut Tree, binary: &str, process: u32) -> Vec<String> {
                 )
                 .is_some_and(|class| wm_class_matches(&String::from_utf8_lossy(&class), binary))
             };
-            if ours || named() {
+            if window_matches(tree, process, id, named) {
                 let title = read(conn, window, name, utf8)
                     .or_else(|| read(conn, window, AtomEnum::WM_NAME.into(), AtomEnum::ANY.into()));
                 if let Some(title) = title {
@@ -246,6 +261,33 @@ mod tests {
         assert_eq!(seen, [("pacat", true, 36), ("zoom", true, 34)]);
         assert_eq!(app_of(&found[1]), Some(App::Zoom));
         assert_eq!(app_of(&found[0]), None);
+    }
+
+    #[test]
+    fn separate_browser_instances_do_not_share_a_call() {
+        let tree = tree(&[
+            (10, 1, "firefox"),
+            (11, 10, "firefox"),
+            (12, 10, "firefox"),
+            (20, 1, "firefox"),
+        ]);
+        let mut graph = Graph::default();
+        for (pid, input) in [(11, true), (12, true), (12, false), (20, true)] {
+            graph.streams.push(pipewire::Stream {
+                binary: "firefox".into(),
+                pid,
+                serial: graph.streams.len() as u32,
+                input,
+                sink: (!input).then(|| "speaker".into()),
+            });
+        }
+        let found = programs(&graph, &tree, 999);
+        let seen: Vec<_> = found.iter().map(|p| (p.process, p.playing)).collect();
+        assert_eq!(seen, [(10, true), (20, false)]);
+        assert!(window_matches(&tree, 10, Some(11), || false));
+        assert!(!window_matches(&tree, 20, Some(11), || true));
+        assert!(window_matches(&tree, 0, Some(11), || true));
+        assert!(window_matches(&tree, 10, None, || true));
     }
 
     #[test]
