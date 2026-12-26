@@ -470,7 +470,8 @@ fn schema_2_reads_the_details_and_requires_them() {
 
 #[test]
 fn the_kokoro_voice_is_pinned_file_by_file_with_every_file_the_worker_opens() {
-    for processor in ["apple", "aarch64"] {
+    // `riscv64` has no values of its own: an unlisted processor gets the shared file.
+    for processor in ["apple", "aarch64", "riscv64"] {
         the_kokoro_pins(
             processor,
             "model_uint8.onnx",
@@ -488,17 +489,43 @@ fn the_kokoro_voice_is_pinned_file_by_file_with_every_file_the_worker_opens() {
 
 #[test]
 fn kokoro_states_the_memory_measured_on_each_processor() {
-    for (processor, idle, peak) in [
-        ("apple", 454_000_000, 804_000_000),
-        ("aarch64", 350_000_000, 800_000_000),
-        ("x86_64", 350_000_000, 840_000_000),
+    for (processor, quantization, idle, peak) in [
+        ("apple", "INT8", 454_000_000, 804_000_000),
+        ("aarch64", "INT8", 350_000_000, 800_000_000),
+        ("riscv64", "INT8", 350_000_000, 800_000_000),
+        ("x86_64", "F16", 350_000_000, 840_000_000),
     ] {
         let catalog = Catalog::parse_for(EMBEDDED, processor).unwrap();
         let entry = catalog.voice(crate::kokoro::MODEL_ID).unwrap();
         let info = entry.info.as_ref().unwrap();
         assert_eq!(
-            (info.ram_idle_bytes, info.ram_peak_bytes),
-            (idle, peak),
+            (
+                info.quantization.as_str(),
+                info.ram_idle_bytes,
+                info.ram_peak_bytes
+            ),
+            (quantization, idle, peak),
+            "{processor}"
+        );
+    }
+}
+
+/// `model_q8f16` is silent where ONNX Runtime calculates float16 as such, so it is only ever a
+/// file to replace, also on a processor the catalog does not name.
+#[test]
+fn no_processor_downloads_the_q8f16_kokoro_weights() {
+    for processor in ["apple", "aarch64", "x86_64", "riscv64"] {
+        let catalog = Catalog::parse_for(EMBEDDED, processor).unwrap();
+        let weights = &catalog.voice(crate::kokoro::MODEL_ID).unwrap().files[0];
+        assert!(!weights.url.contains("q8f16"), "{processor}");
+        assert_ne!(weights.bytes, 86_033_585, "{processor}");
+        assert_eq!(
+            weights
+                .replaces
+                .iter()
+                .filter(|pin| pin.bytes == 86_033_585)
+                .count(),
+            1,
             "{processor}"
         );
     }
