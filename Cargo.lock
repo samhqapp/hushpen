@@ -3883,6 +3883,7 @@ name = "hushpen-audio"
 version = "2.7.2"
 dependencies = [
  "cpal",
+ "crossbeam-queue",
  "hound",
  "hushpen-core",
  "log",

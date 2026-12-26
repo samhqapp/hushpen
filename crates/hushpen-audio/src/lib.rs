@@ -11,6 +11,7 @@ mod host;
 pub mod levels;
 mod mic_stream;
 pub mod output_mute;
+mod packet;
 pub mod playback;
 pub mod resample;
 pub mod session;

@@ -65,7 +65,7 @@ impl Feeder {
                         source: Source::Feed,
                         rate,
                         channels,
-                        data: data.to_vec(),
+                        data: data.to_vec().into(),
                         at: Instant::now(),
                     };
                     if tx.send(frames).is_err() {
