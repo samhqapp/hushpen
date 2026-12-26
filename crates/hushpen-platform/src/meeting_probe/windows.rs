@@ -5,10 +5,11 @@ use super::tree::Tree;
 use hushpen_core::meeting::{Probe, Program, Snapshot, needs_titles};
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, S_FALSE};
 use windows::Win32::Media::Audio::{
-    AudioSessionStateActive, DEVICE_STATE_ACTIVE, EDataFlow, IAudioSessionControl2,
-    IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator, eCapture, eRender,
+    AudioSessionState, AudioSessionStateActive, DEVICE_STATE_ACTIVE, EDataFlow,
+    IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator,
+    eCapture, eRender,
 };
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
@@ -70,6 +71,7 @@ impl Probe for WindowsProbe {
         self.look().unwrap_or_else(|error| {
             log::debug!("the microphone sessions could not be read: {error}");
             self.devices = None;
+            self.known = None;
             Snapshot::default()
         })
     }
@@ -80,20 +82,35 @@ impl WindowsProbe {
         if self.com.is_none() {
             self.com = Some(Com::new()?);
         }
-        let devices = match self.devices.take() {
+        let mut devices = match self.devices.take() {
             Some(devices) if devices.since.elapsed() < DEVICES_FOR => devices,
-            _ => Devices::open()?,
+            _ => {
+                // Process ids can be reused even when the list of ids looks unchanged.
+                self.known = None;
+                Devices::open()?
+            }
         };
-        let devices = self.devices.insert(devices);
-        let recording = active(&devices.recording);
+        // Keep results from the other devices when one is unplugged. Look for its
+        // replacement on the next tick, including the first mic on a PC without one.
+        let mut refresh = devices.recording.is_empty();
+        let recording = active(&devices.recording, &mut refresh);
+        let playing = if recording.is_empty() {
+            BTreeSet::new()
+        } else {
+            // Playback shortens the wait for an offer, but a missing output must
+            // never hide a live microphone.
+            if devices.playing.is_none() {
+                devices.playing = open(&devices.all, eRender).ok().filter(|v| !v.is_empty());
+            }
+            active(devices.playing.as_deref().unwrap_or_default(), &mut refresh)
+        };
+        if !refresh {
+            self.devices = Some(devices);
+        }
         if recording.is_empty() {
             self.known = None;
             return Ok(Snapshot::default());
         }
-        if devices.playing.is_none() {
-            devices.playing = Some(open(&devices.all, eRender)?);
-        }
-        let playing = active(devices.playing.as_deref().unwrap_or_default());
         let ids = recording.union(&playing).copied().collect();
         let known = match self.known.take() {
             Some(known) if known.ids == ids => known,
@@ -104,21 +121,27 @@ impl WindowsProbe {
         };
         let tree = &self.known.insert(known).tree;
         Ok(Snapshot {
-            using_mic: programs(tree, &recording, &playing),
+            using_mic: programs(tree, &recording, &playing, titles),
             in_call: false,
         })
     }
 }
 
-fn programs(tree: &Tree, recording: &BTreeSet<u32>, playing: &BTreeSet<u32>) -> Vec<Program> {
+fn programs(
+    tree: &Tree,
+    recording: &BTreeSet<u32>,
+    playing: &BTreeSet<u32>,
+    titles: impl Fn(&Tree, u32) -> Vec<String>,
+) -> Vec<Program> {
     let own = std::process::id();
-    let roots: BTreeSet<u32> = recording
-        .iter()
-        .filter(|id| **id != 0 && !tree.is_under(**id, own))
-        .map(|id| tree.root(*id))
-        .collect();
-    let playing: BTreeSet<u32> = playing.iter().map(|id| tree.root(*id)).collect();
-    roots
+    let roots = |ids: &BTreeSet<u32>| {
+        ids.iter()
+            .filter(|id| **id != 0 && !tree.is_under(**id, own))
+            .map(|id| tree.root(*id))
+            .collect::<BTreeSet<_>>()
+    };
+    let playing = roots(playing);
+    roots(recording)
         .into_iter()
         .filter_map(|root| {
             let name = tree.name(root)?.to_owned();
@@ -166,30 +189,45 @@ fn open(
 }
 
 /// The processes with a running stream on any of these devices.
-fn active(devices: &[IAudioSessionManager2]) -> BTreeSet<u32> {
+fn active(devices: &[IAudioSessionManager2], refresh: &mut bool) -> BTreeSet<u32> {
     let mut found = BTreeSet::new();
     // SAFETY: the interfaces are live on this thread, and every index is below its count.
     unsafe {
         for manager in devices {
             let Ok(sessions) = manager.GetSessionEnumerator() else {
+                *refresh = true;
                 continue;
             };
-            for n in 0..sessions.GetCount().unwrap_or(0) {
+            let Ok(count) = sessions.GetCount() else {
+                *refresh = true;
+                continue;
+            };
+            for n in 0..count {
                 let Ok(session) = sessions.GetSession(n) else {
                     continue;
                 };
-                if session.GetState().ok() != Some(AudioSessionStateActive) {
-                    continue;
-                }
-                if let Ok(session) = session.cast::<IAudioSessionControl2>()
-                    && let Ok(id) = session.GetProcessId()
-                {
-                    found.insert(id);
-                }
+                found.extend(active_process(session.GetState().ok(), || {
+                    let session = session.cast::<IAudioSessionControl2>().ok()?;
+                    Some((
+                        session.IsSystemSoundsSession(),
+                        session.GetProcessId().ok()?,
+                    ))
+                }));
             }
         }
     }
     found
+}
+
+fn active_process(
+    state: Option<AudioSessionState>,
+    owner: impl FnOnce() -> Option<(windows::core::HRESULT, u32)>,
+) -> Option<u32> {
+    if state != Some(AudioSessionStateActive) {
+        return None;
+    }
+    let (system, id) = owner()?;
+    (system == S_FALSE && id != 0).then_some(id)
 }
 
 fn processes() -> windows::core::Result<Tree> {
@@ -256,6 +294,93 @@ extern "system" fn visit(window: HWND, search: LPARAM) -> BOOL {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hushpen_core::meeting::{App, Detector, Event};
+    use windows::Win32::Foundation::{E_FAIL, S_OK};
+    use windows::Win32::Media::Audio::{AudioSessionStateExpired, AudioSessionStateInactive};
+
+    #[test]
+    fn only_active_application_sessions_have_a_process() {
+        for state in [
+            None,
+            Some(AudioSessionStateInactive),
+            Some(AudioSessionStateExpired),
+        ] {
+            assert_eq!(active_process(state, || panic!("inactive session")), None);
+        }
+        let active = Some(AudioSessionStateActive);
+        for owner in [None, Some((S_OK, 7)), Some((E_FAIL, 7)), Some((S_FALSE, 0))] {
+            assert_eq!(active_process(active, || owner), None);
+        }
+        assert_eq!(active_process(active, || Some((S_FALSE, 7))), Some(7));
+    }
+
+    #[test]
+    fn only_a_recording_program_can_start_a_call() {
+        let mut tree = Tree::default();
+        tree.processes.insert(1, (0, "Zoom.exe".into()));
+        tree.processes
+            .insert(2, (std::process::id(), "Discord.exe".into()));
+        tree.processes.insert(3, (0, "chrome.exe".into()));
+        let playing = BTreeSet::from([1, 2, 3]);
+        for recording in [
+            BTreeSet::new(),
+            BTreeSet::from([0, 2, 99, std::process::id()]),
+        ] {
+            assert!(programs(&tree, &recording, &playing, |_, _| panic!()).is_empty());
+        }
+        let seen = programs(&tree, &BTreeSet::from([3]), &playing, |_, _| {
+            vec!["Meet the team - Google Chrome".into()]
+        });
+        assert_eq!(seen.len(), 1);
+        assert_eq!(hushpen_core::meeting::app_of(&seen[0]), None);
+    }
+
+    #[test]
+    fn capture_and_playback_helpers_identify_one_call_and_its_loopback_target() {
+        for (name, app) in [
+            ("Zoom.exe", App::Zoom),
+            ("ms-teams.exe", App::Teams),
+            ("Teams.exe", App::Teams),
+            ("Chrome.exe", App::Meet),
+            ("msedge.exe", App::Meet),
+            ("Discord.exe", App::Discord),
+            ("slack.exe", App::Slack),
+            ("CiscoCollabHost.exe", App::Webex),
+        ] {
+            let helper = if name == "ms-teams.exe" {
+                "msedgewebview2.exe"
+            } else {
+                name
+            };
+            let mut tree = Tree::default();
+            tree.processes.insert(1, (0, name.into()));
+            tree.processes.insert(2, (1, helper.into()));
+            tree.processes.insert(3, (1, helper.into()));
+            let using_mic = programs(
+                &tree,
+                &BTreeSet::from([1, 2]),
+                &BTreeSet::from([3]),
+                |_, pid| {
+                    assert_eq!(app, App::Meet);
+                    assert_eq!(pid, 1);
+                    vec!["Meet - abc-defg-hij".into()]
+                },
+            );
+            assert_eq!(using_mic.len(), 1, "{name}");
+            let snapshot = Snapshot {
+                using_mic,
+                in_call: false,
+            };
+            assert_eq!(snapshot.process_of(app), Some(1), "{name}");
+            let mut detector = Detector::default();
+            assert_eq!(detector.update(0, &snapshot), None);
+            assert_eq!(
+                detector.update(5_000, &snapshot),
+                Some(Event::Started { app, ask: true }),
+                "{name}"
+            );
+        }
+    }
 
     #[test]
     fn the_real_process_list_has_this_test_and_its_parent() {
@@ -272,8 +397,14 @@ mod tests {
         let own = std::process::id();
         let mut probe = WindowsProbe::default();
         for _ in 0..3 {
-            let seen = probe.snapshot();
+            let seen = probe.look().unwrap();
             assert!(seen.using_mic.iter().all(|program| program.process != own));
+            assert!(
+                probe
+                    .devices
+                    .as_ref()
+                    .is_none_or(|devices| !devices.recording.is_empty())
+            );
         }
     }
 }
