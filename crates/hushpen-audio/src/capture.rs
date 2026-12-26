@@ -91,7 +91,7 @@ pub(crate) enum Msg {
         source: Source,
         rate: u32,
         channels: u16,
-        data: Vec<f32>,
+        data: crate::packet::Packet,
         /// When the host handed the audio over.
         at: Instant,
     },
@@ -415,9 +415,14 @@ impl Worker {
         let mut out = std::mem::take(&mut self.out);
         mono.clear();
         out.clear();
-        downmix(data, usize::from(channels), &mut mono);
+        let input = if channels <= 1 {
+            data
+        } else {
+            downmix(data, usize::from(channels), &mut mono);
+            &mono
+        };
         if let Some(state) = self.state(source) {
-            state.resampler.process(&mono, &mut out);
+            state.resampler.process(input, &mut out);
         }
         if source == Source::Mic {
             self.enhance_mic(&mut out);
@@ -581,14 +586,14 @@ mod tests {
     }
 
     fn tone_second(at: Instant) -> Msg {
-        let data = (0..16_000)
+        let data: Vec<_> = (0..16_000)
             .map(|i| f32::sin(2.0 * std::f32::consts::PI * 440.0 * i as f32 / 16_000.0) * 0.4)
             .collect();
         Msg::Frames {
             source: Source::Mic,
             rate: 16_000,
             channels: 1,
-            data,
+            data: data.into(),
             at,
         }
     }
@@ -621,7 +626,7 @@ mod tests {
             if let Some(after) = after
                 && stop_rx.recv_timeout(after).is_err()
             {
-                let data = (0..1_600)
+                let data: Vec<_> = (0..1_600)
                     .map(|i| {
                         f32::sin(2.0 * std::f32::consts::PI * 440.0 * i as f32 / 16_000.0) * 0.4
                     })
@@ -630,7 +635,7 @@ mod tests {
                     source: Source::Mic,
                     rate: 16_000,
                     channels: 1,
-                    data,
+                    data: data.into(),
                     at: Instant::now(),
                 });
             }

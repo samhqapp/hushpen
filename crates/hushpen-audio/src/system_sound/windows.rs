@@ -4,6 +4,7 @@
 use super::Scope;
 use crate::capture::{Msg, Source};
 use crate::error::CaptureError;
+use crate::packet::Pool;
 use std::mem::{ManuallyDrop, size_of};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -257,6 +258,7 @@ fn run(
     stop: &AtomicBool,
 ) -> Result<(), CaptureError> {
     let mut next_poll = Instant::now() + DEVICE_POLL;
+    let pool = Pool::new();
     let mut lost = false;
     while !stop.load(Ordering::SeqCst) {
         if lost {
@@ -269,7 +271,7 @@ fn run(
         }
         // SAFETY: the stream owns the event.
         unsafe { WaitForSingleObject(stream.wake.0, WAIT_MS) };
-        if let Err(error) = drain(&stream.capture, tx) {
+        if let Err(error) = drain(&stream.capture, tx, &pool) {
             log::info!("the computer's sound broke off and opens again: {error}");
             lost = true;
         }
@@ -278,11 +280,15 @@ fn run(
             lost |= default_output().is_ok_and(|(_, now)| Some(now) != stream.device);
         }
     }
-    let _ = drain(&stream.capture, tx);
+    let _ = drain(&stream.capture, tx, &pool);
     Ok(())
 }
 
-fn drain(capture: &IAudioCaptureClient, tx: &Sender<Msg>) -> windows::core::Result<()> {
+fn drain(
+    capture: &IAudioCaptureClient,
+    tx: &Sender<Msg>,
+    pool: &Pool,
+) -> windows::core::Result<()> {
     // SAFETY: the client is live. A buffer holds `frames` frames of the format from `start`
     // until it is released, and is copied before that.
     unsafe {
@@ -291,11 +297,14 @@ fn drain(capture: &IAudioCaptureClient, tx: &Sender<Msg>) -> windows::core::Resu
             capture.GetBuffer(&mut data, &mut frames, &mut flags, None, Some(&mut clock))?;
             let count = frames as usize * usize::from(CHANNELS);
             let silent = flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0;
-            let samples = if silent || data.is_null() {
-                vec![0.0; count]
+            let mut packet = pool.take();
+            if silent || data.is_null() {
+                packet.samples.resize(count, 0.0);
             } else {
-                std::slice::from_raw_parts(data.cast::<f32>(), count).to_vec()
-            };
+                packet
+                    .samples
+                    .extend_from_slice(std::slice::from_raw_parts(data.cast::<f32>(), count));
+            }
             capture.ReleaseBuffer(frames)?;
             if count == 0 {
                 continue;
@@ -313,7 +322,7 @@ fn drain(capture: &IAudioCaptureClient, tx: &Sender<Msg>) -> windows::core::Resu
                 source: Source::Mic,
                 rate: RATE,
                 channels: CHANNELS,
-                data: samples,
+                data: packet,
                 at,
             });
         }

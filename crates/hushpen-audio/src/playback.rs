@@ -40,7 +40,7 @@ struct Track {
     fading: u32,
     /// The sample rate of the output device. Zero until the output has opened.
     out_rate: u32,
-    /// The filter from `rate` to `out_rate`, made at the first fill that needs it.
+    /// The filter from `rate` to `out_rate`, ready before the output stream starts.
     filter: Option<Interpolator>,
     error: Option<String>,
 }
@@ -58,7 +58,6 @@ const PHASES: usize = 128;
 /// above it: from 24 kHz Kokoro speech to a 48 kHz device, the 6-12 kHz of every "s" and "t"
 /// came back at 12-18 kHz only 5 dB quieter, a sharp crackle on top of the voice.
 struct Interpolator {
-    out_rate: u32,
     /// Row `p` holds the `2 * TAPS` weights of the inputs `index + 1 - TAPS ..= index + TAPS`
     /// for the point `index + p / PHASES`.
     table: Vec<f32>,
@@ -73,25 +72,23 @@ impl Interpolator {
         let mut table = Vec::with_capacity((PHASES + 1) * 2 * TAPS);
         for phase in 0..=PHASES {
             let fraction = phase as f64 / PHASES as f64;
-            let row: Vec<f64> = (0..2 * TAPS)
-                .map(|tap| {
-                    // The distance from the point to this input, in input samples.
-                    let t = tap as f64 + 1.0 - TAPS as f64 - fraction;
-                    let x = 2.0 * cutoff * t;
-                    let sinc = if x == 0.0 {
-                        1.0
-                    } else {
-                        (PI * x).sin() / (PI * x)
-                    };
-                    let w = t / TAPS as f64;
-                    sinc * (0.42 + 0.5 * (PI * w).cos() + 0.08 * (2.0 * PI * w).cos())
-                })
-                .collect();
+            let row: [f64; 2 * TAPS] = std::array::from_fn(|tap| {
+                // The distance from the point to this input, in input samples.
+                let t = tap as f64 + 1.0 - TAPS as f64 - fraction;
+                let x = 2.0 * cutoff * t;
+                let sinc = if x == 0.0 {
+                    1.0
+                } else {
+                    (PI * x).sin() / (PI * x)
+                };
+                let w = t / TAPS as f64;
+                sinc * (0.42 + 0.5 * (PI * w).cos() + 0.08 * (2.0 * PI * w).cos())
+            });
             // Each row sums to 1, so a steady level plays at the same level.
             let sum: f64 = row.iter().sum();
             table.extend(row.iter().map(|weight| (weight / sum) as f32));
         }
-        Self { out_rate, table }
+        Self { table }
     }
 
     /// The sound at `position`. An input outside `samples` counts as the nearest one inside
@@ -119,16 +116,8 @@ impl Interpolator {
 impl Track {
     /// Writes the next frames of the track, or silence while it is paused or ended. A
     /// band-limited filter turns the file rate into the device rate (see [`Interpolator`]).
-    fn fill(&mut self, out: &mut [f32], channels: usize) {
+    fn fill<T: FromSample<f32> + Copy>(&mut self, out: &mut [T], channels: usize) {
         let step = f64::from(self.rate) / f64::from(self.out_rate.max(1));
-        if self.rate != self.out_rate
-            && self
-                .filter
-                .as_ref()
-                .is_none_or(|filter| filter.out_rate != self.out_rate)
-        {
-            self.filter = Some(Interpolator::new(self.rate, self.out_rate.max(1)));
-        }
         let length = self
             .window
             .as_ref()
@@ -156,7 +145,7 @@ impl Track {
                     self.playing = self.fading > 0;
                 }
             }
-            frame.fill(value);
+            frame.fill(T::from_sample_(value));
         }
         if self.playing
             && let Some(window) = &self.window
@@ -448,7 +437,7 @@ fn open_output(track: &Arc<Mutex<Track>>) -> Result<cpal::Stream, String> {
         stream_config.sample_rate,
         usize::from(stream_config.channels),
     );
-    lock(track).out_rate = rate;
+    prepare_output(track, rate);
     let build = |stream_config: StreamConfig| match config.sample_format() {
         SampleFormat::F32 => typed::<f32>(&device, stream_config, channels, track),
         SampleFormat::I16 => typed::<i16>(&device, stream_config, channels, track),
@@ -475,6 +464,15 @@ fn open_output(track: &Arc<Mutex<Track>>) -> Result<cpal::Stream, String> {
     Ok(stream)
 }
 
+fn prepare_output(track: &Mutex<Track>, rate: u32) {
+    // Building the sinc table is much more expensive than swapping it in.
+    let input = lock(track).rate;
+    let filter = (input != rate).then(|| Interpolator::new(input, rate));
+    let mut track = lock(track);
+    track.out_rate = rate;
+    track.filter = filter;
+}
+
 fn typed<T>(
     device: &cpal::Device,
     config: StreamConfig,
@@ -486,15 +484,10 @@ where
 {
     let data_track = Arc::clone(track);
     let error_track = Arc::clone(track);
-    let mut scratch: Vec<f32> = Vec::new();
     device.build_output_stream(
         config,
         move |data: &mut [T], _| {
-            scratch.resize(data.len(), 0.0);
-            lock(&data_track).fill(&mut scratch, channels);
-            for (slot, value) in data.iter_mut().zip(&scratch) {
-                *slot = T::from_sample_(*value);
-            }
+            lock(&data_track).fill(data, channels);
         },
         move |error| {
             log::debug!("playback output stream: {error}");
@@ -522,9 +515,25 @@ mod tests {
             playing: true,
             fading: 0,
             out_rate,
-            filter: None,
+            filter: (rate != out_rate).then(|| Interpolator::new(rate, out_rate)),
             error: None,
         }
+    }
+
+    #[test]
+    fn integer_output_uses_the_prepared_filter_and_converts_each_frame_once() {
+        let shared = Mutex::new(track(vec![0.25; 240], 24_000, 24_000));
+        prepare_output(&shared, 48_000);
+        let mut track = lock(&shared);
+        let table = track.filter.as_ref().unwrap().table.as_ptr();
+        let mut out = [0_i16; 960];
+        track.fill(&mut out, 2);
+        assert_eq!(track.filter.as_ref().unwrap().table.as_ptr(), table);
+        assert!(
+            out.chunks_exact(2)
+                .all(|f| f[0] == f[1] && (8191..=8193).contains(&f[0]))
+        );
+        assert_eq!(track.position, 240.0);
     }
 
     fn write_ramp(path: &Path, rate: u32, channels: u16, frames: usize) {
@@ -562,7 +571,7 @@ mod tests {
                 if (start..start + track.samples.len()).contains(&at) {
                     assert!(track.samples.len() < 6 * 16_000);
                     track.out_rate = track.rate;
-                    let mut sample = [0.0];
+                    let mut sample = [0.0_f32];
                     track.fill(&mut sample, 1);
                     assert!(
                         (sample[0] - (at % 100) as f32 * 100.0 / 32768.0).abs() < 0.001,
@@ -605,7 +614,7 @@ mod tests {
             loop {
                 let mut track = lock(&player.track);
                 assert_eq!(track.error, None);
-                let mut samples = [0.0; 1024];
+                let mut samples = [0.0_f32; 1024];
                 track.out_rate = track.rate;
                 track.fill(&mut samples, 1);
                 if samples.iter().any(|v| v.abs() > 0.01) {
@@ -624,7 +633,7 @@ mod tests {
     #[test]
     fn the_position_advances_with_the_frames_that_are_played() {
         let mut track = track(vec![0.5; 16_000], 16_000, 16_000);
-        let mut out = vec![0.0; 8_000];
+        let mut out = vec![0.0_f32; 8_000];
         track.fill(&mut out, 1);
         assert_eq!(track.position_ms(), 500);
         assert!(out.iter().all(|sample| (*sample - 0.5).abs() < 1e-6));
@@ -633,7 +642,7 @@ mod tests {
     #[test]
     fn a_higher_output_rate_plays_the_same_time_and_fills_every_channel() {
         let mut track = track(vec![0.25; 16_000], 16_000, 48_000);
-        let mut out = vec![0.0; 48_000 * 2];
+        let mut out = vec![0.0_f32; 48_000 * 2];
         track.fill(&mut out, 2);
         assert_eq!(track.position_ms(), 1_000);
         assert!(out.chunks(2).all(|frame| frame[0] == frame[1]));
@@ -660,7 +669,7 @@ mod tests {
         // device also played it at 14 kHz, only 6 dB quieter: the sharp crackle on the voice.
         let samples = (0..24_000).map(|at| tone(10_000.0, 24_000, at)).collect();
         let mut track = track(samples, 24_000, 48_000);
-        let mut out = vec![0.0; 46_000];
+        let mut out = vec![0.0_f32; 46_000];
         track.fill(&mut out, 1);
         let out = &out[1_000..45_000];
         let (voice, mirror) = (power(out, 48_000, 10_000.0), power(out, 48_000, 14_000.0));
@@ -682,14 +691,11 @@ mod tests {
         };
         let mut player = Player::from_samples(24_000, piece(0)).unwrap();
         player.silent = true;
-        {
-            let mut track = lock(&player.track);
-            track.out_rate = 48_000;
-            track.playing = true;
-        }
+        prepare_output(&player.track, 48_000);
+        lock(&player.track).playing = true;
         let (mut out, mut appended) = (Vec::new(), 2_400);
         while out.len() < 44_000 {
-            let mut block = [0.0; 480];
+            let mut block = [0.0_f32; 480];
             lock(&player.track).fill(&mut block, 1);
             out.extend(block);
             if appended as f64 - lock(&player.track).position < 1_200.0 {
@@ -711,7 +717,7 @@ mod tests {
         let mut track = track(vec![1.0; 16_000], 16_000, 16_000);
         track.position = 4_000.0;
         track.playing = false;
-        let mut out = vec![1.0; 1_000];
+        let mut out = vec![1.0_f32; 1_000];
         track.fill(&mut out, 1);
         assert!(out.iter().all(|sample| *sample == 0.0));
         assert_eq!(track.position_ms(), 250);
@@ -722,7 +728,7 @@ mod tests {
         let mut track = track(vec![1.0; 16_000], 16_000, 16_000);
         track.pause();
         assert!(track.playing, "the fade still sounds");
-        let mut out = vec![0.0; 400];
+        let mut out = vec![0.0_f32; 400];
         track.fill(&mut out, 1);
         let fade = 16_000 * FADE_MS as usize / 1000;
         assert_eq!(out[0], 1.0);
@@ -739,7 +745,7 @@ mod tests {
     #[test]
     fn the_end_stops_the_track_and_the_rest_of_the_buffer_is_silent() {
         let mut track = track(vec![1.0; 100], 16_000, 16_000);
-        let mut out = vec![0.0; 300];
+        let mut out = vec![0.0_f32; 300];
         track.fill(&mut out, 1);
         assert!(!track.playing);
         assert_eq!(track.position, 100.0);
@@ -795,7 +801,7 @@ mod tests {
             let mut track = lock(&player.track);
             track.out_rate = 1_000;
             track.playing = true;
-            track.fill(&mut [0.0; 600], 1);
+            track.fill(&mut [0.0_f32; 600], 1);
             assert!(!track.playing, "the track ran out");
         }
         player.append(&[0.2; 1_500]);
@@ -806,7 +812,7 @@ mod tests {
             500,
             "play goes on, not from the start"
         );
-        let mut out = [0.0; 4];
+        let mut out = [0.0_f32; 4];
         lock(&player.track).fill(&mut out, 1);
         assert_eq!(out, [0.2; 4]);
     }

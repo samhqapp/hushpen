@@ -192,13 +192,16 @@ impl Stream {
             ..Default::default()
         };
         let tx = tx.clone();
+        let pool = crate::packet::Pool::new();
         let heard = move |bytes: &[u8]| {
-            let data = bytes
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|sample| f32::from_le_bytes(*sample))
-                .collect();
+            let mut data = pool.take();
+            data.samples.extend(
+                bytes
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|sample| f32::from_le_bytes(*sample)),
+            );
             let _ = tx.send(Msg::Frames {
                 source: Source::Mic,
                 rate: RATE,

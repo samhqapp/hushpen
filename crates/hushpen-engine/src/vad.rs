@@ -56,46 +56,71 @@ const LEVEL_MAX_GAIN: f32 = 10.0;
 /// speech (a far or low mic) as silence, so without this whole sentences are never decoded.
 /// The 10x cap keeps room noise quiet: noise at -60 dBFS only reaches -40 dBFS.
 pub fn even_level(pcm: &[f32]) -> Vec<f32> {
-    let gains: Vec<f32> = pcm
-        .chunks(LEVEL_FRAME)
-        .map(|frame| {
+    let mut leveler = Leveler::default();
+    leveler.apply(pcm);
+    leveler.output
+}
+
+/// Reuse the working set across successive checks of a live recording.
+#[derive(Default)]
+pub(crate) struct Leveler {
+    gains: Vec<f32>,
+    lowest: Vec<f32>,
+    output: Vec<f32>,
+}
+
+impl Leveler {
+    pub fn apply(&mut self, pcm: &[f32]) -> &[f32] {
+        let Self {
+            gains,
+            lowest,
+            output,
+        } = self;
+        gains.clear();
+        gains.extend(pcm.chunks(LEVEL_FRAME).map(|frame| {
             let peak = frame.iter().fold(0.0f32, |max, s| max.max(s.abs()));
             (LEVEL_PEAK / peak).min(LEVEL_MAX_GAIN)
-        })
-        .collect();
-    let half = LEVEL_WINDOW / 2;
-    let around = |i: usize| i.saturating_sub(half)..(i + half + 1).min(gains.len());
-    // The lowest gain nearby, then a Gaussian average: a loud frame is never lifted past its peak.
-    let lowest: Vec<f32> = (0..gains.len())
-        .map(|i| {
+        }));
+        let half = LEVEL_WINDOW / 2;
+        let frames = gains.len();
+        let around = |i: usize| i.saturating_sub(half)..(i + half + 1).min(frames);
+        // The lowest gain nearby, then a Gaussian average: a loud frame is never lifted past its peak.
+        lowest.clear();
+        lowest.extend((0..frames).map(|i| {
             gains[around(i)]
                 .iter()
                 .copied()
                 .fold(LEVEL_MAX_GAIN, f32::min)
-        })
-        .collect();
-    let sigma = (LEVEL_WINDOW as f32 / 2.0 - 1.0) / 3.0 + 1.0 / 3.0;
-    let smooth: Vec<f32> = (0..lowest.len())
-        .map(|i| {
+        }));
+        // The weights depend only on the distance between frames. The original
+        // gains are no longer needed once all the minima have been computed.
+        static WEIGHTS: std::sync::LazyLock<[f32; LEVEL_WINDOW / 2 + 1]> =
+            std::sync::LazyLock::new(|| {
+                let sigma = (LEVEL_WINDOW as f32 / 2.0 - 1.0) / 3.0 + 1.0 / 3.0;
+                std::array::from_fn(|d| {
+                    let d = d as f32;
+                    (-d * d / (2.0 * sigma * sigma)).exp()
+                })
+            });
+        for (i, gain) in gains.iter_mut().enumerate() {
             let (sum, weight) = around(i).fold((0.0, 0.0), |(sum, weight), j| {
-                let d = j as f32 - i as f32;
-                let w = (-d * d / (2.0 * sigma * sigma)).exp();
+                let w = WEIGHTS[j.abs_diff(i)];
                 (sum + w * lowest[j], weight + w)
             });
-            sum / weight
-        })
-        .collect();
-    pcm.iter()
-        .enumerate()
-        .map(|(n, &sample)| {
+            *gain = sum / weight;
+        }
+        let smooth = gains;
+        output.clear();
+        output.extend(pcm.iter().enumerate().map(|(n, &sample)| {
             // Linear between frame centres, so the gain never steps.
             let x = ((n as f32 - LEVEL_FRAME as f32 / 2.0) / LEVEL_FRAME as f32).max(0.0);
             let i = (x as usize).min(smooth.len() - 1);
             let next = (i + 1).min(smooth.len() - 1);
             let t = (x - i as f32).min(1.0);
             (sample * (smooth[i] + (smooth[next] - smooth[i]) * t)).clamp(-1.0, 1.0)
-        })
-        .collect()
+        }));
+        output
+    }
 }
 
 pub fn params() -> WhisperVadParams {
@@ -114,6 +139,20 @@ mod tests {
 
     fn peak(pcm: &[f32]) -> f32 {
         pcm.iter().fold(0.0, |max, s| max.max(s.abs()))
+    }
+
+    #[test]
+    fn repeated_detector_windows_reuse_storage_and_forget_the_previous_level() {
+        let mut leveler = Leveler::default();
+        let mut pcm = vec![0.01; 37 * LEVEL_FRAME + 1];
+        pcm[15 * LEVEL_FRAME] = 1.0;
+        let first = leveler.apply(&pcm).to_vec();
+        let buffers = |l: &Leveler| (l.gains.as_ptr(), l.lowest.as_ptr(), l.output.as_ptr());
+        let before = buffers(&leveler);
+        assert!(leveler.apply(&[]).is_empty());
+        assert_eq!(leveler.apply(&[0.0, 0.01]), &[0.0, 0.01 * LEVEL_MAX_GAIN]);
+        assert_eq!(leveler.apply(&pcm), first);
+        assert_eq!(buffers(&leveler), before);
     }
 
     #[test]

@@ -85,6 +85,8 @@ xn = "=0.2.16"
 
 # Audio.
 cpal = "=0.18.2"
+# Lock-free return queue for capture buffers (already locked).
+crossbeam-queue = "=0.3.14"
 # The client cpal uses on Linux (version already locked).
 pulseaudio = "=0.3.1"
 hound = "=3.5.1"
