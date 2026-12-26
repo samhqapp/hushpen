@@ -571,7 +571,7 @@ mod tests {
                 if (start..start + track.samples.len()).contains(&at) {
                     assert!(track.samples.len() < 6 * 16_000);
                     track.out_rate = track.rate;
-                    let mut sample = [0.0];
+                    let mut sample = [0.0_f32];
                     track.fill(&mut sample, 1);
                     assert!(
                         (sample[0] - (at % 100) as f32 * 100.0 / 32768.0).abs() < 0.001,
@@ -614,7 +614,7 @@ mod tests {
             loop {
                 let mut track = lock(&player.track);
                 assert_eq!(track.error, None);
-                let mut samples = [0.0; 1024];
+                let mut samples = [0.0_f32; 1024];
                 track.out_rate = track.rate;
                 track.fill(&mut samples, 1);
                 if samples.iter().any(|v| v.abs() > 0.01) {
@@ -633,7 +633,7 @@ mod tests {
     #[test]
     fn the_position_advances_with_the_frames_that_are_played() {
         let mut track = track(vec![0.5; 16_000], 16_000, 16_000);
-        let mut out = vec![0.0; 8_000];
+        let mut out = vec![0.0_f32; 8_000];
         track.fill(&mut out, 1);
         assert_eq!(track.position_ms(), 500);
         assert!(out.iter().all(|sample| (*sample - 0.5).abs() < 1e-6));
@@ -642,7 +642,7 @@ mod tests {
     #[test]
     fn a_higher_output_rate_plays_the_same_time_and_fills_every_channel() {
         let mut track = track(vec![0.25; 16_000], 16_000, 48_000);
-        let mut out = vec![0.0; 48_000 * 2];
+        let mut out = vec![0.0_f32; 48_000 * 2];
         track.fill(&mut out, 2);
         assert_eq!(track.position_ms(), 1_000);
         assert!(out.chunks(2).all(|frame| frame[0] == frame[1]));
@@ -669,7 +669,7 @@ mod tests {
         // device also played it at 14 kHz, only 6 dB quieter: the sharp crackle on the voice.
         let samples = (0..24_000).map(|at| tone(10_000.0, 24_000, at)).collect();
         let mut track = track(samples, 24_000, 48_000);
-        let mut out = vec![0.0; 46_000];
+        let mut out = vec![0.0_f32; 46_000];
         track.fill(&mut out, 1);
         let out = &out[1_000..45_000];
         let (voice, mirror) = (power(out, 48_000, 10_000.0), power(out, 48_000, 14_000.0));
@@ -695,7 +695,7 @@ mod tests {
         lock(&player.track).playing = true;
         let (mut out, mut appended) = (Vec::new(), 2_400);
         while out.len() < 44_000 {
-            let mut block = [0.0; 480];
+            let mut block = [0.0_f32; 480];
             lock(&player.track).fill(&mut block, 1);
             out.extend(block);
             if appended as f64 - lock(&player.track).position < 1_200.0 {
@@ -717,7 +717,7 @@ mod tests {
         let mut track = track(vec![1.0; 16_000], 16_000, 16_000);
         track.position = 4_000.0;
         track.playing = false;
-        let mut out = vec![1.0; 1_000];
+        let mut out = vec![1.0_f32; 1_000];
         track.fill(&mut out, 1);
         assert!(out.iter().all(|sample| *sample == 0.0));
         assert_eq!(track.position_ms(), 250);
@@ -728,7 +728,7 @@ mod tests {
         let mut track = track(vec![1.0; 16_000], 16_000, 16_000);
         track.pause();
         assert!(track.playing, "the fade still sounds");
-        let mut out = vec![0.0; 400];
+        let mut out = vec![0.0_f32; 400];
         track.fill(&mut out, 1);
         let fade = 16_000 * FADE_MS as usize / 1000;
         assert_eq!(out[0], 1.0);
@@ -745,7 +745,7 @@ mod tests {
     #[test]
     fn the_end_stops_the_track_and_the_rest_of_the_buffer_is_silent() {
         let mut track = track(vec![1.0; 100], 16_000, 16_000);
-        let mut out = vec![0.0; 300];
+        let mut out = vec![0.0_f32; 300];
         track.fill(&mut out, 1);
         assert!(!track.playing);
         assert_eq!(track.position, 100.0);
@@ -801,7 +801,7 @@ mod tests {
             let mut track = lock(&player.track);
             track.out_rate = 1_000;
             track.playing = true;
-            track.fill(&mut [0.0; 600], 1);
+            track.fill(&mut [0.0_f32; 600], 1);
             assert!(!track.playing, "the track ran out");
         }
         player.append(&[0.2; 1_500]);
@@ -812,7 +812,7 @@ mod tests {
             500,
             "play goes on, not from the start"
         );
-        let mut out = [0.0; 4];
+        let mut out = [0.0_f32; 4];
         lock(&player.track).fill(&mut out, 1);
         assert_eq!(out, [0.2; 4]);
     }
