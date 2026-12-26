@@ -22,7 +22,7 @@ html { scroll-padding-top: 84px; --ink2: #56565B; --ink3: #636368; --acc: #005EB
 .sw:focus-visible { background: #111 !important; }
 :is(a, button):focus-visible :is(span, small, b, i, code) { color: inherit !important; }
 .bk1:focus-visible small { opacity: 1; }
-.brew:focus-visible .chip, .h-free:focus-visible b { background: transparent; }
+.brew:focus-visible .chip, .h-license:focus-visible b { background: transparent; }
 @media (forced-colors: active) {
   :is(a, button, summary, [tabindex="0"]):focus-visible {
     forced-color-adjust: none;

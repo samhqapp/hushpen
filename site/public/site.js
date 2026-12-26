@@ -73,7 +73,7 @@
     el.innerHTML = `<div class="k-marq-in" style="--mg:34px;--md:70s">${row(0)}${row(1)}</div>`;
   });
   // The macOS defaults, from the shortcut registry
-  const KEYS = [[['⌥', '⇥'], 'Hands-free'], [['Right ⌥', 'Right ⇧'], 'Command Mode'], [['⌃', '⌘', 'V'], 'Paste last'], [['⌃', '⌘', 'S'], 'Read aloud'], [['esc'], 'Cancel']];
+  const KEYS = [[['⌥', '⇥'], 'Toggle dictation'], [['Right ⌥', 'Right ⇧'], 'Command Mode'], [['⌃', '⌘', 'V'], 'Paste last'], [['⌃', '⌘', 'S'], 'Read aloud'], [['esc'], 'Cancel']];
   document.querySelectorAll('[data-keystrip]').forEach(el => {
     el.innerHTML = KEYS.map(([ks, l]) => `<span>${ks.map(k => k === '×2' ? '<i>×2</i>' : `<kbd>${k}</kbd>`).join('')}${l}</span>`).join('');
     if (calm) return;

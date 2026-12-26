@@ -270,7 +270,7 @@
   const ni = n => `<svg class="tmn-i" viewBox="0 0 24 24" aria-hidden="true">${NI[n]}</svg>`;
   const NOTES = [
     ['Today', [['Team sync', '9:41 AM'], ['Groceries', '8:12 AM', 'Oat milk, lemons, basil']]],
-    ['Yesterday', [['Marco’s birthday', 'Yesterday', 'Order the cake by Friday']]],
+    ['Yesterday', [["Marco's birthday", 'Yesterday', 'Order the cake by Friday']]],
     ['Previous 7 Days', [['Packing list', 'Monday', 'Rain shell, adapter, wool socks'], ['Book club', 'Sunday', 'Noah picks the next one']]],
   ];
   const desk = (tx, b) => {

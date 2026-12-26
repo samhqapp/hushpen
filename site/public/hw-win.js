@@ -329,7 +329,7 @@
   });
   // Web mail in Safari: the reply is sent, the compose window drops away, and the toast confirms it
   const ROWS = [
-    [1, 'Sam Okafor', 'Lunch next week?', 'Are you free Tuesday or Wednesday? There is a new place on Pine Street.', '9:24 AM'],
+    [1, 'Sam Okafor', 'Lunch next week?', 'Does Tuesday or Wednesday work? There is a new place on Pine Street.', '9:24 AM'],
     [1, 'Luca Moretti', 'Train times for Saturday', 'The 7:40 gets in at 10:05, so we have the whole morning.', '9:12 AM'],
     [0, 'Mia Lopez', 'Photos from the trip', 'I put them all in one shared folder. The lake ones came out great.', '8:55 AM'],
     [0, 'Brightlane HR', 'Open enrollment closes Friday', 'Pick your plan by Friday at 5 PM. Nothing changes if you skip it.', 'Nov 1'],

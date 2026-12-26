@@ -90,7 +90,7 @@
     const key = (sym, name, o = {}) => `<span class="key${o.c ? ' ' + o.c : ''}">${o.side ? `<i>${o.side}</i>` : ''}${sym ? `<small>${sym}</small>` : ''}<b>${name}</b></span>`;
     const OPT = key('⌥', 'option');
     const COMBOS = [
-      ['Hands-free', 260, OPT + key('⇥', 'tab', { c: 'k-tab' })],
+      ['Toggle dictation', 260, OPT + key('⇥', 'tab', { c: 'k-tab' })],
       ['Hold to dictate', 1300, key(GLOBE, 'fn', { c: 'k-fn' })],
       ['Paste last', 260, OPT + key('', 'space', { c: 'k-sp' })],
       ['Read aloud', 260, key('⌘', 'command', { side: 'right' })],
