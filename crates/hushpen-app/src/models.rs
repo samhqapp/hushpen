@@ -26,7 +26,9 @@ use gpui_kit::{Context, FocusHandle};
 use hushpen_core::catalog::{Catalog, Languages, ModelEntry, ModelKind};
 #[cfg(test)]
 use hushpen_core::error::{DOWNLOAD_FAILED, MODEL_HOST_BLOCKED};
-use hushpen_core::error::{MODEL_ACCESS_NEEDED, MODEL_HASH_MISMATCH, MODEL_NO_SPACE};
+use hushpen_core::error::{
+    MODEL_ACCESS_NEEDED, MODEL_HASH_MISMATCH, MODEL_NO_SPACE, MODEL_OPEN_FAILED,
+};
 use hushpen_core::models::{self as policy, Completion, Downloads};
 pub use hushpen_core::models::{ModelState, Notice, Retry};
 use hushpen_store::model_files;
@@ -121,7 +123,7 @@ pub struct Models {
     rows: Vec<Row>,
     notice: Option<Notice>,
     downloads: Downloads,
-    cancels: HashMap<String, Arc<AtomicBool>>,
+    cancels: HashMap<String, Arc<files::Download>>,
     /// The row whose details sheet is open.
     details: Option<usize>,
     pub(crate) sheet_focus: SheetFocus,
@@ -437,6 +439,24 @@ impl Models {
         let Some(index) = self.index_of(id) else {
             return;
         };
+        let result = if self.downloads.progress(id, job)
+            && let Some(download) = self.cancels.get(id)
+        {
+            let result = match result {
+                Ok(Outcome::Done) => download.install().map(|()| Outcome::Done),
+                other => other,
+            };
+            if download.updating()
+                && let Err(failure) = &result
+                && matches!(failure.code, MODEL_HASH_MISMATCH | MODEL_OPEN_FAILED)
+            {
+                files::reject(&download.folder, &self.rows[index].entry);
+                log::warn!("MODELS_UPDATE {id}: {}", failure.detail);
+            }
+            result
+        } else {
+            result
+        };
         let completion = match &result {
             Ok(Outcome::Done) => Completion::Done,
             Ok(Outcome::Cancelled) => Completion::Cancelled,
@@ -451,7 +471,12 @@ impl Models {
         ) else {
             return;
         };
-        self.cancels.remove(id);
+        self.storage.voice_models.set_updating(id, false);
+        if let Some(download) = self.cancels.remove(id)
+            && done.remove_files
+        {
+            download.discard();
+        }
         self.rows[index].updating = false;
         if let Some(state) = done.state {
             self.rows[index].state = state;
@@ -462,9 +487,6 @@ impl Models {
                 }
                 Completion::Cancelled => {}
             }
-        }
-        if done.remove_files {
-            let _ = files::remove(&self.storage.data, &self.rows[index].entry);
         }
         if done.clear_notice {
             self.notice = None;
@@ -587,7 +609,7 @@ impl Models {
     }
 
     /// Starts a download, or resumes the partial files of an earlier try. Refused when the disk
-    /// has less room than the files still to fetch, plus 10%. A model with terms opens the access
+    /// has less room than the download and runtime copy, plus 10%. A model with terms opens the access
     /// sheet first while no token is saved.
     pub fn download(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let index = self.index_or_err(id)?;
@@ -603,10 +625,15 @@ impl Models {
             return Ok(());
         }
         let specs = files::missing_specs(&self.storage.data, &entry);
-        let needed = files::bytes_to_fetch(&specs);
-        if let Ok(free) = model_files::free_bytes(self.storage.data.root())
-            && !model_files::has_room(free, needed)
-        {
+        let folder = files::folder(&self.storage.data, &entry);
+        let updating = files::is_update(&folder, &entry);
+        let needed = files::required_space(&entry, &specs);
+        let free = model_files::free_bytes(self.storage.data.root())
+            .map_err(|error| format!("cannot check model storage: {error}"))?;
+        if !model_files::has_room(free, needed) {
+            if updating {
+                files::reject(&folder, &entry);
+            }
             self.set_notice(MODEL_NO_SPACE, no_space_text(&entry.name, needed, free));
             self.offer_retry(id);
             hook::record_event("models", &format!("no space {id}"));
@@ -614,14 +641,18 @@ impl Models {
             return Err(format!("{MODEL_NO_SPACE}: {id} needs {needed} bytes"));
         }
         let number = self.downloads.next_job();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let (events, transfer, flag) = (
+        let total = specs.iter().map(|spec| spec.bytes).sum();
+        let download = Arc::new(
+            files::Download::new(folder, specs, updating)
+                .map_err(|error| format!("cannot prepare model download: {error}"))?,
+        );
+        let voices = Arc::clone(&self.storage.voice_models);
+        let (events, transfer, worker) = (
             self.events.clone(),
             Arc::clone(&self.transfer),
-            Arc::clone(&cancel),
+            Arc::clone(&download),
         );
         let model = id.to_owned();
-        let total = specs.iter().map(|spec| spec.bytes).sum();
         (self.spawn)(Box::new(move || {
             let mut report = |step| {
                 let _ = events.unbounded_send(ModelEvent::Progress {
@@ -630,7 +661,9 @@ impl Models {
                     step,
                 });
             };
-            let result = files::run_download(&specs, &*transfer, &flag, &mut report);
+            let result = worker.run(&entry, &*transfer, &mut report, |dir| {
+                voices.check_kokoro(dir)
+            });
             let _ = events.unbounded_send(ModelEvent::Finished {
                 id: model,
                 job: number,
@@ -639,7 +672,8 @@ impl Models {
         }))
         .map_err(|error| format!("could not start the download: {error}"))?;
         self.rows[index].state = self.downloads.started(id, number, total);
-        self.cancels.insert(id.to_owned(), cancel);
+        self.storage.voice_models.set_updating(id, updating);
+        self.cancels.insert(id.to_owned(), download);
         self.notice = None;
         hook::record_event("models", &format!("download {id}"));
         cx.notify();
@@ -651,9 +685,10 @@ impl Models {
     pub fn cancel(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let index = self.index_or_err(id)?;
         self.rows[index].state = self.downloads.cancel(id)?;
-        if let Some(cancel) = self.cancels.get(id) {
-            cancel.store(true, Ordering::Relaxed);
+        if let Some(download) = self.cancels.get(id) {
+            download.cancel.store(true, Ordering::Relaxed);
         }
+        self.storage.voice_models.set_updating(id, false);
         self.rows[index].updating = false;
         self.notice = None;
         hook::record_event("models", &format!("cancel {id}"));

@@ -4,12 +4,14 @@
 use super::{ModelEvent, ModelState, Models, Transfer, failure_text};
 use crate::net::download::{Failure, Outcome, Progress, Spec};
 use hushpen_core::catalog::{ModelEntry, ModelFile, ModelKind};
-use hushpen_core::error::{DOWNLOAD_FAILED, MODEL_HASH_MISMATCH};
+use hushpen_core::error::{DOWNLOAD_FAILED, MODEL_HASH_MISMATCH, MODEL_OPEN_FAILED};
+use hushpen_core::kokoro;
 use hushpen_core::models::scan_state;
 use hushpen_store::data_dir::DataDir;
 use hushpen_store::model_files::{self, Check, Verdict};
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The folder that holds the files of `entry`.
 pub(super) fn folder(data: &DataDir, entry: &ModelEntry) -> PathBuf {
@@ -116,9 +118,218 @@ pub(super) fn bytes_to_fetch(specs: &[Spec]) -> u64 {
         .iter()
         .map(|spec| {
             let held = std::fs::metadata(&spec.partial).map_or(0, |meta| meta.len());
-            spec.bytes.saturating_sub(held)
+            spec.bytes.checked_sub(held).unwrap_or(spec.bytes)
         })
-        .sum()
+        .fold(0, u64::saturating_add)
+}
+
+/// The old weights and runtime stay on disk until the new ones work. Neither can
+/// be counted as free space. The worker appends less than one page of metadata.
+pub(super) fn required_space(entry: &ModelEntry, specs: &[Spec]) -> u64 {
+    let download = bytes_to_fetch(specs);
+    if entry.id != kokoro::MODEL_ID {
+        return download;
+    }
+    let weights = entry
+        .files
+        .iter()
+        .find(|file| file.file == kokoro::MODEL_FILE);
+    download.saturating_add(weights.map_or(0, |file| file.bytes.saturating_add(4096)))
+}
+
+const REJECTED: &str = "rejected_pin";
+
+fn replacement(entry: &ModelEntry) -> Option<&ModelFile> {
+    entry.files.iter().find(|file| !file.replaces.is_empty())
+}
+
+/// A bad revision must not start the same automatic migration on every launch.
+/// A manual retry or a different catalog pin can still replace it.
+pub(crate) fn reject(folder: &Path, entry: &ModelEntry) {
+    if let Some(file) = replacement(entry)
+        && let Err(error) =
+            hushpen_store::atomic::write(&folder.join(REJECTED), file.sha256.as_bytes())
+    {
+        log::warn!("MODELS_UPDATE cannot remember rejected pin: {error}");
+    }
+}
+
+fn rejected(folder: &Path, entry: &ModelEntry) -> bool {
+    replacement(entry).is_some_and(|file| {
+        fs::read_to_string(folder.join(REJECTED)).is_ok_and(|hash| hash == file.sha256)
+    })
+}
+
+/// Size alone only identifies a possible update. Read aloud also needs a valid
+/// stamp for a catalogued previous revision and every unchanged companion file.
+pub(crate) fn fallback_ready(folder: &Path, entry: &ModelEntry) -> bool {
+    rejected(folder, entry)
+        && entry.files.iter().all(|file| {
+            let path = folder.join(&file.file);
+            model_files::check(&path, file.bytes, &file.sha256) == Check::Ready
+                || file
+                    .replaces
+                    .iter()
+                    .any(|pin| model_files::check(&path, pin.bytes, &pin.sha256) == Check::Ready)
+        })
+}
+
+/// Updates go into a private directory until the main thread accepts the job.
+/// A late success after cancel therefore cannot overwrite a working model.
+pub(super) struct Download {
+    pub cancel: AtomicBool,
+    specs: Vec<Spec>,
+    pub folder: PathBuf,
+    stage: Option<tempfile::TempDir>,
+}
+
+impl Download {
+    pub fn new(folder: PathBuf, specs: Vec<Spec>, updating: bool) -> std::io::Result<Self> {
+        let stage = updating
+            .then(|| tempfile::tempdir_in(&folder))
+            .transpose()?;
+        Ok(Self {
+            cancel: AtomicBool::new(false),
+            specs,
+            folder,
+            stage,
+        })
+    }
+
+    pub fn updating(&self) -> bool {
+        self.stage.is_some()
+    }
+
+    fn staged(&self, dir: &Path, dest: &Path) -> PathBuf {
+        dir.join(
+            dest.strip_prefix(&self.folder)
+                .expect("model file in its folder"),
+        )
+    }
+
+    pub fn run(
+        &self,
+        entry: &ModelEntry,
+        transfer: &Transfer,
+        report: &mut dyn FnMut(Progress),
+        load: impl FnOnce(&Path) -> Result<(), String>,
+    ) -> Result<Outcome, Failure> {
+        let Some(stage) = &self.stage else {
+            return run_download(&self.specs, transfer, &self.cancel, report);
+        };
+        let mut staged = self.specs.clone();
+        for spec in &mut staged {
+            spec.dest = self.staged(stage.path(), &spec.dest);
+        }
+        // An old file with no stamp must earn one before it can serve as fallback.
+        for file in &entry.files {
+            let path = self.folder.join(&file.file);
+            if let Ok(meta) = fs::metadata(&path)
+                && let Some(pin) = file.old_pin_of_size(meta.len())
+                && model_files::check(&path, pin.bytes, &pin.sha256) == Check::NeedsHash
+            {
+                let _ = model_files::verify(&path, pin.bytes, &pin.sha256, |_| {
+                    !self.cancel.load(Ordering::Relaxed)
+                });
+            }
+        }
+        if run_download(&staged, transfer, &self.cancel, report)? == Outcome::Cancelled
+            || self.cancel.load(Ordering::Relaxed)
+        {
+            return Ok(Outcome::Cancelled);
+        }
+        for file in &entry.files {
+            let path = stage.path().join(&file.file);
+            if !path.exists() {
+                let installed = self.folder.join(&file.file);
+                if model_files::check(&installed, file.bytes, &file.sha256) == Check::Ready {
+                    fs::hard_link(installed, path).map_err(install_error)?;
+                    continue;
+                }
+            }
+            if model_files::check(&path, file.bytes, &file.sha256) != Check::Ready {
+                return Err(install_error(std::io::Error::other(
+                    "missing verified model file",
+                )));
+            }
+        }
+        if entry.id == kokoro::MODEL_ID {
+            // A long transfer can race other writers on the volume.
+            let free = model_files::free_bytes(stage.path()).map_err(install_error)?;
+            if !model_files::has_room(free, required_space(entry, &[])) {
+                return Err(install_error(std::io::Error::other(
+                    "insufficient space for the Kokoro runtime copy",
+                )));
+            }
+            load(stage.path()).map_err(|detail| Failure {
+                code: MODEL_OPEN_FAILED,
+                detail,
+            })?;
+        }
+        Ok(Outcome::Done)
+    }
+
+    pub fn install(&self) -> Result<(), Failure> {
+        let Some(stage) = &self.stage else {
+            return Ok(());
+        };
+        // Keep the old files and stamps until every rename succeeds.
+        let mut installed = Vec::new();
+        for spec in &self.specs {
+            let src = self.staged(stage.path(), &spec.dest);
+            for (from, to) in [
+                (
+                    model_files::stamp_path(&src),
+                    model_files::stamp_path(&spec.dest),
+                ),
+                (src, spec.dest.clone()),
+            ] {
+                let backup = stage.path().join(format!("previous_{}", installed.len()));
+                let saved = to.exists().then_some(backup);
+                let result = (|| {
+                    if let Some(old) = &saved {
+                        fs::hard_link(&to, old)?;
+                    }
+                    fs::rename(from, &to)
+                })();
+                if let Err(error) = result {
+                    for (path, old) in installed.into_iter().rev() {
+                        let rollback = match old {
+                            Some(old) => fs::rename(old, path),
+                            None => fs::remove_file(path),
+                        };
+                        if let Err(problem) = rollback {
+                            log::error!("MODELS_UPDATE rollback failed: {problem}");
+                        }
+                    }
+                    return Err(install_error(error));
+                }
+                installed.push((to, saved));
+            }
+        }
+        let runtime = stage.path().join(kokoro::RUN_MODEL_FILE);
+        if runtime.is_file() {
+            // Optional cache. The worker can always regenerate it from the installed pin.
+            let _ = fs::rename(runtime, self.folder.join(kokoro::RUN_MODEL_FILE));
+        }
+        let _ = fs::remove_file(self.folder.join(REJECTED));
+        Ok(())
+    }
+
+    pub fn discard(&self) {
+        if self.stage.is_none() {
+            for spec in &self.specs {
+                let _ = model_files::remove(&spec.dest);
+            }
+        }
+    }
+}
+
+fn install_error(error: std::io::Error) -> Failure {
+    Failure {
+        code: MODEL_OPEN_FAILED,
+        detail: error.to_string(),
+    }
 }
 
 /// Fetches `specs` one after the other and reports them as one download. Only the last file's
@@ -173,6 +384,7 @@ pub(super) fn remove(data: &DataDir, entry: &ModelEntry) -> std::io::Result<()> 
         }
     }
     if entry.kind == ModelKind::Voice {
+        let _ = fs::remove_file(folder(data, entry).join(REJECTED));
         // The worker's loadable copy of the weights goes with them.
         model_files::remove(&folder(data, entry).join(hushpen_core::kokoro::RUN_MODEL_FILE))?;
         // Only an empty folder goes; anything the user put there stays.
@@ -194,9 +406,12 @@ impl Models {
             if matches!(row.state, ModelState::Downloading { .. }) {
                 continue;
             }
-            if is_update(&folder(&self.storage.data, &row.entry), &row.entry) {
+            let dir = folder(&self.storage.data, &row.entry);
+            if is_update(&dir, &row.entry) {
                 row.state = scan_state(true, false, false, false);
-                stale.push(row.entry.id.clone());
+                if !rejected(&dir, &row.entry) {
+                    stale.push(row.entry.id.clone());
+                }
                 continue;
             }
             let checks: Vec<_> = paths(&self.storage.data, &row.entry)

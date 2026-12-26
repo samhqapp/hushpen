@@ -533,6 +533,7 @@ impl ReadAloud {
     /// before anyone opens Read aloud, and when an add-on comes or goes, which changes the voices.
     pub fn follow_models(&mut self, models: &Entity<Models>, cx: &mut Context<Self>) {
         let mut ready = (0, 0);
+        let mut updating = self.storage.voice_models.updating(self.model());
         cx.observe(models, move |me, models, cx| {
             let models = models.read(cx);
             let count = |kind| {
@@ -542,12 +543,16 @@ impl ReadAloud {
                     .count()
             };
             let now = (count(ModelKind::Voice), count(ModelKind::VoiceExtra));
-            if now.1 != ready.1 {
+            // Cancellation and failed migrations can both leave the ready count
+            // unchanged. Refresh the cached voice result when the job ends too.
+            let active = me.storage.voice_models.updating(me.model());
+            if now.1 != ready.1 || active != updating {
                 me.load_voices(cx);
             } else if now.0 > ready.0 {
                 me.refresh(cx);
             }
             ready = now;
+            updating = active;
         })
         .detach();
     }
