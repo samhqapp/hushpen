@@ -34,6 +34,7 @@ pub fn strip_blank_markers(text: &str) -> String {
     while index < chars.len() {
         let character = chars[index];
         if matches!(character, '♪' | '♫' | '♬') {
+            kept.push(' ');
             index += 1;
             continue;
         }
@@ -137,6 +138,14 @@ mod tests {
             "Hello there and goodbye"
         );
         assert_eq!(strip_blank_markers("Hello [Music], world"), "Hello, world");
+    }
+
+    #[test]
+    fn music_notes_separate_words_without_spacing_out_punctuation() {
+        assert_eq!(
+            strip_blank_markers("café♪hello♫♬world♪!"),
+            "café hello world!"
+        );
     }
 
     #[test]
