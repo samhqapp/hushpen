@@ -73,6 +73,14 @@ fn below_thousand(n: u128, words: &mut Vec<String>) {
 
 /// num2words' cardinal as words, its `and` left out as misaki leaves it out.
 pub(crate) fn cardinal(n: u128) -> Vec<String> {
+    // Past the last scale there is no word for the number, so its digits are read.
+    if n / SCALES[0].0 >= 1_000 {
+        let digits = n.to_string();
+        return digits
+            .bytes()
+            .map(|digit| ONES[usize::from(digit - b'0')].to_owned())
+            .collect();
+    }
     let mut words = Vec::new();
     let mut rest = n;
     for (scale, name) in SCALES {
@@ -305,6 +313,13 @@ mod tests {
             words(cardinal(1_048_576)),
             "one million forty eight thousand five hundred seventy six"
         );
+        assert!(words(cardinal(999 * SCALES[0].0)).ends_with("ninety nine quintillion"));
+        assert_eq!(
+            words(cardinal(2_345_678_901_234_567_890_123)),
+            "two three four five six seven eight nine zero one two three four five six seven \
+             eight nine zero one two three"
+        );
+        assert_eq!(cardinal(u128::MAX).len(), 39);
         assert_eq!(words(ordinal(21)), "twenty first");
         assert_eq!(words(ordinal(100)), "one hundred th".replace(" th", "th"));
         assert_eq!(words(ordinal(20)), "twentieth");
