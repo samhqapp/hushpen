@@ -4,6 +4,7 @@ import com.mandalsuraj.hushpen.data.HistoryItem
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -27,13 +28,21 @@ class HistoryViewModelTest {
     private class FakeHistory(count: Int) : HistoryData {
         var rows = (1..count).map { HistoryItem("$it", if (it % 2 == 0) "even note $it" else "odd note $it", "", 1_000L * (count - it), 0, null) }
         val queries = mutableListOf<String>()
+        var readDelay = 0L
+        val exports = mutableListOf<String>()
         override suspend fun history(query: String, limit: Int, offset: Int): List<HistoryItem> {
             queries += "$query@$offset+$limit"
-            return rows.filter { query.isBlank() || it.text.contains(query) }.drop(offset).take(limit)
+            val page = rows.filter { query.isBlank() || it.text.contains(query) }.drop(offset).take(limit)
+            delay(readDelay)
+            return page
         }
         override suspend fun item(id: String) = rows.firstOrNull { it.id == id }
         override suspend fun deleteHistory(ids: List<String>) { rows = rows.filterNot { it.id in ids } }
-        override suspend fun exportHistory(format: String) = File("hushpen-history.$format")
+        override suspend fun exportHistory(format: String): File {
+            exports += format
+            delay(100)
+            return File("hushpen-history.$format")
+        }
     }
 
     @Test fun pagesLoadNewestFirstUntilTheEnd() = runTest(dispatcher) {
@@ -97,6 +106,36 @@ class HistoryViewModelTest {
         advanceUntilIdle()
         assertEquals("odd note 11", model.item("11")?.text)
         assertEquals(null, model.item("99"))
+    }
+
+    @Test fun aRefreshStartedBeforeDeletionCannotRestoreTheDeletedRow() = runTest(dispatcher) {
+        val data = FakeHistory(4)
+        val model = HistoryViewModel(data, pageSize = 2)
+        model.refresh()
+        advanceUntilIdle()
+        data.readDelay = 100
+        model.refresh()
+        advanceTimeBy(10)
+        model.delete(listOf("1"))
+        advanceUntilIdle()
+        assertEquals(listOf("2", "3"), model.state.value.items.map { it.id })
+        assertFalse(model.state.value.loading)
+    }
+
+    @Test fun anotherExportWaitsUntilTheFirstFileHasBeenHandedOff() = runTest(dispatcher) {
+        val data = FakeHistory(2)
+        val model = HistoryViewModel(data)
+        model.export("csv")
+        model.export("txt")
+        advanceUntilIdle()
+        model.export("json")
+        advanceUntilIdle()
+        assertEquals(listOf("csv"), data.exports)
+        assertEquals("csv", model.state.value.exported?.format)
+        model.exportHandled()
+        model.export("txt")
+        advanceUntilIdle()
+        assertEquals(listOf("csv", "txt"), data.exports)
     }
 
     @Test fun exportHandsTheFileToTheShareSheetOnce() = runTest(dispatcher) {

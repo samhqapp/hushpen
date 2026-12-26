@@ -187,7 +187,7 @@ enum Message {
     },
     Finished {
         run: u64,
-        outcome: Result<Outcome, String>,
+        outcome: Result<Outcome, Stop>,
     },
 }
 
@@ -778,13 +778,14 @@ impl Tuning {
             .map(|models| models.read(cx).effective())
             .unwrap_or_default();
         let prompt = hushpen_core::dictionary::prompt_for_model(&model, &entries);
-        let path = sample_path(&self.storage).with_file_name("candidate.wav");
+        let directory = sample_directory(&self.storage);
         let token = Arc::new(CancelToken::default());
         self.cancel = Some(Arc::clone(&token));
         self.runs += 1;
         let run_id = self.runs;
         let (run, messages) = (Arc::clone(&self.run), self.messages.clone());
         let job = Box::new(move || {
+            let candidate_file = candidate_path(&directory);
             let progress = |done, about| {
                 let _ = messages.unbounded_send(Message::Progress {
                     run: run_id,
@@ -796,10 +797,13 @@ impl Tuning {
                 if token.is_cancelled() {
                     return Err(Stop::Cancelled);
                 }
+                let path = candidate_file
+                    .as_ref()
+                    .map_err(|error| Stop::Failed(error.to_string()))?;
                 let audio = enhance::apply(&sample, candidate.enhance, candidate.gain);
-                write_wav(&path, RATE, &audio).map_err(|error| Stop::Failed(error.to_string()))?;
+                write_wav(path, RATE, &audio).map_err(|error| Stop::Failed(error.to_string()))?;
                 let spec = TranscribeSpec {
-                    wav_path: path.clone(),
+                    wav_path: path.to_path_buf(),
                     language: language.clone(),
                     prompt: prompt.clone(),
                 };
@@ -811,12 +815,6 @@ impl Tuning {
                 }
             };
             let outcome = bench::search(auto, score, progress);
-            let _ = std::fs::remove_file(&path);
-            let outcome = match outcome {
-                Ok(outcome) => Ok(outcome),
-                Err(Stop::Cancelled) => return,
-                Err(Stop::Failed(code)) => Err(code),
-            };
             let _ = messages.unbounded_send(Message::Finished {
                 run: run_id,
                 outcome,
@@ -826,6 +824,7 @@ impl Tuning {
         self.notice = None;
         if let Err(error) = (self.spawn)(job) {
             log::warn!("the audio enhance search could not start: {error}");
+            self.cancel = None;
             self.find = Find::Failed("The test could not start. Try again.".into());
         }
         hook::record_event("enhance", "search start");
@@ -856,7 +855,8 @@ impl Tuning {
                         hook::record_event("enhance", "search done");
                         Find::Results(outcome)
                     }
-                    Err(code) => {
+                    Err(Stop::Cancelled) => Find::Reading,
+                    Err(Stop::Failed(code)) => {
                         log::warn!("{code} the audio enhance search stopped");
                         hook::record_event("enhance", &format!("search failed {code}"));
                         Find::Failed(MODEL_FAILED.into())
@@ -947,14 +947,21 @@ impl Tuning {
     }
 }
 
+// A cancelled worker can still be reading its WAV when the next search starts.
+fn candidate_path(directory: &Path) -> std::io::Result<tempfile::TempPath> {
+    Ok(tempfile::Builder::new()
+        .suffix(".wav")
+        .tempfile_in(directory)?
+        .into_temp_path())
+}
+
+fn sample_directory(storage: &Storage) -> PathBuf {
+    storage.data.root().join("cache").join("enhance")
+}
+
 /// `cache/enhance/sample.wav`: the last take, as the microphone gave it.
 fn sample_path(storage: &Storage) -> PathBuf {
-    storage
-        .data
-        .root()
-        .join("cache")
-        .join("enhance")
-        .join("sample.wav")
+    sample_directory(storage).join("sample.wav")
 }
 
 /// The audio of a file as 16 kHz mono.

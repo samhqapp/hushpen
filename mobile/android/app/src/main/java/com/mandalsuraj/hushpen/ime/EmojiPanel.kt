@@ -236,7 +236,7 @@ internal fun EmojiPanel(board: Board, model: KeyboardViewModel, emoji: EmojiStat
             val places = board.metrics.pad
             Row(Modifier.fillMaxWidth().height(bottom).padding(places?.categories ?: PaddingValues(horizontal = board.metrics.side))) {
                 KeyCell(
-                    board, "Letters", Color.Transparent, weight = if (pad) 1.25f else 1.2f, corner = Alignment.CenterStart.takeIf { pad }, onTap = letters,
+                    board, "Letters", Color.Transparent, weight = if (pad) 1.25f else 1.2f, onTap = letters,
                     track = { touch, id ->
                         board.feedback.key()
                         if (awaitLift(touch, id)) letters()
@@ -248,7 +248,7 @@ internal fun EmojiPanel(board: Board, model: KeyboardViewModel, emoji: EmojiStat
                 }
                 BackspaceKey(board, weight = 1.1f, lead = 0f, bare = true)
                 if (places != null) {
-                    PadTap(board, "Hide keyboard", R.drawable.f7_keyboard_chevron_compact_down, places.hide, Alignment.CenterEnd, Color.Transparent, style.icon) { board.actions.pad(PadKey.Hide) }
+                    PadTap(board, "Hide keyboard", R.drawable.f7_keyboard_chevron_compact_down, places.hide, Color.Transparent, style.icon) { board.actions.pad(PadKey.Hide) }
                 }
             }
         }

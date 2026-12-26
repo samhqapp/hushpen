@@ -95,9 +95,22 @@
   **1.6 s** for 5 seconds of speech on a Galaxy Tab S9 FE, down from **2.2 s**.
 - Speech and text cleanup are faster on Android phones with only two fast cores.
   The slow cores no longer hold up the fast ones.
+- Cohere Transcribe 2 Nano and Nemotron Labs Unified ASR take about 18% less time
+  on an ARM Linux computer with 4 equal cores and no GPU.
 - The iPhone app loads the speech model while you talk, so the text comes sooner.
 - A dictation on Android keeps going when the app restarts its text field, and
   dictated text gets a space before and after it.
+- On the Android keyboard every letter, sign, and icon stands in the middle of
+  its key, on phones and tablets. Keys that type are lighter than the others, and
+  the space bar is empty. The tools are spread evenly over the bar, with the gear
+  at its left end.
+- A finger that lands on the wrong letter of the Android keyboard can slide to
+  the right one. Shift, delete, space, and return each feel a little different.
+- The Android keyboard has no gray handle over the tools anymore. Drag its top
+  edge to change the height, or turn that off with Drag to Resize in Keyboard
+  Settings.
+- The Android keyboard no longer opens too low for its keys, with the bottom row
+  under Android's own buttons, when it is opened for the first time.
 - The Android keyboard says when another app uses the microphone and no sound
   arrives.
 - Android Settings has a dictation language with your recent choices, cleanup

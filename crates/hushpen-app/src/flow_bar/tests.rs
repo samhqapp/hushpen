@@ -1328,6 +1328,27 @@ fn a_shortcut_reading_wakes_the_sleeping_loop_when_it_starts_and_ends(cx: &mut T
 }
 
 #[gpui_kit::test]
+fn a_second_keep_click_cannot_undo_a_new_note(cx: &mut TestAppContext) {
+    let rig = rig(cx, &["base"], "base");
+    let inserter = FakeInserter::pasted_into("Mail", Chord::CtrlV);
+    attach_inserter(cx, &rig, &inserter);
+    let bar = bar_on(cx, rig);
+    dictate(cx, &bar, outcome_text("Take a note buy milk.", "en"));
+    bar.rig.controller.read_with(cx, |controller, _| {
+        assert_eq!(controller.note_ask(), Some(Ask::KeepNote));
+    });
+    bar.bar.update(cx, |bar, cx| {
+        bar.answer(Ask::KeepNote, true, cx);
+        bar.answer(Ask::KeepNote, true, cx);
+    });
+    let notes = || hushpen_store::note::list(&bar.rig.storage.database, "", 50).unwrap();
+    assert_eq!(notes().len(), 1);
+    bar.bar
+        .update(cx, |bar, cx| bar.answer(Ask::NoteKept, true, cx));
+    assert!(notes().is_empty());
+}
+
+#[gpui_kit::test]
 fn a_saved_note_says_so_and_can_be_typed_instead(cx: &mut TestAppContext) {
     let rig = rig(cx, &["base"], "base");
     let inserter = FakeInserter::pasted_into("Mail", Chord::CtrlV);

@@ -226,13 +226,18 @@ fn read_hostname(command: Command, cancelled: &AtomicBool) -> io::Result<String>
         .ok_or_else(|| invalid("The SSH config returned no hostname."))
 }
 
-fn read_output(mut command: Command, cancelled: &AtomicBool) -> io::Result<String> {
+fn check_cancelled(cancelled: &AtomicBool) -> io::Result<()> {
     if cancelled.load(Ordering::Acquire) {
         return Err(io::Error::new(
             io::ErrorKind::Interrupted,
             "Server setup was cancelled.",
         ));
     }
+    Ok(())
+}
+
+fn read_output(mut command: Command, cancelled: &AtomicBool) -> io::Result<String> {
+    check_cancelled(cancelled)?;
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -291,6 +296,31 @@ fn read_output(mut command: Command, cancelled: &AtomicBool) -> io::Result<Strin
     Ok(output)
 }
 
+fn read_steps(stdout: impl Read, sender: mpsc::Sender<String>) -> io::Result<()> {
+    // Count the wire bytes, including line endings. A truncated stream could
+    // hide a second offer or make a partial last line look complete.
+    let mut input = io::BufReader::new(stdout).take(65_537);
+    loop {
+        let mut line = String::new();
+        if input.read_line(&mut line)? == 0 {
+            break;
+        }
+        if input.limit() == 0 {
+            return Err(io::Error::other("The server returned too much output."));
+        }
+        if line.ends_with('\n') {
+            line.pop();
+            if line.ends_with('\r') {
+                line.pop();
+            }
+        }
+        if sender.send(line).is_err() {
+            break;
+        }
+    }
+    Ok(())
+}
+
 /// No password, host-key, or keyboard-interactive prompt is allowed.
 pub fn setup(
     host: &str,
@@ -298,12 +328,7 @@ pub fn setup(
     cancelled: &AtomicBool,
     mut progress: impl FnMut(Step),
 ) -> io::Result<String> {
-    if cancelled.load(Ordering::Acquire) {
-        return Err(io::Error::new(
-            io::ErrorKind::Interrupted,
-            "Server setup was cancelled.",
-        ));
-    }
+    check_cancelled(cancelled)?;
     if !valid_host(host) {
         return Err(invalid("Choose a host from your SSH config."));
     }
@@ -313,6 +338,7 @@ pub fn setup(
         Source::Release { .. } => Stdio::null(),
     };
     progress(Step::Connecting);
+    check_cancelled(cancelled)?;
     let mut command = Command::new("ssh");
     #[cfg(unix)]
     {
@@ -354,20 +380,7 @@ pub fn setup(
         .take()
         .ok_or_else(|| io::Error::other("SSH errors are unavailable."))?;
     let (sender, receiver) = mpsc::channel();
-    let output = std::thread::spawn(move || {
-        let mut total = 0;
-        for line in io::BufReader::new(stdout).take(65_537).lines() {
-            let line = line?;
-            total += line.len();
-            if total > 65_536 {
-                return Err(io::Error::other("The server returned too much output."));
-            }
-            if sender.send(line).is_err() {
-                break;
-            }
-        }
-        Ok(())
-    });
+    let output = std::thread::spawn(move || read_steps(stdout, sender));
     let errors = std::thread::spawn(move || {
         let mut bytes = Vec::new();
         let mut stderr = stderr;
@@ -413,6 +426,7 @@ pub fn setup(
     while !output.is_finished() || !errors.is_finished() {
         if Instant::now() >= deadline || cancelled.load(Ordering::Acquire) {
             terminate(&mut child);
+            check_cancelled(cancelled)?;
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "SSH output did not close.",
@@ -431,6 +445,7 @@ pub fn setup(
             receive(&line, &mut progress, &mut pairing)?;
         }
     }
+    check_cancelled(cancelled)?;
     if let Some(problem) = failure {
         return Err(problem);
     }
@@ -897,6 +912,32 @@ mod tests {
         command.args(["-c", "head -c 65537 /dev/zero"]);
         let problem = read_hostname(command, &AtomicBool::new(false)).unwrap_err();
         assert_eq!(problem.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn setup_counts_line_endings_toward_the_output_limit() {
+        let (sender, receiver) = mpsc::channel();
+        let at_limit = format!("{}\r\n", "x".repeat(65_534));
+        read_steps(at_limit.as_bytes(), sender.clone()).unwrap();
+        assert_eq!(receiver.try_recv().unwrap().len(), 65_534);
+        let over = format!("{at_limit}{{}}\n");
+        assert!(read_steps(over.as_bytes(), sender).is_err());
+        assert_eq!(receiver.try_iter().count(), 1);
+    }
+
+    #[test]
+    fn cancelling_at_the_connecting_step_stops_setup() {
+        let cancelled = AtomicBool::new(false);
+        let problem = setup(
+            "office",
+            &Source::Release {
+                version: "2.3.0".into(),
+            },
+            &cancelled,
+            |_| cancelled.store(true, Ordering::Release),
+        )
+        .unwrap_err();
+        assert_eq!(problem.kind(), io::ErrorKind::Interrupted);
     }
 
     #[test]

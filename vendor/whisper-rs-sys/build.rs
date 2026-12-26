@@ -350,6 +350,10 @@ fn main() {
         && env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux")
     {
         config.define("GGML_CPU_ARM_ARCH", "armv8.2-a+dotprod+fp16");
+        // Blocked matrix code: Q8_0 models take about 18% less time on 4 equal Neoverse N1 cores.
+        // shortcut: not measured on fast and slow cores, turn it off if they get slower.
+        println!("cargo:rerun-if-env-changed=GGML_LLAMAFILE");
+        config.define("GGML_LLAMAFILE", "ON");
     }
 
     // Allow passing any WHISPER or CMAKE compile flags

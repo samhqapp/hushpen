@@ -44,6 +44,7 @@ class HistoryViewModel(private val data: HistoryData, private val pageSize: Int 
     private val mutableState = MutableStateFlow(HistoryState())
     val state: StateFlow<HistoryState> = mutableState
     private var loadJob: Job? = null
+    private var exportJob: Job? = null
 
     fun refresh() {
         mutableState.update { it.copy(notice = null) }
@@ -101,7 +102,10 @@ class HistoryViewModel(private val data: HistoryData, private val pageSize: Int 
         viewModelScope.launch {
             attempt {
                 data.deleteHistory(ids.toList())
+                val keep = mutableState.value.items.size
                 mutableState.update { state -> state.copy(items = state.items.filterNot { it.id in ids }, selecting = false, selected = emptySet()) }
+                // A pending page may still contain deleted rows or use an offset from before the deletion.
+                if (loadJob?.isActive == true) reload(delayMs = 0, keep = keep)
             }
         }
     }
@@ -115,10 +119,14 @@ class HistoryViewModel(private val data: HistoryData, private val pageSize: Int 
         return found
     }
 
-    fun export(format: String) = viewModelScope.launch {
-        attempt {
-            val file = data.exportHistory(format)
-            mutableState.update { it.copy(exported = Exported(file, format)) }
+    fun export(format: String) {
+        // Each export clears the shared directory. Keep the current file until the share sheet opens.
+        if (exportJob?.isActive == true || mutableState.value.exported != null) return
+        exportJob = viewModelScope.launch {
+            attempt {
+                val file = data.exportHistory(format)
+                mutableState.update { it.copy(exported = Exported(file, format)) }
+            }
         }
     }
 

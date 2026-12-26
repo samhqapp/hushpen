@@ -43,6 +43,7 @@ import com.mandalsuraj.hushpen.core.validCleanupPrompt
 import com.mandalsuraj.hushpen.data.AudioDecoder
 import com.mandalsuraj.hushpen.data.OnlineStore
 import com.mandalsuraj.hushpen.data.PcmPlayer
+import com.mandalsuraj.hushpen.data.PlaybackSession
 import com.mandalsuraj.hushpen.data.PresetStore
 import com.mandalsuraj.hushpen.data.ReadAloudPrefs
 import com.mandalsuraj.hushpen.data.RemotePrefs
@@ -95,8 +96,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
-
-data class DownloadState(val modelId: String? = null, val done: ULong = 0u, val total: ULong = 0u, val verifying: Boolean = false)
 
 /** [bytes] is what the download takes. It is 0 until the app has looked. */
 data class SpeakerModel(val ready: Boolean = false, val bytes: Long = 0) {
@@ -151,7 +150,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     private val mutableLabels = MutableStateFlow(SpeakerModel())
     /** The models that label the speakers of a meeting. */
     val speakerLabels: StateFlow<SpeakerModel> = mutableLabels
-    @Volatile private var player: PcmPlayer? = null
+    private val playback = PlaybackSession()
     private val onlineStore = OnlineStore(context.getSharedPreferences("online", Context.MODE_PRIVATE))
     private val scanner by lazy { StorageScanner(context.filesDir, context.cacheDir, dataDir) }
     private val cleaning = AtomicInteger()
@@ -180,7 +179,8 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     override val words: StateFlow<List<DictionaryEntry>> = mutableWords
     @Volatile var totalMemory: ULong = 0u
         private set
-    private val mutableDownload = MutableStateFlow(DownloadState())
+    private val downloadFiles = DownloadFiles()
+    private val mutableDownload = downloadFiles.progress
     override val download: StateFlow<DownloadState> = mutableDownload
     private val mutableSystemAvailable = MutableStateFlow(false)
     override val systemAvailable: StateFlow<Boolean> = mutableSystemAvailable
@@ -232,9 +232,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     override suspend fun download(id: String) = withContext(Dispatchers.IO) {
         initialize()
-        check(mutableDownload.compareAndSet(DownloadState(), DownloadState(modelId = id))) {
-            "A model download is already running."
-        }
+        downloadFiles.begin(id)
         if (id == SPEAKER_LABELS) return@withContext try {
             labeler.download(reporting(id))
             readSpeakerModel()
@@ -836,6 +834,10 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     suspend fun deleteStorage(ids: List<String>) = withContext(Dispatchers.IO) {
         initialize()
+        downloadFiles.delete(ids) { deleteItems(ids) }
+    }
+
+    private suspend fun deleteItems(ids: List<String>) {
         ids.forEach { id ->
             runCatching {
                 when {
@@ -863,7 +865,6 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     override suspend fun delete(id: String) = deleteStorage(listOf(StorageScanner.ModelPrefix + id))
 
     private suspend fun deleteModel(id: String) {
-        if (mutableDownload.value.modelId == id) return
         if (id == mutableSelectedCleanup.value) {
             if (cleaning.get() > 0) return
             if (localHolder.isInitialized()) local.unload()
@@ -948,7 +949,8 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     /** The voices cannot change while one of them speaks, and a stop takes a moment. */
     private suspend fun endSpeaking() {
         stopSpeaking()
-        withTimeoutOrNull(5_000) { while (player != null) delay(50) }
+        withTimeoutOrNull(5_000) { while (playback.busy) delay(50) }
+        check(!playback.busy) { "Read aloud is still stopping. Try again in a moment." }
     }
 
     suspend fun voiceChoices(modelId: String): List<VoiceChoice> = withContext(Dispatchers.IO) { speaker.voices(modelId) }
@@ -965,7 +967,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     suspend fun deleteVoice(id: String) = withContext(Dispatchers.IO) {
         try {
-            speaker.delete(id)
+            downloadFiles.delete(listOf(StorageScanner.VoicePrefix + id)) { speaker.delete(id) }
         } finally {
             readVoices()
         }
@@ -977,24 +979,23 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     val voiceHeard: StateFlow<Boolean> = mutableHeard
 
     suspend fun speak(text: String, prefs: ReadAloudPrefs = mutableReadAloud.value): Unit = withContext(Dispatchers.IO) {
-        check(player == null) { "Read aloud is already speaking." }
         val scope = this
         val output = PcmPlayer({ mutableHeard.value = true }) { scope.isActive }
-        player = output
-        try {
-            speaker.speak(prefs.model, text, prefs.voice.ifEmpty { null }, prefs.speed, output)
-            output.finish()
-        } finally {
-            output.release()
-            mutableHeard.value = false
-            player = null
+        playback.play(stop = {
+            output.stop()
+            if (speakerHolder.isInitialized()) speaker.stop()
+        }) {
+            try {
+                speaker.speak(prefs.model, text, prefs.voice.ifEmpty { null }, prefs.speed, output)
+                output.finish()
+            } finally {
+                output.release()
+                mutableHeard.value = false
+            }
         }
     }
 
-    fun stopSpeaking() {
-        if (speakerHolder.isInitialized()) speaker.stop()
-        player?.stop()
-    }
+    fun stopSpeaking() = playback.stop()
 
     private companion object {
         const val NO_MODEL = "Download a speech model first."

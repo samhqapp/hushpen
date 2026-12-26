@@ -127,19 +127,19 @@ internal fun BoardBar(
         passed = event
     }
     Row(
-        Modifier.fillMaxWidth().height(board.metrics.barHeight).padding(horizontal = board.metrics.edge),
+        Modifier.fillMaxWidth().height(board.metrics.barRoom).padding(top = board.metrics.barTop, bottom = board.metrics.barFoot).padding(horizontal = board.metrics.edge),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Pages(opening, strip(state, event != passed, search != null), fadeIn(tween(180, 100)), fadeOut(tween(150)), Modifier.weight(1f).fillMaxHeight()) { shown ->
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 when (shown) {
                     Strip.Tools, Strip.Search -> {
-                        if (shown == Strip.Search) search?.invoke(this)
-                        else ToolStrip(state, model, board, drag, prefs.pins, panel, run, Modifier.weight(1f).fillMaxHeight())
                         BarButton(
                             board, if (panel == Panel.Quick) R.drawable.f7_gear_alt_fill else R.drawable.f7_gear_alt, "Keyboard settings",
                             on = panel == Panel.Quick, onClick = quick,
                         )
+                        if (shown == Strip.Search) search?.invoke(this)
+                        else ToolStrip(state, model, board, drag, prefs.pins, panel, run, Modifier.weight(1f).padding(start = 8.dp).fillMaxHeight())
                     }
                     Strip.Words -> state.words.forEach { word ->
                         Box(
@@ -358,7 +358,7 @@ internal fun voiceLook(state: KeyboardState, style: KeyboardStyle) = when {
 private fun VoiceMark(look: VoiceLook, pressed: Boolean, style: KeyboardStyle, size: Dp) {
     val color by animateColorAsState(look.ink, tween(250), label = "ink")
     val ink = if (pressed && look.on) style.label else color
-    Crossfade(look.glyph, Modifier.ink(R.drawable.f7_mic_fill).shimmer(look.loading, style.shimmer), tween(150), label = "voice") { glyph ->
+    Crossfade(look.glyph, Modifier.shimmer(look.loading, style.shimmer), tween(150), label = "voice") { glyph ->
         Box(Modifier.size(size), contentAlignment = Alignment.Center) {
             when (glyph) {
                 VoiceGlyph.Mic -> Icon(painterResource(R.drawable.f7_mic_fill), contentDescription = null, tint = ink, modifier = Modifier.size(size))
@@ -370,7 +370,7 @@ private fun VoiceMark(look: VoiceLook, pressed: Boolean, style: KeyboardStyle, s
 }
 
 @Composable
-private fun VoicePill(state: KeyboardState, micMode: MicMode, model: KeyboardViewModel, board: Board) {
+private fun VoicePill(state: KeyboardState, micMode: MicMode, model: KeyModel, board: Board) {
     val style = board.style
     val look = voiceLook(state, style)
     val phase by rememberUpdatedState(state.phase)
@@ -380,7 +380,7 @@ private fun VoicePill(state: KeyboardState, micMode: MicMode, model: KeyboardVie
     val fill by animateColorAsState(if (look.on) style.action else style.key, tween(250), label = "fill")
     Box(
         Modifier
-            .width(66.dp)
+            .width(56.dp)
             .fillMaxHeight()
             .onGloballyPositioned { touch.cell = it.boundsInRoot() }
             .semantics {
@@ -411,7 +411,7 @@ private fun VoicePill(state: KeyboardState, micMode: MicMode, model: KeyboardVie
     ) {
         Box(
             Modifier
-                .size(62.dp, 34.dp)
+                .size(52.dp, 34.dp)
                 .background(if (!pressed) fill else if (look.on) style.key else style.functionPressed, CircleShape),
             contentAlignment = Alignment.Center,
         ) { VoiceMark(look, pressed, style, 22.dp) }
@@ -420,19 +420,18 @@ private fun VoicePill(state: KeyboardState, micMode: MicMode, model: KeyboardVie
 
 /** Voice beside the space bar. */
 @Composable
-internal fun RowScope.VoiceKey(board: Board, model: KeyboardViewModel, state: KeyboardState, micMode: MicMode, weight: Float) {
+internal fun RowScope.VoiceKey(board: Board, model: KeyModel, state: KeyboardState, micMode: MicMode, weight: Float) {
     val style = board.style
     val look = voiceLook(state, style)
     val phase by rememberUpdatedState(state.phase)
     val mode by rememberUpdatedState(micMode)
-    val fill by animateColorAsState(if (look.on) style.action else style.key, tween(250), label = "fill")
+    val fill by animateColorAsState(if (look.on) style.action else style.function, tween(250), label = "fill")
     KeyCell(
         board,
         "Voice key",
         fill,
         if (look.on) style.key else style.functionPressed,
         weight = weight,
-        corner = Alignment.BottomStart.takeIf { board.metrics.pad != null },
         state = voiceState(state),
         enabled = state.phase == "listening" || canStart(state.phase),
         onTap = if (state.phase == "listening") model::finish else model::toggle,
@@ -442,10 +441,10 @@ internal fun RowScope.VoiceKey(board: Board, model: KeyboardViewModel, state: Ke
 
 private fun canStart(phase: String) = phase !in FlowPhases || phase == "cancelled"
 
-private suspend fun AwaitPointerEventScope.trackVoice(board: Board, model: KeyboardViewModel, phase: String, mode: MicMode, touch: KeyTouch, id: PointerId) {
+private suspend fun AwaitPointerEventScope.trackVoice(board: Board, model: KeyModel, phase: String, mode: MicMode, touch: KeyTouch, id: PointerId) {
     if (phase != "listening" && !canStart(phase)) return awaitRelease(id)
     board.flush()
-    board.feedback.key()
+    board.feedback.modifier()
     if (phase == "listening") {
         if (awaitLift(touch, id)) model.finish()
         return

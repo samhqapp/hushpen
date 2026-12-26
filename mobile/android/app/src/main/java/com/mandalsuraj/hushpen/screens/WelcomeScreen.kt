@@ -56,21 +56,6 @@ import com.mandalsuraj.hushpen.ui.edgeFade
 import com.mandalsuraj.hushpen.ui.readable
 import com.mandalsuraj.hushpen.ui.tap
 
-/** The steps of the first launch, in their order. */
-enum class SetupStep { Microphone, TurnOn, Switch, Model, TryIt }
-
-/** The first step that is neither done nor skipped. A speech model that is still loading does not hold anyone up. */
-internal fun nextStep(setup: OnboardingState, modelReady: Boolean, modelLoading: Boolean, skipped: Set<SetupStep>): SetupStep = SetupStep.entries.first { step ->
-    step !in skipped && !when (step) {
-        SetupStep.Microphone -> setup.microphoneGranted
-        SetupStep.TurnOn -> setup.keyboardEnabled
-        // A keyboard that is off cannot be switched to.
-        SetupStep.Switch -> setup.keyboardSelected || !setup.keyboardEnabled
-        SetupStep.Model -> modelReady || modelLoading
-        SetupStep.TryIt -> false
-    }
-}
-
 /**
  * The first launch: one thing at a time, each with its reason, and each can wait. What Android already allows is not
  * asked for. It ends with the first words that the person put into a field.
@@ -90,12 +75,13 @@ fun WelcomeScreen(onboarding: OnboardingViewModel, models: ModelsViewModel, acti
     val ready = model?.status == ModelStatus.READY
     val loading = model != null && status.failureFor(model.id) == null && (download.modelId == model.id || status.modelId == model.id || model.id in status.queued)
     val step = nextStep(setup, ready, loading, skipped.toSet())
-    val skip = { skipped = skipped + step }
 
     Column(Modifier.fillMaxSize().background(ios.page).safeDrawingPadding().testTag("welcome"), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.widthIn(max = 520.dp).fillMaxSize().padding(horizontal = 24.dp)) {
             Progress(step.ordinal, SetupStep.entries.size)
             AnimatedContent(step, Modifier.weight(1f).fillMaxWidth(), { fadeIn(tween(220, 90)) togetherWith fadeOut(tween(90)) }, label = "step") { shown ->
+                // During a transition the outgoing page can still receive a tap.
+                val skip = { if (shown == step && shown !in skipped) skipped = skipped + shown }
                 when (shown) {
                     SetupStep.Microphone -> Step(R.drawable.f7_mic_fill, "Allow the Microphone", "Hushpen turns your speech into text. It listens only while you dictate or record.", "Allow Microphone", actions.allowMicrophone, skip)
                     SetupStep.TurnOn -> Step(R.drawable.f7_keyboard, "Turn On the Keyboard", "Switch on Hushpen in Android's keyboard list, then come back. It works in every app.", "Open Keyboard List", actions.turnOnKeyboard, skip)

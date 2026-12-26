@@ -19,6 +19,11 @@ class SetupStepTest {
         assertEquals(SetupStep.TryIt, step(microphone = true, enabled = true, selected = true, loading = true))
     }
 
+    @Test fun aLateSkipCannotRemoveTheLastStep() {
+        assertEquals(SetupStep.TryIt, nextStep(OnboardingState(), false, false, SetupStep.entries.toSet()))
+        assertEquals(SetupStep.Model, step(true, true, true, false, false, SetupStep.TryIt))
+    }
+
     @Test fun aKeyboardThatStaysOffIsNotSwitchedTo() {
         assertEquals(SetupStep.Model, step(true, false, false, false, false, SetupStep.TurnOn))
     }

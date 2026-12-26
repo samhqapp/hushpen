@@ -2,7 +2,7 @@
 //! while the sheet is open, with Load, Unload, and Load before you speak. Each request is one
 //! connection on a thread of its own, so a 120 s load never blocks the window.
 
-use super::{Devices, Sheet};
+use super::{Devices, LatestRequest, Sheet};
 use crate::hook;
 use crate::remote_models::Server;
 use futures::channel::oneshot;
@@ -30,12 +30,23 @@ pub struct Memory {
     /// A Run on or Threads change runs until the server has its models back.
     pub options_pending: bool,
     pub options_failed: Option<String>,
-    /// Cancel stopped the load of this part, so its failed answer is no error.
-    cancelled: Option<Part>,
+    action: LatestRequest,
+    keep: LatestRequest,
+    options: LatestRequest,
+    revision: u64,
     poll: Option<Task<()>>,
 }
 
 impl Memory {
+    fn begin(&mut self, request: &ModelsRequest) -> std::rc::Weak<()> {
+        match request {
+            ModelsRequest::Options { .. } => self.options.begin(),
+            ModelsRequest::Keep { .. } => self.keep.begin(),
+            // Cancel supersedes the load, even if the load answers first.
+            _ => self.action.begin(),
+        }
+    }
+
     fn update_status(&mut self, mut status: HostStatus) {
         if self.options_pending
             && let Some(current) = &self.status
@@ -58,15 +69,20 @@ impl Devices {
         };
         self.memory.poll = Some(cx.spawn(async move |this, cx| {
             loop {
-                let Ok(Some(server)) = this.update(cx, |devices, _| {
+                let Ok(Some((server, revision))) = this.update(cx, |devices, _| {
                     let open = matches!(&devices.sheet, Some(Sheet::Detail(open)) if *open == id);
-                    open.then(|| Server::of(&devices.storage, &id))
+                    open.then(|| (Server::of(&devices.storage, &id), devices.memory.revision))
                 }) else {
                     break;
                 };
                 let reply = ask(server, ModelsRequest::Status).await;
                 if this
-                    .update(cx, |devices, cx| devices.read_memory(&id, reply, cx))
+                    .update(cx, |devices, cx| {
+                        // An action may have returned newer status during this poll.
+                        if devices.memory.revision == revision {
+                            devices.read_memory(&id, reply, cx);
+                        }
+                    })
                     .is_err()
                 {
                     break;
@@ -115,7 +131,6 @@ impl Devices {
             ModelsRequest::Unload { part }
         };
         self.memory.pending = Some((part, load));
-        self.memory.cancelled = None;
         hook::record_event("devices", &format!("memory {part:?} load={load}"));
         self.send(id, request, cx);
     }
@@ -124,7 +139,6 @@ impl Devices {
     /// had before.
     pub fn memory_cancel(&mut self, id: &str, part: Part, cx: &mut Context<Self>) {
         self.memory.pending = Some((part, false));
-        self.memory.cancelled = Some(part);
         self.send(id, ModelsRequest::Cancel { part }, cx);
     }
 
@@ -209,30 +223,28 @@ impl Devices {
     fn send(&mut self, id: &str, request: ModelsRequest, cx: &mut Context<Self>) {
         let server = Server::of(&self.storage, id);
         let options = matches!(request, ModelsRequest::Options { .. });
+        let keep = matches!(request, ModelsRequest::Keep { .. });
+        let current = self.memory.begin(&request);
         let id = id.to_owned();
-        let load = match &request {
-            ModelsRequest::Load { part, .. } => Some(*part),
-            _ => None,
-        };
         if !options {
             self.memory.failed = None;
         }
         cx.spawn(async move |this, cx| {
             let reply = ask(server, request).await;
             let _ = this.update(cx, |devices, cx| {
-                if devices.memory.device != id {
+                if devices.memory.device != id || current.upgrade().is_none() {
                     return;
                 }
                 if options {
                     devices.memory.options_pending = false;
-                } else {
+                } else if !keep {
                     devices.memory.pending = None;
                 }
-                let cancelled = load.is_some() && devices.memory.cancelled.take() == load;
                 match reply {
-                    Ok(ModelsReply::Status { .. }) => devices.read_memory(&id, reply, cx),
-                    // A cancelled load answers with a failure that is no error.
-                    _ if cancelled => cx.notify(),
+                    Ok(ModelsReply::Status { .. }) => {
+                        devices.memory.revision += 1;
+                        devices.read_memory(&id, reply, cx);
+                    }
                     Ok(ModelsReply::Failed { detail: error }) | Err(error) => {
                         if options {
                             devices.memory.options_failed = Some(error);
@@ -248,6 +260,32 @@ impl Devices {
         .detach();
         cx.notify();
     }
+}
+
+#[test]
+fn cancel_and_retry_supersede_only_their_own_replies() {
+    let mut memory = Memory::default();
+    let part = Part::Speech;
+    let load = ModelsRequest::Load {
+        part,
+        file: "speech.bin".into(),
+        force: true,
+    };
+    let first = memory.begin(&load);
+    let cancel = memory.begin(&ModelsRequest::Cancel { part });
+    assert!(first.upgrade().is_none());
+    let keep = memory.begin(&ModelsRequest::Keep {
+        on: false,
+        speech: None,
+    });
+    assert!(cancel.upgrade().is_some());
+    let retry = memory.begin(&load);
+    assert!(cancel.upgrade().is_none());
+    assert!(keep.upgrade().is_some());
+    assert!(retry.upgrade().is_some());
+    drop(memory);
+    assert!(retry.upgrade().is_none());
+    assert!(keep.upgrade().is_none());
 }
 
 #[test]

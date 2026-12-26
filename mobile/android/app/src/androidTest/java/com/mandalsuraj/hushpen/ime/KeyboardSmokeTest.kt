@@ -855,14 +855,15 @@ class KeyboardSmokeTest {
         fun pins() = app.repository.keyboardPrefs.value.pins
         openEditor().use {
             click("Keyboard settings")
-            val bar = center(reveal("Keyboard settings")).let { PointF(it.x - 300, it.y) }
+            val bar = center(reveal("Keyboard settings")).let { PointF(it.x + 300, it.y) }
             drag(center(reveal("Clipboard")), bar, MotionEvent.ACTION_CANCEL)
             SystemClock.sleep(500)
             assertTrue("A cancelled drag must not pin.", pins().isEmpty())
             drag(center(reveal("Clipboard")), bar)
             waitFor("Clipboard on the bar") { pins() == listOf(ToolbarItem.Clipboard) }
             // A tool whose name no row of the quick settings has.
-            drag(center(reveal("Paste Last Dictation")), PointF(center(reveal("Clipboard")).x, bar.y), hold = 0)
+            val clipboard = Rect().also(reveal("Clipboard")::getBoundsInScreen)
+            drag(center(reveal("Paste Last Dictation")), PointF(clipboard.left + 4f, bar.y), hold = 0)
             waitFor("Paste Last in front, without a hold") { pins() == listOf(ToolbarItem.PasteLast, ToolbarItem.Clipboard) }
             click("Keyboard settings")
             drag(center(reveal("Paste Last Dictation")), center(reveal("g")), MotionEvent.ACTION_CANCEL)
