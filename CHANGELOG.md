@@ -57,7 +57,9 @@
 - **Voice notes and meetings on phones.** The Android, iPhone, and iPad apps have
   a Notes tab. Record a thought or a meeting of up to two hours, and the device
   turns it into text. After one more download, a meeting shows who said what:
-  109 MB on Android, 22 MB on iPhone and iPad.
+  109 MB on Android, 22 MB on iPhone and iPad. On Android you can pause a
+  recording, also from its notification, and Hushpen goes on transcribing while
+  you use another app.
 - **Notes from what you dictate.** The phone apps notice English dictations such
   as "Remind me to call Priya". iPhone and iPad keep them in Notes. Android asks
   you first.
