@@ -86,10 +86,10 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 if type == .began {
-                    let active = timer != nil && !paused
-                    if interrupted.began(active: active) { pauseTake() }
-                } else if type == .ended, interrupted.ended(shouldResume: options.contains(.shouldResume)) {
-                    resume()
+                    let active = self.timer != nil && !self.paused
+                    if self.interrupted.began(active: active) { self.pauseTake() }
+                } else if type == .ended, self.interrupted.ended(shouldResume: options.contains(.shouldResume)) {
+                    self.resume()
                 }
             }
         }

@@ -395,7 +395,7 @@ final class AppTests: XCTestCase {
     }
 
     func testFailedReconnectClassifiesTheOpenTakeExactlyOnce() throws {
-        for (duration, expected) in [(0.6, "finish"), (0.5, "fail"), (0, "lost")] {
+        for (duration, expected) in [(0.6, "finish"), (0.5, "fail"), (0.0, "lost")] {
             let tap = MicrophoneTap()
             let mic = Microphone(tap: tap)
             var events: [String] = []
@@ -404,9 +404,10 @@ final class AppTests: XCTestCase {
             mic.lost = { events.append("lost") }
             if duration > 0 {
                 try tap.begin(url: folder.appendingPathComponent("\(expected).wav"), longest: 60)
-                tap.receive(try tone(rate: 16_000, channels: 1, seconds: duration))
+                tap.receive(try tone(rate: 16_000, channels: 1, seconds: duration / 2))
                 mic.restoreInput {}
                 XCTAssertTrue(tap.recording)
+                tap.receive(try tone(rate: 16_000, channels: 1, seconds: duration / 2))
                 XCTAssertEqual(tap.seconds, duration, accuracy: 0.001)
             }
             mic.restoreInput { throw CocoaError(.fileReadUnknown) }
