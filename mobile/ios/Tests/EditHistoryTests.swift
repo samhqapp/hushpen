@@ -2,6 +2,41 @@ import XCTest
 @testable import Hushpen
 
 final class EditHistoryTests: XCTestCase {
+    func testBudgetCountsBothSidesAcrossUndoAndRedo() {
+        var history = EditHistory()
+        let selection = String(repeating: "é", count: EditHistory.byteLimit / 8)
+        for index in 0..<100 { history.record(added: "x\(index)", removed: selection) }
+        XCTAssertEqual(history.undoStack.map(\.added), ["x97", "x98", "x99"])
+        let bytes = 3 * (selection.utf8.count + 3)
+        _ = history.takeUndo()
+        XCTAssertEqual(history.retainedBytes, bytes)
+        _ = history.takeRedo()
+        XCTAssertEqual(history.retainedBytes, bytes)
+        history.discardLast(added: "x99")
+        _ = history.takeUndo()
+        history.record(added: "x", removed: "")
+        XCTAssertEqual(history.retainedBytes, selection.utf8.count + 4)
+        history.clear()
+        XCTAssertEqual(history.retainedBytes, 0)
+    }
+
+    func testAnOversizedEditInvalidatesBothStacksAndMergesStayBounded() {
+        var history = EditHistory()
+        let full = String(repeating: "é", count: EditHistory.byteLimit / 2)
+        history.record(added: "", removed: full)
+        history.record(added: "", removed: "a")
+        XCTAssertEqual(history.undoStack, [TextEdit(added: "", removed: "a")])
+        history.record(added: full, removed: "")
+        history.record(added: "b", removed: "")
+        XCTAssertEqual(history.undoStack, [TextEdit(added: "b", removed: "")])
+        history.record(added: " ", removed: "")
+        _ = history.takeUndo()
+        history.record(added: "c", removed: full)
+        XCTAssertFalse(history.canUndo)
+        XCTAssertFalse(history.canRedo)
+        XCTAssertEqual(history.retainedBytes, 0)
+    }
+
     private func typing(_ text: String, into history: inout EditHistory) {
         for character in text { history.record(added: String(character), removed: "") }
     }

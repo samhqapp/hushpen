@@ -4,6 +4,8 @@ import Foundation
 struct TextEdit: Equatable {
     var added: String
     var removed: String
+
+    var bytes: Int { added.utf8.count + removed.utf8.count }
 }
 
 /// The keyboard's own recent edits (typed text and inserted dictation), for the Undo and Redo buttons.
@@ -11,9 +13,11 @@ struct TextEdit: Equatable {
 /// still sits behind the edit before it applies one.
 struct EditHistory {
     static let limit = 200
+    static let byteLimit = 1_048_576
 
     private(set) var undoStack: [TextEdit] = []
     private(set) var redoStack: [TextEdit] = []
+    private(set) var retainedBytes = 0
     /// The text field these edits belong to (`documentIdentifier`).
     private(set) var document: UUID?
 
@@ -26,7 +30,21 @@ struct EditHistory {
     /// A space, a return, or dictation always starts its own step.
     mutating func record(added: String, removed: String, joining: Bool = true) {
         guard !added.isEmpty || !removed.isEmpty else { return }
+        let edit = TextEdit(added: added, removed: removed)
+        // A skipped replacement changes the cursor context of everything before it.
+        guard edit.bytes <= Self.byteLimit else {
+            undoStack.removeAll()
+            redoStack.removeAll()
+            retainedBytes = 0
+            return
+        }
+        for old in redoStack { retainedBytes -= old.bytes }
         redoStack.removeAll()
+        // Evict before either concatenation, even if the last run itself no longer fits.
+        while retainedBytes > Self.byteLimit - edit.bytes {
+            retainedBytes -= undoStack.removeFirst().bytes
+        }
+        retainedBytes += edit.bytes
         if joining, let top = undoStack.last {
             if top.removed.isEmpty, removed.isEmpty, !Self.isBlank(added), !Self.isBlank(top.added) {
                 undoStack[undoStack.count - 1].added += added
@@ -38,8 +56,8 @@ struct EditHistory {
                 return
             }
         }
-        undoStack.append(TextEdit(added: added, removed: removed))
-        if undoStack.count > Self.limit { undoStack.removeFirst(undoStack.count - Self.limit) }
+        undoStack.append(edit)
+        if undoStack.count > Self.limit { retainedBytes -= undoStack.removeFirst().bytes }
     }
 
     /// Takes the newest edit off the undo stack and keeps it for Redo.
@@ -57,12 +75,13 @@ struct EditHistory {
 
     /// Forgets the newest edit when something else already reverted it (the Undo button of a dictation).
     mutating func discardLast(added: String) {
-        if undoStack.last?.added == added { undoStack.removeLast() }
+        if undoStack.last?.added == added { retainedBytes -= undoStack.removeLast().bytes }
     }
 
     mutating func clear() {
         undoStack.removeAll()
         redoStack.removeAll()
+        retainedBytes = 0
         document = nil
     }
 
