@@ -463,7 +463,7 @@ mod tests {
         assert!(b.sync_cursor(source.clone()).unwrap().is_none());
         assert_eq!(b.sync_apply(key.clone(), page.clone()).unwrap(), 2);
         assert_eq!(b.sync_apply(key.clone(), page).unwrap(), 0);
-        assert_eq!(b.sync_notes().unwrap(), [note.clone()]);
+        assert_eq!(b.sync_notes().unwrap(), std::slice::from_ref(&note));
         assert_eq!(b.last_text().unwrap().as_deref(), Some("phone dictation"));
         let edit = SyncNote {
             title: "edited".into(),

@@ -4,6 +4,7 @@
 pub mod crash;
 pub mod devices;
 pub mod endpoint;
+pub mod sync;
 pub mod tunnel;
 #[cfg(test)]
 use hushpen_store::net::test_server;

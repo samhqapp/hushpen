@@ -14,7 +14,7 @@ use std::time::Duration;
 fn worker(kind: WorkerKind, answer: bool, remote: bool) -> (Link, Receiver<String>) {
     let protocol = match kind {
         WorkerKind::Speech => PROTOCOL_VERSION,
-        WorkerKind::Cleanup | WorkerKind::Models => LLM_PROTOCOL_VERSION,
+        WorkerKind::Cleanup | WorkerKind::Models | WorkerKind::Sync => LLM_PROTOCOL_VERSION,
     };
     let (sent, received) = mpsc::channel();
     let serve = move |mut input: Box<dyn Read + Send>, mut output: Box<dyn Write + Send>| {

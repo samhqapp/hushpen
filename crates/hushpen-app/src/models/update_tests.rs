@@ -233,6 +233,60 @@ fn a_failed_trial_load_keeps_the_previous_weights_and_runtime() {
     assert!(!files::fallback_ready(&dir, &entry));
 }
 
+/// A Mac from before the uint8 weights holds the q8f16 ones (#190). Empty files of the pinned
+/// sizes stand in for the real ones: nothing here reads their content.
+#[test]
+fn the_q8f16_kokoro_weights_of_an_older_mac_update_and_can_serve_as_fallback() {
+    use hushpen_core::kokoro;
+    const Q8F16_BYTES: u64 = 86_033_585;
+    const Q8F16_SHA: &str = "04c658aec1b6008857c2ad10f8c589d4180d0ec427e7e6118ceb487e215c3cd0";
+    let tmp = tempfile::tempdir().unwrap();
+    let data = hushpen_store::data_dir::DataDir::open(tmp.path()).unwrap();
+    let entry = hushpen_core::catalog::embedded()
+        .voice(kokoro::MODEL_ID)
+        .unwrap();
+    let dir = files::folder(&data, entry);
+    std::fs::create_dir_all(&dir).unwrap();
+    let place = |name: &str, bytes: u64, hash: &str| {
+        let path = dir.join(name);
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(bytes)
+            .unwrap();
+        model_files::write_stamp(&path, hash).unwrap();
+    };
+    let weights = &entry.files[0];
+    assert_eq!(weights.file, kokoro::MODEL_FILE);
+    assert_ne!(weights.bytes, Q8F16_BYTES);
+    place(kokoro::MODEL_FILE, Q8F16_BYTES, Q8F16_SHA);
+    for file in &entry.files[1..] {
+        place(&file.file, file.bytes, &file.sha256);
+    }
+
+    assert!(files::is_update(&dir, entry), "not damaged: an update");
+    let specs = files::missing_specs(&data, entry);
+    assert_eq!(specs.len(), 1, "the voices and tokens stay");
+    assert_eq!(specs[0].dest, dir.join(kokoro::MODEL_FILE));
+    assert_eq!(
+        (specs[0].bytes, specs[0].sha256.as_str()),
+        (weights.bytes, weights.sha256.as_str())
+    );
+    assert!(
+        files::required_space(entry, &specs) > 2 * weights.bytes,
+        "room for the download and the runtime copy, with the old file still there"
+    );
+
+    // The old weights read aloud again only after the new ones were refused.
+    assert!(!files::fallback_ready(&dir, entry));
+    files::reject(&dir, entry);
+    assert!(files::fallback_ready(&dir, entry));
+
+    // A file of the old size that its stamp gives another hash is damaged.
+    model_files::write_stamp(&dir.join(kokoro::MODEL_FILE), &"0".repeat(64)).unwrap();
+    assert!(!files::is_update(&dir, entry));
+    assert!(!files::fallback_ready(&dir, entry));
+}
+
 #[test]
 fn a_resumed_kokoro_update_still_needs_the_entire_runtime_copy() {
     let tmp = tempfile::tempdir().unwrap();

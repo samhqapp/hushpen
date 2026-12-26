@@ -16,6 +16,10 @@
 - **More of Hushpen on the iPhone.** A custom dictionary, cleanup presets, your
   own server, pairing with a computer by its code, history export, and editing
   selected text by voice.
+- **Notes and history on all your computers.** In Devices, start sync on one
+  computer and enter its sync key on the others. A server you added passes the
+  notes and dictations along sealed with that key and cannot read them.
+  Recordings stay on the device that made them.
 - **Try Again where things stopped.** A failed model download and a failed
   setup of a remote computer can be run again or closed.
 - **Quick settings on Home.** On a computer, change the language, the speech
@@ -131,6 +135,10 @@
   moving light while the speech model loads.
 - On a sideways iPhone, the keyboard's rows are as low as Apple's, so you see
   more of your text.
+- Read aloud with Kokoro makes speech about 4 times as fast on a Mac with an M4
+  Pro chip. Macs with Apple silicon download a new voice file of 177 MB in place
+  of the 86 MB one. Kokoro does not read aloud on these Macs until the new file
+  is downloaded.
 - The phone apps show the most used settings first. Rare ones are in a closed
   Advanced group at the end of a page.
 - Phones no longer act as a server for other devices, and the desktop app no

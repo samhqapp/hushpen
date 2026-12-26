@@ -2,13 +2,17 @@ package com.mandalsuraj.hushpen.ime
 
 import android.app.Application
 import android.view.View
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToNode
@@ -51,6 +55,7 @@ class GifStripTest {
         override fun page(query: String, page: UInt): GifPage {
             asked += "$query $page"
             if (page > 1u || query == "offline") problem?.let { throw it }
+            if (query == "nothing") return GifPage(emptyList(), more = false)
             val file = GifFile("file", 10u)
             return GifPage(List(12) { Gif("$query-$page-$it", "$query $page $it", 100u, 100u, null, file, file, null) }, more = page == 1u)
         }
@@ -59,10 +64,20 @@ class GifStripTest {
         override fun file(url: String) = ByteArray(10)
     }
 
-    /** The network answers at once. */
+    private var slow = false
+
+    /** The network answers at once, or with [slow] when the test says so. */
     private val network = object : CoroutineDispatcher() {
-        override fun dispatch(context: CoroutineContext, block: Runnable) = block.run()
+        private val waiting = ArrayDeque<Runnable>()
+        override fun dispatch(context: CoroutineContext, block: Runnable) = if (slow) waiting.addLast(block) else block.run()
+        fun answer() {
+            slow = false
+            while (waiting.isNotEmpty()) waiting.removeFirst().run()
+        }
     }
+
+    /** What a screen reader says by itself when it shows. */
+    private val announced = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
 
     private fun show(query: String, height: Dp = 92.dp) {
         gifs = Gifs(CoroutineScope(network), temporary.newFolder(), { klipy }, { allowed }, network)
@@ -135,6 +150,33 @@ class GifStripTest {
         compose.waitForIdle()
         assertEquals("cat 1", asked.first())
         compose.onNode(hasContentDescription("cat 1 0")).assertIsDisplayed()
+    }
+
+    @Test fun aScreenReaderHearsThatTheGifsLoadUntilTheyAreHere() {
+        slow = true
+        show("cat")
+        compose.onNode(hasContentDescription("Loading GIFs") and announced).assertIsDisplayed()
+        compose.runOnIdle { network.answer() }
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        assertEquals("cat 1", asked.first())
+        compose.onAllNodes(hasContentDescription("Loading GIFs")).assertCountEquals(0)
+        compose.onNode(hasContentDescription("cat 1 0")).assertIsDisplayed()
+    }
+
+    @Test fun aScreenReaderHearsAProblem() {
+        problem = GifException.Unreachable()
+        show("offline")
+        compose.onNode(hasText("KLIPY did not answer. Check your connection.") and announced).assertIsDisplayed()
+        compose.onAllNodes(hasContentDescription("Loading GIFs")).assertCountEquals(0)
+    }
+
+    @Test fun aScreenReaderHearsThatNothingWasFoundAndThereIsNothingToTryAgain() {
+        show("nothing")
+        compose.onNode(hasText("No GIFs Found") and announced).assertIsDisplayed()
+        compose.onAllNodes(hasContentDescription("Try Again")).assertCountEquals(0)
+        compose.onAllNodes(hasContentDescription("Loading GIFs")).assertCountEquals(0)
+        assertEquals("An empty answer is an answer.", listOf("nothing 1"), asked)
     }
 
     @Test fun aTapSendsTheGifUnderTheFinger() {

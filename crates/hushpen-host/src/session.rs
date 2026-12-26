@@ -77,8 +77,11 @@ pub fn serve_session(
     rule: UnloadRule,
 ) -> io::Result<()> {
     let (kind, requested_rule) = read_worker_options(&mut stream)?;
-    if kind == WorkerKind::Models {
-        return crate::models::serve(stream, &workers, data);
+    match kind {
+        WorkerKind::Models => return crate::models::serve(stream, &workers, data),
+        // The relay loads no model, so no worker is taken and no rule applies.
+        WorkerKind::Sync => return crate::relay::serve(stream, data),
+        WorkerKind::Speech | WorkerKind::Cleanup => {}
     }
     let rule = requested_rule.unwrap_or(rule);
     if !rule.allowed_on(workers.os) {
@@ -87,12 +90,12 @@ pub fn serve_session(
     let rule = workers.session_rule(rule);
     let gate = match kind {
         WorkerKind::Speech => &workers.speech_session,
-        WorkerKind::Cleanup | WorkerKind::Models => &workers.cleanup_session,
+        WorkerKind::Cleanup | WorkerKind::Models | WorkerKind::Sync => &workers.cleanup_session,
     };
     let _guard = take_gate(gate, GATE_WAIT)?;
     *lock(match kind {
         WorkerKind::Speech => &workers.speech_rule,
-        WorkerKind::Cleanup | WorkerKind::Models => &workers.cleanup_rule,
+        WorkerKind::Cleanup | WorkerKind::Models | WorkerKind::Sync => &workers.cleanup_rule,
     }) = rule;
     workers.rule_changed();
     stream.allow_idle_wait()?;
@@ -177,7 +180,9 @@ pub fn serve_session(
     for job in lock(&jobs).values() {
         match kind {
             WorkerKind::Speech => workers.speech.cancel(*job),
-            WorkerKind::Cleanup | WorkerKind::Models => workers.cleanup.cancel(*job),
+            WorkerKind::Cleanup | WorkerKind::Models | WorkerKind::Sync => {
+                workers.cleanup.cancel(*job)
+            }
         }
     }
     result

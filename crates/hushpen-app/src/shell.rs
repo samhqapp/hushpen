@@ -52,6 +52,8 @@ pub struct Shell {
     mic: Option<Entity<Mic>>,
     models: Option<Entity<Models>>,
     pub(crate) devices: Option<Entity<Devices>>,
+    /// Sync of notes and history, whose section closes the Devices page.
+    sync: Option<Entity<crate::sync::Sync>>,
     dictation: Option<Entity<Dictation>>,
     /// The shell owns the bar: its pop-up window and the tray actions hold it weakly, so
     /// without this handle the bar would be released at the end of start-up.
@@ -96,6 +98,7 @@ impl Shell {
             mic: None,
             models: None,
             devices: None,
+            sync: None,
             dictation: None,
             flow_bar: None,
             dictionary: None,
@@ -405,6 +408,13 @@ impl Shell {
                 }
             });
         }
+        cx.notify();
+    }
+
+    /// Shows the Sync section on Devices and repaints when a sync starts or ends.
+    pub fn attach_sync(&mut self, sync: Entity<crate::sync::Sync>, cx: &mut Context<Self>) {
+        cx.observe(&sync, |_, _, cx| cx.notify()).detach();
+        self.sync = Some(sync);
         cx.notify();
     }
 
@@ -1056,6 +1066,11 @@ impl Shell {
                         }
                         settings::model_controls(settings, View::Devices, false, cx)
                     }))
+                    .children(
+                        self.sync
+                            .as_ref()
+                            .map(|sync| crate::sync::panel::render(sync, cx)),
+                    )
                     .into_any_element(),
                 None => placeholder(view, palette).into_any_element(),
             },

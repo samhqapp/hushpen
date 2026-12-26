@@ -49,6 +49,7 @@ pub mod settings;
 pub mod shell;
 pub mod shortcuts;
 pub mod storage;
+pub mod sync;
 pub mod theme;
 #[cfg(test)]
 mod token_use;
