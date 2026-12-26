@@ -43,7 +43,7 @@ class KeyboardPrefsTest {
     @Test fun everyOptionSurvivesSavingAndLoading() {
         val prefs = KeyboardPrefs(
             sound = false, haptics = false, hapticStrength = HapticStrength.Strong, popups = false, autoCap = false,
-            doubleSpace = false, capsLock = false, trackpad = false, numberHints = true, theme = KeyboardTheme.Dark,
+            doubleSpace = false, autoCorrect = true, capsLock = false, trackpad = false, numberHints = true, theme = KeyboardTheme.Dark,
             micMode = MicMode.HoldOnly, autoStart = true, warmMinutes = 15, trailingSpace = false, heightStep = 4,
             resizeHandle = false, oneHanded = OneHanded.Left, numberRow = true, longPressMs = 500, keyBorders = false,
             soundVolume = 80, symbolHints = true, layout = KeyLayout.Azerty, pins = listOf(ToolbarItem.Edit, ToolbarItem.ReadAloud),

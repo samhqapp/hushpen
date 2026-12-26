@@ -23,6 +23,7 @@ data class KeyboardPrefs(
     val autoCap: Boolean = true,
     val doubleSpace: Boolean = true,
     val suggestions: Boolean = true,
+    val autoCorrect: Boolean = false,
     val capsLock: Boolean = true,
     val trackpad: Boolean = true,
     val numberHints: Boolean = false,
@@ -75,6 +76,7 @@ data class KeyboardPrefs(
         .putBoolean("kb.autoCap", autoCap)
         .putBoolean("kb.doubleSpace", doubleSpace)
         .putBoolean("kb.suggestions", suggestions)
+        .putBoolean("kb.autoCorrect", autoCorrect)
         .putBoolean("kb.capsLock", capsLock)
         .putBoolean("kb.trackpad", trackpad)
         .putBoolean("kb.numberHints", numberHints)
@@ -135,6 +137,7 @@ data class KeyboardPrefs(
                 autoCap = flag("kb.autoCap", d.autoCap),
                 doubleSpace = flag("kb.doubleSpace", d.doubleSpace),
                 suggestions = flag("kb.suggestions", d.suggestions),
+                autoCorrect = flag("kb.autoCorrect", d.autoCorrect),
                 capsLock = flag("kb.capsLock", d.capsLock),
                 trackpad = flag("kb.trackpad", d.trackpad),
                 numberHints = flag("kb.numberHints", d.numberHints),
