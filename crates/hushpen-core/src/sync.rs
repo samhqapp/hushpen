@@ -63,7 +63,7 @@ struct Stamp {
     origin: String,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Winner {
     stamp: Stamp,
     // Local delivery order, independent of the originating peer's time.
@@ -93,7 +93,7 @@ struct Delta<T> {
 }
 
 /// Local metadata only. No text, old values, ciphertext, or keys are retained.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Replica {
     id: String,
     clock: u64,
@@ -225,12 +225,39 @@ impl Replica {
         key: &[u8; 32],
         envelope: &[u8],
     ) -> Result<Vec<Change<T>>, Error> {
-        let data = open(key, envelope)?;
+        self.merge(decode(key, envelope)?)
+    }
+
+    /// Authenticate and order a delivery before merging it. Write only the final
+    /// winner per row, so an intermediate delete cannot discard local audio.
+    /// A gap or invalid page leaves the whole batch pending for retry.
+    pub fn reconcile<T: DeserializeOwned>(
+        &mut self,
+        key: &[u8; 32],
+        pages: &[Vec<u8>],
+    ) -> Result<Vec<Change<T>>, Error> {
+        let mut deltas = pages
+            .iter()
+            .map(|page| decode::<T>(key, page))
+            .collect::<Result<Vec<_>, _>>()?;
+        deltas.sort_unstable_by_key(|delta| (delta.after, delta.through.revision));
+        let mut staged = self.clone();
+        let mut winners = BTreeMap::new();
+        for delta in deltas {
+            for change in staged.merge(delta)? {
+                winners.insert((change.collection, change.id.clone()), change);
+            }
+        }
+        *self = staged;
+        Ok(winners.into_values().collect())
+    }
+
+    fn merge<T>(&mut self, delta: Delta<T>) -> Result<Vec<Change<T>>, Error> {
         let Delta::<T> {
             after,
             through,
             changes,
-        } = serde_json::from_slice(&data).map_err(|_| Error::Invalid)?;
+        } = delta;
         let previous = self.received.get(&through.source).copied().unwrap_or(0);
         if after > previous {
             return Err(Error::Gap);
@@ -277,6 +304,10 @@ impl Replica {
             .insert(through.source, previous.max(through.revision));
         Ok(accepted)
     }
+}
+
+fn decode<T: DeserializeOwned>(key: &[u8; 32], envelope: &[u8]) -> Result<Delta<T>, Error> {
+    serde_json::from_slice(&open(key, envelope)?).map_err(|_| Error::Invalid)
 }
 
 /// The revision a page starts after and the cursor it ends at. A device reads this
@@ -327,6 +358,63 @@ mod tests {
         source
             .export(KEY, cursor, |_, _| Ok::<_, Error>(value))
             .unwrap()
+    }
+
+    #[test]
+    fn batch_conflicts_converge_in_either_order_across_collections() {
+        let mut editor = Replica::new().unwrap();
+        let mut remover = Replica::new().unwrap();
+        for collection in [Note, Dictation] {
+            editor.record(collection, "same".into(), false).unwrap();
+            remover.record(collection, "same".into(), true).unwrap();
+        }
+        let mut pages = [
+            export(&editor, None, "late edit"),
+            export(&remover, None, ""),
+        ];
+        for _ in 0..2 {
+            pages.reverse();
+            let mut receiver = Replica::new().unwrap();
+            let winners = receiver.reconcile::<String>(KEY, &pages).unwrap();
+            assert_eq!(winners.len(), 2);
+            assert!(winners.iter().all(|change| change.value.is_none()));
+            assert_eq!(receiver.cursor(editor.id()).unwrap().revision, 2);
+            assert_eq!(receiver.cursor(remover.id()).unwrap().revision, 2);
+            let before = serde_json::to_vec(&receiver).unwrap();
+            assert!(
+                receiver
+                    .reconcile::<String>(KEY, &pages)
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(before, serde_json::to_vec(&receiver).unwrap());
+        }
+    }
+
+    #[test]
+    fn a_gap_after_a_valid_page_rolls_back_the_batch() {
+        let mut source = Replica::new().unwrap();
+        let mut target = Replica::new().unwrap();
+        let mut pages = Vec::new();
+        let mut cursor = None;
+        for deleted in [false, true, false] {
+            source.record(Note, "id".into(), deleted).unwrap();
+            let page = export(&source, cursor.as_ref(), "value");
+            cursor = Some(span(KEY, &page).unwrap().1);
+            pages.push(page);
+        }
+        let before = serde_json::to_vec(&target).unwrap();
+        let missing = pages.remove(1);
+        assert!(matches!(
+            target.reconcile::<String>(KEY, &pages),
+            Err(Error::Gap)
+        ));
+        assert_eq!(before, serde_json::to_vec(&target).unwrap());
+        pages.push(missing);
+        let winners = target.reconcile::<String>(KEY, &pages).unwrap();
+        assert_eq!(winners.len(), 1);
+        assert_eq!(winners[0].value.as_deref(), Some("value"));
+        assert_eq!(target.cursor(source.id()), cursor);
     }
 
     #[test]

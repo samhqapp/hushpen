@@ -191,6 +191,11 @@ pub trait Local {
     /// covers. A page whose span is empty has nothing new.
     fn export(&mut self, after: u64) -> Result<(Span, Vec<u8>), Failure>;
     fn apply(&mut self, page: &[u8]) -> Result<Applied, Failure>;
+    /// Optionally merge a whole pull atomically. None leaves every page
+    /// untouched so the caller can still recover a valid prefix individually.
+    fn apply_batch(&mut self, _pages: &[Vec<u8>]) -> Result<Option<u64>, Failure> {
+        Ok(None)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -222,21 +227,26 @@ pub fn round(local: &mut impl Local, relay: &mut impl Relay) -> Result<Outcome, 
         let mut have = local.received(&stream.source)?;
         while stream.through > have {
             let mut rejected = false;
-            for page in relay.pull(&stream.source, have)? {
-                match local.apply(&page)? {
-                    Applied::Changed(rows) => outcome.received += rows,
-                    Applied::Rejected => {
-                        rejected = true;
-                        break;
+            let pages = relay.pull(&stream.source, have)?;
+            if pages.len() > 1
+                && let Some(rows) = local.apply_batch(&pages)?
+            {
+                outcome.received += rows;
+            } else {
+                for page in pages {
+                    match local.apply(&page)? {
+                        Applied::Changed(rows) => outcome.received += rows,
+                        Applied::Rejected => {
+                            rejected = true;
+                            break;
+                        }
                     }
                 }
             }
             let now = local.received(&stream.source)?;
-            if rejected {
-                outcome.rejected += 1;
-            }
-            // A relay that sends nothing new must not keep this device asking.
             if rejected || now <= have {
+                outcome.rejected += 1;
+                // A stalled stream still has missing changes. Offer a retry.
                 break;
             }
             have = now;

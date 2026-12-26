@@ -56,8 +56,22 @@ pub struct Applied {
 }
 
 pub fn apply(db: &Database, key: &[u8; 32], envelope: &[u8]) -> Result<Applied> {
+    import(db, |replica| replica.apply(key, envelope))
+}
+
+/// Commit all cursors and winners together, or none if any page is missing or invalid.
+pub fn reconcile(db: &Database, key: &[u8; 32], pages: &[Vec<u8>]) -> Result<Applied> {
+    import(db, |replica| replica.reconcile(key, pages))
+}
+
+fn import(
+    db: &Database,
+    merge: impl FnOnce(
+        &mut Replica,
+    ) -> std::result::Result<Vec<hushpen_core::sync::Change<Record>>, Error>,
+) -> Result<Applied> {
     with_replica(db, |replica| {
-        let changes = replica.apply::<Record>(key, envelope)?;
+        let changes = merge(replica)?;
         let mut result = Applied {
             changed: changes.len(),
             ..Applied::default()
@@ -125,6 +139,20 @@ impl<'a> Device<'a> {
             removed_audio: Vec::new(),
         }
     }
+
+    fn imported(&mut self, result: Result<Applied>) -> std::result::Result<Option<u64>, Failure> {
+        match result {
+            Ok(applied) => {
+                self.removed_audio.extend(applied.removed_audio);
+                Ok(Some(applied.changed as u64))
+            }
+            // Nothing was committed. A batch can retry page by page.
+            Err(crate::Error::Sync(Error::Authentication | Error::Invalid | Error::Gap)) => {
+                Ok(None)
+            }
+            Err(error) => Err(Failure::Local(error.to_string())),
+        }
+    }
 }
 
 fn local<T>(result: Result<T>) -> std::result::Result<T, Failure> {
@@ -162,17 +190,13 @@ impl relay::Local for Device<'_> {
     }
 
     fn apply(&mut self, page: &[u8]) -> std::result::Result<relay::Applied, Failure> {
-        match apply(self.db, &self.secret, page) {
-            Ok(applied) => {
-                self.removed_audio.extend(applied.removed_audio);
-                Ok(relay::Applied::Changed(applied.changed as u64))
-            }
-            // The page itself is at fault. Nothing was saved, and the cursor stays.
-            Err(crate::Error::Sync(Error::Authentication | Error::Invalid | Error::Gap)) => {
-                Ok(relay::Applied::Rejected)
-            }
-            Err(error) => Err(Failure::Local(error.to_string())),
-        }
+        Ok(self
+            .imported(apply(self.db, &self.secret, page))?
+            .map_or(relay::Applied::Rejected, relay::Applied::Changed))
+    }
+
+    fn apply_batch(&mut self, pages: &[Vec<u8>]) -> std::result::Result<Option<u64>, Failure> {
+        self.imported(reconcile(self.db, &self.secret, pages))
     }
 }
 

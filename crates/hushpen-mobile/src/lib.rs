@@ -32,7 +32,7 @@ pub use models::{
 pub use online::{
     OnlineEndpoint, online_cleanup, online_models, online_rewrite, online_transcribe,
 };
-pub use remote_client::{RemoteClient, RemoteDesktop};
+pub use remote_client::{RemoteClient, RemoteDesktop, SyncPhase, SyncStatus};
 pub use speakers::{SpeakerLabels, SpeakerTurn, StepProgress};
 pub use system_llm::{
     CleanupOptions, CleanupProfile, CleanupResult, SystemCleanup, SystemLlm, clean_text,

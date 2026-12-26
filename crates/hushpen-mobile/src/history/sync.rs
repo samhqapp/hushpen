@@ -8,7 +8,7 @@ use hushpen_core::sync::{Cursor, GroupKey, relay};
 use hushpen_store::db::{Database, MIGRATIONS};
 use hushpen_store::{note, sync};
 
-#[derive(Debug, Default, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
 pub struct SyncReport {
     /// Notes and dictations changed here, including deletions.
     pub received: u64,
@@ -23,18 +23,18 @@ impl History {
         &self,
         key: &GroupKey,
         relay: &mut impl relay::Relay,
-    ) -> Result<SyncReport, MobileError> {
+    ) -> Result<SyncReport, relay::Failure> {
         // Keep the foreground connection available while waiting for the network.
         // Never replace a damaged history database from a background sync.
         let db = Database::open_with_migrations(&self.data.join("history/history.db"), MIGRATIONS)
-            .map_err(MobileError::failed)?;
+            .map_err(|e| relay::Failure::Local(e.to_string()))?;
         db.connection()
             .pragma_update(None, "secure_delete", "ON")
-            .map_err(MobileError::failed)?;
+            .map_err(|e| relay::Failure::Local(e.to_string()))?;
         let outcome = relay::round(&mut sync::Device::new(&db, key), relay);
         // A later request can fail after earlier pages have already committed.
         *lock(&self.resume) = None;
-        let outcome = outcome.map_err(MobileError::failed)?;
+        let outcome = outcome?;
         Ok(SyncReport {
             received: outcome.received,
             sent: outcome.sent,
@@ -97,6 +97,18 @@ impl History {
         let db = lock(&self.db);
         let applied = sync::apply(&db, key_bytes(&key)?, &envelope).map_err(MobileError::failed)?;
         *lock(&self.resume) = None;
+        Ok(applied.changed as u64)
+    }
+
+    /// Apply a batch from one or more devices in any order. Returns distinct
+    /// winning notes and dictations. On a gap, retry from the saved cursors.
+    pub fn sync_reconcile(&self, key: Vec<u8>, pages: Vec<Vec<u8>>) -> Result<u64, MobileError> {
+        let db = lock(&self.db);
+        let applied =
+            sync::reconcile(&db, key_bytes(&key)?, &pages).map_err(MobileError::failed)?;
+        if applied.changed > 0 {
+            *lock(&self.resume) = None;
+        }
         Ok(applied.changed as u64)
     }
 

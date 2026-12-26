@@ -6,7 +6,7 @@ use hushpen_core::remote::UnloadRule;
 use hushpen_core::sync::relay::{Outcome, round};
 use hushpen_core::sync::{GroupKey, group, span};
 use hushpen_host::{Workers, serve_session};
-use hushpen_mobile::{History, NewHistoryEntry, RemoteClient, SyncNote, SyncReport};
+use hushpen_mobile::{History, NewHistoryEntry, RemoteClient, SyncNote, SyncPhase, SyncReport};
 use hushpen_remote::sync::RelayClient;
 use hushpen_remote::{Identity, PairOffer, RemoteStream, Resolver};
 use hushpen_store::db::Database;
@@ -133,6 +133,61 @@ impl Drop for Host {
     fn drop(&mut self) {
         self.workers.shutdown();
     }
+}
+
+#[test]
+fn reversed_pages_reconcile_both_collections_and_replay_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let open = || History::new(dir.path().join("phone").to_str().unwrap().into()).unwrap();
+    let phone = open();
+    let db = Database::open(&dir.path().join("desktop.db")).unwrap();
+    let key = GroupKey::generate().unwrap().secret();
+    let source = sync::id(&db).unwrap();
+    let mut item = Note::new(structure(Kind::Note, "First"), "original", "notes", 1);
+    item.id = "shared".into();
+    note::save(&db, &item, &[]).unwrap();
+    history::save(
+        &db,
+        &Row {
+            id: item.id.clone(),
+            kind: "dictation".into(),
+            status: "completed".into(),
+            final_text: Some("first".into()),
+            ..Row::default()
+        },
+        &[],
+    )
+    .unwrap();
+    let first = sync::export(&db, &key, None).unwrap();
+    let next = |page: &[u8]| sync::export(&db, &key, Some(&span(&key, page).unwrap().1)).unwrap();
+    note::rename(&db, &item.id, "Second", 2).unwrap();
+    history::set_final_text(&db, &item.id, "second").unwrap();
+    let edit = next(&first);
+    note::delete(&db, &item.id).unwrap();
+    history::delete(&db, &item.id).unwrap();
+    let delete = next(&edit);
+    let gap = vec![first.clone(), delete.clone()];
+    assert!(phone.sync_reconcile(key.to_vec(), gap).is_err());
+    assert!(phone.sync_cursor(source.clone()).unwrap().is_none());
+    assert!(phone.sync_notes().unwrap().is_empty());
+    assert!(phone.last_text().unwrap().is_none());
+    let mut corrupt = delete.clone();
+    *corrupt.last_mut().unwrap() ^= 1;
+    let damaged = vec![first.clone(), edit.clone(), corrupt];
+    assert!(phone.sync_reconcile(key.to_vec(), damaged).is_err());
+    assert!(phone.sync_cursor(source.clone()).unwrap().is_none());
+    let edits = vec![edit.clone(), first.clone(), edit.clone()];
+    assert_eq!(phone.sync_reconcile(key.to_vec(), edits).unwrap(), 2);
+    assert_eq!(phone.sync_notes().unwrap()[0].title, "Second");
+    assert_eq!(phone.last_text().unwrap().unwrap(), "second");
+    let all = vec![delete, edit, first];
+    assert_eq!(phone.sync_reconcile(key.to_vec(), all.clone()).unwrap(), 2);
+    drop(phone);
+    let phone = open();
+    assert_eq!(phone.sync_reconcile(key.to_vec(), all).unwrap(), 0);
+    assert_eq!(phone.sync_cursor(source).unwrap().unwrap().revision, 6);
+    assert!(phone.sync_notes().unwrap().is_empty());
+    assert!(phone.last_text().unwrap().is_none());
 }
 
 #[test]
@@ -317,7 +372,17 @@ fn phone_rejects_a_damaged_page_and_resumes_from_the_last_good_cursor() {
     let mut damaged = page.clone();
     *damaged.last_mut().unwrap() ^= 1;
     fs::write(&pages[1], damaged).unwrap();
-    let report = host.phone(&phone, &history);
+    let tap = || {
+        let server = host.serve(host.phone_pin);
+        let status = phone.sync_now(history.clone(), None).unwrap();
+        server.join().unwrap();
+        assert_eq!(phone.sync_status().unwrap(), status);
+        status
+    };
+    let partial = tap();
+    assert_eq!(partial.phase, SyncPhase::Partial);
+    assert!(partial.can_retry);
+    let report = partial.report.unwrap();
     assert_eq!((report.received, report.rejected), (128, 1));
     assert_eq!(
         history
@@ -328,7 +393,10 @@ fn phone_rejects_a_damaged_page_and_resumes_from_the_last_good_cursor() {
         128
     );
     fs::write(&pages[1], page).unwrap();
-    let report = host.phone(&phone, &history);
+    let success = tap();
+    assert_eq!(success.phase, SyncPhase::Synced);
+    assert!(!success.can_retry);
+    let report = success.report.unwrap();
     assert_eq!((report.received, report.rejected), (1, 0));
     assert_eq!(history.sync_notes().unwrap().len(), 129);
     assert_eq!(history.sync_cursor(source).unwrap().unwrap().revision, 129);

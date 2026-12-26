@@ -132,6 +132,46 @@ fn clear_and_delete_survive_replay_and_reach_a_new_peer() {
 }
 
 #[test]
+fn reordered_relay_delete_and_undo_preserve_the_local_recording() {
+    use hushpen_core::sync::GroupKey;
+    use hushpen_core::sync::relay::{Memory, round};
+    use sync::Device;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let a = Database::open(&tmp.path().join("a")).unwrap();
+    let b = Database::open(&tmp.path().join("b")).unwrap();
+    let key = GroupKey::generate().unwrap();
+    let mut relay = Memory::default();
+    seed(&a);
+    let mut receiver = Device::new(&a, &key);
+    let mut editor = Device::new(&b, &key);
+    round(&mut receiver, &mut relay).unwrap();
+    round(&mut editor, &mut relay).unwrap();
+    let deleted = history::delete(&b, "shared").unwrap().unwrap();
+    round(&mut editor, &mut relay).unwrap();
+    history::restore(&b, &deleted).unwrap();
+    history::set_final_text(&b, "shared", "restored").unwrap();
+    round(&mut editor, &mut relay).unwrap();
+
+    let source = sync::id(&b).unwrap();
+    relay.batch = Some(0);
+    assert_eq!(round(&mut receiver, &mut relay).unwrap().rejected, 1);
+    assert!(sync::cursor(&a, &source).unwrap().is_none());
+    relay.batch = None;
+    let pages = relay.pages(&source);
+    assert_eq!(pages.len(), 3);
+    let (head, tail) = pages.split_at_mut(2);
+    std::mem::swap(&mut head[0].1, &mut tail[0].1);
+    let result = round(&mut receiver, &mut relay).unwrap();
+    assert_eq!((result.received, result.rejected), (1, 0));
+    assert!(receiver.removed_audio.is_empty());
+    let row = history::get(&a, "shared").unwrap().unwrap();
+    assert_eq!(row.audio_path.as_deref(), Some("audio/local.wav"));
+    assert_eq!(row.final_text.as_deref(), Some("restored"));
+    assert_eq!(round(&mut receiver, &mut relay).unwrap().received, 0);
+}
+
+#[test]
 fn two_databases_sync_through_a_relay_and_report_recordings_to_remove() {
     use hushpen_core::sync::GroupKey;
     use hushpen_core::sync::relay::{Failure, Local as _, Memory, Outcome, round};
