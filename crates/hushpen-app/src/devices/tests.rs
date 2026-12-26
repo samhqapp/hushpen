@@ -418,6 +418,30 @@ pub(super) fn fixture_reply(
 }
 
 #[gpui_kit::test]
+fn reopening_share_does_not_reveal_a_key_from_the_closed_sheet(cx: &mut TestAppContext) {
+    let view = screen(cx, &[("desk", Os::Linux)]);
+    click(cx, &view, "devices.device.desk.share");
+    cx.update_window(view.handle, |_, window, cx| {
+        view.devices.update(cx, |state, cx| {
+            state
+                .share_name
+                .update(cx, |input, cx| input.set_value("Desk", window, cx));
+            state.share_add(cx);
+            assert!(state.share.pending);
+            state.close(cx);
+            state.open_share("desk", window, cx);
+        });
+    })
+    .unwrap();
+    frame(cx, &view);
+    view.devices.read_with(cx, |state, _| {
+        assert!(state.share.status.is_some());
+        assert!(!state.share.pending);
+        assert!(state.share.new_key.is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn share_opens_on_the_managed_server_row(cx: &mut TestAppContext) {
     let view = screen(cx, &[]);
     view.devices.update(cx, |state, cx| {

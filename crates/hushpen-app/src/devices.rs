@@ -34,6 +34,18 @@ const WAIT_SETTING: &str = "cleanup.llm.endpointTimeoutMs";
 const KEEP_ONLINE: &str = "ui.keepOnlineDevice";
 const REMOVED_PHONES: &str = "remote.removedPhones";
 
+/// A server operation may finish after the sheet closes and reopens for the
+/// same device. Only the current request in this sheet may apply its reply.
+#[derive(Default)]
+struct LatestRequest(Rc<()>);
+
+impl LatestRequest {
+    fn begin(&mut self) -> std::rc::Weak<()> {
+        self.0 = Rc::new(());
+        Rc::downgrade(&self.0)
+    }
+}
+
 fn wait_seconds(ms: u64) -> String {
     if ms == 0 {
         "15".to_owned()

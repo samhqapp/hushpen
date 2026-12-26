@@ -4,7 +4,7 @@
 
 use super::memory::ask;
 use super::sheet::{self, Page};
-use super::{Devices, Sheet};
+use super::{Devices, LatestRequest, Sheet};
 use crate::hook;
 use crate::net::endpoint::shared_address;
 use crate::remote_models::Server;
@@ -22,6 +22,7 @@ pub struct Share {
     pub status: Option<ShareStatus>,
     pub error: Option<String>,
     pub pending: bool,
+    request: LatestRequest,
     /// The key made in this sheet and the name it is for, until the sheet closes.
     pub new_key: Option<(String, String)>,
 }
@@ -83,10 +84,11 @@ impl Devices {
         let server = Server::of(&self.storage, &id);
         self.share.pending = true;
         self.share.error = None;
+        let current = self.share.request.begin();
         cx.spawn(async move |this, cx| {
             let reply = ask(server, request).await;
             let _ = this.update(cx, |devices, cx| {
-                if devices.share.device != id {
+                if devices.share.device != id || current.upgrade().is_none() {
                     return;
                 }
                 devices.share.pending = false;

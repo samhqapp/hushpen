@@ -712,9 +712,14 @@ impl FlowBar {
             &format!("{} {}", ask.key(), if yes { "yes" } else { "no" }),
         );
         let answered = match ask {
-            Ask::NoteSaved | Ask::KeepNote | Ask::NoteKept => self
-                .controller
-                .update(cx, |controller, cx| controller.answer_note(cx)),
+            Ask::NoteSaved | Ask::KeepNote | Ask::NoteKept => {
+                // A second click can arrive before Keep redraws as Undo.
+                if !yes || self.controller.read(cx).note_ask() != Some(ask) {
+                    return;
+                }
+                self.controller
+                    .update(cx, |controller, cx| controller.answer_note(cx))
+            }
             Ask::Record(_) | Ask::Recording { .. } | Ask::StillRecording => {
                 if let Some(meetings) = &self.meetings {
                     meetings.update(cx, |meetings, cx| meetings.answer(yes, cx));
@@ -822,12 +827,13 @@ fn sleeps(bar_gone: bool, pressed: bool, window_in_use: bool) -> bool {
 fn wake_on_pipeline_change(cx: &mut App, controller: &Entity<Controller>) -> UnboundedReceiver<()> {
     let (wake, woken) = unbounded();
     cx.set_global(Waker(wake.clone()));
-    // A shortcut reading has no pipeline state of its own, so it is part of the key: without it
-    // a sleeping loop never shows the reading pill.
+    // Shortcut reading and selection cleanup have no pipeline state of their own.
+    // Both need to wake the loop even while the pipeline stays idle.
     let key = |controller: &Controller, cx: &App| {
         (
             controller.state(),
             controller.reading(cx),
+            controller.tidying(),
             controller.flash().map(|flash| flash.seq),
             controller.failure_code(),
             controller.copied_only(),

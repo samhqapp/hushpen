@@ -7,7 +7,7 @@ use hushpen_core::export::{self, Format, Item};
 use hushpen_store::db::Database;
 use hushpen_store::history::{self, Row};
 use serde_json::{Value, json};
-use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 /// The file that the last export wrote.
@@ -237,14 +237,7 @@ impl ExportFile {
         else {
             return Ok(None);
         };
-        let path = with_extension(path, self.format);
-        fs::write(&path, &self.content).map_err(|error| {
-            log::warn!("the export file was not written: {error}");
-            format!(
-                "The file could not be written to {}: {error}",
-                shown_path(&path)
-            )
-        })?;
+        let path = write_export(path, self.format.extension(), &self.content)?;
         Ok(Some(Exported {
             path,
             format: self.format,
@@ -306,13 +299,37 @@ fn suggested_name(format: Format, items: &[Item]) -> String {
     format!("{stem}.{}", format.extension())
 }
 
-/// The dialog may return a name with no extension; the format decides it then.
-fn with_extension(path: PathBuf, format: Format) -> PathBuf {
-    if path.extension().is_some() {
-        path
-    } else {
-        path.with_extension(format.extension())
+fn write_export(mut path: PathBuf, extension: &str, content: &str) -> Result<PathBuf, String> {
+    let inferred = path.extension().is_none();
+    if inferred {
+        path.set_extension(extension);
     }
+    // Finish writing before replacing a previous export. The dialog could only
+    // have confirmed replacement of the exact name the user chose.
+    let save = || -> io::Result<()> {
+        let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+        file.write_all(content.as_bytes())?;
+        if inferred {
+            file.persist_noclobber(&path)?;
+        } else {
+            file.persist(&path)?;
+        }
+        Ok(())
+    };
+    save().map_err(|error| {
+        log::warn!("the export file was not written: {error}");
+        if inferred && error.kind() == io::ErrorKind::AlreadyExists {
+            return format!(
+                "{} already exists. Choose another name or select the file to replace it.",
+                shown_path(&path)
+            );
+        }
+        format!(
+            "The file could not be written to {}: {error}",
+            shown_path(&path)
+        )
+    })?;
+    Ok(path)
 }
 
 pub(crate) fn default_directory() -> PathBuf {
@@ -327,4 +344,19 @@ pub(crate) fn shown_path(path: &Path) -> String {
             || path.display().to_string(),
             |rest| format!("~/{}", rest.display()),
         )
+}
+
+#[test]
+fn only_the_name_chosen_in_the_dialog_can_replace_an_export() {
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let name = dir.path().join("会議");
+    let target = name.with_extension("txt");
+    assert_eq!(write_export(name.clone(), "txt", "first").unwrap(), target);
+    assert!(write_export(name, "txt", "second").is_err());
+    assert_eq!(fs::read_to_string(&target).unwrap(), "first");
+    write_export(target.clone(), "txt", "third").unwrap();
+    assert_eq!(fs::read_to_string(target).unwrap(), "third");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 }

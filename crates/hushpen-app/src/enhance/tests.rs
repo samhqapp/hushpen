@@ -17,6 +17,19 @@ use hushpen_engine::{Failure, Transcription};
 use hushpen_store::data_dir::DataDir;
 use std::sync::Mutex;
 
+#[test]
+fn finishing_an_older_search_cannot_remove_the_new_recording() {
+    let directory = tempfile::tempdir().unwrap();
+    let older = candidate_path(directory.path()).unwrap();
+    let newer = candidate_path(directory.path()).unwrap();
+    std::fs::write(&newer, b"new").unwrap();
+    std::fs::write(&older, b"old").unwrap();
+    drop(older);
+    assert_eq!(std::fs::read(&newer).unwrap(), b"new");
+    drop(newer);
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+}
+
 /// Two seconds of a 440 Hz tone, a quarter of full scale.
 fn tone() -> Vec<f32> {
     (0..2 * RATE as usize)
@@ -462,6 +475,21 @@ fn a_broken_engine_ends_the_search_with_a_plain_message(cx: &mut TestAppContext)
     click(cx, &rig, "enhance.models");
     assert!(!present(cx, &rig, "enhance.models"), "the sheet closes");
     assert!(rig.tuning.read_with(cx, |me, _| me.page().is_none()));
+}
+
+#[gpui_kit::test]
+fn engine_cancellation_leaves_the_search_ready_to_retry(cx: &mut TestAppContext) {
+    let rig = rig(cx, Ear::Same);
+    rig.tuning.update(cx, |me, cx| {
+        me.keep_samples(tone()).unwrap();
+        me.run = Arc::new(|_, _| JobOutcome::Cancelled);
+        me.start_search(None, cx);
+    });
+    cx.run_until_parked();
+    rig.tuning.read_with(cx, |me, _| {
+        assert_eq!(me.find(), &Find::Reading);
+        assert!(me.cancel.is_none());
+    });
 }
 
 #[gpui_kit::test]
