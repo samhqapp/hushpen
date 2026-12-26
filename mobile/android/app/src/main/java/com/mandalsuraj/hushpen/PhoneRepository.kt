@@ -31,7 +31,8 @@ import com.mandalsuraj.hushpen.core.Speaker
 import com.mandalsuraj.hushpen.core.SpeakerLabels
 import com.mandalsuraj.hushpen.core.StepProgress
 import com.mandalsuraj.hushpen.core.SyncNote
-import com.mandalsuraj.hushpen.core.SyncReport
+import com.mandalsuraj.hushpen.core.SyncPhase
+import com.mandalsuraj.hushpen.core.SyncStatus
 import com.mandalsuraj.hushpen.core.VoiceChoice
 import com.mandalsuraj.hushpen.core.VoiceClip
 import com.mandalsuraj.hushpen.core.VoiceModel
@@ -781,7 +782,14 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     suspend fun syncCode(): String? = withContext(Dispatchers.IO) { remoteClient.syncCode() }
 
-    suspend fun stopSync() = withContext(Dispatchers.IO) { remoteClient.stopSync() }
+    val lastSynced get() = preferences.getLong("lastSynced", 0L)
+
+    suspend fun syncStatus() = withContext(Dispatchers.IO) { remoteClient.syncStatus() }
+
+    suspend fun stopSync() = withContext(Dispatchers.IO) {
+        remoteClient.stopSync()
+        preferences.edit().remove("lastSynced").apply()
+    }
 
     /** Mirror only local edits to finished notes. Recordings stay in the native store. */
     suspend fun saveNoteForSync(note: Note, updatedMs: Long) = withContext(Dispatchers.IO) {
@@ -794,9 +802,11 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     suspend fun syncedNotes(): List<SyncNote> = withContext(Dispatchers.IO) { historyStore.syncNotes() }
 
-    suspend fun syncWithDesktop(id: String): SyncReport = withContext(Dispatchers.IO) {
+    suspend fun syncNow(id: String?): SyncStatus = withContext(Dispatchers.IO) {
         try {
-            remoteClient.syncWith(id, historyStore)
+            remoteClient.syncNow(historyStore, id).also {
+                if (it.phase == SyncPhase.SYNCED) preferences.edit().putLong("lastSynced", System.currentTimeMillis()).apply()
+            }
         } finally {
             // Received pages may have committed before the connection failed.
             mutableChanges.update { it + 1 }

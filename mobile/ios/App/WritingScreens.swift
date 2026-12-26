@@ -196,6 +196,7 @@ struct ComputerScreen: View {
     var body: some View {
         List {
             if !notice.isEmpty { Section { NoticeRow(text: notice) { notice = "" } } }
+            SyncSection(repository: repository, desktops: desktops)
             ForEach(desktops, id: \.id) { desktop in
                 Section(desktop.name) {
                     Toggle("Speech", isOn: use(\.speech, desktop.id))

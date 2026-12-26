@@ -54,7 +54,7 @@ marked as available were already present on master.
 | Edit by voice (Command Mode) | Yes | Yes | Yes, on selected text | Yes, on selected text |
 | History and export | Yes | Yes | Yes | Yes |
 | Pairing for remote processing | Yes, also a host | Yes, also a host | Typed code or QR scan on supported devices | Typed code or QR scan with Google Play services |
-| Notes or history sync between devices | Yes, between computers through a paired server | Yes, between computers through a paired server | No, see section 6 | No, see section 6 |
+| Notes or history sync between devices | Yes, between computers through a paired server | Yes, between computers through a paired server | History only, see section 6 | History only, see section 6 |
 | Quick settings | **Wave 3**, on Home | **Wave 3**, on Home | In the keyboard and in the app | In the keyboard and in the app |
 | Keyboard or shortcuts | 6 shortcuts | 6 shortcuts, no Fn key | Keyboard with suggestions and auto-correction | Spell checker suggestions and optional auto-correction |
 | Permissions page | Yes | Yes | Yes | Yes |
@@ -261,7 +261,7 @@ computer the count starts at the main window on Home, on a phone at the Home tab
 |---|---|
 | Live insertion into another app while speaking | Windows |
 | GPU switch and an accelerated speech backend in the packaged build | Windows |
-| Sync of notes and history | iOS and Android still need controls to start, join, run and stop sync, and to connect native note changes to the shared history database. |
+| Sync of notes | iOS and Android still need to send native note edits and deletions to the shared history database and apply incoming changes to the notes list. |
 
 Computers sync notes and history through a server from Your devices. The first computer makes a
 sync key in Devices > Sync, and each other computer enters it. The server stores the data sealed
@@ -269,9 +269,10 @@ with that key and cannot read it. Recordings stay on the device that made them. 
 and tested on Windows, not on macOS or Linux, and a server set up before this needs Set Up run
 again.
 
-The Android and iOS repositories can save a sync key, mirror finished note text and run a
-round through one paired computer. The Rust phone API and desktop store exchanged notes and
-history through a host on Linux. The native app builds and device checks are still pending.
+On either phone, search Settings for “sync” to start or join encrypted sync. Choose Sync Now
+beside a paired computer to sync history. The screen shows the last successful sync and offers
+Retry after a temporary failure. The Rust phone API and desktop store exchanged notes and
+history through a host on Linux. A sync between a phone and a computer still needs a device check.
 
 The QR scanners need camera checks on both phones and an iOS build. Android spelling and
 transcription retry also need device checks.
@@ -673,7 +674,7 @@ It added these pages and controls:
 |---|---|---|
 | Cleanup Preset | Settings > Cleanup Preset | The presets with a check at the chosen one, an edit button for each prompt, New Preset |
 | Dictionary | Settings > Dictionary | The words, Add a Word, swipe to delete |
-| Paired Computer | Settings > Advanced > Paired Computer | Speech, Cleanup, Address, Forget, Scan QR Code where supported, code, address and Pair. |
+| Paired Computer | Settings > Advanced > Paired Computer | Encrypted Sync (start, join, Sync Now, Retry, show or hide code, stop), Speech, Cleanup, Address, Forget, Scan QR Code where supported, code, address and Pair. |
 | Your Server | Settings > Advanced > Your Server | Address, API key, speech and cleanup model, one switch for each, Save |
 | Export | History, the button at the top | Text, CSV, JSON |
 | Edit by voice | Keyboard, with text selected: the wand button | Say how to change the text. The result takes the place of the selection, or is copied if the selection is gone. |
@@ -844,7 +845,7 @@ describe the code of this branch.
 | Models | Settings > Models, Home > Speech Model, the setup row, a download notification, keyboard > Speech Model, a keyboard message about a missing model | Refresh, speech models, AI Cleanup switch, cleanup models, Advanced with Delete |
 | Read Aloud | Settings > Read Aloud, or the keyboard message about a missing voice | Try It, Speak, Voice, Speed, voice models with download, Advanced with Delete |
 | Online Models | Settings > Advanced > Online Models | Use Online Models, Speech, Cleanup and Edits, Address, API Key, model names, Test Connection |
-| Remote Devices | Settings > Advanced > Remote Devices | Use a Computer, one group for each computer, Scan QR Code or pair with Code and Address |
+| Remote Devices | Settings > Advanced > Remote Devices | Encrypted Sync (start, join, Sync Now, Retry, show or hide code, stop), Use a Computer, one group for each computer, Scan QR Code or pair with Code and Address |
 | Cleanup Preset | Settings > Cleanup Preset | AI Cleanup switch, presets, your presets, plus |
 | Dictionary | Settings or Home > Dictionary | Words, plus |
 | Storage | Settings > Storage, or the card on Home | Space used, filter, sort, items to choose, Delete |

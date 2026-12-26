@@ -247,7 +247,7 @@ struct SettingsScreen: View {
             }
             NavigationLink { ComputerScreen(repository: runtime.repository) } label: { RowTitle(title: "Paired Computer", symbol: "desktopcomputer") }
                 .accessibilityIdentifier("settings.computer")
-                .containerValue(\.words, "Paired Computer pairing remote devices")
+                .containerValue(\.words, "Paired Computer pairing remote devices encrypted sync")
             NavigationLink { ServerScreen(repository: runtime.repository) } label: { RowTitle(title: "Your Server", symbol: "server.rack") }
                 .accessibilityIdentifier("settings.server")
                 .containerValue(\.words, "Your Server online models custom endpoint API key")

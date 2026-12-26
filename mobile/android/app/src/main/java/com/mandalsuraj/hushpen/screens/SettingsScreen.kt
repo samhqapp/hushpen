@@ -103,7 +103,7 @@ fun SettingsScreen(model: SettingsViewModel, onboarding: OnboardingViewModel, ac
             reading("Version", BuildConfig.VERSION_NAME, icon = R.drawable.f7_info_circle)
         }
         advanced {
-            link("Remote Devices", words = "computer desktop pair", icon = R.drawable.f7_desktopcomputer, open = open == Screen.Remote) { onOpen(Screen.Remote) }
+            link("Remote Devices", words = "computer desktop pair encrypted sync", icon = R.drawable.f7_desktopcomputer, open = open == Screen.Remote) { onOpen(Screen.Remote) }
             link("Online Models", words = "server endpoint api key", icon = R.drawable.f7_globe, open = open == Screen.Online) { onOpen(Screen.Online) }
             danger("Clear History\u2026", "Clear all history?", "Every dictation is removed from this $device. This cannot be undone.", "Clear History") { model.clearHistory() }
         }

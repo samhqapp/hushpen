@@ -189,6 +189,18 @@ final class AppTests: XCTestCase {
         XCTAssertTrue(remote.desktops().isEmpty)
     }
 
+    func testSyncActionsFollowTheCurrentStatus() {
+        func title(_ phase: SyncPhase, retry: Bool = false) -> String? {
+            SyncStatus(phase: phase, text: "", canRetry: retry, report: nil).actionTitle
+        }
+        XCTAssertNil(title(.off))
+        XCTAssertNil(title(.running))
+        XCTAssertEqual(title(.ready), "Sync Now")
+        XCTAssertEqual(title(.synced), "Sync Now")
+        XCTAssertEqual(title(.partial, retry: true), "Retry")
+        XCTAssertEqual(title(.offline, retry: true), "Retry")
+    }
+
     func testSyncNeedsAPairedComputerAndMirrorsOnlyFinishedNotes() async throws {
         let before = try await repository.syncCode()
         XCTAssertNil(before)
@@ -202,11 +214,13 @@ final class AppTests: XCTestCase {
         XCTAssertTrue(unfinished.isEmpty)
         note.state = .done
         try await repository.saveNoteForSync(note, updatedMs: 2000)
-        do {
-            _ = try await repository.syncWithDesktop(id: "unknown")
-            XCTFail("Sync requires a paired computer.")
-        } catch MobileError.InvalidInput(_) {}
+        let result = try await repository.syncNow(id: "unknown")
+        XCTAssertEqual(result.phase, .chooseComputer)
+        let current = try await repository.syncStatus()
+        XCTAssertEqual(current, result)
         try await repository.stopSync()
+        let off = try await repository.syncStatus()
+        XCTAssertEqual(off.phase, .off)
         let stopped = try await repository.syncCode()
         XCTAssertNil(stopped)
         try await repository.startSync(code: code.lowercased())

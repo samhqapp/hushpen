@@ -8,7 +8,7 @@ import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import com.mandalsuraj.hushpen.core.Engine
 import com.mandalsuraj.hushpen.core.LocalCleanup
-import com.mandalsuraj.hushpen.core.MobileException
+import com.mandalsuraj.hushpen.core.SyncPhase
 import com.mandalsuraj.hushpen.core.ModelKind
 import com.mandalsuraj.hushpen.core.ModelRepository
 import com.mandalsuraj.hushpen.notes.Note
@@ -49,9 +49,10 @@ class PhoneModelsTest {
             phone.saveNoteForSync(note.copy(state = NoteState.Recording), 1000)
             assertTrue(phone.syncedNotes().isEmpty())
             phone.saveNoteForSync(note, 2000)
-            val failure = runCatching { phone.syncWithDesktop("unknown") }.exceptionOrNull()
-            assertTrue(failure is MobileException.InvalidInput)
+            assertEquals(SyncPhase.CHOOSE_COMPUTER, phone.syncNow("unknown").phase)
+            assertEquals(SyncPhase.CHOOSE_COMPUTER, phone.syncStatus().phase)
             phone.stopSync()
+            assertEquals(SyncPhase.OFF, phone.syncStatus().phase)
             assertTrue(phone.syncCode() == null)
             phone.startSync(code.lowercase())
             assertTrue(phone.syncCode() == code)
