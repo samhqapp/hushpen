@@ -3974,6 +3974,7 @@ dependencies = [
  "hushpen-audio",
  "hushpen-core",
  "hushpen-engine",
+ "hushpen-host",
  "hushpen-llm",
  "hushpen-remote",
  "hushpen-speech",
