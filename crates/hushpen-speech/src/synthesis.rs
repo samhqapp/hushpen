@@ -3,6 +3,7 @@
 use crate::text::chunks;
 use crate::{MAX_SPEED, MIN_SPEED, Pcm, SAMPLE_RATE, SpeechEngine, SpeechError};
 use hushpen_audio::resample::MonoResampler;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -59,7 +60,16 @@ pub fn synthesize(
     let failure = sender.clone();
     let spawned = thread::Builder::new()
         .name("hushpen-speech".into())
-        .spawn(move || run(&*engine, &text, voice.as_deref(), speed, &flag, &sender));
+        .spawn(move || {
+            // The caller waits for a terminal event. Abandon this run if the engine panics.
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                run(&*engine, &text, voice.as_deref(), speed, &flag, &sender);
+            }));
+            if result.is_err() {
+                let error = SpeechError::failed("the speech thread panicked");
+                let _ = sender.send(SpeechEvent::Failed(error));
+            }
+        });
     if let Err(error) = spawned {
         let error = SpeechError::failed(format!("the speech thread did not start: {error}"));
         let _ = failure.send(SpeechEvent::Failed(error));
@@ -166,6 +176,9 @@ mod tests {
             if voice == Some("gone") {
                 return Err(SpeechError::new(SPEECH_VOICE_MISSING, "gone"));
             }
+            if voice == Some("panic") {
+                panic!("speech engine panicked");
+            }
             self.spoken.lock().unwrap().push((text.to_owned(), speed));
             Ok(Pcm {
                 rate: SAMPLE_RATE / 2,
@@ -233,6 +246,24 @@ mod tests {
         let rest = collect(&synthesis);
         assert_eq!(rest.last(), Some(&SpeechEvent::Cancelled));
         assert!(rest.len() <= 2);
+    }
+
+    #[test]
+    fn an_engine_panic_reports_failure_before_disconnect() {
+        let synthesis = synthesize(
+            FakeEngine::new(None),
+            "Hello.".into(),
+            Some("panic".into()),
+            1.0,
+        );
+        assert!(matches!(
+            synthesis.events().recv_timeout(Duration::from_secs(10)),
+            Ok(SpeechEvent::Failed(error)) if error.code == hushpen_core::error::SPEECH_FAILED
+        ));
+        assert_eq!(
+            synthesis.events().recv_timeout(Duration::from_secs(10)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
     }
 
     #[test]
