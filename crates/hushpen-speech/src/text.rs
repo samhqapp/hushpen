@@ -58,6 +58,9 @@ pub fn prepare(text: &str, format: TextFormat) -> Result<String, SpeechError> {
         TextFormat::Plain => text.trim().to_owned(),
         TextFormat::Markdown => markdown_to_text(text),
     };
+    if plain.len() > MAX_TEXT_BYTES {
+        return Err(too_long());
+    }
     if !plain.chars().any(char::is_alphanumeric) {
         return Err(SpeechError::new(SPEECH_NO_TEXT, "the text has no words"));
     }
@@ -255,6 +258,17 @@ mod tests {
             SPEECH_TEXT_TOO_LONG
         );
         assert!(prepare(&big[1..], TextFormat::Plain).is_ok());
+    }
+
+    #[test]
+    fn markdown_table_separators_count_toward_the_prepared_text_limit() {
+        // Commas and paragraph breaks make this table longer when read aloud.
+        let table = "a|b\n-|-\na|b\na|b\na|b\na|b\na|b\n\n";
+        let source = format!("{table}{}", "x".repeat(MAX_TEXT_BYTES - table.len()));
+        assert!(matches!(
+            prepare(&source, TextFormat::Markdown),
+            Err(error) if error.code == SPEECH_TEXT_TOO_LONG
+        ));
     }
 
     #[test]
