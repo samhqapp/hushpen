@@ -133,6 +133,31 @@ fn client_of(window: Window, resource_mask: u32) -> u32 {
     window & !resource_mask
 }
 
+// PRIMARY is global. The focused app can own it through a separate selection window.
+fn primary_belongs_to(owner: Window, ours: Window, target: Window, mask: u32) -> bool {
+    owner != NONE && owner != ours && client_of(owner, mask) == client_of(target, mask)
+}
+
+/// Convert a complete MULTIPLE list in order. A failed pair keeps its target and gets
+/// a None property. Never follow another MULTIPLE, which could point back to this list.
+fn answer_pairs(
+    pairs: &mut [Atom],
+    property: Atom,
+    multiple: Atom,
+    mut convert: impl FnMut(Atom, Atom) -> bool,
+) -> bool {
+    let (pairs, remainder) = pairs.as_chunks_mut::<2>();
+    if !remainder.is_empty() {
+        return false;
+    }
+    for [target, dest] in pairs {
+        if *target == multiple || *dest == NONE || *dest == property || !convert(*target, *dest) {
+            *dest = NONE;
+        }
+    }
+    true
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
@@ -204,12 +229,18 @@ impl Shared {
         } else {
             request.property
         };
-        let served = self.fill(
-            request.selection,
-            request.requestor,
-            request.target,
-            property,
-        );
+        let served = if request.target == self.atoms.MULTIPLE {
+            request.property != NONE
+                && self.selection_of(request.selection).is_some()
+                && self.fill_multiple(request.selection, request.requestor, property)
+        } else {
+            self.fill(
+                request.selection,
+                request.requestor,
+                request.target,
+                property,
+            )
+        };
         let notify = SelectionNotifyEvent {
             response_type: SELECTION_NOTIFY_EVENT,
             sequence: 0,
@@ -230,9 +261,6 @@ impl Shared {
         let Some(selection) = self.selection_of(selection) else {
             return false;
         };
-        if target == self.atoms.MULTIPLE {
-            return self.fill_multiple(selection, requestor, property);
-        }
         let mut slots = lock(&self.slots);
         let counts = slots
             .reader_client
@@ -288,29 +316,23 @@ impl Shared {
 
     /// `MULTIPLE`: the property holds (target, property) pairs. Each pair that cannot be served
     /// gets `None` as its property.
-    fn fill_multiple(&self, selection: Selection, requestor: Window, property: Atom) -> bool {
-        let Some(pairs) = self
+    fn fill_multiple(&self, selection: Atom, requestor: Window, property: Atom) -> bool {
+        let Some(mut answered) = self
             .conn
             .get_property(false, requestor, property, self.atoms.ATOM_PAIR, 0, 1024)
             .ok()
             .and_then(|cookie| cookie.reply().ok())
+            .filter(|reply| reply.type_ == self.atoms.ATOM_PAIR && reply.bytes_after == 0)
             .and_then(|reply| reply.value32().map(Iterator::collect::<Vec<u32>>))
         else {
             return false;
         };
-        let selection_atom = self.selection_atom(selection);
-        let mut answered = pairs.clone();
-        let mut any = false;
-        for pair in answered.as_chunks_mut::<2>().0 {
-            let [target, target_property] = *pair;
-            if self.fill(selection_atom, requestor, target, target_property) {
-                any = true;
-            } else {
-                pair[1] = NONE;
-            }
+        if !answer_pairs(&mut answered, property, self.atoms.MULTIPLE, |target, dest| {
+            self.fill(selection, requestor, target, dest)
+        }) {
+            return false;
         }
-        let wrote = self
-            .conn
+        self.conn
             .change_property32(
                 PropMode::REPLACE,
                 requestor,
@@ -318,8 +340,7 @@ impl Shared {
                 self.atoms.ATOM_PAIR,
                 &answered,
             )
-            .is_ok();
-        wrote && any
+            .is_ok()
     }
 }
 
@@ -550,24 +571,24 @@ impl X11Board {
 
     /// The text that is selected in the focused app: the PRIMARY selection, read without a key
     /// press. Our own PRIMARY (kept for xterm pastes) is the last dictation, not a selection.
-    pub(super) fn primary_text(&self) -> Option<String> {
+    pub(super) fn primary_text(&self, target: Window) -> Option<String> {
         let atoms = &self.shared.atoms;
         let owner = self.reader.owner(atoms.PRIMARY)?;
-        if owner == NONE || owner == self.shared.window {
+        if !primary_belongs_to(owner, self.shared.window, target, self.shared.resource_mask) {
             return None;
         }
-        let end = Instant::now() + FETCH_TIMEOUT;
-        let fetched = self
-            .reader
-            .fetch(atoms, atoms.PRIMARY, atoms.UTF8_STRING, end)
-            .or_else(|| {
-                self.reader.fetch(
-                    atoms,
-                    atoms.PRIMARY,
-                    atoms.STRING,
-                    Instant::now() + FETCH_TIMEOUT,
-                )
-            })?;
+        let fetch = |format| {
+            self.reader
+                .fetch(atoms, atoms.PRIMARY, format, Instant::now() + FETCH_TIMEOUT)
+        };
+        let fetched = match fetch(atoms.UTF8_STRING) {
+            Some(text) => text,
+            None if self.reader.owner(atoms.PRIMARY)? == owner => fetch(atoms.STRING)?,
+            None => return None,
+        };
+        if self.reader.owner(atoms.PRIMARY)? != owner {
+            return None;
+        }
         let text = if fetched.ptype == atoms.STRING {
             fetched.data.iter().map(|byte| char::from(*byte)).collect()
         } else {
@@ -671,5 +692,36 @@ mod tests {
         let mask = 0x001f_ffff;
         assert_eq!(client_of(0x0460_0001, mask), client_of(0x0460_1234, mask));
         assert_ne!(client_of(0x0460_0001, mask), client_of(0x0480_0001, mask));
+    }
+
+    #[test]
+    fn primary_must_come_from_the_target_client() {
+        let mask = 0x001f_ffff;
+        let ours = 0x0400_0001;
+        let target = 0x0460_0001;
+        assert!(primary_belongs_to(0x0460_1234, ours, target, mask));
+        assert!(!primary_belongs_to(0x0480_1234, ours, target, mask));
+        assert!(!primary_belongs_to(ours, ours, target, mask));
+        assert!(!primary_belongs_to(NONE, ours, target, mask));
+    }
+
+    #[test]
+    fn multiple_skips_nested_and_invalid_pairs_but_serves_valid_neighbors() {
+        let mut pairs = [1, 11, 9, 12, 2, NONE, 3, 10, 4, 14, 5, 15];
+        let mut calls = Vec::new();
+        assert!(answer_pairs(&mut pairs, 10, 9, |target, dest| {
+            calls.push((target, dest));
+            target != 4
+        }));
+        assert_eq!(calls, [(1, 11), (4, 14), (5, 15)]);
+        assert_eq!(pairs, [1, 11, 9, NONE, 2, NONE, 3, NONE, 4, NONE, 5, 15]);
+    }
+
+    #[test]
+    fn multiple_rejects_incomplete_lists_before_any_conversion() {
+        assert!(!answer_pairs(&mut [1, 11, 2], 10, 9, |_, _| panic!()));
+        let mut cycle = [9, 10];
+        assert!(answer_pairs(&mut cycle, 10, 9, |_, _| panic!()));
+        assert_eq!(cycle, [9, NONE]);
     }
 }
