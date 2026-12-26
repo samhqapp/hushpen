@@ -257,7 +257,8 @@ impl Meetings {
                     let look = looking.load(Ordering::Relaxed);
                     let seen = probe.as_mut().filter(|_| look).map(|p| p.snapshot());
                     // The daily clean-up runs with the detection off too.
-                    let tick = ticking.load(Ordering::Relaxed) || second % 3_600 == 0;
+                    // While off, re-read the mode without probing the microphone.
+                    let tick = !look || ticking.load(Ordering::Relaxed) || second % 3_600 == 0;
                     if (seen.is_some() || tick) && events.unbounded_send(Event::Look(seen)).is_err()
                     {
                         break;
@@ -284,11 +285,6 @@ impl Meetings {
         self.ticking.store(recording, Ordering::Relaxed);
     }
 
-    fn ignored(&self, app: rules::App) -> bool {
-        let stored = self.storage.settings.get(IGNORED_SETTING);
-        stored.is_some_and(|map| map.get(app.key()).and_then(Value::as_bool) == Some(true))
-    }
-
     fn handle(&mut self, event: Event, cx: &mut Context<Self>) {
         match event {
             Event::Look(seen) => self.look(seen.as_ref(), cx),
@@ -305,12 +301,35 @@ impl Meetings {
     /// Runs once a second.
     pub(crate) fn look(&mut self, seen: Option<&Snapshot>, cx: &mut Context<Self>) {
         let now = (self.clock)();
+        let mode = self.mode();
+        let ignored = self
+            .storage
+            .settings
+            .get(IGNORED_SETTING)
+            .unwrap_or_default();
+        let allowed = |app: rules::App| {
+            mode != Mode::Off && ignored.get(app.key()).and_then(Value::as_bool) != Some(true)
+        };
+        let disabled = self.detector.current().filter(|app| !allowed(*app));
+        if !self.recording()
+            && let Some(app) = disabled
+        {
+            let effect = self
+                .prompter
+                .call(now, rules::Event::Ended { app }, mode, true);
+            self.run_effect(effect, cx);
+            cx.notify();
+        }
+        if (mode == Mode::Off || disabled.is_some()) && !self.recording() {
+            self.detector = Detector::default();
+            self.process = None;
+        }
         if let Some(seen) = seen
-            && let Some(event) = self.detector.update(now, seen)
+            && let Some(event) = self.detector.update_allowed(now, seen, allowed)
         {
             let app = match event {
                 rules::Event::Started { app, .. } => {
-                    self.process = seen.process_of(app);
+                    self.process = self.detector.process();
                     hook::record_event("meeting", &format!("call {}", app.key()));
                     app
                 }
@@ -320,8 +339,7 @@ impl Meetings {
                     app
                 }
             };
-            let (mode, ignored) = (self.mode(), self.ignored(app));
-            let effect = self.prompter.call(now, event, mode, ignored);
+            let effect = self.prompter.call(now, event, mode, !allowed(app));
             self.run_effect(effect, cx);
             // The tray offers a call, so it draws its menu again.
             cx.notify();

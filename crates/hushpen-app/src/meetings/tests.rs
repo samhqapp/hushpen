@@ -68,6 +68,35 @@ impl Fixture {
 }
 
 #[gpui_kit::test]
+fn changing_detection_with_an_offer_open_respects_the_new_settings(cx: &mut TestAppContext) {
+    let fixture = Fixture::new(cx);
+    fixture.pass(cx, 6, &zoom());
+    assert_eq!(fixture.ask(cx), Some(Ask::Record(Call::Zoom)));
+    fixture.set(MODE_SETTING, json!("off"));
+    fixture.pass(cx, 1, &zoom());
+    assert_eq!(fixture.ask(cx), None);
+    fixture.set(IGNORED_SETTING, json!({"zoom": true}));
+    fixture.set(MODE_SETTING, json!("ask"));
+    fixture.meetings.update(cx, |me, cx| {
+        me.look(None, cx);
+        assert!(me.looking.load(Ordering::Relaxed));
+    });
+    let mut calls = zoom();
+    calls.using_mic.push(Program {
+        name: "com.apple.FaceTime".into(),
+        playing: true,
+        ..Program::default()
+    });
+    fixture.pass(cx, 6, &calls);
+    assert_eq!(fixture.ask(cx), Some(Ask::Record(Call::FaceTime)));
+    fixture.answer(cx, false);
+    fixture.pass(cx, 160, &Snapshot::default());
+    fixture.pass(cx, 10, &calls);
+    assert_eq!(fixture.ask(cx), None);
+    assert!(fixture.world.lock().unwrap().asked.is_empty());
+}
+
+#[gpui_kit::test]
 fn nothing_is_recorded_before_the_user_says_yes(cx: &mut TestAppContext) {
     let fixture = Fixture::new(cx);
     fixture.pass(cx, 10, &zoom());

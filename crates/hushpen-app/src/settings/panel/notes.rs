@@ -20,13 +20,14 @@ const MODES: [(&str, &str); 3] = [
 ];
 
 /// The apps of the list. A call without a name has none to turn off.
-const APPS: [(meeting::App, &str); 6] = [
+const APPS: [(meeting::App, &str); 7] = [
     (meeting::App::Zoom, "Zoom"),
     (meeting::App::Teams, "Microsoft Teams"),
     (meeting::App::Meet, "Google Meet"),
     (meeting::App::Slack, "Slack"),
     (meeting::App::Discord, "Discord"),
     (meeting::App::Webex, "Webex"),
+    (meeting::App::FaceTime, "FaceTime"),
 ];
 
 fn label(choices: &[(&str, &'static str)], stored: &str, fallback: &'static str) -> String {

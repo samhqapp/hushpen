@@ -87,20 +87,51 @@ impl Detector {
         }
     }
 
+    /// Record the process that passed the debounce, even when another instance
+    /// appears first in the next snapshot.
+    pub fn process(&self) -> Option<u32> {
+        let State::On { holder, .. } = &self.state else {
+            return None;
+        };
+        let (_, pid) = holder.program.as_ref()?;
+        (*pid != 0).then_some(*pid)
+    }
+
     /// Takes what the probe saw at `now` (any clock in milliseconds that does not go back).
     pub fn update(&mut self, now: u64, snapshot: &Snapshot) -> Option<Event> {
+        self.update_allowed(now, snapshot, |_| true)
+    }
+
+    /// Ignored apps must not hide another call. Keep tracking a call already
+    /// underway so its recording can still stop on hangup.
+    pub fn update_allowed(
+        &mut self,
+        now: u64,
+        snapshot: &Snapshot,
+        allowed: impl Fn(App) -> bool,
+    ) -> Option<Event> {
         match std::mem::take(&mut self.state) {
-            State::Quiet => self.look(now, snapshot),
+            State::Quiet => {
+                if let Some(holder) = candidate(snapshot, None, allowed) {
+                    self.state = State::Starting { holder, since: now };
+                }
+                None
+            }
             State::Starting { holder, since } => {
                 // The title has to say so again: until the call counts, a browser that opened a
                 // recorder in the same window is not a call.
-                let wait = if plays(snapshot, &holder) {
+                let next = candidate(snapshot, Some(&holder), allowed)?;
+                let wait = if plays(snapshot, &next) {
                     self.timing.start_ms
                 } else {
                     self.timing.silent_start_ms
                 };
-                if !found(snapshot).contains(&holder) {
-                    self.look(now, snapshot)
+                if next != holder {
+                    self.state = State::Starting {
+                        holder: next,
+                        since: now,
+                    };
+                    None
                 } else if now.saturating_sub(since) < wait {
                     self.state = State::Starting { holder, since };
                     None
@@ -131,13 +162,6 @@ impl Detector {
         }
     }
 
-    fn look(&mut self, now: u64, snapshot: &Snapshot) -> Option<Event> {
-        if let Some(holder) = found(snapshot).into_iter().next() {
-            self.state = State::Starting { holder, since: now };
-        }
-        None
-    }
-
     fn cooling(&self, app: App, now: u64) -> bool {
         self.ended
             .iter()
@@ -145,19 +169,26 @@ impl Detector {
     }
 }
 
-/// Every call in the snapshot, named apps first.
-fn found(snapshot: &Snapshot) -> Vec<Holder> {
+/// Prefer two-way sound, keeping a tie stable when the probe reorders its list.
+fn candidate(
+    snapshot: &Snapshot,
+    previous: Option<&Holder>,
+    allowed: impl Fn(App) -> bool,
+) -> Option<Holder> {
     let named = snapshot.using_mic.iter().filter_map(|program| {
         app_of(program).map(|app| Holder {
             app,
             program: Some((plain_name(&program.name), program.process)),
         })
     });
-    let unnamed = snapshot.in_call.then_some(Holder {
+    let unnamed = (snapshot.in_call && allowed(App::Call)).then_some(Holder {
         app: App::Call,
         program: None,
     });
-    named.chain(unnamed).collect()
+    named
+        .filter(|holder| allowed(holder.app))
+        .min_by_key(|holder| (!plays(snapshot, holder), Some(holder) != previous))
+        .or(unnamed)
 }
 
 fn programs<'a>(
@@ -226,6 +257,24 @@ mod tests {
 
     fn started(app: App, ask: bool) -> Event {
         Event::Started { app, ask }
+    }
+
+    #[test]
+    fn the_active_instance_wins_even_when_it_appears_second() {
+        let mut detector = Detector::default();
+        let mut seen = zoom();
+        seen.using_mic[0].process = 1;
+        seen.using_mic[0].playing = false;
+        assert_eq!(run(&mut detector, 0, 3, &seen), []);
+        seen.using_mic.push(Program {
+            process: 2,
+            ..program("Zoom.exe", &[])
+        });
+        assert_eq!(
+            run(&mut detector, 3, 10, &seen),
+            [(8, started(App::Zoom, true))]
+        );
+        assert_eq!(detector.process(), Some(2));
     }
 
     #[test]

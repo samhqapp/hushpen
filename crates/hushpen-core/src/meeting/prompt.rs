@@ -46,6 +46,7 @@ pub struct Limits {
 }
 
 const MINUTE: u64 = 60_000;
+const SNOOZE_MS: u64 = 10 * MINUTE;
 
 impl Default for Limits {
     fn default() -> Self {
@@ -132,6 +133,9 @@ pub struct Prompter {
     limits: Limits,
     state: State,
     updated: Option<u64>,
+    // A headset change can look like a new call. Remember an explicit refusal
+    // across those gaps without saving any window or participant information.
+    snoozed: std::collections::HashMap<App, u64>,
 }
 
 impl Prompter {
@@ -158,7 +162,10 @@ impl Prompter {
     pub fn call(&mut self, now: u64, event: Event, mode: Mode, ignored: bool) -> Option<Effect> {
         match (event, self.state) {
             (Event::Started { app, ask }, State::Idle) => {
-                if ignored || mode == Mode::Off {
+                if ignored
+                    || mode == Mode::Off
+                    || self.snoozed.get(&app).is_some_and(|until| now < *until)
+                {
                     None
                 } else if mode == Mode::Auto {
                     Some(self.record(now, Some(app)))
@@ -227,6 +234,14 @@ impl Prompter {
 
     /// What the user chose. An answer that no longer fits changes nothing.
     pub fn reply(&mut self, now: u64, reply: Reply) -> Option<Effect> {
+        let dismissed = match (reply, self.state) {
+            (Reply::NotNow, _) => self.open(),
+            (Reply::Stop, State::Recording { app, .. } | State::Stopping { app, .. }) => app,
+            _ => None,
+        };
+        if let Some(app) = dismissed {
+            self.snoozed.insert(app, now.saturating_add(SNOOZE_MS));
+        }
         match (reply, self.state) {
             (Reply::Record, State::Recording { .. }) => None,
             (
@@ -428,6 +443,34 @@ mod tests {
             p.reply(600_000, Reply::Record),
             Some(Effect::Record(Some(App::Zoom)))
         );
+    }
+
+    #[test]
+    fn a_dismissal_survives_a_reconnect_but_only_for_that_app() {
+        let mut p = offered();
+        p.reply(1_000, Reply::NotNow);
+        p.call(20_000, END, Mode::Ask, false);
+        assert_eq!(p.call(200_000, START, Mode::Ask, false), None);
+        assert_eq!(p.update(200_000, idle()), None);
+        assert_eq!(p.open(), None);
+        p.call(210_000, END, Mode::Ask, false);
+        let other = Event::Started {
+            app: App::FaceTime,
+            ask: true,
+        };
+        p.call(220_000, other, Mode::Ask, false);
+        assert_eq!(
+            p.update(220_000, idle()),
+            Some(Effect::Offer(App::FaceTime))
+        );
+        p.call(
+            230_000,
+            Event::Ended { app: App::FaceTime },
+            Mode::Ask,
+            false,
+        );
+        p.call(601_000, START, Mode::Ask, false);
+        assert_eq!(p.update(601_000, idle()), Some(Effect::Offer(App::Zoom)));
     }
 
     #[test]
