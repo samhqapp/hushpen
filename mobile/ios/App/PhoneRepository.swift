@@ -129,6 +129,7 @@ final class PhoneRepository: @unchecked Sendable {
 
     func stopSync() async throws {
         try await Task.detached { [remote] in try remote.stopSync() }.value
+        UserDefaults.standard.removeObject(forKey: "lastSynced")
     }
 
     /// Mirror only local edits to finished notes. Recordings stay in NoteStore.
@@ -147,8 +148,18 @@ final class PhoneRepository: @unchecked Sendable {
         try await Task.detached { [history] in try history.syncNotes() }.value
     }
 
-    func syncWithDesktop(id: String) async throws -> SyncReport {
-        try await Task.detached { [remote, history] in try remote.syncWith(id: id, history: history) }.value
+    func syncStatus() async throws -> SyncStatus {
+        try await Task.detached { [remote] in try remote.syncStatus() }.value
+    }
+
+    func syncNow(id: String) async throws -> SyncStatus {
+        let status = try await Task.detached { [remote, history] in
+            try remote.syncNow(history: history, computer: id)
+        }.value
+        if status.phase == .synced {
+            UserDefaults.standard.set(Date.now.timeIntervalSince1970, forKey: "lastSynced")
+        }
+        return status
     }
 
     var selectedModel: String {

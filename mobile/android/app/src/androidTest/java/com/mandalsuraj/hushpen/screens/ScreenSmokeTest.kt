@@ -285,6 +285,16 @@ class ScreenSmokeTest {
         }
     }
 
+    @Test fun syncIsReachableFromSettingsSearch() {
+        tab("Settings").performClick()
+        search().performTextInput("sync")
+        row("Remote Devices").performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasText("Start New Sync") or hasText("Show Sync Code")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onAllNodesWithText("Hide Sync Code").assertCountEquals(0)
+    }
+
     @Test fun theSearchFindsRowsOfOtherPagesAndTheyWorkThere() {
         tab("Settings").performClick()
         search().performTextInput("live text")
