@@ -1,5 +1,5 @@
-//! A record stream of the PipeWire PulseAudio server: on the one stream a program plays, or on
-//! the monitor of the default output.
+//! A record stream of the PulseAudio server, PipeWire's or the real one: on the one stream a
+//! program plays, or on the monitor of the default output.
 
 use super::Scope;
 use crate::capture::{Msg, Source};
@@ -27,6 +27,9 @@ const WAIT: Duration = Duration::from_millis(100);
 const POLL: Duration = Duration::from_secs(1);
 /// Limit each answer of the PulseAudio server.
 const SERVER_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long the start tries again, and how often. The caller waits longer than that.
+const START_FOR: Duration = Duration::from_secs(3);
+const START_EVERY: Duration = Duration::from_millis(250);
 
 #[path = "../../../pw_dump.rs"]
 mod pw_dump;
@@ -81,7 +84,7 @@ fn is_under(mut id: u32, ancestor: u32) -> bool {
     false
 }
 
-/// What to record now, or `None` without PipeWire, `pw-dump`, or an output.
+/// What to record now, or `None` without a sound server that answers, or without an output.
 fn look(program: Option<u32>, stop: &AtomicBool) -> Option<Want> {
     let graph = pw_dump::graph(|| stop.load(Ordering::SeqCst))?;
     want(&graph, program, is_under)
@@ -100,7 +103,7 @@ impl Drop for Disconnect {
 /// Connects to the server at `path`. The handshake reads the socket on this thread, so the
 /// socket gets the limit.
 fn connect(path: &Path) -> Result<(Client, Disconnect), CaptureError> {
-    let socket = UnixStream::connect(path).map_err(failed)?;
+    let socket = pw_dump::pulse::connect(path).map_err(failed)?;
     socket
         .set_read_timeout(Some(SERVER_TIMEOUT))
         .map_err(failed)?;
@@ -108,7 +111,7 @@ fn connect(path: &Path) -> Result<(Client, Disconnect), CaptureError> {
         .set_write_timeout(Some(SERVER_TIMEOUT))
         .map_err(failed)?;
     let disconnect = Disconnect(socket.try_clone().map_err(failed)?);
-    let cookie = pulseaudio::cookie_path_from_env().and_then(|path| std::fs::read(path).ok());
+    let cookie = Some(pw_dump::pulse::cookie());
     let client = Client::new_unix(c"hushpen-meeting", socket, cookie).map_err(failed)?;
     Ok((client, disconnect))
 }
@@ -207,6 +210,26 @@ impl Stream {
     }
 }
 
+/// Tries until it opens, `stop`, or `limit`. A sound server that restarts as the call starts, or
+/// an output that is still being chosen, would cost the other side of the whole call.
+fn open_first<T>(
+    mut open: impl FnMut() -> Result<T, CaptureError>,
+    stop: &AtomicBool,
+    limit: Duration,
+) -> Result<T, CaptureError> {
+    let until = Instant::now() + limit;
+    loop {
+        match open() {
+            Ok(opened) => return Ok(opened),
+            Err(error) if stop.load(Ordering::SeqCst) || Instant::now() + START_EVERY > until => {
+                return Err(error);
+            }
+            Err(error) => log::debug!("the computer's sound is tried again: {error}"),
+        }
+        std::thread::sleep(START_EVERY);
+    }
+}
+
 /// Records until `stop`, and follows the call's stream and the default output as they change.
 pub(super) fn record(
     program: Option<u32>,
@@ -214,9 +237,13 @@ pub(super) fn record(
     stop: &AtomicBool,
     opened: &Sender<Result<Scope, CaptureError>>,
 ) -> Result<(), CaptureError> {
-    let mut wanted = look(program, stop)
-        .ok_or_else(|| failed("this computer needs PipeWire with pw-dump and an output"))?;
-    let mut stream = Some(Stream::open(&wanted, tx, stop)?);
+    let first = || -> Result<_, CaptureError> {
+        let wanted = look(program, stop)
+            .ok_or_else(|| failed("this computer needs PipeWire or PulseAudio, and an output"))?;
+        let stream = Stream::open(&wanted, tx, stop)?;
+        Ok((wanted, Some(stream)))
+    };
+    let (mut wanted, mut stream) = open_first(first, stop, START_FOR)?;
     let _ = opened.send(Ok(match (program, wanted.stream) {
         (Some(id), Some(_)) => Scope::Program(id),
         _ => Scope::Computer,
@@ -271,6 +298,55 @@ mod tests {
         );
         assert_eq!(want(&graph, None, same), Some(of(None)));
         assert_eq!(want(&Graph::default(), Some(34), same), None, "no output");
+    }
+
+    #[test]
+    fn a_call_told_by_the_pulseaudio_server_is_recorded_alone() {
+        let graph = pw_dump::pulse::tests::call().graph();
+        let same = |id, program| id == program;
+        let of = |stream| Want {
+            sink: "speaker".into(),
+            stream,
+        };
+        assert_eq!(want(&graph, Some(34), same), Some(of(Some(55))));
+        // Its one stream goes to no output yet, so the whole output holds the call.
+        assert_eq!(want(&graph, Some(41), same), Some(of(None)));
+    }
+
+    #[test]
+    fn the_start_waits_for_a_sound_server_that_comes_back() {
+        let go = AtomicBool::new(false);
+        let mut tries = 0;
+        let mut third = || {
+            tries += 1;
+            if tries < 3 {
+                return Err(failed("restarting"));
+            }
+            Ok(tries)
+        };
+        assert_eq!(open_first(&mut third, &go, START_FOR).unwrap(), 3);
+
+        // It stays away: the last reason is told, before the caller stops waiting.
+        let started = Instant::now();
+        let mut tries = 0;
+        let mut never = || {
+            tries += 1;
+            Err::<(), _>(failed(format!("try {tries}")))
+        };
+        let error = open_first(&mut never, &go, 2 * START_EVERY).unwrap_err();
+        assert!(error.to_string().ends_with("try 2"), "{error}");
+        assert!(started.elapsed() < START_FOR);
+        assert!(START_FOR < super::super::OPEN_WAIT);
+
+        // The call ended meanwhile.
+        let stop = AtomicBool::new(true);
+        let mut tries = 0;
+        let mut once = || {
+            tries += 1;
+            Err::<(), _>(failed("stopped"))
+        };
+        assert!(open_first(&mut once, &stop, START_FOR).is_err());
+        assert_eq!(tries, 1);
     }
 
     #[test]
