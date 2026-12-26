@@ -178,9 +178,9 @@ impl Prompter {
                     app: known,
                     since,
                     reason: StopReason::CallEnded,
-                    ..
+                    until,
                 },
-            ) if known == Some(app) => {
+            ) if known == Some(app) && !ignored && mode != Mode::Off && now < until => {
                 self.state = State::Recording {
                     app: known,
                     since,
@@ -198,6 +198,25 @@ impl Prompter {
                 let until = now + self.limits.stop_ms;
                 Some(self.ask_stop(known, since, StopReason::CallEnded, until))
             }
+            (
+                Event::Ended { app },
+                State::Stopping {
+                    app: known,
+                    since,
+                    reason: StopReason::Quiet,
+                    until,
+                },
+            ) if known == Some(app) => {
+                // The question is already visible. Speech can cancel a quiet stop, but
+                // after hangup only the user or a returning call can keep it going.
+                self.ask_stop(
+                    known,
+                    since,
+                    StopReason::CallEnded,
+                    until.min(now + self.limits.stop_ms),
+                );
+                None
+            }
             (Event::Ended { .. }, State::Recording { .. } | State::Stopping { .. }) => None,
             (Event::Ended { .. }, state) => {
                 self.state = State::Idle;
@@ -210,9 +229,20 @@ impl Prompter {
     pub fn reply(&mut self, now: u64, reply: Reply) -> Option<Effect> {
         match (reply, self.state) {
             (Reply::Record, State::Recording { .. }) => None,
-            (Reply::Record | Reply::KeepOn, State::Stopping { app, since, .. }) => {
+            (
+                Reply::Record | Reply::KeepOn,
+                State::Stopping {
+                    app, since, reason, ..
+                },
+            ) => {
+                // Continuing after hangup is now a manual recording. There will be
+                // no further Ended event to clear a declined call when it stops.
                 self.state = State::Recording {
-                    app,
+                    app: if reason == StopReason::CallEnded {
+                        None
+                    } else {
+                        app
+                    },
                     since,
                     heard: now,
                 };
@@ -294,9 +324,16 @@ impl Prompter {
 
     /// The recording could not start or broke off. The call stays open in the tray.
     pub fn failed(&mut self) {
-        if let State::Recording { app, .. } | State::Stopping { app, .. } = self.state {
-            self.state = app.map_or(State::Idle, State::Open);
-        }
+        self.state = match self.state {
+            State::Stopping {
+                reason: StopReason::CallEnded,
+                ..
+            } => State::Idle,
+            State::Recording { app, .. } | State::Stopping { app, .. } => {
+                app.map_or(State::Idle, State::Open)
+            }
+            state => state,
+        };
     }
 
     fn record(&mut self, now: u64, app: Option<App>) -> Effect {
@@ -462,6 +499,61 @@ mod tests {
         assert!(!p.recording());
         p.call(300_000, START, Mode::Ask, false);
         assert_eq!(p.open(), Some(App::Zoom));
+    }
+
+    #[test]
+    fn a_call_ending_during_the_quiet_question_still_stops() {
+        for (ended, deadline) in [(610, 640), (650, 661)] {
+            let mut p = recording();
+            assert_eq!(
+                run(&mut p, 1, ended, idle()),
+                [(601, Effect::AskStop(StopReason::Quiet))]
+            );
+            // The stop question is already visible. Neither speech nor a new
+            // countdown should extend recording past the earlier deadline.
+            assert_eq!(p.call(ended * 1000, END, Mode::Ask, false), None);
+            assert_eq!(
+                run(&mut p, ended, 670, talking()),
+                [(deadline, Effect::Stop(StopReason::CallEnded))]
+            );
+            assert!(!p.recording());
+        }
+    }
+
+    #[test]
+    fn keeping_a_recording_after_hangup_does_not_decline_the_next_call() {
+        let mut p = recording();
+        p.call(5_000, END, Mode::Ask, false);
+        p.reply(6_000, Reply::KeepOn);
+        p.reply(7_000, Reply::Stop);
+        p.call(200_000, START, Mode::Ask, false);
+        assert_eq!(p.update(200_000, idle()), Some(Effect::Offer(App::Zoom)));
+    }
+
+    #[test]
+    fn only_an_allowed_rejoin_before_the_deadline_can_cancel_a_stop() {
+        for (now, mode, ignored) in [
+            (6_000, Mode::Ask, true),
+            (6_000, Mode::Off, false),
+            (35_000, Mode::Ask, false),
+        ] {
+            let mut p = recording();
+            p.call(5_000, END, Mode::Ask, false);
+            assert_eq!(p.call(now, START, mode, ignored), None);
+            assert_eq!(
+                p.update(35_000, talking()),
+                Some(Effect::Stop(StopReason::CallEnded))
+            );
+        }
+    }
+
+    #[test]
+    fn a_late_open_failure_does_not_offer_an_ended_call() {
+        let mut p = recording();
+        p.call(5_000, END, Mode::Ask, false);
+        p.failed();
+        assert_eq!(p.open(), None);
+        assert!(!p.recording());
     }
 
     #[test]

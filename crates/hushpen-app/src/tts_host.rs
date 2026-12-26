@@ -103,6 +103,7 @@ impl VoiceModel {
 }
 
 struct State {
+    updates: std::collections::HashSet<String>,
     client: Option<TtsClient>,
     /// The add-ons of NeuTTS that were there when the worker started. Its library looks for them
     /// only as it loads, so the worker starts again when they change.
@@ -142,6 +143,7 @@ impl TtsHost {
             log_path: data.tts_log_path(),
             program,
             state: Arc::new(Mutex::new(State {
+                updates: Default::default(),
                 local_models_allowed: true,
                 client: None,
                 extras: Vec::new(),
@@ -161,6 +163,54 @@ impl TtsHost {
 
     fn lock(&self) -> MutexGuard<'_, State> {
         lock(&self.state)
+    }
+
+    pub(crate) fn set_updating(&self, id: &str, active: bool) {
+        let mut state = self.lock();
+        if active {
+            state.updates.insert(id.to_owned());
+        } else {
+            state.updates.remove(id);
+        }
+    }
+
+    pub(crate) fn updating(&self, model: VoiceModel) -> bool {
+        self.lock().updates.contains(model.id())
+    }
+
+    /// A successful retry replaces the fallback at the same path. The worker
+    /// would otherwise treat the next load as an idle timeout change.
+    pub(crate) fn replaced(&self, dir: &Path) {
+        let mut state = self.lock();
+        if state.applied.as_ref().is_some_and(|spec| spec.dir == dir) {
+            state.applied = None;
+            if let Some(client) = &state.client {
+                client.unload();
+            }
+        }
+    }
+
+    fn not_installed(&self, model: VoiceModel) -> SpeechError {
+        let detail = if self.updating(model) {
+            format!("the {} voice model {UPDATING}", model.name())
+        } else {
+            format!("the {} voice model is not downloaded", model.name())
+        };
+        SpeechError::new(error::SPEECH_UNAVAILABLE, detail)
+    }
+
+    /// Exercise the candidate in a separate worker so even a native crash leaves
+    /// the installed model and any active reader alone.
+    pub(crate) fn check_kokoro(&self, dir: &Path) -> Result<(), String> {
+        let mut spec = TtsSpec::new(TtsEngine::Kokoro, dir.to_owned());
+        spec.threads = auto_threads(std::thread::available_parallelism().map_or(2, usize::from));
+        let client = self.start_client();
+        let result = client.load_model(spec).wait_timeout(PIECE_TIMEOUT);
+        client.shutdown();
+        result
+            .ok_or("Kokoro load timed out")?
+            .map(|_| ())
+            .map_err(|failure| failure.detail)
     }
 
     /// The worker's status, or `None` while none runs.
@@ -215,8 +265,8 @@ impl TtsHost {
     /// The running worker with `model` loaded or loading. Starts the worker on first use.
     fn client(&self, model: VoiceModel) -> Result<TtsClient, SpeechError> {
         let cpus = std::thread::available_parallelism().map_or(2, usize::from);
-        let mut wanted = wanted_load(&self.models_dir, model, cpus)
-            .ok_or_else(|| not_installed(&self.models_dir, model))?;
+        let mut wanted =
+            wanted_load(&self.models_dir, model, cpus).ok_or_else(|| self.not_installed(model))?;
         let mut state = self.lock();
         if !state.local_models_allowed {
             return Err(SpeechError::new(
@@ -296,7 +346,7 @@ impl SpeechEngine for ModelVoice {
 
     fn voices(&self) -> Result<Vec<Voice>, SpeechError> {
         if !downloaded(&self.host.models_dir, self.model) {
-            return Err(not_installed(&self.host.models_dir, self.model));
+            return Err(self.host.not_installed(self.model));
         }
         Ok(self.model.voices(&self.host.models_dir))
     }
@@ -447,22 +497,6 @@ fn drain(job: &TtsJobHandle) {
 /// Models is replacing. Read aloud tells it from a model that is not downloaded.
 pub const UPDATING: &str = "is updating";
 
-fn not_installed(models_dir: &Path, model: VoiceModel) -> SpeechError {
-    let detail = if updating(models_dir, model) {
-        format!("the {} voice model {UPDATING}", model.name())
-    } else {
-        format!("the {} voice model is not downloaded", model.name())
-    };
-    SpeechError::new(error::SPEECH_UNAVAILABLE, detail)
-}
-
-/// Whether the files of `model` on disk are an earlier pin, so Models replaces them.
-fn updating(models_dir: &Path, model: VoiceModel) -> bool {
-    hushpen_core::catalog::embedded()
-        .voice(model.id())
-        .is_some_and(|entry| crate::models::files::is_update(&models_dir.join(model.id()), entry))
-}
-
 /// The worker's code as a Read aloud code. The worker's own code stays in the detail. Never
 /// `SPEECH_UNAVAILABLE`, which asks for a download: a job runs only with the model on disk.
 fn speech_error(failure: &Failure) -> SpeechError {
@@ -478,7 +512,10 @@ fn speech_error(failure: &Failure) -> SpeechError {
 pub fn downloaded(models_dir: &Path, model: VoiceModel) -> bool {
     hushpen_core::catalog::embedded()
         .voice(model.id())
-        .is_some_and(|entry| entry_ready(models_dir, entry))
+        .is_some_and(|entry| {
+            entry_ready(models_dir, entry)
+                || crate::models::files::fallback_ready(&models_dir.join(model.id()), entry)
+        })
 }
 
 fn entry_ready(models_dir: &Path, entry: &ModelEntry) -> bool {
@@ -603,9 +640,12 @@ mod tests {
     }
 
     #[test]
-    fn the_first_kokoro_weights_read_as_updating_and_other_files_as_not_downloaded() {
-        let models = tempfile::tempdir().unwrap();
-        let dir = stamped_model(models.path(), VoiceModel::Kokoro);
+    fn old_weights_only_read_as_updating_during_an_active_transfer() {
+        let root = tempfile::tempdir().unwrap();
+        let data = DataDir::open(root.path()).unwrap();
+        let host = host(&data);
+        let models = data.tts_models_dir();
+        let dir = stamped_model(&models, VoiceModel::Kokoro);
         let path = dir.join(kokoro::MODEL_FILE);
         let old = hushpen_core::catalog::embedded()
             .voice(kokoro::MODEL_ID)
@@ -613,18 +653,33 @@ mod tests {
             .files[0]
             .replaces[0]
             .clone();
-        let detail = |models: &Path| not_installed(models, VoiceModel::Kokoro).detail;
+        let detail = || host.not_installed(VoiceModel::Kokoro).detail;
 
         std::fs::File::create(&path)
             .unwrap()
             .set_len(old.bytes)
             .unwrap();
         model_files::write_stamp(&path, &old.sha256).unwrap();
-        assert!(!downloaded(models.path(), VoiceModel::Kokoro));
-        assert!(detail(models.path()).ends_with(UPDATING));
+        assert!(!downloaded(&models, VoiceModel::Kokoro));
+        assert!(detail().ends_with("is not downloaded"));
+        host.set_updating(kokoro::MODEL_ID, true);
+        assert!(detail().ends_with(UPDATING));
+        host.set_updating(kokoro::MODEL_ID, false);
+        assert!(detail().ends_with("is not downloaded"));
 
+        let entry = hushpen_core::catalog::embedded()
+            .voice(kokoro::MODEL_ID)
+            .unwrap();
+        crate::models::files::reject(&dir, entry);
+        let fallback = wanted_load(&models, VoiceModel::Kokoro, 2).unwrap();
+        host.lock().applied = Some(fallback);
+        host.replaced(&models.join(VoiceModel::Phonon.id()));
+        assert!(host.lock().applied.is_some());
+        host.replaced(&dir);
+        assert!(host.lock().applied.is_none());
         std::fs::File::create(&path).unwrap().set_len(10).unwrap();
-        assert!(detail(models.path()).ends_with("is not downloaded"));
+        assert!(wanted_load(&models, VoiceModel::Kokoro, 2).is_none());
+        assert!(detail().ends_with("is not downloaded"));
     }
 
     fn host(data: &DataDir) -> Arc<TtsHost> {

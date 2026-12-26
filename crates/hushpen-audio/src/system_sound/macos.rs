@@ -228,15 +228,18 @@ impl TapStream {
         let lost = Arc::new(AtomicBool::new(false));
         let broke = Arc::clone(&lost);
         let tx = tx.clone();
+        let pool = crate::packet::Pool::new();
         let stream = device
             .build_input_stream(
                 config.config(),
                 move |data: &[f32], _| {
+                    let mut packet = pool.take();
+                    packet.samples.extend_from_slice(data);
                     let _ = tx.send(Msg::Frames {
                         source: Source::Mic,
                         rate,
                         channels,
-                        data: data.to_vec(),
+                        data: packet,
                         at: Instant::now(),
                     });
                 },

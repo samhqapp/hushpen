@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <b>Free dictation for Mac and Linux.</b><br>
+  <b>Free dictation for Mac, Linux, and Windows.</b><br>
   No subscription. No account. No word limit.
 </p>
 
@@ -35,14 +35,14 @@
 Hushpen turns your voice into text, on your own computer.
 
 - **Simple.** Press a key, talk, and press it again. The text is typed where your cursor is.
-- **Private.** Nothing goes online. It keeps working with Wi-Fi off.
+- **Private.** Download a speech model once and dictate offline.
 - **Clean.** "Um", repeats, and take-backs are removed.
 - **Yours.** The code is open (AGPL-3.0). Add your own words. Pick any key.
 - **Light.** A small native app, with no browser inside.
 
 There is more: edit text by voice, read text aloud, drop in audio files, and search everything you said in History.
 
-**Privacy.** Your voice and text never leave your computer. Update checks ask whether a newer version exists. Crash reports are sent only when you press Send; after a crash, the next launch asks first. Read the [privacy policy](https://hushpen.samhq.app/privacy).
+**Privacy.** Dictation runs on your computer by default. If you choose a paired computer for speech recognition or a remote server for text cleanup, Hushpen sends the audio or text to that device. Update checks ask whether a newer version exists. After a crash, Hushpen asks on the next launch and sends the report only if you press Send. Read the [privacy policy](https://hushpen.samhq.app/privacy).
 
 ### How it compares
 
@@ -65,7 +65,7 @@ There is more: edit text by voice, read text aloud, drop in audio files, and sea
 
 - Fully free means no payment and no word limit.
 - Polished design is our opinion, not a fact. We marked Superwhisper and VoiceInk ◐ and left Wispr Flow and Aqua Voice blank.
-- Hushpen runs on Apple silicon Macs only.
+- The Mac build requires Apple silicon.
 - Superwhisper: the free plan has local Whisper only. We could not confirm what its Mac app is built with.
 - VoiceInk: free only as a source build. The signed app is paid after a trial. It is a native Swift app.
 - Wispr Flow and Aqua Voice use Electron in the Mac builds we checked ([Wispr Flow](https://www.wensenwu.com/thoughts/wispr-flow-investigation), [Aqua Voice](https://github.com/dan-dr/aquarium/blob/main/docs/AQUA-PROTOCOLS.md)).
@@ -125,11 +125,18 @@ Then open Hushpen and press **Download**. Hushpen starts with Cohere Transcribe 
 
 </details>
 
+<details>
+<summary><b>Windows</b> (x64 preview)</summary>
+
+<br>
+
+Download the file ending in `-windows-x64-setup.exe` from the [latest release](https://github.com/samhqapp/hushpen/releases/latest) and run it. For a portable copy, extract the `-windows-x64.zip` file instead. The Windows packages are unsigned, so SmartScreen may show a warning.
+
+</details>
+
 ## Phones
 
-The Android and iOS apps are coming soon. They are not released yet.
-The source apps add voice keyboards. The Android app can also dictate with a paired computer's model.
-The phone screens use basic placeholders. See the [phone build guide](mobile/README.md) for setup and limits.
+The [latest release](https://github.com/samhqapp/hushpen/releases/latest) includes an Android APK. Both Android and iOS have voice keyboards. The Android app can also dictate with a paired computer's model. See the [phone build guide](mobile/README.md) for setup and limits.
 
 ## Screenshots
 
@@ -201,12 +208,13 @@ tccutil reset Accessibility io.github.surajmandalcell.hushpen
 
 <br>
 
-You need [Rust](https://rustup.rs), CMake, and a C and C++ compiler. Then run:
+You need [Rust](https://rustup.rs), CMake, a C and C++ compiler, Clang with libclang, and read access to the private reporting library listed in `Cargo.toml`. Run these commands in a Bash shell:
 
 ```sh
 git clone https://github.com/samhqapp/hushpen.git
 cd hushpen
 cargo build --release --locked -p hushpen-app -p hushpen-engine -p hushpen-llm -p hushpen-tts
+cp assets/ggml-silero-v5.1.2.bin "${CARGO_TARGET_DIR:-target}/release/"
 ```
 
 The first build takes several minutes. See [docs/building.md](docs/building.md) for the full steps, the Linux packages, and the tests.

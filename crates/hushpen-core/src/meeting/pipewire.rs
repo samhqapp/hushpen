@@ -2,7 +2,7 @@
 //! reads who records, and the recording of a call reads which stream holds its sound.
 
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// One running stream of a program.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,11 +47,13 @@ pub fn read(dump: &[u8]) -> Option<Graph> {
             .as_str()
             .is_some_and(|name| name.strip_prefix("PipeWire:Interface:") == Some(kind))
     };
-    let id = |value: &Value| value.as_u64();
+    // PipeWire properties can be JSON numbers or decimal strings.
+    let id = |value: &Value| value.as_u64().or_else(|| value.as_str()?.parse().ok());
     let mut graph = Graph::default();
     let mut configured_sink: Option<String> = None;
     let mut clients = HashMap::new();
     let mut sinks = HashMap::new();
+    let mut playback = HashSet::new();
     // A stream also links to whoever records it, such as this app, so all links are kept.
     let mut links = Vec::new();
     for object in &objects {
@@ -62,18 +64,23 @@ pub fn read(dump: &[u8]) -> Option<Graph> {
                 clients.insert(client, props);
             }
         } else if kind(object, "Link") {
-            if let (Some(from), Some(to)) =
-                (id(&info["output-node-id"]), id(&info["input-node-id"]))
+            if info["state"].as_str().is_none_or(|state| state == "active")
+                && let (Some(from), Some(to)) =
+                    (id(&info["output-node-id"]), id(&info["input-node-id"]))
             {
                 links.push((from, to));
             }
         } else if kind(object, "Node")
-            && props["media.class"]
-                .as_str()
-                .is_some_and(|class| class.starts_with("Audio/Sink"))
-            && let (Some(node), Some(name)) = (id(&object["id"]), props["node.name"].as_str())
+            && let (Some(node), Some(class)) = (id(&object["id"]), props["media.class"].as_str())
         {
-            sinks.insert(node, name);
+            if class.starts_with("Audio/Sink") {
+                playback.insert(node);
+                if let Some(name) = props["node.name"].as_str() {
+                    sinks.insert(node, name);
+                }
+            } else if class == "Stream/Output/Audio" {
+                playback.insert(node);
+            }
         } else if kind(object, "Metadata") {
             for entry in object["metadata"].as_array().into_iter().flatten() {
                 let Some(name) = entry["value"]["name"].as_str() else {
@@ -87,14 +94,21 @@ pub fn read(dump: &[u8]) -> Option<Graph> {
             }
         }
     }
-    if graph.default_sink.is_none() {
-        graph.default_sink = configured_sink.or_else(|| {
-            (sinks.len() == 1)
-                .then(|| sinks.values().next().copied().map(str::to_owned))
-                .flatten()
+    // Metadata can outlive a disconnected device. Opening its monitor would fail on
+    // every retry, even if there is now only one possible output.
+    let present = |name: &String| sinks.values().any(|sink| *sink == name);
+    graph.default_sink = graph
+        .default_sink
+        .filter(present)
+        .or_else(|| configured_sink.filter(present))
+        .or_else(|| match sinks.len() {
+            1 => sinks.values().next().map(|name| (*name).to_owned()),
+            _ => None,
         });
-    }
     for object in &objects {
+        if !kind(object, "Node") {
+            continue;
+        }
         let info = &object["info"];
         let props = &info["props"];
         let input = match props["media.class"].as_str() {
@@ -104,9 +118,18 @@ pub fn read(dump: &[u8]) -> Option<Graph> {
         };
         // A paused stream takes and gives no sound. A stream that records what an output plays,
         // or that only draws a level meter, is not on a microphone.
-        let monitor = |key: &str| props[key] == true || props[key] == "true";
+        let monitor =
+            |key: &str| props[key] == true || props[key] == "true" || id(&props[key]) == Some(1);
+        // A monitor can be linked to a sink or directly to one playing stream, even
+        // when the client did not set the capture flags.
+        let node = id(&object["id"]);
         if info["state"] != "running"
-            || (input && (monitor("stream.capture.sink") || monitor("stream.monitor")))
+            || (input
+                && (monitor("stream.capture.sink")
+                    || monitor("stream.monitor")
+                    || links
+                        .iter()
+                        .any(|(from, to)| Some(*to) == node && playback.contains(from))))
         {
             continue;
         }
@@ -118,10 +141,7 @@ pub fn read(dump: &[u8]) -> Option<Graph> {
                 _ => own,
             }
         };
-        let number = |value: &Value| {
-            let number = value.as_u64().or_else(|| value.as_str()?.parse().ok())?;
-            u32::try_from(number).ok()
-        };
+        let number = |value: &Value| u32::try_from(id(value)?).ok();
         let (Some(binary), Some(serial)) = (
             said("application.process.binary").as_str(),
             number(&props["object.serial"]),
@@ -133,7 +153,7 @@ pub fn read(dump: &[u8]) -> Option<Graph> {
             pid: number(said("application.process.id")).unwrap_or(0),
             serial,
             input,
-            sink: id(&object["id"]).and_then(|node| {
+            sink: node.and_then(|node| {
                 let from_here = links.iter().filter(|(from, _)| *from == node);
                 let name = from_here.filter_map(|(_, to)| sinks.get(to)).next()?;
                 Some((*name).to_owned())
@@ -192,6 +212,55 @@ mod tests {
     }
 
     #[test]
+    fn pulse_monitors_are_not_microphones_even_without_a_capture_flag() {
+        let mut objects: Vec<Value> = serde_json::from_slice(CALL).unwrap();
+        let node = objects.iter_mut().find(|o| o["id"] == 56).unwrap();
+        node["info"]["props"]["stream.capture.sink"] = Value::Null;
+        let graph = read(&serde_json::to_vec(&objects).unwrap()).unwrap();
+        assert!(!graph.streams.iter().any(|s| s.serial == 59));
+        assert!(graph.streams.iter().any(|s| s.serial == 60 && s.input));
+    }
+
+    #[test]
+    fn a_direct_monitor_of_playback_is_not_a_microphone() {
+        let mut objects: Vec<Value> = serde_json::from_slice(CALL).unwrap();
+        // Feed the recorder directly from the music stream instead of the sink.
+        for object in &mut objects {
+            if object["id"] == 56 {
+                object["info"]["props"]["stream.capture.sink"] = Value::Null;
+            } else if object["info"]["input-node-id"] == 56 {
+                object["info"]["output-node-id"] = 54.into();
+            }
+        }
+        let graph = read(&serde_json::to_vec(&objects).unwrap()).unwrap();
+        assert!(!graph.streams.iter().any(|s| s.serial == 59));
+        assert!(graph.streams.iter().any(|s| s.serial == 60 && s.input));
+        assert_eq!(graph.voice(|pid| pid == 35).unwrap().serial, 57);
+    }
+
+    #[test]
+    fn string_client_ids_resolve_and_inactive_links_do_not_route_calls() {
+        let dump = br#"[
+            {"id":7,"type":"PipeWire:Interface:Client","info":{"props":{"application.process.binary":"teams-for-linux","application.process.id":"41"}}},
+            {"id":8,"type":"PipeWire:Interface:Node","info":{"props":{"media.class":"Audio/Sink","node.name":"speaker"}}},
+            {"id":9,"type":"PipeWire:Interface:Node","info":{"state":"running","props":{"client.id":"7","media.class":"Stream/Input/Audio","object.serial":"23"}}},
+            {"id":10,"type":"PipeWire:Interface:Node","info":{"state":"running","props":{"client.id":"7","media.class":"Stream/Input/Audio","object.serial":24,"stream.monitor":"1"}}},
+            {"id":11,"type":"PipeWire:Interface:Node","info":{"state":"running","props":{"client.id":"7","media.class":"Stream/Output/Audio","object.serial":25}}},
+            {"type":"PipeWire:Interface:Link","info":{"output-node-id":8,"input-node-id":9,"state":"paused"}},
+            {"type":"PipeWire:Interface:Link","info":{"output-node-id":11,"input-node-id":8,"state":"error"}}
+        ]"#;
+        let graph = read(dump).unwrap();
+        assert_eq!(
+            graph.streams,
+            [
+                stream("teams-for-linux", 41, 23, true, None),
+                stream("teams-for-linux", 41, 25, false, None),
+            ]
+        );
+        assert!(graph.voice(|_| true).is_none());
+    }
+
+    #[test]
     fn a_program_with_one_playing_stream_is_singled_out() {
         let mut graph = read(CALL).unwrap();
         assert_eq!(graph.voice(|pid| pid == 34).map(|s| s.serial), Some(55));
@@ -230,6 +299,26 @@ mod tests {
         assert_eq!(parent_in_stat("12 (Web Content) S 7 12 12 0"), Some(7));
         assert_eq!(parent_in_stat("12 (a) b) (c) R 9 0"), Some(9));
         assert_eq!(parent_in_stat("12"), None);
+    }
+
+    #[test]
+    fn a_disconnected_output_cannot_override_a_present_sink() {
+        let mut objects: Vec<Value> = serde_json::from_slice(CALL).unwrap();
+        let graph = |objects: &[Value]| read(&serde_json::to_vec(objects).unwrap()).unwrap();
+        let speaker = objects.iter_mut().find(|o| o["id"] == 30).unwrap();
+        speaker["info"]["props"]["node.name"] = "headset".into();
+        // During the switch both defaults can still name the old speaker.
+        assert_eq!(graph(&objects).default_sink.as_deref(), Some("headset"));
+        objects.push(serde_json::json!({
+            "id": 99, "type": "PipeWire:Interface:Node",
+            "info": {"props": {"media.class": "Audio/Sink", "node.name": "hdmi"}}
+        }));
+        assert_eq!(graph(&objects).default_sink, None, "no safe default");
+        let metadata = objects.iter_mut().find(|o| o["id"] == 36).unwrap();
+        metadata["metadata"][2]["value"]["name"] = "hdmi".into();
+        assert_eq!(graph(&objects).default_sink.as_deref(), Some("hdmi"));
+        objects.retain(|o| o["id"] != 30 && o["id"] != 99);
+        assert_eq!(graph(&objects).default_sink, None);
     }
 
     #[test]

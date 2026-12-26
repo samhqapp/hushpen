@@ -1,7 +1,7 @@
 //! Model download, verification, and default-choice rules. File work stays with the caller.
 
 use crate::catalog::ModelKind;
-use crate::error::{DOWNLOAD_FAILED, MODEL_HASH_MISMATCH, MODEL_HOST_BLOCKED};
+use crate::error::{DOWNLOAD_FAILED, MODEL_HASH_MISMATCH, MODEL_HOST_BLOCKED, MODEL_OPEN_FAILED};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,7 +26,9 @@ impl ModelState {
 
     pub fn percent(self) -> Option<u64> {
         match self {
-            Self::Downloading { done, total } if total > 0 => Some(done * 100 / total),
+            Self::Downloading { done, total } if total > 0 => {
+                Some((u128::from(done.min(total)) * 100 / u128::from(total)) as u64)
+            }
             _ => None,
         }
     }
@@ -144,6 +146,8 @@ impl Downloads {
     }
 
     pub fn started(&mut self, id: &str, number: u64, total: u64) -> ModelState {
+        // A manual restart supersedes any pending network retry for this model.
+        self.stopped_updates.remove(id);
         self.jobs.insert(
             id.to_owned(),
             Job {
@@ -213,7 +217,12 @@ impl Downloads {
             Completion::Cancelled => finished.state = Some(ModelState::NotDownloaded),
             Completion::Failed(code) => {
                 finished.state = Some(ModelState::NotDownloaded);
-                if updating && !matches!(code, MODEL_HASH_MISMATCH | MODEL_HOST_BLOCKED) {
+                if updating
+                    && !matches!(
+                        code,
+                        MODEL_HASH_MISMATCH | MODEL_HOST_BLOCKED | MODEL_OPEN_FAILED
+                    )
+                {
                     self.stopped_updates.insert(id.to_owned());
                 } else {
                     finished.notice = Some(notice_for_failure(code, name));
@@ -285,12 +294,14 @@ fn notice_for_failure(code: &'static str, name: &str) -> Notice {
         MODEL_HOST_BLOCKED => {
             "The download was refused because it did not come from an approved host.".to_owned()
         }
+        MODEL_OPEN_FAILED => format!("Hushpen could not load the update for {name}. Try again."),
         _ => format!("The download of {name} stopped. Try again to continue it."),
     };
     Notice {
         code: match code {
             MODEL_HASH_MISMATCH => MODEL_HASH_MISMATCH,
             MODEL_HOST_BLOCKED => MODEL_HOST_BLOCKED,
+            MODEL_OPEN_FAILED => MODEL_OPEN_FAILED,
             _ => DOWNLOAD_FAILED,
         },
         message,
@@ -301,6 +312,16 @@ fn notice_for_failure(code: &'static str, name: &str) -> Notice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn download_progress_is_bounded_even_for_large_or_inconsistent_sizes() {
+        let percent = |done, total| ModelState::Downloading { done, total }.percent();
+        assert_eq!(percent(1, 0), None);
+        assert_eq!(percent(1, 3), Some(33));
+        assert_eq!(percent(u64::MAX - 1, u64::MAX), Some(99));
+        assert_eq!(percent(u64::MAX, u64::MAX), Some(100));
+        assert_eq!(percent(101, 100), Some(100));
+    }
 
     #[test]
     fn cancel_wins_over_late_success_and_a_retry_waits_for_the_worker() {
@@ -358,6 +379,40 @@ mod tests {
             .unwrap();
         assert_eq!(done.notice.unwrap().code, MODEL_HASH_MISMATCH);
         assert!(downloads.retry_updates().is_empty());
+    }
+
+    #[test]
+    fn a_manual_restart_supersedes_the_pending_network_retry() {
+        let mut downloads = Downloads::default();
+        for id in ["voice", "speech"] {
+            downloads.started(id, 1, 100);
+            downloads
+                .finished(id, 1, Completion::Failed(DOWNLOAD_FAILED), true, id)
+                .unwrap();
+        }
+        downloads.started("voice", 2, 100);
+        downloads.cancel("voice").unwrap();
+        downloads
+            .finished("voice", 2, Completion::Cancelled, true, "Voice")
+            .unwrap();
+        assert_eq!(downloads.retry_updates(), HashSet::from(["speech".into()]));
+    }
+
+    #[test]
+    fn a_model_that_failed_to_load_requires_a_manual_retry() {
+        let mut downloads = Downloads::default();
+        downloads.started("voice", 1, 100);
+        let done = downloads
+            .finished(
+                "voice",
+                1,
+                Completion::Failed(MODEL_OPEN_FAILED),
+                true,
+                "Voice",
+            )
+            .unwrap();
+        assert_eq!(done.notice.unwrap().code, MODEL_OPEN_FAILED);
+        assert!(!done.load && downloads.retry_updates().is_empty());
     }
 
     #[test]

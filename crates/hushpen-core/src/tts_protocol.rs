@@ -8,8 +8,8 @@
 
 use crate::llm_protocol::UnloadReason;
 use crate::protocol::{
-    DecodeError, Fields, Frame, FrameError, FrameKind, Params, parse_payload, read_frame,
-    write_frame, write_json,
+    DecodeError, Fields, Frame, FrameError, FrameKind, Params, frame_header, parse_payload,
+    read_frame, write_json,
 };
 use serde_json::{Map, Value, json};
 use std::fmt;
@@ -299,14 +299,7 @@ impl TtsEvent {
                 "type": "voices",
                 "voices": voices.iter().map(VoiceInfo::to_json).collect::<Vec<_>>(),
             }),
-            Self::Audio {
-                job,
-                sample_rate,
-                samples,
-            } => json!({
-                "type": "audio", "job": job, "sample_rate": sample_rate,
-                "samples": samples.len(),
-            }),
+            Self::Audio { .. } => unreachable!("AudioFrames writes both frames together"),
             Self::Done { job, stats } => {
                 let mut value = json!({"type": "done", "job": job});
                 stats.put(&mut value);
@@ -383,18 +376,66 @@ impl std::error::Error for ReadError {}
 /// Writes one event: one JSON frame, and for `audio` the binary frame of its samples. An
 /// `audio` event over [`MAX_AUDIO_SAMPLES`] is refused; the writer splits longer audio.
 pub fn write_event<W: Write>(writer: &mut W, event: &TtsEvent) -> Result<(), FrameError> {
-    if let TtsEvent::Audio { samples, .. } = event {
+    if let TtsEvent::Audio {
+        job,
+        sample_rate,
+        samples,
+    } = event
+    {
+        let mut frames = AudioFrames::default();
+        frames.encode(*job, *sample_rate, samples)?;
+        return frames.write_to(writer);
+    }
+    write_json(writer, &event.to_json())
+}
+
+/// One reusable pair of control and PCM frames. Encode before locking the pipe
+/// so the reader can answer a ping or cancellation during conversion.
+#[derive(Default)]
+pub struct AudioFrames(Vec<u8>);
+
+impl AudioFrames {
+    pub fn encode(
+        &mut self,
+        job: u64,
+        sample_rate: u32,
+        samples: &[f32],
+    ) -> Result<(), FrameError> {
+        let bytes = &mut self.0;
+        bytes.clear();
+        if sample_rate == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "audio sample rate must be positive",
+            )
+            .into());
+        }
         if samples.len() > MAX_AUDIO_SAMPLES {
             return Err(FrameError::TooLarge((samples.len() * 4) as u64));
         }
-        let bytes: Vec<u8> = samples
-            .iter()
-            .flat_map(|sample| sample.to_le_bytes())
-            .collect();
-        write_json(writer, &event.to_json())?;
-        return write_frame(writer, FrameKind::Binary, &bytes);
+        // The only variable fields are unsigned integers. Leave room for the
+        // largest decimal header and both five-byte frame prefixes.
+        let count = samples.len();
+        bytes.reserve(128 + count * 4);
+        bytes.resize(5, 0);
+        write!(
+            bytes,
+            r#"{{"type":"audio","job":{job},"sample_rate":{sample_rate},"samples":{count}}}"#
+        )?;
+        let header = frame_header(FrameKind::Json, bytes.len() - 5)?;
+        bytes[..5].copy_from_slice(&header);
+        bytes.extend_from_slice(&frame_header(FrameKind::Binary, count * 4)?);
+        for sample in samples {
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        Ok(())
     }
-    write_json(writer, &event.to_json())
+
+    pub fn write_to<W: Write>(&self, writer: &mut W) -> Result<(), FrameError> {
+        writer.write_all(&self.0)?;
+        writer.flush()?;
+        Ok(())
+    }
 }
 
 /// Reads one event. `Ok(None)` means the stream ended cleanly between events.
@@ -420,19 +461,22 @@ pub fn read_event<R: Read>(reader: &mut R) -> Result<Option<TtsEvent>, ReadError
         }
         None => return Err(ReadError::Frame(FrameError::Truncated)),
     };
-    if audio.payload.len() as u64 != count.saturating_mul(4) {
+    if audio.payload.len() != count * 4 {
         return Err(ReadError::Decode(DecodeError::Invalid(format!(
             "an audio frame of {} bytes does not hold {count} samples",
             audio.payload.len()
         ))));
     }
-    let samples = audio
-        .payload
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|bytes| f32::from_le_bytes(*bytes))
-        .collect();
+    let mut samples = Vec::with_capacity(count);
+    for bytes in audio.payload.as_chunks::<4>().0 {
+        let sample = f32::from_le_bytes(*bytes);
+        if !sample.is_finite() {
+            return Err(ReadError::Decode(DecodeError::Invalid(
+                "audio samples must be finite".into(),
+            )));
+        }
+        samples.push(sample);
+    }
     Ok(Some(TtsEvent::Audio {
         job,
         sample_rate,
@@ -441,17 +485,49 @@ pub fn read_event<R: Read>(reader: &mut R) -> Result<Option<TtsEvent>, ReadError
 }
 
 /// The job, the rate, and the sample count of an `audio` event.
-fn audio_head(fields: &Fields<'_>) -> Result<(u64, u32, u64), DecodeError> {
-    Ok((
-        fields.u64("job")?,
-        fields.u32("sample_rate")?,
-        fields.u64("samples")?,
-    ))
+fn audio_head(fields: &Fields<'_>) -> Result<(u64, u32, usize), DecodeError> {
+    let job = fields.u64("job")?;
+    let sample_rate = fields.u32("sample_rate")?;
+    if sample_rate == 0 {
+        return Err(Fields::wrong("sample_rate", "a positive sample rate"));
+    }
+    let count = fields.u64("samples")?;
+    if count > MAX_AUDIO_SAMPLES as u64 {
+        return Err(DecodeError::Invalid(format!(
+            "an audio event can hold at most {MAX_AUDIO_SAMPLES} samples"
+        )));
+    }
+    Ok((job, sample_rate, count as usize))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::write_frame;
+
+    #[test]
+    fn streamed_audio_reuses_one_buffer_and_matches_the_original_frames() {
+        let mut frames = AudioFrames::default();
+        let pcm = [0.0, -0.0, 0.125, -0.5, f32::from_bits(0x7fc0_0001)];
+        frames.encode(u64::MAX, u32::MAX, &pcm).unwrap();
+        let storage = frames.0.as_ptr();
+        for count in 0..=pcm.len() {
+            let samples = &pcm[..count];
+            frames.encode(u64::MAX, u32::MAX, samples).unwrap();
+            assert_eq!(frames.0.as_ptr(), storage);
+            let mut expected = Vec::new();
+            write_json(
+                &mut expected,
+                &json!({
+                    "type": "audio", "job": u64::MAX, "sample_rate": u32::MAX, "samples": count
+                }),
+            )
+            .unwrap();
+            let payload: Vec<_> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+            write_frame(&mut expected, FrameKind::Binary, &payload).unwrap();
+            assert_eq!(frames.0, expected);
+        }
+    }
 
     fn through_the_pipe(events: &[TtsEvent]) -> Vec<TtsEvent> {
         let mut bytes = Vec::new();
@@ -636,6 +712,48 @@ mod tests {
             samples: vec![0.5; MAX_AUDIO_SAMPLES],
         };
         assert_eq!(through_the_pipe(std::slice::from_ref(&largest)), [largest]);
+    }
+
+    #[test]
+    fn invalid_audio_headers_are_refused_before_reading_the_payload() {
+        for (rate, count) in [
+            (0, 1),
+            (24_000, MAX_AUDIO_SAMPLES as u64 + 1),
+            (24_000, u64::MAX),
+        ] {
+            let mut bytes = Vec::new();
+            write_json(
+                &mut bytes,
+                &json!({"type": "audio", "job": 1, "sample_rate": rate, "samples": count}),
+            )
+            .unwrap();
+            assert!(matches!(
+                read_event(&mut &bytes[..]),
+                Err(ReadError::Decode(DecodeError::Invalid(_)))
+            ));
+        }
+        let mut frames = AudioFrames::default();
+        frames.encode(1, 24_000, &[0.0]).unwrap();
+        assert!(frames.encode(2, 0, &[0.0]).is_err());
+        assert!(frames.0.is_empty());
+    }
+
+    #[test]
+    fn non_finite_audio_is_rejected_without_losing_the_next_event() {
+        for sample in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut bytes = Vec::new();
+            let mut frames = AudioFrames::default();
+            frames.encode(1, 24_000, &[0.0, sample]).unwrap();
+            frames.write_to(&mut bytes).unwrap();
+            let cancelled = TtsEvent::Cancelled { job: 1 };
+            write_event(&mut bytes, &cancelled).unwrap();
+            let mut reader = &bytes[..];
+            assert!(matches!(
+                read_event(&mut reader),
+                Err(ReadError::Decode(DecodeError::Invalid(_)))
+            ));
+            assert_eq!(read_event(&mut reader).unwrap(), Some(cancelled));
+        }
     }
 
     #[test]

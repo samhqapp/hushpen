@@ -29,17 +29,52 @@ use x11rb::rust_connection::RustConnection;
 /// event then arrives twice (slave and master); the hub ignores the second one.
 const ALL_DEVICES: u16 = 0;
 
-type Table = Arc<Mutex<HashMap<u32, Phys>>>;
+#[derive(Default)]
+struct Keyboard {
+    table: HashMap<u32, Phys>,
+    bindings: Bindings,
+    active: bool,
+    held: BTreeSet<(u8, u16)>,
+    // The layout can change between a press and its release.
+    down: HashMap<u32, Phys>,
+}
 
+impl Keyboard {
+    fn press(&mut self, code: u32) -> Option<Phys> {
+        let key = *self.table.get(&code)?;
+        Some(*self.down.entry(code).or_insert(key))
+    }
+
+    fn release(&mut self, code: u32) -> Option<Phys> {
+        self.down.remove(&code)
+    }
+
+    fn wanted(&self) -> BTreeSet<(u8, u16)> {
+        let chords = live_chords(&self.bindings).filter_map(|combo| {
+            let code = keymap::code_of(&self.table, phys_of(combo.main()?)?)?;
+            Some((code, modifier_mask(combo)))
+        });
+        let escape = keymap::code_of(&self.table, Phys::Esc).filter(|_| self.active);
+        let cancel = escape
+            .into_iter()
+            .flat_map(|code| [(code, ModMask::from(0u16)), (code, ModMask::M1)]);
+        chords
+            .chain(cancel)
+            .flat_map(|(code, base)| {
+                lock_states()
+                    .into_iter()
+                    .map(move |lock| (code, u16::from(base | lock)))
+            })
+            .collect()
+    }
+}
+
+#[derive(Clone)]
 pub(super) struct X11Keys {
     conn: Arc<RustConnection>,
     root: Window,
     hub: Arc<Hub>,
-    table: Table,
-    /// Whether Esc is grabbed for a running session.
-    grabbed: Mutex<bool>,
-    /// The key code and modifier mask of each grab that keeps a live shortcut's key.
-    chord_grabs: Mutex<BTreeSet<(u8, u16)>>,
+    keyboard: Arc<Mutex<Keyboard>>,
 }
 
 fn unavailable(what: &str, error: impl std::fmt::Display) -> Unavailable {
@@ -198,7 +233,6 @@ impl X11Keys {
             Unavailable::new(Reason::Failed, "The keyboard mapping is unreadable.")
         })?;
         hushpen_core::shortcut::set_code_names(keymap::code_name);
-        let table: Table = Arc::new(Mutex::new(table));
         let conn = Arc::new(conn);
         // The engine closes the recorder itself when the keys come up or Esc goes down, so the
         // keyboard grab of the recorder ends here too.
@@ -212,56 +246,49 @@ impl X11Keys {
                 record(recording);
             })
         };
-        let hub = Arc::new(Hub::new(bindings.clone(), sink, record));
-        let reader = Arc::clone(&conn);
-        let reader_hub = Arc::clone(&hub);
-        let reader_table = Arc::clone(&table);
-        thread::Builder::new()
-            .name("hushpen-keys".into())
-            .spawn(move || read_events(&reader, &reader_hub, &reader_table))
-            .map_err(|e| unavailable("start the key listener", e))?;
+        let keyboard = Keyboard {
+            table,
+            bindings: bindings.clone(),
+            ..Keyboard::default()
+        };
         let keys = Self {
             conn,
             root,
-            hub,
-            table,
-            grabbed: Mutex::new(false),
-            chord_grabs: Mutex::new(BTreeSet::new()),
+            hub: Arc::new(Hub::new(bindings, sink, record)),
+            keyboard: Arc::new(Mutex::new(keyboard)),
         };
-        keys.grab_chords(&bindings);
+        if let Ok(mut keyboard) = keys.keyboard.lock() {
+            keys.sync_grabs(&mut keyboard);
+        }
+        let reader = keys.clone();
+        thread::Builder::new()
+            .name("hushpen-keys".into())
+            .spawn(move || read_events(&reader))
+            .map_err(|e| unavailable("start the key listener", e))?;
         Ok(keys)
     }
 
     pub(super) fn set_bindings(&self, bindings: Bindings) {
-        self.grab_chords(&bindings);
+        if let Ok(mut keyboard) = self.keyboard.lock() {
+            keyboard.bindings = bindings.clone();
+            self.sync_grabs(&mut keyboard);
+        }
         self.hub.set_bindings(bindings);
     }
 
     /// Grabs the key of each live shortcut and lets go of the ones no longer live. A chord
     /// another client holds cannot be grabbed; it still runs from the raw event.
-    fn grab_chords(&self, bindings: &Bindings) {
-        let wanted: BTreeSet<(u8, u16)> = live_chords(bindings)
-            .filter_map(|combo| {
-                let code = combo
-                    .main()
-                    .and_then(phys_of)
-                    .and_then(|p| self.code_for(p))?;
-                Some((code, modifier_mask(combo)))
-            })
-            .flat_map(|(code, base)| {
-                lock_states()
-                    .into_iter()
-                    .map(move |lock| (code, u16::from(base | lock)))
-            })
-            .collect();
-        let Ok(mut held) = self.chord_grabs.lock() else {
-            return;
-        };
+    fn sync_grabs(&self, keyboard: &mut Keyboard) {
+        let wanted = keyboard.wanted();
+        let held = &mut keyboard.held;
         for (code, mask) in held.difference(&wanted) {
             let _ = self.conn.ungrab_key(*code, self.root, ModMask::from(*mask));
         }
         held.retain(|grab| wanted.contains(grab));
-        for (code, mask) in wanted.difference(&held.clone()) {
+        for (code, mask) in &wanted {
+            if held.contains(&(*code, *mask)) {
+                continue;
+            }
             let result = self
                 .conn
                 .grab_key(
@@ -282,6 +309,12 @@ impl X11Keys {
                 }
                 Err(error) => log::warn!("the grab of key {code} failed: {error}"),
             }
+        }
+        if keyboard.active
+            && let Some(escape) = keymap::code_of(&keyboard.table, Phys::Esc)
+            && !held.iter().any(|(code, _)| *code == escape)
+        {
+            log::warn!("Esc could not be grabbed, so it reaches the focused app during a session");
         }
         let _ = self.conn.flush();
     }
@@ -313,11 +346,6 @@ impl X11Keys {
         let _ = self.conn.flush();
     }
 
-    fn code_for(&self, phys: Phys) -> Option<u8> {
-        let table = self.table.lock().ok()?;
-        keymap::code_of(&table, phys)
-    }
-
     /// Whether another client holds `combo` with a passive grab, and how to free it. A chord of
     /// modifiers alone has no key a client could grab, so it is always free.
     pub(super) fn conflict(&self, combo: &Combo) -> Option<Conflict> {
@@ -328,23 +356,24 @@ impl X11Keys {
         if combo.mains().count() != 1 {
             return false;
         }
+        let Ok(keyboard) = self.keyboard.lock() else {
+            return false;
+        };
         let Some(code) = combo
             .main()
             .and_then(phys_of)
-            .and_then(|p| self.code_for(p))
+            .and_then(|p| keymap::code_of(&keyboard.table, p))
         else {
             return false;
         };
         let base = modifier_mask(combo);
-        let ours = self
-            .chord_grabs
-            .lock()
-            .map(|held| held.clone())
-            .unwrap_or_default();
         let mut taken = false;
         let mut probes = Vec::new();
         for lock in lock_states() {
             let modifiers = base | lock;
+            if keyboard.held.contains(&(code, u16::from(modifiers))) {
+                continue;
+            }
             let result = self
                 .conn
                 .grab_key(
@@ -365,11 +394,8 @@ impl X11Keys {
                 Err(error) => log::warn!("the in-use check for {combo:?} failed: {error}"),
             }
         }
-        // A probe of a live shortcut's own grab must not let that grab go.
         for modifiers in probes {
-            if !ours.contains(&(code, u16::from(modifiers))) {
-                let _ = self.conn.ungrab_key(code, self.root, modifiers);
-            }
+            let _ = self.conn.ungrab_key(code, self.root, modifiers);
         }
         let _ = self.conn.flush();
         taken
@@ -377,85 +403,99 @@ impl X11Keys {
 
     pub(super) fn set_session_active(&self, active: bool) {
         self.hub.set_escape(active);
-        let Ok(mut grabbed) = self.grabbed.lock() else {
+        let Ok(mut keyboard) = self.keyboard.lock() else {
             return;
         };
-        if *grabbed == active {
-            return;
+        if keyboard.active != active {
+            keyboard.active = active;
+            self.sync_grabs(&mut keyboard);
         }
-        let Some(escape) = self.code_for(Phys::Esc) else {
-            return;
-        };
-        // Esc with or without Alt held (the hold key is Alt).
-        let mut done = 0;
-        for base in [ModMask::from(0u16), ModMask::M1] {
-            for lock in lock_states() {
-                let modifiers = base | lock;
-                let result = if active {
-                    self.conn
-                        .grab_key(
-                            false,
-                            self.root,
-                            modifiers,
-                            escape,
-                            GrabMode::ASYNC,
-                            GrabMode::ASYNC,
-                        )
-                        .map(|cookie| cookie.check())
-                } else {
-                    self.conn
-                        .ungrab_key(escape, self.root, modifiers)
-                        .map(|cookie| cookie.check())
-                };
-                match result {
-                    Ok(Ok(())) => done += 1,
-                    Ok(Err(error)) => {
-                        log::debug!("Esc grab change refused for {modifiers:?}: {error}");
-                    }
-                    Err(error) => log::warn!("Esc grab change failed: {error}"),
-                }
-            }
-        }
-        if done == 0 && active {
-            log::warn!("Esc could not be grabbed, so it reaches the focused app during a session");
-        }
-        *grabbed = active;
-        // The requests are queued on the connection; the server must see them now, not at the
-        // next event.
-        let _ = self.conn.flush();
     }
 }
 
-fn read_events(conn: &RustConnection, hub: &Hub, table: &Table) {
+fn read_events(keys: &X11Keys) {
     loop {
-        let event = match conn.wait_for_event() {
+        let event = match keys.conn.wait_for_event() {
             Ok(event) => event,
             Err(error) => {
                 log::warn!("the key listener lost the X connection: {error}");
                 return;
             }
         };
-        let phys_of = |detail: u32| table.lock().ok().and_then(|t| t.get(&detail).copied());
         match event {
             Event::XinputRawKeyPress(press) => {
                 if press.flags.contains(KeyEventFlags::KEY_REPEAT) {
                     continue;
                 }
-                if let Some(phys) = phys_of(press.detail) {
-                    hub.press(phys);
+                let key = keys
+                    .keyboard
+                    .lock()
+                    .ok()
+                    .and_then(|mut k| k.press(press.detail));
+                if let Some(phys) = key {
+                    keys.hub.press(phys);
                 }
             }
             Event::XinputRawKeyRelease(release) => {
-                if let Some(phys) = phys_of(release.detail) {
-                    hub.release(phys);
+                let key = keys
+                    .keyboard
+                    .lock()
+                    .ok()
+                    .and_then(|mut k| k.release(release.detail));
+                if let Some(phys) = key {
+                    keys.hub.release(phys);
                 }
             }
             Event::MappingNotify(_) => {
-                if let (Some(fresh), Ok(mut table)) = (read_table(conn), table.lock()) {
-                    *table = fresh;
+                if let (Some(fresh), Ok(mut keyboard)) =
+                    (read_table(&keys.conn), keys.keyboard.lock())
+                {
+                    keyboard.table = fresh;
+                    keys.sync_grabs(&mut keyboard);
                 }
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hushpen_core::shortcut::{Named, Platform};
+
+    #[test]
+    fn release_uses_the_press_mapping_even_after_a_layout_change() {
+        let mut keyboard = Keyboard::default();
+        keyboard.table.insert(55, Phys::Char('v'));
+        assert_eq!(keyboard.press(55), Some(Phys::Char('v')));
+        keyboard.table.insert(55, Phys::Char('z'));
+        assert_eq!(keyboard.press(55), Some(Phys::Char('v')));
+        assert_eq!(keyboard.release(55), Some(Phys::Char('v')));
+        assert_eq!(keyboard.release(55), None);
+        assert_eq!(keyboard.press(55), Some(Phys::Char('z')));
+        keyboard.table.clear();
+        assert_eq!(keyboard.release(55), Some(Phys::Char('z')));
+    }
+
+    #[test]
+    fn shortcut_and_session_grabs_follow_the_new_keycodes() {
+        let mut keyboard = Keyboard::default();
+        let f5 = Named::F(5);
+        keyboard.bindings.hold = Some(Combo::new([Key::Named(f5)], Platform::Linux).unwrap());
+        keyboard.active = true;
+        keyboard.table = HashMap::from([(9, Phys::Esc), (71, Phys::Named(f5))]);
+        let old = keyboard.wanted();
+        assert_eq!(old.len(), 12);
+        keyboard.table = HashMap::from([(66, Phys::Esc), (72, Phys::Named(f5))]);
+        let new = keyboard.wanted();
+        assert!(old.is_disjoint(&new));
+        for lock in lock_states() {
+            assert!(new.contains(&(72, lock.into())));
+            assert!(new.contains(&(66, lock.into())));
+            assert!(new.contains(&(66, (ModMask::M1 | lock).into())));
+        }
+        keyboard.active = false;
+        assert_eq!(keyboard.wanted().len(), 4);
     }
 }

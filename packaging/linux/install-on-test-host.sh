@@ -14,9 +14,9 @@ needs_install() {
   [[ -z $installed ]] && return 0
   [[ $installed =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || return 2
   [[ $force == true ]] && return 0
-  local cm cn cp im in ip
-  IFS=. read -r cm cn cp <<<"$candidate"
-  IFS=. read -r im in ip <<<"$installed"
+  local cm cn im in
+  IFS=. read -r cm cn _ <<<"$candidate"
+  IFS=. read -r im in _ <<<"$installed"
   (( cm > im || (cm == im && cn > in) ))
 }
 
@@ -158,7 +158,7 @@ container cargo xtask package-verify --target linux-arm64 --formats appimage --d
 (cd "$dist/host" && awk -v name="Hushpen-$version-host-linux-arm64.tar.gz" \
   '$2 == name {print; found=1} END {exit !found}' SHA256SUMS | sha256sum --check)
 line=$(container timeout 60 "$artifact" --version)
-[[ $line == "hushpen $version"* ]] || die "Unexpected packaged version: $line"
+[[ $line == "hushpen $version" ]] || die "Unexpected packaged version: $line"
 
 pending="$root/install/Hushpen.AppImage.pending"
 trap 'rm -f "$root/install/Hushpen.AppImage.pending"' EXIT

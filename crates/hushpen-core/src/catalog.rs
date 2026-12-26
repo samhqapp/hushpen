@@ -376,7 +376,13 @@ impl Catalog {
 
     fn parse_for(json: &str, processor: &str) -> Result<Self, String> {
         let mut root: Value = serde_json::from_str(json).map_err(|error| error.to_string())?;
-        let schema = root.get("schema").and_then(Value::as_u64).unwrap_or(1);
+        let schema = match root.get("schema") {
+            None => 1,
+            Some(value) => value
+                .as_u64()
+                .filter(|version| *version > 0)
+                .ok_or("the catalog schema must be a positive integer")?,
+        };
         for kind in ModelKind::ALL {
             if let Some(list) = root.get_mut(kind.list()).and_then(Value::as_array_mut) {
                 list.retain(|item| item.get("only").is_none_or(|only| only == processor));
@@ -511,13 +517,16 @@ fn use_values_for(processor: &str, item: &mut Value) {
 /// The list of `kind`. Only the speech list is required, so a catalog from before cleanup or
 /// voice models still parses.
 fn parse_list(root: &Value, kind: ModelKind, schema: u64) -> Result<Vec<ModelEntry>, String> {
-    let Some(list) = root.get(kind.list()).and_then(Value::as_array) else {
+    let Some(value) = root.get(kind.list()) else {
         return if kind == ModelKind::Speech {
             Err(format!("the catalog has no `{}` list", kind.list()))
         } else {
             Ok(Vec::new())
         };
     };
+    let list = value
+        .as_array()
+        .ok_or_else(|| format!("the catalog `{}` must be a list", kind.list()))?;
     let entries = list
         .iter()
         .map(|item| parse_entry(item, kind, schema))
@@ -581,13 +590,18 @@ fn parse_entry(item: &Value, kind: ModelKind, schema: u64) -> Result<ModelEntry,
 /// The `files` list of a model that is a folder of files.
 fn parse_files(item: &Value, id: &str) -> Result<Vec<ModelFile>, String> {
     let mut files: Vec<ModelFile> = Vec::new();
+    let mut total = 0_u64;
     for file in item
         .get("files")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
     {
-        files.push(parse_file(file, id)?);
+        let file = parse_file(file, id)?;
+        total = total
+            .checked_add(file.bytes)
+            .ok_or_else(|| format!("model `{id}` exceeds the maximum byte size"))?;
+        files.push(file);
     }
     if files.is_empty() {
         return Err(format!("model `{id}` needs a list of files"));
@@ -700,6 +714,33 @@ fn parse_languages(item: &Value, id: &str) -> Result<Languages, String> {
         "japanese" => Ok(Languages::Japanese),
         other => Err(format!("model `{id}` has unknown languages `{other}`")),
     }
+}
+
+#[test]
+fn malformed_catalog_fields_are_not_treated_as_absent() {
+    assert!(Catalog::parse(r#"{"whisper":[]}"#).is_ok());
+    assert!(Catalog::parse(r#"{"whisper":[],"schema":"2"}"#).is_err());
+    assert!(Catalog::parse(r#"{"whisper":[],"voice":{}}"#).is_err());
+}
+
+#[test]
+fn combined_voice_file_sizes_must_fit_in_u64() {
+    let file = |name: &str, bytes: u64| {
+        serde_json::json!({"file": name, "bytes": bytes, "sha256": "a".repeat(64), "url": "u"})
+    };
+    let manifest = |first| {
+        serde_json::json!({
+            "whisper": [],
+            "voice": [{
+                "id": "test", "name": "Test", "license": "MIT", "languages": "english",
+                "files": [file("a", first), file("b", 1)]
+            }]
+        })
+        .to_string()
+    };
+    let catalog = Catalog::parse(&manifest(u64::MAX - 1)).unwrap();
+    assert_eq!(catalog.voice[0].bytes(), u64::MAX);
+    assert!(Catalog::parse(&manifest(u64::MAX)).is_err());
 }
 
 #[cfg(test)]

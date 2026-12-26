@@ -167,6 +167,28 @@ pub fn menu_row(
     )
 }
 
+/// What [`menu_row`] shows where there is one choice: that choice as plain text, under the id
+/// the button would take.
+pub fn one_choice_row(
+    palette: Palette,
+    id: SharedString,
+    title: &'static str,
+    detail: &str,
+    choice: &'static str,
+) -> AnyElement {
+    labeled_row(
+        palette,
+        format!("{id}.row").into(),
+        title,
+        Some(detail.to_owned()),
+        value(palette)
+            .id(id)
+            .test_support()
+            .aria_label(choice)
+            .child(choice),
+    )
+}
+
 /// A row with a text field on the right, and an optional control after it. The field takes
 /// `id`, the row `<id>.row`.
 pub fn field_row(

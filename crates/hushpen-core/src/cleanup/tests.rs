@@ -29,6 +29,23 @@ fn a_you_know_that_asks_stays_so_a_statement_keeps_its_meaning() {
 }
 
 #[test]
+fn a_trailing_accent_is_neither_a_pause_nor_a_duplicate() {
+    assert_eq!(on("cafe cafe\u{301}"), "Cafe cafe\u{301}.");
+    assert_eq!(on("um\u{301}"), "Um\u{301}.");
+    assert_eq!(on("café cafe\u{301}"), "Café.");
+    assert_eq!(on("hello ❤\u{fe0f}"), "Hello ❤\u{fe0f}");
+    assert_eq!(on("“um,” hello"), "Hello.");
+}
+
+#[test]
+fn mixed_case_and_symbol_suffixes_survive_cleanup() {
+    assert_eq!(
+        on("iPhone supports C C++ C# today"),
+        "iPhone supports C C++ C# today."
+    );
+}
+
+#[test]
 fn repeated_words_collapse_except_allowed_doubles() {
     assert_eq!(on("the the cat sat"), "The cat sat.");
     assert_eq!(

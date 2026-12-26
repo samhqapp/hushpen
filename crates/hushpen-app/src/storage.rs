@@ -8,6 +8,7 @@ use hushpen_store::secrets::Secrets;
 use hushpen_store::settings::SettingsStore;
 
 pub struct Storage {
+    pub voice_models: std::sync::Arc<crate::tts_host::TtsHost>,
     pub remote: std::sync::Arc<crate::remote_jobs::Router>,
     pub data: DataDir,
     pub settings: SettingsStore,
@@ -60,6 +61,7 @@ pub fn open(data: DataDir) -> Result<Storage> {
         log::warn!("HISTORY_NEWER_SCHEMA the history database was written by a newer version");
     }
     Ok(Storage {
+        voice_models: std::sync::Arc::new(crate::tts_host::TtsHost::new(&data)),
         remote: std::sync::Arc::default(),
         data,
         settings,

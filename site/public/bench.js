@@ -51,8 +51,9 @@
   document.body.appendChild(card);
   let timer, cur = null;
   function show(el) {
-    clearTimeout(timer); cur = el;
+    hide();
     const a = A[key(el)]; if (!a) return;
+    cur = el.closest('button') || el;
     card.innerHTML = `<b>${a.name}</b><p>${a.what}</p><dl>${Object.entries(a.rows).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
     card.hidden = false;
     const r = el.getBoundingClientRect(), w = card.offsetWidth, h = card.offsetHeight;
@@ -60,22 +61,45 @@
     if (y + h > innerHeight - 8) y = r.top - h - 8;
     y = Math.max(8, Math.min(y, innerHeight - h - 8)); // a tall model card fits neither side: keep it on screen
     card.style.left = x + scrollX + 'px'; card.style.top = y + scrollY + 'px';
-    el.setAttribute('aria-describedby', 'bx-card');
+    cur.setAttribute('aria-describedby', card.id);
   }
-  const hide = () => { clearTimeout(timer); card.hidden = true; cur = null; };
+  const hide = () => {
+    clearTimeout(timer);
+    cur?.removeAttribute('aria-describedby');
+    card.hidden = true;
+    cur = null;
+  };
+  const leave = () => {
+    clearTimeout(timer);
+    if (!cur?.matches(':focus-visible')) timer = setTimeout(hide, 200);
+  };
+  card.addEventListener('pointerenter', () => clearTimeout(timer));
+  card.addEventListener('pointerleave', leave);
   document.querySelectorAll('[data-app]').forEach((el) => {
+    // Some names live inside sort buttons. Keep a single keyboard stop.
+    let trigger = el.closest('button');
+    if (!trigger) {
+      trigger = document.createElement('button');
+      trigger.type = 'button';
+      el.replaceWith(trigger);
+      trigger.append(el);
+    }
+    if (el.dataset.app === 'hushpen' && !trigger.closest('table[data-sort] thead')) {
+      trigger.setAttribute('aria-label', A[key(el)]?.name || el.textContent);
+    }
     // Mouse: hover. Touch: tap opens, tap outside closes. Keyboard: focus.
     el.addEventListener('pointerenter', (ev) => { if (ev.pointerType === 'mouse') { clearTimeout(timer); timer = setTimeout(() => show(el), 120); } });
-    el.addEventListener('pointerleave', (ev) => { if (ev.pointerType === 'mouse') hide(); });
-    el.addEventListener('focus', () => { if (el.matches(':focus-visible')) show(el); });
-    el.addEventListener('blur', () => { if (cur === el) hide(); });
-    el.addEventListener('click', (ev) => {
-      if (el.tagName !== 'BUTTON') return show(el); // a name inside a sort button: the click still sorts
-      ev.preventDefault();
-      cur === el && !card.hidden && ev.pointerType !== 'mouse' ? hide() : show(el);
+    el.addEventListener('pointerleave', (ev) => { if (ev.pointerType === 'mouse') leave(); });
+    trigger.addEventListener('focus', () => { if (trigger.matches(':focus-visible')) show(el); });
+    trigger.addEventListener('blur', () => { if (cur === trigger) hide(); });
+    trigger.addEventListener('click', (ev) => {
+      if (trigger.closest('table[data-sort] thead')) return show(el);
+      cur === trigger && ev.pointerType !== 'mouse' ? hide() : show(el);
     });
   });
-  document.addEventListener('click', (ev) => { if (!ev.target.closest('[data-app]')) hide(); });
+  document.addEventListener('click', (ev) => { if (!cur?.contains(ev.target) && !card.contains(ev.target)) hide(); });
   addEventListener('keydown', (ev) => { if (ev.key === 'Escape') hide(); });
-  addEventListener('scroll', hide, { passive: true });
+  addEventListener('scroll', () => {
+    if (!cur?.matches(':focus-visible')) hide();
+  }, { passive: true });
 })();

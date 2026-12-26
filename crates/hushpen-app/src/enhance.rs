@@ -202,6 +202,7 @@ pub struct SheetFocus {
     pub noise: FocusHandle,
     pub reset: FocusHandle,
     pub find: FocusHandle,
+    pub models: FocusHandle,
     pub back: FocusHandle,
     pub cancel: FocusHandle,
     pub done: FocusHandle,
@@ -222,6 +223,7 @@ impl SheetFocus {
             noise: stop(cx),
             reset: stop(cx),
             find: stop(cx),
+            models: stop(cx),
             back: stop(cx),
             cancel: stop(cx),
             done: stop(cx),
@@ -268,6 +270,12 @@ pub struct Tuning {
     silent: bool,
     pub(crate) focus: SheetFocus,
 }
+
+/// The failure of a search that Models can fix.
+const MODEL_FAILED: &str = "The speech model could not run. Check that one is ready in Models.";
+
+/// A view to show in place of the sheet.
+impl gpui_kit::EventEmitter<crate::views::View> for Tuning {}
 
 impl Tuning {
     pub fn new(parts: Parts, cx: &mut Context<Self>) -> Self {
@@ -851,10 +859,7 @@ impl Tuning {
                     Err(code) => {
                         log::warn!("{code} the audio enhance search stopped");
                         hook::record_event("enhance", &format!("search failed {code}"));
-                        Find::Failed(
-                            "The speech model could not run. Check that one is ready in Models."
-                                .into(),
-                        )
+                        Find::Failed(MODEL_FAILED.into())
                     }
                 };
             }

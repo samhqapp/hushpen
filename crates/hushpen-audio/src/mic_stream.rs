@@ -20,6 +20,7 @@
 use crate::capture::{CaptureEvent, EventSink, Msg, Source};
 use crate::devices::DEFAULT_ID;
 use crate::error::CaptureError;
+use crate::packet::{Packet, Pool};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
     BufferSize, DeviceId, FromSample, SampleFormat, SizedSample, StreamConfig, SupportedBufferSize,
@@ -51,13 +52,19 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Where the stream's audio and errors go: the running session, or nowhere.
+/// Change both recipients under one lock so handover cannot duplicate a packet
+/// or skip the last packet of a recording.
 #[derive(Default)]
-pub(crate) struct Route {
-    session: Mutex<Option<(Sender<Msg>, EventSink)>>,
+struct Destinations {
+    session: Option<(Sender<Msg>, EventSink)>,
     /// Sessions that handed the stream to a newer one and still take its audio until they
     /// detach, by attachment id.
-    tails: Mutex<Vec<(u64, Sender<Msg>)>>,
+    tails: Vec<(u64, Sender<Msg>)>,
+}
+
+#[derive(Default)]
+pub(crate) struct Route {
+    destinations: Mutex<Destinations>,
     failed: AtomicBool,
     /// Set when the stream reported a failure: the mic thread then tears the stream down, so
     /// the next recording opens a fresh one instead of reusing a dead one.
@@ -71,7 +78,11 @@ pub(crate) struct Route {
 
 impl Route {
     fn attach(&self, attachment: &Attachment) {
-        *lock(&self.session) = Some((attachment.tx.clone(), Arc::clone(&attachment.sink)));
+        self.start(&mut lock(&self.destinations), attachment);
+    }
+
+    fn start(&self, destinations: &mut Destinations, attachment: &Attachment) {
+        destinations.session = Some((attachment.tx.clone(), Arc::clone(&attachment.sink)));
         self.failed.store(false, Ordering::SeqCst);
         self.broken.store(false, Ordering::SeqCst);
         self.zero_ms.store(0, Ordering::SeqCst);
@@ -80,26 +91,32 @@ impl Route {
 
     /// Gives the stream to `next` while `previous` keeps hearing it until it detaches.
     fn hand_over(&self, previous: &Attachment, next: &Attachment) {
-        lock(&self.tails).push((previous.id, previous.tx.clone()));
-        self.attach(next);
+        let mut destinations = lock(&self.destinations);
+        destinations.tails.push((previous.id, previous.tx.clone()));
+        self.start(&mut destinations, next);
     }
 
     /// Ends the running session and gives the stream back to `previous`, which loses nothing.
     fn give_back(&self, previous: &Attachment) {
-        let mut session = lock(&self.session);
-        *session = Some((previous.tx.clone(), Arc::clone(&previous.sink)));
-        self.drop_tail(previous.id);
+        let mut destinations = lock(&self.destinations);
+        destinations.session = Some((previous.tx.clone(), Arc::clone(&previous.sink)));
+        destinations
+            .tails
+            .retain(|(owner, _)| *owner != previous.id);
     }
 
     fn drop_tail(&self, id: u64) {
-        lock(&self.tails).retain(|(owner, _)| *owner != id);
+        lock(&self.destinations)
+            .tails
+            .retain(|(owner, _)| *owner != id);
     }
 
     fn detach(&self) {
-        *lock(&self.session) = None;
+        lock(&self.destinations).session = None;
     }
 
-    pub(crate) fn frames(&self, rate: u32, channels: u16, data: Vec<f32>) {
+    pub(crate) fn frames(&self, rate: u32, channels: u16, data: impl Into<Packet>) {
+        let data = data.into();
         if data.is_empty() {
             return;
         }
@@ -122,10 +139,11 @@ impl Route {
             data,
             at,
         };
-        for (_, tx) in lock(&self.tails).iter() {
+        let destinations = lock(&self.destinations);
+        for (_, tx) in &destinations.tails {
             let _ = tx.send(frames(data.clone()));
         }
-        if let Some((tx, _)) = &*lock(&self.session) {
+        if let Some((tx, _)) = &destinations.session {
             let _ = tx.send(frames(data));
         }
     }
@@ -143,7 +161,8 @@ impl Route {
     /// Reports one failure per session, and marks the stream broken: a stream whose audio
     /// unit failed is never reused.
     pub(crate) fn report(&self, error: CaptureError) {
-        let sink = lock(&self.session)
+        let sink = lock(&self.destinations)
+            .session
             .as_ref()
             .map(|(_, sink)| Arc::clone(sink));
         if let Some(sink) = sink
@@ -620,15 +639,16 @@ where
     let sink = Arc::clone(route);
     let last_data = Arc::clone(last_data);
     let on_error = Arc::clone(route);
+    let pool = Pool::new();
     let stream = device.build_input_stream(
         config,
         move |data: &[T], _| {
             last_data.store(now_ms(epoch), Ordering::SeqCst);
-            let data = data
-                .iter()
-                .map(|sample| sample.to_sample::<f32>())
-                .collect();
-            sink.frames(rate, channels, data);
+            let mut packet = pool.take();
+            packet
+                .samples
+                .extend(data.iter().map(|sample| sample.to_sample::<f32>()));
+            sink.frames(rate, channels, packet);
         },
         move |error| {
             if crate::host::stream_goes_on(&error) {

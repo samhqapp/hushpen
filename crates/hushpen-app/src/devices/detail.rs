@@ -168,19 +168,28 @@ fn unload_section(
             },
         )
     });
-    rows.push(ui::menu_row(
-        palette,
+    let (title, detail) = (
+        "When the model is not used",
         "What the device does with loaded models",
-        ui::PopUp {
-            id: hook::id("devices", "rule"),
-            label: "When the model is not used",
-            current: rule_label(rule.kind()).to_owned(),
-            enabled: allowed.len() > 1 && !state.busy,
-            focus: &state.focus.get("rule", cx),
-            menu,
-        },
-        sheet::toggle(devices, Picker::Rule),
-    ));
+    );
+    let rule_id = hook::id("devices", "rule");
+    rows.push(if allowed.len() > 1 {
+        ui::menu_row(
+            palette,
+            detail,
+            ui::PopUp {
+                id: rule_id,
+                label: title,
+                current: rule_label(rule.kind()).to_owned(),
+                enabled: !state.busy,
+                focus: &state.focus.get("rule", cx),
+                menu,
+            },
+            sheet::toggle(devices, Picker::Rule),
+        )
+    } else {
+        ui::one_choice_row(palette, rule_id, title, detail, rule_label(rule.kind()))
+    });
     if let UnloadRule::AfterIdle(current) = rule {
         let mut choices = IDLE_MINUTES.to_vec();
         if !choices.contains(&current) {

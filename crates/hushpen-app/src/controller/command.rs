@@ -247,6 +247,18 @@ impl Controller {
         });
     }
 
+    /// The code and message of the last refused command start, while its reason in the settings
+    /// still holds. Home shows it with the way to the page that fixes it.
+    pub fn command_needs(&self) -> Option<(&'static str, &'static str)> {
+        self.refused
+            .filter(|code| match *code {
+                COMMAND_NEEDS_AI => !self.ai_wanted(),
+                COMMAND_NEEDS_GENERAL_MODEL => self.ai_wanted() && !self.ai_edits(),
+                _ => false,
+            })
+            .map(failure_for)
+    }
+
     /// Records a refused start, cancels a hold that already began, and returns the reason.
     fn refuse_command(&mut self, code: &'static str, now: u64, cx: &mut Context<Self>) -> String {
         let message = failure_for(code).1;

@@ -85,7 +85,7 @@
     `<div class="tb-tx">${tx}</div>` +
     row(`${ico('globe', 'tb-lead')}${tt('Language', 'Detects the language you speak')}${pop('Auto')}`)
   ));
-  const word = (w, h) => row(`${tt(w, `Heard as “${h}”`)}${btn('Edit', 'tb-opt')}${btn('Delete')}`);
+  const word = (w, h) => row(`${tt(w, `Heard as "${h}"`)}${btn('Edit', 'tb-opt')}${btn('Delete')}`);
   const pack = (n, s, on, c = '', extra = '') => row(`${tt(n, s)}${btn('Preview…', 'tb-opt')}<i class="tb-sw${on ? ' on' : ''} ${c}">${extra}</i>`);
   const di = {
     shots: [
@@ -94,7 +94,7 @@
         row(`<span class="tb-f tb-fw foc"><span class="tb-was">${typed('Siobhan', 150, 60)}</span><span class="tb-ph tb-now">Word or phrase to write</span></span>` +
           `<span class="tb-f tb-fw"><span class="tb-was">${typed('Shivon', 600, 55)}</span><span class="tb-ph tb-now">Heard as (optional)</span></span>` +
           btn('Add' + cursor(34, 30), 'dft tb-hit'), 'tb-sr') +
-        `<div class="tb-r tb-new tb-a" style="--t:var(--c)">${tt('Siobhan', 'Heard as “shivon”')}${btn('Edit', 'tb-opt')}${btn('Delete')}</div>` +
+        `<div class="tb-r tb-new tb-a" style="--t:var(--c)">${tt('Siobhan', 'Heard as "shivon"')}${btn('Edit', 'tb-opt')}${btn('Delete')}</div>` +
         word('Hushpen', 'hush pen') + word('Joaquín Ruiz', 'wah keen rooeth')
       )), 1250) },
       { cap: 'Word pack', cam0: [50, 50, 1], cam: [50, 54, 1.06], ms: 1500, focus: [78, 52], html: shot(360, 170, bar('Dictionary') + pane(head('Packs') + grp(
@@ -148,7 +148,7 @@
         row(`<span class="tb-v tb-l">${chars}</span>${btn('Open Text File…')}`)
       ))) },
       { cap: 'Voice', ms: 1700, focus: [62, 70], html: shot(270, 180, readBar + pane(grp(
-        row(`${tt('Voice', 'Default is the engine’s own choice')}${pop('Heart')}`) +
+        row(`${tt('Voice', "Use the engine's default voice")}${pop('Heart')}`) +
         row(`${tt('Mix with', 'Blends a second voice into this one')}<span class="tb-b tb-pop tb-hit" style="--c:300ms">${swap('None', 'Adam')}${ico('chev')}${cursor(30, 24)}</span>`, '', '--c:300ms') +
         row(`${tt('Mix', 'How much of Adam the voice has')}<span class="tb-sv" style="--t:620ms;--tbn:30"></span><i class="tb-sl" style="--t:620ms"><i></i><b></b></i>`)
       ))) },

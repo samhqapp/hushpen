@@ -91,7 +91,6 @@ pub fn ai_source(page: &Page, cx: &mut App) -> AnyElement {
 /// Where cleanup runs, with the way to Devices, where that is set.
 pub fn ai_where(page: &Page, cx: &mut App) -> AnyElement {
     let local = page.settings.read(cx).local_cleanup_allowed();
-    let settings = page.settings.clone();
     ui::labeled_row(
         page.palette,
         super::settings_id("cleanup.where.row"),
@@ -104,15 +103,7 @@ pub fn ai_where(page: &Page, cx: &mut App) -> AnyElement {
             }
             .to_owned(),
         ),
-        ui::button(
-            page.palette,
-            super::settings_id("cleanup.where"),
-            "Open Devices",
-            Kind::Plain,
-            Some(&page.focus[slots::CLEANUP_SOURCE]),
-            true,
-            move |_, cx| settings.update(cx, |_, cx| cx.emit(crate::views::View::Devices)),
-        ),
+        super::open_devices(page, "cleanup.where", slots::CLEANUP_SOURCE),
     )
 }
 
@@ -180,8 +171,22 @@ pub fn ai_model(page: &Page, cx: &mut App) -> Vec<AnyElement> {
         slots::AI_MODEL,
         menu,
     )];
-    if !local || ready {
-        return rows;
+    rows.extend(ai_status(page, cx));
+    rows
+}
+
+/// What a cleanup model of this computer that is not ready does now, with Download when it can.
+pub fn ai_status(page: &Page, cx: &mut App) -> Option<AnyElement> {
+    let (on, status) = {
+        let me = page.settings.read(cx);
+        me.ai_model()?;
+        if !me.uses_cleanup_model() || !me.local_cleanup_allowed() {
+            return None;
+        }
+        (me.stored_bool("cleanup.llm.enabled"), me.ai_status(cx))
+    };
+    if matches!(status, Some(AiStatus::Ready)) {
+        return None;
     }
     let can_download = on && matches!(status, Some(AiStatus::NotDownloaded | AiStatus::Failed));
     let download = can_download.then(|| {
@@ -197,14 +202,13 @@ pub fn ai_model(page: &Page, cx: &mut App) -> Vec<AnyElement> {
         )
         .into_any_element()
     });
-    rows.push(ui::notice_row(
+    Some(ui::notice_row(
         page.palette,
         super::settings_id("cleanup.aiStatus"),
         status_text(status, on),
         Notice::status(matches!(status, Some(AiStatus::Failed))),
         download,
-    ));
-    rows
+    ))
 }
 
 /// The profile header: names the profile in use above the list. The list below is the one place

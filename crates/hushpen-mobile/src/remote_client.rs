@@ -56,7 +56,12 @@ pub struct RemoteClient {
     identity: Identity,
     resolver: Resolver,
     saved: Mutex<Vec<Saved>>,
-    speech: Mutex<Option<EngineClient>>,
+    speech: Mutex<Option<Speech>>,
+}
+
+struct Speech {
+    token: Arc<()>,
+    client: Option<EngineClient>,
 }
 
 fn hex(key: &[u8; 32]) -> String {
@@ -74,28 +79,24 @@ fn unhex(text: &str) -> Option<[u8; 32]> {
     Some(key)
 }
 
-fn read(file: &Path) -> Vec<Saved> {
-    let Ok(text) = std::fs::read_to_string(file) else {
-        return Vec::new();
+fn read(file: &Path) -> Result<Vec<Saved>, MobileError> {
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(MobileError::failed(error)),
     };
-    serde_json::from_str::<Value>(&text)
-        .ok()
-        .and_then(|value| {
-            Some(
-                value
-                    .as_array()?
-                    .iter()
-                    .filter_map(|entry| {
-                        Some(Saved {
-                            name: entry.get("name")?.as_str()?.to_owned(),
-                            address: entry.get("address")?.as_str()?.to_owned(),
-                            key: unhex(entry.get("key")?.as_str()?)?,
-                        })
-                    })
-                    .collect(),
-            )
+    let entries: Vec<Value> = serde_json::from_str(&text).map_err(MobileError::failed)?;
+    let invalid = || MobileError::failed("Could not read the saved computers.");
+    entries
+        .iter()
+        .map(|entry| {
+            Ok(Saved {
+                name: entry["name"].as_str().ok_or_else(invalid)?.to_owned(),
+                address: entry["address"].as_str().ok_or_else(invalid)?.to_owned(),
+                key: entry["key"].as_str().and_then(unhex).ok_or_else(invalid)?,
+            })
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 fn address_of(typed: &str) -> Result<String, MobileError> {
@@ -152,7 +153,7 @@ impl RemoteClient {
         .map_err(MobileError::failed)?;
         let file = config.join("desktops.json");
         Ok(Arc::new(Self {
-            saved: Mutex::new(read(&file)),
+            saved: Mutex::new(read(&file)?),
             file,
             identity,
             resolver: Resolver::default(),
@@ -216,20 +217,22 @@ impl RemoteClient {
     }
 
     pub fn rename(&self, id: String, name: String) -> Result<(), MobileError> {
-        let mut saved = lock(&self.saved);
-        let entry = saved
-            .iter_mut()
-            .find(|entry| entry.id() == id)
-            .ok_or_else(|| MobileError::invalid("the computer was not found"))?;
-        entry.name = clean_name(&name, &entry.name);
-        self.write(&saved)
+        self.update(|saved| {
+            let entry = saved
+                .iter_mut()
+                .find(|entry| entry.id() == id)
+                .ok_or_else(|| MobileError::invalid("the computer was not found"))?;
+            entry.name = clean_name(&name, &entry.name);
+            Ok(())
+        })
     }
 
     pub fn forget(&self, id: String) -> Result<(), MobileError> {
         self.release();
-        let mut saved = lock(&self.saved);
-        saved.retain(|entry| entry.id() != id);
-        self.write(&saved)
+        self.update(|saved| {
+            saved.retain(|entry| entry.id() != id);
+            Ok(())
+        })
     }
 
     pub fn ping(&self, id: String) -> Result<u32, MobileError> {
@@ -255,6 +258,10 @@ impl RemoteClient {
         let entry = catalog::embedded()
             .whisper(&model_id)
             .ok_or_else(|| MobileError::invalid("unknown speech model"))?;
+        let file = entry
+            .files
+            .first()
+            .ok_or_else(|| MobileError::failed("model has no file"))?;
         let language = hushpen_engine::dictation_language(
             &model_id,
             language
@@ -262,15 +269,34 @@ impl RemoteClient {
                 .filter(|code| entry.supports_language(code))
                 .unwrap_or(hushpen_core::language::AUTO),
         );
-        let client = EngineClient::start_link(
-            Link::Remote(RemoteSpec::new(self.connect(&id)?, WorkerKind::Speech)),
-            Timing::default(),
-            EngineLog::discard(),
-        );
-        *lock(&self.speech) = Some(client.clone());
+        let token = self.begin_speech()?;
+        let stream = match self.connect(&id) {
+            Ok(stream) => stream,
+            Err(error) => {
+                return Err(if self.end_speech(&token) {
+                    error
+                } else {
+                    MobileError::failed("dictation cancelled")
+                });
+            }
+        };
+        let client = {
+            let mut speech = lock(&self.speech);
+            let call = speech
+                .as_mut()
+                .filter(|call| Arc::ptr_eq(&call.token, &token))
+                .ok_or_else(|| MobileError::failed("dictation cancelled"))?;
+            let client = EngineClient::start_link(
+                Link::Remote(RemoteSpec::new(stream, WorkerKind::Speech)),
+                Timing::default(),
+                EngineLog::discard(),
+            );
+            call.client = Some(client.clone());
+            client
+        };
         let loaded = client
             .load_model(LoadSpec {
-                path: PathBuf::from(&entry.files[0].file),
+                path: PathBuf::from(&file.file),
                 gpu: true,
                 threads: 4,
                 idle: Idle::KEEP,
@@ -315,7 +341,9 @@ impl RemoteClient {
                 "The computer did not load the speech model in time.",
             )),
         };
-        lock(&self.speech).take();
+        if !self.end_speech(&token) {
+            return Err(MobileError::failed("dictation cancelled"));
+        }
         client.shutdown();
         outcome
     }
@@ -385,14 +413,22 @@ fn model(edits: bool) -> Option<(String, PromptFamily)> {
 }
 
 impl RemoteClient {
-    fn write(&self, saved: &[Saved]) -> Result<(), MobileError> {
-        let value: Vec<Value> = saved
+    fn update(
+        &self,
+        edit: impl FnOnce(&mut Vec<Saved>) -> Result<(), MobileError>,
+    ) -> Result<(), MobileError> {
+        let mut saved = lock(&self.saved);
+        let mut next = saved.clone();
+        edit(&mut next)?;
+        let value: Vec<Value> = next
             .iter()
             .map(|entry| json!({"name": entry.name, "address": entry.address, "key": entry.id()}))
             .collect();
         let temporary = self.file.with_extension("json.tmp");
         std::fs::write(&temporary, Value::Array(value).to_string()).map_err(MobileError::failed)?;
-        std::fs::rename(&temporary, &self.file).map_err(MobileError::failed)
+        std::fs::rename(&temporary, &self.file).map_err(MobileError::failed)?;
+        *saved = next;
+        Ok(())
     }
 
     fn keep(
@@ -413,18 +449,46 @@ impl RemoteClient {
             key: session.peer_key,
         };
         drop(session);
-        let mut saved = lock(&self.saved);
-        saved.retain(|other| other.key != entry.key);
-        saved.push(entry.clone());
-        self.write(&saved)?;
+        self.update(|saved| {
+            saved.retain(|other| other.key != entry.key);
+            saved.push(entry.clone());
+            Ok(())
+        })?;
         Ok(entry.desktop())
+    }
+
+    fn begin_speech(&self) -> Result<Arc<()>, MobileError> {
+        let mut speech = lock(&self.speech);
+        if speech.is_some() {
+            return Err(MobileError::failed("speech engine is busy"));
+        }
+        let token = Arc::new(());
+        *speech = Some(Speech {
+            token: token.clone(),
+            client: None,
+        });
+        Ok(token)
+    }
+
+    // A cancelled call can finish after the next one has connected.
+    fn end_speech(&self, token: &Arc<()>) -> bool {
+        lock(&self.speech)
+            .take_if(|call| Arc::ptr_eq(&call.token, token))
+            .is_some()
     }
 
     /// Ends a running call. Waiting for its end can take a second, and the phones cancel on the
     /// thread that draws, so another thread waits.
     fn release(&self) {
-        if let Some(client) = lock(&self.speech).take() {
-            std::thread::spawn(move || client.shutdown());
+        let call = lock(&self.speech).take();
+        if let Some(client) = call.and_then(|call| call.client) {
+            let worker = client.clone();
+            if std::thread::Builder::new()
+                .spawn(move || worker.shutdown())
+                .is_err()
+            {
+                client.shutdown();
+            }
         }
     }
 
@@ -488,6 +552,36 @@ impl RemoteClient {
 mod tests {
     use super::*;
     use hushpen_remote::test_computer::TestComputer;
+
+    #[test]
+    fn failed_desktop_writes_leave_the_saved_list_unchanged() {
+        let folder = tempfile::tempdir().unwrap();
+        let client = RemoteClient::new(folder.path().to_string_lossy().into()).unwrap();
+        let id = hex(&[1; 32]);
+        lock(&client.saved).push(Saved {
+            name: "Desk".into(),
+            address: "localhost".into(),
+            key: [1; 32],
+        });
+        std::fs::create_dir(client.file.with_extension("json.tmp")).unwrap();
+        assert!(client.rename(id.clone(), "New".into()).is_err());
+        assert!(client.forget(id).is_err());
+        assert_eq!(client.desktops()[0].name, "Desk");
+        std::fs::write(&client.file, "[{}]").unwrap();
+        assert!(read(&client.file).is_err());
+    }
+
+    #[test]
+    fn a_cancelled_connection_cannot_clear_its_replacement() {
+        let folder = tempfile::tempdir().unwrap();
+        let client = RemoteClient::new(folder.path().to_string_lossy().into()).unwrap();
+        let first = client.begin_speech().unwrap();
+        assert!(client.begin_speech().is_err());
+        client.cancel();
+        let second = client.begin_speech().unwrap();
+        assert!(!client.end_speech(&first));
+        assert!(client.end_speech(&second));
+    }
 
     #[test]
     fn it_pairs_by_code_and_by_qr_then_reaches_only_the_saved_computer() {

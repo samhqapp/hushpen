@@ -60,18 +60,25 @@ impl From<io::Error> for FrameError {
     }
 }
 
+pub(crate) fn frame_header(kind: FrameKind, len: usize) -> Result<[u8; 5], FrameError> {
+    if len > MAX_FRAME {
+        return Err(FrameError::TooLarge(len as u64));
+    }
+    let mut header = [0; 5];
+    header[..4].copy_from_slice(&(len as u32).to_le_bytes());
+    header[4] = kind as u8;
+    Ok(header)
+}
+
 /// Writes one frame as a single `write_all`, then flushes.
 pub fn write_frame<W: Write>(
     writer: &mut W,
     kind: FrameKind,
     payload: &[u8],
 ) -> Result<(), FrameError> {
-    if payload.len() > MAX_FRAME {
-        return Err(FrameError::TooLarge(payload.len() as u64));
-    }
+    let header = frame_header(kind, payload.len())?;
     let mut bytes = Vec::with_capacity(payload.len() + 5);
-    bytes.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-    bytes.push(kind as u8);
+    bytes.extend_from_slice(&header);
     bytes.extend_from_slice(payload);
     writer.write_all(&bytes)?;
     writer.flush()?;

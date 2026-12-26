@@ -78,6 +78,9 @@ impl Listener {
     }
 
     fn release(&mut self, id: KeyId) -> Verdict {
+        // An up sample belongs to this press only. A later press of the
+        // same key must get two fresh checks before we end a hold.
+        self.up.retain(|key| *key != id);
         let opens_menu = self
             .down
             .values()
@@ -270,9 +273,8 @@ fn run(hub: Arc<Hub>, ready: mpsc::SyncSender<Result<u32, Unavailable>>) {
     }
     LISTENER.with(|slot| {
         if let Some(listener) = slot.borrow_mut().take() {
-            for (key, _) in listener.down.into_values() {
-                listener.hub.release(key);
-            }
+            // Teardown is not a physical release that should fire a toggle.
+            listener.hub.reset();
         }
     });
 }
@@ -291,6 +293,7 @@ fn let_go() {
     LISTENER.with(|slot| {
         if let Some(listener) = slot.borrow_mut().as_mut() {
             listener.down.clear();
+            listener.up.clear();
             listener.hub.reset();
         }
     });
@@ -674,6 +677,17 @@ mod tests {
         assert!(!listener.lost_key_up(vec![RIGHT_ALT]));
         assert!(!listener.lost_key_up(vec![RIGHT_SHIFT]), "another key");
         assert!(listener.lost_key_up(vec![RIGHT_SHIFT]), "it stays up");
+    }
+
+    #[test]
+    fn a_real_release_expires_a_suspected_lost_key_up() {
+        let mut listener = right_alt_listener();
+        listener.press(RIGHT_ALT);
+        assert!(!listener.lost_key_up(vec![RIGHT_ALT]));
+        listener.release(RIGHT_ALT);
+        listener.press(RIGHT_ALT);
+        assert!(!listener.lost_key_up(vec![RIGHT_ALT]));
+        assert!(listener.lost_key_up(vec![RIGHT_ALT]));
     }
 
     #[test]

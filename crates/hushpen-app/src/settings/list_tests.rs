@@ -5,6 +5,7 @@ use super::Section;
 use super::tests::{Rig, read, rig, value};
 use super::{SettingsPage, slots};
 use crate::shell::Shell;
+use crate::shortcuts::Shortcuts;
 use crate::theme;
 use crate::views::View;
 use gpui_kit::component::input::InputState;
@@ -13,6 +14,7 @@ use gpui_kit::{
     AnyWindowHandle, AppContext as _, Bounds, Entity, Focusable as _, Point, ScrollDelta,
     TestAppContext, WindowBounds, WindowOptions, point, px, size,
 };
+use hushpen_core::shortcut::{Platform, Slot};
 use serde_json::json;
 
 struct Shown {
@@ -374,7 +376,12 @@ fn the_output_mute_switch_and_idle_pickers_write_the_selected_values(cx: &mut Te
     let choices: &[&str] = if page_out {
         &["pageout", "unload"]
     } else {
-        &["unload"]
+        // Unload is the only rule there, so it is plain text and opens no menu.
+        assert_eq!(
+            label(cx, &shown, "settings.engine.idlePolicy").as_deref(),
+            Some("Unload")
+        );
+        &[]
     };
     for policy in choices {
         cx.update_window(shown.handle, |_, window, cx| {
@@ -579,6 +586,32 @@ fn the_boost_slider_runs_from_100_to_200_percent(cx: &mut TestAppContext) {
         reading(cx, &shown, "audio.inputGain").as_deref(),
         Some("100%")
     );
+}
+
+#[gpui_kit::test]
+fn an_off_shortcut_keeps_its_description_and_the_help_says_how_to_change_it(
+    cx: &mut TestAppContext,
+) {
+    let shown = shown(cx);
+    let storage = std::rc::Rc::clone(&shown.rig.storage);
+    let shortcuts = cx.new(|cx| Shortcuts::new(storage, Platform::Linux, cx));
+    shown.shell.update(cx, |shell, cx| {
+        shell.attach_shortcuts(shortcuts.clone(), cx);
+        shell.open_settings(SettingsPage::Shortcuts, cx);
+    });
+    let detail = |cx: &mut TestAppContext| {
+        frame(cx, &shown);
+        assert!(has(cx, &shown, "settings.shortcuts.help"));
+        label(cx, &shown, "settings.shortcut.row.pasteLast.detail").unwrap()
+    };
+    let help = |cx: &TestAppContext| shortcuts.read_with(cx, |me, _| me.off_help());
+    let described = detail(cx);
+    assert_eq!(help(cx), "");
+    shortcuts
+        .update(cx, |me, cx| me.set_on(Slot::PasteLast, false, cx))
+        .unwrap();
+    assert_eq!(detail(cx), described);
+    assert!(help(cx).contains("Turn a shortcut on"));
 }
 
 #[gpui_kit::test]

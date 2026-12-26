@@ -91,7 +91,7 @@
           model('msa-pk', 'Cohere Transcribe 2 Nano Q8', 0, 'Small and very fast. Supports 14 languages, including Japanese, Chinese, Korean and Arabic. No translation.', '504 MB') +
           model('', 'Cohere Transcribe 2 Q4', 0, 'The larger Cohere model, for the best accuracy. Supports 14 languages.', '1.25 GB') +
           model('', 'Parakeet TDT-CTC 110M Q8', 1, 'The smallest download, 178 MB. English only. No translation.', '178 MB') +
-          model('', 'Whisper Large v3 Turbo Q5', 0, 'For Hindi and other languages outside Parakeet&rsquo;s 25. No translation.', '574 MB') +
+          model('', 'Whisper Large v3 Turbo Q5', 0, 'For Hindi and other languages outside the 25 supported by Parakeet. No translation.', '574 MB') +
           model('', 'Whisper Small Q5', 0, 'Transcribes many languages and translates speech to English.', '190 MB'),
           'Parakeet TDT-CTC 110M is recommended for English. Use Whisper for other languages or translation.')}${sec('Text cleanup',
           model('', 'S1-mini by Superwhisper', 1, 'Fast cleanup of English dictation. It cannot do Command Mode.', '484 MB') +

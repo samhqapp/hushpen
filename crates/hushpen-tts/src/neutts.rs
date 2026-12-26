@@ -6,7 +6,7 @@
 //! every model, and the part that sends is told not to start.
 
 use crate::backend::{CancelFlag, JobError, LoadError, LoadSpec, Session};
-use crate::phonon::stretch;
+use crate::phonon::Stretch;
 use crate::sherpa::{c_path, c_text, symbol_error};
 use hushpen_core::error::{SPEECH_FAILED, SPEECH_VOICE_MISSING};
 use hushpen_core::neutts::{
@@ -522,7 +522,7 @@ impl Session for NeuTtsSession {
             _ => self.model.voice(id)?,
         };
         let voice = self.voice.insert(voice);
-        let mut whole = Vec::new();
+        let mut stretch = Stretch::new(speed);
         let spoken = self.model.speak(voice, text, &mut |samples| {
             if cancel.is_cancelled() {
                 return false;
@@ -530,16 +530,14 @@ impl Session for NeuTtsSession {
             if speed == 1.0 {
                 sink(samples);
             } else {
-                whole.extend_from_slice(samples);
+                sink(&stretch.push(samples));
             }
             true
         })?;
         if !spoken || cancel.is_cancelled() {
             return Err(JobError::Cancelled);
         }
-        if !whole.is_empty() {
-            sink(&stretch(&whole, speed));
-        }
+        sink(&stretch.finish());
         Ok(())
     }
 }

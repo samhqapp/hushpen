@@ -19,6 +19,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -30,7 +31,6 @@ import java.io.RandomAccessFile
 import java.io.SyncFailedException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.log10
 import kotlin.math.sqrt
@@ -82,7 +82,10 @@ internal class Microphone(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var recorder: AudioRecord? = null
     private var reader: Job? = null
-    private val running = AtomicBoolean(false)
+    private enum class Phase { Off, On, Paused }
+    private val phase = MutableStateFlow(Phase.Off)
+    /** All sound from before the pause is in the file, or the recording is over. */
+    private val rested = MutableStateFlow(false)
     private var failure: Throwable? = null
     private val operation = Mutex()
     private var effects: List<AudioEffect> = emptyList()
@@ -126,7 +129,8 @@ internal class Microphone(private val context: Context) {
         effects = enhance(record, settings)
         val gain = settings.gain
         failure = null
-        running.set(true)
+        rested.value = false
+        phase.value = Phase.On
         val owner = resetLevel()
         reader = scope.launch(Dispatchers.IO) {
             try {
@@ -134,15 +138,24 @@ internal class Microphone(private val context: Context) {
                     output.setLength(0)
                     output.write(wavHeader(0))
                     val buffer = ByteArray(READ_BYTES)
-                    val silence = Silence()
+                    var silence = Silence()
                     val unsaved = Unsaved()
                     var saving: Job? = null
                     while (true) {
-                        // After a stop Android still hands out the sound it holds, and then 0.
-                        val stopped = !running.get()
+                        // After a stop or a pause Android still hands out the sound it holds, and then 0.
+                        val asked = phase.value
                         val count = record.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
-                        if (count <= 0 && stopped) break
-                        if (count < 0 && running.get()) error("Microphone read failed ($count).")
+                        if (count <= 0 && asked == Phase.Off) break
+                        if (count <= 0 && asked == Phase.Paused) {
+                            if (lasting) save(output.fd)
+                            publishLevel(owner, 0f)
+                            silence = Silence()
+                            rested.value = true
+                            phase.first { it != Phase.Paused }
+                            rested.value = false
+                            continue
+                        }
+                        if (count < 0 && phase.value == Phase.On) error("Microphone read failed ($count).")
                         if (count > 0) {
                             val silent = silence.hears(buffer, count)
                             if (gain != 100) amplify(buffer, count, gain)
@@ -160,18 +173,39 @@ internal class Microphone(private val context: Context) {
                 }
             } catch (error: Throwable) {
                 failure = error
-                running.set(false)
+                phase.value = Phase.Off
                 onFailure(error)
             } finally {
                 publishLevel(owner, 0f)
+                rested.value = true
             }
         }
+    } }
+
+    /** Lets go of the microphone and keeps the file open, so [unpause] goes on in it. Nothing is heard meanwhile. */
+    suspend fun pause() = operation.withLock { withContext(Dispatchers.IO) {
+        val record = recorder ?: return@withContext
+        if (!phase.compareAndSet(Phase.On, Phase.Paused)) return@withContext
+        record.stop()
+        // Otherwise a quick unpause would throw away the sound that is not read yet.
+        withTimeoutOrNull(5_000) { rested.first { it } }
+    } }
+
+    /** Goes on after a [pause]. When Android does not give the microphone back, the recording stays paused. */
+    suspend fun unpause() = operation.withLock { withContext(Dispatchers.IO) {
+        val record = recorder ?: return@withContext
+        if (phase.value != Phase.Paused) return@withContext
+        record.startRecording()
+        check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "The microphone did not start." }
+        phase.value = Phase.On
+        // Otherwise a quick pause would find the reader still at rest.
+        withTimeoutOrNull(5_000) { rested.first { !it } }
     } }
 
     suspend fun stop() = operation.withLock { withContext(Dispatchers.IO) {
         resetLevel()
         val record = recorder ?: return@withContext
-        running.set(false)
+        phase.value = Phase.Off
         try {
             record.stop()
             // Not withTimeout: its error counts as a cancellation, and would end the work of the caller for good.

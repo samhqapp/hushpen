@@ -13,7 +13,16 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 . "$repo/harness/lib.sh"
 need_slot "$slot"
 
-target=$(basename "$dist")
+# A reused slot keeps its old inputs. Select one matching set from this build.
+debs=("$dist"/Hushpen-*.deb)
+[[ ${#debs[@]} == 1 && -f ${debs[0]} ]] || die "expected one Hushpen deb in $dist"
+name=${debs[0]##*/}
+[[ $name =~ ^Hushpen-([0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?)-(linux-(x64|arm64))\.deb$ ]] ||
+  die "cannot read the version and target from $name"
+version=${BASH_REMATCH[1]}
+target=${BASH_REMATCH[3]}
+base="$dist/Hushpen-$version-$target"
+[[ -f $base.AppImage && -f $base.tar.gz ]] || die "expected $base.AppImage and $base.tar.gz"
 export HUSHPEN_RUN_ID=pkg-$target
 run_dir=$(slot_run_dir "$slot")
 mkdir -p "$run_dir"
@@ -23,13 +32,12 @@ trap '"$repo/harness/stop.sh" "$slot"' EXIT
 
 inputs=$(slot_dir "$slot")/out/inputs
 mkdir -p "$inputs"
-cp "$dist"/Hushpen-*.AppImage "$dist"/Hushpen-*.tar.gz "$dist"/Hushpen-*.deb "$inputs/"
+cp "$base.AppImage" "$base.tar.gz" "$base.deb" "$inputs/"
 cp "$repo"/packaging/smoke/appimage-xvfb.sh "$repo"/packaging/smoke/release-deb-in-slot.sh \
   "$repo"/packaging/smoke/idle-rss.sh "$inputs/"
-version=$(basename "$(ls "$inputs"/Hushpen-*.deb)" | sed -E 's/^Hushpen-(.*)-linux-(x64|arm64)\.deb$/\1/')
 
 echo "==> AppImage maps 940x600 and stays up (xvfb-run inside the slot)"
-slot_exec "$slot" sh -c "chmod +x /out/inputs/*.AppImage /out/inputs/*.sh &&
+slot_exec "$slot" sh -c "chmod +x /out/inputs/Hushpen-$version-$target.AppImage /out/inputs/appimage-xvfb.sh &&
   /out/inputs/appimage-xvfb.sh /out/inputs/Hushpen-$version-$target.AppImage /out/pkg-$target/appimage.png" |
   tee "$run_dir/appimage.log"
 

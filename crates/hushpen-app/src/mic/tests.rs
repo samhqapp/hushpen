@@ -280,6 +280,17 @@ fn starting_with_no_microphone_fails_with_a_notice_and_never_listens(cx: &mut Te
             .contains("No microphone is available")
     );
     assert_eq!(state["session"], Value::Null);
+    assert!(cx.update(|cx| rig.mic.read(cx).can_retry()));
+}
+
+#[gpui_kit::test]
+fn only_a_failed_start_offers_another_try(cx: &mut TestAppContext) {
+    let rig = rig(cx, Some("pulseaudio:vmic2_src"));
+    devices(cx, &rig, Vec::new());
+    assert!(
+        !cx.update(|cx| rig.mic.read(cx).can_retry()),
+        "a missing saved microphone falls back by itself"
+    );
 }
 
 #[gpui_kit::test]

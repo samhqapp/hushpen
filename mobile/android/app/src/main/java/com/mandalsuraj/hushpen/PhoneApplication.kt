@@ -11,6 +11,7 @@ import java.net.URLStreamHandler
 import com.mandalsuraj.hushpen.download.Downloads
 import com.mandalsuraj.hushpen.notes.NoteStore
 import com.mandalsuraj.hushpen.notes.Notes
+import com.mandalsuraj.hushpen.notes.NotesHost
 import com.mandalsuraj.hushpen.notes.PhoneMicrophone
 import com.mandalsuraj.hushpen.notes.RecordingService
 import com.mandalsuraj.hushpen.notes.RepositorySpeech
@@ -29,7 +30,7 @@ internal fun coreFor(cpuinfo: Sequence<String>): String {
     return if (features.containsAll(Arm82)) "hushpen_mobile_arm82" else "hushpen_mobile"
 }
 
-class PhoneApplication : Application() {
+class PhoneApplication : Application(), NotesHost {
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
         // The generated Rust bindings read this name once, before their first call.
@@ -53,10 +54,10 @@ class PhoneApplication : Application() {
     val downloads by lazy { Downloads(this) }
 
     /** For work that goes on when its page is closed. A failure in it, as with a full storage, does not end the keyboard. */
-    val background = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, problem ->
+    override val background = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, problem ->
         Log.e("Hushpen", "Work in the background failed.", problem)
     })
-    val notes by lazy {
-        Notes(NoteStore(this), RepositorySpeech(repository), PhoneMicrophone(this, repository), background, onRecording = { RecordingService.follow(this, it) })
+    override val notes by lazy {
+        Notes(NoteStore(this), RepositorySpeech(repository), PhoneMicrophone(this, repository), background, onWork = { RecordingService.follow(this, it) })
     }
 }

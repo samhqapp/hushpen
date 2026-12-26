@@ -87,7 +87,7 @@ class CloneViewModelTest {
         advanceUntilIdle()
         model.record()
         runCurrent()
-        assertEquals(7L, model.state.value.recording?.startedMs)
+        assertEquals(7L, model.state.value.recording?.sinceMs)
         advanceTimeBy(CloneViewModel.LONGEST_MS - 1)
         assertNotNull(model.state.value.recording)
         advanceUntilIdle()

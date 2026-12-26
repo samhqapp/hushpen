@@ -38,6 +38,8 @@ class RepositoryNotes(private val repository: PhoneRepository, private val notes
     }
     override suspend fun history() = repository.history("", NotesViewModel.LOOKED_THROUGH, 0)
     override suspend fun record(kind: NoteKind) = notes.record(kind)
+    override suspend fun pause() = notes.pause()
+    override suspend fun unpause() = notes.unpause()
     override suspend fun stop() = notes.stop()
     override suspend fun discard() = notes.discard()
     override suspend fun again(id: String) = notes.again(id)

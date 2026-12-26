@@ -5,6 +5,7 @@ use hushpen_core::endpoint::{self, Target};
 use hushpen_core::llm_prompt::{self, COMMAND_SYSTEM, cleanup_prompt};
 use hushpen_store::net::client::{Answer, Client, Failure};
 use serde_json::Value;
+use std::io::Read;
 use std::time::Duration;
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -100,28 +101,30 @@ impl Call {
     }
 }
 
-fn model_ids(body: &str) -> Vec<String> {
-    serde_json::from_str::<Value>(body)
-        .ok()
-        .and_then(|value| {
-            Some(
-                value
-                    .get("data")?
-                    .as_array()?
-                    .iter()
-                    .filter_map(|model| model.get("id")?.as_str().map(str::to_owned))
-                    .collect(),
-            )
+fn model_ids(body: &str) -> Result<Vec<String>, MobileError> {
+    let invalid = || MobileError::failed("The endpoint did not send a model list.");
+    let value: Value = serde_json::from_str(body).map_err(|_| invalid())?;
+    let models = value
+        .get("data")
+        .and_then(Value::as_array)
+        .ok_or_else(invalid)?;
+    models
+        .iter()
+        .map(|model| {
+            model
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.trim().is_empty())
+                .map(str::to_owned)
+                .ok_or_else(invalid)
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 #[uniffi::export]
 pub fn online_models(endpoint: OnlineEndpoint) -> Result<Vec<String>, MobileError> {
     let call = open(&endpoint, TEST_TIMEOUT)?;
-    Ok(model_ids(
-        &call.get(&call.target.models_url(), MAX_MODELS_BYTES)?,
-    ))
+    model_ids(&call.get(&call.target.models_url(), MAX_MODELS_BYTES)?)
 }
 
 #[uniffi::export]
@@ -211,6 +214,46 @@ fn speech_body(model: &str, language: Option<&str>, prompt: Option<&str>, audio:
     body
 }
 
+// Use complete sample frames. Extra RIFF chunks and their padding are not audio.
+fn recording_ms(audio: &[u8]) -> Result<u64, MobileError> {
+    if !audio.starts_with(b"RIFF") {
+        // Preserve the phone recorder estimate for uploads without a WAV header.
+        return Ok(audio.len().saturating_sub(44) as u64 / 32);
+    }
+    let invalid = || MobileError::invalid("The recording has an invalid WAV header.");
+    let mut chunks = audio
+        .get(8..)
+        .and_then(|bytes| bytes.strip_prefix(b"WAVE"))
+        .ok_or_else(invalid)?;
+    let mut format = None;
+    while let Some((header, rest)) = chunks.split_at_checked(8) {
+        let size = u32::from_le_bytes(header[4..].try_into().map_err(|_| invalid())?) as usize;
+        // A growing phone recording still has the empty header until it is closed.
+        if &header[..4] == b"data" {
+            let (rate, frame) = format.ok_or_else(invalid)?;
+            let bytes = match size {
+                0 | 0xffff_ffff => rest.len(),
+                n if n <= rest.len() => n,
+                _ => return Err(invalid()),
+            };
+            let frames = bytes as u64 / u64::from(frame);
+            return Ok(frames * 1000 / u64::from(rate));
+        }
+        let (chunk, next) = rest.split_at_checked(size).ok_or_else(invalid)?;
+        if &header[..4] == b"fmt " {
+            let fmt = chunk.first_chunk::<16>().ok_or_else(invalid)?;
+            let rate = u32::from_le_bytes([fmt[4], fmt[5], fmt[6], fmt[7]]);
+            let frame = u16::from_le_bytes([fmt[12], fmt[13]]);
+            if rate == 0 || frame == 0 {
+                return Err(invalid());
+            }
+            format = Some((rate, frame));
+        }
+        chunks = next.get(size % 2..).ok_or_else(invalid)?;
+    }
+    Err(invalid())
+}
+
 #[uniffi::export]
 pub fn online_transcribe(
     endpoint: OnlineEndpoint,
@@ -222,15 +265,25 @@ pub fn online_transcribe(
         return Err(MobileError::invalid("Enter the name of the speech model."));
     }
     let call = open(&endpoint, SPEECH_TIMEOUT)?;
-    let size = std::fs::metadata(&wav_path)
-        .map_err(MobileError::failed)?
-        .len();
-    if size > MAX_AUDIO_BYTES {
-        return Err(MobileError::invalid(
-            "The recording is too long for an online model (25 MB at most).",
-        ));
+    let file = std::fs::File::open(wav_path).map_err(MobileError::failed)?;
+    let metadata = file.metadata().map_err(MobileError::failed)?;
+    if !metadata.is_file() {
+        return Err(MobileError::invalid("The recording must be a file."));
     }
-    let audio = std::fs::read(&wav_path).map_err(MobileError::failed)?;
+    let too_long = || {
+        MobileError::invalid("The recording is too long for an online model (25 MB at most).")
+    };
+    if metadata.len() > MAX_AUDIO_BYTES {
+        return Err(too_long());
+    }
+    let mut audio = Vec::with_capacity(metadata.len() as usize);
+    file.take(MAX_AUDIO_BYTES + 1)
+        .read_to_end(&mut audio)
+        .map_err(MobileError::failed)?;
+    if audio.len() as u64 > MAX_AUDIO_BYTES {
+        return Err(too_long());
+    }
+    let audio_ms = recording_ms(&audio)?;
     let body = speech_body(
         endpoint.model.trim(),
         language.as_deref(),
@@ -256,7 +309,7 @@ pub fn online_transcribe(
             .or(language.as_deref())
             .unwrap_or_default()
             .to_owned(),
-        audio_ms: audio.len().saturating_sub(44) as u64 / 32,
+        audio_ms,
     })
 }
 
@@ -420,6 +473,35 @@ mod tests {
         assert!(seen.body.contains("You edit text."));
         assert!(seen.body.contains("Instruction: make it formal"));
         assert!(online_rewrite(at(&server, ""), "text".into(), "shorter".into()).is_err());
+    }
+
+    #[test]
+    fn an_invalid_model_list_is_not_a_successful_connection_test() {
+        assert!(model_ids(r#"{"data":[]}"#).unwrap().is_empty());
+        for reply in ["not json", "{}", r#"{"data":[{"id":null}]}"#] {
+            assert!(model_ids(reply).is_err());
+        }
+    }
+
+    #[test]
+    fn duration_counts_stereo_frames_and_skips_padded_chunks() {
+        let mut wav = b"RIFF\0\0\0\0WAVEJUNK\x01\0\0\0x\0fmt \x10\0\0\0\x01\0\x02\0".to_vec();
+        let rate = wav.len();
+        wav.extend(48_000u32.to_le_bytes());
+        wav.extend(192_000u32.to_le_bytes());
+        wav.extend(b"\x04\0\x10\0data");
+        let size = wav.len();
+        wav.extend(192_000u32.to_le_bytes());
+        wav.resize(wav.len() + 192_000, 0);
+        assert_eq!(recording_ms(&wav).unwrap(), 1000);
+        wav[size..size + 4].fill(0);
+        assert_eq!(recording_ms(&wav).unwrap(), 1000);
+        assert!(recording_ms(&wav[..rate + 1]).is_err());
+        wav[rate + 8] = 0;
+        assert!(recording_ms(&wav).is_err());
+        wav[rate + 8] = 4;
+        wav[rate..rate + 4].fill(0);
+        assert!(recording_ms(&wav).is_err());
     }
 
     #[test]

@@ -2,6 +2,7 @@ package com.mandalsuraj.hushpen.notes
 
 import com.mandalsuraj.hushpen.ime.Microphone
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -25,7 +26,11 @@ class NotesTest {
         val done = mutableSetOf<String>()
         override fun all() = notes.values.sortedByDescending { it.createdMs }
         override fun get(id: String) = notes[id]
-        override fun put(note: Note) { notes[note.id] = note }
+        var full = false
+        override fun put(note: Note) {
+            check(!full) { "The storage is full." }
+            notes[note.id] = note
+        }
         override fun delete(ids: Collection<String>) = ids.forEach {
             notes.remove(it)
             audio(it).delete()
@@ -67,6 +72,13 @@ class NotesTest {
             file.writeBytes(Microphone.wavHeader(0) + ByteArray(ms * 32))
             end = onEnd
         }
+        var held = false
+        override suspend fun pause() { calls += "pause" }
+        override suspend fun unpause() {
+            check(!held) { "The microphone did not start." }
+            calls += "unpause"
+        }
+        val calls = mutableListOf<String>()
         override suspend fun stop() = Unit
     }
 
@@ -76,7 +88,7 @@ class NotesTest {
     private var clock = 1_000L
 
     private fun TestScope.notes(mic: Mic = Mic(5_000)) =
-        Notes(shelf, speech, mic, backgroundScope, StandardTestDispatcher(testScheduler), { clock++ }) { services += it != null }
+        Notes(shelf, speech, mic, backgroundScope, StandardTestDispatcher(testScheduler), { clock++ }) { services += it }
 
     @Test fun aRecordingIsSavedBeforeItsFirstSoundAndBecomesText() = runTest {
         val notes = notes()
@@ -91,6 +103,104 @@ class NotesTest {
         assertEquals(5_000, note.durationMs)
         assertEquals(listOf(true, false), services)
         assertNull(notes.progress.value)
+    }
+
+    @Test fun aPauseDoesNotCountAndTheRecordingGoesOn() = runTest {
+        val mic = Mic(5_000)
+        val notes = notes(mic)
+        notes.record(NoteKind.Meeting)
+        clock = 5_000
+        notes.pause()
+        notes.pause()
+        val paused = notes.recording.value!!
+        assertTrue(paused.paused)
+        assertEquals(4_000, paused.lengthMs(90_000))
+        clock = 60_000
+        notes.unpause()
+        notes.unpause()
+        val again = notes.recording.value!!
+        assertEquals(paused.id to false, again.id to again.paused)
+        assertEquals(5_000, again.lengthMs(61_000))
+        assertEquals(listOf("pause", "unpause"), mic.calls)
+        assertEquals("one recording, and the app is kept alive in the pause", listOf(true), services)
+    }
+
+    @Test fun aRecordingCanBeStoppedInAPause() = runTest {
+        val notes = notes()
+        notes.record(NoteKind.Voice)
+        notes.pause()
+        notes.stop()
+        runCurrent()
+        assertEquals(NoteState.Done, notes.all.value!!.single().state)
+        assertEquals(listOf(true, false), services)
+    }
+
+    @Test fun aMicrophoneThatDoesNotComeBackLeavesTheRecordingPaused() = runTest {
+        val notes = notes(Mic(5_000).apply { held = true })
+        notes.record(NoteKind.Voice)
+        notes.pause()
+        assertEquals("The microphone did not start.", runCatching { notes.unpause() }.exceptionOrNull()?.message)
+        assertTrue(notes.recording.value!!.paused)
+    }
+
+    @Test fun nothingIsPausedWithoutARecording() = runTest {
+        val mic = Mic(5_000)
+        val notes = notes(mic)
+        notes.pause()
+        notes.unpause()
+        assertNull(notes.recording.value)
+        assertTrue(mic.calls.isEmpty())
+    }
+
+    @Test fun theAppIsKeptAliveUntilTheLastWord() = runTest {
+        val notes = notes()
+        val seen = mutableListOf<List<Boolean>>()
+        val models = CompletableDeferred<Unit>()
+        speech.text = {
+            models.await()
+            seen += services.toList()
+            assertTrue(notes.busy)
+            "Hello there."
+        }
+        notes.record(NoteKind.Voice)
+        notes.stop()
+        // The first is not transcribed yet, and there is no gap before the second.
+        notes.record(NoteKind.Meeting)
+        notes.stop()
+        runCurrent()
+        assertEquals(listOf(true, true), services)
+        models.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(listOf(true, true), listOf(true, true)), seen)
+        assertEquals(listOf(true, true, false), services)
+        assertFalse(notes.busy)
+    }
+
+    @Test fun onlyWorkKeepsTheAppAlive() = runTest {
+        val notes = notes()
+        notes.resume()
+        runCurrent()
+        assertTrue(services.isEmpty())
+        notes.record(NoteKind.Voice)
+        notes.discard()
+        assertEquals(listOf(true, false), services)
+        speech.text = { error("No speech model is on this phone.") }
+        notes.record(NoteKind.Voice)
+        notes.stop()
+        runCurrent()
+        assertEquals("a failure ends it too", listOf(true, false, true, false), services)
+        notes.again(shelf.notes.keys.single())
+        runCurrent()
+        assertEquals("so does another try", listOf(true, false, true, false, true, false), services)
+    }
+
+    @Test fun aFullStorageDoesNotKeepTheAppAliveForever() = runTest {
+        val notes = notes()
+        notes.record(NoteKind.Voice)
+        shelf.full = true
+        assertEquals("The storage is full.", runCatching { notes.stop() }.exceptionOrNull()?.message)
+        runCurrent()
+        assertEquals(listOf(true, false), services)
     }
 
     @Test fun aLongRecordingIsReadInShortParts() = runTest {
@@ -119,6 +229,7 @@ class NotesTest {
         notes.resume()
         runCurrent()
         assertEquals(NoteState.Done to 3_000L, notes.all.value!!.single().let { it.state to it.durationMs })
+        assertEquals(listOf(true, false), services)
     }
 
     @Test fun aTapByMistakeAndADiscardLeaveNothing() = runTest {

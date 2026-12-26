@@ -14,8 +14,8 @@ use hushpen_core::kokoro::VOICES;
 use hushpen_core::llm_protocol::UnloadReason;
 use hushpen_core::protocol::{DecodeError, Frame, FrameError, FrameKind, read_frame};
 use hushpen_core::tts_protocol::{
-    MAX_AUDIO_SAMPLES, SpeakStats, TTS_PROTOCOL_VERSION, TtsEvent, TtsRequest, VoiceInfo,
-    write_event,
+    AudioFrames, MAX_AUDIO_SAMPLES, SpeakStats, TTS_PROTOCOL_VERSION, TtsEvent, TtsRequest,
+    VoiceInfo, write_event,
 };
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -418,6 +418,7 @@ impl Worker {
         let rate = session.sample_rate();
         let mut written: u64 = 0;
         let mut first_audio_ms = None;
+        let mut frames = AudioFrames::default();
         let voice = job.voice.as_deref();
         let result = session.speak(&job.text, voice, job.speed, cancel, &mut |samples| {
             if samples.is_empty() {
@@ -425,14 +426,11 @@ impl Worker {
             }
             first_audio_ms.get_or_insert_with(|| elapsed_ms(started));
             for piece in samples.chunks(MAX_AUDIO_SAMPLES) {
-                send(
-                    &self.output,
-                    &TtsEvent::Audio {
-                        job: job.job,
-                        sample_rate: rate,
-                        samples: piece.to_vec(),
-                    },
-                );
+                // chunks() already enforces the frame limit. As in send(), a
+                // broken pipe ends the reader loop.
+                if frames.encode(job.job, rate, piece).is_ok() {
+                    let _ = frames.write_to(&mut *lock(&self.output));
+                }
             }
             written += samples.len() as u64;
         });

@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { test } from 'node:test';
+
+const root = new URL('../public/', import.meta.url);
+const read = file => readFileSync(new URL(file, root), 'utf8');
+const files = readdirSync(root, { recursive: true });
+const pages = files.filter(file => file.endsWith('.html'));
+const markup = file => read(file).replace(/<!--[\s\S]*?-->|<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+
+test('page copy, metadata and structured answers follow the same editorial rules', () => {
+  const scripts = files.filter(name => /^[^/]+\.js$/.test(name));
+  for (const file of [...pages, 'llms.txt', ...scripts]) {
+    const source = read(file);
+    const script = file.endsWith('.js');
+    const copy = script ? source.replace(/^\s*\/\/.*$/gm, '') : source;
+    assert.ok((copy.match(/\bfree\b/gi) ?? []).length <= (script ? 0 : 1),
+      `${file}: use "free" at most once, including social cards and JSON-LD`);
+    assert.doesNotMatch(source, /[\u2014\u2018\u2019\u201c\u201d]|&(?:mdash|[lr][sd]quo);/i,
+      `${file}: use straight quotes and remove em dashes`);
+    assert.doesNotMatch(source, /(?:written|generated|created|co-authored) by (?:an? )?(?:AI\b|ChatGPT|Claude|Codex)/i,
+      `${file}: remove generated attribution`);
+  }
+});
+
+test('every page has a keyboard bypass and native summary controls', () => {
+  for (const file of pages) {
+    const html = markup(file);
+    assert.match(html, /<body>\s*<a [^>]*href="#content">Skip to content<\/a>/, file);
+    assert.equal(html.match(/<main\b/g)?.length, 1, file);
+    assert.match(html, /<(?:main|h1)\b[^>]*id="content"[^>]*tabindex="-1"/, file);
+    for (const [, first] of html.matchAll(/<details\b[^>]*>\s*<([^>]+)>/g)) {
+      assert.match(first, /^summary\b/, file);
+      assert.doesNotMatch(first, /tabindex="-1"|aria-hidden="true"/, file);
+    }
+  }
+});
+
+test('images reserve space and only hero images request high priority', () => {
+  const heroes = new Map([
+    ['index.html', 'assets/film-poster.webp'],
+    ['press/index.html', '/press/hushpen-feature-1200x630.jpg'],
+  ]);
+  for (const file of [...pages, ...files.filter(name => /^[^/]+\.js$/.test(name))]) {
+    const source = file.endsWith('.html') ? markup(file) : read(file);
+    const images = source.match(/<img\b[^>]*>/gi) ?? [];
+    const high = images.filter(tag => tag.includes('fetchpriority="high"'));
+    assert.equal(high.length, Number(heroes.has(file)), file);
+    for (const tag of images) {
+      for (const attribute of ['width', 'height']) {
+        assert.match(tag, new RegExp(' ' + attribute + '="[1-9][0-9]*"'), file + ' needs ' + attribute + ' on ' + tag);
+      }
+      assert.match(tag, / alt="/, file);
+      if (tag.includes('/shots/') || tag.includes('/press/ip')) assert.match(tag, / loading="lazy"/, file);
+    }
+    if (!heroes.has(file)) continue;
+    const src = heroes.get(file);
+    assert.ok(high[0].includes('src="' + src + '"'), file);
+    assert.doesNotMatch(high[0], /loading="lazy"/, file);
+    assert.ok(source.match(/<link\b[^>]*>/g).some(tag =>
+      tag.includes('rel="preload"') && tag.includes('as="image"') && tag.includes('href="' + src + '"')), file);
+  }
+});
+
+function luminance(hex) {
+  const [r, g, b] = hex.match(/../g).map(pair => parseInt(pair, 16) / 255)
+    .map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+test('secondary text and link colors meet 4.5:1 on white and the page background', () => {
+  const css = read('kit.css');
+  for (const token of ['ink2', 'ink3', 'acc']) {
+    const color = css.match(new RegExp('--' + token + ': #([0-9a-f]{6})', 'i'))[1];
+    for (const bg of ['FFFFFF', 'F2F2F4']) {
+      const ratio = (luminance(bg) + 0.05) / (luminance(color) + 0.05);
+      assert.ok(ratio >= 4.5, `--${token} on #${bg} has contrast ${ratio.toFixed(2)}:1`);
+    }
+  }
+});

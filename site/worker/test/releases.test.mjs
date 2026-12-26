@@ -141,6 +141,24 @@ test('a cold data center serves the shared copy when GitHub fails', async () => 
   assert.equal((await shared.json()).stable.tag, 'v2.4.0');
 });
 
+test('only successful root scripts and styles get the short asset cache lifetime', async () => {
+  for (const [path, type, status, cache] of [
+    ['/site.css', 'text/css; charset=utf-8', 200, true],
+    ['/film.js?v=2', 'application/javascript', 200, true],
+    ['/vendor/alpine.js', 'text/javascript', 200, false],
+    ['/missing.js', 'text/html', 404, false],
+    ['/fallback.css', 'text/html', 200, false],
+  ]) {
+    const headers = { 'content-type': type, 'cache-control': 'max-age=0', etag: '"original"' };
+    const env = { ASSETS: { fetch: async () => new Response('asset', { status, headers }) } };
+    const response = await worker.fetch(new Request('https://hushpen.example' + path), env, {});
+    assert.equal(response.headers.get('cache-control'), cache ? 'public, max-age=300, must-revalidate' : 'max-age=0', path);
+    assert.equal(response.headers.get('etag'), '"original"');
+    assert.equal(response.status, status);
+    assert.equal(await response.text(), 'asset');
+  }
+});
+
 test('all other routes and methods go through the asset binding', async () => {
   const env = { ASSETS: { fetch: async request => new Response(`${request.method} ${new URL(request.url).pathname}`) } };
   for (const [path, method] of [['/about', 'GET'], ['/api/releases.json', 'POST'], ['/api/other', 'GET']]) {
