@@ -5,6 +5,7 @@ mod cancel_tests;
 #[cfg(test)]
 mod idle_tests;
 mod models;
+mod relay;
 mod session;
 pub mod share;
 pub use models::{preload, restore_run_on};

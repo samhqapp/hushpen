@@ -3,7 +3,8 @@
 //! including bulk clears, pruning, undo, and edits to a note's children.
 
 use crate::{Result, db::Database, history, note};
-use hushpen_core::sync::{Collection, Cursor, Error, Replica};
+use hushpen_core::sync::relay::{self, Failure, Span};
+use hushpen_core::sync::{Collection, Cursor, Error, GroupKey, Replica};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
@@ -100,6 +101,79 @@ pub fn apply(db: &Database, key: &[u8; 32], envelope: &[u8]) -> Result<Applied> 
         }
         Ok(result)
     })
+}
+
+/// How many notes and dictations the database tracks, the deleted ones too.
+pub fn rows(db: &Database) -> Result<u64> {
+    with_replica(db, |replica| Ok(replica.len() as u64))
+}
+
+/// This database as one device of a sync group, for [`relay::round`].
+pub struct Device<'a> {
+    db: &'a Database,
+    secret: [u8; 32],
+    /// The recordings of dictations that another device deleted. The caller removes
+    /// the files after the round.
+    pub removed_audio: Vec<String>,
+}
+
+impl<'a> Device<'a> {
+    pub fn new(db: &'a Database, key: &GroupKey) -> Self {
+        Self {
+            db,
+            secret: key.secret(),
+            removed_audio: Vec::new(),
+        }
+    }
+}
+
+fn local<T>(result: Result<T>) -> std::result::Result<T, Failure> {
+    result.map_err(|error| Failure::Local(error.to_string()))
+}
+
+impl relay::Local for Device<'_> {
+    fn id(&mut self) -> std::result::Result<String, Failure> {
+        local(id(self.db))
+    }
+
+    fn rows(&mut self) -> std::result::Result<u64, Failure> {
+        local(rows(self.db))
+    }
+
+    fn received(&mut self, source: &str) -> std::result::Result<u64, Failure> {
+        local(cursor(self.db, source)).map(|cursor| cursor.map_or(0, |c| c.revision))
+    }
+
+    fn export(&mut self, after: u64) -> std::result::Result<(Span, Vec<u8>), Failure> {
+        let own = Cursor {
+            source: local(id(self.db))?,
+            revision: after,
+        };
+        let page = local(export(self.db, &self.secret, Some(&own)))?;
+        let (after, through) = hushpen_core::sync::span(&self.secret, &page)
+            .map_err(|error| Failure::Local(error.to_string()))?;
+        Ok((
+            Span {
+                after,
+                through: through.revision,
+            },
+            page,
+        ))
+    }
+
+    fn apply(&mut self, page: &[u8]) -> std::result::Result<relay::Applied, Failure> {
+        match apply(self.db, &self.secret, page) {
+            Ok(applied) => {
+                self.removed_audio.extend(applied.removed_audio);
+                Ok(relay::Applied::Changed(applied.changed as u64))
+            }
+            // The page itself is at fault. Nothing was saved, and the cursor stays.
+            Err(crate::Error::Sync(Error::Authentication | Error::Invalid | Error::Gap)) => {
+                Ok(relay::Applied::Rejected)
+            }
+            Err(error) => Err(Failure::Local(error.to_string())),
+        }
+    }
 }
 
 fn with_replica<T>(db: &Database, work: impl FnOnce(&mut Replica) -> Result<T>) -> Result<T> {

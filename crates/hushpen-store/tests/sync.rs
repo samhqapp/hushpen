@@ -132,6 +132,70 @@ fn clear_and_delete_survive_replay_and_reach_a_new_peer() {
 }
 
 #[test]
+fn two_databases_sync_through_a_relay_and_report_recordings_to_remove() {
+    use hushpen_core::sync::GroupKey;
+    use hushpen_core::sync::relay::{Failure, Local as _, Memory, Outcome, round};
+    use sync::Device;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let open = |name: &str| Database::open(&tmp.path().join(name)).unwrap();
+    let (a, b) = (open("a"), open("b"));
+    let key = GroupKey::generate().unwrap();
+    let mut relay = Memory::default();
+    seed(&a);
+    assert_eq!(sync::rows(&a).unwrap(), 2);
+    assert_eq!(
+        round(&mut Device::new(&a, &key), &mut relay).unwrap().sent,
+        1
+    );
+    assert_eq!(
+        round(&mut Device::new(&b, &key), &mut relay).unwrap(),
+        Outcome {
+            received: 2,
+            sent: 1,
+            rejected: 0
+        }
+    );
+    assert_eq!(
+        note::get(&a, "shared").unwrap(),
+        note::get(&b, "shared").unwrap()
+    );
+    // The row of a command stays on the device that ran it.
+    assert!(history::get(&b, "command").unwrap().is_none());
+
+    history::clear(&b).unwrap();
+    round(&mut Device::new(&b, &key), &mut relay).unwrap();
+    let mut device = Device::new(&a, &key);
+    assert_eq!(round(&mut device, &mut relay).unwrap().received, 1);
+    assert_eq!(device.removed_audio, ["audio/local.wav"]);
+    assert!(history::get(&a, "shared").unwrap().is_none());
+
+    // A page sealed with another key is refused, and a database error is a failure.
+    let other = GroupKey::generate().unwrap();
+    let (_, sealed) = Device::new(&a, &other).export(0).unwrap();
+    let mut device = Device::new(&b, &key);
+    assert_eq!(
+        device.apply(&sealed).unwrap(),
+        hushpen_core::sync::relay::Applied::Rejected
+    );
+    let (_, page) = Device::new(&a, &key).export(0).unwrap();
+    let fresh = open("fresh");
+    fresh
+        .connection()
+        .execute_batch(
+            "CREATE TEMP TRIGGER fail_import BEFORE INSERT ON note
+         BEGIN SELECT RAISE(ABORT,'disk full'); END;",
+        )
+        .unwrap();
+    let failure = Device::new(&fresh, &key).apply(&page).unwrap_err();
+    assert!(matches!(failure, Failure::Local(text) if text.contains("disk full")));
+    assert_eq!(
+        Device::new(&fresh, &key).received(&sync::id(&a).unwrap()),
+        Ok(0)
+    );
+}
+
+#[test]
 fn authentication_and_sql_failures_leave_rows_and_cursor_untouched() {
     let tmp = tempfile::tempdir().unwrap();
     let a = Database::open(&tmp.path().join("a")).unwrap();
@@ -156,4 +220,37 @@ fn authentication_and_sql_failures_leave_rows_and_cursor_untouched() {
         .unwrap();
     assert_eq!(sync::apply(&b, KEY, &bytes).unwrap().changed, 2);
     assert!(sync::cursor(&b, &source).unwrap().is_some());
+}
+
+#[test]
+fn the_sync_key_is_kept_in_the_secrets_file_until_it_is_removed() {
+    use hushpen_core::sync::GroupKey;
+    use hushpen_store::secrets::Secrets;
+    let tmp = tempfile::tempdir().unwrap();
+    let secrets = Secrets::open(tmp.path()).unwrap();
+    assert!(secrets.sync_key().is_none());
+    let key = GroupKey::generate().unwrap();
+    secrets.set_sync_key(Some(&key)).unwrap();
+    assert_eq!(secrets.sync_key(), Some(key.clone()));
+
+    // The next start reads the same key, and the other secrets stay beside it.
+    secrets.set_hugging_face_token(Some("hf_token")).unwrap();
+    let again = Secrets::open(tmp.path()).unwrap();
+    assert_eq!(again.sync_key(), Some(key.clone()));
+    let file = std::fs::read_to_string(again.path()).unwrap();
+    assert!(file.contains(&key.code()));
+
+    // A file edited by hand into something that is no key reads as no key.
+    std::fs::write(again.path(), file.replace(&key.code(), "0000-0000")).unwrap();
+    assert!(Secrets::open(tmp.path()).unwrap().sync_key().is_none());
+
+    again.set_sync_key(None).unwrap();
+    let last = Secrets::open(tmp.path()).unwrap();
+    assert!(last.sync_key().is_none());
+    assert_eq!(last.hugging_face_token().as_deref(), Some("hf_token"));
+    assert!(
+        !std::fs::read_to_string(last.path())
+            .unwrap()
+            .contains(&key.code())
+    );
 }

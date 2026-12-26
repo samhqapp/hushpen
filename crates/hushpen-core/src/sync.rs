@@ -5,6 +5,14 @@
 //! Record local writes before merging. Commit the returned winners and the updated
 //! replica atomically. Send the receiver's cursor back to the source for the next
 //! page. A missing cursor requests all current winners, including tombstones.
+//!
+//! [`key`] is the code people carry between devices. [`relay`] moves the pages
+//! through a server that cannot read them.
+
+mod key;
+pub mod relay;
+
+pub use key::{GroupKey, group};
 
 use chacha20poly1305::{
     KeyInit, XChaCha20Poly1305, XNonce,
@@ -108,6 +116,15 @@ impl Replica {
 
     pub fn id(&self) -> &str {
         &self.id
+    }
+
+    /// The rows it tracks in every collection, the deleted ones too.
+    pub fn len(&self) -> usize {
+        self.winners.values().map(BTreeMap::len).sum()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     pub fn cursor(&self, source: &str) -> Option<Cursor> {
@@ -262,6 +279,19 @@ impl Replica {
     }
 }
 
+/// The revision a page starts after and the cursor it ends at. A device reads this
+/// from a page it exported, to tell a relay which revisions the sealed page covers.
+pub fn span(key: &[u8; 32], envelope: &[u8]) -> Result<(u64, Cursor), Error> {
+    #[derive(Deserialize)]
+    struct Span {
+        after: u64,
+        through: Cursor,
+    }
+    let Span { after, through } =
+        serde_json::from_slice(&open(key, envelope)?).map_err(|_| Error::Invalid)?;
+    Ok((after, through))
+}
+
 fn seal(key: &[u8; 32], data: &[u8]) -> Result<Vec<u8>, Error> {
     let mut nonce = [0; NONCE];
     getrandom::fill(&mut nonce).map_err(|_| Error::Randomness)?;
@@ -383,5 +413,25 @@ mod tests {
                 .is_none()
         );
         assert_eq!(fresh.cursor(a.id()), latest);
+    }
+
+    #[test]
+    fn the_span_of_a_page_needs_the_key_and_matches_what_a_receiver_saves() {
+        let mut a = Replica::new().unwrap();
+        assert!(a.is_empty());
+        a.record(Note, "1".into(), false).unwrap();
+        a.record(Dictation, "1".into(), false).unwrap();
+        a.record(Note, "1".into(), true).unwrap();
+        assert_eq!(a.len(), 2);
+        let first = export(&a, None, "text");
+        let (after, through) = span(KEY, &first).unwrap();
+        assert_eq!((after, through.revision), (0, 3));
+        assert_eq!(through.source, a.id());
+        assert_eq!(span(&[8; 32], &first), Err(Error::Authentication));
+        let mut b = Replica::new().unwrap();
+        b.apply::<String>(KEY, &first).unwrap();
+        assert_eq!(b.cursor(a.id()), Some(through.clone()));
+        let empty = export(&a, Some(&through), "text");
+        assert_eq!(span(KEY, &empty).unwrap(), (3, through));
     }
 }

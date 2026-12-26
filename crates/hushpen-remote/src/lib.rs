@@ -3,6 +3,7 @@
 pub mod discovery;
 mod pairing;
 mod stream;
+pub mod sync;
 #[cfg(feature = "test-support")]
 pub mod test_computer;
 
@@ -23,6 +24,8 @@ pub enum WorkerKind {
     Cleanup,
     /// The `models` session of D-59: list, download, delete, load, unload, keep, status.
     Models,
+    /// The relay for notes and history: sealed pages the server stores and cannot read.
+    Sync,
 }
 
 /// Sends one `models` request on a new connection and waits for the answer. A Download
@@ -62,6 +65,7 @@ pub fn select_worker_with_rule(
         WorkerKind::Speech => "speech",
         WorkerKind::Cleanup => "cleanup",
         WorkerKind::Models => "models",
+        WorkerKind::Sync => "sync",
     }});
     if let Some(rule) = rule {
         value["unload"] = match rule {
@@ -97,6 +101,7 @@ pub fn read_worker_options(reader: &mut impl Read) -> io::Result<(WorkerKind, Op
         Some("speech") => WorkerKind::Speech,
         Some("cleanup") => WorkerKind::Cleanup,
         Some("models") => WorkerKind::Models,
+        Some("sync") => WorkerKind::Sync,
         _ => return Err(invalid("unknown worker kind")),
     };
     let rule = value
@@ -179,6 +184,12 @@ mod tests {
         assert_eq!(
             read_worker(&mut bytes.as_slice()).unwrap(),
             WorkerKind::Models
+        );
+        let mut bytes = Vec::new();
+        select_worker(&mut bytes, WorkerKind::Sync).unwrap();
+        assert_eq!(
+            read_worker(&mut bytes.as_slice()).unwrap(),
+            WorkerKind::Sync
         );
     }
 

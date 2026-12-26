@@ -46,6 +46,8 @@ mod settings_view;
 #[cfg(feature = "test-automation")]
 mod shortcuts;
 #[cfg(feature = "test-automation")]
+mod sync;
+#[cfg(feature = "test-automation")]
 mod tray;
 #[cfg(feature = "test-automation")]
 mod updates;
@@ -94,6 +96,8 @@ pub use settings::attach as attach_settings;
 pub use settings_view::attach as attach_settings_view;
 #[cfg(feature = "test-automation")]
 pub use shortcuts::attach as attach_shortcuts;
+#[cfg(feature = "test-automation")]
+pub use sync::attach as attach_sync;
 #[cfg(feature = "test-automation")]
 pub use tray::attach as attach_tray;
 #[cfg(feature = "test-automation")]
