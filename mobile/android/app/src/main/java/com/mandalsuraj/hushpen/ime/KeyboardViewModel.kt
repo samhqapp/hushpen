@@ -43,6 +43,7 @@ import java.io.File
 
 data class KeyboardState(
     val phase: String = "idle",
+    val retrySession: ULong? = null,
     val notice: String = "",
     /** Counts the notices, so the bar shows the same one again when it happens again. */
     val noticed: Int = 0,
@@ -169,7 +170,11 @@ class KeyboardViewModel(
                     }
                     if (owner === machine) {
                         val busy = state.value.phase in BusyPhases
-                        mutableState.value = mutableState.value.copy(phase = owner.snapshot(now()).state)
+                        val snapshot = owner.snapshot(now())
+                        val retry = snapshot.recoverableSession?.takeIf {
+                            snapshot.state == "failed" && it == snapshot.session && audio[it]?.isFile == true
+                        }
+                        mutableState.value = mutableState.value.copy(phase = snapshot.state, retrySession = retry)
                         if (busy && wanted && state.value.phase !in BusyPhases) warm()
                     }
                 } catch (error: CancellationException) {
@@ -406,6 +411,13 @@ class KeyboardViewModel(
     fun cancel() = send(DictationEvent.Cancel)
     fun recover() = send(DictationEvent.Recover)
 
+    fun retry(session: ULong) {
+        val current = state.value
+        if (current.canDictate && current.retrySession == session && machine?.snapshot(now())?.recoverableSession == session) {
+            send(DictationEvent.Recover)
+        }
+    }
+
     /** One tap shifts the next letter. A quick second tap locks capitals, as on iOS. */
     override fun shiftTap() {
         val now = SystemClock.uptimeMillis()
@@ -566,6 +578,7 @@ class KeyboardViewModel(
             is DictationEffect.DropAudio -> dropAudio(effect.session)
             is DictationEffect.Transcribe -> {
                 val file = audio[effect.session] ?: error("The recording is missing.")
+                if (state.value.retrySession == effect.session) mutableState.value = state.value.copy(notice = "")
                 jobs[effect.session] = viewModelScope.launch {
                     try {
                         val live = lives.remove(effect.session)?.await()

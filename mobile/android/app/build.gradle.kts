@@ -104,6 +104,7 @@ dependencies {
     implementation(libs.coroutines.android)
     implementation(libs.jna) { artifact { type = "aar"; extension = "aar" } }
     implementation(libs.mlkit.prompt)
+    implementation(libs.mlkit.scanner)
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
     testImplementation(libs.robolectric)

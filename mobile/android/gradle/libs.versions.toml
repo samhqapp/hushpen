@@ -7,6 +7,7 @@ lifecycle = "2.10.0"
 coroutines = "1.10.2"
 jna = "5.18.1"
 prompt = "1.0.0-beta4"
+scanner = "16.1.0"
 junit = "4.13.2"
 androidx-test = "1.7.0"
 androidx-junit = "1.3.0"
@@ -29,6 +30,7 @@ coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-androi
 coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 mlkit-prompt = { module = "com.google.mlkit:genai-prompt", version.ref = "prompt" }
+mlkit-scanner = { module = "com.google.android.gms:play-services-code-scanner", version.ref = "scanner" }
 junit = { module = "junit:junit", version.ref = "junit" }
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidx-test" }
 androidx-test-rules = { module = "androidx.test:rules", version.ref = "androidx-test" }

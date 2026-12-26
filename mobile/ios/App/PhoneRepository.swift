@@ -324,6 +324,9 @@ final class PhoneRepository: @unchecked Sendable {
     /// A computer or server that fails leaves the text of the rules.
     func cleanup(text: String) async throws -> CleanupResult {
         try await Task.detached { [self] in
+            if let snippet = words.snippet(text: text) {
+                return CleanupResult(text: snippet, outcome: "off")
+            }
             let chosen = choices
             let plan = chosen.plan(builtIns: builtInPresets)
             let options = CleanupOptions(rules: true, spokenPunctuation: true, profile: plan.profile)
@@ -339,7 +342,7 @@ final class PhoneRepository: @unchecked Sendable {
                 result = try (try? remote.cleanup(id: computer, raw: text, options: options, prompt: plan.prompt)) ?? rules("error")
             } else if let server = chosen.server, let name = server.cleanup {
                 let endpoint = OnlineEndpoint(baseUrl: server.url, apiKey: server.key, model: name)
-                let keep = try words.list().map(\.phrase)
+                let keep = try words.cleanupWords()
                 result = try (try? onlineCleanup(endpoint: endpoint, raw: text, options: options, prompt: plan.prompt, keep: keep)) ?? rules("error")
             } else {
                 result = try cleanTextPrompted(raw: text, system: system, options: options, prompt: plan.prompt)

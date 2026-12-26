@@ -85,6 +85,22 @@ impl Dictionary {
     pub fn prompt(&self, model_id: String) -> Option<String> {
         dictionary::prompt_for_model(&model_id, &self.entries().ok()?)
     }
+
+    pub fn snippet(&self, text: String) -> Option<String> {
+        if !dictionary::is_snippet_command(&text) {
+            return None;
+        }
+        dictionary::snippet(&text, &self.entries().ok()?)
+    }
+
+    pub fn cleanup_words(&self) -> Result<Vec<String>, MobileError> {
+        Ok(self
+            .entries()?
+            .into_iter()
+            .filter(|entry| !entry.is_snippet())
+            .map(|entry| entry.phrase)
+            .collect())
+    }
 }
 
 impl Dictionary {
@@ -96,6 +112,31 @@ impl Dictionary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stored_snippet_is_local_and_can_be_edited_and_removed() {
+        let folder = tempfile::tempdir().unwrap();
+        let dictionary = Dictionary::new(folder.path().to_string_lossy().into_owned()).unwrap();
+        let trigger = "snippet signature";
+        let entry = dictionary
+            .add("Kind regards, Sam".into(), Some(trigger.into()))
+            .unwrap();
+        assert_eq!(
+            dictionary.snippet(trigger.into()).as_deref(),
+            Some("Kind regards, Sam")
+        );
+        assert!(dictionary.cleanup_words().unwrap().is_empty());
+        assert!(dictionary.prompt("base".into()).is_none());
+        dictionary
+            .update(entry.id, "Thanks".into(), Some(trigger.into()))
+            .unwrap();
+        assert_eq!(
+            dictionary.snippet(trigger.into()).as_deref(),
+            Some("Thanks")
+        );
+        dictionary.delete(entry.id).unwrap();
+        assert_eq!(dictionary.snippet(trigger.into()), None);
+    }
 
     #[test]
     fn words_are_kept_checked_applied_and_given_to_models_that_take_a_prompt() {

@@ -484,6 +484,10 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     suspend fun cleanup(raw: String): String = withContext(Dispatchers.IO) {
         initialize()
+        dictionary.snippet(raw)?.let {
+            lastOutcome = "off"
+            return@withContext it
+        }
         val prefs = mutableDictation.value
         val plan = presetStore.plan(prefs.profile)
         val options = CleanupOptions(prefs.rules, prefs.spokenPunctuation, plan.profile)
@@ -493,7 +497,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         val cleaned = when {
             !mutableCleanup.value -> rules()
             desktop != null -> orRules(rules) { remoteClient.cleanup(desktop, raw, options, plan.prompt) }
-            endpoint != null -> orRules(rules) { onlineCleanup(endpoint, raw, options, plan.prompt, dictionary.list().map { it.phrase }) }
+            endpoint != null -> orRules(rules) { onlineCleanup(endpoint, raw, options, plan.prompt, dictionary.cleanupWords()) }
             else -> onDevice { cleanTextPrompted(raw, system, options, plan.prompt) }
         }
         lastOutcome = cleaned.outcome
@@ -759,6 +763,11 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     suspend fun pairDesktop(code: String, address: String): RemoteDesktop = withContext(Dispatchers.IO) {
         initialize()
         remoteClient.pairCode(code, address, "").also { mutableDesktops.value = remoteClient.desktops() }
+    }
+
+    suspend fun pairDesktopQr(payload: String): RemoteDesktop = withContext(Dispatchers.IO) {
+        initialize()
+        remoteClient.pairQr(payload, "").also { mutableDesktops.value = remoteClient.desktops() }
     }
 
     suspend fun forgetDesktop(id: String) = withContext(Dispatchers.IO) {

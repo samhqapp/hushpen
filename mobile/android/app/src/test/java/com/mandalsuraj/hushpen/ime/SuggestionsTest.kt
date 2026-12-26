@@ -2,12 +2,29 @@ package com.mandalsuraj.hushpen.ime
 
 import android.text.InputType
 import android.view.inputmethod.EditorInfo
+import android.view.textservice.SuggestionsInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SuggestionsTest {
+    @Test fun onlyARecommendedCorrectionOfTheWholeWordMayReplaceIt() {
+        val typo = SuggestionsInfo.RESULT_ATTR_LOOKS_LIKE_TYPO
+        val recommended = typo or SuggestionsInfo.RESULT_ATTR_HAS_RECOMMENDED_SUGGESTIONS
+        assertFalse(KeyboardPrefs().autoCorrect)
+        assertEquals("the", correctionFor("teh", "the", recommended))
+        assertEquals(null, correctionFor("teh", "the", typo))
+        assertEquals(null, correctionFor("teh", "the", recommended or SuggestionsInfo.RESULT_ATTR_IN_THE_DICTIONARY))
+        assertEquals(null, correctionFor("TEH", "the", recommended))
+        assertEquals(null, correctionFor("teh", "two words", recommended))
+        assertTrue(atWordEnd("say teh", "", "teh"))
+        assertTrue(atWordEnd("teh", " ", "teh"))
+        assertFalse(atWordEnd("say ten", "", "teh"))
+        assertFalse(atWordEnd("say teh", "re", "teh"))
+        assertFalse(atWordEnd("person@teh", "", "teh"))
+    }
+
     @Test fun theWordAtTheCursorIsTheOneAskedAbout() {
         assertEquals("teh", wordAtEnd("I saw teh"))
         assertEquals("don't", wordAtEnd("I don't"))

@@ -37,6 +37,15 @@ class ScreenViewModelsTest {
     @Before fun before() { Dispatchers.setMain(dispatcher) }
     @After fun after() { Dispatchers.resetMain() }
 
+    @Test fun onlyCompletedScansReachPairing() = runTest(dispatcher) {
+        val sent = mutableListOf<String>()
+        pairFromScan(true, "cancelled") { sent.add(it) }
+        val failed = runCatching { pairFromScan(false, null) { sent.add(it) } }
+        assertTrue(failed.exceptionOrNull()?.message.orEmpty().contains("code and address"))
+        pairFromScan(false, "pairing payload") { sent.add(it) }
+        assertEquals(listOf("pairing payload"), sent)
+    }
+
     @Test fun onboardingFactsCanChangeAfterReturningFromSettings() {
         val model = OnboardingViewModel()
         assertEquals(OnboardingState(), model.state.value)

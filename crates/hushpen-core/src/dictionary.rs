@@ -22,6 +22,43 @@ pub struct Entry {
     pub needs_context: bool,
 }
 
+/// A named snippet is stored with the other replacements, but it is a complete
+/// dictation command. Its contents are never spelling hints.
+impl Entry {
+    pub fn is_snippet(&self) -> bool {
+        !self.needs_context && self.heard_as.as_deref().is_some_and(is_snippet_command)
+    }
+}
+
+pub fn is_snippet_command(text: &str) -> bool {
+    let mut words = text.split_whitespace();
+    words
+        .next()
+        .is_some_and(|word| word.eq_ignore_ascii_case("snippet"))
+        && words.next().is_some()
+}
+
+fn heard_key(text: &str) -> String {
+    if is_snippet_command(text) {
+        folded(text.trim_end_matches(['.', '!', '?', '。', '！', '？']))
+    } else {
+        folded(text)
+    }
+}
+
+/// Ignore punctuation added at the end by the recognizer, but never expand
+/// a mention inside a sentence. Return the saved text without running cleanup.
+pub fn snippet(text: &str, entries: &[Entry]) -> Option<String> {
+    if !is_snippet_command(text) {
+        return None;
+    }
+    let command = heard_key(&normalize(text));
+    entries.iter().find_map(|entry| {
+        (entry.is_snippet() && heard_key(entry.heard_as.as_deref()?) == command)
+            .then(|| entry.phrase.clone())
+    })
+}
+
 /// The words of `text` without the punctuation around them.
 pub(crate) fn words(text: &str) -> Vec<&str> {
     text.split_whitespace()
@@ -144,19 +181,23 @@ pub fn validate(
     existing: &[Entry],
     editing: Option<i64>,
 ) -> Result<(String, Option<String>), Refusal> {
-    let phrase = normalize(phrase);
+    let heard_as = heard_as.map(normalize).filter(|heard| !heard.is_empty());
+    let phrase = if heard_as.as_deref().is_some_and(is_snippet_command) {
+        phrase.trim().to_owned()
+    } else {
+        normalize(phrase)
+    };
     if phrase.is_empty() {
         return Err(Refusal::EmptyPhrase);
     }
-    let heard_as = heard_as.map(normalize).filter(|heard| !heard.is_empty());
     let others = || existing.iter().filter(|entry| Some(entry.id) != editing);
     let key = folded(&phrase);
     if others().any(|entry| folded(&entry.phrase) == key) {
         return Err(Refusal::DuplicatePhrase(phrase));
     }
     if let Some(heard) = &heard_as {
-        let key = folded(heard);
-        if others().any(|entry| entry.heard_as.as_deref().map(folded).as_deref() == Some(&key)) {
+        let key = heard_key(heard);
+        if others().any(|entry| entry.heard_as.as_deref().map(heard_key).as_deref() == Some(&key)) {
             return Err(Refusal::DuplicateHeardAs(heard.clone()));
         }
     }
@@ -168,7 +209,7 @@ pub fn validate(
 /// tokens is left out whole, and later phrases that still fit are kept. The same entries always
 /// give the same prompt. Empty when there is nothing to say.
 pub fn build_prompt(entries: &[Entry]) -> String {
-    let mut ordered: Vec<&Entry> = entries.iter().collect();
+    let mut ordered: Vec<&Entry> = entries.iter().filter(|entry| !entry.is_snippet()).collect();
     ordered.sort_by_key(|entry| entry.id);
     let mut prompt = String::new();
     let mut chars = 0;
@@ -278,6 +319,7 @@ pub fn phrases_in(text: &str, entries: &[Entry]) -> Vec<String> {
     let mut seen = HashSet::new();
     let words = entries
         .iter()
+        .filter(|entry| !entry.is_snippet())
         .map(|entry| normalize(&entry.phrase))
         .filter(|phrase| contains(&chars, phrase) && seen.insert(folded(phrase)));
     let hints = entries.iter().filter_map(|entry| {
@@ -320,7 +362,7 @@ pub fn keep_in(text: &str, keep: &[String]) -> Vec<String> {
 pub fn apply(text: &str, entries: &[Entry]) -> String {
     let mut patterns: Vec<Pattern> = entries
         .iter()
-        .filter(|entry| !entry.needs_context)
+        .filter(|entry| !entry.needs_context && !entry.is_snippet())
         .filter_map(|entry| {
             let heard = entry.heard_as.as_deref().map(normalize)?;
             (!heard.is_empty()).then(|| Pattern {

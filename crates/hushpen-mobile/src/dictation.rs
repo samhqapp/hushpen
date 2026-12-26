@@ -196,10 +196,15 @@ impl Dictation {
                 "maximum recording time must be 1 to 60 minutes",
             ));
         }
+        let mut config = dictation::Config::with_max_minutes(max_minutes);
+        // Only the Android keyboard can retry in the same field. iOS closes the flow
+        // on failure and deletes the temporary recording immediately.
+        if cfg!(target_os = "android") {
+            config.retry_transcription = true;
+            config.failed_ms = dictation::RECOVER_MS;
+        }
         Ok(Arc::new(Self {
-            machine: Mutex::new(DictationMachine::new(dictation::Config::with_max_minutes(
-                max_minutes,
-            ))),
+            machine: Mutex::new(DictationMachine::new(config)),
         }))
     }
 

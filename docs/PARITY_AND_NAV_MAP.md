@@ -6,12 +6,11 @@ person gets stuck, and which texts are unclear. It belongs to issue #197.
 The map was made by reading the code. Nothing was clicked on a real device, so a number of steps
 can be off where a system dialog is involved. Linux is named only where it differs.
 
-"This branch" is `pr/parity-phonon-nav-197`, made from `pr/phone-app`. It holds the iPhone work of
-#194, the Android work of #196, and the desktop notes and meetings, which are all merged into
-`pr/phone-app`.
+The first pass covered the iPhone work of #194, the Android work of #196 and desktop notes
+and meetings. “Fixed here” in the screen lists refers to that first pass.
 
-"Wave 2" marks what the branch `feat/hushpen-197-parity-wave2` added after that. Its iPhone code is
-**not built yet**: it was written without a Mac. See section 8.
+"Wave 2" marks what the branch `feat/hushpen-197-parity-wave2` added after that. See section 8
+for which iPhone checks were run at the time.
 
 "Wave 3" marks what was added after that, on the desktop only. It was built and tested on Linux, not
 on macOS or Windows.
@@ -30,32 +29,39 @@ Contents:
 
 ## 1. Features
 
-**Yes** means it is in the code of this branch. **New** means this branch added it.
+**Yes** means implemented in the source. The table includes changes after waves 2 and 3.
+It does not certify a device test.
+
+This audit adds spoken snippets on all four platforms, pairing by QR code on both phones,
+and optional spelling correction and a transcription retry on Android. The other features
+marked as available were already present on master.
 
 | Feature | macOS | Windows | iOS | Android |
 |---|---|---|---|---|
-| Dictation | Yes | Yes, but no words while you speak | Yes, the app opens for each recording | Yes, in the keyboard |
+| Dictation | Yes, including live insertion | Yes, Nemotron Unified previews words in the bar only | Yes, the app records for the keyboard | Yes, in the keyboard |
 | Speech models | Yes | Yes, no switch for the GPU | Yes | Yes |
 | Read aloud, Kokoro voices | Yes | Yes | No, see section 2 | Yes |
-| Read aloud, Phonon voices | **New** | **New** | **New** | **New** |
+| Read aloud, Phonon 31M Q8 | Yes | Yes | Yes | Yes |
 | Read aloud, NeuTTS voices in 9 languages (#213) | Yes | Yes | Yes | Yes |
 | Read aloud in a voice made from a recording (#213) | Yes | Yes | Yes | Yes |
 | Notes | Yes | Yes | Yes | Yes |
 | Meetings | Yes, with the computer sound from macOS 14.6 | Yes, microphone and computer sound | Yes, microphone only | Yes, microphone only |
 | Speaker labels | Yes | Yes | Yes | Yes |
 | Microphone kept ready | Yes, always | Yes, always | Yes, "Keep microphone ready" | Not needed, the keyboard may record |
-| Custom dictionary | Yes, also learns from a word you fix | Yes, does not learn | **Wave 2**, not built yet | Yes |
-| Snippets | No | No | No | No |
-| AI cleanup | Yes | Yes | Yes. **Wave 2**, not built yet: presets and an own server | Yes |
-| Edit by voice (Command Mode) | Yes | Yes | **Wave 2**, not built yet: on selected text | Yes, on selected text |
-| History | Yes | Yes | Yes. **Wave 2**, not built yet: export | Yes |
-| Pairing with another device | Yes, it can also serve | Yes, it can also serve | **Wave 2**, not built yet: by typed code | Yes, by typed code |
+| Custom dictionary | Yes, including corrections | Yes, including corrections in readable fields | Yes | Yes |
+| Spoken snippets | Yes | Yes | Yes | Yes |
+| AI cleanup | Yes | Yes | Yes, including presets and a custom server | Yes |
+| Edit by voice (Command Mode) | Yes | Yes | Yes, on selected text | Yes, on selected text |
+| History and export | Yes | Yes | Yes | Yes |
+| Pairing for remote processing | Yes, also a host | Yes, also a host | Typed code or QR scan on supported devices | Typed code or QR scan with Google Play services |
+| Notes or history sync between devices | No | No | No | No |
 | Quick settings | **Wave 3**, on Home | **Wave 3**, on Home | In the keyboard and in the app | In the keyboard and in the app |
-| Keyboard or shortcuts | 6 shortcuts | 6 shortcuts, no Fn key | Keyboard with suggestions and auto-correction | Keyboard. **Wave 2**: suggestions from Android's spell checker, no auto-correction |
+| Keyboard or shortcuts | 6 shortcuts | 6 shortcuts, no Fn key | Keyboard with suggestions and auto-correction | Spell checker suggestions and optional auto-correction |
 | Permissions page | Yes | Yes | Yes | Yes |
 
-A dictionary word with "Heard as" already replaces a spoken text with a written one. It is the
-nearest thing to snippets on macOS, Windows and Android.
+To save a snippet, add a Dictionary entry with the desired text and put “snippet signature”
+or another name starting with “snippet” in Heard as. Dictate that name on its own. A longer
+sentence that mentions the name stays intact. The saved text skips AI cleanup.
 
 ## 2. System limits
 
@@ -162,7 +168,7 @@ Still to change: nothing in the order.
 | Tabs | Home, Notes, History | Stats, Settings | None |
 | Home | Notices, Finish setup (only while something is missing), Voice Note, Meeting, Recent with a copy button | This week, Try Dictation | None |
 | Quick Settings | Speech model, Text Cleanup, Save Spoken Notes, Keep microphone ready | Suggestions, Auto-Correction, Vibration, Left-handed keyboard | None |
-| Settings | Finish setup (only while something is missing), Models, Use Text Cleanup, Cleanup model, Keep microphone ready, Cleanup Preset and Dictionary (**Wave 2**, not built yet) | Paired Computer and Your Server (**Wave 2**, not built yet), Suggestions, Auto-Correction, Vibration, Left-handed keyboard, Read Aloud, Save Spoken Notes, Speaker labels, Keep History, Storage, Typing speed | GIF search (only in a build with a GIF key), Apple's on-device AI model, Clear History, setup rows that already work, Open Settings, licenses, version |
+| Settings | Finish setup (only while something is missing), Models, Use Text Cleanup, Cleanup model, Keep microphone ready, Cleanup Preset and Dictionary | Suggestions, Auto-Correction, Vibration, Left-handed keyboard, Read Aloud, Save Spoken Notes, Speaker labels, Keep History, Storage, Typing speed | Paired Computer, Your Server, GIF search (only in a build with a GIF key), Apple's on-device AI model, Clear History, setup rows that already work, Open Settings, licenses, version |
 | Read Aloud | Text, Paste, Play | Voice, Speed, voice models with download and delete | None |
 | Models | Speech to text: the model in use, the recommended one, the others | Use Text Cleanup, cleanup models, the speaker model for meetings, Storage | None |
 | Notes | Record a meeting, Record a voice note, search | The list | None |
@@ -184,7 +190,7 @@ Still to change: nothing in the order.
 | Note | Play, the text or the lines by speaker | Label Speakers or Download Speaker Labels, Rename, Share, Copy, Delete | None |
 | Settings | Microphone and Hushpen Keyboard (only while one is missing), Language, Models, Keyboard Settings, Dictation, AI Cleanup, Cleanup Preset, Dictionary | Tidy with Rules, Spoken Punctuation, Read Aloud, Keep History, Storage, Typing Speed, setup rows that already work, licenses, version | Remote Devices, Online Models, Clear History |
 | Dictation | Language, Microphone Button, Live Text, Dictation Sounds, Start Dictating When the Keyboard Opens | Space After Dictation, Pause Other Audio, Longest Recording, Keep Speech Model Loaded, Find Best Settings | Noise Suppression, Automatic Gain, Echo Canceler, Input Gain, Processor Threads for Speech |
-| Keyboard Settings | Key Sounds, Sound Volume, Vibration, Strength, Number Row, Theme, Height, One-Handed, Layout, Tools in the Bar | More Tools, Typing, Clipboard, Emoji, GIFs | Resize Handle, Key Borders, Long Press Delay, Clips to Keep, Delete Clips After, Clear Clipboard History |
+| Keyboard Settings | Key Sounds, Sound Volume, Vibration, Strength, Number Row, Theme, Height, One-Handed, Layout, Tools in the Bar | More Tools, Typing (including Suggestions and Auto-Correction), Clipboard, Emoji, GIFs | Resize Handle, Key Borders, Long Press Delay, Clips to Keep, Delete Clips After, Clear Clipboard History |
 | Models | The model in use, other downloaded models, the recommended model | Other speech models, AI Cleanup switch, cleanup models | Delete, one row for each downloaded model |
 | Read Aloud | Try It, Speak, Voice, Speed | Voice Model (at the top while no voice is downloaded) | Delete, one row for each downloaded voice model |
 | Keyboard quick settings (gear) | AI Cleanup, Language, Cleanup Preset, Speech Model, the tools | Number Row, Sound, Vibration, One-Handed, Height, Theme | None. Key Preview and All Keyboard Settings are last. |
@@ -231,13 +237,13 @@ computer the count starts at the main window on Home, on a phone at the Home tab
 | Change the dictation language | **4 → 2**: Language on Home, the language | No such setting | **4 → 3**: Settings, Language, the language |
 | Download a voice | 2 and a scroll: Models, download. 3 from Read aloud. | **Not possible → 3**: Settings, Read Aloud, download | 3: Settings, Read Aloud, download |
 | Read a text aloud | 2: Read aloud, Play. 0 with the shortcut on selected text. | **Not possible → 3**: Settings, Read Aloud, Play | 3: Settings, Read Aloud, Speak. 2 from the keyboard on selected text. |
-| Add a dictionary word | 2: Dictionary, Add | **Not possible → 4**: Settings, Dictionary, Add a Word, Done | 3: Dictionary on Home, plus, Done |
+| Add a dictionary word or spoken snippet | 2 clicks. Dictionary, Add | 4 taps. Settings, Dictionary, Add a Word, Done | 3 taps. Dictionary on Home, plus, Done |
 | Copy the last dictation | 1: Copy on Home | 2: the first card, Copy. **New**: 1 on the page that shows the finished text. | **2 → 1**: the copy icon on Home |
 | Turn on AI cleanup | **3 → 1**: the switch on Home | 2: Settings, Use Text Cleanup | 1: the switch on Home |
 | Choose the AI cleanup model after that | 4: Settings, Cleanup, AI model, the model | 2 more: Models, the model | 2 more: Models, the model |
 | Change a shortcut | 3 and the keys: Settings, Shortcuts, the field | Does not apply | Does not apply |
 | Change the microphone | **4 → 2**: Microphone on Home, the device | Does not apply | Does not apply |
-| Pair a phone with a computer | No page. The command `hushpen-host pair` shows the code. | **Not possible → 4** and the code and address: Settings, Advanced, Paired Computer, Pair | **5 → 6**: Settings, Advanced, Remote Devices, Code, Address, Pair |
+| Pair a phone with a computer | Run `hushpen-host pair` to show the code. | 5 taps for QR, excluding camera permission. Settings, Advanced, Paired Computer, Scan QR Code, tap the code. Typed pairing also works. | 4 taps for QR. Settings, Advanced, Remote Devices, Scan QR Code. Typed pairing takes 6 taps. |
 | Open the page for a missing permission | 2: Settings, Permissions. From a notice **2 → 1**: Open Permissions. | 1 from Home. During a dictation **not possible → 1**: Open Settings. | 1 from Home. 2 from the keyboard, the button stays for 12 seconds. |
 | Turn the keyboard on | Does not apply | 1 on Home, then about 4 in iOS Settings | 6, most of them in Android's own pages |
 | Export or share one transcript | 4 and the save dialog: History, the row, Export, the format | 3: History, the card, Share. No file formats. | 3: History, the entry, Share |
@@ -247,25 +253,18 @@ computer the count starts at the main window on Home, on a phone at the Home tab
 | Read a meeting | 2: Notes, the meeting | 2: Notes, the meeting | 2: Notes, the meeting |
 | Name a speaker | 3 and typing: Notes, the meeting, the name field | 4 and typing: Notes, the meeting, the speaker, Name | 3 and typing: Notes, the meeting, the speaker |
 
-One task got longer: pairing on Android needs one more tap, because few people pair a computer and
-Remote Devices is now under Advanced.
-
 ## 6. What is still open
 
 ### Features that are missing code
 
-None of these is started.
-
 | Feature | Missing on |
 |---|---|
-| Words on the screen while you speak | Windows |
-| Switch for the GPU | Windows |
-| Learn a word from a correction in another app | Windows |
-| Pairing by QR code | iOS |
-| Auto-correction in the keyboard | Android |
-| Snippets | All platforms |
+| Live insertion into another app while speaking | Windows |
+| GPU switch and an accelerated speech backend in the packaged build | Windows |
+| Sync of notes and history | All four. Pairing routes work to a computer. It does not copy saved data. |
 
-The iPhone code of wave 2 still needs a Mac: build it, run its tests, and try each page on a device.
+The QR scanners need camera checks on both phones and an iOS build. Android spelling and
+transcription retry also need device checks.
 
 ### Dead ends that stay
 
@@ -275,7 +274,7 @@ The numbers are the rows in sections 7 to 9.
 |---|---|
 | Desktop | None |
 | iOS | None. Row 1 is by design. |
-| Android, one part of the row | 6 |
+| Android | None in the original list. Row 6 now offers retry while the recording is available. |
 
 No open row stops a person completely.
 
@@ -283,7 +282,7 @@ Sections 7 to 9 give every screen, every dead end and every unclear text. The st
 
 | State | Meaning |
 |---|---|
-| Fixed here | The code of this branch has the fix. |
+| Fixed here | The first pass fixed it. |
 | Open | Nobody has started. The row says what is already better. |
 | By design | It stays, with the reason. |
 
@@ -664,7 +663,7 @@ It added these pages and controls:
 |---|---|---|
 | Cleanup Preset | Settings > Cleanup Preset | The presets with a check at the chosen one, an edit button for each prompt, New Preset |
 | Dictionary | Settings > Dictionary | The words, Add a Word, swipe to delete |
-| Paired Computer | Settings > Advanced > Paired Computer | For each computer: Speech, Cleanup, Address, Forget. Then the code, the address and Pair. |
+| Paired Computer | Settings > Advanced > Paired Computer | Speech, Cleanup, Address, Forget, Scan QR Code where supported, code, address and Pair. |
 | Your Server | Settings > Advanced > Your Server | Address, API key, speech and cleanup model, one switch for each, Save |
 | Export | History, the button at the top | Text, CSV, JSON |
 | Edit by voice | Keyboard, with text selected: the wand button | Say how to change the text. The result takes the place of the selection, or is copied if the selection is gone. |
@@ -801,8 +800,8 @@ Curly braces stand for a value. All of these are fixed here, unless the row says
 | "You're all set. Head back to keep typing." (review steps) | "Go back and keep talking" |
 | On Home, tap Speech Model | On Home, under Finish setup, tap Speech model |
 | Settings > Use System Cleanup | Settings > Use Text Cleanup |
-| Camera: scans a QR code to pair a computer | Removed. The app has no pairing. |
-| Local network: Server Mode and pairing | Removed. The app has neither. |
+| Camera | Hushpen scans the QR code on your computer to pair it with this device. |
+| Local network | Hushpen connects to the computer or server that you pair or enter in Settings. |
 | Pairing and Server Mode use the local network only | Removed. The app has neither. |
 | you can delete them at any time | You can delete a model at any time. |
 | The keyboard has no network code. | It uses the internet only for GIF search, and only after you turn GIF search on. A build without a GIF key leaves the sentence out. |
@@ -835,7 +834,7 @@ describe the code of this branch.
 | Models | Settings > Models, Home > Speech Model, the setup row, a download notification, keyboard > Speech Model, a keyboard message about a missing model | Refresh, speech models, AI Cleanup switch, cleanup models, Advanced with Delete |
 | Read Aloud | Settings > Read Aloud, or the keyboard message about a missing voice | Try It, Speak, Voice, Speed, voice models with download, Advanced with Delete |
 | Online Models | Settings > Advanced > Online Models | Use Online Models, Speech, Cleanup and Edits, Address, API Key, model names, Test Connection |
-| Remote Devices | Settings > Advanced > Remote Devices | Use a Computer, one group for each computer, Pair a Computer with Code and Address |
+| Remote Devices | Settings > Advanced > Remote Devices | Use a Computer, one group for each computer, Scan QR Code or pair with Code and Address |
 | Cleanup Preset | Settings > Cleanup Preset | AI Cleanup switch, presets, your presets, plus |
 | Dictionary | Settings or Home > Dictionary | Words, plus |
 | Storage | Settings > Storage, or the card on Home | Space used, filter, sort, items to choose, Delete |
@@ -876,7 +875,7 @@ describe the code of this branch.
 | 3 | Cleanup Preset, AI Cleanup is off | The same. | Fixed here: the switch is the first row. |
 | 4 | Keyboard, Read Aloud without a voice | "Download this voice first." for 4 seconds, with no button. | Fixed here: "Download a voice model in Hushpen", and "Open Hushpen" opens Read Aloud. |
 | 5 | Edit by Voice without a model that can do it | The message had no button and left out one of the ways. | Fixed here: "Open Hushpen" opens Models, and Models lists all the ways. |
-| 6 | A failed dictation | "Dictation failed" without a reason or a retry. | Fixed here: the reason stays on the bar. Open: a Retry button. The shared Rust code drops a failed dictation, so a retry needs a new Rust event. |
+| 6 | A failed dictation | "Dictation failed" without a reason or a retry. | The bar shows the reason and offers Retry transcription for four seconds if the recording is available, or opens the relevant settings for setup errors. Starting a new recording or leaving the field ends the retry. |
 | 7 | Live Text while a computer or a server does speech | The switch stayed on and did nothing. | Fixed here, in Dictation and on Home: the switch is off and gives the reason. |
 | 8 | Dictionary word without "Heard As" | Some speech models ignore it, but the row said "Spelling hint". | Fixed here: the row says "Not used by {model}. Add a Heard As text." |
 | 9 | Speech model from the keyboard | No way to change it there. | Fixed here: Speech Model in the quick settings. |

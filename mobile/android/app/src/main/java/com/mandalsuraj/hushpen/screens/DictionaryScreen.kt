@@ -46,7 +46,7 @@ fun DictionaryScreen(model: DictionaryViewModel, onBack: (() -> Unit)?) {
             ListRow(word.phrase, Modifier.clickable(role = Role.Button) { editing = word.id }, detail = word.heardAs?.let { "Replaces \"$it\"" } ?: alone) { Chevron() }
         }
         if (words.isNotEmpty()) item(key = "note") {
-            GroupFooter("A word without \"Heard As\" only helps Whisper models spell it. Other models ignore it. With \"Heard As\", Hushpen replaces that text with the word in every dictation.", Modifier.padding(horizontal = LocalPageFrame.current.side))
+            GroupFooter("Words without Heard As help Whisper spell them. Use Heard As for replacements or say a snippet name on its own.", Modifier.padding(horizontal = LocalPageFrame.current.side))
         }
     }
 
@@ -58,7 +58,7 @@ fun DictionaryScreen(model: DictionaryViewModel, onBack: (() -> Unit)?) {
         val new = id == NEW_WORD
         IosSheet(if (new) "New Word" else "Word", { editing = null }, { model.save(id.takeUnless { new }, write, heard) }, canFinish = write.isNotBlank()) { close ->
             val first = if (new) Modifier.firstFocus() else Modifier
-            ListGroup(footer = "Hushpen writes the word exactly as you type it here. \"Heard As\" is the wrong text it writes today, such as \"hush\u00A0pen\".") {
+            ListGroup(footer = "Use Heard As to replace a spoken phrase. For a snippet, put the saved text in Write and a name like “snippet signature” in Heard As. Say that name on its own.") {
                 // Every dictation spells the word as it stands here, so no capital letter comes by itself.
                 field("Write", write, { write = it }, "Hushpen", keyboard = KeyboardOptions.Default, modifier = first)
                 field("Heard As", heard, { heard = it }, "Optional", keyboard = KeyboardOptions.Default)

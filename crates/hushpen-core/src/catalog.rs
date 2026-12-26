@@ -725,9 +725,7 @@ fn malformed_catalog_fields_are_not_treated_as_absent() {
 
 #[test]
 fn combined_voice_file_sizes_must_fit_in_u64() {
-    let file = |name: &str, bytes: u64| {
-        serde_json::json!({"file": name, "bytes": bytes, "sha256": "a".repeat(64), "url": "u"})
-    };
+    let file = |name: &str, bytes: u64| serde_json::json!({"file": name, "bytes": bytes, "sha256": "a".repeat(64), "url": "u"});
     let manifest = |first| {
         serde_json::json!({
             "whisper": [],

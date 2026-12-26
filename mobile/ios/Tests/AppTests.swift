@@ -183,6 +183,19 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(saved["cleanup"] as? Bool, phone.nativeSystem.enabled)
     }
 
+    func testAnUnrelatedQRCodeDoesNotPairAComputer() {
+        let remote = repository.remote
+        XCTAssertThrowsError(try remote.pairQr(payload: "https://example.org", name: ""))
+        XCTAssertTrue(remote.desktops().isEmpty)
+    }
+
+    func testSpokenSnippetKeepsTheSavedText() async throws {
+        _ = try repository.words.add(phrase: "regards, Jan", heardAs: "snippet signature")
+        let result = try await repository.cleanup(text: "Snippet signature.")
+        XCTAssertEqual(result.text, "regards, Jan")
+        XCTAssertEqual(result.outcome, "off")
+    }
+
     func testCleanupUsesTheDictionaryAndAFailedServerKeepsTheRuleText() async throws {
         _ = try repository.words.add(phrase: "Hushpen", heardAs: "hush pen")
         var cleaned = try await repository.cleanup(text: "i use hush pen")

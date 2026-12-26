@@ -185,6 +185,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
     override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         receipt = null
+        suggest(null)
         // Up to Android 12 a field that starts again can describe itself as it was before the app changed its text.
         val old = restarting && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
         around.open(attribute.initialSelStart, attribute.initialSelEnd, old)
@@ -351,6 +352,40 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         return sent
     }
 
+    /** Replace only the word Android checked, in an editor that allows automatic corrections.
+     * The cursor may have moved since the answer arrived. Keep the original for Undo. */
+    private fun correctOnSpace(connection: InputConnection): Boolean {
+        val correction = offers.correction ?: return false
+        val prefs = model.prefs.value
+        val info = currentInputEditorInfo ?: return false
+        if (!prefs.autoCorrect || !prefs.suggestions || !suggestable(info.inputType, info.imeOptions) ||
+            info.inputType and InputType.TYPE_TEXT_FLAG_AUTO_CORRECT == 0 || around.selected || !around.settled
+        ) return false
+        val word = offeredFor
+        val end = around.end
+        val start = end - word.length
+        if (start < 0 || word.isEmpty()) return false
+        val before = connection.getTextBeforeCursor(WORD_LOOKBACK, 0)?.toString() ?: return false
+        val after = connection.getTextAfterCursor(1, 0) ?: return false
+        if (!atWordEnd(before, after, word) || !connection.getSelectedText(0).isNullOrEmpty()) return false
+        val replacement = "$correction "
+        connection.beginBatchEdit()
+        try {
+            if (!connection.setSelection(start, end)) return false
+            if (connection.getSelectedText(0)?.toString() != word || !connection.commitText(replacement, 1)) {
+                connection.setSelection(end, end)
+                return false
+            }
+            val cursor = start + replacement.length
+            around.open(cursor, cursor)
+            receipt = InsertReceipt(replacement, cursor, before.dropLast(word.length).takeLast(RECEIPT), word)
+            model.changed()
+            return true
+        } finally {
+            connection.endBatchEdit()
+        }
+    }
+
     /** Space, or a period and space when space is tapped twice quickly after a word, as on iOS. */
     private fun space() {
         receipt = null
@@ -365,10 +400,11 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
             connection.endBatchEdit()
             lastSpace = 0L
         } else {
-            commit(" ")
+            if (!correctOnSpace(connection)) commit(" ")
             lastSpace = now
         }
         model.typed(" ")
+        model.setUndo(receipt != null)
         follow()
     }
 
