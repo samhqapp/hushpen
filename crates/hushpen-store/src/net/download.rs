@@ -1,8 +1,7 @@
 //! Downloads one model file: host policy on every hop, resume or clean restart, a streamed
 //! sha256, and the final rename with the `.verified` stamp.
 //!
-//! The partial file lives in `cache/downloads/` (`<file>.download`, or
-//! `<model id>.<file>.download` for a file of a voice model). It is removed on cancel, on a
+//! The partial file lives in `cache/downloads/`. It is removed on cancel, on a
 //! blocked host, and on a hash or size mismatch. A network failure keeps it so the next try can
 //! resume.
 
@@ -481,8 +480,9 @@ fn finish(
     }
     fs::rename(&spec.partial, &spec.dest)
         .map_err(|error| Failure::failed(format!("cannot move the model into place: {error}")))?;
-    if stamp && let Err(error) = model_files::write_stamp(&spec.dest, &digest) {
-        log::warn!("MODEL_STAMP_FAILED {error}");
+    if stamp {
+        model_files::write_stamp(&spec.dest, &digest)
+            .map_err(|error| Failure::failed(format!("cannot stamp the model: {error}")))?;
     }
     Ok(())
 }
