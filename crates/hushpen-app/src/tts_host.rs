@@ -178,6 +178,18 @@ impl TtsHost {
         self.lock().updates.contains(model.id())
     }
 
+    /// A successful retry replaces the fallback at the same path. The worker
+    /// would otherwise treat the next load as an idle timeout change.
+    pub(crate) fn replaced(&self, dir: &Path) {
+        let mut state = self.lock();
+        if state.applied.as_ref().is_some_and(|spec| spec.dir == dir) {
+            state.applied = None;
+            if let Some(client) = &state.client {
+                client.unload();
+            }
+        }
+    }
+
     fn not_installed(&self, model: VoiceModel) -> SpeechError {
         let detail = if self.updating(model) {
             format!("the {} voice model {UPDATING}", model.name())
@@ -659,7 +671,12 @@ mod tests {
             .voice(kokoro::MODEL_ID)
             .unwrap();
         crate::models::files::reject(&dir, entry);
-        assert!(wanted_load(&models, VoiceModel::Kokoro, 2).is_some());
+        let fallback = wanted_load(&models, VoiceModel::Kokoro, 2).unwrap();
+        host.lock().applied = Some(fallback);
+        host.replaced(&models.join(VoiceModel::Phonon.id()));
+        assert!(host.lock().applied.is_some());
+        host.replaced(&dir);
+        assert!(host.lock().applied.is_none());
         std::fs::File::create(&path).unwrap().set_len(10).unwrap();
         assert!(wanted_load(&models, VoiceModel::Kokoro, 2).is_none());
         assert!(detail().ends_with("is not downloaded"));

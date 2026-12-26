@@ -446,12 +446,17 @@ impl Models {
                 Ok(Outcome::Done) => download.install().map(|()| Outcome::Done),
                 other => other,
             };
-            if download.updating()
-                && let Err(failure) = &result
-                && matches!(failure.code, MODEL_HASH_MISMATCH | MODEL_OPEN_FAILED)
-            {
-                files::reject(&download.folder, &self.rows[index].entry);
-                log::warn!("MODELS_UPDATE {id}: {}", failure.detail);
+            if download.updating() {
+                match &result {
+                    Ok(Outcome::Done) => self.storage.voice_models.replaced(&download.folder),
+                    Err(failure)
+                        if matches!(failure.code, MODEL_HASH_MISMATCH | MODEL_OPEN_FAILED) =>
+                    {
+                        files::reject(&download.folder, &self.rows[index].entry);
+                        log::warn!("MODELS_UPDATE {id}: {}", failure.detail);
+                    }
+                    _ => {}
+                }
             }
             result
         } else {
