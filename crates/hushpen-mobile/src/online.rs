@@ -270,9 +270,8 @@ pub fn online_transcribe(
     if !metadata.is_file() {
         return Err(MobileError::invalid("The recording must be a file."));
     }
-    let too_long = || {
-        MobileError::invalid("The recording is too long for an online model (25 MB at most).")
-    };
+    let too_long =
+        || MobileError::invalid("The recording is too long for an online model (25 MB at most).");
     if metadata.len() > MAX_AUDIO_BYTES {
         return Err(too_long());
     }
