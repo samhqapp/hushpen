@@ -160,7 +160,7 @@ pub fn open_path(path: &std::path::Path) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     return macos::open_path(path);
     #[cfg(target_os = "linux")]
-    return xdg::open(path.as_os_str(), spawn_and_reap);
+    return xdg::open_path(path, spawn_and_reap);
     #[cfg(target_os = "windows")]
     return windows::open_path(path);
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]

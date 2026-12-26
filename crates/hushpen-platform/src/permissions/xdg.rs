@@ -9,6 +9,15 @@ use std::process::{Command, Stdio};
 
 pub(super) const PROGRAM: &str = "xdg-open";
 
+/// A relative filename can look like an option or a URL to xdg-open.
+#[cfg(target_os = "linux")]
+pub(super) fn open_path(
+    path: &std::path::Path,
+    launch: impl FnOnce(Command) -> io::Result<()>,
+) -> io::Result<()> {
+    open(std::path::absolute(path)?.as_os_str(), launch)
+}
+
 /// The command that opens `target`. No standard stream is shared with the app.
 pub(super) fn command(target: &OsStr) -> Command {
     let mut command = Command::new(PROGRAM);
@@ -80,6 +89,19 @@ mod tests {
         let (program, args) = launched(Path::new("/home/me/.local/share/hushpen/logs").as_os_str());
         assert_eq!(program, "xdg-open");
         assert_eq!(args, ["/home/me/.local/share/hushpen/logs"]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn relative_files_cannot_be_mistaken_for_options_or_urls() {
+        for name in ["--help", "mailto:notes", "my notes.txt"] {
+            let expected = std::env::current_dir().unwrap().join(name);
+            open_path(Path::new(name), |command| {
+                assert_eq!(command.get_args().collect::<Vec<_>>(), [expected.as_os_str()]);
+                Ok(())
+            })
+            .unwrap();
+        }
     }
 
     #[test]
