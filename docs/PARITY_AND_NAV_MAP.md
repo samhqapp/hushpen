@@ -54,7 +54,7 @@ marked as available were already present on master.
 | Edit by voice (Command Mode) | Yes | Yes | Yes, on selected text | Yes, on selected text |
 | History and export | Yes | Yes | Yes | Yes |
 | Pairing for remote processing | Yes, also a host | Yes, also a host | Typed code or QR scan on supported devices | Typed code or QR scan with Google Play services |
-| Notes or history sync between devices | Yes, between computers through a paired server | Yes, between computers through a paired server | History only, see section 6 | History only, see section 6 |
+| Notes or history sync between devices | Yes, between computers through a paired server | Yes, between computers through a paired server | Finished notes and history | Finished notes and history |
 | Quick settings | **Wave 3**, on Home | **Wave 3**, on Home | In the keyboard and in the app | In the keyboard and in the app |
 | Keyboard or shortcuts | 6 shortcuts | 6 shortcuts, no Fn key | Keyboard with suggestions and auto-correction | Spell checker suggestions and optional auto-correction |
 | Permissions page | Yes | Yes | Yes | Yes |
@@ -187,7 +187,7 @@ Still to change: nothing in the order.
 | Home | Notices, Finish Setup (only while something is missing), Voice Note, Meeting, Recent with a copy button, Quick Settings | Notes, This Week, Days in a Row, Try It, Storage (only above 1 GB) | None |
 | Home, Quick Settings | Language, Speech Model, AI Cleanup | Live Text, Dictation Sounds, Dictionary, Keyboard Settings | None |
 | Notes | Search, Voice Note, Meeting | Download Speaker Labels (only while the model is missing), Dictations That Look Like Notes, Your Notes | None |
-| Note | Play, the text or the lines by speaker | Label Speakers or Download Speaker Labels, Rename, Share, Copy, Delete | None |
+| Note | Play, the text or the lines by speaker | Label Speakers or Download Speaker Labels, Edit Note, Share, Copy, Delete | None |
 | Settings | Microphone and Hushpen Keyboard (only while one is missing), Language, Models, Keyboard Settings, Dictation, AI Cleanup, Cleanup Preset, Dictionary | Tidy with Rules, Spoken Punctuation, Read Aloud, Keep History, Storage, Typing Speed, setup rows that already work, licenses, version | Remote Devices, Online Models, Clear History |
 | Dictation | Language, Microphone Button, Live Text, Dictation Sounds, Start Dictating When the Keyboard Opens | Space After Dictation, Pause Other Audio, Longest Recording, Keep Speech Model Loaded, Find Best Settings | Noise Suppression, Automatic Gain, Echo Canceler, Input Gain, Processor Threads for Speech |
 | Keyboard Settings | Key Sounds, Sound Volume, Vibration, Strength, Number Row, Theme, Height, One-Handed, Layout, Tools in the Bar | More Tools, Typing (including Suggestions and Auto-Correction), Clipboard, Emoji, GIFs | Resize Handle, Key Borders, Long Press Delay, Clips to Keep, Delete Clips After, Clear Clipboard History |
@@ -261,7 +261,7 @@ computer the count starts at the main window on Home, on a phone at the Home tab
 |---|---|
 | Live insertion into another app while speaking | Windows |
 | GPU switch and an accelerated speech backend in the packaged build | Windows |
-| Sync of notes | iOS and Android still need to send native note edits and deletions to the shared history database and apply incoming changes to the notes list. |
+| Sync of notes | Check edits, deletions and incoming changes on paired physical phones and computers. |
 
 Computers sync notes and history through a server from Your devices. The first computer makes a
 sync key in Devices > Sync, and each other computer enters it. The server stores the data sealed
@@ -270,7 +270,8 @@ and tested on Windows, not on macOS or Linux, and a server set up before this ne
 again.
 
 On either phone, search Settings for “sync” to start or join encrypted sync. Choose Sync Now
-beside a paired computer to sync history. The screen shows the last successful sync and offers
+beside a paired computer to sync history and finished note titles, text and deletions. Recordings
+and speaker labels stay on the phone. The screen shows the last successful sync and offers
 Retry after a temporary failure. The Rust phone API and desktop store exchanged notes and
 history through a host on Linux. A sync between a phone and a computer still needs a device check.
 
@@ -854,7 +855,7 @@ describe the code of this branch.
 | Picture picker for stickers | Keyboard > emoji > Stickers > Add | Android's own picker |
 | New Word, or a word | Dictionary > plus, or a word | Write, Heard As, Delete Word |
 | New Preset, or a preset | Cleanup Preset > plus, or the info button | Name, Prompt, Reset Prompt or Delete Preset |
-| Title of a note | Note > the pencil | One field |
+| Edit Note | Note > the pencil | Title and text |
 | Name of a speaker | Note > a speaker name | One field |
 | Delete Older Dictations? | Settings > Keep History, a shorter time | Delete, Cancel |
 | Delete questions | Every red row and every trash button | What is deleted, Delete, Cancel |

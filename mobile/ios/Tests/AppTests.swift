@@ -201,6 +201,88 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(title(.offline, retry: true), "Retry")
     }
 
+    func testNativeNoteEditsAndDeletesReachAnotherStore() async throws {
+        let notes = try NotesModel(repository: repository)
+        let peer = try History(dataDir: folder.appendingPathComponent("peer").path)
+        let key = Data(repeating: 9, count: 32)
+        notes.add(text: "First")
+        let id = try XCTUnwrap(notes.notes.first?.id)
+        try await notes.prepareSync()
+        notes.rename(id, "New title")
+        notes.edit(id, part: 0, "New body")
+        try await notes.prepareSync()
+        _ = try peer.syncApply(key: key, envelope: repository.history.syncExport(key: key, after: nil))
+        let row = try XCTUnwrap(peer.syncNotes().first)
+        XCTAssertEqual(row.id, id.uuidString)
+        XCTAssertEqual(row.title, "New title")
+        XCTAssertEqual(row.body, "New body")
+        notes.delete(id)
+        _ = try peer.syncApply(key: key, envelope: repository.history.syncExport(key: key, after: nil))
+        XCTAssertTrue(try peer.syncNotes().isEmpty)
+        XCTAssertTrue(try NotesModel(repository: repository).notes.isEmpty)
+    }
+
+    func testIncomingPagesRefreshBothListsEvenWhenComputerUnavailable() async throws {
+        let notes = try NotesModel(repository: repository)
+        let history = HistoryModel(repository: repository)
+        let peer = try History(dataDir: folder.appendingPathComponent("peer").path)
+        let key = Data(repeating: 8, count: 32)
+        let entry = try peer.save(entry: NewHistoryEntry(createdMs: 900, spokenMs: 10, tookMs: 1, rawText: "hi", text: "Hi", modelId: "test", language: "en", cleanup: "off"))
+        let row = SyncNote(id: "desktop-id", title: "Desk", body: "From desktop", createdMs: 500, updatedMs: 700)
+        try peer.syncSaveNote(note: row)
+        func receive() async throws {
+            _ = try repository.history.syncApply(key: key, envelope: peer.syncExport(key: key, after: nil))
+            _ = try await repository.syncNow(id: "unknown")
+        }
+        try await receive()
+        let note = try XCTUnwrap(notes.notes.first)
+        XCTAssertEqual(note.syncID, row.id)
+        XCTAssertFalse(note.hasAudio)
+        XCTAssertEqual(history.entries.map(\.text), ["Hi"])
+        try peer.syncSaveNote(note: SyncNote(id: row.id, title: "Changed", body: "Revised", createdMs: 500, updatedMs: 800))
+        try await receive()
+        XCTAssertEqual(notes.note(note.id)?.text, "Revised")
+        XCTAssertEqual(notes.notes.count, 1)
+        try peer.syncDeleteNote(id: row.id)
+        try peer.delete(id: entry)
+        try await receive()
+        XCTAssertTrue(notes.notes.isEmpty)
+        XCTAssertTrue(history.entries.isEmpty)
+    }
+
+    func testPendingEditSurvivesIncomingRefreshAndRestart() async throws {
+        let notes = try NotesModel(repository: repository)
+        notes.add(text: "Local")
+        let id = try XCTUnwrap(notes.notes.first?.id)
+        try await notes.prepareSync()
+        notes.edit(id, part: 0, "Typed while syncing")
+        try repository.history.syncDeleteNote(id: id.uuidString)
+        let reopened = try NotesModel(repository: repository)
+        try reopened.mergeSync()
+        XCTAssertEqual(reopened.note(id)?.text, "Typed while syncing")
+        try await reopened.prepareSync()
+        XCTAssertEqual(try repository.history.syncNotes().first?.body, "Typed while syncing")
+    }
+
+    func testIncomingEditKeepsMeetingTimingNamesAndAudio() async throws {
+        let store = try NoteStore(data: folder)
+        var meeting = Note(kind: .meeting, state: .done)
+        meeting.seconds = 7
+        meeting.parts = [.init(start: 2, end: 7, speaker: 0, text: "Before")]
+        meeting.names = [0: "Ana"]
+        try store.save(meeting)
+        try Data([1, 2]).write(to: store.kept(meeting.id))
+        let notes = try NotesModel(repository: repository)
+        try await notes.prepareSync()
+        try repository.history.syncSaveNote(note: SyncNote(id: meeting.syncID, title: "Edited", body: "After", createdMs: 1, updatedMs: 2))
+        try notes.mergeSync()
+        let saved = try XCTUnwrap(notes.note(meeting.id))
+        XCTAssertEqual(saved.parts, [.init(start: 2, end: 7, speaker: 0, text: "After")])
+        XCTAssertEqual(saved.names, meeting.names)
+        XCTAssertEqual(saved.title, "Edited")
+        XCTAssertEqual(try Data(contentsOf: store.kept(meeting.id)), Data([1, 2]))
+    }
+
     func testSyncNeedsAPairedComputerAndMirrorsOnlyFinishedNotes() async throws {
         let before = try await repository.syncCode()
         XCTAssertNil(before)

@@ -43,7 +43,7 @@ interface NotesData {
     suspend fun stop()
     suspend fun discard()
     suspend fun again(id: String)
-    suspend fun rename(id: String, title: String)
+    suspend fun edit(id: String, title: String, body: String)
     suspend fun name(id: String, speaker: Int, name: String)
     suspend fun delete(ids: Collection<String>)
     suspend fun keep(found: FoundNote)
@@ -93,7 +93,7 @@ class NotesViewModel(private val data: NotesData) : ViewModel() {
     fun stop() = run { data.stop() }
     fun discard() = run { data.discard() }
     fun again(id: String) = run { data.again(id) }
-    fun rename(id: String, title: String) = run { data.rename(id, title) }
+    fun edit(id: String, title: String, body: String) = run { data.edit(id, title, body) }
     fun name(id: String, speaker: Int, name: String) = run { data.name(id, speaker, name) }
     fun delete(id: String) = run { data.delete(listOf(id)) }
     fun keep(found: FoundNote) = run { data.keep(found) }

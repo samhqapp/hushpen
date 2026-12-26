@@ -25,6 +25,23 @@ struct Note: Codable, Identifiable, Hashable, Sendable {
     /// The names the person gave to the speakers.
     var names: [Int: String] = [:]
     var hasAudio = true
+    // Desktop IDs need not be UUIDs. Only the local UUID enters a file path.
+    var remoteID: String?
+    var mirroredIn: String?
+    var syncID: String { remoteID ?? id.uuidString }
+
+    mutating func apply(_ row: SyncNote, store: String) {
+        remoteID = row.id
+        mirroredIn = store
+        title = row.title
+        guard text != row.body else { return }
+        let paragraphs = row.body.components(separatedBy: "\n\n")
+        if paragraphs.count == parts.count && !paragraphs.contains("") {
+            for index in parts.indices { parts[index].text = paragraphs[index] }
+        } else {
+            parts = [Part(start: 0, end: seconds, text: row.body)]
+        }
+    }
 
     init(id: UUID = UUID(), kind: Kind, createdAt: Date = Date(), state: State = .recording) {
         self.id = id

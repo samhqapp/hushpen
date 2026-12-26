@@ -93,6 +93,9 @@ struct NoteDetail: View {
             title = note.title
             if note.hasAudio, let audio = notes.audio(id) { player.open(audio) }
         }
+        .onChange(of: note.title) { old, new in
+            if title == old { title = new }
+        }
         .onChange(of: note.state) { _, state in
             // The long recording became a small one.
             if state == .done, !player.playing, let audio = notes.audio(id) { player.open(audio) }

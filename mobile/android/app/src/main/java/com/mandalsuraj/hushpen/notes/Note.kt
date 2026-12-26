@@ -28,7 +28,20 @@ data class Note(
     /** The dictation a found note comes from. */
     val source: String? = null,
     val problem: String? = null,
+    val mirroredIn: String? = null,
+    val remoteId: String? = null,
 ) {
+    val syncId get() = remoteId ?: id
+
+    fun withText(body: String): Note {
+        if (text == body) return this
+        val paragraphs = body.split("\n\n")
+        val updated = if (paragraphs.size == lines.size) {
+            lines.mapIndexed { index, line -> line.copy(text = paragraphs[index]) }
+        } else emptyList()
+        return copy(text = body, lines = updated)
+    }
+
     val speakers: List<Int> get() = lines.map { it.speaker }.distinct().sorted()
     /** One voice needs no label. */
     val labeled get() = speakers.size > 1

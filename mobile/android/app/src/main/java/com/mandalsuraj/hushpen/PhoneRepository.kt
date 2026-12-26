@@ -73,6 +73,8 @@ import com.mandalsuraj.hushpen.ime.SpeechRoute
 import com.mandalsuraj.hushpen.ime.SpeechSource
 import com.mandalsuraj.hushpen.notes.Note
 import com.mandalsuraj.hushpen.notes.NoteState
+import com.mandalsuraj.hushpen.notes.NoteSync
+import com.mandalsuraj.hushpen.notes.NotesHost
 import com.mandalsuraj.hushpen.notes.Stretch
 import com.mandalsuraj.hushpen.screens.DictionaryData
 import com.mandalsuraj.hushpen.screens.ModelsData
@@ -112,7 +114,7 @@ data class SpeakerModel(val ready: Boolean = false, val bytes: Long = 0) {
 @Immutable
 data class Cloning(val extras: List<VoiceModel>, val voices: List<ClonedVoice>, val missing: List<VoiceModel>)
 
-class PhoneRepository(private val context: Context) : ModelsData, SettingsData, DictionaryData {
+class PhoneRepository(private val context: Context) : ModelsData, SettingsData, DictionaryData, NoteSync {
     private val preferences = context.getSharedPreferences("phone", Context.MODE_PRIVATE)
     /** The first steps were gone through, or were never needed. */
     var welcomed: Boolean
@@ -792,25 +794,30 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     }
 
     /** Mirror only local edits to finished notes. Recordings stay in the native store. */
-    suspend fun saveNoteForSync(note: Note, updatedMs: Long) = withContext(Dispatchers.IO) {
+    override fun noteStoreId() = historyStore.syncId()
+
+    override suspend fun saveNoteForSync(note: Note, updatedMs: Long) = withContext(Dispatchers.IO) {
         if (note.state == NoteState.Done) {
-            historyStore.syncSaveNote(SyncNote(note.id, note.title, note.text, note.createdMs, updatedMs))
+            historyStore.syncSaveNote(SyncNote(note.syncId, note.title, note.text, note.createdMs, updatedMs))
         }
     }
 
-    suspend fun deleteNoteForSync(id: String) = withContext(Dispatchers.IO) { historyStore.syncDeleteNote(id) }
+    override suspend fun deleteNoteForSync(id: String) = withContext(Dispatchers.IO) { historyStore.syncDeleteNote(id) }
 
-    suspend fun syncedNotes(): List<SyncNote> = withContext(Dispatchers.IO) { historyStore.syncNotes() }
+    override suspend fun syncedNotes(): List<SyncNote> = withContext(Dispatchers.IO) { historyStore.syncNotes() }
 
     suspend fun syncNow(id: String?): SyncStatus = withContext(Dispatchers.IO) {
-        try {
-            remoteClient.syncNow(historyStore, id).also {
-                if (it.phase == SyncPhase.SYNCED) preferences.edit().putLong("lastSynced", System.currentTimeMillis()).apply()
-            }
+        val notes = (context as? NotesHost)?.notes
+        notes?.prepareSync()
+        val status = try {
+            remoteClient.syncNow(historyStore, id)
         } finally {
             // Received pages may have committed before the connection failed.
             mutableChanges.update { it + 1 }
+            notes?.mergeSync()
         }
+        if (status.phase == SyncPhase.SYNCED) preferences.edit().putLong("lastSynced", System.currentTimeMillis()).apply()
+        status
     }
 
     suspend fun setRemote(prefs: RemotePrefs) = withContext(Dispatchers.IO) {

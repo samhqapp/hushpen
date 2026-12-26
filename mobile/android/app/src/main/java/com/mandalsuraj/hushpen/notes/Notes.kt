@@ -2,6 +2,7 @@ package com.mandalsuraj.hushpen.notes
 
 import android.util.Log
 import androidx.compose.runtime.Immutable
+import com.mandalsuraj.hushpen.core.SyncNote
 import com.mandalsuraj.hushpen.data.HistoryItem
 import java.io.File
 import java.util.UUID
@@ -17,6 +18,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+
+interface NoteSync {
+    fun noteStoreId(): String
+    suspend fun saveNoteForSync(note: Note, updatedMs: Long)
+    suspend fun deleteNoteForSync(id: String)
+    suspend fun syncedNotes(): List<SyncNote>
+}
 
 /** What turns a recording into text. The app's models do it, and tests have their own. */
 interface NoteSpeech {
@@ -65,6 +73,7 @@ class Notes(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val now: () -> Long = System::currentTimeMillis,
+    private val sync: NoteSync? = null,
     /**
      * True when there is something to record or to transcribe, and false when all of it is done. Between the two the app must
      * be kept alive: Android stops the work of an app that is not in front.
@@ -98,7 +107,9 @@ class Notes(
 
     private fun release() = synchronized(counting) { if (--holds == 0) onWork(false) }
 
-    private suspend fun read() = withContext(io) {
+    private suspend fun read() = withContext(io) { changes.withLock { publish() } }
+
+    private fun publish() {
         mutableHandled.value = shelf.handled()
         mutableAll.value = shelf.all()
     }
@@ -301,15 +312,55 @@ class Notes(
         transcribeWaiting()
     }
 
-    suspend fun rename(id: String, title: String) = change(id) { it.copy(title = title.trim()) }
+    suspend fun rename(id: String, title: String, body: String? = null) = change(id) {
+        it.withText(body ?: it.text).copy(title = title.trim())
+    }
 
     suspend fun name(id: String, speaker: Int, name: String) = change(id) {
         it.copy(names = if (name.isBlank()) it.names - speaker else it.names + (speaker to name.trim()))
     }
 
     suspend fun delete(ids: Collection<String>) = withContext(io) {
-        changes.withLock { shelf.delete(ids) }
-        read()
+        changes.withLock {
+            for (id in ids) shelf.get(id)?.let { sync?.deleteNoteForSync(it.syncId) }
+            shelf.delete(ids)
+            publish()
+        }
+    }
+
+    suspend fun prepareSync() = withContext(io) {
+        val mirror = sync ?: return@withContext
+        changes.withLock {
+            val source = mirror.noteStoreId()
+            for (note in shelf.all()) {
+                if (note.state != NoteState.Done || note.mirroredIn == source) continue
+                mirror.saveNoteForSync(note, now())
+                shelf.put(note.copy(mirroredIn = source))
+            }
+        }
+    }
+
+    suspend fun mergeSync() = withContext(NonCancellable + io) {
+        val mirror = sync ?: return@withContext
+        changes.withLock {
+            val source = mirror.noteStoreId()
+            val rows = mirror.syncedNotes().associateBy { it.id }.toMutableMap()
+            try {
+                for (note in shelf.all()) {
+                    val row = rows.remove(note.syncId)
+                    // A change during the network round is still pending on this phone.
+                    if (note.state != NoteState.Done || note.mirroredIn != source) continue
+                    if (row == null) shelf.delete(listOf(note.id))
+                    else if (note.title != row.title || note.text != row.body) shelf.put(note.withText(row.body).copy(title = row.title))
+                }
+                for (row in rows.values) {
+                    // Never use an incoming ID as an audio path or navigation route.
+                    shelf.put(Note(UUID.randomUUID().toString(), NoteKind.Found, row.title, row.body, row.createdMs, mirroredIn = source, remoteId = row.id))
+                }
+            } finally {
+                publish()
+            }
+        }
     }
 
     suspend fun keep(found: FoundNote) = withContext(io) {
@@ -328,8 +379,14 @@ class Notes(
     fun audio(id: String): File? = shelf.audio(id).takeIf { it.length() > Wav.HEADER }
 
     private suspend fun change(id: String, change: (Note) -> Note) = withContext(NonCancellable + io) {
-        changes.withLock { shelf.get(id)?.let { shelf.put(change(it)) } }
-        read()
+        changes.withLock {
+            shelf.get(id)?.let { old ->
+                val next = change(old)
+                val dirty = old.title != next.title || old.text != next.text || old.state != next.state
+                shelf.put(if (dirty) next.copy(mirroredIn = null) else next)
+            }
+            publish()
+        }
     }
 
     companion object {

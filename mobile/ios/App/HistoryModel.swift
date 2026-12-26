@@ -17,7 +17,10 @@ final class HistoryModel {
     var query = ""
     var notice = ""
 
-    init(repository: PhoneRepository) { self.repository = repository }
+    init(repository: PhoneRepository) {
+        self.repository = repository
+        repository.historyModel = self
+    }
 
     /// Reloads the first page for the current search and the numbers behind Home and Stats.
     func refresh() async {

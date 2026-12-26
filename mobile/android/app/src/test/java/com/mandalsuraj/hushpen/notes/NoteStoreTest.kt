@@ -1,6 +1,8 @@
 package com.mandalsuraj.hushpen.notes
 
 import android.app.Application
+import android.database.sqlite.SQLiteDatabase
+import com.mandalsuraj.hushpen.core.SyncNote
 import com.mandalsuraj.hushpen.data.HistoryItem
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -27,6 +29,97 @@ class NoteStoreTest {
     private fun store() = NoteStore(RuntimeEnvironment.getApplication(), folder.root)
     private fun TestScope.notes(store: NoteStore, speech: NoteSpeech = NotesTest.Speech()) =
         Notes(store, speech, NotesTest.Mic(5_000), backgroundScope, StandardTestDispatcher(testScheduler))
+
+    private class Mirror : NoteSync {
+        val rows = mutableMapOf<String, SyncNote>()
+        override fun noteStoreId() = "phone"
+        override suspend fun saveNoteForSync(note: Note, updatedMs: Long) {
+            rows[note.syncId] = SyncNote(note.syncId, note.title, note.text, note.createdMs, updatedMs)
+        }
+        override suspend fun deleteNoteForSync(id: String) { rows.remove(id) }
+        override suspend fun syncedNotes() = rows.values.toList()
+    }
+
+    private fun TestScope.connected(db: NoteStore, sync: Mirror) =
+        Notes(db, NotesTest.Speech(), NotesTest.Mic(5000), backgroundScope, StandardTestDispatcher(testScheduler), sync = sync)
+
+    @Test fun upgradingAnExistingShelfKeepsItsNotesAndHandledDictations() = runTest {
+        SQLiteDatabase.openOrCreateDatabase(folder.root.resolve("notes.db"), null).use { db ->
+            db.execSQL("CREATE TABLE notes (id TEXT PRIMARY KEY, kind TEXT, title TEXT, text TEXT, created INTEGER, duration INTEGER, state TEXT, lines TEXT, names TEXT, source TEXT, problem TEXT)")
+            db.execSQL("CREATE TABLE handled (source TEXT PRIMARY KEY)")
+            db.execSQL("INSERT INTO handled VALUES ('old')")
+            db.execSQL("INSERT INTO notes VALUES ('one','Found','Title','Body',5,0,'Done','[]','{}','old',NULL)")
+            db.version = 1
+        }
+        store().use { db ->
+            val sync = Mirror()
+            connected(db, sync).prepareSync()
+            assertEquals("Body", sync.rows.getValue("one").body)
+            assertEquals("old", db.all().single().source)
+            assertEquals(setOf("old"), db.handled())
+        }
+    }
+
+    @Test fun existingNotesAndLocalChangesRoundTripWithoutCopyingUnfinishedRecordings() = runTest {
+        val sync = Mirror()
+        store().use { db ->
+            db.put(meeting)
+            db.put(Note("text", NoteKind.Found, "First", "Body", 20))
+            val notes = connected(db, sync)
+            notes.prepareSync()
+            assertEquals(setOf("text"), sync.rows.keys)
+            notes.rename("text", "Edited", "New body")
+            notes.prepareSync()
+            assertEquals("New body", sync.rows.getValue("text").body)
+            assertEquals("Edited", sync.rows.getValue("text").title)
+            notes.delete(listOf("text"))
+            assertTrue(sync.rows.isEmpty())
+            notes.mergeSync()
+            assertEquals(listOf(meeting), notes.all.value)
+        }
+    }
+
+    @Test fun incomingRowsKeepTheirIdsAfterRestartAndUpdateTheVisibleList() = runTest {
+        val sync = Mirror()
+        val row = SyncNote("../desktop", "Title", "First", 100, 200)
+        sync.rows[row.id] = row
+        val id = store().use { db ->
+            val notes = connected(db, sync)
+            notes.mergeSync()
+            notes.all.value!!.single().id
+        }
+        store().use { db ->
+            val notes = connected(db, sync)
+            sync.rows[row.id] = row.copy(body = "Second")
+            notes.prepareSync()
+            notes.mergeSync()
+            assertEquals("Second", notes.all.value!!.single().text)
+            assertEquals(id, notes.all.value!!.single().id)
+            notes.rename(id, "Local", "Pending")
+            notes.mergeSync()
+            notes.prepareSync()
+            assertEquals("Pending", sync.rows.values.single().body)
+            sync.rows.clear()
+            notes.mergeSync()
+            assertTrue(notes.all.value!!.isEmpty())
+            assertNull(db.get(id))
+        }
+    }
+
+    @Test fun aTitleChangeKeepsAudioAndTimedSpeakers() = runTest {
+        val sync = Mirror()
+        store().use { db ->
+            val done = meeting.copy(state = NoteState.Done)
+            db.put(done)
+            db.audio(done.id).writeText("audio")
+            val notes = connected(db, sync)
+            notes.prepareSync()
+            sync.rows[done.id] = sync.rows.getValue(done.id).copy(title = "Remote")
+            notes.mergeSync()
+            assertEquals(done.copy(title = "Remote", mirroredIn = "phone"), notes.all.value!!.single())
+            assertEquals("audio", db.audio(done.id).readText())
+        }
+    }
 
     @Test fun aPausedMeetingRecoversOnceAndExportsTheEditedNamesAfterAnotherRestart() = runTest {
         val id = store().use { db ->

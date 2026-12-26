@@ -47,6 +47,7 @@ final class NotesModel {
             return saved
         }
         for note in notes where note.state == .waiting && note.seconds < 0.5 { delete(note.id) }
+        repository.notesModel = self
     }
 
     func note(_ id: UUID) -> Note? { notes.first { $0.id == id } }
@@ -245,7 +246,10 @@ final class NotesModel {
 
     func add(text: String) { put(Note(text: text)) }
 
-    func rename(_ id: UUID, _ title: String) { change(id) { $0.title = title.trimmingCharacters(in: .whitespacesAndNewlines) } }
+    func rename(_ id: UUID, _ title: String) {
+        guard note(id)?.title != title else { return }
+        change(id) { $0.title = title.trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
 
     func name(_ id: UUID, speaker: Int, _ name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -263,8 +267,55 @@ final class NotesModel {
 
     func delete(_ id: UUID) {
         if working == id { repository.engine.cancel() }
-        do { try store.delete(id) } catch { notice = error.localizedDescription }
-        notes.removeAll { $0.id == id }
+        do {
+            if let note = note(id) { try repository.history.syncDeleteNote(id: note.syncID) }
+            try store.delete(id)
+            notes.removeAll { $0.id == id }
+        } catch { notice = error.localizedDescription }
+    }
+
+    // A nil marker also picks up notes saved before sync was available.
+    func prepareSync() async throws {
+        let source = try repository.history.syncId()
+        for note in notes where note.state == .done && note.mirroredIn != source {
+            try await repository.saveNoteForSync(note, updatedMs: Int64(Date.now.timeIntervalSince1970 * 1000))
+            guard let index = notes.firstIndex(where: { $0.id == note.id }) else {
+                try repository.history.syncDeleteNote(id: note.syncID)
+                continue
+            }
+            guard notes[index] == note else { continue }
+            var saved = note
+            saved.mirroredIn = source
+            try store.save(saved)
+            notes[index] = saved
+        }
+    }
+
+    func mergeSync() throws {
+        let source = try repository.history.syncId()
+        var rows = try [String: SyncNote](uniqueKeysWithValues: repository.history.syncNotes().map { ($0.id, $0) })
+        for note in notes {
+            let row = rows.removeValue(forKey: note.syncID)
+            // Keep edits and transcriptions made while the network was busy.
+            guard note.state == .done, note.mirroredIn == source else { continue }
+            guard let row else {
+                try store.delete(note.id)
+                notes.removeAll { $0.id == note.id }
+                continue
+            }
+            guard note.title != row.title || note.text != row.body else { continue }
+            var updated = note
+            updated.apply(row, store: source)
+            try store.save(updated)
+            if let index = notes.firstIndex(where: { $0.id == note.id }) { notes[index] = updated }
+        }
+        for row in rows.values {
+            var added = Note(text: row.body, createdAt: Date(timeIntervalSince1970: Double(row.createdMs) / 1000))
+            added.apply(row, store: source)
+            try store.save(added)
+            notes.append(added)
+        }
+        notes.sort { $0.createdAt > $1.createdAt }
     }
 
     /// Removes the recordings of finished notes. The text stays.
@@ -289,7 +340,11 @@ final class NotesModel {
 
     private func change(_ id: UUID, _ edit: (inout Note) -> Void) {
         guard let index = notes.firstIndex(where: { $0.id == id }) else { return }
+        let old = notes[index]
         edit(&notes[index])
+        if old.title != notes[index].title || old.text != notes[index].text || old.state != notes[index].state {
+            notes[index].mirroredIn = nil
+        }
         save(notes[index])
     }
 

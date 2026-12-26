@@ -23,25 +23,30 @@ interface NoteShelf {
 
 /** A database file in [folder], with the recordings beside it. */
 class NoteStore(context: Context, private val folder: File = File(context.filesDir, FOLDER)) :
-    SQLiteOpenHelper(context, File(folder.apply { mkdirs() }, "notes.db").path, null, 1), NoteShelf {
+    SQLiteOpenHelper(context, File(folder.apply { mkdirs() }, "notes.db").path, null, 2), NoteShelf {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             "CREATE TABLE notes (id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL, created INTEGER NOT NULL, " +
-                "duration INTEGER NOT NULL, state TEXT NOT NULL, lines TEXT NOT NULL, names TEXT NOT NULL, source TEXT, problem TEXT)",
+                "duration INTEGER NOT NULL, state TEXT NOT NULL, lines TEXT NOT NULL, names TEXT NOT NULL, source TEXT, problem TEXT, mirrored TEXT, remote TEXT)",
         )
         db.execSQL("CREATE INDEX notes_order ON notes (created DESC)")
         db.execSQL("CREATE TABLE handled (source TEXT PRIMARY KEY)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE notes ADD COLUMN mirrored TEXT")
+            db.execSQL("ALTER TABLE notes ADD COLUMN remote TEXT")
+        }
+    }
 
     override fun all(): List<Note> = read("ORDER BY created DESC, id")
 
     override fun get(id: String): Note? = read("WHERE id = ?", id).firstOrNull()
 
     private fun read(rest: String, vararg values: String): List<Note> =
-        readableDatabase.rawQuery("SELECT id, kind, title, text, created, duration, state, lines, names, source, problem FROM notes $rest", values).use { rows ->
+        readableDatabase.rawQuery("SELECT id, kind, title, text, created, duration, state, lines, names, source, problem, mirrored, remote FROM notes $rest", values).use { rows ->
             buildList(rows.count) { while (rows.moveToNext()) add(note(rows)) }
         }
 
@@ -49,10 +54,13 @@ class NoteStore(context: Context, private val folder: File = File(context.filesD
         id = row.getString(0), kind = NoteKind.valueOf(row.getString(1)), title = row.getString(2), text = row.getString(3), createdMs = row.getLong(4),
         durationMs = row.getLong(5), state = NoteState.valueOf(row.getString(6)), lines = decodeLines(row.getString(7)), names = decodeNames(row.getString(8)),
         source = row.getString(9), problem = row.getString(10),
+        mirroredIn = row.getString(11), remoteId = row.getString(12),
     )
 
     override fun put(note: Note) {
-        val row = ContentValues(11).apply {
+        val row = ContentValues(13).apply {
+            put("mirrored", note.mirroredIn)
+            put("remote", note.remoteId)
             put("id", note.id)
             put("kind", note.kind.name)
             put("title", note.title)
