@@ -13,6 +13,9 @@ use crate::ui::{self, Kind};
 use gpui_kit::{AnyElement, App, ClipboardItem, Context, Entity, IntoElement, Window};
 use hushpen_core::remote::manage::{ModelsReply, ModelsRequest, Networks, ShareStatus};
 
+/// What a server without the share requests gets.
+const OUTDATED: &str = "Update this server to share it: run Add Device again.";
+
 #[derive(Default)]
 pub struct Share {
     pub device: String,
@@ -103,8 +106,7 @@ impl Devices {
                     Ok(ModelsReply::Failed { detail }) => devices.share.error = Some(detail),
                     // An older server closes the connection on a request it does not know.
                     Ok(_) | Err(_) if devices.share.status.is_none() => {
-                        devices.share.error =
-                            Some("Update this server to share it: run Add Device again.".into())
+                        devices.share.error = Some(OUTDATED.into())
                     }
                     Ok(_) => {
                         devices.share.error = Some("The server sent an unknown answer.".into())
@@ -243,13 +245,43 @@ pub(super) fn render(
             ));
         }
     }
+    // Add a Device with this server's SSH host filled in, which updates the server.
+    let add_device = |key: &'static str, kind: Kind| {
+        use hushpen_store::settings::Transport;
+        let devices = devices.clone();
+        let host = match &device.transport {
+            Transport::Ssh { host, .. } => Some(host.clone()),
+            _ => None,
+        };
+        ui::button(
+            palette,
+            hook::id("devices", key),
+            "Add Device…",
+            kind,
+            Some(&state.focus.get(key, cx)),
+            true,
+            move |window, cx| {
+                let host = host.clone();
+                devices.update(cx, |state, cx| {
+                    state.select_method(super::AddMethod::Remote, cx);
+                    if let Some(host) = host {
+                        state
+                            .host
+                            .update(cx, |input, cx| input.set_value(host, window, cx));
+                    }
+                })
+            },
+        )
+        .into_any_element()
+    };
     if let Some(error) = share.error.clone() {
+        let button = (error == OUTDATED).then(|| add_device("share.outdated", Kind::Plain));
         rows.push(ui::notice_row(
             palette,
             hook::id("devices", "share.error"),
             error,
             ui::Notice::Failure,
-            None,
+            button,
         ));
     }
     let help = if status.is_none() && share.error.is_none() {
@@ -270,34 +302,6 @@ pub(super) fn render(
         let mut rows: Vec<AnyElement> = if status.is_some_and(|s| s.legacy_all) {
             vec![note("share.legacy", "This server is listening on all networks. Turn sharing off, then choose a private network.".into(), None)]
         } else if urls.iter().any(|url| !shared_address(url)) {
-            let update = {
-                use hushpen_store::settings::Transport;
-                let devices = devices.clone();
-                let host = match &device.transport {
-                    Transport::Ssh { host, .. } => Some(host.clone()),
-                    _ => None,
-                };
-                ui::button(
-                    palette,
-                    hook::id("devices", "share.update"),
-                    "Add Device…",
-                    Kind::Default,
-                    Some(&state.focus.get("share.update", cx)),
-                    true,
-                    move |window, cx| {
-                        let host = host.clone();
-                        devices.update(cx, |state, cx| {
-                            state.select_method(super::AddMethod::Remote, cx);
-                            if let Some(host) = host {
-                                state
-                                    .host
-                                    .update(cx, |input, cx| input.set_value(host, window, cx));
-                            }
-                        })
-                    },
-                )
-                .into_any_element()
-            };
             vec![
                 note(
                     "share.urls.update",
@@ -308,15 +312,32 @@ pub(super) fn render(
                 note(
                     "share.urls.update.action",
                     "Reconnect over SSH after updating.".into(),
-                    Some(update),
+                    Some(add_device("share.update", Kind::Default)),
                 ),
             ]
         } else if urls.is_empty() {
+            let check = {
+                let devices = devices.clone();
+                ui::button(
+                    palette,
+                    hook::id("devices", "share.check"),
+                    "Check Again",
+                    Kind::Plain,
+                    Some(&state.focus.get("share.check", cx)),
+                    ready,
+                    move |_, cx| {
+                        devices.update(cx, |state, cx| {
+                            state.share_send(ModelsRequest::Share, None, cx)
+                        })
+                    },
+                )
+                .into_any_element()
+            };
             vec![note(
                 "share.urls.none",
-                "No address available. Connect the server to a selected network, then reopen Share."
+                "No address available. Connect the server to a selected network, then check again."
                     .into(),
-                None,
+                Some(check),
             )]
         } else {
             urls.iter()

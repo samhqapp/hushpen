@@ -443,36 +443,41 @@ fn group(palette: Palette, models: &Entity<Models>, at: f32, cx: &App) -> AnyEle
             fact(palette, "memory", "Memory", None),
             fact(palette, "rule", "Stays in memory", None),
         ],
-        (Target::Server(device), answered) => server_rows(palette, state, &device, answered),
-        (Target::Nothing, _) => vec![
-            fact(palette, "model", "Model", None),
-            fact(
-                palette,
-                "runsOn",
-                "Runs on",
-                Some({
-                    let settings = state.storage.settings.remote();
-                    let route = settings.route(ModelKind::Speech);
-                    let checking = !state.in_use.probed
-                        && settings.enabled
-                        && settings
-                            .devices
-                            .iter()
-                            .any(|d| route.ids().contains(&d.device.id))
-                        && state
-                            .in_use
-                            .asked
-                            .is_none_or(|at| at.elapsed() < SAMPLE * 2);
-                    if checking {
-                        "Checking devices…".to_owned()
-                    } else {
-                        remote::Refusal::NoReadyDevice.message().to_owned()
-                    }
-                }),
-            ),
-            fact(palette, "memory", "Memory", None),
-            fact(palette, "rule", "Stays in memory", None),
-        ],
+        (Target::Server(device), answered) => {
+            let details = open_devices(palette, models, Some(device.device.id.clone()), state);
+            server_rows(palette, state, &device, answered, details)
+        }
+        (Target::Nothing, _) => {
+            let settings = state.storage.settings.remote();
+            let route = settings.route(ModelKind::Speech);
+            let checking = !state.in_use.probed
+                && settings.enabled
+                && settings
+                    .devices
+                    .iter()
+                    .any(|d| route.ids().contains(&d.device.id))
+                && state
+                    .in_use
+                    .asked
+                    .is_none_or(|at| at.elapsed() < SAMPLE * 2);
+            let runs_on = if checking {
+                "Checking devices…"
+            } else {
+                remote::Refusal::NoReadyDevice.message()
+            };
+            vec![
+                fact(palette, "model", "Model", None),
+                fact_with(
+                    palette,
+                    "runsOn",
+                    "Runs on",
+                    Some(runs_on.to_owned()),
+                    (!checking).then(|| open_devices(palette, models, None, state)),
+                ),
+                fact(palette, "memory", "Memory", None),
+                fact(palette, "rule", "Stays in memory", None),
+            ]
+        }
     };
     let content = ui::section(
         palette,
@@ -709,11 +714,36 @@ fn rule_controls(
         .into_any_element()
 }
 
+/// The way to Devices, on the details of `device` when it names one. It takes the focus handle
+/// of the rule control, which shows only for this computer.
+fn open_devices(
+    palette: Palette,
+    models: &Entity<Models>,
+    device: Option<String>,
+    state: &Models,
+) -> AnyElement {
+    let models = models.clone();
+    ui::button(
+        palette,
+        hook::id("models", "inUse.devices"),
+        "Open Devices",
+        ui::Kind::Plain,
+        Some(&state.in_use.focus[0]),
+        true,
+        move |_, cx| {
+            let intent = super::ModelsIntent::OpenDevices(device.clone());
+            models.update(cx, |_, cx| cx.emit(intent));
+        },
+    )
+    .into_any_element()
+}
+
 fn server_rows(
     palette: Palette,
     state: &Models,
     device: &RemoteDevice,
     answered: bool,
+    details: AnyElement,
 ) -> Vec<AnyElement> {
     let name = device.device.name.clone();
     let values = state.storage.settings.values();
@@ -771,13 +801,12 @@ fn server_rows(
         ),
         fact(palette, "runsOn", "Runs on", Some(runs_on)),
         fact(palette, "memory", "Memory", memory),
-        fact(
+        fact_with(
             palette,
             "rule",
             "Stays in memory",
-            Some(format!(
-                "{rule}. Change it in Devices, in the details of this server."
-            )),
+            Some(rule),
+            Some(details),
         ),
     ]
 }

@@ -433,6 +433,17 @@ pub(super) fn row(
     )
 }
 
+/// The line under the two switches. Why the button is gray comes before why a switch is.
+pub(super) fn roles_help(draft: &Draft) -> Option<&'static str> {
+    if !draft.speech.enabled && !draft.cleanup.enabled {
+        Some("Turn on at least one to continue.")
+    } else if !draft.provider.supports_speech() {
+        Some("Claude does not offer speech-to-text")
+    } else {
+        None
+    }
+}
+
 fn role_row(
     palette: Palette,
     devices: &Entity<Devices>,
@@ -696,7 +707,7 @@ pub(super) fn render(
             role_row(palette, devices, draft, ModelKind::Speech, cx),
             role_row(palette, devices, draft, ModelKind::Cleanup, cx),
         ],
-        (!draft.provider.supports_speech()).then(|| "Claude does not offer speech-to-text".into()),
+        roles_help(draft).map(Into::into),
     ));
     let submit = |remove| {
         let devices = devices.clone();

@@ -26,7 +26,9 @@ impl ModelState {
 
     pub fn percent(self) -> Option<u64> {
         match self {
-            Self::Downloading { done, total } if total > 0 => Some(done * 100 / total),
+            Self::Downloading { done, total } if total > 0 => {
+                Some((u128::from(done.min(total)) * 100 / u128::from(total)) as u64)
+            }
             _ => None,
         }
     }
@@ -144,6 +146,8 @@ impl Downloads {
     }
 
     pub fn started(&mut self, id: &str, number: u64, total: u64) -> ModelState {
+        // A manual restart supersedes any pending network retry for this model.
+        self.stopped_updates.remove(id);
         self.jobs.insert(
             id.to_owned(),
             Job {
@@ -310,6 +314,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn download_progress_is_bounded_even_for_large_or_inconsistent_sizes() {
+        let percent = |done, total| ModelState::Downloading { done, total }.percent();
+        assert_eq!(percent(1, 0), None);
+        assert_eq!(percent(1, 3), Some(33));
+        assert_eq!(percent(u64::MAX - 1, u64::MAX), Some(99));
+        assert_eq!(percent(u64::MAX, u64::MAX), Some(100));
+        assert_eq!(percent(101, 100), Some(100));
+    }
+
+    #[test]
     fn cancel_wins_over_late_success_and_a_retry_waits_for_the_worker() {
         let mut downloads = Downloads::default();
         let job = downloads.next_job();
@@ -365,6 +379,23 @@ mod tests {
             .unwrap();
         assert_eq!(done.notice.unwrap().code, MODEL_HASH_MISMATCH);
         assert!(downloads.retry_updates().is_empty());
+    }
+
+    #[test]
+    fn a_manual_restart_supersedes_the_pending_network_retry() {
+        let mut downloads = Downloads::default();
+        for id in ["voice", "speech"] {
+            downloads.started(id, 1, 100);
+            downloads
+                .finished(id, 1, Completion::Failed(DOWNLOAD_FAILED), true, id)
+                .unwrap();
+        }
+        downloads.started("voice", 2, 100);
+        downloads.cancel("voice").unwrap();
+        downloads
+            .finished("voice", 2, Completion::Cancelled, true, "Voice")
+            .unwrap();
+        assert_eq!(downloads.retry_updates(), HashSet::from(["speech".into()]));
     }
 
     #[test]

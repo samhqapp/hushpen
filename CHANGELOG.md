@@ -18,6 +18,11 @@
   selected text by voice.
 - **Try Again where things stopped.** A failed model download and a failed
   setup of a remote computer can be run again or closed.
+- **Quick settings on Home.** On a computer, change the language, the speech
+  model, AI cleanup, the microphone, and the sounds without opening Settings.
+- **Fewer places to get stuck on a computer.** Messages that name a page have a
+  button to it, gray buttons say what is missing, and more failures have Try
+  Again. In Dictionary, fix a word in your last dictation right on the page.
 - **Better speaker labels on a computer.** Download Nemotron 3 Diarization in
   Models and meetings tell up to 8 voices apart with it. It runs on your
   computer, and without it Hushpen compares how the voices sound, as before.
@@ -57,7 +62,9 @@
 - **Voice notes and meetings on phones.** The Android, iPhone, and iPad apps have
   a Notes tab. Record a thought or a meeting of up to two hours, and the device
   turns it into text. After one more download, a meeting shows who said what:
-  109 MB on Android, 22 MB on iPhone and iPad.
+  109 MB on Android, 22 MB on iPhone and iPad. On Android you can pause a
+  recording, also from its notification, and Hushpen goes on transcribing while
+  you use another app.
 - **Notes from what you dictate.** The phone apps notice English dictations such
   as "Remind me to call Priya". iPhone and iPad keep them in Notes. Android asks
   you first.
@@ -136,6 +143,8 @@
 - Phonon and NeuTTS voices start to speak at once at every speed. At any speed
   but normal, they first made a whole piece of the text, which could take many
   seconds on a slow device.
+- On Windows, a recorded meeting no longer has Hushpen's own sounds, such as its
+  cues and Read aloud, among the words of the others.
 - Read aloud makes sound on Linux computers with an ARM processor. It downloads a
   new voice file of 177 MB.
 - An iPhone with no speech model says so before it records, and shows where to

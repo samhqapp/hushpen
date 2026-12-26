@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -25,6 +26,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -139,6 +142,10 @@ internal class Gifs(
 ) {
     private val mutableList = MutableStateFlow(GifList())
     val list = mutableList.asStateFlow()
+    private val mutableOpenings = MutableStateFlow(0)
+
+    /** Counts how often the keyboard opened. A GIF page that was up before then has nothing left and asks again. */
+    val openings = mutableOpenings.asStateFlow()
 
     /** A preview that nobody waits for anymore leaves this line before it is loaded. */
     private val previews = io.limitedParallelism(LOADS)
@@ -147,7 +154,10 @@ internal class Gifs(
     private val pictures = io.limitedParallelism(2)
     private var visit = Visit()
     private var search: Job? = null
-    private var free = 0L
+
+    /** Until when KLIPY wants no searches, and until when no previews. They come from different servers. */
+    @Volatile private var free = 0L
+    @Volatile private var rest = 0L
 
     init {
         scope.launch(io) { folder.deleteRecursively() }
@@ -275,6 +285,11 @@ internal class Gifs(
         }
     }
 
+    /** The keyboard is open, so [allowed] can say yes again. */
+    fun opened() {
+        mutableOpenings.value++
+    }
+
     /** Forgets everything when the keyboard closes or the search is turned off. */
     fun clear() {
         search?.cancel()
@@ -295,15 +310,20 @@ internal class Gifs(
         mutableList.value = try {
             val (next, more) = withContext(io) {
                 val wait = free - now()
-                if (wait > 0) throw GifException.Busy((wait / 1000 + 1).toUInt())
-                val answer = here.klipy().page(words, page.toUInt())
+                if (wait > 0) throw GifException.Busy(((wait + 999) / 1000).toUInt())
+                val answer = try {
+                    here.klipy().page(words, page.toUInt())
+                } catch (error: GifException.Busy) {
+                    // Only KLIPY sets the time. A tap on Try Again before it is over must not make it longer.
+                    free = until(error)
+                    throw error
+                }
                 answer.gifs.map { GifTile(it, blur(it.blur)) } to answer.more
             }
             GifList(words, (before + next).distinctBy { it.gif.id }, page, more && page < PAGES).also { here.answers[words] = it }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            if (error is GifException.Busy) free = now() + error.seconds.toLong() * 1000
             GifList(words, before, page - 1, more = before.isNotEmpty(), problem = problem(error))
         }
     }
@@ -314,19 +334,27 @@ internal class Gifs(
         here.kept(file.url)?.let { return it }
         if (!allowed()) return null
         return withContext(previews) {
+            if (now() < rest) return@withContext null
             try {
                 here.preview(file.url)
             } catch (error: CancellationException) {
                 throw error
+            } catch (error: GifException.Busy) {
+                rest = until(error)
+                null
             } catch (_: Exception) {
                 null
             }
         }
     }
 
+    private fun until(error: GifException.Busy) = now() + error.seconds.toLong() * 1000
+
     private fun problem(error: Exception): String = when (error) {
         is GifException.Unreachable -> "KLIPY did not answer. Check your connection."
-        is GifException.Busy -> error.seconds.toInt().let { "Too many searches. Try again in ${if (it < 90) "$it seconds" else "${(it + 59) / 60} minutes"}." }
+        is GifException.Busy -> error.seconds.toInt().let {
+            "Too many searches. Try again in ${if (it == 1) "1 second" else if (it < 90) "$it seconds" else "${(it + 59) / 60} minutes"}."
+        }
         is GifException.Refused, is MobileException -> "GIF search is not available right now."
         else -> "The GIFs did not load."
     }
@@ -377,7 +405,8 @@ internal fun GifGrid(board: Board, model: KeyboardViewModel, words: String, modi
         return
     }
     val list by model.gifs.list.collectAsState()
-    LaunchedEffect(words) { model.gifs.show(words) }
+    val opening by model.gifs.openings.collectAsState()
+    LaunchedEffect(words, opening) { model.gifs.show(words) }
     val note = note(list)
     if (list.tiles.isEmpty() && note != null) {
         Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { GifNote(board, note, list.problem != null, model.gifs::again) }
@@ -406,10 +435,12 @@ internal fun GifGrid(board: Board, model: KeyboardViewModel, words: String, modi
 @Composable
 internal fun GifStrip(board: Board, gifs: Gifs, sending: StateFlow<String?>, onSend: (Gif) -> Unit, query: String, height: Dp) {
     val list by gifs.list.collectAsState()
-    LaunchedEffect(query) { gifs.typed(query) }
+    val opening by gifs.openings.collectAsState()
+    LaunchedEffect(query, opening) { gifs.typed(query) }
     val note = note(list)
+    val low = height < NoteHeight
     Box(Modifier.fillMaxWidth().height(height), contentAlignment = Alignment.Center) {
-        if (list.tiles.isEmpty() && note != null) return@Box GifNote(board, note, list.problem != null, gifs::again)
+        if (list.tiles.isEmpty() && note != null) return@Box GifNote(board, note, list.problem != null, gifs::again, low)
         val scroll = remember(list.tiles.firstOrNull()) { LazyListState() }
         LookAhead(gifs, scroll) { scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
         LazyRow(
@@ -423,12 +454,19 @@ internal fun GifStrip(board: Board, gifs: Gifs, sending: StateFlow<String?>, onS
             if (list.tiles.isEmpty()) items(16) { Empty(board, shape(EmptyShapes[it % EmptyShapes.size])) }
             items(list.tiles, key = { it.gif.id }) { GifCell(board, gifs, sending, onSend, it, shape(it.ratio)) }
             if (list.page > 0 && list.loading) items(3) { Empty(board, shape(1.3f)) }
-            if (note != null) item { Box(Modifier.fillMaxHeight(), contentAlignment = Alignment.Center) { GifNote(board, note, true, gifs::again) } }
+            if (note != null) item {
+                Box(Modifier.fillMaxHeight().then(if (low) Modifier.widthIn(max = 480.dp) else Modifier), contentAlignment = Alignment.Center) {
+                    GifNote(board, note, true, gifs::again, low)
+                }
+            }
         }
     }
 }
 
 private const val TYPING = 200L
+
+/** Room for two lines and the button under them. */
+private val NoteHeight = 76.dp
 private val Gap = 6.dp
 private val TileShape = RoundedCornerShape(10.dp)
 private val EmptyShapes = listOf(1f, 1.5f, .8f, 1.2f, .9f, 1.7f, 1f, .8f, 1.3f)
@@ -447,24 +485,37 @@ private fun Empty(board: Board, modifier: Modifier) = Spacer(modifier.background
 /** Quieter than a key, because there is nothing to press yet. */
 private val KeyboardStyle.waitingTile get() = label.copy(alpha = .08f)
 
+/** With [low] the button stands beside the text: the row of a phone held sideways has no room under it. */
 @Composable
-private fun GifNote(board: Board, text: String, retry: Boolean, again: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(text, color = board.style.hint, fontSize = 14.sp, lineHeight = 18.sp, textAlign = TextAlign.Center)
-        if (retry) {
-            Text(
-                "Try Again", color = board.style.tint, fontSize = 16.sp, lineHeight = 20.sp,
-                modifier = Modifier
-                    .actionSemantics("Try Again", true, again)
-                    .clickable(remember { MutableInteractionSource() }, indication = null) {
-                        board.feedback.key()
-                        again()
-                    }
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-            )
+private fun GifNote(board: Board, text: String, retry: Boolean, again: () -> Unit, low: Boolean = false) {
+    val words = @Composable { modifier: Modifier ->
+        Text(text, modifier, color = board.style.hint, fontSize = 14.sp, lineHeight = 18.sp, textAlign = TextAlign.Center)
+    }
+    if (low) {
+        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            words(Modifier.weight(1f, fill = false))
+            if (retry) TryAgain(board, again, Modifier.fillMaxHeight().wrapContentHeight().padding(horizontal = 20.dp))
+        }
+    } else {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            words(Modifier)
+            if (retry) TryAgain(board, again, Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
         }
     }
 }
+
+/** [room] is the touch area around the words. */
+@Composable
+private fun TryAgain(board: Board, again: () -> Unit, room: Modifier) = Text(
+    "Try Again", color = board.style.tint, fontSize = 16.sp, lineHeight = 20.sp, maxLines = 1, softWrap = false,
+    modifier = Modifier
+        .actionSemantics("Try Again", true, again)
+        .clickable(remember { MutableInteractionSource() }, indication = null) {
+            board.feedback.key()
+            again()
+        }
+        .then(room),
+)
 
 @Composable
 private fun GifCell(board: Board, gifs: Gifs, sending: StateFlow<String?>, onSend: (Gif) -> Unit, tile: GifTile, modifier: Modifier) {

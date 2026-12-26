@@ -652,6 +652,20 @@ fn in_use_names_the_local_model_and_edits_the_idle_rule(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn in_use_without_a_ready_device_opens_devices(cx: &mut TestAppContext) {
+    let (rig, _) = rig(cx);
+    let mut remote = rig.storage.settings.remote();
+    remote.enabled = true;
+    remote.no_local_models = true;
+    remote.routes.speech.clear();
+    rig.storage.settings.set_remote(&remote).unwrap();
+    let handle = window(cx, &rig);
+    click(cx, handle, "models.toggle.inUse");
+    click(cx, handle, "models.inUse.devices");
+    assert!(!present(cx, handle, "models.heading.inUse"));
+}
+
+#[gpui_kit::test]
 fn in_use_survives_rapid_reversals_with_and_without_reduced_motion(cx: &mut TestAppContext) {
     let (rig, _) = rig(cx);
     let handle = window(cx, &rig);

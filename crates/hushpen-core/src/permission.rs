@@ -193,6 +193,10 @@ impl CheckId {
 
     pub fn help(self) -> Option<&'static str> {
         match self {
+            // Only Linux offers it: macOS and Windows open their settings.
+            Self::Microphone => Some(
+                "Connect a microphone, then choose it as the input device in the sound settings of your desktop.",
+            ),
             Self::AdminApps => Some(
                 "Windows blocks typing into apps with higher privileges. Hushpen copies the text instead.",
             ),
@@ -417,7 +421,11 @@ fn microphone_check(os: Os, facts: &Facts) -> Check {
                 Some(Action::OpenSettings),
             ],
             Os::Windows => [Some(Action::OpenSettings), None],
-            Os::Linux => [None, None],
+            // No permission and no settings page to open: the steps are the help.
+            Os::Linux => [
+                (status != Status::Ready && facts.mic_listed).then_some(Action::LearnMore),
+                None,
+            ],
             Os::Ios | Os::Android => [(status != Status::Ready).then_some(Action::Allow), None],
         },
         blocking: true,
@@ -658,6 +666,11 @@ mod tests {
         let rows = checks(Os::Linux, Os::Linux.capabilities(true, false), &facts);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, CheckId::Microphone);
+        assert_eq!(rows[0].actions, [None, None]);
+        facts.mic_present = false;
+        let rows = checks(Os::Linux, Os::Linux.capabilities(true, false), &facts);
+        assert_eq!(rows[0].actions, [Some(Action::LearnMore), None]);
+        assert!(rows[0].id.help().is_some());
     }
 
     #[test]

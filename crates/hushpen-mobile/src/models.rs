@@ -1,10 +1,10 @@
-use crate::MobileError;
+use crate::{MobileError, lock};
 use hushpen_core::catalog::{self, ModelEntry};
 use hushpen_store::model_files::{self, Check, Verdict};
 use hushpen_store::net::{download, fetch::UreqFetcher, policy::Policy};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum ModelKind {
@@ -73,15 +73,15 @@ pub trait DownloadProgress: Send + Sync {
 pub struct ModelRepository {
     data: PathBuf,
     physical_memory_bytes: u64,
-    busy: AtomicBool,
+    busy: Mutex<bool>,
     cancel: AtomicBool,
 }
 
-struct Downloading<'a>(&'a AtomicBool);
+struct Downloading<'a>(&'a Mutex<bool>);
 
 impl Drop for Downloading<'_> {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        *lock(self.0) = false;
     }
 }
 
@@ -110,7 +110,7 @@ impl ModelRepository {
         Ok(Arc::new(Self {
             data,
             physical_memory_bytes,
-            busy: AtomicBool::new(false),
+            busy: Mutex::new(false),
             cancel: AtomicBool::new(false),
         }))
     }
@@ -197,7 +197,11 @@ impl ModelRepository {
         let _busy = self.begin()?;
         let pin = &entry.files[0];
         let dest = self.path(entry);
-        if self.verify_entry(entry)? {
+        let ready = self.verify_entry(entry)?;
+        if self.cancel.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        if ready {
             return Ok(true);
         }
         let partial = self
@@ -238,7 +242,10 @@ impl ModelRepository {
     }
 
     pub fn cancel_download(&self) {
-        self.cancel.store(true, Ordering::Release);
+        let busy = lock(&self.busy);
+        if *busy {
+            self.cancel.store(true, Ordering::Release);
+        }
     }
 
     pub fn selection_after_download(
@@ -357,14 +364,13 @@ impl ModelRepository {
     }
 
     fn begin(&self) -> Result<Downloading<'_>, MobileError> {
-        if self
-            .busy
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
+        let mut busy = lock(&self.busy);
+        if *busy {
             return Err(MobileError::failed("a model operation is already running"));
         }
+        // Publish the operation and reset its cancellation flag together.
         self.cancel.store(false, Ordering::Release);
+        *busy = true;
         Ok(Downloading(&self.busy))
     }
 
@@ -540,6 +546,21 @@ mod tests {
         assert!(facts(catalog::SPEECH_UNIFIED).streams);
         assert!(repository.facts("system".into()).is_none());
         assert!(repository.facts(catalog::LLM_GENERAL.into()).is_none());
+    }
+
+    #[test]
+    fn cancellation_belongs_to_one_model_operation() {
+        let dir = tempfile::tempdir().unwrap();
+        let repository = ModelRepository::new(dir.path().to_string_lossy().into()).unwrap();
+        repository.cancel_download();
+        assert!(!repository.cancel.load(Ordering::Acquire));
+        let first = repository.begin().unwrap();
+        repository.cancel_download();
+        assert!(repository.begin().is_err());
+        assert!(repository.cancel.load(Ordering::Acquire));
+        drop(first);
+        let _second = repository.begin().unwrap();
+        assert!(!repository.cancel.load(Ordering::Acquire));
     }
 
     #[test]

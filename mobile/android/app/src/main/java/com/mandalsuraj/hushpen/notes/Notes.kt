@@ -36,11 +36,19 @@ interface NoteMicrophone {
     val silent: StateFlow<Boolean>
     /** [onEnd] is called when the recording ended by itself, at its longest or because of a failure. */
     suspend fun start(file: File, onEnd: () -> Unit)
+    /** Hears nothing until [unpause], which goes on in the same file. */
+    suspend fun pause()
+    suspend fun unpause()
     suspend fun stop()
 }
 
+/** [sinceMs] is when the sound of now began, or null in a pause. [beforeMs] is how much sound there was before that. */
 @Immutable
-data class Recording(val id: String, val kind: NoteKind, val startedMs: Long)
+data class Recording(val id: String, val kind: NoteKind, val sinceMs: Long?, val beforeMs: Long = 0) {
+    val paused get() = sinceMs == null
+
+    fun lengthMs(nowMs: Long): Long = beforeMs + if (sinceMs == null) 0 else (nowMs - sinceMs).coerceAtLeast(0)
+}
 
 /** The note in work, and how much of it is done. */
 @Immutable
@@ -57,8 +65,11 @@ class Notes(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val now: () -> Long = System::currentTimeMillis,
-    /** Starts and ends what keeps a recording alive while the app is not in front. */
-    private val onRecording: (Recording?) -> Unit = {},
+    /**
+     * True when there is something to record or to transcribe, and false when all of it is done. Between the two the app must
+     * be kept alive: Android stops the work of an app that is not in front.
+     */
+    private val onWork: (Boolean) -> Unit = {},
 ) {
     private val mutableAll = MutableStateFlow<List<Note>?>(null)
     /** The newest first. Null until they are read. */
@@ -75,6 +86,17 @@ class Notes(
     private val control = Mutex()
     private val changes = Mutex()
     private val working = Mutex()
+
+    private val counting = Any()
+    /** The recording is one, and so is each round of transcriptions. */
+    @Volatile private var holds = 0
+    /** A recording or a transcription is in work. */
+    val busy get() = holds > 0
+
+    /** A new recording [always] says so: only from the front may the microphone be used later in the background. */
+    private fun hold(always: Boolean = false) = synchronized(counting) { if (holds++ == 0 || always) onWork(true) }
+
+    private fun release() = synchronized(counting) { if (--holds == 0) onWork(false) }
 
     private suspend fun read() = withContext(io) {
         mutableHandled.value = shelf.handled()
@@ -106,8 +128,26 @@ class Notes(
             mutableRecording.value = null
             throw problem
         }
-        onRecording(recording)
+        hold(always = true)
         read()
+    }
+
+    /** Lets go of the microphone until [unpause]. The recording stays one recording. */
+    suspend fun pause() = control.withLock {
+        val recording = mutableRecording.value?.takeUnless { it.paused } ?: return@withLock
+        withContext(NonCancellable) {
+            val length = recording.lengthMs(now())
+            microphone.pause()
+            mutableRecording.value = recording.copy(sinceMs = null, beforeMs = length)
+        }
+    }
+
+    suspend fun unpause() = control.withLock {
+        val recording = mutableRecording.value?.takeIf { it.paused } ?: return@withLock
+        withContext(NonCancellable) {
+            microphone.unpause()
+            mutableRecording.value = recording.copy(sinceMs = now())
+        }
     }
 
     /** Ends the recording and has it transcribed. */
@@ -117,11 +157,14 @@ class Notes(
             // The sound so far is on the disk even when the microphone fails now.
             try { microphone.stop() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { }
             mutableRecording.value = null
-            onRecording(null)
-            shelf.get(recording.id)?.let { finish(it) }
-            read()
+            try {
+                shelf.get(recording.id)?.let { finish(it) }
+                read()
+            } finally {
+                // The transcription takes over the hold. With a gap Android would not let the app start again in the background.
+                transcribeWaiting(held = true)
+            }
         }
-        transcribeWaiting()
     }
 
     /** Ends the recording and forgets it. */
@@ -130,9 +173,12 @@ class Notes(
         withContext(NonCancellable + io) {
             try { microphone.stop() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { }
             mutableRecording.value = null
-            onRecording(null)
-            shelf.delete(listOf(recording.id))
-            read()
+            try {
+                shelf.delete(listOf(recording.id))
+                read()
+            } finally {
+                release()
+            }
         }
     }
 
@@ -144,10 +190,20 @@ class Notes(
         shelf.put(note.copy(state = NoteState.Waiting, durationMs = length))
     }
 
-    private fun transcribeWaiting() {
+    private fun transcribeWaiting(held: Boolean = false) {
         scope.launch {
-            working.withLock {
-                while (true) transcribe(withContext(io) { shelf.all().lastOrNull { it.state == NoteState.Waiting } } ?: break)
+            var holding = held
+            try {
+                working.withLock {
+                    while (true) {
+                        val note = withContext(io) { shelf.all().lastOrNull { it.state == NoteState.Waiting } } ?: break
+                        if (!holding) hold()
+                        holding = true
+                        transcribe(note)
+                    }
+                }
+            } finally {
+                if (holding) release()
             }
         }
     }

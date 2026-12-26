@@ -111,7 +111,7 @@ fun HomeScreen(
                     Notices(listOfNotNull(notice))
                     if (missing) SetupCard(setup, model, download, status, actions) { onOpen(Screen.Models) }
                     val now = recording
-                    if (now != null) RecordingCard(now, notes.level, notes.silent, { notes.stop() }, { notes.discard() })
+                    if (now != null) RecordingCard(now, notes.level, notes.silent, { notes.stop() }, { notes.discard() }, onPause = { notes.togglePause() })
                     else RecordCards(labels) { kind -> actions.beforeRecording { notes.record(kind) } }
                     if (wide) {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

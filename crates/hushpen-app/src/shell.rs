@@ -367,6 +367,12 @@ impl Shell {
                         devices.update(cx, |devices, cx| devices.open_add(cx));
                     }
                 }
+                models::ModelsIntent::OpenDevices(device) => {
+                    shell.select(View::Devices, cx);
+                    if let (Some(devices), Some(id)) = (&shell.devices, device) {
+                        devices.update(cx, |devices, cx| devices.open_detail_later(id, cx));
+                    }
+                }
             },
         )
         .detach();
@@ -411,7 +417,7 @@ impl Shell {
             if view == View::Settings {
                 self.return_to = self.active;
             }
-            self.active = view;
+            let left = std::mem::replace(&mut self.active, view);
             self.content_scroll.set_offset(Point::default());
             hook::record_event("view", view.key());
             if let Some(storage) = &self.storage
@@ -449,7 +455,17 @@ impl Shell {
                 tuning.update(cx, |tuning, cx| tuning.dismiss(cx));
             }
             if let Some(settings) = &self.settings {
-                settings.update(cx, |settings, cx| settings.dismiss_prompt(cx));
+                settings.update(cx, |settings, cx| {
+                    settings.dismiss_prompt(cx);
+                    // These views draw it, so it was seen. A failure that came in on another
+                    // view stays until one of them shows it.
+                    if matches!(
+                        left,
+                        View::Home | View::Models | View::Devices | View::Settings
+                    ) {
+                        settings.notice = None;
+                    }
+                });
             }
             if let Some(dictionary) = &self.dictionary {
                 dictionary.update(cx, |dictionary, cx| dictionary.dismiss_preview(cx));
@@ -975,6 +991,11 @@ impl Shell {
         cx: &mut App,
     ) -> impl IntoElement {
         let view = self.active;
+        let quick = self
+            .settings
+            .as_ref()
+            .filter(|_| view == View::Home)
+            .map(|settings| settings::quick(settings, self.dictation.as_ref(), cx));
         let body = match (
             &self.mic,
             &self.models,
@@ -993,6 +1014,7 @@ impl Shell {
                             .as_ref()
                             .map(|dictation| dictation::panel::render(dictation, shell, false, cx)),
                     )
+                    .children(quick)
                     .child(home.clone())
                     .into_any_element(),
                 None => placeholder(view, palette).into_any_element(),
@@ -1044,7 +1066,9 @@ impl Shell {
                 }
                 page.child(match &self.settings {
                     Some(settings) => {
-                        settings::render(settings, self.shortcuts.as_ref(), cx).into_any_element()
+                        let shortcuts = self.shortcuts.as_ref();
+                        settings::render(settings, shortcuts, self.dictation.as_ref(), cx)
+                            .into_any_element()
                     }
                     None => placeholder(view, palette).into_any_element(),
                 })

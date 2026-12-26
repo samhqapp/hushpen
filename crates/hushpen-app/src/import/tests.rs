@@ -659,6 +659,27 @@ fn a_row_shows_the_size_at_once_and_the_length_of_the_audio_when_done(cx: &mut T
     assert_eq!(items(cx, &fixture)[0]["duration_ms"], 4_500);
 }
 
+#[cfg(not(target_os = "macos"))]
+#[gpui_kit::test]
+fn a_file_that_cannot_be_opened_says_so_under_the_queue(cx: &mut TestAppContext) {
+    let fixture = open(cx);
+    let path = file(&fixture, "moved.wav");
+    add(cx, &fixture, vec![path.clone()]);
+    std::fs::remove_file(&path).unwrap();
+    let id = id_of(cx, &fixture, 0);
+    fixture
+        .import
+        .update(cx, |import, cx| import.select(id, cx));
+    let shown = cx.update(|cx| panel::look_at_selected(&fixture.import, cx));
+    assert_eq!(shown, Some(path));
+    cx.run_until_parked();
+    let info = fixture
+        .import
+        .read_with(cx, |import, _| import.info().map(str::to_owned));
+    let info = info.unwrap();
+    assert!(info.contains("moved.wav") && info.contains("could not be opened"));
+}
+
 #[gpui_kit::test]
 fn copy_puts_the_transcript_on_the_clipboard(cx: &mut TestAppContext) {
     let (fixture, id) = finished(cx, "The quick brown fox.");

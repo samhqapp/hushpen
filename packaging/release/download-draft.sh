@@ -11,7 +11,7 @@ repo=${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}
 
 export TAG=$tag
 found=$(gh api "repos/$repo/releases?per_page=100" --paginate \
-  --jq '.[] | select(.tag_name == env.TAG) | "\(.id) \(.draft)"' | head -n 1)
+  --jq '.[] | select(.tag_name == env.TAG) | "\(.id) \(.draft)"')
 if [ -z "$found" ]; then
   echo "no release for $tag in $repo" >&2
   exit 1
@@ -22,8 +22,16 @@ if [ "$draft" != true ] && [ "$published_ok" != "--published-ok" ]; then
   exit 1
 fi
 
-rm -rf "$out"
-mkdir -p "$out"
+# Capture the response first. A process substitution hides gh's exit status
+# and could clear the output folder even when the asset list failed.
+assets=$(gh api "repos/$repo/releases/$id" --jq '.assets[] | [.id, .name, .size] | @tsv')
+if [ -z "$assets" ]; then
+  echo "release $tag has no assets" >&2
+  exit 1
+fi
+
+rm -rf -- "$out"
+mkdir -p -- "$out"
 count=0
 while IFS=$'\t' read -r asset_id name size; do
   gh api -H "Accept: application/octet-stream" "repos/$repo/releases/assets/$asset_id" >"$out/$name"
@@ -34,5 +42,5 @@ while IFS=$'\t' read -r asset_id name size; do
   fi
   echo "downloaded $name ($size bytes)"
   count=$((count + 1))
-done < <(gh api "repos/$repo/releases/$id" --jq '.assets[] | [.id, .name, .size] | @tsv')
+done <<<"$assets"
 echo "downloaded $count assets of $tag (draft: $draft)"

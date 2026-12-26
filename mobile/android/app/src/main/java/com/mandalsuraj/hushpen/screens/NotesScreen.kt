@@ -102,7 +102,7 @@ fun NotesScreen(model: NotesViewModel, models: ModelsViewModel, open: String?, a
         notice?.let { item(key = "notice") { Notices(listOf(it)) } }
         if (!searching) item(key = "record") {
             val now = recording
-            if (now != null) RecordingCard(now, model.level, model.silent, { model.stop() }, { model.discard() }, side)
+            if (now != null) RecordingCard(now, model.level, model.silent, { model.stop() }, { model.discard() }, side, onPause = { model.togglePause() })
             else RecordCards(labels, side) { kind -> actions.beforeRecording { model.record(kind) } }
         }
         if (offerLabels && !searching) item(key = "labels") { Box(Modifier.padding(top = 12.dp)) { GetLabels(labels, models, explained = false, actions.beforeDownload) } }
@@ -155,15 +155,20 @@ private fun RowScope.RecordCard(icon: Int, title: String, text: String, tag: Str
 @Composable
 internal fun RecordingCard(
     recording: Recording, level: StateFlow<Float>, silent: StateFlow<Boolean>, onStop: () -> Unit, onDiscard: () -> Unit, modifier: Modifier = Modifier,
-    title: String = if (recording.kind == NoteKind.Meeting) "Recording Meeting" else "Recording Voice Note",
+    title: String = when (recording.kind) {
+        NoteKind.Meeting -> if (recording.paused) "Meeting Paused" else "Recording Meeting"
+        else -> if (recording.paused) "Voice Note Paused" else "Recording Voice Note"
+    },
+    /** Pauses, and goes on after a pause. Null where a recording has no pause. */
+    onPause: (() -> Unit)? = null,
 ) = Card(modifier.testTag("notes.recording")) {
     val ios = LocalIos.current
     val anchor = remember { Anchor() }
     var asking by remember { mutableStateOf(false) }
     val nothing by silent.collectAsStateWithLifecycle()
-    val seconds by produceState(0L, recording.id) {
+    val seconds by produceState(0L, recording) {
         while (true) {
-            value = ((System.currentTimeMillis() - recording.startedMs) / 1000).coerceAtLeast(0)
+            value = recording.lengthMs(System.currentTimeMillis()) / 1000
             delay(250)
         }
     }
@@ -175,6 +180,10 @@ internal fun RecordingCard(
     }
     Row(Modifier.fillMaxWidth().padding(top = 16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         GlassButton(R.drawable.f7_trash, "Discard Recording", Modifier.anchor(anchor), tint = ios.red, size = 50.dp, iconSize = 22.dp) { asking = true }
+        if (onPause != null) GlassButton(
+            if (recording.paused) R.drawable.f7_mic_fill else R.drawable.f7_pause_fill, if (recording.paused) "Resume Recording" else "Pause Recording",
+            Modifier.testTag("notes.pause"), size = 50.dp, iconSize = 22.dp, onClick = onPause,
+        )
         MainButton("Stop", Modifier.weight(1f).height(50.dp).testTag("notes.stop"), R.drawable.f7_stop_fill, ios.red, onClick = onStop)
     }
     IosConfirm(asking, anchor, "Discard this recording?", "This cannot be undone.", "Discard", onDiscard) { asking = false }

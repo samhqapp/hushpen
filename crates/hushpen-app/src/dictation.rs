@@ -90,6 +90,10 @@ impl Dictation {
         self.controller.read(cx).notice()
     }
 
+    pub fn command_needs(&self, cx: &gpui_kit::App) -> Option<(&'static str, &'static str)> {
+        self.controller.read(cx).command_needs()
+    }
+
     pub fn keys_notice<'a>(&self, cx: &'a gpui_kit::App) -> Option<&'a str> {
         self.controller.read(cx).keys_notice()
     }
