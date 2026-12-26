@@ -1,16 +1,14 @@
-:root { --ink: #111; --ink2: #6B6B70; --ink3: #A0A0A6; --line: rgba(0, 0, 0, .08); --line2: rgba(0, 0, 0, .12); --acc: #007AFF; --bg: #F2F2F4; --tile: #fff; --app: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
+:root { --ink: #111; --line: rgba(0, 0, 0, .08); --line2: rgba(0, 0, 0, .12); --bg: #F2F2F4; --tile: #fff; --app: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
 body { background: var(--bg); color: var(--ink); }
 .wrap { max-width: 1240px; margin: 0 auto; padding: 0 28px; }
 code { font: .92em var(--mono); }
 ul { list-style: none; margin: 0; padding: 0; }
-a:focus-visible, button:focus-visible, summary:focus-visible, [role=tab]:focus-visible { outline: none; background-color: rgba(0, 0, 0, .06); }
-@media (prefers-contrast: more), (forced-colors: active) { a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid #0A84FF; outline-offset: 3px; } }
-@keyframes in { from { opacity: 0; transform: translateY(14px); } }
+@keyframes in { from { transform: translateY(14px); } }
 .page { display: flex; flex-direction: column; }
 .br-m { display: none; }
 
 /* Nav */
-html { scroll-behavior: smooth; scroll-padding-top: 84px; }
+html { scroll-behavior: smooth; }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 .nav { position: sticky; top: 0; z-index: 40; background: rgba(242, 242, 244, .78); -webkit-backdrop-filter: saturate(1.8) blur(18px); backdrop-filter: saturate(1.8) blur(18px); transition: background-color .35s, box-shadow .35s; }
 .nav.scrolled { background: rgba(255, 255, 255, .82); box-shadow: 0 .5px 0 rgba(0, 0, 0, .12), 0 8px 24px -16px rgba(0, 0, 0, .25); }
