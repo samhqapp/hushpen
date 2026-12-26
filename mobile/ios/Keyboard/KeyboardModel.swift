@@ -218,7 +218,7 @@ final class KeyboardModel {
         suggests = KeyboardSetting.suggestions
         corrects = KeyboardSetting.correction
         gifsAllowed = KeyboardSetting.gifs
-        gifs.allowed = gifsAllowed && fullAccess
+        gifs.setAllowed(gifsAllowed && fullAccess)
     }
 
     /// Taps once, so the new strength is felt.
@@ -311,15 +311,20 @@ final class GifModel {
     /// The GIF that is on the clipboard now.
     private(set) var copied: String?
     @ObservationIgnored let search: GifSearch?
-    @ObservationIgnored var allowed = false
+    @ObservationIgnored private var allowed = false
     @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var copyNotice: Task<Void, Never>?
     @ObservationIgnored private var page = 0
     @ObservationIgnored private var more = false
-    @ObservationIgnored private let pictures = NSCache<NSURL, NSData>()
+    @ObservationIgnored private let pictures = GifPictures()
 
     init(search: GifSearch?) {
         self.search = search
-        pictures.totalCostLimit = 6 * 1024 * 1024
+    }
+
+    func setAllowed(_ value: Bool) {
+        if allowed && !value { forget() }
+        allowed = value
     }
 
     /// A search waits for a short pause in the typing.
@@ -353,12 +358,12 @@ final class GifModel {
         guard let search else { return }
         do {
             let answer = try await search.page(words, number)
-            guard !Task.isCancelled else { return }
+            guard allowed, !Task.isCancelled else { return }
             let known = Set(before.map(\.id))
             gifs = before + answer.gifs.filter { !known.contains($0.id) }
             (page, more) = (number, answer.more)
         } catch {
-            guard !Task.isCancelled, !(error is CancellationError), (error as? URLError)?.code != .cancelled else { return }
+            guard allowed, !Task.isCancelled, !(error is CancellationError), (error as? URLError)?.code != .cancelled else { return }
             if before.isEmpty { gifs = [] }
             problem = error.localizedDescription
         }
@@ -367,28 +372,36 @@ final class GifModel {
 
     func preview(_ gif: Gif) async -> Data? {
         guard allowed, let search, let url = gif.preview else { return nil }
-        if let kept = pictures.object(forKey: url as NSURL) { return kept as Data }
-        guard let data = try? await search.picture(url, most: GifSearch.previewBytes) else { return nil }
-        pictures.setObject(data as NSData, forKey: url as NSURL, cost: data.count)
-        return data
+        return await pictures.preview(url) { try await search.picture(url, most: GifSearch.previewBytes) }
     }
 
     /// iOS lets a keyboard type text only, so the GIF goes on the clipboard and the user pastes it.
     func copy(_ gif: Gif) async {
         guard allowed, let search, let url = gif.file else { return }
-        do {
-            let data = try await search.picture(url, most: GifSearch.fileBytes)
-            UIPasteboard.general.setData(data, forPasteboardType: "com.compuserve.gif")
-            copied = gif.id
-            try? await Task.sleep(for: .seconds(4))
-            if copied == gif.id { copied = nil }
-        } catch { problem = error.localizedDescription }
+        await pictures.copy {
+            try await search.picture(url, most: GifSearch.fileBytes)
+        } publish: { result in
+            guard allowed else { return }
+            switch result {
+            case let .success(data):
+                UIPasteboard.general.setData(data, forPasteboardType: "com.compuserve.gif")
+                copied = gif.id
+                copyNotice?.cancel()
+                copyNotice = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                    self?.copied = nil
+                }
+            case let .failure(error): problem = error.localizedDescription
+            }
+        }
     }
 
     /// KLIPY does not allow keeping its pictures, so all of them go when the keyboard closes.
     func forget() {
+        allowed = false
         task?.cancel()
-        pictures.removeAllObjects()
+        copyNotice?.cancel()
+        pictures.forget()
         (words, gifs, loading, problem, copied, page, more) = ("", [], false, nil, nil, 0, false)
     }
 }

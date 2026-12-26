@@ -305,7 +305,7 @@ final class NotesModel {
         speakerNotice = ""
         defer { speakerDownload = nil }
         do {
-            try await speakerModel.download { fraction in Task { @MainActor [weak self] in
+            try await speakerModel.download { [weak self] fraction in Task { @MainActor in
                 guard let self, let shown = self.speakerDownload else { return }
                 self.speakerDownload = max(shown, fraction)
             } }

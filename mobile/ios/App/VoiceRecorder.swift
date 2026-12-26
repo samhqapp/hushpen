@@ -2,6 +2,22 @@ import AVFoundation
 import Foundation
 import Observation
 
+struct RecordingInterruption {
+    private var pausedTake = false
+
+    mutating func began(active: Bool) -> Bool {
+        if active { pausedTake = true }
+        return active
+    }
+
+    mutating func ended(shouldResume: Bool) -> Bool {
+        defer { reset() }
+        return pausedTake && shouldResume
+    }
+
+    mutating func reset() { pausedTake = false }
+}
+
 /// Records a voice note, a meeting or a sentence to clone a voice from. It goes on in the background and while the phone is locked.
 @Observable @MainActor
 final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
@@ -18,6 +34,7 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
     @ObservationIgnored private var recorder: AVAudioRecorder?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var interruption: NSObjectProtocol?
+    @ObservationIgnored private var interrupted = RecordingInterruption()
     #if DEBUG
     /// Tests have no microphone. The file stands in for it.
     @ObservationIgnored private var fixture: (levels: [Float], began: Date, before: Double)?
@@ -63,17 +80,28 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
         }
         interruption = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] notification in
             let info = notification.userInfo
-            let began = info?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue
+            guard let raw = info?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
             let options = AVAudioSession.InterruptionOptions(rawValue: info?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
             MainActor.assumeIsolated {
-                // A phone call pauses the recording, and it goes on by itself after the call when iOS allows it.
-                if began { self?.pause() } else if options.contains(.shouldResume) { self?.resume() }
+                guard let self else { return }
+                if type == .began {
+                    let active = self.timer != nil && !self.paused
+                    if self.interrupted.began(active: active) { self.pauseTake() }
+                } else if type == .ended, self.interrupted.ended(shouldResume: options.contains(.shouldResume)) {
+                    self.resume()
+                }
             }
         }
         startTimer()
     }
 
     func pause() {
+        interrupted.reset()
+        pauseTake()
+    }
+
+    private func pauseTake() {
         guard !paused, timer != nil else { return }
         read()
         paused = true
@@ -85,6 +113,7 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
     }
 
     func resume() {
+        interrupted.reset()
         guard paused else { return }
         #if DEBUG
         if fixture != nil { fixture?.began = Date(); paused = false; changed?(); return }
@@ -99,6 +128,7 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
 
     /// Closes the file.
     func stop() {
+        interrupted.reset()
         guard timer != nil else { return }
         read()
         timer?.invalidate()
