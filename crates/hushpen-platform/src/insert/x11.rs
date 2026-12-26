@@ -6,15 +6,16 @@
 
 mod chord;
 mod clipboard;
+mod field;
 mod focus;
 mod grab;
 
-use super::{Inserter, OWN_APP_ID, Target, UndoError, plan, undo_guard};
+use super::{FieldWatch, Inserter, OWN_APP_ID, Target, UndoError, plan, undo_guard};
 use crate::keys::{Reason, Unavailable};
 use clipboard::X11Board;
 use hushpen_core::insert::flow::{self, ChordError, Request, Step};
 use hushpen_core::insert::{Overrides, Report, choose_x11};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use x11rb::atom_manager;
 
 atom_manager! {
@@ -41,7 +42,7 @@ atom_manager! {
 }
 
 pub(super) struct X11Inserter {
-    focus: focus::Focus,
+    focus: Arc<focus::Focus>,
     board: Mutex<X11Board>,
 }
 
@@ -51,7 +52,7 @@ impl X11Inserter {
             Unavailable::new(Reason::Failed, format!("{what}: {error}"))
         };
         Ok(Self {
-            focus: focus::Focus::connect().map_err(|e| failed("x11 connect", &e))?,
+            focus: Arc::new(focus::Focus::connect().map_err(|e| failed("x11 connect", &e))?),
             board: Mutex::new(X11Board::start().map_err(|e| failed("the clipboard", &e))?),
         })
     }
@@ -106,5 +107,9 @@ impl Inserter for X11Inserter {
             ChordError::NoPermission | ChordError::HigherIntegrity => UndoError::NoPermission,
             ChordError::Unavailable => UndoError::Unavailable,
         })
+    }
+
+    fn watch(&self, target: &Target) -> Option<Box<dyn FieldWatch>> {
+        field::watch(&self.focus, target)
     }
 }
