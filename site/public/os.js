@@ -35,6 +35,9 @@
       if (asset && release.prerelease) labels.splice(1, 0, 'Preview');
       labels.forEach(label => { const li = document.createElement('li'); li.textContent = label; el.insertBefore(li, last); });
     });
+    // The home page and Benchmarks: the line under the button, and the name in the last heading
+    document.querySelectorAll('[data-dl-sys]').forEach(el => { el.textContent = (current === 'mac' ? [system.sub, ...system.req] : system.req).join(' · ') || system.sub; });
+    document.querySelectorAll('[data-dl-name]').forEach(el => { el.textContent = system.name; });
     const arch = system.arch || 'x64';
     document.querySelectorAll('[data-linux-download]').forEach(download => { download.href = releases?.stable.assets[`linux-${arch}-appimage`]?.url || fallback(); });
     const toast = document.querySelector('.dtoast');
@@ -62,7 +65,7 @@
   document.querySelectorAll('[data-copy]').forEach(b => {
     if (b.matches('.brew')) b.setAttribute('aria-label', `Copy ${b.firstElementChild.textContent} ${b.dataset.copy}`);
     const ic = b.querySelector('.k-copy') || b; // the Homebrew line copies on a click anywhere, its icon sits inside
-    ic.innerHTML = SVG;
+    if (!b.matches('.cmd')) ic.innerHTML = SVG; // .cmd (home page) brings its own two icons
     b.addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(b.dataset.copy);

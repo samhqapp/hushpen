@@ -20,7 +20,7 @@ const bare = html => html.replace(/<!--[\s\S]*?-->|<(script|style|svg)\b[\s\S]*?
 const text = html => html.replace(/<[^>]+>/g, '')
   .replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[e])
   .replace(/\s+/g, ' ').trim();
-const faqs = html => [...bare(html).matchAll(/<details class="faq"[^>]*>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/g)]
+const faqs = html => [...bare(html).matchAll(/<details class="(?:faq"|fold" data-faq)[^>]*>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/g)]
   .map(([, q, a]) => ({ '@type': 'Question', name: text(q), acceptedAnswer: { '@type': 'Answer', text: text(a) } }));
 const graphOf = data => data['@graph'] ?? [(({ '@context': _, ...node }) => node)(data)];
 

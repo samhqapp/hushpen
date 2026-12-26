@@ -1,105 +1,57 @@
-// Page chrome: the download toast, the nav pill, reveal on scroll, fitted scenes, the strips, copy
-// buttons, and the menu bars. The FAQ and footer links are plain HTML in index.html.
+// What moves on the home page and on Benchmarks. The text itself is in the HTML; demos.js and charts.js fill the [data-demo] boxes.
 (() => {
+  const $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  const ic = (n) => `<svg class="ic" aria-hidden="true"><use href="#i-${n}"/></svg>`; // the sprite is at the top of each page
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  document.documentElement.classList.toggle('calm', calm);
-  const sleep = ms => new Promise(r => setTimeout(r, ms));
-  const whenSeen = (el, fn) => { const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { io.disconnect(); fn(); } }, { threshold: 0.3 }); io.observe(el); };
-  window.HP = { calm, sleep, whenSeen };
 
-  const GH = 'https://github.com/samhqapp/hushpen';
-  document.querySelectorAll('[data-gh]').forEach(a => { a.href = GH; });
-  // releases.js already updates the static links. Distinguish repeated package names.
-  document.querySelectorAll('[data-lx] [data-asset]').forEach(a => {
-    a.setAttribute('aria-label', `${a.textContent} for Linux ${a.dataset.asset.split('-')[1]}`);
+  $$('[data-demo]').forEach((el) => window.DEMOS[el.dataset.demo](el, el.dataset.p ? JSON.parse(el.dataset.p) : {}, { ic, $, $$ }));
+
+  // The comparison table: buttons that move it sideways, and a fade while more apps are off screen
+  const sizes = new ResizeObserver((es) => es.forEach((e) => e.target.onfit()));
+  $$('.cx-w').forEach((w) => {
+    const s = $('.cx-s', w), [l, r] = $$('.cx-nav button', w), end = () => s.scrollWidth - s.clientWidth;
+    const show = () => { l.disabled = s.scrollLeft < 4; r.disabled = s.scrollLeft > end() - 4; w.classList.toggle('fits', end() < 4); w.classList.toggle('cx-more', !r.disabled); };
+    const col = () => $('thead th:not(.us)', w).offsetWidth, go = (d) => s.scrollBy({ left: d * col() * Math.max(1, Math.floor(s.clientWidth / col()) - 3), behavior: calm ? 'auto' : 'smooth' });
+    l.addEventListener('click', () => go(-1)); r.addEventListener('click', () => go(1)); s.addEventListener('scroll', show, { passive: true });
+    s.onfit = show; sizes.observe(s); show();
   });
 
-  const dtoast = document.querySelector('.dtoast');
-  let timer = 0;
-  document.querySelectorAll('[data-dl]').forEach(a => {
-    a.addEventListener('click', () => {
-      a.classList.remove('going'); void a.offsetWidth; a.classList.add('going');
-      setTimeout(() => a.classList.remove('going'), 1200);
-      if (document.documentElement.dataset.os === 'windows') return;
-      if (dtoast) { dtoast.classList.add('show'); clearTimeout(timer); timer = setTimeout(() => dtoast.classList.remove('show'), 4800); }
-    });
+  // Benchmarks: sort the big table by the column picked in the switch. Rows with no number go last.
+  $$('[data-board]').forEach((el) => {
+    const bs = $$('.seg button', el), body = $('tbody', el);
+    const pick = (b) => {
+      const c = b.dataset.col, up = c === '0' ? -1 : 1, v = (r) => { const x = $(`[data-c="${c}"]`, r).dataset.v; return x === '' ? Infinity : x * up; };
+      bs.forEach((x) => x.setAttribute('aria-pressed', x === b)); el.dataset.on = c;
+      body.append(...[...body.rows].sort((x, y) => v(x) - v(y)));
+    };
+    bs.forEach((b) => b.addEventListener('click', () => pick(b)));
+  });
+  $$('[data-heat]').forEach((el) => {
+    const hs = $$('thead th', el), body = $('tbody', el);
+    hs.forEach((h, i) => $('button', h).addEventListener('click', () => {
+      const down = h.getAttribute('aria-sort') ? h.getAttribute('aria-sort') === 'ascending' : i > 0, k = (r) => i ? +(r.cells[i].dataset.v ?? -1) : r.cells[0].textContent;
+      hs.forEach((x) => x.removeAttribute('aria-sort')); h.setAttribute('aria-sort', down ? 'descending' : 'ascending');
+      body.append(...[...body.rows].sort((x, y) => (k(x) > k(y) ? 1 : k(x) < k(y) ? -1 : 0) * (down ? -1 : 1)));
+    }));
   });
 
-  // Nav: a hairline once scrolled, and a pill under the section in view
-  const nav = document.getElementById('nav'), links = [...nav.querySelectorAll('nav a')], ind = nav.querySelector('.ind');
-  const secs = links.map(a => { const h = a.getAttribute('href'); return h[0] === '#' ? document.querySelector(h) : null; }); // page links (Benchmarks) have no section
-  nav.querySelector('.brand').addEventListener('click', e => { e.preventDefault(); scrollTo({ top: 0, behavior: calm ? 'auto' : 'smooth' }); });
-  let queued = false;
-  const navTick = () => {
-    queued = false;
-    nav.classList.toggle('scrolled', scrollY > 8);
-    let on = -1;
-    secs.forEach((s, i) => { if (s && s.getBoundingClientRect().top < 140) on = i; });
-    if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) on = links.length - 1;
-    links.forEach((a, i) => {
-      if (a.classList.contains('on') === (i === on)) return;
-      a.classList.toggle('on', i === on);
-      if (i === on) a.setAttribute('aria-current', 'location');
-      else a.removeAttribute('aria-current');
-    });
-    if (on >= 0) { const a = links[on]; ind.style.width = a.offsetWidth + 'px'; ind.style.transform = `translateX(${a.offsetLeft}px)`; ind.style.opacity = 1; }
-    else ind.style.opacity = 0;
+  // The menu on small screens
+  const nav = $('.nav'), m = $('.nav-m'), panel = $('.nav-p');
+  const menu = (open) => { panel.hidden = !open; m.setAttribute('aria-expanded', open); };
+  m.addEventListener('click', () => menu(panel.hidden));
+  panel.addEventListener('click', () => menu(false));
+  document.addEventListener('click', (e) => { if (!panel.hidden && !e.target.closest('.nav')) menu(false); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !panel.hidden) { menu(false); m.focus(); } });
+
+  // The tick on the header line sits under the nav item of the section on screen, as wide as its text. At the page top it sits under the name.
+  const links = $$('nav a', nav), here = links.find((a) => a.getAttribute('aria-current') === 'page');
+  const tick = () => {
+    const at = here || links.findLast((a) => a.hash && document.getElementById(a.hash.slice(1))?.getBoundingClientRect().top <= innerHeight * .4);
+    if (!here) links.forEach((a) => { if (a === at) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current'); });
+    const r = document.createRange(); r.selectNodeContents(at?.offsetWidth ? at : $('.brand', nav));
+    const b = r.getBoundingClientRect(), u = $('.hairline u', nav);
+    u.style.left = b.left - nav.getBoundingClientRect().left + 'px'; u.style.width = b.width + 'px';
   };
-  addEventListener('scroll', () => { if (!queued) { queued = true; requestAnimationFrame(navTick); } }, { passive: true });
-  addEventListener('resize', navTick);
-  navTick();
-
-  // Scales a fixed-size scene to its parent's width. --fit (CSS, per breakpoint) or data-fit is the design width.
-  const fits = [...document.querySelectorAll('[data-fit]')];
-  const fit = () => fits.forEach(el => {
-    const pw = el.parentElement.clientWidth, w = parseFloat(getComputedStyle(el).getPropertyValue('--fit')) || +el.dataset.fit;
-    if (pw && w) el.style.zoom = Math.min(1, pw / w).toFixed(4);
-  });
-  addEventListener('resize', fit); fit();
-
-  document.querySelectorAll('[data-reveal]').forEach(el => { const io = new IntersectionObserver(es => { if (es[0].isIntersecting) { el.classList.add('in'); io.disconnect(); } }, { threshold: 0.12 }); io.observe(el); });
-
-  // Strips. Each marquee row is doubled so the loop closes.
-  const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-  const CHIPS = [['Mail', 'Thanks, I will send it today.'], ['Slack', 'On my way, five minutes.'], ['Notes', 'Buy milk. Call the bank.'], ['VS Code', '// retry the sync twice'], ['Terminal', 'git commit -m "fix the sync"'], ['Messages', 'Running late, start without me.'], ['Chrome', 'best pizza near me'], ['Pages', 'Chapter two begins at dawn.']];
-  document.querySelectorAll('[data-chips]').forEach(el => {
-    const row = copy => CHIPS.map(([app, p], i) => `<span class="chip"${copy ? ' aria-hidden="true"' : ''}><b>${app}</b><span class="ph" style="--c:${p.length};--dl:${(i * 0.85).toFixed(2)}s">${esc(p)}</span></span>`).join('');
-    el.innerHTML = `<div class="k-marq-in" style="--md:56s">${row(0)}${row(1)}</div>`;
-  });
-  // Parakeet v3's 25 languages, then some that Whisper Large v3 Turbo adds
-  const LANGS = ['English', 'Deutsch', 'Français', 'Español', 'Italiano', 'Português', 'Nederlands', 'Polski', 'Čeština', 'Slovenčina', 'Slovenščina', 'Hrvatski', 'Български', 'Русский', 'Українська', 'Ελληνικά', 'Magyar', 'Română', 'Svenska', 'Dansk', 'Suomi', 'Eesti', 'Latviešu', 'Lietuvių', 'Malti', 'हिन्दी', 'தமிழ்', 'বাংলা', '日本語', '한국어', '中文', 'العربية'];
-  document.querySelectorAll('[data-langs]').forEach(el => {
-    const row = copy => LANGS.map(l => `<span class="lang"${copy ? ' aria-hidden="true"' : ''}>${l}</span>`).join('');
-    el.innerHTML = `<div class="k-marq-in" style="--mg:34px;--md:70s">${row(0)}${row(1)}</div>`;
-  });
-  // The macOS defaults, from the shortcut registry
-  const KEYS = [[['⌥', '⇥'], 'Toggle dictation'], [['Right ⌥', 'Right ⇧'], 'Command Mode'], [['⌃', '⌘', 'V'], 'Paste last'], [['⌃', '⌘', 'S'], 'Read aloud'], [['esc'], 'Cancel']];
-  document.querySelectorAll('[data-keystrip]').forEach(el => {
-    el.innerHTML = KEYS.map(([ks, l]) => `<span>${ks.map(k => k === '×2' ? '<i>×2</i>' : `<kbd>${k}</kbd>`).join('')}${l}</span>`).join('');
-    if (calm) return;
-    const items = [...el.children];
-    let n = 0, live = false;
-    new IntersectionObserver(([e]) => { live = e.isIntersecting; }).observe(el);
-    setInterval(async () => {
-      if (!live) return;
-      const it = items[n++ % items.length], kb = [...it.querySelectorAll('kbd')];
-      const twice = !!it.querySelector('i');
-      for (let r = 0; r < (twice ? 2 : 1); r++) { kb.forEach(k => k.classList.add('down')); await sleep(twice ? 140 : 420); kb.forEach(k => k.classList.remove('down')); await sleep(140); }
-    }, 1300);
-  });
-
-  // Menu bars. The Hushpen glyph sits left of the system items, as macOS orders them.
-  const MB = {
-    bat: '<svg class="mb-bat" viewBox="0 0 26 12" aria-hidden="true"><rect x=".5" y=".5" width="22" height="11" rx="3.5" fill="none" stroke="currentColor" stroke-opacity=".42"/><rect x="2" y="2" width="16" height="8" rx="2" fill="currentColor"/><path d="M24 4.2v3.6a1.9 1.9 0 0 0 0-3.6Z" fill="currentColor" fill-opacity=".42"/></svg>',
-    wifi: '<svg class="mb-wifi" viewBox="0 0 17 12" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1.3 4.4a10.2 10.2 0 0 1 14.4 0"/><path d="M3.9 7a6.5 6.5 0 0 1 9.2 0"/></g><path fill="currentColor" d="M8.5 11.6 6.4 9.5a3 3 0 0 1 4.2 0z"/></svg>',
-    cc: '<svg class="mb-cc" viewBox="0 0 16 14" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.25"><rect x=".8" y="1" width="14.4" height="5.2" rx="2.6"/><rect x=".8" y="7.8" width="14.4" height="5.2" rx="2.6"/></g><circle cx="12.6" cy="3.6" r="1.6" fill="currentColor"/><circle cx="3.4" cy="10.4" r="1.6" fill="currentColor"/></svg>',
-  };
-  const MENUS = { Finder: ['File', 'Edit', 'View', 'Go', 'Window', 'Help'], Mail: ['File', 'Edit', 'View', 'Mailbox', 'Message', 'Format', 'Window', 'Help'], Notes: ['File', 'Edit', 'Format', 'View', 'Window', 'Help'], Hushpen: ['File', 'Edit', 'View', 'Window', 'Help'] };
-  document.querySelectorAll('[data-mbar]').forEach(el => {
-    const app = el.dataset.app || 'Finder';
-    el.classList.add('mb');
-    el.setAttribute('aria-hidden', 'true');
-    el.innerHTML = `<i class="mb-apple"></i><b>${app}</b>${MENUS[app].map(m => `<span>${m}</span>`).join('')}<i class="mb-sp"></i><span class="mb-st"><i class="mb-hp"></i></span>${MB.bat}${MB.wifi}${MB.cc}<span class="mb-clock">Mon Nov 2&nbsp; 9:41 AM</span>`;
-  });
-
+  const onScroll = () => { document.documentElement.classList.toggle('scrolled', scrollY > 12); tick(); };
+  addEventListener('scroll', onScroll, { passive: true }); addEventListener('resize', tick); document.fonts.ready.then(tick); onScroll();
 })();
