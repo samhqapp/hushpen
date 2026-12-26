@@ -16,12 +16,12 @@
 
   // Windows 11 glyphs from Fluent UI System Icons, and the real app icons (assets/windows/README.md)
   const G = { back: 'arrow_left', reload: 'arrow_clockwise', dl: 'arrow_download', more: 'more_horizontal', lock: 'lock_closed', min: 'subtract', max: 'maximize', x: 'dismiss', plus: 'add', up: 'chevron_up', ok: 'checkmark', gear: 'settings', wifi: 'wifi_1', vol: 'speaker_2', bat: 'battery_10' };
-  const g = k => `<img class="g" src="assets/windows/fluent/${G[k]}_20_regular.svg" alt="">`;
+  const g = k => `<img class="g" src="assets/windows/fluent/${G[k]}_20_regular.svg" width="20" height="20" loading="lazy" alt="">`;
   const ib = (k, c = '') => `<span class="ln-ib${c}">${g(k)}</span>`;
   const pos = ([x, y, w, h]) => `left:${x}px;top:${y}px;width:${w}px;height:${h}px`;
-  const HP = '<img src="assets/icon-256.webp" alt="">';
+  const HP = '<img src="assets/icon-256.webp" width="22" height="22" loading="lazy" alt="">';
   // Taskbar icons: Start, Search, Edge, File Explorer, Notepad, then Hushpen once it is installed
-  const img = f => `<img src="assets/windows/${f}.svg" alt="">`;
+  const img = f => `<img src="assets/windows/${f}.svg" width="22" height="22" loading="lazy" alt="">`;
   const APP = { start: img('start'), search: img('fluent/search_20_regular'), web: img('edge'), fold: img('explorer'), note: img('notepad'), hp: HP };
   const DEFS = '<svg class="ln-defs" width="0" height="0" aria-hidden="true"><linearGradient id="wnx-pt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8EC8FF"/><stop offset="1" stop-color="#0B4FD0"/></linearGradient></svg>';
   // Windows 11 keeps minimize, maximize, and close at the right end of the title bar
