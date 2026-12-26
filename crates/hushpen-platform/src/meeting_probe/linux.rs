@@ -1,5 +1,6 @@
-//! The programs with a running recording stream in PipeWire, read with `pw-dump`. Titles of
-//! browser windows come from X11, so a native Wayland browser gives none.
+//! The programs with a running recording stream: PipeWire tells with `pw-dump`, and without it
+//! the PulseAudio server does. Titles of browser windows come from X11, so a native Wayland
+//! browser gives none.
 
 use super::tree::Tree;
 use crate::x11util::{fail, intern, with_x11};
@@ -13,7 +14,7 @@ use x11rb::rust_connection::RustConnection;
 
 /// `pw-dump` costs about 10 ms of processor time, so not every second.
 const LOOK_EVERY: Duration = Duration::from_secs(3);
-/// How long it rests while `pw-dump` is missing or has never found a server.
+/// How long it rests while no sound server has ever answered.
 const RETRY: Duration = Duration::from_secs(30);
 
 #[path = "../../../pw_dump.rs"]
@@ -23,11 +24,24 @@ mod pw_dump;
 pub struct LinuxProbe {
     seen: Snapshot,
     next: Option<Instant>,
-    /// PipeWire has answered before.
+    /// A sound server has answered before.
     worked: bool,
+    /// The last look got no answer.
+    missed: bool,
 }
 
 impl LinuxProbe {
+    /// Keeps what the last look saw through one look without an answer, such as while the sound
+    /// server restarts or is slow: nothing seen would start the wait for a call again. After two
+    /// in a row nobody records.
+    fn take(&mut self, seen: Option<Snapshot>) {
+        match seen {
+            Some(seen) => (self.seen, self.missed) = (seen, false),
+            None if self.missed => self.seen = Snapshot::default(),
+            None => self.missed = true,
+        }
+    }
+
     /// How long to rest after a look. A server that restarts or is slow once must be back before
     /// the detector takes the call for ended, and stops its recording.
     fn rest(&mut self, answered: bool) -> Duration {
@@ -40,14 +54,14 @@ impl Probe for LinuxProbe {
     fn snapshot(&mut self) -> Snapshot {
         if self.next.is_none_or(|next| Instant::now() >= next) {
             let graph = graph();
-            self.seen = graph.as_ref().map(look).unwrap_or_default();
+            self.take(graph.as_ref().map(look));
             self.next = Some(Instant::now() + self.rest(graph.is_some()));
         }
         self.seen.clone()
     }
 }
 
-/// Whether PipeWire and `pw-dump` are reachable. Once seen, stays true; if missing (for example
+/// Whether a sound server tells who records. Once seen, stays true; if missing (for example
 /// while PipeWire starts after login), checks again after [`RETRY`].
 pub fn supported() -> bool {
     static STATE: Mutex<Option<(bool, Instant)>> = Mutex::new(None);
@@ -235,7 +249,9 @@ fn read(conn: &RustConnection, window: Window, property: u32, kind: u32) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hushpen_core::meeting::{App, app_of};
+    use hushpen_core::meeting::{
+        App, Detector, Effect, Event, Mode, Moment, Prompter, Reply, app_of,
+    };
     use std::process::Command;
 
     const CALL: &[u8] = include_bytes!("../../../hushpen-core/src/meeting/pipewire_call.json");
@@ -400,6 +416,30 @@ mod tests {
         assert_eq!(seen.using_mic[0].titles, [title]);
     }
 
+    /// Needs, started by someone else, a real PulseAudio server and no `pw-dump`: a program
+    /// `zoom` that starts one `zoom` that records a microphone and one that plays, a program that
+    /// only plays, and a recorder on the monitor of the output.
+    #[test]
+    #[ignore = "needs a real PulseAudio server with these programs"]
+    fn a_real_pulseaudio_names_the_call_program() {
+        let seen = LinuxProbe::default().snapshot();
+        let found: Vec<_> = seen
+            .using_mic
+            .iter()
+            .map(|p| (app_of(p), p.name.as_str(), p.playing))
+            .collect();
+        println!("{found:?}");
+        assert_eq!(found, [(Some(App::Zoom), "zoom", true)]);
+        let mut tree = Tree::default();
+        add_with_parents(&mut tree, process("zoom"));
+        assert_eq!(
+            seen.process_of(App::Zoom),
+            Some(tree.root(process("zoom"))),
+            "the program that started the streams"
+        );
+        assert!(supported());
+    }
+
     #[test]
     fn a_server_that_answered_once_is_asked_again_before_a_call_counts_as_ended() {
         let mut probe = LinuxProbe::default();
@@ -407,6 +447,96 @@ mod tests {
         assert_eq!(probe.rest(true), LOOK_EVERY);
         let ends = Duration::from_millis(hushpen_core::meeting::Timing::default().end_ms);
         assert!(probe.rest(false) + 2 * pw_dump::TIMEOUT < ends);
+    }
+
+    #[test]
+    fn one_look_without_an_answer_keeps_a_call_and_two_end_it() {
+        let call = Snapshot {
+            using_mic: vec![Program {
+                name: "zoom".into(),
+                playing: true,
+                process: 34,
+                ..Program::default()
+            }],
+            in_call: false,
+        };
+        let started = Event::Started {
+            app: App::Zoom,
+            ask: true,
+        };
+        let mut probe = LinuxProbe::default();
+        let mut detector = Detector::default();
+        probe.take(None);
+        assert!(probe.seen == Snapshot::default(), "no server yet");
+        probe.take(Some(call.clone()));
+        assert_eq!(detector.update(0, &probe.seen), None);
+        // The sound server was slow once while the call was not sure yet.
+        probe.take(None);
+        assert!(probe.seen == call);
+        assert_eq!(detector.update(3_000, &probe.seen), None);
+        probe.take(Some(call.clone()));
+        assert_eq!(detector.update(6_000, &probe.seen), Some(started));
+        // It is gone: the call ends by the detector's own wait, and not before.
+        probe.take(None);
+        assert!(probe.seen == call);
+        for _ in 0..2 {
+            probe.take(None);
+            assert!(probe.seen == Snapshot::default());
+        }
+        assert_eq!(detector.update(9_000, &probe.seen), None);
+        let ended = Event::Ended { app: App::Zoom };
+        assert_eq!(detector.update(30_000, &probe.seen), Some(ended));
+        // Every answer counts again from the start.
+        probe.take(Some(call.clone()));
+        probe.take(None);
+        assert!(probe.seen == call);
+    }
+
+    /// One second of the app: the detector, then the prompter.
+    fn seconds(
+        (detector, prompter): (&mut Detector, &mut Prompter),
+        seconds: std::ops::Range<u64>,
+        seen: &Snapshot,
+    ) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        for now in seconds.map(|second| second * 1_000) {
+            if let Some(event) = detector.update(now, seen) {
+                effects.extend(prompter.call(now, event, Mode::Ask, false));
+            }
+            effects.extend(prompter.update(now, Moment::default()));
+        }
+        effects
+    }
+
+    #[test]
+    fn a_call_the_pulseaudio_server_tells_is_offered_and_a_no_rests_that_app_ten_minutes() {
+        let graph = pw_dump::pulse::tests::call().graph();
+        let tree = tree(&[(34, 1, "zoom"), (41, 1, "teams-for-linux")]);
+        let all = programs(&graph, &tree, 999);
+        let only = |name: &str| Snapshot {
+            using_mic: all.iter().filter(|p| p.name == name).cloned().collect(),
+            in_call: false,
+        };
+        let (zoom, teams, nobody) = (only("zoom"), only("teams-for-linux"), only(""));
+        assert_eq!(zoom.process_of(App::Zoom), Some(34), "its sound alone");
+        assert_eq!(teams.process_of(App::Teams), Some(41));
+        const NOTHING: [Effect; 0] = [];
+        let (mut detector, mut prompter) = (Detector::default(), Prompter::default());
+        let app = (&mut detector, &mut prompter);
+        let mut run = |during, seen| seconds((&mut *app.0, &mut *app.1), during, seen);
+        assert_eq!(run(0..8, &zoom), [Effect::Offer(App::Zoom)]);
+        assert_eq!(app.1.reply(8_000, Reply::NotNow), Some(Effect::Withdraw));
+        let mut run = |during, seen| seconds((&mut *app.0, &mut *app.1), during, seen);
+        assert_eq!(run(8..30, &nobody), NOTHING);
+        // The same call comes back, as after a change of headset: no second question.
+        assert_eq!(run(200..215, &zoom), NOTHING);
+        assert_eq!(run(215..240, &nobody), NOTHING);
+        // Another app is asked about, and Zoom again once the ten minutes are over.
+        assert_eq!(run(240..250, &teams), [Effect::Offer(App::Teams)]);
+        assert_eq!(run(250..280, &nobody), [Effect::Withdraw]);
+        assert_eq!(run(590..600, &zoom), NOTHING);
+        assert_eq!(run(600..630, &nobody), NOTHING);
+        assert_eq!(run(800..810, &zoom), [Effect::Offer(App::Zoom)]);
     }
 
     #[test]

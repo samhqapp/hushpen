@@ -1,6 +1,6 @@
 //! Which programs use the microphone now, for the meeting detector of `hushpen_core::meeting`.
 //!
-//! Windows asks WASAPI, Linux asks PipeWire, macOS asks Core Audio.
+//! Windows asks WASAPI, Linux asks PipeWire or PulseAudio, macOS asks Core Audio.
 
 use hushpen_core::meeting::Probe;
 
@@ -15,14 +15,14 @@ mod windows;
 pub fn probe() -> Option<Box<dyn Probe>> {
     #[cfg(target_os = "windows")]
     return Some(Box::new(windows::WindowsProbe::default()));
-    // PipeWire may start after the app, so the probe stays and looks again.
+    // The sound server may start after the app, so the probe stays and looks again.
     #[cfg(target_os = "linux")]
     return Some(Box::new(linux::LinuxProbe::default()));
     #[cfg(target_os = "macos")]
     return macos::supported().then(|| Box::new(macos::MacProbe) as Box<dyn Probe>);
 }
 
-/// Whether this system can notice a meeting: on Linux it needs PipeWire and `pw-dump`, on
+/// Whether this system can notice a meeting: on Linux it needs PipeWire or PulseAudio, on
 /// macOS version 14.6.
 pub fn supported() -> bool {
     #[cfg(target_os = "windows")]

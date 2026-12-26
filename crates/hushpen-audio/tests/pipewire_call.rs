@@ -37,15 +37,44 @@ fn tone(path: &Path, hz: f64) -> f64 {
     2.0 * f64::hypot(sin, cos) / samples.len() as f64
 }
 
+/// The first process of this name, which started its others.
 fn process(name: &str) -> u32 {
     std::fs::read_dir("/proc")
         .unwrap()
         .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
-        .find(|id: &u32| {
+        .filter(|id: &u32| {
             std::fs::read_to_string(format!("/proc/{id}/comm"))
                 .is_ok_and(|comm| comm.trim() == name)
         })
+        .min()
         .unwrap_or_else(|| panic!("no program {name}"))
+}
+
+/// The other side alone, without a microphone and without `pw-dump`: on a PulseAudio server, or
+/// on a PipeWire that has only its PulseAudio server. `zoom` plays 1500 Hz from a process the
+/// first `zoom` started, and `music` plays 3000 Hz.
+#[test]
+#[ignore = "needs a real sound server with the programs zoom and music"]
+fn the_other_side_is_recorded_alone_without_pw_dump() {
+    let dir = tempfile::tempdir().unwrap();
+    let (them, all) = (dir.path().join("them.wav"), dir.path().join("all.wav"));
+    let sink: EventSink = Arc::new(|_| {});
+    let zoom = process("zoom");
+    let (call, scope) = computer_sound(Some(zoom), them.clone(), Arc::clone(&sink)).unwrap();
+    assert_eq!(scope, Scope::Program(zoom));
+    let (computer, scope) = computer_sound(None, all.clone(), sink).unwrap();
+    assert_eq!(scope, Scope::Computer);
+    std::thread::sleep(Duration::from_secs(5));
+    for capture in [call, computer] {
+        let done = capture.stop().unwrap();
+        assert!(done.duration_ms >= 4_500, "{} ms", done.duration_ms);
+    }
+    for (name, path) in [("them", &them), ("all", &all)] {
+        let heard = [1_500.0, 3_000.0].map(|hz| tone(path, hz));
+        println!("{name}: 1500, 3000 Hz at {heard:.3?}");
+    }
+    assert!(tone(&them, 1_500.0) > 0.1 && tone(&them, 3_000.0) < 0.01);
+    assert!(tone(&all, 1_500.0) > 0.1 && tone(&all, 3_000.0) > 0.1);
 }
 
 #[test]
