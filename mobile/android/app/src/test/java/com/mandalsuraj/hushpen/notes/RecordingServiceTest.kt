@@ -41,7 +41,7 @@ internal class NotesApp : Application(), NotesHost {
         override fun delete(ids: Collection<String>) = ids.forEach { saved.remove(it) }
         override fun audio(id: String) = File(cacheDir, "$id.wav")
         override fun handled() = emptySet<String>()
-        override fun handle(source: String) = Unit
+        override fun handle(source: String, keep: Note?) = Unit
     }
     private val speech = object : NoteSpeech {
         override suspend fun transcribe(wav: File) = words.await()

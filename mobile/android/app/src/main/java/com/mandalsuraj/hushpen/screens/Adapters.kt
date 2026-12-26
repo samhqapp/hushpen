@@ -91,7 +91,7 @@ internal class RepositoryClone(context: Context, private val repository: PhoneRe
         take.delete()
     }
 
-    // Not transcribeRecording: that one may send the sound to a computer or a server, and it takes only 16 kHz. The clip has 24 kHz.
+    // The clip has 24 kHz. The note recorder uses 16 kHz.
     override suspend fun words() = repository.transcribeFile(Uri.fromFile(clip), null)
 
     override suspend fun make(name: String, words: String, language: String) = making.withLock {

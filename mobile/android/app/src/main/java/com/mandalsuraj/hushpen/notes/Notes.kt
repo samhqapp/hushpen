@@ -107,7 +107,8 @@ class Notes(
     suspend fun resume() {
         control.withLock {
             withContext(io) {
-                shelf.all().filter { it.state == NoteState.Recording && it.id != mutableRecording.value?.id }.forEach { finish(it) }
+                shelf.all().filter { it.state == NoteState.Recording && it.id != mutableRecording.value?.id }
+                    .forEach { finish(it, interrupted = true) }
             }
         }
         read()
@@ -122,7 +123,7 @@ class Notes(
         val recording = Recording(note.id, kind, note.createdMs)
         mutableRecording.value = recording
         try {
-            microphone.start(shelf.audio(note.id)) { scope.launch { stop() } }
+            microphone.start(shelf.audio(note.id)) { scope.launch { stop(note.id) } }
         } catch (problem: Exception) {
             withContext(NonCancellable + io) { shelf.delete(listOf(note.id)) }
             mutableRecording.value = null
@@ -151,14 +152,18 @@ class Notes(
     }
 
     /** Ends the recording and has it transcribed. */
-    suspend fun stop() = control.withLock {
+    suspend fun stop() = stop(null)
+
+    private suspend fun stop(endedId: String?) = control.withLock {
         val recording = mutableRecording.value ?: return@withLock
+        // A late microphone failure from a discarded or stopped recording must never stop its successor.
+        if (endedId != null && endedId != recording.id) return@withLock
         withContext(NonCancellable + io) {
             // The sound so far is on the disk even when the microphone fails now.
             try { microphone.stop() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { }
             mutableRecording.value = null
             try {
-                shelf.get(recording.id)?.let { finish(it) }
+                shelf.get(recording.id)?.let { finish(it, interrupted = endedId != null) }
                 read()
             } finally {
                 // The transcription takes over the hold. With a gap Android would not let the app start again in the background.
@@ -182,10 +187,10 @@ class Notes(
         }
     }
 
-    private fun finish(note: Note) {
+    private fun finish(note: Note, interrupted: Boolean) {
         val wav = shelf.audio(note.id)
         val length = if (wav.length() > Wav.HEADER) Wav.durationMs(wav) else 0
-        if (length < LEAST_MS) return shelf.delete(listOf(note.id))
+        if (length == 0L || (!interrupted && length < LEAST_MS)) return shelf.delete(listOf(note.id))
         Wav.repair(wav)
         shelf.put(note.copy(state = NoteState.Waiting, durationMs = length))
     }
@@ -309,14 +314,14 @@ class Notes(
 
     suspend fun keep(found: FoundNote) = withContext(io) {
         changes.withLock {
-            shelf.put(Note(UUID.randomUUID().toString(), NoteKind.Found, found.title, found.text, found.createdMs, source = found.id))
-            shelf.handle(found.id)
+            val note = Note(UUID.randomUUID().toString(), NoteKind.Found, found.title, found.text, found.createdMs, source = found.id)
+            shelf.handle(found.id, note)
         }
         read()
     }
 
     suspend fun putAway(found: FoundNote) = withContext(io) {
-        shelf.handle(found.id)
+        changes.withLock { shelf.handle(found.id) }
         read()
     }
 

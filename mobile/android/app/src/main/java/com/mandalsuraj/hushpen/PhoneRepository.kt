@@ -415,26 +415,16 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         }
     }
 
-    /** The words of a short part of a note's recording. It does not count as a dictation, and lets one go first. */
+    /** Notes stay on this device even when the keyboard sends dictations elsewhere. Dictation still goes first. */
     suspend fun transcribeRecording(wav: File): String = withContext(Dispatchers.IO) {
         initialize()
         turns.read(again = true, prepare = {
-            if (localSpeech()) {
-                val model = mutableSelected.value
-                check(catalog.models().any { it.id == model && it.status == ModelStatus.READY }) { NO_SPEECH_MODEL }
-                loadSpeech(model)
-            }
+            val model = mutableSelected.value
+            check(catalog.models().any { it.id == model && it.status == ModelStatus.READY }) { NO_SPEECH_MODEL }
+            loadSpeech(model)
         }) {
             currentCoroutineContext().ensureActive()
-            val model = mutableSelected.value
-            val prompt = dictionary.prompt(model)
-            val desktop = speechDesktop()
-            val endpoint = mutableOnline.value.speechEndpoint()
-            when {
-                desktop != null -> remoteClient.transcribe(desktop, wav.absolutePath, model, language(), prompt).text
-                endpoint != null -> onlineTranscribe(endpoint, wav.absolutePath, language(), prompt).text
-                else -> engine.importFile(wav.absolutePath, language(), prompt).text
-            }
+            engine.importFile(wav.absolutePath, language(), dictionary.prompt(mutableSelected.value)).text
         }
     }
 

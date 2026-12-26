@@ -186,17 +186,16 @@ class MainActivity : ComponentActivity() {
 
     /** Reads again what the open page shows, each time it comes to the front and each time the history changes. */
     private fun refresh(tab: Tab, screen: Screen) {
+        // Android may restore Settings or History after killing a recording in the background.
+        if (notes.all.value == null || tab == Tab.Notes || screen == Screen.Home) notes.refresh()
         when (tab) {
             Tab.Home, Tab.Stats -> home.refresh()
-            Tab.Notes -> notes.refresh()
+            Tab.Notes -> Unit
             Tab.History -> history.refresh()
             Tab.Settings -> settings.refresh()
         }
         when (screen) {
-            Screen.Home -> {
-                models.refresh()
-                notes.refresh()
-            }
+            Screen.Home -> models.refresh()
             Screen.Models -> models.refresh()
             Screen.Storage -> storage.refresh()
             else -> Unit

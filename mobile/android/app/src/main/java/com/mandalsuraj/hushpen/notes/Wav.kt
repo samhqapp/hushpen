@@ -25,6 +25,8 @@ internal object Wav {
         wav.setLength(HEADER + sound)
         wav.seek(0)
         wav.write(Microphone.wavHeader(sound.toInt()))
+        // Only after both the last PCM segment and its length are durable may the note leave Recording.
+        wav.fd.sync()
     }
 
     /** The middle of the quietest moment between two times, so that a cut there splits no word. */
