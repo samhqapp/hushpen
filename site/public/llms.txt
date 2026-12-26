@@ -62,6 +62,7 @@ Models download from Hugging Face only when you ask. Each line gives the downloa
 - [Dictation for iOS](https://hushpen.samhq.app/dictation-for-ios): keyboard setup, Full Access and dictation on iPhone and iPad
 - [Transcribe audio to text](https://hushpen.samhq.app/transcribe-audio-to-text): file types, SRT subtitles, which model to use
 - [Dictation apps compared](https://hushpen.samhq.app/dictation-apps): price, offline use, platforms, speed and speech models
+- [Offline dictation apps compared](https://hushpen.samhq.app/offline-dictation-apps): Hushpen, Handy, VoiceInk, FluidVoice, Buzz and MacWhisper on price, license, platforms, measured accuracy and speed
 - [Hushpen and built-in dictation](https://hushpen.samhq.app/built-in-dictation): next to Apple Dictation and Windows voice typing
 - [Wispr Flow alternative](https://hushpen.samhq.app/wispr-flow-alternative)
 - [Superwhisper alternative](https://hushpen.samhq.app/superwhisper-alternative)

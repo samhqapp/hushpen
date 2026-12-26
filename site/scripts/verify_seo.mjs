@@ -166,17 +166,30 @@ const cells = (html, row, label) => {
   return text(tr.match(new RegExp(`<td\\b[^>]*data-l="${label}"[^>]*>([\\s\\S]*?)</td>`))?.[1] ?? '');
 };
 const home = read('index.html');
-for (const [name, slug] of [['Wispr Flow', 'wispr-flow'], ['Superwhisper', 'superwhisper'], ['MacWhisper', 'macwhisper'], ['Aqua Voice', 'aqua-voice'], ['Willow', 'willow-voice']]) {
-  const file = `${slug}-alternative.html`;
-  const claims = {
-    'index.html': [...['Windows', 'Linux'].filter(row => cells(home, row, name) !== 'No'), cells(home, 'Phones', name)].join(' '),
-    'dictation-apps.html': cells(read('dictation-apps.html'), name, 'Platforms'),
-    [file]: cells(read(file), 'Platforms', name),
-  };
+const offline = read('offline-dictation-apps.html');
+const agree = (name, claims) => {
+  claims['index.html'] = [...['Windows', 'Linux'].filter(row => cells(home, row, name) !== 'No'), cells(home, 'Phones', name)].join(' ');
   for (const system of ['Windows', 'Linux', 'Android']) {
     const says = Object.entries(claims).map(([page, claim]) => `${page} ${claim.includes(system) ? 'yes' : 'no'}`);
     check(new Set(says.map(s => s.split(' ')[1])).size === 1, `${name} on ${system}: pages disagree (${says.join(', ')})`);
   }
+};
+for (const [name, slug] of [['Wispr Flow', 'wispr-flow'], ['Superwhisper', 'superwhisper'], ['MacWhisper', 'macwhisper'], ['Aqua Voice', 'aqua-voice'], ['Willow', 'willow-voice']]) {
+  const file = `${slug}-alternative.html`;
+  agree(name, { 'dictation-apps.html': cells(read('dictation-apps.html'), name, 'Platforms'), [file]: cells(read(file), 'Platforms', name) });
+}
+for (const name of ['MacWhisper', 'VoiceInk', 'FluidVoice', 'Handy']) {
+  agree(name, { 'offline-dictation-apps.html': cells(offline, name, 'Platforms') });
+}
+
+// Every figure the offline apps page quotes must be the one on the Benchmarks board.
+const figures = (html, id) => new Map([...bare(html.slice(html.indexOf(`id="${id}"`)).split('</table>')[0]).matchAll(/<tr\b[\s\S]*?<\/tr>/g)]
+  .map(([row]) => [text(row.match(/<th\b[\s\S]*?<\/th>/)?.[0] ?? ''), String([...row.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/g)].map(m => parseFloat(text(m[1]))))]));
+const board = figures(read('benchmarks.html'), 'board');
+const quoted = figures(offline, 'measured');
+check(quoted.size > 1, 'offline-dictation-apps.html: no measured table');
+for (const [row, values] of quoted) {
+  if (row !== 'App and model') check(values === board.get(row), `offline-dictation-apps.html: "${row}" has ${values}, the Benchmarks board has ${board.get(row)}`);
 }
 
 const robots = read('robots.txt');
