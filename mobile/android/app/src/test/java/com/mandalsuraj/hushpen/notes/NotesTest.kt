@@ -1,7 +1,11 @@
 package com.mandalsuraj.hushpen.notes
 
 import com.mandalsuraj.hushpen.ime.Microphone
+import com.mandalsuraj.hushpen.ime.WavWriter
 import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,7 +44,7 @@ class NotesTest {
         override fun handle(source: String) { done += source }
     }
 
-    private class Speech : NoteSpeech {
+    internal class Speech : NoteSpeech {
         var label = false
         var text: suspend (File) -> String = { "Hello there." }
         var turns = listOf<Stretch>()
@@ -62,7 +66,7 @@ class NotesTest {
         }
     }
 
-    private class Mic(private val ms: Int) : NoteMicrophone {
+    internal class Mic(private val ms: Int) : NoteMicrophone {
         override val level = MutableStateFlow(0f)
         override val silent = MutableStateFlow(false)
         var end: () -> Unit = { }
@@ -230,6 +234,59 @@ class NotesTest {
         runCurrent()
         assertEquals(NoteState.Done to 3_000L, notes.all.value!!.single().let { it.state to it.durationMs })
         assertEquals(listOf(true, false), services)
+    }
+
+    @Test fun aFullTwoHourMeetingSurvivesAnUnfinishedHeaderAndUsesOneShortPartAtATime() = runTest {
+        val id = "long"
+        shelf.put(Note(id, NoteKind.Meeting, "", "", 5, state = NoteState.Recording))
+        val file = shelf.audio(id)
+        val limit = Wav.bytesFor(Notes.LONGEST_MS)
+        assertEquals(230_400_000L, limit)
+        RandomAccessFile(file, "rw").use { output ->
+            val writer = WavWriter(output, limit)
+            // One short read puts the limit inside the final buffer. Simulate death before finish().
+            val buffer = ByteArray(1_280)
+            assertTrue(writer.append(buffer, 2))
+            repeat(179_999) { assertTrue(writer.append(buffer, buffer.size)) }
+            assertFalse(writer.append(buffer, buffer.size))
+            assertEquals(Wav.HEADER + limit, output.length())
+        }
+        var heardMs = 0L
+        speech.text = { part ->
+            assertEquals("long-part.wav", part.name)
+            assertTrue(Wav.durationMs(part) in 1L..20_000L)
+            heardMs += Wav.durationMs(part)
+            "Hello."
+        }
+        val restarted = notes()
+        restarted.resume()
+        runCurrent()
+        val done = restarted.all.value!!.single()
+        assertEquals(NoteState.Done, done.state)
+        assertEquals(Notes.LONGEST_MS, done.durationMs)
+        assertEquals(done.durationMs, heardMs)
+        assertEquals(listOf("long.wav"), folder.root.list()!!.toList())
+        val header = ByteArray(44)
+        file.inputStream().use { assertEquals(44, it.read(header)) }
+        assertEquals(limit.toInt(), ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN).getInt(40))
+    }
+
+    @Test fun evenAShortInterruptedRecordingIsKeptAndALateCallbackCannotEndTheNextOne() = runTest {
+        val mic = Mic(400)
+        val notes = notes(mic)
+        notes.record(NoteKind.Voice)
+        val ended = mic.end
+        ended()
+        runCurrent()
+        assertEquals(400L, notes.all.value!!.single().durationMs)
+        notes.record(NoteKind.Meeting)
+        val active = notes.recording.value!!
+        ended()
+        notes.resume()
+        runCurrent()
+        assertEquals(active, notes.recording.value)
+        assertEquals(NoteState.Recording, shelf.get(active.id)?.state)
+        notes.discard()
     }
 
     @Test fun aTapByMistakeAndADiscardLeaveNothing() = runTest {

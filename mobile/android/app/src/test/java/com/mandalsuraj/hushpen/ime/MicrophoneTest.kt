@@ -41,6 +41,13 @@ class MicrophoneTest {
         assertEquals(listOf(10, 20, 30), due)
     }
 
+    @Test fun aCallFlushesEarlierAudioOnceAndRecordingContinuesAfterIt() {
+        val unsaved = Unsaved()
+        val second = Microphone.SAMPLE_RATE * 2
+        val flushes = (1..22).filter { unsaved.due(second, silent = it in 3..5 || it in 12..14) }
+        assertEquals(listOf(3, 12, 22), flushes)
+    }
+
     @Test fun loudnessReadsSignedSamples() {
         assertEquals(0f, Microphone.loudness(pcm(0, 0, 0), 6), 0f)
         assertEquals(0f, Microphone.loudness(ByteArray(0), 0), 0f)
