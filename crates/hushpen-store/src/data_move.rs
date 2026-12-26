@@ -66,8 +66,12 @@ pub fn move_data_watched(
     progress.total.store(bytes, Ordering::Relaxed);
     match copy_verify_point(&current, &target, &default, progress) {
         Ok(report) => {
+            // The verified copy is in use from here on. Pointing back at a folder that is partly
+            // deleted would lose what is gone from it.
             #[cfg(not(target_os = "windows"))]
-            clear_old(&current, &default)?;
+            if let Err(error) = clear_old(&current, &default) {
+                log::warn!("DATA_MOVE_LEFTOVER {error}");
+            }
             Ok(report)
         }
         Err(error) => {
@@ -433,8 +437,6 @@ fn clear_old(current: &Path, default: &Path) -> Result<()> {
             false => fs::remove_file(&path),
         };
         if let Err(error) = outcome {
-            #[cfg(not(target_os = "windows"))]
-            restore_pointer(current, default);
             return Err(failed(&path, "could not clear the old folder", error));
         }
     }
@@ -442,20 +444,6 @@ fn clear_old(current: &Path, default: &Path) -> Result<()> {
     fs::remove_file(current.join(MARKER_NAME))
         .map_err(|error| failed(current, "could not remove the old marker", error))?;
     Ok(())
-}
-
-/// A delete failure after the pointer moved puts the pointer back, so the
-/// data is duplicated instead of stranded.
-#[cfg(not(target_os = "windows"))]
-fn restore_pointer(current: &Path, default: &Path) {
-    let result = match current == default {
-        // The old folder is the default, so nothing pointed away before.
-        true => data_dir::write_location(default, None),
-        false => data_dir::write_location(default, Some(current)),
-    };
-    if let Err(error) = result {
-        log::error!("could not restore the data folder pointer: {error}");
-    }
 }
 
 fn failed(path: &Path, step: &str, error: impl std::fmt::Display) -> Error {
