@@ -39,8 +39,9 @@ final class GifSearchTests: XCTestCase {
         let service = try search()
         defer { service.close() }
         for announced in [true, false] {
+            // Without a type, or with image/gif, iOS holds the header back until it has seen some of the body.
             Service.answer = announced
-                ? (200, ["Content-Length": String(most + 1)], Data())
+                ? (200, ["Content-Length": String(most + 1), "Content-Type": "image/webp"], Data())
                 : (200, [:], Data(repeating: 1, count: most + 1))
             do {
                 _ = try await service.picture(file, most: most)

@@ -403,11 +403,15 @@ final class AppTests: XCTestCase {
             mic.failed = { _ in events.append("fail"); tap.end() }
             mic.lost = { events.append("lost") }
             if duration > 0 {
+                // Short buffers as from a microphone: the converter keeps back the end of one that is longer than 4,096 frames.
+                func half() throws {
+                    for _ in 0..<Int((duration / 0.1).rounded()) { tap.receive(try tone(rate: 16_000, channels: 1, seconds: 0.05)) }
+                }
                 try tap.begin(url: folder.appendingPathComponent("\(expected).wav"), longest: 60)
-                tap.receive(try tone(rate: 16_000, channels: 1, seconds: duration / 2))
+                try half()
                 mic.restoreInput {}
                 XCTAssertTrue(tap.recording)
-                tap.receive(try tone(rate: 16_000, channels: 1, seconds: duration / 2))
+                try half()
                 XCTAssertEqual(tap.seconds, duration, accuracy: 0.001)
             }
             mic.restoreInput { throw CocoaError(.fileReadUnknown) }
