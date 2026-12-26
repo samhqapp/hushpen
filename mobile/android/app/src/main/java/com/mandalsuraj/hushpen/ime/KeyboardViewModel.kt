@@ -191,6 +191,7 @@ class KeyboardViewModel(
     fun openInput(canDictate: Boolean, deliver: (String) -> Boolean) {
         closeInput()
         insert = deliver
+        gifs.opened()
         autoShifted = false
         symbolTyped = false
         searching = false

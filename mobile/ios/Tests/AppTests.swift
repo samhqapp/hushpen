@@ -378,4 +378,45 @@ final class AppTests: XCTestCase {
         microphone.release()
         XCTAssertFalse(microphone.isOpen)
     }
+
+    func testOnlyAnInterruptionThatPausedTheTakeMayResumeItOnce() {
+        var call = RecordingInterruption()
+        XCTAssertFalse(call.began(active: false))
+        XCTAssertFalse(call.ended(shouldResume: true))
+        XCTAssertTrue(call.began(active: true))
+        XCTAssertTrue(call.ended(shouldResume: true))
+        XCTAssertFalse(call.ended(shouldResume: true))
+        XCTAssertTrue(call.began(active: true))
+        XCTAssertFalse(call.ended(shouldResume: false))
+        XCTAssertFalse(call.ended(shouldResume: true))
+        XCTAssertTrue(call.began(active: true))
+        call.reset()
+        XCTAssertFalse(call.ended(shouldResume: true))
+    }
+
+    func testFailedReconnectClassifiesTheOpenTakeExactlyOnce() throws {
+        for (duration, expected) in [(0.6, "finish"), (0.5, "fail"), (0.0, "lost")] {
+            let tap = MicrophoneTap()
+            let mic = Microphone(tap: tap)
+            var events: [String] = []
+            mic.finished = { events.append("finish"); tap.end() }
+            mic.failed = { _ in events.append("fail"); tap.end() }
+            mic.lost = { events.append("lost") }
+            if duration > 0 {
+                // Short buffers as from a microphone: the converter keeps back the end of one that is longer than 4,096 frames.
+                func half() throws {
+                    for _ in 0..<Int((duration / 0.1).rounded()) { tap.receive(try tone(rate: 16_000, channels: 1, seconds: 0.05)) }
+                }
+                try tap.begin(url: folder.appendingPathComponent("\(expected).wav"), longest: 60)
+                try half()
+                mic.restoreInput {}
+                XCTAssertTrue(tap.recording)
+                try half()
+                XCTAssertEqual(tap.seconds, duration, accuracy: 0.001)
+            }
+            mic.restoreInput { throw CocoaError(.fileReadUnknown) }
+            mic.beat()
+            XCTAssertEqual(events, [expected])
+        }
+    }
 }

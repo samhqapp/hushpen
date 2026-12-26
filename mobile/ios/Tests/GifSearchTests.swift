@@ -15,6 +15,14 @@ final class GifSearchTests: XCTestCase {
             Self.seen.append(request)
             let (status, headers, body) = Self.answer
             client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: headers)!, cacheStoragePolicy: .notAllowed)
+            if request.url?.lastPathComponent == "held" {
+                // No EOF. Only the header or the extra byte can end this request.
+                if !body.isEmpty {
+                    client?.urlProtocol(self, didLoad: body.dropLast())
+                    client?.urlProtocol(self, didLoad: body.suffix(1))
+                }
+                return
+            }
             client?.urlProtocol(self, didLoad: body)
             client?.urlProtocolDidFinishLoading(self)
         }
@@ -24,6 +32,55 @@ final class GifSearchTests: XCTestCase {
     override func setUp() { Service.seen = [] }
 
     private func search() throws -> GifSearch { try XCTUnwrap(GifSearch(key: Self.key, protocols: [Service.self])) }
+
+    func testOversizeIsRejectedBeforeEOF() async throws {
+        let file = try XCTUnwrap(URL(string: "https://static.klipy.com/held"))
+        let most = GifSearch.previewBytes
+        let service = try search()
+        defer { service.close() }
+        for announced in [true, false] {
+            // Without a type, or with image/gif, iOS holds the header back until it has seen some of the body.
+            Service.answer = announced
+                ? (200, ["Content-Length": String(most + 1), "Content-Type": "image/webp"], Data())
+                : (200, [:], Data(repeating: 1, count: most + 1))
+            do {
+                _ = try await service.picture(file, most: most)
+                XCTFail("An oversized response must be cancelled without waiting for EOF")
+            } catch { XCTAssertEqual(error as? GifError, .failed) }
+        }
+    }
+
+    @MainActor
+    func testOnlyNewestCopyPublishesAndForgetRejectsALatePreview() async throws {
+        let pictures = GifPictures()
+        let (starts, ready) = AsyncStream.makeStream(of: CheckedContinuation<Data, Never>.self)
+        var pending = starts.makeAsyncIterator()
+        var published: [Data] = []
+        let first = Task {
+            await pictures.copy {
+                await withCheckedContinuation { ready.yield($0) }
+            } publish: { _ in XCTFail("The older tap published") }
+        }
+        let old = await pending.next()
+        await pictures.copy { Data([2]) } publish: { result in
+            if let data = try? result.get() { published.append(data) }
+        }
+        old?.resume(returning: Data([1]))
+        await first.value
+        XCTAssertEqual(published, [Data([2])])
+
+        let url = try XCTUnwrap(URL(string: "https://static.klipy.com/preview"))
+        let late = Task {
+            await pictures.preview(url) { await withCheckedContinuation { ready.yield($0) } }
+        }
+        let preview = await pending.next()
+        pictures.forget()
+        preview?.resume(returning: Data([3]))
+        let forgotten = await late.value
+        XCTAssertNil(forgotten)
+        let fresh = await pictures.preview(url) { Data([4]) }
+        XCTAssertEqual(fresh, Data([4]))
+    }
 
     private func entry(_ name: String, _ size: Int) -> [String: Any] { ["url": "https://static.klipy.com/\(name)", "width": 220, "height": 110, "size": size] }
 

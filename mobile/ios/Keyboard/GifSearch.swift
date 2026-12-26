@@ -89,19 +89,31 @@ struct GifSearch: Sendable {
 
     private func load(_ url: URL, most: Int) async throws -> Data {
         guard Self.allowed(url) else { throw GifError.failed }
-        let data: Data, response: URLResponse
         do {
-            (data, response) = try await session.data(from: url, delegate: SameService())
+            let (bytes, response) = try await session.bytes(from: url, delegate: SameService())
+            let task = bytes.task
+            defer { task.cancel() }
+            guard let http = response as? HTTPURLResponse, response.expectedContentLength <= Int64(most) else {
+                throw GifError.failed
+            }
+            switch http.statusCode {
+            case 200..<300: break
+            // The key is part of the address, so KLIPY answers 404 to a wrong one.
+            case 401, 403, 404: throw GifError.refused
+            case 429: throw GifError.busy(seconds: min(max(http.value(forHTTPHeaderField: "Retry-After").flatMap(Int.init) ?? 60, 1), 3600))
+            default: throw GifError.failed
+            }
+            return try await withTaskCancellationHandler {
+                var data = Data()
+                for try await byte in bytes {
+                    guard data.count < most else { throw GifError.failed }
+                    data.append(byte)
+                }
+                try Task.checkCancellation()
+                return data
+            } onCancel: { task.cancel() }
         } catch let error as URLError where error.code != .cancelled {
             throw GifError.unreachable
-        }
-        guard let http = response as? HTTPURLResponse, data.count <= most else { throw GifError.failed }
-        switch http.statusCode {
-        case 200..<300: return data
-        // The key is part of the address, so KLIPY answers 404 to a wrong one.
-        case 401, 403, 404: throw GifError.refused
-        case 429: throw GifError.busy(seconds: min(max(http.value(forHTTPHeaderField: "Retry-After").flatMap(Int.init) ?? 60, 1), 3600))
-        default: throw GifError.failed
         }
     }
 
@@ -144,5 +156,66 @@ struct GifSearch: Sendable {
 
     static func isPicture(_ data: Data) -> Bool {
         data.starts(with: Array("GIF8".utf8)) || (data.starts(with: Array("RIFF".utf8)) && data.dropFirst(8).starts(with: Array("WEBP".utf8)))
+    }
+}
+
+/// Own the in-flight pictures as well as the cache. A cancelled request can still return bytes.
+@MainActor
+final class GifPictures {
+    private let cache = NSCache<NSURL, NSData>()
+    private var previews: [UUID: Task<Data, Error>] = [:]
+    private var generation = UUID()
+    private var copyTask: Task<Data, Error>?
+    private var copyID: UUID?
+
+    init() { cache.totalCostLimit = 6 * 1024 * 1024 }
+
+    func preview(_ url: URL, load: @escaping @MainActor () async throws -> Data) async -> Data? {
+        let lifetime = generation
+        while previews.count >= 4, let active = previews.values.first {
+            _ = await active.result
+            guard !Task.isCancelled, lifetime == generation else { return nil }
+        }
+        guard !Task.isCancelled else { return nil }
+        if let kept = cache.object(forKey: url as NSURL) { return kept as Data }
+        let id = UUID()
+        let task = Task {
+            defer { previews[id] = nil }
+            try Task.checkCancellation()
+            return try await load()
+        }
+        previews[id] = task
+        let data = await withTaskCancellationHandler {
+            try? await task.value
+        } onCancel: { task.cancel() }
+        guard let data, !Task.isCancelled, lifetime == generation else { return nil }
+        cache.setObject(data as NSData, forKey: url as NSURL, cost: data.count)
+        return data
+    }
+
+    func copy(load: @escaping @MainActor () async throws -> Data, publish: (Result<Data, Error>) -> Void) async {
+        guard !Task.isCancelled else { return }
+        copyTask?.cancel()
+        let id = UUID()
+        copyID = id
+        let task = Task { try Task.checkCancellation(); return try await load() }
+        copyTask = task
+        let result = await withTaskCancellationHandler {
+            await task.result
+        } onCancel: { task.cancel() }
+        guard copyID == id else { return }
+        copyTask = nil
+        copyID = nil
+        if !Task.isCancelled { publish(result) }
+    }
+
+    func forget() {
+        generation = UUID()
+        copyID = nil
+        copyTask?.cancel()
+        copyTask = nil
+        for task in previews.values { task.cancel() }
+        previews.removeAll()
+        cache.removeAllObjects()
     }
 }
