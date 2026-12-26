@@ -6,6 +6,7 @@
 //! up once, and stays quiet for a while after it.
 
 mod detector;
+pub mod notes;
 pub mod pipewire;
 mod prompt;
 pub mod script;
@@ -273,8 +274,7 @@ fn call_in(title: &str, playing: bool) -> Option<App> {
         Some(App::Meet)
     } else if component("microsoft teams") && (playing || title.contains("meeting")) {
         Some(App::Teams)
-    } else if title == "zoom meeting"
-        || component("zoom meeting")
+    } else if component("zoom meeting")
         || (playing && (component("zoom workplace") || component("zoom")))
     {
         Some(App::Zoom)
