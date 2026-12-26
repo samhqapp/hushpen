@@ -149,9 +149,8 @@ private struct KeyView: View, Equatable {
         case .undo: icon("arrow.uturn.backward")
         case .redo: icon("arrow.uturn.forward")
         case .dismiss: icon("keyboard.chevron.compact.down")
-        // Apple's iPad leaves its space bar empty.
-        case .space: if !metrics.isPad { word("space") }
-        case .character: EmptyView()
+        // Apple leaves its space bar empty.
+        case .space, .character: EmptyView()
         }
     }
 

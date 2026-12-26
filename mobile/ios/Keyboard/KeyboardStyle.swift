@@ -17,14 +17,14 @@ extension Color {
 enum Palette {
     /// Behind the keys, where iOS paints nothing itself.
     static let ground = Color(light: 0xE1E2E8, dark: 0x212121)
-    static let key = Color(light: 0xFFFFFF, dark: 0x464646)
+    static let key = Color(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.88, darkAlpha: 0.16)
     /// A letter under a finger. An iPhone also shows it bigger over the key, an iPad does not.
-    static let keyPressed = Color(light: 0xDDDDDD, dark: 0x696969)
-    static let padPressed = Color(light: 0xE7E8EC, dark: 0x303031)
+    static let keyPressed = Color(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.02, darkAlpha: 0.32)
+    static let padPressed = Color(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.2, darkAlpha: 0.07)
     /// Space, delete, return, shift and 123 under a finger.
-    static let functionPressed = Color(light: 0xC4C5C9, dark: 0x838383)
+    static let functionPressed = Color(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.13, darkAlpha: 0.44)
     /// Every key while the space bar works as a trackpad.
-    static let ghost = Color(light: 0xF1F2F6, dark: 0x38383A)
+    static let ghost = Color(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.55, darkAlpha: 0.1)
     static let label = Color(light: 0x000000, dark: 0xFFFFFF)
     static let sign = Color(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.4, darkAlpha: 0.45)
     static let keyShadow = Color(light: 0x000000, dark: 0x000000, lightAlpha: 0.1, darkAlpha: 0.25)
