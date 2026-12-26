@@ -180,6 +180,10 @@ private fun Keyboard(
     val height = metrics.areaHeight(if (prefs.numberRow) 5 else 4)
     // Android's own row under the keys, with its hide and switch buttons, counts as a tappable element.
     val systemBars = WindowInsets.navigationBars.union(WindowInsets.tappableElement).union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+    // Android can tell about that row only while it already lays the window out. The window then misses that the board has grown,
+    // stays too low for it, and the row covers the keys. So it is asked to measure again after that.
+    val under = systemBars.getBottom(LocalDensity.current)
+    LaunchedEffect(view, under) { view.requestLayout() }
     val wide = screen.screenWidthDp.dp * (if (prefs.oneHanded == OneHanded.Off) 1f else KeyMetrics.OneHandedWidth) >= KeyMetrics.Columns
     val most = screen.screenHeightDp.dp * KeyMetrics.TallestBoard - KeyMetrics.HandleHeight - metrics.barHeight
     val tall = maxOf(height, minOf(if (wide) KeyMetrics.ColumnsHeight else height + KeyMetrics.PanelRoom, most))

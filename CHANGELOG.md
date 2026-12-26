@@ -91,6 +91,8 @@
 - The iPhone app loads the speech model while you talk, so the text comes sooner.
 - A dictation on Android keeps going when the app restarts its text field, and
   dictated text gets a space before and after it.
+- The Android keyboard no longer opens too low for its keys, with the bottom row
+  under Android's own buttons, when it is opened for the first time.
 - The Android keyboard says when another app uses the microphone and no sound
   arrives.
 - Android Settings has a dictation language with your recent choices, cleanup
