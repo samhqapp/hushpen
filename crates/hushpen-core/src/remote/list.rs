@@ -48,6 +48,17 @@ pub fn remote_hosts(
     {
         merge(&mut hosts, host);
     }
+    // The setup controls are keyed by name. Keep SSH aliases intact when two
+    // different machines have the same display name.
+    let mut names: std::collections::BTreeSet<_> = hosts
+        .iter()
+        .filter_map(|host| host.ssh_alias.clone())
+        .collect();
+    for host in &mut hosts {
+        if host.ssh_alias.is_none() && !names.insert(host.name.clone()) {
+            host.name = format!("{} ({})", host.name, host.address);
+        }
+    }
     Ok(hosts)
 }
 
@@ -104,7 +115,9 @@ pub fn ssh_hosts(config: &str) -> Vec<RemoteHost> {
                 address: address.clone(),
                 ssh_alias: Some(alias.clone()),
                 tailscale_address: None,
-                identities: vec![identity(&alias), identity(&address)],
+                // With an explicit HostName the alias is only a local label. Another
+                // peer can legitimately have that label as its DNS name.
+                identities: vec![identity(&address)],
             },
         );
     }
@@ -312,6 +325,20 @@ Host standalone
             hosts.iter().filter(|host| host.name == "storage").count(),
             1
         );
+    }
+
+    #[test]
+    fn an_ssh_alias_only_matches_its_configured_destination() {
+        let hosts = remote_hosts("Host work\nHostName 100.80.0.2", TAILSCALE).unwrap();
+        assert_eq!(hosts.len(), 3);
+        let ssh = hosts.iter().find(|host| host.ssh_alias.is_some()).unwrap();
+        assert_eq!(ssh.ssh_alias.as_deref(), Some("work"));
+        assert_eq!(ssh.tailscale_address.as_deref(), Some("100.80.0.2"));
+        assert!(hosts.iter().any(|host| {
+            host.ssh_alias.is_none()
+                && host.name != ssh.name
+                && host.tailscale_address.as_deref() == Some("100.80.0.1")
+        }));
     }
 
     #[test]
