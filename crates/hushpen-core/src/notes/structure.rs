@@ -196,13 +196,19 @@ fn item_text(text: &str) -> Option<String> {
     Some(first.to_uppercase().chain(chars).collect())
 }
 
-fn add_tag(tags: &mut Vec<String>, word: &str) {
+/// True when the tag is present after this call, including a repeated tag.
+fn add_tag(tags: &mut Vec<String>, word: &str) -> bool {
     let tag: String = word
         .trim_matches(|c: char| !c.is_alphanumeric())
         .to_lowercase();
-    if !tag.is_empty() && tags.len() < MAX_TAGS && !tags.contains(&tag) {
-        tags.push(tag);
+    if tags.contains(&tag) {
+        return true;
     }
+    if tag.is_empty() || tags.len() == MAX_TAGS {
+        return false;
+    }
+    tags.push(tag);
+    true
 }
 
 /// Written tags (`#work`) stay in the text. A spoken list at the end ("Tags: work, budget" or
@@ -221,8 +227,11 @@ fn take_tags(text: &str) -> (String, Vec<String>) {
     if let Some(last) = sentences(text).last().copied()
         && let Some(list) = tag_list(last)
     {
-        for tag in list {
-            add_tag(&mut tags, &tag);
+        // Only remove the instruction if the whole list fits alongside the written tags.
+        let written = tags.len();
+        if list.len() > MAX_TAGS || !list.iter().all(|tag| add_tag(&mut tags, tag)) {
+            tags.truncate(written);
+            return (body, tags);
         }
         // `last` is a slice of `text`, near its end.
         let start = text.rfind(last).unwrap_or(text.len());
@@ -384,6 +393,26 @@ mod tests {
             (draft.body.as_str(), draft.tags.len()),
             ("Rent goes up in May.", 2)
         );
+    }
+
+    #[test]
+    fn a_spoken_tag_list_that_does_not_fit_stays_in_the_note() {
+        let list = "a, b, c, d, e, f, g, h, i, j, k, l";
+        let full = note(&format!("Rent. Tags: {list}."));
+        assert_eq!(full.tags.len(), MAX_TAGS);
+        assert_eq!(full.body, "Rent.");
+        let too_many = format!("Rent. Tags: {list}, m.");
+        let draft = note(&too_many);
+        assert_eq!(draft.body, too_many);
+        assert!(draft.tags.is_empty());
+
+        let mixed = format!("Rent #home. Tags: {list}.");
+        let draft = note(&mixed);
+        assert_eq!(draft.body, mixed);
+        assert_eq!(draft.tags, ["home"]);
+        let repeated = note(&format!("Rent #a. Tags: {list}."));
+        assert_eq!(repeated.body, "Rent #a.");
+        assert_eq!(repeated.tags.len(), MAX_TAGS);
     }
 
     #[test]
