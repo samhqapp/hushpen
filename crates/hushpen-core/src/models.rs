@@ -1,7 +1,7 @@
 //! Model download, verification, and default-choice rules. File work stays with the caller.
 
 use crate::catalog::ModelKind;
-use crate::error::{DOWNLOAD_FAILED, MODEL_HASH_MISMATCH, MODEL_HOST_BLOCKED};
+use crate::error::{DOWNLOAD_FAILED, MODEL_HASH_MISMATCH, MODEL_HOST_BLOCKED, MODEL_OPEN_FAILED};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,7 +213,12 @@ impl Downloads {
             Completion::Cancelled => finished.state = Some(ModelState::NotDownloaded),
             Completion::Failed(code) => {
                 finished.state = Some(ModelState::NotDownloaded);
-                if updating && !matches!(code, MODEL_HASH_MISMATCH | MODEL_HOST_BLOCKED) {
+                if updating
+                    && !matches!(
+                        code,
+                        MODEL_HASH_MISMATCH | MODEL_HOST_BLOCKED | MODEL_OPEN_FAILED
+                    )
+                {
                     self.stopped_updates.insert(id.to_owned());
                 } else {
                     finished.notice = Some(notice_for_failure(code, name));
@@ -285,12 +290,14 @@ fn notice_for_failure(code: &'static str, name: &str) -> Notice {
         MODEL_HOST_BLOCKED => {
             "The download was refused because it did not come from an approved host.".to_owned()
         }
+        MODEL_OPEN_FAILED => format!("Hushpen could not load the update for {name}. Try again."),
         _ => format!("The download of {name} stopped. Try again to continue it."),
     };
     Notice {
         code: match code {
             MODEL_HASH_MISMATCH => MODEL_HASH_MISMATCH,
             MODEL_HOST_BLOCKED => MODEL_HOST_BLOCKED,
+            MODEL_OPEN_FAILED => MODEL_OPEN_FAILED,
             _ => DOWNLOAD_FAILED,
         },
         message,
@@ -358,6 +365,23 @@ mod tests {
             .unwrap();
         assert_eq!(done.notice.unwrap().code, MODEL_HASH_MISMATCH);
         assert!(downloads.retry_updates().is_empty());
+    }
+
+    #[test]
+    fn a_model_that_failed_to_load_requires_a_manual_retry() {
+        let mut downloads = Downloads::default();
+        downloads.started("voice", 1, 100);
+        let done = downloads
+            .finished(
+                "voice",
+                1,
+                Completion::Failed(MODEL_OPEN_FAILED),
+                true,
+                "Voice",
+            )
+            .unwrap();
+        assert_eq!(done.notice.unwrap().code, MODEL_OPEN_FAILED);
+        assert!(!done.load && downloads.retry_updates().is_empty());
     }
 
     #[test]
