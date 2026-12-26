@@ -84,10 +84,12 @@ pub(crate) fn chunks(text: &str) -> Vec<&str> {
 /// Splits prepared text into chunks of whole sentences. The first chunk is short and the
 /// budget grows by half for each next one, up to `most`, so the next chunk is made while the
 /// ones before it play. A sentence longer than a chunk is cut after a clause.
+/// A character wider than `most` bytes gets a chunk of its own, even when `most` is zero.
 pub fn chunks_within(text: &str, most: usize) -> Vec<&str> {
     let mut chunks = Vec::new();
     let (mut start, mut end) = (0, 0);
-    let mut budget = FIRST_CHUNK_BYTES;
+    let most = most.max(1);
+    let mut budget = FIRST_CHUNK_BYTES.min(most);
     for (offset, sentence) in text.split_sentence_bound_indices() {
         let sentence_end = offset + sentence.len();
         if sentence_end - start > budget && end > start {
@@ -96,11 +98,16 @@ pub fn chunks_within(text: &str, most: usize) -> Vec<&str> {
             start = end;
         }
         end = sentence_end;
-        while end - start > budget {
-            let cut = clause_cut(&text[start..end], budget, most);
+        let content_end = offset + sentence.trim_end().len();
+        while content_end - start > budget {
+            let cut = clause_cut(&text[start..content_end], budget, most);
             push_trimmed(&mut chunks, &text[start..start + cut]);
             budget = (budget * 3 / 2).min(most);
-            start += cut;
+            // A separator left at the cut should not cost the next word part of its budget.
+            start = content_end - text[start + cut..content_end].trim_start().len();
+        }
+        if start == content_end {
+            start = end;
         }
     }
     push_trimmed(&mut chunks, &text[start..end]);
@@ -120,17 +127,20 @@ fn push_trimmed<'a>(chunks: &mut Vec<&'a str>, chunk: &'a str) {
 /// within the budget, or inside a word when there is none.
 fn clause_cut(sentence: &str, budget: usize, most: usize) -> usize {
     let stretch = (budget * 3 / 2).min(most);
-    if sentence.trim_end().len() <= stretch {
+    if sentence.len() <= stretch {
         return sentence.len();
     }
     let limit = sentence.floor_char_boundary(budget);
+    if limit == 0 {
+        return sentence.ceil_char_boundary(1);
+    }
     let marks: Vec<usize> = sentence
         .char_indices()
+        .take_while(|&(at, _)| at < stretch)
         .filter(|&(at, mark)| {
             CLAUSE_MARKS.contains(&mark) && sentence[at + 1..].starts_with(char::is_whitespace)
         })
         .map(|(at, _)| at + 1)
-        .take_while(|&cut| cut <= stretch)
         .collect();
     let within = marks.iter().rev().find(|&&cut| cut <= limit);
     if let Some(&cut) = within.or(marks.first()) {
@@ -285,6 +295,22 @@ mod tests {
             read_text_file(&missing).unwrap_err().code,
             SPEECH_TEXT_UNREADABLE
         );
+    }
+
+    #[test]
+    fn small_limits_apply_from_the_first_chunk_and_never_split_utf8() {
+        assert_eq!(chunks_within("abcd efgh", 4), ["abcd", "efgh"]);
+        assert_eq!(chunks_within("ABCDE. Next", 4), ["ABCD", "E.", "Next"]);
+        let text = "aé界🦀".repeat(12);
+        for limit in 0..=3 {
+            let parts = chunks_within(&text, limit);
+            assert_eq!(parts.concat(), text);
+            assert!(
+                parts
+                    .iter()
+                    .all(|part| part.len() <= limit || part.chars().count() == 1)
+            );
+        }
     }
 
     #[test]
