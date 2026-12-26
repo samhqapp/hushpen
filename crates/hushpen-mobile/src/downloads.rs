@@ -27,11 +27,6 @@ pub(crate) fn ready(dir: &Path, files: &[ModelFile]) -> bool {
     })
 }
 
-/// The bytes a download still writes: it goes on from the partial file of an earlier try.
-pub(crate) fn bytes_left(partial: &Path, bytes: u64) -> u64 {
-    bytes - std::fs::metadata(partial).map_or(0, |meta| meta.len().min(bytes))
-}
-
 impl Downloads {
     pub(crate) fn running(&self) -> bool {
         self.busy.load(Ordering::Acquire)
@@ -83,15 +78,8 @@ impl Downloads {
             })
             .collect();
         let needed: u64 = missing.iter().map(|file| file.bytes).sum();
-        let partial = |file: &ModelFile| {
-            partials.join(format!("{id}-{}.download", file.file.replace('/', "_")))
-        };
-        let left: u64 = missing
-            .iter()
-            .map(|file| bytes_left(&partial(file), file.bytes))
-            .sum();
         let free = model_files::free_bytes(data).map_err(MobileError::failed)?;
-        if !model_files::has_room(free, left) {
+        if !model_files::has_room(free, needed) {
             return Err(MobileError::coded(hushpen_core::error::MODEL_NO_SPACE, ""));
         }
         let mut before = total - needed;
@@ -105,7 +93,8 @@ impl Downloads {
                         url: file.url.clone(),
                         bytes: file.bytes,
                         sha256: file.sha256.clone(),
-                        partial: partial(file),
+                        partial: partials
+                            .join(format!("{id}-{}.download", file.file.replace('/', "_"))),
                         dest: dir.join(&file.file),
                     },
                     &self.cancel,
@@ -127,20 +116,5 @@ impl Downloads {
             before += file.bytes;
         }
         Ok(true)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_partial_file_counts_toward_the_space_a_download_needs() {
-        let folder = tempfile::tempdir().unwrap();
-        let partial = folder.path().join("a.download");
-        assert_eq!(bytes_left(&partial, 100), 100);
-        std::fs::write(&partial, [0; 60]).unwrap();
-        assert_eq!(bytes_left(&partial, 100), 40);
-        assert_eq!(bytes_left(&partial, 50), 0);
     }
 }
