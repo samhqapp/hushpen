@@ -153,13 +153,14 @@ impl AboutWindow {
 impl Render for AboutWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
-        let (build, status, can_check, animates) = {
+        let (build, status, can_check, animates, notice) = {
             let me = self.about.read(cx);
             (
                 me.build(),
                 me.update_status(cx),
                 me.can_check_for_updates(cx),
                 me.animates(),
+                me.notice.clone(),
             )
         };
         let breathes = animates && motion::animates(cx) && window.is_window_active();
@@ -260,16 +261,25 @@ impl Render for AboutWindow {
                     )),
             )
             .child(div().flex_1())
-            .child(
-                panel::line(
+            .child(match notice {
+                // The window has no room for another line, so a failure takes the last one.
+                Some(notice) => ui::tooltip_if_cut(
+                    panel::line(hook::id("aboutWindow", "notice"), notice.clone(), SECONDARY)
+                        .px(px(space::LG))
+                        .mb(px(metrics::FOOTER_BOTTOM)),
+                    notice,
+                )
+                .into_any_element(),
+                None => panel::line(
                     hook::id("aboutWindow", "copyright"),
                     super::COPYRIGHT.to_owned(),
                     SECONDARY,
                 )
                 .px(px(space::LG))
                 .mb(px(metrics::FOOTER_BOTTOM))
-                .text_color(palette.label_secondary),
-            )
+                .text_color(palette.label_secondary)
+                .into_any_element(),
+            })
     }
 }
 

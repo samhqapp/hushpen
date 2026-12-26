@@ -403,6 +403,13 @@ impl AudioFrames {
     ) -> Result<(), FrameError> {
         let bytes = &mut self.0;
         bytes.clear();
+        if sample_rate == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "audio sample rate must be positive",
+            )
+            .into());
+        }
         if samples.len() > MAX_AUDIO_SAMPLES {
             return Err(FrameError::TooLarge((samples.len() * 4) as u64));
         }
@@ -454,19 +461,22 @@ pub fn read_event<R: Read>(reader: &mut R) -> Result<Option<TtsEvent>, ReadError
         }
         None => return Err(ReadError::Frame(FrameError::Truncated)),
     };
-    if audio.payload.len() as u64 != count.saturating_mul(4) {
+    if audio.payload.len() != count * 4 {
         return Err(ReadError::Decode(DecodeError::Invalid(format!(
             "an audio frame of {} bytes does not hold {count} samples",
             audio.payload.len()
         ))));
     }
-    let samples = audio
-        .payload
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|bytes| f32::from_le_bytes(*bytes))
-        .collect();
+    let mut samples = Vec::with_capacity(count);
+    for bytes in audio.payload.as_chunks::<4>().0 {
+        let sample = f32::from_le_bytes(*bytes);
+        if !sample.is_finite() {
+            return Err(ReadError::Decode(DecodeError::Invalid(
+                "audio samples must be finite".into(),
+            )));
+        }
+        samples.push(sample);
+    }
     Ok(Some(TtsEvent::Audio {
         job,
         sample_rate,
@@ -475,12 +485,19 @@ pub fn read_event<R: Read>(reader: &mut R) -> Result<Option<TtsEvent>, ReadError
 }
 
 /// The job, the rate, and the sample count of an `audio` event.
-fn audio_head(fields: &Fields<'_>) -> Result<(u64, u32, u64), DecodeError> {
-    Ok((
-        fields.u64("job")?,
-        fields.u32("sample_rate")?,
-        fields.u64("samples")?,
-    ))
+fn audio_head(fields: &Fields<'_>) -> Result<(u64, u32, usize), DecodeError> {
+    let job = fields.u64("job")?;
+    let sample_rate = fields.u32("sample_rate")?;
+    if sample_rate == 0 {
+        return Err(Fields::wrong("sample_rate", "a positive sample rate"));
+    }
+    let count = fields.u64("samples")?;
+    if count > MAX_AUDIO_SAMPLES as u64 {
+        return Err(DecodeError::Invalid(format!(
+            "an audio event can hold at most {MAX_AUDIO_SAMPLES} samples"
+        )));
+    }
+    Ok((job, sample_rate, count as usize))
 }
 
 #[cfg(test)]
@@ -695,6 +712,48 @@ mod tests {
             samples: vec![0.5; MAX_AUDIO_SAMPLES],
         };
         assert_eq!(through_the_pipe(std::slice::from_ref(&largest)), [largest]);
+    }
+
+    #[test]
+    fn invalid_audio_headers_are_refused_before_reading_the_payload() {
+        for (rate, count) in [
+            (0, 1),
+            (24_000, MAX_AUDIO_SAMPLES as u64 + 1),
+            (24_000, u64::MAX),
+        ] {
+            let mut bytes = Vec::new();
+            write_json(
+                &mut bytes,
+                &json!({"type": "audio", "job": 1, "sample_rate": rate, "samples": count}),
+            )
+            .unwrap();
+            assert!(matches!(
+                read_event(&mut &bytes[..]),
+                Err(ReadError::Decode(DecodeError::Invalid(_)))
+            ));
+        }
+        let mut frames = AudioFrames::default();
+        frames.encode(1, 24_000, &[0.0]).unwrap();
+        assert!(frames.encode(2, 0, &[0.0]).is_err());
+        assert!(frames.0.is_empty());
+    }
+
+    #[test]
+    fn non_finite_audio_is_rejected_without_losing_the_next_event() {
+        for sample in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut bytes = Vec::new();
+            let mut frames = AudioFrames::default();
+            frames.encode(1, 24_000, &[0.0, sample]).unwrap();
+            frames.write_to(&mut bytes).unwrap();
+            let cancelled = TtsEvent::Cancelled { job: 1 };
+            write_event(&mut bytes, &cancelled).unwrap();
+            let mut reader = &bytes[..];
+            assert!(matches!(
+                read_event(&mut reader),
+                Err(ReadError::Decode(DecodeError::Invalid(_)))
+            ));
+            assert_eq!(read_event(&mut reader).unwrap(), Some(cancelled));
+        }
     }
 
     #[test]

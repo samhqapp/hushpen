@@ -1,4 +1,5 @@
 name: Release
+run-name: Release ${{ inputs.tag }}
 
 # Manual only. A tag push starts nothing; the owner pushes the tag first, then dispatches this
 # workflow with that tag (D-03).
@@ -35,6 +36,7 @@ jobs:
     steps:
       # Owner rule: at most one release per 7 days. Only a hotfix with a stated reason skips it.
       - name: Check the release cadence
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           HOTFIX: ${{ inputs.hotfix }}
@@ -73,7 +75,7 @@ jobs:
             exit 1
           fi
           base="${TAG#v}"
-          if ! grep -qx "version = \"${base%%-rc.*}\"" Cargo.toml; then
+          if ! grep -Fqx "version = \"${base%%-rc.*}\"" Cargo.toml; then
             echo "::error::tag '$TAG' does not match the version in Cargo.toml"
             exit 1
           fi

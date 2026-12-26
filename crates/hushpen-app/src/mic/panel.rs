@@ -6,7 +6,9 @@ use super::{CaptureState, CaptureUse, Mic};
 use crate::hook;
 use crate::theme::{self, Palette, space};
 use crate::ui::{self, Kind, Notice};
-use gpui_kit::{AnyElement, App, Entity, FocusHandle, ParentElement, Styled, Window, div, px};
+use gpui_kit::{
+    AnyElement, App, Entity, FocusHandle, IntoElement as _, ParentElement, Styled, Window, div, px,
+};
 use hushpen_audio::DEFAULT_ID;
 
 struct Snapshot {
@@ -25,10 +27,32 @@ struct Snapshot {
 }
 
 /// The lines of the row, for the Audio group: `settings.audio.mic`, then the meter and the
-/// notice when they show. `button` is the way out the notice offers.
+/// notice when they show. `button` is the way out the notice offers; a start that failed offers
+/// Try Again.
 pub fn rows(mic: &Entity<Mic>, button: Option<AnyElement>, cx: &mut App) -> Vec<AnyElement> {
     let view = snapshot(mic, cx);
     let palette = theme::palette(cx);
+    let button = button.or_else(|| {
+        let (retry, focus) = {
+            let mic = mic.read(cx);
+            (mic.can_retry(), mic.retry_focus.clone())
+        };
+        let mic = mic.clone();
+        retry.then(|| {
+            ui::button(
+                palette,
+                hook::id("home", "mic.retry"),
+                "Try Again",
+                Kind::Plain,
+                Some(&focus),
+                true,
+                move |_, cx| {
+                    let _ = mic.update(cx, |mic, cx| mic.start(CaptureUse::Test, cx));
+                },
+            )
+            .into_any_element()
+        })
+    });
     let mut rows = vec![header(palette, mic, &view)];
     if view.testing {
         rows.push(ui::meter_row(palette, "home", &view.meter, true));

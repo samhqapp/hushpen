@@ -415,6 +415,12 @@ fn the_about_window_opens_forum_and_support(cx: &mut TestAppContext) {
         *rig.opener.urls.lock().unwrap(),
         [links::FORUM_URL, links::SUPPORT_URL]
     );
+    assert_eq!(label(cx, window, "aboutWindow.notice"), None);
+
+    *rig.opener.fail.lock().unwrap() = true;
+    click(cx, window, "aboutWindow.open.forum");
+    let notice = label(cx, window, "aboutWindow.notice").unwrap();
+    assert!(notice.contains("browser"), "{notice}");
 }
 
 #[gpui_kit::test]

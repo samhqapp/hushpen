@@ -5,6 +5,7 @@
 //! With `heard_as`, the phrase also replaces that spoken text after the cleanup rules ran.
 
 use std::collections::{HashMap, HashSet};
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 /// The prompt never goes over this many estimated tokens.
 pub const PROMPT_TOKEN_CAP: usize = 150;
@@ -25,8 +26,9 @@ pub struct Entry {
 pub(crate) fn words(text: &str) -> Vec<&str> {
     text.split_whitespace()
         .map(|w| {
-            w.trim_matches(['"', '“', '”', '(', ')', ',', '!', '?', ':', ';'])
-                .trim_end_matches('.')
+            let wrapper = |c: char| "\"“”'‘’()[]{},!?:;…。！？，".contains(c);
+            w.trim_start_matches(wrapper)
+                .trim_end_matches(|c| c == '.' || wrapper(c))
         })
         .filter(|w| !w.is_empty())
         .collect()
@@ -35,7 +37,10 @@ pub(crate) fn words(text: &str) -> Vec<&str> {
 /// Suggest a short replacement only when the surrounding words anchor both copies.
 /// The caller must show both phrases for review before saving.
 pub fn correction(original: &str, edited: &str) -> Option<(String, String)> {
-    if original.len().max(edited.len()) > 65536 {
+    if [original, edited]
+        .iter()
+        .any(|s| s.chars().nth(crate::learn::MAX_FIELD_CHARS).is_some())
+    {
         return None;
     }
     let (a, b) = (words(original), words(edited));
@@ -97,12 +102,37 @@ pub fn normalize(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn fold(c: char) -> char {
-    c.to_lowercase().next().unwrap_or(c)
+fn fold(text: &str) -> impl Iterator<Item = char> + '_ {
+    text.nfd()
+        .flat_map(char::to_lowercase)
+        .map(|ch| if ch == 'ς' { 'σ' } else { ch })
 }
 
 fn folded(text: &str) -> String {
-    text.chars().map(fold).collect()
+    fold(text).collect()
+}
+
+// Normalize each base with all its marks so accent order is canonical.
+// The original byte offset keeps replacements out of the middle of a letter.
+fn match_chars(text: &str) -> Vec<(usize, char)> {
+    if text.is_ascii() {
+        return text
+            .char_indices()
+            .map(|(i, c)| (i, c.to_ascii_lowercase()))
+            .collect();
+    }
+    let mut chars = Vec::new();
+    let mut start = 0;
+    for end in text
+        .char_indices()
+        .skip(1)
+        .filter_map(|(i, c)| (!is_combining_mark(c)).then_some(i))
+        .chain([text.len()])
+    {
+        chars.extend(fold(&text[start..end]).map(|c| (start, c)));
+        start = end;
+    }
+    chars
 }
 
 /// Checks a new or edited entry against the others and returns what to store. `editing` is the
@@ -175,7 +205,7 @@ pub fn prompt_for_model(model_id: &str, entries: &[Entry]) -> Option<String> {
 }
 
 fn is_word(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
+    c.is_alphanumeric() || c == '_' || is_combining_mark(c)
 }
 
 struct Pattern {
@@ -186,30 +216,34 @@ struct Pattern {
 
 impl Pattern {
     /// The index after the match at `at`, when the pattern matches there as whole words.
-    fn matches(&self, text: &[char], at: usize) -> Option<usize> {
+    fn matches(&self, text: &[(usize, char)], at: usize) -> Option<usize> {
         let first = *self.heard.first()?;
-        if is_word(first) && at > 0 && is_word(text[at - 1]) {
+        if at > 0 && (text[at].0 == text[at - 1].0 || (is_word(first) && is_word(text[at - 1].1))) {
             return None;
         }
         let mut end = at;
         for &wanted in &self.heard {
             if wanted == ' ' {
                 let start = end;
-                while end < text.len() && text[end].is_whitespace() {
+                while end < text.len() && text[end].1.is_whitespace() {
                     end += 1;
                 }
                 if end == start {
                     return None;
                 }
             } else {
-                if end >= text.len() || fold(text[end]) != wanted {
+                if text.get(end)?.1 != wanted {
                     return None;
                 }
                 end += 1;
             }
         }
         let last = *self.heard.last()?;
-        if is_word(last) && end < text.len() && is_word(text[end]) {
+        if let Some(&(offset, next)) = text.get(end)
+            && (offset == text[end - 1].0
+                || is_combining_mark(next)
+                || (is_word(last) && is_word(next)))
+        {
             return None;
         }
         Some(end)
@@ -218,29 +252,37 @@ impl Pattern {
 
 /// Whether `text` has `phrase` as whole words, ignoring case and the amount of space.
 pub fn contains_phrase(text: &str, phrase: &str) -> bool {
+    contains(&match_chars(text), phrase)
+}
+
+fn contains(chars: &[(usize, char)], phrase: &str) -> bool {
     let pattern = Pattern {
-        heard: normalize(phrase).chars().map(fold).collect(),
+        heard: fold(&normalize(phrase)).collect(),
         write: String::new(),
     };
     if pattern.heard.is_empty() {
         return false;
     }
-    let chars: Vec<char> = text.chars().collect();
-    (0..chars.len()).any(|at| pattern.matches(&chars, at).is_some())
+    (0..chars.len())
+        .any(|at| chars[at].1 == pattern.heard[0] && pattern.matches(chars, at).is_some())
 }
 
 /// The phrases of `entries` that `text` has, in entry order and with repeats left out. A cleanup
 /// model may be told to keep these words, and its answer is checked for them.
 /// After them come the [`hint`]s of the real-word entries whose "heard as" the text has.
 pub fn phrases_in(text: &str, entries: &[Entry]) -> Vec<String> {
+    if entries.is_empty() {
+        return Vec::new();
+    }
+    let chars = match_chars(text);
     let mut seen = HashSet::new();
     let words = entries
         .iter()
         .map(|entry| normalize(&entry.phrase))
-        .filter(|phrase| contains_phrase(text, phrase) && seen.insert(folded(phrase)));
+        .filter(|phrase| contains(&chars, phrase) && seen.insert(folded(phrase)));
     let hints = entries.iter().filter_map(|entry| {
         let heard = normalize(entry.heard_as.as_deref()?);
-        (entry.needs_context && contains_phrase(text, &heard))
+        (entry.needs_context && contains(&chars, &heard))
             .then(|| hint(&heard, &normalize(&entry.phrase)))
     });
     words.collect::<Vec<_>>().into_iter().chain(hints).collect()
@@ -262,8 +304,12 @@ pub fn split_hint(item: &str) -> Option<(&str, &str)> {
 /// The keep items that apply to `text`, a piece of a longer text: its words and the hints whose
 /// "heard as" it has.
 pub fn keep_in(text: &str, keep: &[String]) -> Vec<String> {
+    if keep.is_empty() {
+        return Vec::new();
+    }
+    let chars = match_chars(text);
     keep.iter()
-        .filter(|item| contains_phrase(text, split_hint(item).map_or(item.as_str(), |(h, _)| h)))
+        .filter(|item| contains(&chars, split_hint(item).map_or(item.as_str(), |(h, _)| h)))
         .cloned()
         .collect()
 }
@@ -278,7 +324,7 @@ pub fn apply(text: &str, entries: &[Entry]) -> String {
         .filter_map(|entry| {
             let heard = entry.heard_as.as_deref().map(normalize)?;
             (!heard.is_empty()).then(|| Pattern {
-                heard: heard.chars().map(fold).collect(),
+                heard: fold(&heard).collect(),
                 write: entry.phrase.clone(),
             })
         })
@@ -292,26 +338,29 @@ pub fn apply(text: &str, entries: &[Entry]) -> String {
         by_first.entry(pattern.heard[0]).or_default().push(index);
     }
 
-    let chars: Vec<char> = text.chars().collect();
+    let chars = match_chars(text);
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
+    let mut copied = 0;
     while at < chars.len() {
-        let found = by_first.get(&fold(chars[at])).and_then(|candidates| {
+        let found = by_first.get(&chars[at].1).and_then(|candidates| {
             candidates
                 .iter()
                 .find_map(|&index| patterns[index].matches(&chars, at).map(|end| (index, end)))
         });
         match found {
             Some((index, end)) => {
+                out.push_str(&text[copied..chars[at].0]);
                 out.push_str(&patterns[index].write);
+                copied = chars.get(end).map_or(text.len(), |&(offset, _)| offset);
                 at = end;
             }
             None => {
-                out.push(chars[at]);
                 at += 1;
             }
         }
     }
+    out.push_str(&text[copied..]);
     out
 }
 

@@ -86,14 +86,19 @@ impl Inserter for X11Inserter {
     }
 
     fn selection(&self, target: &Target) -> Option<String> {
-        if target.window.is_none() || target.own {
+        if target.own {
             return None;
         }
+        let window = u32::try_from(target.window?).ok()?;
         let board = self
             .board
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        board.primary_text()
+        if self.target().window != target.window {
+            return None;
+        }
+        let text = board.primary_text(window)?;
+        (self.target().window == target.window).then_some(text)
     }
 
     fn undo(&self, target: &Target) -> Result<(), UndoError> {

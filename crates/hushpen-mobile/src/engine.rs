@@ -26,12 +26,16 @@ pub trait LivePartial: Send + Sync {
     fn text(&self, text: String);
 }
 
+enum Job {
+    Live(JobHandle),
+    Active(u64),
+}
+
 #[derive(uniffi::Object)]
 pub struct Engine {
     data: PathBuf,
     client: EngineClient,
-    active: Mutex<Option<u64>>,
-    live: Mutex<Option<JobHandle>>,
+    job: Mutex<Option<Job>>,
     model: Mutex<Option<String>>,
     threads: AtomicU32,
     operation: Mutex<()>,
@@ -61,8 +65,7 @@ impl Engine {
                 Timing::default(),
                 log,
             ),
-            active: Mutex::new(None),
-            live: Mutex::new(None),
+            job: Mutex::new(None),
             model: Mutex::new(None),
             threads: AtomicU32::new(0),
             operation: Mutex::new(()),
@@ -136,18 +139,15 @@ impl Engine {
         prompt: Option<String>,
     ) -> Result<Transcript, MobileError> {
         let _operation = self.begin()?;
-        let job = self.client.import(
-            ImportSpec {
-                path: recording(&path)?,
-                language: self.language(language.as_deref(), false),
-                prompt,
-                translate: false,
-            },
-            None,
-        );
-        *lock(&self.active) = Some(job.id());
+        let spec = ImportSpec {
+            path: recording(&path)?,
+            language: self.language(language.as_deref(), false),
+            prompt,
+            translate: false,
+        };
+        let job = self.start_job(|| self.client.import(spec, None));
         let outcome = outcome_within(&job, IMPORT_TIMEOUT);
-        *lock(&self.active) = None;
+        *lock(&self.job) = None;
         outcome
     }
 
@@ -164,32 +164,38 @@ impl Engine {
             language: self.language(language.as_deref(), true),
             prompt,
         };
+        let mut current = lock(&self.job);
         let job = self
             .client
             .transcribe_live(spec, Arc::new(move |text| partial.text(text)));
         let id = job.id();
-        *lock(&self.live) = Some(job);
+        *current = Some(Job::Live(job));
         Ok(id)
     }
 
     pub fn finish_live(&self, job: u64) -> Result<Transcript, MobileError> {
         let _operation = lock(&self.operation);
-        let job = lock(&self.live)
-            .take_if(|live| live.id() == job)
-            .ok_or_else(|| MobileError::failed("dictation cancelled"))?;
-        *lock(&self.active) = Some(job.id());
+        // Keep the same job visible to cancel throughout the handoff.
+        let mut current = lock(&self.job);
+        let Some(Job::Live(job)) =
+            current.take_if(|state| matches!(state, Job::Live(live) if live.id() == job))
+        else {
+            return Err(MobileError::failed("dictation cancelled"));
+        };
+        *current = Some(Job::Active(job.id()));
+        drop(current);
         job.finish_live();
         let outcome = outcome(&job);
-        *lock(&self.active) = None;
+        *lock(&self.job) = None;
         outcome
     }
 
     pub fn cancel(&self) {
-        if let Some(job) = *lock(&self.active) {
-            self.client.cancel(job);
-        }
-        if let Some(job) = lock(&self.live).take() {
-            job.cancel();
+        let current = lock(&self.job).take();
+        match current {
+            Some(Job::Active(id)) => self.client.cancel(id),
+            Some(Job::Live(job)) => job.cancel(),
+            None => {}
         }
     }
 
@@ -208,10 +214,17 @@ impl Engine {
     fn begin(&self) -> Result<MutexGuard<'_, ()>, MobileError> {
         let busy = || MobileError::failed("speech engine is busy");
         let operation = self.operation.try_lock().map_err(|_| busy())?;
-        if lock(&self.live).is_some() {
+        if lock(&self.job).is_some() {
             return Err(busy());
         }
         Ok(operation)
+    }
+
+    fn start_job(&self, start: impl FnOnce() -> JobHandle) -> JobHandle {
+        let mut current = lock(&self.job);
+        let job = start();
+        *current = Some(Job::Active(job.id()));
+        job
     }
 
     fn language(&self, setting: Option<&str>, live: bool) -> Option<String> {
@@ -236,14 +249,15 @@ impl Engine {
         language: Option<String>,
         prompt: Option<String>,
     ) -> Result<Transcript, MobileError> {
-        let job = self.client.transcribe(TranscribeSpec {
-            wav_path,
-            language,
-            prompt,
+        let job = self.start_job(|| {
+            self.client.transcribe(TranscribeSpec {
+                wav_path,
+                language,
+                prompt,
+            })
         });
-        *lock(&self.active) = Some(job.id());
         let outcome = outcome(&job);
-        *lock(&self.active) = None;
+        *lock(&self.job) = None;
         outcome
     }
 }
@@ -384,6 +398,7 @@ mod tests {
                 .is_err()
         );
         assert!(engine.finish_live(job + 1).is_err());
+        assert!(matches!(&*lock(&engine.job), Some(Job::Live(live)) if live.id() == job));
         let failure = engine.finish_live(job).unwrap_err();
         assert_eq!(failure.to_string(), "ENGINE_NO_MODEL: no model is loaded");
         assert!(engine.unload().is_ok());
@@ -391,6 +406,7 @@ mod tests {
             .start_live(path, None, None, Arc::new(Heard))
             .unwrap();
         engine.cancel();
+        assert!(lock(&engine.job).is_none());
         assert!(engine.finish_live(job).is_err());
         assert!(engine.unload().is_ok());
         engine.shutdown();

@@ -530,7 +530,9 @@ mod tests {
         track.fill(&mut out, 2);
         assert_eq!(track.filter.as_ref().unwrap().table.as_ptr(), table);
         assert!(
-            out.chunks_exact(2)
+            out.as_chunks::<2>()
+                .0
+                .iter()
                 .all(|f| f[0] == f[1] && (8191..=8193).contains(&f[0]))
         );
         assert_eq!(track.position, 240.0);

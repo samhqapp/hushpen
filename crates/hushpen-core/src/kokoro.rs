@@ -198,11 +198,12 @@ impl VoiceMix {
         {
             return None;
         }
-        let total: u32 = weighted.iter().map(|(_, weight)| weight).sum();
+        // Four u32 weights can overflow u32, but their sum is exact in f64.
+        let total: f64 = weighted.iter().map(|(_, weight)| f64::from(*weight)).sum();
         let shares = percents(
             &weighted
                 .iter()
-                .map(|(_, weight)| f64::from(*weight) * 100.0 / f64::from(total))
+                .map(|(_, weight)| f64::from(*weight) * 100.0 / total)
                 .collect::<Vec<_>>(),
         );
         Some(Self {
@@ -214,6 +215,9 @@ impl VoiceMix {
     pub fn parse(id: &str) -> Option<Self> {
         let mut weighted = Vec::new();
         for part in id.split('+') {
+            if weighted.len() == MIX_MAX_VOICES {
+                return None;
+            }
             let (voice, percent) = part.split_once(':')?;
             weighted.push((voice, u32::from(percent.parse::<u8>().ok()?)));
         }
@@ -362,6 +366,14 @@ mod tests {
             let all = shares(&[("af_bella", u32::from(weight)), ("bf_emma", 100)]);
             assert!(all.iter().all(|share| *share >= 1), "{weight}");
         }
+    }
+
+    #[test]
+    fn large_weights_keep_their_relative_shares() {
+        let equal = VoiceMix::new(&[("af_heart", u32::MAX), ("am_adam", u32::MAX)]);
+        assert_eq!(equal, Some(pair(50)));
+        let tiny = VoiceMix::new(&[("af_heart", u32::MAX), ("am_adam", 1)]);
+        assert_eq!(tiny, Some(pair(1)));
     }
 
     #[test]

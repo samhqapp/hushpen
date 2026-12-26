@@ -99,6 +99,9 @@ const CLEAR: &[(&str, Kind, &str)] = &[
         "Send the contract.",
     ),
     ("Add oat milk to my to-do list.", Kind::Todo, "Oat milk"),
+    ("Add $50 to my to-do list.", Kind::Todo, "$50"),
+    ("Add learn C++ to my todo list.", Kind::Todo, "Learn C++"),
+    ("Add #billing to my to do list.", Kind::Todo, "#billing"),
     (
         "Add call the bank to my to do list",
         Kind::Todo,

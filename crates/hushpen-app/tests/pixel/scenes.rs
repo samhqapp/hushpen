@@ -1673,6 +1673,7 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                                 | Scene::PromptQwen
                                 | Scene::PromptS1
                                 | Scene::ModelsCleanupReady
+                                | Scene::Home
                         ) {
                             settings.attach_ai(
                                 hushpen_app::settings::AiParts {

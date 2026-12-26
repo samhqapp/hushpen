@@ -97,6 +97,8 @@ internal class FakeNotes : NotesData {
     override suspend fun resume() = Unit
     override suspend fun history() = dictations
     override suspend fun record(kind: NoteKind) { recording.value = Recording("new", kind, System.currentTimeMillis()) }
+    override suspend fun pause() = recording.update { it?.copy(sinceMs = null, beforeMs = it.lengthMs(System.currentTimeMillis())) }
+    override suspend fun unpause() = recording.update { it?.copy(sinceMs = System.currentTimeMillis()) }
     override suspend fun stop() {
         actions += "stop"
         recording.value = null
@@ -329,6 +331,14 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         compose.onNodeWithText("Recording Meeting").assertIsDisplayed()
         checkLayout()
         picture("notes-recording")
+        compose.onNodeWithTag("notes.pause").performClick()
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText("Meeting Paused").assertIsDisplayed()
+        checkLayout()
+        picture("notes-paused")
+        compose.onNodeWithContentDescription("Resume Recording").performClick()
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText("Recording Meeting").assertIsDisplayed()
         compose.onNodeWithTag("notes.stop").performClick()
         compose.mainClock.advanceTimeBy(500)
         assertEquals(listOf("stop"), fake.actions)
