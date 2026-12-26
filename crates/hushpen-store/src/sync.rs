@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
 enum Record {
-    Note(note::Stored),
+    Note(Box<note::Stored>),
     Dictation(Box<history::Stored>),
 }
 
@@ -27,10 +27,10 @@ pub fn export(db: &Database, key: &[u8; 32], after: Option<&Cursor>) -> Result<V
     with_replica(db, |replica| {
         replica.export(key, after, |collection, id| {
             Ok(match collection {
-                Collection::Note => Record::Note(note::Stored {
+                Collection::Note => Record::Note(Box::new(note::Stored {
                     note: note::get(db, id)?.ok_or(Error::Invalid)?,
                     segments: note::segments(db, id)?,
-                }),
+                })),
                 Collection::Dictation => Record::Dictation(Box::new(history::Stored {
                     row: history::get(db, id)?
                         .filter(eligible)
