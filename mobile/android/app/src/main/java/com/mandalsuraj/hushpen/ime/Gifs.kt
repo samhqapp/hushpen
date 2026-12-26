@@ -58,11 +58,14 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -417,7 +420,7 @@ internal fun GifGrid(board: Board, model: KeyboardViewModel, words: String, modi
     LookAhead(model.gifs, scroll) { scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
     LazyVerticalStaggeredGrid(
         StaggeredGridCells.Adaptive(if (board.metrics.pad == null) 112.dp else 150.dp),
-        modifier.fillMaxWidth().edgeFade(scroll).shimmer(list.tiles.isEmpty(), board.style.key.copy(alpha = .7f)),
+        modifier.fillMaxWidth().edgeFade(scroll).shimmer(list.tiles.isEmpty(), board.style.key.copy(alpha = .7f)).saysLoading(list.tiles.isEmpty()),
         state = scroll,
         contentPadding = PaddingValues(horizontal = board.metrics.edge, vertical = Gap),
         verticalItemSpacing = Gap,
@@ -444,7 +447,7 @@ internal fun GifStrip(board: Board, gifs: Gifs, sending: StateFlow<String?>, onS
         val scroll = remember(list.tiles.firstOrNull()) { LazyListState() }
         LookAhead(gifs, scroll) { scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
         LazyRow(
-            Modifier.fillMaxSize().edgeFade(scroll, vertical = false).shimmer(list.tiles.isEmpty(), board.style.key.copy(alpha = .7f)),
+            Modifier.fillMaxSize().edgeFade(scroll, vertical = false).shimmer(list.tiles.isEmpty(), board.style.key.copy(alpha = .7f)).saysLoading(list.tiles.isEmpty()),
             state = scroll,
             contentPadding = PaddingValues(horizontal = board.metrics.edge, vertical = Gap),
             horizontalArrangement = Arrangement.spacedBy(Gap),
@@ -474,6 +477,12 @@ private val EmptyShapes = listOf(1f, 1.5f, .8f, 1.2f, .9f, 1.7f, 1f, .8f, 1.3f)
 /** What stands in the place of the GIFs, or after the last one. */
 private fun note(list: GifList) = list.problem ?: if (list.tiles.isEmpty() && list.page > 0) "No GIFs Found" else null
 
+/** The empty tiles say nothing, so a screen reader hears that the GIFs load. */
+private fun Modifier.saysLoading(on: Boolean) = if (on) semantics {
+    contentDescription = "Loading GIFs"
+    liveRegion = LiveRegionMode.Polite
+} else this
+
 @Composable
 private fun LookAhead(gifs: Gifs, scroll: Any, last: () -> Int?) {
     LaunchedEffect(scroll) { snapshotFlow { last() ?: -1 }.collectLatest { gifs.ahead(it) } }
@@ -488,8 +497,12 @@ private val KeyboardStyle.waitingTile get() = label.copy(alpha = .08f)
 /** With [low] the button stands beside the text: the row of a phone held sideways has no room under it. */
 @Composable
 private fun GifNote(board: Board, text: String, retry: Boolean, again: () -> Unit, low: Boolean = false) {
+    // A screen reader says a problem, and that nothing was found, when it shows.
     val words = @Composable { modifier: Modifier ->
-        Text(text, modifier, color = board.style.hint, fontSize = 14.sp, lineHeight = 18.sp, textAlign = TextAlign.Center)
+        Text(
+            text, modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            color = board.style.hint, fontSize = 14.sp, lineHeight = 18.sp, textAlign = TextAlign.Center,
+        )
     }
     if (low) {
         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
