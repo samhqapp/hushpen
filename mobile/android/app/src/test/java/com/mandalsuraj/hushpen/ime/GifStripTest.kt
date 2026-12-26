@@ -4,6 +4,7 @@ import android.app.Application
 import android.view.View
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mandalsuraj.hushpen.core.Gif
 import com.mandalsuraj.hushpen.core.GifException
@@ -46,7 +48,7 @@ class GifStripTest {
     private val klipy = object : GifSearchInterface {
         override fun page(query: String, page: UInt): GifPage {
             asked += "$query $page"
-            if (page > 1u) problem?.let { throw it }
+            if (page > 1u || query == "offline") problem?.let { throw it }
             val file = GifFile("file", 10u)
             return GifPage(List(12) { Gif("$query-$page-$it", "$query $page $it", 100u, 100u, null, file, file, null) }, more = page == 1u)
         }
@@ -60,14 +62,14 @@ class GifStripTest {
         override fun dispatch(context: CoroutineContext, block: Runnable) = block.run()
     }
 
-    private fun show(query: String) {
+    private fun show(query: String, height: Dp = 92.dp) {
         val gifs = Gifs(CoroutineScope(network), temporary.newFolder(), { klipy }, { true }, network)
         val editor = KeyboardActions(
             type = { false }, space = {}, backspace = {}, deleteWord = {}, enter = {}, moveCursor = {}, otherKeyboards = { emptyList() }, switchTo = {},
             showKeyboardPicker = {}, undo = {}, openSettings = {}, openApp = {},
         )
         val board = Board(KeyboardStyle.Light, KeyMetrics.of(KeyboardPrefs.HeightSteps / 2), KeyFeedback(View(RuntimeEnvironment.getApplication())), editor, MainScope())
-        compose.setContent { GifStrip(board, gifs, MutableStateFlow(null), { sent += it.id }, query, 92.dp) }
+        compose.setContent { GifStrip(board, gifs, MutableStateFlow(null), { sent += it.id }, query, height) }
         compose.mainClock.advanceTimeBy(500)
         compose.waitForIdle()
     }
@@ -87,6 +89,33 @@ class GifStripTest {
         assertEquals(listOf("cat 1", "cat 2", "cat 2"), asked)
         compose.onAllNodes(hasContentDescription("Try Again")).assertCountEquals(0)
         row.performScrollToNode(hasContentDescription("cat 2 11"))
+    }
+
+    /** 54 dp is the row of a phone of 360 x 800 dp held sideways. */
+    @Config(qualifiers = "w800dp-h336dp-xhdpi")
+    @Test fun aPhoneHeldSidewaysShowsTheWholeProblemAndItsButton() {
+        problem = GifException.Unreachable()
+        show("offline", 54.dp)
+        val text = "KLIPY did not answer. Check your connection."
+        val again = hasContentDescription("Try Again") and hasClickAction()
+        compose.onNodeWithText(text).assertIsDisplayed().assertHeightIsAtLeast(18.dp)
+        compose.onNode(again).assertIsDisplayed().assertHeightIsAtLeast(40.dp)
+        problem = null
+        compose.onNode(again).performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        compose.onNode(hasContentDescription("offline 1 0")).assertIsDisplayed()
+    }
+
+    @Config(qualifiers = "w800dp-h336dp-xhdpi")
+    @Test fun aPhoneHeldSidewaysShowsAFailedNextPageBehindTheLastGif() {
+        problem = GifException.Unreachable()
+        show("cat", 54.dp)
+        val row = compose.onNode(hasScrollToNodeAction())
+        row.performScrollToNode(hasContentDescription("cat 1 11"))
+        compose.waitForIdle()
+        row.performScrollToNode(hasContentDescription("Try Again"))
+        compose.onNodeWithText("KLIPY did not answer. Check your connection.").assertIsDisplayed().assertHeightIsAtLeast(18.dp)
+        compose.onNode(hasContentDescription("Try Again") and hasClickAction()).assertIsDisplayed().assertHeightIsAtLeast(40.dp)
     }
 
     @Test fun aTapSendsTheGifUnderTheFinger() {
