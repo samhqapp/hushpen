@@ -584,6 +584,35 @@ mod tests {
     }
 
     #[test]
+    fn a_cancel_while_the_phone_still_connects_stops_the_dictation() {
+        let folder = tempfile::tempdir().unwrap();
+        let client = RemoteClient::new(folder.path().to_string_lossy().into_owned()).unwrap();
+        let computer = TestComputer::open();
+        lock(&client.saved).push(Saved {
+            name: "Desk".into(),
+            address: format!("127.0.0.1:{}", computer.port),
+            key: computer.identity.public(),
+        });
+        let id = client.desktops()[0].id.clone();
+        let wav = folder.path().join("a.wav");
+        std::fs::write(&wav, b"RIFF").unwrap();
+        let model = catalog::embedded().whisper[0].id.clone();
+        let dictation = {
+            let client = Arc::clone(&client);
+            let wav = wav.to_string_lossy().into_owned();
+            std::thread::spawn(move || client.transcribe(id, wav, model, None, None))
+        };
+        // The computer has not answered yet, so the phone still waits for the handshake.
+        std::thread::sleep(Duration::from_millis(300));
+        client.cancel();
+        let peer = computer.accept(vec![client.identity.public()], None);
+        let problem = dictation.join().unwrap().unwrap_err();
+        assert!(problem.to_string().contains("cancelled"), "{problem}");
+        assert!(lock(&client.speech).is_none());
+        drop(peer);
+    }
+
+    #[test]
     fn it_pairs_by_code_and_by_qr_then_reaches_only_the_saved_computer() {
         let folder = tempfile::tempdir().unwrap();
         let data = folder.path().to_string_lossy().into_owned();
