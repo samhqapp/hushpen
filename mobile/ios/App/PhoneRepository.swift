@@ -118,6 +118,39 @@ final class PhoneRepository: @unchecked Sendable {
         }.value
     }
 
+    /// A nil code creates a group. Pairing alone never starts sync.
+    func startSync(code: String?) async throws {
+        try await Task.detached { [remote] in try remote.startSync(code: code) }.value
+    }
+
+    func syncCode() async throws -> String? {
+        try await Task.detached { [remote] in try remote.syncCode() }.value
+    }
+
+    func stopSync() async throws {
+        try await Task.detached { [remote] in try remote.stopSync() }.value
+    }
+
+    /// Mirror only local edits to finished notes. Recordings stay in NoteStore.
+    func saveNoteForSync(_ note: Note, updatedMs: Int64) async throws {
+        guard note.state == .done else { return }
+        let row = SyncNote(id: note.id.uuidString, title: note.title, body: note.text,
+                           createdMs: Int64(note.createdAt.timeIntervalSince1970 * 1000), updatedMs: updatedMs)
+        try await Task.detached { [history] in try history.syncSaveNote(note: row) }.value
+    }
+
+    func deleteNoteForSync(id: String) async throws {
+        try await Task.detached { [history] in try history.syncDeleteNote(id: id) }.value
+    }
+
+    func syncedNotes() async throws -> [SyncNote] {
+        try await Task.detached { [history] in try history.syncNotes() }.value
+    }
+
+    func syncWithDesktop(id: String) async throws -> SyncReport {
+        try await Task.detached { [remote, history] in try remote.syncWith(id: id, history: history) }.value
+    }
+
     var selectedModel: String {
         lock.withLock { settings.speechModel }
     }
