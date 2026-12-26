@@ -8,7 +8,7 @@
 //! The worker thread keeps the last `LoadModel` after it drops an idle model, so the next job
 //! loads the model again without a new request from the app.
 
-use crate::backend::{Backend, CancelFlag, JobError, LoadSpec, Session};
+use crate::backend::{Backend, CancelFlag, JobError, LoadError, LoadSpec, Session};
 use hushpen_core::error;
 use hushpen_core::kokoro::VOICES;
 use hushpen_core::llm_protocol::UnloadReason;
@@ -20,6 +20,7 @@ use hushpen_core::tts_protocol::{
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::io::{Read, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -337,8 +338,20 @@ impl Worker {
                             }
                         }
                     }
-                    if let Some(model) = loaded.as_mut() {
-                        self.run_job(model.session.as_mut(), &job, &cancel, started, load_ms);
+                    // A panic must not end this thread: the worker would still answer pings and
+                    // never speak again. The model may be half way through, so it loads again.
+                    let spoken = loaded.as_mut().map(|model| {
+                        catch_unwind(AssertUnwindSafe(|| {
+                            self.run_job(model.session.as_mut(), &job, &cancel, started, load_ms);
+                        }))
+                    });
+                    if let Some(Err(_)) = spoken {
+                        loaded = None;
+                        let detail = "the voice model stopped at this text";
+                        self.finish(
+                            job.job,
+                            &TtsEvent::error(Some(job.job), error::SPEECH_FAILED, detail),
+                        );
                     }
                 }
                 Work::Unload => {
@@ -355,7 +368,12 @@ impl Worker {
         let model = spec.model_name();
         send(&self.output, &TtsEvent::Loading { model });
         let started = Instant::now();
-        match self.backend.load(spec) {
+        let loaded = catch_unwind(AssertUnwindSafe(|| self.backend.load(spec)));
+        match loaded.unwrap_or_else(|_| {
+            Err(LoadError {
+                detail: "the voice model stopped while it loaded".into(),
+            })
+        }) {
             Ok(session) => {
                 let ms = elapsed_ms(started);
                 self.loaded(spec, ms);
