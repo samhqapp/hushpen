@@ -38,9 +38,16 @@ impl Restore {
         json!({"kind": self.kind, "device": self.device, "channels": self.channels})
     }
 
-    fn decode(bytes: &[u8]) -> io::Result<Self> {
+    /// One output, or a list when an earlier one could not be restored yet.
+    fn decode(bytes: &[u8]) -> io::Result<Vec<Self>> {
+        match serde_json::from_slice(bytes)? {
+            Value::Array(items) => items.iter().map(Self::decode_one).collect(),
+            one => Ok(vec![Self::decode_one(&one)?]),
+        }
+    }
+
+    fn decode_one(value: &Value) -> io::Result<Self> {
         let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid output mute marker");
-        let value: Value = serde_json::from_slice(bytes).map_err(|_| invalid())?;
         let kind = value["kind"].as_str().ok_or_else(invalid)?;
         if !["mac-mute", "mac-volume", "wpctl", "pactl", "windows-mute"].contains(&kind) {
             return Err(invalid());
@@ -126,7 +133,9 @@ impl Backend for System {
 pub(crate) struct OutputMute<B: Backend = System> {
     backend: B,
     marker: PathBuf,
-    saved: Option<Restore>,
+    /// The outputs to restore. More than one only when an earlier one was gone at its restore,
+    /// such as a headset that was unplugged during a dictation.
+    saved: Vec<Restore>,
 }
 
 impl<B: Backend> OutputMute<B> {
@@ -134,7 +143,7 @@ impl<B: Backend> OutputMute<B> {
         let mut me = Self {
             backend,
             marker: root.join(MARKER),
-            saved: None,
+            saved: Vec::new(),
         };
         if let Err(error) = me.recover() {
             log::warn!("could not restore the output after an interrupted dictation: {error}");
@@ -144,52 +153,90 @@ impl<B: Backend> OutputMute<B> {
 
     fn recover(&mut self) -> io::Result<()> {
         match fs::read(&self.marker) {
-            Ok(bytes) => {
-                self.saved = Some(Restore::decode(&bytes)?);
-                self.restore()
-            }
+            Ok(bytes) => match Restore::decode(&bytes) {
+                Ok(saved) => {
+                    self.saved = saved;
+                    self.restore()
+                }
+                Err(error) => {
+                    // The output is muted only after a whole marker is on the disk, so a damaged
+                    // one means nothing is muted. Kept, it would stop every later mute.
+                    fs::remove_file(&self.marker)?;
+                    Err(error)
+                }
+            },
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(error),
         }
     }
 
     pub(crate) fn mute(&mut self, enabled: bool) -> io::Result<()> {
-        if !enabled || self.saved.is_some() {
+        if !enabled {
             return Ok(());
         }
         let Some(saved) = self.backend.snapshot()? else {
             return Ok(());
         };
+        // The first state of an output is the one to restore.
+        if self.saved.iter().any(|old| old.device == saved.device) {
+            return Ok(());
+        }
         // Never change the output unless a crash can recover the exact device and volume.
+        self.saved.push(saved.clone());
+        if let Err(error) = self.write_marker() {
+            self.saved.pop();
+            return Err(error);
+        }
+        self.backend.apply(&saved, false)
+    }
+
+    /// Restores every output it can. One that is gone stays in the marker for the next time and
+    /// does not stop a mute of another output.
+    pub(crate) fn restore(&mut self) -> io::Result<()> {
+        if self.saved.is_empty() {
+            return Ok(());
+        }
+        let (mut left, mut problem) = (Vec::new(), None);
+        for saved in &self.saved {
+            if let Err(error) = self.backend.apply(saved, true) {
+                left.push(saved.clone());
+                problem = Some(error);
+            }
+        }
+        if left.is_empty() {
+            match fs::remove_file(&self.marker) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => self.saved = left,
+            }
+        } else if left.len() < self.saved.len() {
+            self.saved = left;
+            self.write_marker()?;
+        }
+        problem.map_or(Ok(()), Err)
+    }
+
+    /// Replaces the marker in one step, so a crash leaves the old one or the new one.
+    fn write_marker(&self) -> io::Result<()> {
+        let bytes = match self.saved.as_slice() {
+            [one] => serde_json::to_vec(&one.encode())?,
+            all => serde_json::to_vec(&all.iter().map(Restore::encode).collect::<Vec<_>>())?,
+        };
         let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
+        options.write(true).create(true).truncate(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt as _;
             options.mode(0o600);
         }
-        let mut marker = options.open(&self.marker)?;
-        let bytes = serde_json::to_vec(&saved.encode())?;
-        if let Err(error) = marker.write_all(&bytes).and_then(|()| marker.sync_all()) {
-            let _ = fs::remove_file(&self.marker);
-            return Err(error);
-        }
-        self.saved = Some(saved.clone());
-        self.backend.apply(&saved, false)
-    }
-
-    pub(crate) fn restore(&mut self) -> io::Result<()> {
-        let Some(saved) = &self.saved else {
-            return Ok(());
-        };
-        self.backend.apply(saved, true)?;
-        match fs::remove_file(&self.marker) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
-        }
-        self.saved = None;
-        Ok(())
+        let new = self.marker.with_extension("new");
+        let mut file = options.open(&new)?;
+        let written = file.write_all(&bytes).and_then(|()| file.sync_all());
+        drop(file);
+        written
+            .and_then(|()| fs::rename(&new, &self.marker))
+            .inspect_err(|_| {
+                let _ = fs::remove_file(&new);
+            })
     }
 }
 
@@ -536,7 +583,7 @@ mod linux {
         assert!(snapshot().unwrap().is_some());
         assert!(!mute.marker.exists());
         mute.mute(true).unwrap();
-        mute.saved = None;
+        mute.saved.clear();
         drop(mute);
         let recovered = OutputMute::new(root.path(), System);
         assert!(snapshot().unwrap().is_some());
@@ -557,20 +604,23 @@ mod tests {
     struct State {
         muted: bool,
         fail_restore: bool,
+        /// The default output is another device than "42".
+        headset: bool,
         changes: Vec<bool>,
     }
     struct Fake(Arc<Mutex<State>>);
     impl Backend for Fake {
         fn snapshot(&mut self) -> io::Result<Option<Restore>> {
-            Ok((!self.0.lock().unwrap().muted).then(|| Restore {
+            let state = self.0.lock().unwrap();
+            Ok((!state.muted).then(|| Restore {
                 kind: "mac-mute".into(),
-                device: "42".into(),
+                device: if state.headset { "43" } else { "42" }.into(),
                 channels: vec![(0, 0.0)],
             }))
         }
-        fn apply(&mut self, _: &Restore, restore: bool) -> io::Result<()> {
+        fn apply(&mut self, saved: &Restore, restore: bool) -> io::Result<()> {
             let mut state = self.0.lock().unwrap();
-            if restore && state.fail_restore {
+            if restore && state.fail_restore && saved.device == "42" {
                 return Err(io::Error::other("device unavailable"));
             }
             state.muted = !restore;
@@ -635,7 +685,7 @@ mod tests {
         let mut mute = OutputMute::new(root.path(), Fake(state.clone()));
         mute.mute(true).unwrap();
         // Leave the journal as a crash does, without Drop restoring the fake output.
-        mute.saved = None;
+        mute.saved.clear();
         drop(mute);
         let recovered = OutputMute::new(root.path(), Fake(state.clone()));
         assert!(!state.lock().unwrap().muted);
@@ -657,6 +707,46 @@ mod tests {
     }
 
     #[test]
+    fn an_output_that_is_gone_does_not_stop_the_mute_of_the_next_one() {
+        let root = tempfile::tempdir().unwrap();
+        let state = Arc::new(Mutex::new(State::default()));
+        let mut mute = OutputMute::new(root.path(), Fake(state.clone()));
+        mute.mute(true).unwrap();
+        // The headset is unplugged during the dictation, and the speakers take over.
+        {
+            let mut state = state.lock().unwrap();
+            (state.fail_restore, state.headset, state.muted) = (true, true, false);
+        }
+        assert!(mute.restore().is_err());
+        mute.mute(true).unwrap();
+        assert!(state.lock().unwrap().muted, "the new output is muted");
+        assert!(mute.restore().is_err(), "the first one is still gone");
+        assert!(!state.lock().unwrap().muted, "the new output is back");
+
+        // It comes back after a restart of the app.
+        mute.saved.clear();
+        drop(mute);
+        state.lock().unwrap().fail_restore = false;
+        let mute = OutputMute::new(root.path(), Fake(state.clone()));
+        assert!(mute.saved.is_empty() && !mute.marker.exists());
+        assert_eq!(state.lock().unwrap().changes, [true, true, false, false]);
+    }
+
+    #[test]
+    fn a_damaged_marker_does_not_stop_later_mutes() {
+        for damaged in [&b""[..], b"{\"kind\":", b"[{}]"] {
+            let root = tempfile::tempdir().unwrap();
+            fs::write(root.path().join(MARKER), damaged).unwrap();
+            let state = Arc::new(Mutex::new(State::default()));
+            let mut mute = OutputMute::new(root.path(), Fake(state.clone()));
+            mute.mute(true).unwrap();
+            assert!(state.lock().unwrap().muted);
+            mute.restore().unwrap();
+            assert!(!mute.marker.exists());
+        }
+    }
+
+    #[test]
     fn a_failed_journal_write_never_mutes() {
         let root = tempfile::tempdir().unwrap();
         let state = Arc::new(Mutex::new(State::default()));
@@ -674,7 +764,7 @@ mod tests {
         };
         assert_eq!(
             Restore::decode(&serde_json::to_vec(&saved.encode()).unwrap()).unwrap(),
-            saved
+            [saved]
         );
         assert!(
             Restore::decode(br#"{"kind":"mac-volume","device":"42","channels":[[0,2]]}"#).is_err()
