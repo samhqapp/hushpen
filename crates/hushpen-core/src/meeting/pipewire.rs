@@ -47,7 +47,8 @@ pub fn read(dump: &[u8]) -> Option<Graph> {
             .as_str()
             .is_some_and(|name| name.strip_prefix("PipeWire:Interface:") == Some(kind))
     };
-    let id = |value: &Value| value.as_u64();
+    // PipeWire properties can be JSON numbers or decimal strings.
+    let id = |value: &Value| value.as_u64().or_else(|| value.as_str()?.parse().ok());
     let mut graph = Graph::default();
     let mut configured_sink: Option<String> = None;
     let mut clients = HashMap::new();
@@ -62,8 +63,9 @@ pub fn read(dump: &[u8]) -> Option<Graph> {
                 clients.insert(client, props);
             }
         } else if kind(object, "Link") {
-            if let (Some(from), Some(to)) =
-                (id(&info["output-node-id"]), id(&info["input-node-id"]))
+            if info["state"].as_str().is_none_or(|state| state == "active")
+                && let (Some(from), Some(to)) =
+                    (id(&info["output-node-id"]), id(&info["input-node-id"]))
             {
                 links.push((from, to));
             }
@@ -95,6 +97,9 @@ pub fn read(dump: &[u8]) -> Option<Graph> {
         });
     }
     for object in &objects {
+        if !kind(object, "Node") {
+            continue;
+        }
         let info = &object["info"];
         let props = &info["props"];
         let input = match props["media.class"].as_str() {
@@ -104,9 +109,18 @@ pub fn read(dump: &[u8]) -> Option<Graph> {
         };
         // A paused stream takes and gives no sound. A stream that records what an output plays,
         // or that only draws a level meter, is not on a microphone.
-        let monitor = |key: &str| props[key] == true || props[key] == "true";
+        let monitor =
+            |key: &str| props[key] == true || props[key] == "true" || id(&props[key]) == Some(1);
+        // A PulseAudio monitor can also be identified by its incoming link from a sink,
+        // even when the client did not set the capture flags.
+        let node = id(&object["id"]);
         if info["state"] != "running"
-            || (input && (monitor("stream.capture.sink") || monitor("stream.monitor")))
+            || (input
+                && (monitor("stream.capture.sink")
+                    || monitor("stream.monitor")
+                    || links
+                        .iter()
+                        .any(|(from, to)| Some(*to) == node && sinks.contains_key(from))))
         {
             continue;
         }
@@ -118,10 +132,7 @@ pub fn read(dump: &[u8]) -> Option<Graph> {
                 _ => own,
             }
         };
-        let number = |value: &Value| {
-            let number = value.as_u64().or_else(|| value.as_str()?.parse().ok())?;
-            u32::try_from(number).ok()
-        };
+        let number = |value: &Value| u32::try_from(id(value)?).ok();
         let (Some(binary), Some(serial)) = (
             said("application.process.binary").as_str(),
             number(&props["object.serial"]),
@@ -133,7 +144,7 @@ pub fn read(dump: &[u8]) -> Option<Graph> {
             pid: number(said("application.process.id")).unwrap_or(0),
             serial,
             input,
-            sink: id(&object["id"]).and_then(|node| {
+            sink: node.and_then(|node| {
                 let from_here = links.iter().filter(|(from, _)| *from == node);
                 let name = from_here.filter_map(|(_, to)| sinks.get(to)).next()?;
                 Some((*name).to_owned())
@@ -189,6 +200,38 @@ mod tests {
                 stream("pacat", 36, 60, true, None),
             ]
         );
+    }
+
+    #[test]
+    fn pulse_monitors_are_not_microphones_even_without_a_capture_flag() {
+        let mut objects: Vec<Value> = serde_json::from_slice(CALL).unwrap();
+        let node = objects.iter_mut().find(|o| o["id"] == 56).unwrap();
+        node["info"]["props"]["stream.capture.sink"] = Value::Null;
+        let graph = read(&serde_json::to_vec(&objects).unwrap()).unwrap();
+        assert!(!graph.streams.iter().any(|s| s.serial == 59));
+        assert!(graph.streams.iter().any(|s| s.serial == 60 && s.input));
+    }
+
+    #[test]
+    fn string_client_ids_resolve_and_inactive_links_do_not_route_calls() {
+        let dump = br#"[
+            {"id":7,"type":"PipeWire:Interface:Client","info":{"props":{"application.process.binary":"teams-for-linux","application.process.id":"41"}}},
+            {"id":8,"type":"PipeWire:Interface:Node","info":{"props":{"media.class":"Audio/Sink","node.name":"speaker"}}},
+            {"id":9,"type":"PipeWire:Interface:Node","info":{"state":"running","props":{"client.id":"7","media.class":"Stream/Input/Audio","object.serial":"23"}}},
+            {"id":10,"type":"PipeWire:Interface:Node","info":{"state":"running","props":{"client.id":"7","media.class":"Stream/Input/Audio","object.serial":24,"stream.monitor":"1"}}},
+            {"id":11,"type":"PipeWire:Interface:Node","info":{"state":"running","props":{"client.id":"7","media.class":"Stream/Output/Audio","object.serial":25}}},
+            {"type":"PipeWire:Interface:Link","info":{"output-node-id":8,"input-node-id":9,"state":"paused"}},
+            {"type":"PipeWire:Interface:Link","info":{"output-node-id":11,"input-node-id":8,"state":"error"}}
+        ]"#;
+        let graph = read(dump).unwrap();
+        assert_eq!(
+            graph.streams,
+            [
+                stream("teams-for-linux", 41, 23, true, None),
+                stream("teams-for-linux", 41, 25, false, None),
+            ]
+        );
+        assert!(graph.voice(|_| true).is_none());
     }
 
     #[test]
