@@ -1,8 +1,10 @@
 //! Heavy integration tests: the real `hushpen-tts` process with the real Kokoro model,
-//! sherpa-onnx, and ONNX Runtime.
+//! sherpa-onnx, and ONNX Runtime, and with the real Phonon model.
 //!
 //! The Kokoro folder is `HUSHPEN_TEST_TTS_DIR`, or `$HUSHPEN_TEST_ASSETS/models/tts/<model id>`.
 //! The library folder is `HUSHPEN_TTS_RUNTIME_DIR` (see `cargo xtask tts-runtime`).
+//! The Phonon tests need no library, only the model in `HUSHPEN_TEST_PHONON_DIR` or in the test
+//! assets: `cargo test -p hushpen-tts --features heavy --release --test it phonon`.
 //! `HUSHPEN_TEST_THREADS` sets the thread count (default 2). With `HUSHPEN_TEST_WAV_DIR` the mix
 //! test writes the audio of its voices and their blends there.
 #![cfg(feature = "heavy")]
@@ -11,6 +13,7 @@ use hushpen_core::error;
 use hushpen_core::kokoro::{
     FILES, MIX_DIR, MODEL_FILE, MODEL_ID, SAMPLE_RATE, VOICES_BYTES, VoiceMix,
 };
+use hushpen_core::phonon;
 use hushpen_core::protocol::write_json;
 use hushpen_core::tts_protocol::{
     TTS_PROTOCOL_VERSION, TtsEngine, TtsEvent, TtsRequest, read_event,
@@ -27,18 +30,18 @@ const NUMBERS: &str = "Hushpen 2.0 costs $45.99 on 12 March 2025 at 3:30. Dr. Sm
 runs macOS (GitHub's API), 50% off! The café opens on the 21st.";
 
 fn model_dir() -> PathBuf {
-    let dir = std::env::var_os("HUSHPEN_TEST_TTS_DIR")
+    model_dir_of("HUSHPEN_TEST_TTS_DIR", MODEL_ID, MODEL_FILE)
+}
+
+fn model_dir_of(variable: &str, id: &str, file: &str) -> PathBuf {
+    let dir = std::env::var_os(variable)
         .map(PathBuf::from)
         .or_else(|| {
             std::env::var_os("HUSHPEN_TEST_ASSETS")
-                .map(|root| PathBuf::from(root).join("models/tts").join(MODEL_ID))
+                .map(|root| PathBuf::from(root).join("models/tts").join(id))
         })
-        .unwrap_or_else(|| panic!("set HUSHPEN_TEST_TTS_DIR to the Kokoro model folder"));
-    assert!(
-        dir.join(MODEL_FILE).is_file(),
-        "{} has no model",
-        dir.display()
-    );
+        .unwrap_or_else(|| panic!("set {variable} to the folder of {id}"));
+    assert!(dir.join(file).is_file(), "{} has no model", dir.display());
     dir
 }
 
@@ -417,5 +420,94 @@ March, and the clock struck four.";
         let text: Vec<String> = joins.iter().map(ToString::to_string).collect();
         std::fs::write(out.join("paragraph-joins.txt"), text.join("\n")).unwrap();
     }
+    worker.finish();
+}
+
+fn phonon_worker() -> Worker {
+    let dir = model_dir_of(
+        "HUSHPEN_TEST_PHONON_DIR",
+        phonon::MODEL_ID,
+        phonon::WEIGHTS_FILE,
+    );
+    Worker::start_with(TtsEngine::Phonon, &dir)
+}
+
+#[test]
+fn phonon_streams_its_audio_at_every_speed() {
+    let mut worker = phonon_worker();
+    let mut job = 0;
+    for voice in [phonon::DEFAULT_VOICE, "maeve"] {
+        let mut normal = 0.0;
+        for speed in [1.0, 0.5, 1.25, 2.0] {
+            job += 1;
+            worker.send(&TtsRequest::Speak {
+                job,
+                text: NUMBERS.into(),
+                voice: Some(voice.into()),
+                speed,
+            });
+            let mut samples = Vec::new();
+            let mut pieces = 0;
+            let stats = loop {
+                match worker.next() {
+                    TtsEvent::Audio {
+                        job: from,
+                        sample_rate,
+                        samples: piece,
+                    } => {
+                        assert_eq!((from, sample_rate), (job, phonon::SAMPLE_RATE));
+                        samples.extend(piece);
+                        pieces += 1;
+                    }
+                    TtsEvent::Done { job: from, stats } => {
+                        assert_eq!(from, job);
+                        break stats;
+                    }
+                    other => panic!("expected audio, got {other:?}"),
+                }
+            };
+            let seconds = samples.len() as f64 / f64::from(phonon::SAMPLE_RATE);
+            eprintln!("{voice} at {speed}: {seconds:.1} s in {pieces} pieces, {stats:?}");
+            assert!(samples.iter().all(|sample| sample.is_finite()));
+            assert!(samples.iter().any(|sample| sample.abs() > 0.05), "silent");
+            assert!(
+                pieces > 3 && stats.first_audio_ms < stats.ms / 2,
+                "{voice} at {speed} came in {pieces} pieces: {stats:?}"
+            );
+            if speed == 1.0 {
+                normal = seconds;
+            }
+            // The runs of one text differ a little in length, so this leaves some room.
+            let length = seconds * f64::from(speed) / normal;
+            assert!(
+                (0.8..1.25).contains(&length),
+                "{voice} at {speed}: {length}"
+            );
+        }
+    }
+    let logged = worker.stderr_lines();
+    assert!(logged.is_empty(), "the worker logged: {logged:?}");
+    worker.finish();
+}
+
+#[test]
+fn phonon_refuses_a_kokoro_voice_and_stops_on_cancel() {
+    let mut worker = phonon_worker();
+    worker.speak(1, "Hello.", "af_heart");
+    match worker.next() {
+        TtsEvent::Error { job, code, .. } => {
+            assert_eq!((job, code.as_str()), (Some(1), error::SPEECH_VOICE_MISSING));
+        }
+        other => panic!("expected the refusal, got {other:?}"),
+    }
+    worker.speak_with(2, &NUMBERS.repeat(4), None);
+    assert!(matches!(worker.next(), TtsEvent::Audio { job: 2, .. }));
+    worker.send(&TtsRequest::Cancel { job: 2 });
+    let (_, end) = worker.spoken(2);
+    assert_eq!(end, TtsEvent::Cancelled { job: 2 });
+    worker.speak_with(3, "Hello again.", None);
+    let (samples, end) = worker.spoken(3);
+    assert!(matches!(end, TtsEvent::Done { .. }), "{end:?}");
+    assert!(!samples.is_empty());
     worker.finish();
 }

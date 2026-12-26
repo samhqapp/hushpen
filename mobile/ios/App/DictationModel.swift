@@ -262,17 +262,29 @@ final class DictationModel {
         }
     }
 
+    enum Signal { case superseded, cancel, finish }
+
+    nonisolated static func signal(for id: UUID, state: String, read: () throws -> FlowSession?) rethrows -> Signal? {
+        guard let current = try read(), current.id == id else { return .superseded }
+        if current.state == .cancelled, state != "cancelled" { return .cancel }
+        if current.command == .stop, state == "listening" { return .finish }
+        return nil
+    }
+
     private func handleSignal() {
         guard let flow else { return }
         do {
-            guard let current = try store.current(), current.id == flow.id else { abort(); return }
-            if current.state == .cancelled, state != "cancelled" { send(.cancel) }
-            else if current.command == .stop, state == "listening" { finish() }
+            switch try Self.signal(for: flow.id, state: state, read: { try store.current() }) {
+            case .superseded: abort()
+            case .cancel: send(.cancel)
+            case .finish: finish()
+            case nil: break
+            }
         } catch FlowSessionError.damaged {
             notice = FlowSessionError.damaged.localizedDescription
             abort()
         } catch {
-            // A locked phone does not let the app read the session. The dictation goes on, and the next notice counts.
+            // A locked phone can prevent a read. The next pulse retries even without another notice.
             Logger(subsystem: "com.mandalsuraj.hushpen", category: "Dictation").notice("The session could not be read: \(error.localizedDescription, privacy: .public)")
         }
     }
@@ -329,6 +341,7 @@ final class DictationModel {
         pulse = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                if self.busy { self.handleSignal() }
                 if self.busy { return self.microphone.beat() }
                 self.pulse?.invalidate()
                 self.pulse = nil

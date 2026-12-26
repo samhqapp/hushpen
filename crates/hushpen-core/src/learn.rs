@@ -44,7 +44,10 @@ impl Watch {
         let Some(value) = value else {
             return false;
         };
-        if value.trim().is_empty() || value.len() > MAX_FIELD_CHARS {
+        if self.pasted.is_empty()
+            || value.chars().nth(MAX_FIELD_CHARS).is_some()
+            || value.trim().is_empty()
+        {
             return false;
         }
         let Some(first) = &self.first else {
@@ -56,7 +59,12 @@ impl Watch {
         };
         if words(first) == words(value) {
             self.fix = None;
-        } else if let Some((write, heard)) = correction(first, value)
+        } else if let Some((before, after)) = first.split_once(&self.pasted)
+            // The same word can occur elsewhere in the field. Only learn an
+            // edit inside the paste, and skip ambiguous duplicate pastes.
+            && first.rfind(&self.pasted) == Some(before.len())
+            && value.strip_prefix(before).and_then(|rest| rest.strip_suffix(after)).is_some()
+            && let Some((write, heard)) = correction(first, value)
             && contains_phrase(&self.pasted, &heard)
         {
             self.fix = Some(Fix { write, heard });
@@ -90,6 +98,7 @@ pub fn heard_in_raw(raw: &str, pasted: &str, heard: &str) -> String {
         }
         let right = raw_folded[left + 1..]
             .iter()
+            .take(5)
             .position(|word| word == after)?;
         (1..=4)
             .contains(&right)
@@ -160,6 +169,37 @@ mod tests {
             Some("Dear Tom, see you Friday"),
         ];
         assert_eq!(watched(pasted, &reads), (true, None));
+    }
+
+    #[test]
+    fn editing_an_earlier_copy_of_a_pasted_word_is_ignored() {
+        let pasted = "see Sam Friday";
+        let original = Some("Hi Sam, see Sam Friday");
+        assert_eq!(
+            watched(pasted, &[original, Some("Hi Tom, see Sam Friday")]).1,
+            None
+        );
+        assert_eq!(
+            watched(pasted, &[original, Some("Hi Sam, see Tom Friday")]).1,
+            fix("Tom", "Sam")
+        );
+        let duplicate = [
+            Some("see Sam Friday. see Sam Friday"),
+            Some("see Tom Friday. see Sam Friday"),
+        ];
+        assert_eq!(watched(pasted, &duplicate).1, None);
+    }
+
+    #[test]
+    fn the_field_limit_counts_characters() {
+        let prefix = "界".repeat(MAX_FIELD_CHARS / 2);
+        let original = format!("{prefix} see Sam Friday");
+        let edited = format!("{prefix} see Tom Friday");
+        assert_eq!(
+            watched("see Sam Friday", &[Some(&original), Some(&edited)]),
+            (true, fix("Tom", "Sam"))
+        );
+        assert!(!Watch::new("").see(Some(&original)));
     }
 
     #[test]

@@ -135,7 +135,7 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
         .unwrap_or_default();
     let engine = Rc::new(EngineHost::start(&storage.data, &default_model));
     let llm = Rc::new(LlmHost::new(&storage.data));
-    let voice_models = Arc::new(TtsHost::new(&storage.data));
+    let voice_models = Arc::clone(&storage.voice_models);
     llm.apply_settings(&storage.settings.values());
     voice_models.apply_settings(&storage.settings.values());
     let recovered = mic::sweep_orphans(&storage.data);

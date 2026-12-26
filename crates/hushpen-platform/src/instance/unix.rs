@@ -5,15 +5,16 @@
 //! start. The first instance listens on `run/hushpen.sock`; a later start
 //! sends `{"cmd":"show"}`, waits for the reply, and exits.
 
+use super::{REPLY, REQUEST, read_message};
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-const SHOW_REQUEST: &str = r#"{"cmd":"show"}"#;
-const SHOW_REPLY: &str = "ok\n";
 /// `sun_path` holds about 104 bytes on macOS and 108 on Linux.
 const SOCKET_PATH_LIMIT: usize = 100;
 /// How long a second start waits for the first one to answer.
@@ -30,17 +31,23 @@ pub struct Instance {
     guard: Guard,
 }
 
-/// Removes the socket and lock files. Dropping it also releases the lock.
+/// The lock file stays in place so simultaneous starts always lock the same inode.
 pub struct Guard {
     socket: PathBuf,
-    lock_path: PathBuf,
-    _lock: File,
+    lock: File,
+    stop: Arc<AtomicBool>,
 }
 
 impl Guard {
     pub fn release(&self) {
+        if self.stop.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        // Wake accept before unlinking. Never touch the path after unlocking:
+        // another instance may already be listening there when we drop.
+        let _ = UnixStream::connect(&self.socket);
         let _ = fs::remove_file(&self.socket);
-        let _ = fs::remove_file(&self.lock_path);
+        let _ = self.lock.unlock();
     }
 }
 
@@ -89,55 +96,45 @@ pub fn start(data_dir: &Path) -> io::Result<Start> {
         .truncate(false)
         .write(true)
         .open(&lock_path)?;
-    match lock.try_lock() {
-        Ok(()) => {
-            // A socket file here is a leftover from a crashed instance.
-            let _ = fs::remove_file(&socket);
-            let listener = UnixListener::bind(&socket)?;
-            Ok(Start::First(Instance {
-                listener,
-                guard: Guard {
-                    socket,
-                    lock_path,
-                    _lock: lock,
-                },
-            }))
+    let deadline = Instant::now() + ASK_DEADLINE;
+    loop {
+        match lock.try_lock() {
+            Ok(()) => {
+                // A socket file here is a leftover from a crashed instance.
+                let _ = fs::remove_file(&socket);
+                let listener = UnixListener::bind(&socket)?;
+                return Ok(Start::First(Instance {
+                    listener,
+                    guard: Guard {
+                        socket,
+                        lock,
+                        stop: Arc::new(AtomicBool::new(false)),
+                    },
+                }));
+            }
+            Err(TryLockError::WouldBlock) => match request_show(&socket) {
+                Ok(()) => return Ok(Start::AlreadyRunning),
+                Err(error) if Instant::now() >= deadline => return Err(error),
+                // A failed connection may mean the first instance just quit.
+                Err(_) => std::thread::sleep(Duration::from_millis(50)),
+            },
+            Err(TryLockError::Error(error)) => return Err(error),
         }
-        Err(TryLockError::WouldBlock) => {
-            ask_running_instance(&socket)?;
-            Ok(Start::AlreadyRunning)
-        }
-        Err(TryLockError::Error(error)) => Err(error),
     }
 }
 
-fn ask_running_instance(socket: &Path) -> io::Result<()> {
-    let deadline = Instant::now() + ASK_DEADLINE;
-    loop {
-        match request_show(socket) {
-            Ok(()) => return Ok(()),
-            Err(error) if Instant::now() >= deadline => return Err(error),
-            // The first instance may still be binding its socket.
-            Err(_) => std::thread::sleep(Duration::from_millis(50)),
-        }
-    }
+fn receive(stream: &mut UnixStream, expected: &[u8]) -> io::Result<()> {
+    read_message(expected, |buffer, remaining| {
+        stream.set_read_timeout(Some(remaining))?;
+        stream.read(buffer)
+    })
 }
 
 fn request_show(socket: &Path) -> io::Result<()> {
     let mut stream = UnixStream::connect(socket)?;
-    stream.set_read_timeout(Some(Duration::from_secs(1)))?;
     stream.set_write_timeout(Some(Duration::from_secs(1)))?;
-    writeln!(stream, "{SHOW_REQUEST}")?;
-    let mut reply = String::new();
-    BufReader::new(stream).read_line(&mut reply)?;
-    if reply == SHOW_REPLY {
-        Ok(())
-    } else {
-        Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "unexpected reply from the running instance",
-        ))
-    }
+    stream.write_all(REQUEST)?;
+    receive(&mut stream, REPLY)
 }
 
 impl Instance {
@@ -145,32 +142,35 @@ impl Instance {
     /// thread before the reply goes out, so it must only queue work.
     pub fn serve(self, on_show: impl Fn() + Send + 'static) -> Guard {
         let Instance { listener, guard } = self;
+        let stop = Arc::clone(&guard.stop);
         let spawned = std::thread::Builder::new()
             .name("single-instance".into())
             .spawn(move || {
-                for stream in listener.incoming().flatten() {
-                    answer(stream, &on_show);
+                for stream in listener.incoming() {
+                    if stop.load(Ordering::Acquire) {
+                        break;
+                    }
+                    match stream {
+                        Ok(mut stream) => {
+                            if receive(&mut stream, REQUEST).is_ok()
+                                && !stop.load(Ordering::Acquire)
+                            {
+                                on_show();
+                                let _ = stream.write_all(REPLY);
+                            }
+                        }
+                        Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(error) => {
+                            log::error!("single-instance accept failed: {error}");
+                            break;
+                        }
+                    }
                 }
             });
         if let Err(error) = spawned {
             log::error!("single-instance listener did not start: {error}");
         }
         guard
-    }
-}
-
-fn answer(mut stream: UnixStream, on_show: &impl Fn()) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
-    let mut line = String::new();
-    let Ok(clone) = stream.try_clone() else {
-        return;
-    };
-    if BufReader::new(clone).read_line(&mut line).is_err() {
-        return;
-    }
-    if line.trim() == SHOW_REQUEST {
-        on_show();
-        let _ = stream.write_all(SHOW_REPLY.as_bytes());
     }
 }
 
@@ -238,6 +238,16 @@ mod tests {
         assert!(!socket_path(data).exists(), "the socket file is removed");
 
         let _again = first(data).serve(|| {});
+    }
+
+    #[test]
+    fn dropping_a_released_guard_leaves_its_replacement_reachable() {
+        let dir = scratch("restart");
+        let old = first(dir.path()).serve(|| {});
+        old.release();
+        let _new = first(dir.path()).serve(|| {});
+        drop(old);
+        assert!(matches!(start(dir.path()).unwrap(), Start::AlreadyRunning));
     }
 
     #[test]

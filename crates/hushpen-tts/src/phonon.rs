@@ -68,7 +68,7 @@ impl Session for PhononSession {
             code: SPEECH_VOICE_MISSING,
             detail: id.to_owned(),
         })?;
-        let mut whole = Vec::new();
+        let mut stretch = Stretch::new(speed);
         let audio = self
             .0
             .stream_with(text, &SpeechOptions::default().voice(voice.id))
@@ -82,12 +82,10 @@ impl Session for PhononSession {
             if speed == 1.0 {
                 sink(&samples);
             } else {
-                whole.extend_from_slice(&samples);
+                sink(&stretch.push(&samples));
             }
         }
-        if !whole.is_empty() {
-            sink(&stretch(&whole, speed));
-        }
+        sink(&stretch.finish());
         Ok(())
     }
 }
@@ -97,50 +95,100 @@ const BLOCK: usize = SAMPLE_RATE as usize / 50;
 /// How far a block may move from its place to line up with the sound before it: 10 ms.
 const SEEK: usize = BLOCK / 2;
 
-/// `samples` at `speed` times the speed with the same pitch. The model has a pace of its own
-/// (`duration_delta`), but it stops at about 1.3 times and gets words wrong near its ends.
+/// Plays samples at `speed` times the speed with the same pitch, while they are still being made.
+/// The model has a pace of its own (`duration_delta`), but it stops at about 1.3 times and gets
+/// words wrong near its ends.
 ///
 /// Each block fades from what would follow the last one into the block that `speed` puts here,
 /// moved by up to [`SEEK`] to where the two waves match best (WSOLA). NeuTTS uses it too, at the
 /// same rate.
-pub(crate) fn stretch(samples: &[f32], speed: f32) -> Vec<f32> {
-    let length = (samples.len() as f32 / speed) as usize;
-    // Silence after the end, or the last blocks have nothing to fade from and are left out.
-    let samples = [samples, &[0.0; 2 * BLOCK]].concat();
-    let mut out = Vec::with_capacity(length + BLOCK);
-    let mut next = 0;
-    while out.len() < length {
-        let place = (out.len() as f32 * speed) as usize;
-        let Some(tail) = samples.get(next..next + BLOCK) else {
-            break;
+pub(crate) struct Stretch {
+    speed: f32,
+    samples: Vec<f32>,
+    /// How many samples came out so far.
+    made: usize,
+    /// Where the sound that follows the last block starts in `samples`.
+    next: usize,
+}
+
+impl Stretch {
+    pub(crate) fn new(speed: f32) -> Self {
+        Self {
+            speed,
+            samples: Vec::new(),
+            made: 0,
+            next: 0,
+        }
+    }
+
+    /// Takes the next samples and returns the audio that no later sample can change.
+    pub(crate) fn push(&mut self, samples: &[f32]) -> Vec<f32> {
+        self.samples.extend_from_slice(samples);
+        let end = self.samples.len();
+        let mut out = Vec::new();
+        // One block more than a step reads, so at 2x the audio never gets longer than its length.
+        while self.place() + SEEK + 2 * BLOCK <= end && self.next + BLOCK <= end {
+            self.step(end, &mut out);
+        }
+        out
+    }
+
+    /// The audio that is left after the last samples.
+    pub(crate) fn finish(mut self) -> Vec<f32> {
+        let end = self.samples.len();
+        let length = (end as f32 / self.speed) as usize;
+        let left = length.saturating_sub(self.made);
+        // Silence after the end, or the last blocks have nothing to fade from and are left out.
+        self.samples.resize(end + 2 * BLOCK, 0.0);
+        let mut out = Vec::with_capacity(left + BLOCK);
+        while out.len() < left && self.step(end, &mut out) {}
+        out.truncate(left);
+        out
+    }
+
+    /// Where `speed` puts the next block.
+    fn place(&self) -> usize {
+        (self.made as f32 * self.speed) as usize
+    }
+
+    /// Adds one block that starts at `end` or before. False when there is no sound for it.
+    fn step(&mut self, end: usize, out: &mut Vec<f32>) -> bool {
+        let place = self.place();
+        let Some(tail) = self.samples.get(self.next..self.next + BLOCK) else {
+            return false;
         };
-        let from = place.saturating_sub(SEEK);
-        let to = (place + SEEK).min(samples.len() - 2 * BLOCK);
-        let best = (from..=to)
+        let best = (place.saturating_sub(SEEK)..=(place + SEEK).min(end))
             .map(|at| {
-                let block = &samples[at..at + BLOCK];
+                let block = &self.samples[at..at + BLOCK];
                 let energy: f32 = block.iter().map(|s| s * s).sum();
                 let likeness: f32 = block.iter().zip(tail).map(|(a, b)| a * b).sum();
                 (at, likeness / (energy + 1e-6).sqrt())
             })
             .max_by(|(_, a), (_, b)| a.total_cmp(b));
         let Some((at, _)) = best else {
-            break;
+            return false;
         };
-        let faded = tail.iter().zip(&samples[at..]).enumerate();
+        let faded = tail.iter().zip(&self.samples[at..]).enumerate();
         out.extend(faded.map(|(index, (old, new))| {
             let part = index as f32 / BLOCK as f32;
             old * (1.0 - part) + new * part
         }));
-        next = at + BLOCK;
+        self.made += BLOCK;
+        self.next = at + BLOCK;
+        true
     }
-    out.truncate(length);
-    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// All of `samples` stretched after the last one is there.
+    fn stretch(samples: &[f32], speed: f32) -> Vec<f32> {
+        let mut stretch = Stretch::new(speed);
+        stretch.samples = samples.to_vec();
+        stretch.finish()
+    }
 
     #[test]
     fn a_stretched_tone_changes_its_length_and_keeps_its_pitch() {
@@ -156,6 +204,30 @@ mod tests {
         }
         assert!(stretch(&[], 2.0).is_empty());
         assert_eq!(stretch(&[0.1; 10], 0.5).len(), 20);
+    }
+
+    #[test]
+    fn audio_stretched_in_pieces_is_the_audio_stretched_at_once() {
+        // A rising tone, so a block in the wrong place shows.
+        let sound: Vec<f32> = (0..SAMPLE_RATE)
+            .map(|at| (at as f32 * at as f32 * 1e-6).sin())
+            .collect();
+        for speed in [0.5, 0.95, 1.25, 1.7, 2.0] {
+            let whole = stretch(&sound, speed);
+            for size in [1, 479, 1920, 7000] {
+                let mut stretch = Stretch::new(speed);
+                let mut out = Vec::new();
+                for piece in sound.chunks(size) {
+                    out.extend(stretch.push(piece));
+                }
+                assert!(
+                    out.len() * 10 > whole.len() * 9,
+                    "{speed}, {size}: most of it comes before the end"
+                );
+                out.extend(stretch.finish());
+                assert!(out == whole, "{speed}, {size}");
+            }
+        }
     }
 
     #[test]

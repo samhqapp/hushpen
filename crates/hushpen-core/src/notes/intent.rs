@@ -414,10 +414,13 @@ fn add_to_list(text: &str, words: &[Word<'_>], addressed: bool) -> Option<Captur
     {
         return None;
     }
+    // The item can start or end with symbols outside the word spans, as in "$50" or "C++".
+    let item = text[words[0].end..words[cut].start]
+        .trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ':'));
     Some(Capture {
         kind: Kind::Todo,
         confidence: if addressed { ADDRESSED } else { PAUSED },
-        body: tidy_body(&text[words[1].start..words[cut - 1].end])?,
+        body: tidy_body(item)?,
     })
 }
 

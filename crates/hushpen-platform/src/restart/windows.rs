@@ -9,7 +9,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::{
@@ -268,7 +268,8 @@ fn update_log_tail(path: &Path) -> String {
 }
 
 pub(super) fn apply_update(setup: &Path, target: &Path, log: &Path, show: bool) -> io::Result<()> {
-    apply_update_for_pid(std::process::id(), setup, target, log, show)
+    // The app can exit only once the helper has opened our process handle.
+    apply_update_for_pid(std::process::id(), setup, target, log, show, 10_000).map(drop)
 }
 
 fn apply_update_for_pid(
@@ -277,7 +278,8 @@ fn apply_update_for_pid(
     target: &Path,
     log: &Path,
     show: bool,
-) -> io::Result<()> {
+    ready_timeout_ms: u32,
+) -> io::Result<Child> {
     for path in [setup, target, log] {
         if !path.is_absolute() {
             return Err(io::Error::new(
@@ -340,11 +342,11 @@ fn apply_update_for_pid(
         WaitForMultipleObjects(
             &[HANDLE(ready.as_raw_handle()), HANDLE(child.as_raw_handle())],
             false,
-            10_000,
+            ready_timeout_ms,
         )
     };
     if result == WAIT_OBJECT_0 {
-        Ok(())
+        Ok(child)
     } else {
         let mut status = child.try_wait();
         if !matches!(status, Ok(Some(_))) {
@@ -443,42 +445,51 @@ mod update_tests {
         fs::copy(PathBuf::from(&root).join(r"System32\whoami.exe"), &setup).unwrap();
         let target = dir.path().join("missing-hushpen.exe");
         let log = dir.path().join("update.log");
-        let mut old = Command::new(PathBuf::from(root).join(r"System32\ping.exe"))
-            .args(["-n", "61", "127.0.0.1"])
-            .stdin(Stdio::null())
+        // Keep the old process alive until we close its input. A timed ping
+        // could exit on its own while PowerShell was still starting.
+        let mut old = Command::new(PathBuf::from(root).join(r"System32\sort.exe"))
+            .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        let prepared = apply_update_for_pid(old.id(), &setup, &target, &log, false);
-        let started_early = log.exists();
-        if old.try_wait().unwrap().is_none() {
-            old.kill().unwrap();
-        }
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while old.try_wait().unwrap().is_none() {
-            assert!(
-                std::time::Instant::now() < until,
-                "the old test process did not stop"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        prepared.unwrap_or_else(|error| panic!("{error}"));
+        // A cold PowerShell start alone can exceed the app's 10 s deadline
+        // on a busy builder. This test checks ordering, with a hang guard.
+        const TEST_TIMEOUT_MS: u32 = 120_000;
+        let mut helper =
+            apply_update_for_pid(old.id(), &setup, &target, &log, false, TEST_TIMEOUT_MS)
+                .unwrap_or_else(|error| panic!("{error}"));
         assert!(
-            !started_early,
+            old.try_wait().unwrap().is_none(),
+            "old process exited before readiness"
+        );
+        assert!(
+            !log.exists(),
             "setup starts only after the old process exits"
         );
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
-        loop {
-            if fs::read_to_string(&log).is_ok_and(|text| text.contains("UPDATE_SWAP_FAILED")) {
-                break;
-            }
-            assert!(
-                std::time::Instant::now() < until,
-                "the helper must report setup failure"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(100));
+        drop(old.stdin.take());
+        // SAFETY: The child owns the process handle throughout the bounded wait.
+        let result =
+            unsafe { WaitForSingleObject(HANDLE(helper.as_raw_handle()), TEST_TIMEOUT_MS) };
+        if result != WAIT_OBJECT_0 {
+            let _ = helper.kill();
+            panic!("update helper did not exit (wait {})", result.0);
         }
+        assert!(
+            old.try_wait().unwrap().is_some(),
+            "old process must have exited"
+        );
+        assert!(!helper.wait().unwrap().success());
+        let log = fs::read_to_string(&log).unwrap();
+        let (before, after) = log
+            .split_once("UPDATE_SETUP_START")
+            .expect("setup must start");
+        assert!(!before.contains("UPDATE_SWAP_FAILED"), "{log}");
+        assert!(
+            after.contains("UPDATE_SWAP_FAILED Setup ended with code"),
+            "{log}"
+        );
+        assert!(!log.contains("UPDATE_SETUP_DONE"), "{log}");
         assert!(!target.exists());
     }
 }

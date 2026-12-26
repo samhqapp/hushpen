@@ -43,6 +43,6 @@
         </provider>
         <provider android:name=".ime.clipboard.ClipboardProvider" android:authorities="${applicationId}.clipboard" android:exported="false" android:grantUriPermissions="true" />
         <service android:name=".download.DownloadService" android:exported="false" android:foregroundServiceType="dataSync" />
-        <service android:name=".notes.RecordingService" android:exported="false" android:foregroundServiceType="microphone" />
+        <service android:name=".notes.RecordingService" android:exported="false" android:foregroundServiceType="microphone|dataSync" />
     </application>
 </manifest>

@@ -41,6 +41,24 @@ const RESTORE_TRIES: u32 = 200;
 /// After this long it has.
 const UNSEEN_READ_MS: u64 = 500;
 
+fn sequence() -> u32 {
+    // SAFETY: This only queries the current clipboard change counter.
+    unsafe { GetClipboardSequenceNumber() }
+}
+
+/// A copy between closing the clipboard and sending Ctrl+C would make the
+/// snapshot stale. Zero means Windows could not provide a sequence number.
+fn copy_if_unchanged(
+    before: u32,
+    now: u32,
+    copy: impl FnOnce() -> Result<(), ChordError>,
+) -> Option<()> {
+    if before == 0 || before != now {
+        return None;
+    }
+    copy().ok()
+}
+
 /// Hands over text that another program asks our window for. That program holds the clipboard open
 /// until it has the text, so a wait for the clipboard that does not answer never ends.
 fn answer(hwnd: HWND) {
@@ -197,16 +215,17 @@ impl Board {
             return None;
         }
         self.state.get_mut().target_pids.push(field_pid);
-        let snapshot = {
+        let (snapshot, before) = {
             let _open = Open::new(self.hwnd)?;
-            save_open()
+            // Reading delayed formats can itself advance the counter.
+            let snapshot = save_open();
+            (snapshot, sequence())
         };
-        // SAFETY: This query reads the shared clipboard counter without changing its contents.
-        let before = unsafe { GetClipboardSequenceNumber() };
-        send_keys(&self.target, &[VK_CONTROL, VIRTUAL_KEY(b'C' as u16)]).ok()?;
+        copy_if_unchanged(before, sequence(), || {
+            send_keys(&self.target, &[VK_CONTROL, VIRTUAL_KEY(b'C' as u16)])
+        })?;
         let deadline = std::time::Instant::now() + Duration::from_millis(700);
-        // SAFETY: The counter is a value query; a changed value means the target produced clipboard data.
-        while unsafe { GetClipboardSequenceNumber() } == before {
+        while sequence() == before {
             if std::time::Instant::now() >= deadline {
                 return None;
             }
@@ -570,6 +589,18 @@ mod tests {
         ours.restore(Selection::Clipboard, ());
         assert!(reader.join().unwrap(), "the manager got the text");
         assert_eq!(read(&ours), "an old copy");
+    }
+
+    #[test]
+    fn a_newer_copy_between_snapshot_and_ctrl_c_is_left_alone() {
+        for (before, now) in [(10, 11), (0, 0), (10, 0)] {
+            assert!(copy_if_unchanged(before, now, || panic!("unexpected Ctrl+C")).is_none());
+        }
+        assert_eq!(copy_if_unchanged(10, 10, || Ok(())), Some(()));
+        assert_eq!(
+            copy_if_unchanged(10, 10, || Err(ChordError::Unavailable)),
+            None
+        );
     }
 
     #[test]

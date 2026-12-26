@@ -46,6 +46,13 @@ impl Focus {
         self.read(own_app).unwrap_or_default()
     }
 
+    /// The process that opened `window`, as the window says.
+    pub(super) fn pid_of(&self, window: u64) -> Option<u32> {
+        self.window_pid(Window::try_from(window).ok()?)
+            .ok()
+            .flatten()
+    }
+
     fn read(&self, own_app: &str) -> Result<Target, Box<dyn Error>> {
         let Some(focused) = self.focused_window()? else {
             return Ok(Target::default());

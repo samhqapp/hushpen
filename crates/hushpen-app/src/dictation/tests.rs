@@ -392,6 +392,37 @@ fn a_failed_command_shows_only_the_error_line(cx: &mut TestAppContext) {
     );
 }
 
+#[gpui_kit::test]
+fn editing_by_voice_with_ai_off_offers_the_cleanup_page(cx: &mut TestAppContext) {
+    let rig = rig(cx, &["base"], "base");
+    let inserter = FakeInserter::pasted_into("Target-gtk.py", hushpen_core::insert::Chord::CtrlV);
+    attach_inserter(cx, &rig, &inserter);
+    let handle = home_window(cx, &rig);
+
+    send_at(cx, &rig, 1_000, AppEvent::HoldArm).unwrap();
+    send_at(cx, &rig, 1_010, AppEvent::CommandDown).unwrap_err();
+    settle(cx, &rig);
+
+    assert!(shown(cx, handle, "home.notice.cleanup"));
+    for (key, value) in [
+        ("cleanup.llm.enabled", serde_json::json!(true)),
+        ("cleanup.llm.modelId", serde_json::json!("s1-mini")),
+    ] {
+        rig.storage.settings.set(key, value).unwrap();
+    }
+    send_at(cx, &rig, 9_000, AppEvent::HoldArm).unwrap();
+    send_at(cx, &rig, 9_010, AppEvent::CommandDown).unwrap_err();
+    settle(cx, &rig);
+    assert!(shown(cx, handle, "home.notice.models"));
+
+    let settings = &rig.storage.settings;
+    settings
+        .set("cleanup.llm.modelId", serde_json::json!("qwen3.5-2b"))
+        .unwrap();
+    let needs = rig.controller.read_with(cx, |c, _| c.command_needs());
+    assert_eq!(needs, None, "the reason is gone");
+}
+
 fn detail(cx: &mut TestAppContext, handle: gpui_kit::AnyWindowHandle) -> Option<String> {
     use gpui_kit::AppContext as _;
     use gpui_kit::test::TestWindowExt as _;

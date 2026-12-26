@@ -38,6 +38,8 @@ interface NotesData {
     suspend fun resume()
     suspend fun history(): List<HistoryItem>
     suspend fun record(kind: NoteKind)
+    suspend fun pause()
+    suspend fun unpause()
     suspend fun stop()
     suspend fun discard()
     suspend fun again(id: String)
@@ -87,6 +89,7 @@ class NotesViewModel(private val data: NotesData) : ViewModel() {
     fun search(text: String) = query.update { text }
 
     fun record(kind: NoteKind) = run { data.record(kind) }
+    fun togglePause() = run { if (data.recording.value?.paused == true) data.unpause() else data.pause() }
     fun stop() = run { data.stop() }
     fun discard() = run { data.discard() }
     fun again(id: String) = run { data.again(id) }

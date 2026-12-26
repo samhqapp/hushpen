@@ -45,7 +45,7 @@ pub enum Event {
 struct Holder {
     app: App,
     /// The program, so a browser call goes on while the user looks at another tab.
-    program: Option<String>,
+    program: Option<(String, u32)>,
 }
 
 #[derive(Default)]
@@ -150,7 +150,7 @@ fn found(snapshot: &Snapshot) -> Vec<Holder> {
     let named = snapshot.using_mic.iter().filter_map(|program| {
         app_of(program).map(|app| Holder {
             app,
-            program: Some(plain_name(&program.name)),
+            program: Some((plain_name(&program.name), program.process)),
         })
     });
     let unnamed = snapshot.in_call.then_some(Holder {
@@ -160,16 +160,21 @@ fn found(snapshot: &Snapshot) -> Vec<Holder> {
     named.chain(unnamed).collect()
 }
 
-fn programs<'a>(snapshot: &'a Snapshot, name: &'a str) -> impl Iterator<Item = &'a Program> {
+fn programs<'a>(
+    snapshot: &'a Snapshot,
+    key: &'a (String, u32),
+) -> impl Iterator<Item = &'a Program> {
+    // Another instance of the same browser may still be dictating after a call.
+    // Probes without process ids consistently use zero.
     snapshot
         .using_mic
         .iter()
-        .filter(move |program| plain_name(&program.name) == name)
+        .filter(move |program| program.process == key.1 && plain_name(&program.name) == key.0)
 }
 
 fn holds(snapshot: &Snapshot, holder: &Holder) -> bool {
     match &holder.program {
-        Some(name) => programs(snapshot, name).next().is_some(),
+        Some(key) => programs(snapshot, key).next().is_some(),
         None => snapshot.in_call,
     }
 }
@@ -177,7 +182,7 @@ fn holds(snapshot: &Snapshot, holder: &Holder) -> bool {
 /// The system only reports a call without a name once it is on, so that one is sure as well.
 fn plays(snapshot: &Snapshot, holder: &Holder) -> bool {
     match &holder.program {
-        Some(name) => programs(snapshot, name).any(|program| program.playing),
+        Some(key) => programs(snapshot, key).any(|program| program.playing),
         None => true,
     }
 }
@@ -320,6 +325,27 @@ mod tests {
         );
         assert_eq!(run(&mut detector, 10, 100, &other_tab), []);
         assert_eq!(detector.current(), Some(App::Meet));
+    }
+
+    #[test]
+    fn a_second_browser_cannot_supply_sound_or_keep_a_meeting_alive() {
+        let mut detector = Detector::new(TIMING);
+        let mut both = using(&[
+            ("firefox", &["Meet - abc-defg-hij"]),
+            ("firefox", &["Voice recorder"]),
+        ]);
+        both.using_mic[0].process = 10;
+        both.using_mic[0].playing = false;
+        both.using_mic[1].process = 20;
+        assert_eq!(
+            run(&mut detector, 0, 20, &both),
+            [(15, started(App::Meet, true))]
+        );
+        both.using_mic.remove(0);
+        assert_eq!(
+            run(&mut detector, 20, 40, &both),
+            [(34, Event::Ended { app: App::Meet })]
+        );
     }
 
     #[test]

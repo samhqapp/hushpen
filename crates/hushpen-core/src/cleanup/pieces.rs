@@ -6,14 +6,12 @@ const CORRECTIONS: [&str; 5] = ["no wait", "scratch that", "i mean", "sorry", "a
 
 /// `text` in pieces of at most `max` characters, each with the white space that followed it.
 /// A piece ends after a sentence end or a line break in its second half, else at a space.
+/// A zero limit is treated as one character so every cut makes progress.
 pub fn pieces(text: &str, max: usize) -> Vec<(&str, &str)> {
+    let max = max.max(1);
     let mut out = Vec::new();
     let mut rest = text.trim();
-    while rest.chars().count() > max {
-        let limit = rest
-            .char_indices()
-            .nth(max)
-            .map_or(rest.len(), |(at, _)| at);
+    while let Some((limit, _)) = rest.char_indices().nth(max) {
         let head = &rest[..limit];
         let cut = head
             .rmatch_indices(['.', '?', '!', '\n'])
@@ -45,10 +43,7 @@ pub fn joins_next(before: &str, next: &str) -> bool {
     let start: String = next
         .split_whitespace()
         .take(2)
-        .map(|word| {
-            word.trim_matches(|c: char| !c.is_alphanumeric())
-                .to_lowercase()
-        })
+        .map(|word| word.trim_matches(|c| !super::word_char(c)).to_lowercase())
         .collect::<Vec<_>>()
         .join(" ");
     let corrects = CORRECTIONS
@@ -90,10 +85,7 @@ pub fn last_sentence(raw: &str, cleaned: &str) -> Option<(usize, usize)> {
 
 /// A word in lower case without its punctuation, to match the model's words to the speaker's.
 fn plain(word: &str) -> String {
-    word.chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
+    super::word_key(word, false)
 }
 
 #[cfg(test)]
@@ -117,6 +109,12 @@ mod tests {
             "words the speaker did not say"
         );
         assert_eq!(last_sentence(raw, "It costs 4.99 dollars."), None);
+    }
+
+    #[test]
+    fn a_zero_limit_still_consumes_whole_characters() {
+        assert_eq!(pieces("é🙂 中", 0), [("é", ""), ("🙂", " "), ("中", "")]);
+        assert!(pieces(" ", 0).is_empty());
     }
 
     #[test]

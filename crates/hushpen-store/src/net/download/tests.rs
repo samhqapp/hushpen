@@ -319,6 +319,21 @@ fn a_relative_redirect_stays_on_the_start_host() {
 }
 
 #[test]
+fn a_complete_partial_cannot_finish_without_its_stamp() {
+    let folders = Folders::new();
+    let body = b"new weights";
+    let spec = folders.spec(https("huggingface.co", START_PATH), body);
+    fs::create_dir_all(spec.partial.parent().unwrap()).unwrap();
+    fs::write(&spec.partial, body).unwrap();
+    fs::create_dir_all(stamp_path(&spec.dest)).unwrap();
+    let (fetcher, _) = Scripted::boxed(|_, _| panic!("already complete"));
+    let failure = run(&hf_downloader(fetcher), &spec).unwrap_err();
+    assert_eq!(failure.code, DOWNLOAD_FAILED);
+    assert!(failure.detail.contains("stamp"));
+    assert_ne!(check(&spec.dest, spec.bytes, &spec.sha256), Check::Ready);
+}
+
+#[test]
 fn a_wrong_hash_ends_in_hash_mismatch_with_no_file_and_no_stamp() {
     let body = payload(200_000);
     let server = TestServer::start({

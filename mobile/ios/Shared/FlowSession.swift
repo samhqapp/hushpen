@@ -71,12 +71,33 @@ final class FlowSessionStore: @unchecked Sendable {
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
+    private static func pending(_ now: Date) -> FlowSession {
+        FlowSession(id: UUID(), createdAt: now, expiresAt: now.addingTimeInterval(lifetime),
+                    state: .pending, command: .start)
+    }
+
     func begin(now: Date = Date()) throws -> FlowSession {
         try transaction(replacingDamaged: true) { stored in
-            let session = FlowSession(
-                id: UUID(), createdAt: now, expiresAt: now.addingTimeInterval(Self.lifetime),
-                state: .pending, command: .start
-            )
+            let session = Self.pending(now)
+            stored = session
+            return session
+        }
+    }
+
+    /// A refresh may only replace the precise state it read, including an absent file.
+    func begin(replacing expected: FlowSession?, now: Date = Date()) throws -> FlowSession? {
+        try transaction(replacingDamaged: expected == nil) { stored in
+            guard stored == expected, stored?.state != .recording, stored?.state != .completed else { return nil }
+            let session = Self.pending(now)
+            stored = session
+            return session
+        }
+    }
+
+    func expireRecording(id: UUID, now: Date = Date()) throws -> FlowSession? {
+        try transaction { stored in
+            guard stored?.id == id, stored?.state == .recording else { return nil }
+            let session = Self.pending(now)
             stored = session
             return session
         }
@@ -161,7 +182,7 @@ final class FlowSessionStore: @unchecked Sendable {
         try transaction { stored in
             guard var session = stored, session.id == id, Self.isLive(session, now: now)
             else { throw FlowSessionError.stale }
-            guard session.state != .consumed else { throw FlowSessionError.wrongState }
+            guard session.state != .consumed, session.state != .completed else { throw FlowSessionError.wrongState }
             session.state = .cancelled
             session.text = nil
             session.command = .cancel
@@ -287,6 +308,31 @@ final class FlowSessionStore: @unchecked Sendable {
         guard let result else { throw FlowSessionError.unavailable }
         if changed { notify_post(FlowSessionObservation.name) }
         return try result.get()
+    }
+}
+
+@MainActor
+final class RecordingWatch {
+    private(set) var id: UUID?
+    private(set) var task: Task<Void, Never>?
+
+    func start(_ id: UUID, tick: @escaping @MainActor () -> Void) {
+        guard self.id != id else { return }
+        cancel()
+        self.id = id
+        task = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard !Task.isCancelled, self?.id == id else { return }
+                tick()
+            }
+        }
+    }
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+        id = nil
     }
 }
 

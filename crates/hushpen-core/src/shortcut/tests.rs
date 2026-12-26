@@ -828,6 +828,24 @@ fn rebinding_lets_go_of_a_hold_and_ignores_a_key_already_down() {
 }
 
 #[test]
+fn a_reset_discards_the_interrupted_shortcut_but_keeps_recording() {
+    let mut engine = Engine::new(defaults());
+    engine.start_recording();
+    engine.press(R_ALT);
+    assert!(engine.reset().is_empty());
+    assert!(engine.release(R_ALT).is_empty());
+    let key = Phys::Char('a');
+    assert_eq!(
+        engine.press(key),
+        [Output::Record(Recording::Progress(vec![Key::Char('a')]))]
+    );
+    assert_eq!(
+        engine.release(key),
+        [Output::Record(Recording::Captured(vec![Key::Char('a')]))]
+    );
+}
+
+#[test]
 fn a_reset_lets_go_of_a_hold_that_was_on() {
     let mut engine = Engine::new(defaults());
     engine.press(R_ALT);

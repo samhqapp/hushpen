@@ -182,6 +182,130 @@ fn an_update_whose_download_does_not_match_its_hash_says_so(cx: &mut TestAppCont
     );
     settle(cx, &rig);
     assert_eq!(notice(cx, &rig), Some(MODEL_HASH_MISMATCH));
+    let dir = rig.storage.data.tts_models_dir().join("voice");
+    assert_eq!(std::fs::read(dir.join("a.onnx")).unwrap(), OLD);
+    let entry = &catalog().voice[0];
+    assert!(files::fallback_ready(&dir, entry));
+    assert!(rig.models.update(cx, |models, _| models.scan()).is_empty());
+    open_models(cx, &rig);
+    assert!(rig.work.borrow().is_empty(), "a rejected pin must not loop");
+    let mut newer = entry.clone();
+    newer.files[0].sha256 = sha(b"next pin");
+    assert!(!files::fallback_ready(&dir, &newer));
+    std::fs::remove_file(model_files::stamp_path(&dir.join("b.bin"))).unwrap();
+    assert!(!files::fallback_ready(&dir, entry));
+}
+
+#[test]
+fn a_failed_trial_load_keeps_the_previous_weights_and_runtime() {
+    use hushpen_core::kokoro;
+    let tmp = tempfile::tempdir().unwrap();
+    let data = hushpen_store::data_dir::DataDir::open(tmp.path()).unwrap();
+    let mut entry = catalog().voice[0].clone();
+    entry.id = kokoro::MODEL_ID.to_owned();
+    let dir = files::folder(&data, &entry);
+    std::fs::create_dir_all(&dir).unwrap();
+    let old = dir.join("a.onnx");
+    std::fs::write(&old, OLD).unwrap();
+    std::fs::write(dir.join("b.bin"), TABLE).unwrap();
+    model_files::write_stamp(&dir.join("b.bin"), &sha(TABLE)).unwrap();
+    let runtime = dir.join(kokoro::RUN_MODEL_FILE);
+    std::fs::write(&runtime, b"working runtime").unwrap();
+    let download =
+        files::Download::new(dir.clone(), files::missing_specs(&data, &entry), true).unwrap();
+    let fetch = fetching(&Arc::default());
+    let result = download.run(&entry, &*fetch, &mut |_| {}, |candidate| {
+        assert_eq!(std::fs::read(candidate.join("a.onnx")).unwrap(), NEW);
+        assert_eq!(std::fs::read(candidate.join("b.bin")).unwrap(), TABLE);
+        std::fs::write(candidate.join(kokoro::RUN_MODEL_FILE), b"bad runtime").unwrap();
+        Err("native load failed".into())
+    });
+    assert_eq!(result.unwrap_err().code, MODEL_OPEN_FAILED);
+    drop(download);
+    assert_eq!(std::fs::read(&old).unwrap(), OLD);
+    assert_eq!(std::fs::read(runtime).unwrap(), b"working runtime");
+    files::reject(&dir, &entry);
+    assert!(
+        files::fallback_ready(&dir, &entry),
+        "the old file was rehashed"
+    );
+    std::fs::write(&old, b"wrong").unwrap();
+    assert!(!files::fallback_ready(&dir, &entry));
+}
+
+#[test]
+fn a_resumed_kokoro_update_still_needs_the_entire_runtime_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = hushpen_store::data_dir::DataDir::open(tmp.path()).unwrap();
+    let entry = hushpen_core::catalog::embedded()
+        .voice(hushpen_core::kokoro::MODEL_ID)
+        .unwrap();
+    let specs = files::missing_specs(&data, entry);
+    std::fs::create_dir_all(data.downloads_dir()).unwrap();
+    let weights = &specs[0];
+    std::fs::File::create(&weights.partial)
+        .unwrap()
+        .set_len(weights.bytes - 1)
+        .unwrap();
+    let specs = &specs[..1];
+    assert_eq!(files::bytes_to_fetch(specs), 1);
+    let needed = files::required_space(entry, specs);
+    assert!(!model_files::has_room(weights.bytes, needed));
+    assert!(model_files::has_room(weights.bytes * 2, needed));
+    std::fs::File::create(&weights.partial)
+        .unwrap()
+        .set_len(weights.bytes + 1)
+        .unwrap();
+    assert_eq!(files::bytes_to_fetch(specs), weights.bytes);
+}
+
+#[gpui_kit::test]
+fn a_late_stamp_error_rolls_back_weights_and_allows_a_manual_retry(cx: &mut TestAppContext) {
+    let rig = testkit::rig(cx, catalog(), fetching(&Arc::default()), |storage| {
+        write(storage, "a.onnx", OLD, Some(&sha(OLD)));
+        let table = storage.data.tts_models_dir().join("voice/b.bin");
+        std::fs::create_dir(model_files::stamp_path(&table)).unwrap();
+    });
+    settle(cx, &rig);
+    assert_eq!(notice(cx, &rig), Some(MODEL_OPEN_FAILED));
+    let dir = rig.storage.data.tts_models_dir().join("voice");
+    let old = dir.join("a.onnx");
+    assert_eq!(std::fs::read(&old).unwrap(), OLD);
+    assert_eq!(
+        model_files::check(&old, OLD.len() as u64, &sha(OLD)),
+        model_files::Check::Ready
+    );
+    open_models(cx, &rig);
+    assert!(rig.work.borrow().is_empty());
+    std::fs::remove_dir(model_files::stamp_path(&dir.join("b.bin"))).unwrap();
+    rig.models
+        .update(cx, |models, cx| models.retry_download(cx));
+    settle(cx, &rig);
+    assert_eq!(row(cx, &rig), (ModelState::Ready, false));
+    assert_eq!(std::fs::read(old).unwrap(), NEW);
+    assert_eq!(std::fs::read_dir(dir).unwrap().count(), 4);
+}
+
+#[gpui_kit::test]
+fn cancelling_after_the_worker_finishes_keeps_every_installed_file(cx: &mut TestAppContext) {
+    let rig = rig(cx, fetching(&Arc::default()), OLD, Some(&sha(OLD)));
+    let dir = rig.storage.data.tts_models_dir().join("voice");
+    let job = rig.work.borrow_mut().pop_front().unwrap();
+    job(); // The worker has sent Done, but the main thread has not accepted it.
+    rig.models
+        .update(cx, |models, cx| models.cancel("voice", cx))
+        .unwrap();
+    settle(cx, &rig);
+    assert_eq!(row(cx, &rig), (ModelState::NotDownloaded, false));
+    for (name, body) in [("a.onnx", OLD), ("b.bin", TABLE)] {
+        let path = dir.join(name);
+        assert_eq!(std::fs::read(&path).unwrap(), body);
+        assert_eq!(
+            model_files::check(&path, body.len() as u64, &sha(body)),
+            model_files::Check::Ready
+        );
+    }
+    assert_eq!(std::fs::read_dir(dir).unwrap().count(), 4);
 }
 
 #[gpui_kit::test]
@@ -299,6 +423,49 @@ impl hushpen_speech::SpeechEngine for Kokoro {
     ) -> Result<hushpen_speech::Pcm, hushpen_speech::SpeechError> {
         unreachable!("nothing is read")
     }
+}
+
+#[gpui_kit::test]
+fn read_aloud_stops_saying_updating_as_soon_as_the_job_is_cancelled(cx: &mut TestAppContext) {
+    use crate::read_aloud::{Parts, ReadAloud};
+    use crate::tts_host::VoiceModel;
+    use hushpen_core::kokoro;
+    cx.update(gpui_kit::init);
+    let mut catalog = catalog().clone();
+    catalog.voice[0].id = kokoro::MODEL_ID.to_owned();
+    let rig = testkit::rig(
+        cx,
+        Box::leak(Box::new(catalog)),
+        fetching(&Arc::default()),
+        |storage| {
+            let dir = storage.data.tts_models_dir().join(kokoro::MODEL_ID);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("a.onnx"), OLD).unwrap();
+        },
+    );
+    let host = &rig.storage.voice_models;
+    let parts = Parts {
+        storage: Rc::clone(&rig.storage),
+        kokoro: host.engine(VoiceModel::Kokoro),
+        phonon: host.engine(VoiceModel::Phonon),
+        neutts: host.engine(VoiceModel::NeuTts),
+        spawn: Rc::new(|job| {
+            job();
+            Ok(())
+        }),
+        silent: true,
+    };
+    let read = cx
+        .add_empty_window()
+        .update(|window, cx| gpui_kit::AppContext::new(cx, |cx| ReadAloud::new(parts, window, cx)));
+    read.update(cx, |read, cx| read.follow_models(&rig.models, cx));
+    cx.run_until_parked();
+    assert!(read.read_with(cx, |read, _| read.updating()));
+    rig.models
+        .update(cx, |models, cx| models.cancel(kokoro::MODEL_ID, cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert!(read.read_with(cx, |read, _| read.needs_model() && !read.updating()));
 }
 
 #[gpui_kit::test]

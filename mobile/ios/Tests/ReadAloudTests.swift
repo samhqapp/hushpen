@@ -114,6 +114,27 @@ final class CloneVoiceTests: XCTestCase {
         XCTAssertNotEqual(next.current?.id, ReadAloudModel.cloningModel, "a deleted model is not chosen anymore")
     }
 
+    func testCancelDuringRefreshStopsTheBatchButAllowsRetry() async {
+        let entries = ["one", "two"].map {
+            VoiceModel(id: $0, name: $0, description: "", bytes: 1, ready: false, gated: false, sourcePage: "")
+        }
+        var started: [String] = []
+        await model.download(entries, transfer: { id, _, _ in
+            started.append(id)
+            return true
+        }, refresh: {
+            await Task.yield()
+            self.model.cancelDownload()
+        })
+        XCTAssertEqual(started, ["one"])
+        XCTAssertNil(model.downloading)
+        await model.download([entries[1]], transfer: { id, _, _ in
+            started.append(id)
+            return true
+        }, refresh: {})
+        XCTAssertEqual(started, ["one", "two"])
+    }
+
     func testEveryLanguageHasAPreview() {
         XCTAssertEqual(model.languages.count, 9)
         for language in model.languages { XCTAssertNotNil(ReadAloudModel.samples[language.id], language.name) }

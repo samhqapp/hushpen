@@ -161,8 +161,7 @@ pub fn hex(digest: &[u8]) -> String {
 }
 
 /// Hashes the file and stamps it when the hash is the pinned one. A stale stamp of a file that
-/// fails is removed. A stamp that cannot be written (a read-only folder) still gives `Ready`;
-/// the file is then hashed again at the next start.
+/// fails is removed. A matching hash alone is insufficient for clients that open by stamp.
 pub fn verify(
     model: &Path,
     bytes: u64,
@@ -175,9 +174,8 @@ pub fn verify(
         let _ = fs::remove_file(stamp_path(model));
         return Ok(Verdict::Mismatch);
     }
-    Ok(Verdict::Ready {
-        stamped: write_stamp(model, sha256).is_ok(),
-    })
+    write_stamp(model, sha256).map_err(io::Error::other)?;
+    Ok(Verdict::Ready { stamped: true })
 }
 
 /// Deletes the model and its stamp. A file that is already gone is fine.
@@ -307,6 +305,19 @@ mod tests {
         assert_eq!(raw["hash"], sha);
         assert_eq!(raw["size"], BODY.len());
         assert!(raw["mtime_ms"].as_u64().unwrap() > 0);
+    }
+
+    #[test]
+    fn a_matching_hash_is_incomplete_until_the_stamp_can_be_written() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = model(tmp.path());
+        let hash = sha_of(BODY);
+        fs::create_dir(stamp_path(&path)).unwrap();
+        assert!(verify(&path, BODY.len() as u64, &hash, |_| true).is_err());
+        assert_eq!(check(&path, BODY.len() as u64, &hash), Check::NeedsHash);
+        fs::remove_dir(stamp_path(&path)).unwrap();
+        verify(&path, BODY.len() as u64, &hash, |_| true).unwrap();
+        assert_eq!(check(&path, BODY.len() as u64, &hash), Check::Ready);
     }
 
     #[test]

@@ -310,13 +310,31 @@ impl Speaker {
         access_token: Option<String>,
         progress: Option<Arc<dyn DownloadProgress>>,
     ) -> Result<bool, MobileError> {
+        self.download_in_batch(self.download_generation(), id, access_token, progress)
+    }
+
+    /// Capture once before scheduling any worker in a batch.
+    pub fn download_generation(&self) -> u64 {
+        self.downloads.generation()
+    }
+
+    pub fn download_in_batch(
+        &self,
+        generation: u64,
+        id: String,
+        access_token: Option<String>,
+        progress: Option<Arc<dyn DownloadProgress>>,
+    ) -> Result<bool, MobileError> {
+        let Some(job) = self.downloads.begin(generation)? else {
+            return Ok(false);
+        };
         let entry = entry(&id)?;
         let token = access_token.as_deref().map(str::trim);
         let token = token.filter(|token| entry.gated && key_is_valid(token));
         if entry.gated && token.is_none() {
             return Err(MobileError::coded(MODEL_ACCESS_NEEDED, ""));
         }
-        let done = self.downloads.run_with(
+        let done = job.run_with(
             &self.data,
             &entry.id,
             &self.dir(entry),

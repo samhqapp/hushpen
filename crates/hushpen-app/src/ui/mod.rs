@@ -26,7 +26,7 @@ pub use group::{advanced, group, group_frame, heading, line, section, titled_sec
 pub use menu::{Menu, PopUp, pop_up};
 pub use rows::{
     Notice, fact_row, field_row, icon_row, labeled_row, menu_row, meter_row, named_lines,
-    notice_row, press_row, row, slider_row, toggle_row,
+    notice_row, one_choice_row, press_row, row, slider_row, toggle_row,
 };
 pub use sheet::{Sheet, sheet};
 pub(crate) use tooltip::is_covered;

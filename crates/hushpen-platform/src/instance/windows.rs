@@ -2,8 +2,9 @@
 
 #![allow(unsafe_code)]
 
+use super::{REPLY, REQUEST, read_message};
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io;
+use std::io::{self, Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,7 +24,7 @@ use windows::Win32::Security::{
 };
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_MODE,
-    OPEN_EXISTING, PIPE_ACCESS_DUPLEX, ReadFile, WriteFile,
+    OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
 };
 use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_REJECT_REMOTE_CLIENTS,
@@ -32,8 +33,6 @@ use windows::Win32::System::Pipes::{
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::core::{PCWSTR, PWSTR};
 
-const REQUEST: &[u8] = b"{\"cmd\":\"show\"}\n";
-const REPLY: &[u8] = b"ok\n";
 const DEADLINE: Duration = Duration::from_secs(3);
 
 pub enum Start {
@@ -224,65 +223,26 @@ pub fn start(data_dir: &Path) -> io::Result<Start> {
     }
 }
 
-fn raw(pipe: &OwnedHandle) -> HANDLE {
+fn raw(pipe: &File) -> HANDLE {
     HANDLE(pipe.as_raw_handle())
 }
 
-fn read_request(pipe: HANDLE, stop: Option<&AtomicBool>) -> io::Result<Vec<u8>> {
-    let deadline = Instant::now() + Duration::from_secs(1);
-    let mut bytes = Vec::new();
-    loop {
-        if Instant::now() >= deadline || stop.is_some_and(|stop| stop.load(Ordering::Acquire)) {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "The show request timed out.",
-            ));
+fn receive(mut pipe: &File, expected: &[u8], stop: Option<&AtomicBool>) -> io::Result<()> {
+    read_message(expected, |buffer, remaining| {
+        if stop.is_some_and(|stop| stop.load(Ordering::Acquire)) {
+            return Err(io::ErrorKind::ConnectionAborted.into());
         }
         let mut available = 0;
         // SAFETY: The pipe handle stays open through the query and the byte count output is local.
-        unsafe { PeekNamedPipe(pipe, None, 0, None, Some(&mut available), None) }
+        unsafe { PeekNamedPipe(raw(pipe), None, 0, None, Some(&mut available), None) }
             .map_err(io::Error::other)?;
         if available == 0 {
-            std::thread::sleep(Duration::from_millis(10));
-            continue;
+            std::thread::sleep(remaining.min(Duration::from_millis(10)));
+            return Err(io::ErrorKind::Interrupted.into());
         }
-        let mut buffer = [0u8; 64];
-        let mut read = 0;
-        // SAFETY: The read is bounded by the available bytes and the local buffer's length.
-        unsafe {
-            ReadFile(
-                pipe,
-                Some(&mut buffer[..available.min(64) as usize]),
-                Some(&mut read),
-                None,
-            )
-        }
-        .map_err(io::Error::other)?;
-        bytes.extend_from_slice(&buffer[..read as usize]);
-        if bytes.len() > 64 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "The show request is too long.",
-            ));
-        }
-        if bytes.contains(&b'\n') {
-            return Ok(bytes);
-        }
-    }
-}
-
-fn write(pipe: HANDLE, bytes: &[u8]) -> io::Result<()> {
-    let mut written = 0;
-    // SAFETY: The pipe is connected and the small message is within its output buffer size.
-    unsafe { WriteFile(pipe, Some(bytes), Some(&mut written), None) }.map_err(io::Error::other)?;
-    if written as usize == bytes.len() {
-        Ok(())
-    } else {
-        Err(io::Error::new(
-            io::ErrorKind::WriteZero,
-            "The show message was incomplete.",
-        ))
-    }
+        let count = buffer.len().min(available as usize);
+        pipe.read(&mut buffer[..count])
+    })
 }
 
 fn connect(path: &Path) -> io::Result<OwnedHandle> {
@@ -305,21 +265,15 @@ fn connect(path: &Path) -> io::Result<OwnedHandle> {
 }
 
 fn request_show(path: &Path) -> io::Result<()> {
-    let pipe = connect(path)?;
-    write(raw(&pipe), REQUEST)?;
-    if read_request(raw(&pipe), None)? == REPLY {
-        Ok(())
-    } else {
-        Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "The show reply was invalid.",
-        ))
-    }
+    let mut pipe = File::from(connect(path)?);
+    pipe.write_all(REQUEST)?;
+    receive(&pipe, REPLY, None)
 }
 
 impl Instance {
     pub fn serve(self, on_show: impl Fn() + Send + 'static) -> Guard {
         let Instance { pipe, mut guard } = self;
+        let mut pipe = File::from(pipe);
         let stop = Arc::clone(&guard.stop);
         match std::thread::Builder::new()
             .name("single-instance".into())
@@ -329,10 +283,9 @@ impl Instance {
                     let connected = unsafe { ConnectNamedPipe(raw(&pipe), None) };
                     let code = connected.as_ref().err().map(|error| error.code());
                     if connected.is_ok() || code == Some(ERROR_PIPE_CONNECTED.to_hresult()) {
-                        if read_request(raw(&pipe), Some(&stop)).is_ok_and(|bytes| bytes == REQUEST)
-                        {
+                        if receive(&pipe, REQUEST, Some(&stop)).is_ok() {
                             on_show();
-                            let _ = write(raw(&pipe), REPLY);
+                            let _ = pipe.write_all(REPLY);
                             // Keep the connection until the client consumes the reply or the request times out.
                             let deadline = Instant::now() + Duration::from_secs(1);
                             while Instant::now() < deadline && !stop.load(Ordering::Acquire) {

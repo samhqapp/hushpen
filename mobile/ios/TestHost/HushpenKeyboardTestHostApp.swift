@@ -11,6 +11,7 @@ struct HushpenKeyboardTestHostApp: App {
 struct PlaceholderEditor: View {
     @State private var first = ""
     @State private var second = ""
+    @State private var keyboard = ""
 
     var body: some View {
         Form {
@@ -23,6 +24,12 @@ struct PlaceholderEditor: View {
                 .accessibilityIdentifier("editor.refusing")
             Text(first).accessibilityIdentifier("editor.first.value")
             Text(second).accessibilityIdentifier("editor.second.value")
+            // The height of the keyboard with everything iOS puts around it, which only the app can tell.
+            Text(keyboard).accessibilityIdentifier("editor.keyboard")
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidChangeFrameNotification)) { note in
+            guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+            keyboard = "\(frame.height)"
         }
     }
 }

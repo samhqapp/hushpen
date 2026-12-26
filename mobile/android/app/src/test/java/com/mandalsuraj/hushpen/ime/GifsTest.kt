@@ -29,6 +29,7 @@ class GifsTest {
     private val asked = mutableListOf<String>()
     private val loaded = mutableListOf<String>()
     private var problem: Exception? = null
+    private var busy: Exception? = null
     private var allowed = true
     private var clock = 0L
     private var pace = 0L
@@ -55,6 +56,7 @@ class GifsTest {
 
         override fun file(url: String): ByteArray {
             loaded += url
+            busy?.let { throw it }
             clock += pace
             return ByteArray(1000)
         }
@@ -167,6 +169,47 @@ class GifsTest {
         settle()
         assertEquals(24, gifs.list.value.tiles.size)
         assertNull(gifs.list.value.problem)
+    }
+
+    @Test fun tryingAgainTooEarlyDoesNotMakeTheWaitLonger() = runTest {
+        val gifs = gifs()
+        problem = GifException.Busy(30u)
+        gifs.show("cat")
+        settle()
+        problem = null
+        for ((time, left) in listOf(500L to "30 seconds", 10_000L to "20 seconds", 28_500L to "2 seconds", 29_000L to "1 second", 29_999L to "1 second")) {
+            clock = time
+            gifs.again()
+            settle()
+            assertEquals("Too many searches. Try again in $left.", gifs.list.value.problem)
+        }
+        assertEquals(1, asked.size)
+        clock = 30_000
+        gifs.again()
+        settle()
+        assertEquals(listOf("cat 1", "cat 1"), asked)
+        assertNull(gifs.list.value.problem)
+    }
+
+    @Test fun aBusyPictureServerGetsNoMorePreviewsUntilItsTimeIsOver() = runTest {
+        val gifs = gifs()
+        gifs.show("cat")
+        settle()
+        busy = GifException.Busy(30u)
+        launch { gifs.movie(gif("first")) }
+        settle()
+        busy = null
+        clock = 29_999
+        launch { gifs.movie(gif("second")) }
+        settle()
+        assertEquals(listOf("first/preview"), loaded)
+        gifs.show("dog")
+        settle()
+        assertEquals("The search is another server.", "dog-1-0", gifs.list.value.tiles.first().gif.id)
+        clock = 30_000
+        launch { gifs.movie(gif("second")) }
+        settle()
+        assertEquals(listOf("first/preview", "second/preview"), loaded)
     }
 
     @Test fun aFailedPageKeepsTheOnesBeforeIt() = runTest {

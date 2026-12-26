@@ -1,5 +1,7 @@
 //! The tokens the rule pass works on, and the text they come from and go back to.
 
+use unicode_normalization::UnicodeNormalization;
+
 /// The punctuation the pass splits off the end of a word.
 const PUNCT: [char; 7] = ['.', ',', '?', '!', ';', ':', '…'];
 
@@ -63,10 +65,14 @@ fn is_ellipsis(mark: &str) -> bool {
 }
 
 pub(super) fn key(word: &str) -> String {
-    word.replace('’', "'")
+    let word = word.trim_matches(|c| "\"'‘’“”()[]{}.,?!;:…".contains(c));
+    if word.is_ascii() {
+        return word.to_ascii_lowercase();
+    }
+    word.nfc()
+        .map(|c| if c == '’' { '\'' } else { c })
+        .collect::<String>()
         .to_lowercase()
-        .trim_matches(|c: char| !c.is_alphanumeric())
-        .to_owned()
 }
 
 /// One mark for a run such as `?!`, `.,`, or `...`.
@@ -154,7 +160,9 @@ pub(super) fn render(tokens: Vec<Tok>) -> String {
     }
     if !has_break
         && let Some(Tok::Word(word)) = tokens.last()
-        && word.chars().next_back().is_some_and(char::is_alphanumeric)
+        && word
+            .trim_end_matches(unicode_normalization::char::is_combining_mark)
+            .ends_with(char::is_alphanumeric)
     {
         text.push('.');
     }
@@ -165,10 +173,10 @@ fn push_word(text: &mut String, word: &str, capital: bool) {
     let lower = word.replace('’', "'").to_lowercase();
     if matches!(lower.as_str(), "i" | "i'm" | "i'll" | "i've" | "i'd") {
         text.push('I');
-        text.push_str(&word[1..]);
+        text.extend(word.chars().skip(1));
         return;
     }
-    if !capital || word.contains(['@', '/']) {
+    if !capital || word.contains(['@', '/']) || word.chars().skip(1).any(char::is_uppercase) {
         text.push_str(word);
         return;
     }

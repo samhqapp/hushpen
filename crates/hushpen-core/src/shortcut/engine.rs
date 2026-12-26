@@ -508,6 +508,7 @@ impl Engine {
         self.clean_selection_armed = false;
         if let Some(recorder) = &mut self.recorder {
             recorder.held.clear();
+            recorder.peak.clear();
         }
         let (command_was_on, hold_was_on) = (
             std::mem::take(&mut self.command_on),

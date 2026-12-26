@@ -1,11 +1,12 @@
 # Build Hushpen from source
 
-Hushpen 2.0 is written in Rust. The window uses GPUI, and the speech engine runs whisper.cpp in a child process. The whisper.cpp source is vendored, so there are no submodules.
+Hushpen is written in Rust. The window uses GPUI, and the speech engine runs whisper.cpp in a child process. The whisper.cpp source is vendored, so there are no submodules.
 
 ## What you need
 
 - Rust 1.99. The file `rust-toolchain.toml` picks it, and rustup installs it for you.
 - CMake, a C and C++ compiler, and Clang with libclang.
+- Read access to the private Git dependency `samhq-telemetry-rs`. Cargo fetches it when it resolves the workspace dependencies.
 
 On a Mac, run `xcode-select --install`, then `brew install cmake`.
 
@@ -33,12 +34,12 @@ cp assets/ggml-silero-v5.1.2.bin "${CARGO_TARGET_DIR:-target}/release/"
 
 The first build compiles whisper.cpp and llama.cpp, and takes several minutes.
 
-You get four programs in `target/release`: `hushpen`, `hushpen-asr` (the speech engine), `hushpen-llm` (the local AI cleanup model), and `hushpen-tts` (the voices for Read aloud). Keep them in one folder, with the small `ggml-silero-v5.1.2.bin` speech detector beside them. `hushpen` starts the other three from there.
+You get four programs in `target/release` by default, or in `$CARGO_TARGET_DIR/release` if you set that variable. Keep `hushpen`, `hushpen-asr` (the speech engine), `hushpen-llm` (the local AI cleanup model), and `hushpen-tts` (the voices for Read aloud) in one folder with the small `ggml-silero-v5.1.2.bin` speech detector beside them. `hushpen` starts the other three from there.
 
 Read aloud with the Kokoro voice also needs the sherpa-onnx libraries next to `hushpen-tts` (in `Contents/Frameworks` of an `.app`), the NeuTTS voices need the NeuTTS library there, and the speaker labels of a meeting need the transcribe.cpp libraries. One command fetches the pinned, checksummed copies of all three (on Linux it unpacks one with Python 3):
 
 ```sh
-cargo xtask tts-runtime --dir target/release
+cargo xtask tts-runtime --dir "${CARGO_TARGET_DIR:-target}/release"
 ```
 
 To keep build output out of the clone, set `CARGO_TARGET_DIR` to a folder outside it:
@@ -151,9 +152,9 @@ are known before any grouping.
 
 | System | Who uses the microphone | Sound of the call |
 | --- | --- | --- |
-| Windows | WASAPI sessions | The call program, or the whole output |
+| Windows | WASAPI sessions | The call program, or the whole output without Hushpen's own sounds |
 | Linux with PipeWire | `pw-dump` | The one stream of the call program, or the whole output |
-| macOS 14.6 and later | Core Audio process objects | The whole output (process tap) |
+| macOS 14.6 and later | Core Audio process objects | The whole output without Hushpen's own sounds (process tap) |
 
 Window titles come from the window system. A native Wayland browser shows none, so its calls are
 not noticed. Without PipeWire and `pw-dump`, or before macOS 14.6, no call is offered and a
@@ -267,6 +268,12 @@ packages. Its required tag must name the version being released.
 `cargo xtask release-manifest` includes all three in `SHA256SUMS`, and
 `release-verify` requires them. The signed desktop update manifest keeps its
 desktop targets only. iOS archives are not GitHub release assets.
+
+The workflow verifies a draft. Publish it manually on GitHub. For a stable
+release, `zsh scripts/after-release.zsh X.Y.Z` waits for the successful run
+named `Release vX.Y.Z` and the public release before updating the download
+links and Homebrew cask. If you supplied a hotfix reason at dispatch, pass
+the same reason as a quoted second argument.
 
 Each desktop job also uploads the crash symbol table: `cargo xtask package` keeps
 `target/release/hushpen.dSYM` on macOS, `hushpen.debug` on Linux, and

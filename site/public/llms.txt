@@ -1,22 +1,33 @@
 # Hushpen
 
-> Hushpen is free, open source (AGPL-3.0-or-later) dictation for Mac, Windows and Linux. Press a shortcut, talk, and the text is typed into any app. Speech to text runs on your own computer, so it works offline. No subscription, no account, no word limit.
+> Hushpen is a free, open source dictation app. After you download a speech model, local dictation works 100% offline. No subscription, account or word limit.
 
 ## Platforms
 
 - macOS 13 or later on Apple silicon
 - Windows x64 (preview)
 - Linux x64 and arm64 with an X11 session and a Vulkan or OpenGL driver. On Wayland, the global key and paste are not available.
-- Android and iOS apps are coming soon and are not released.
+- Android 10 or later. The 2.7.2 release includes a keyboard APK.
+- iPhone and iPad (iOS and iPadOS 26 or later). The keyboard and app are available as source. The 2.7.2 release has no iOS installer.
 
 ## Features
 
-- Dictation into any app with a global shortcut
+- Desktop dictation with a global shortcut. Android records from the keyboard. On iOS, the app records and the keyboard inserts the transcript.
 - Optional AI cleanup with a local model (S1-mini by Superwhisper for English, or Qwen3.5 2B) or your own OpenAI-compatible endpoint. Off until you turn it on.
-- Read aloud with local Kokoro 82M voices
+- Read Aloud uses local Kokoro 82M voices on desktop in 2.7.2.
 - Audio file transcription (WAV, MP3, FLAC, M4A, AIFF, Ogg Vorbis) with TXT, SRT, VTT and JSON export. Video files are not supported yet.
 - Personal dictionary and searchable history
 - Pairing with your own computers to run models on them
+
+## Offline use and privacy
+
+Local models process speech on your device. A paired computer or an external service receives data only when you choose it. See https://hushpen.samhq.app/privacy for full privacy details.
+
+## In development since 2.7.2
+
+- Local Read Aloud adds Phonon (30 English voices) and NeuTTS Mini 1 (22 voices in nine languages). NeuTTS can also read in a voice made from a recording on the device.
+- Call recording on macOS 14.6 or later and Linux with PipeWire can separate your microphone from other participants. This is separate from microphone recordings in Notes on mobile.
+- [Unreleased features](https://github.com/samhqapp/hushpen/blob/master/CHANGELOG.md#unreleased)
 
 ## Local speech models
 
@@ -37,6 +48,8 @@ Models download from Hugging Face only when you ask.
 - Mac or Linux: `curl -fsSL https://hushpen.samhq.app/install.sh | sh`
 - Windows PowerShell: `irm https://hushpen.samhq.app/install.ps1 | iex`
 - Downloads: https://github.com/samhqapp/hushpen/releases/latest
+- Android APK: https://github.com/samhqapp/hushpen/releases/tag/v2.7.2
+- iOS source: https://github.com/samhqapp/hushpen/tree/master/mobile/ios
 
 ## Pages
 
@@ -45,6 +58,8 @@ Models download from Hugging Face only when you ask.
 - [Dictation for Mac](https://hushpen.samhq.app/dictation-for-mac): Homebrew, permissions, shortcuts, Apple silicon
 - [Dictation for Windows](https://hushpen.samhq.app/dictation-for-windows): install without admin rights, shortcuts, preview limits
 - [Dictation for Linux](https://hushpen.samhq.app/dictation-for-linux): packages, X11 and Wayland, graphics card or processor
+- [Dictation for Android](https://hushpen.samhq.app/dictation-for-android): install the APK and enable the keyboard
+- [Dictation for iOS](https://hushpen.samhq.app/dictation-for-ios): keyboard setup, Full Access and dictation on iPhone and iPad
 - [Transcribe audio to text](https://hushpen.samhq.app/transcribe-audio-to-text): file types, SRT subtitles, which model to use
 - [Dictation apps compared](https://hushpen.samhq.app/dictation-apps): price, offline use, platforms, speed and speech models
 - [Hushpen and built-in dictation](https://hushpen.samhq.app/built-in-dictation): next to Apple Dictation and Windows voice typing
@@ -57,6 +72,7 @@ Models download from Hugging Face only when you ask.
 - [Privacy policy](https://hushpen.samhq.app/privacy)
 - [Support](https://hushpen.samhq.app/support)
 - [About](https://hushpen.samhq.app/about)
-- [Press kit](https://hushpen.samhq.app/press/)
+- [Press kit](https://samhq.app/press/?app=hushpen)
+- [Patch notes](https://hushpen.samhq.app/patchnotes)
 - [Terms of use](https://hushpen.samhq.app/terms)
 - [Source code](https://github.com/samhqapp/hushpen)

@@ -65,7 +65,11 @@ impl MonoResampler {
             input_rate,
             output_rate,
             fft,
-            pending: Vec::new(),
+            pending: Vec::with_capacity(if input_rate == output_rate {
+                0
+            } else {
+                CHUNK_FRAMES
+            }),
             scratch,
             delay_left,
             input_frames: 0,
@@ -73,22 +77,30 @@ impl MonoResampler {
         })
     }
 
-    pub fn process(&mut self, mono: &[f32], out: &mut Vec<f32>) {
+    pub fn process(&mut self, mut mono: &[f32], out: &mut Vec<f32>) {
         self.input_frames += mono.len() as u64;
         let Some(fft) = self.fft.as_mut() else {
             self.output_frames += mono.len() as u64;
             out.extend_from_slice(mono);
             return;
         };
-        self.pending.extend_from_slice(mono);
-        let mut used = 0;
+        // Only a chunk spanning two deliveries needs staging. Hand whole chunks
+        // straight to the FFT, and never shift a partial tail down the buffer.
         loop {
             let need = fft.input_frames_next();
-            if self.pending.len() - used < need {
+            let take = need - self.pending.len();
+            if mono.len() < take {
+                self.pending.extend_from_slice(mono);
                 break;
             }
-            let chunk = &self.pending[used..used + need];
-            used += need;
+            let (head, rest) = mono.split_at(take);
+            mono = rest;
+            let chunk = if self.pending.is_empty() {
+                head
+            } else {
+                self.pending.extend_from_slice(head);
+                &self.pending
+            };
             Self::run_chunk(
                 fft,
                 chunk,
@@ -98,8 +110,8 @@ impl MonoResampler {
                 &mut self.output_frames,
                 out,
             );
+            self.pending.clear();
         }
-        self.pending.drain(..used);
     }
 
     /// Flushes the filter delay and cuts the output to its exact length.
@@ -169,6 +181,24 @@ impl MonoResampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_deliveries_only_stage_a_partial_chunk() {
+        let input = sine(48_000, 1.0, 437.0);
+        let mut bulk = MonoResampler::new(48_000).unwrap();
+        let mut whole = Vec::new();
+        bulk.process(&input, &mut whole);
+        assert!(bulk.pending.capacity() <= CHUNK_FRAMES);
+        bulk.finish(&mut whole);
+
+        let mut split = MonoResampler::new(48_000).unwrap();
+        let mut pieces = Vec::new();
+        for part in input.chunks(479) {
+            split.process(part, &mut pieces);
+        }
+        split.finish(&mut pieces);
+        assert_eq!(pieces, whole);
+    }
 
     fn sine(rate: u32, seconds: f32, hz: f32) -> Vec<f32> {
         (0..(rate as f32 * seconds) as usize)

@@ -9,12 +9,14 @@ mod engine;
 mod flow_bar;
 mod general;
 mod notes;
+mod quick;
 mod shortcuts;
 mod storage;
 mod updates;
 
 use super::search::{self, ROWS, RowId};
 use super::{Section, Settings, SettingsPage, slots};
+use crate::dictation::Dictation;
 use crate::hook;
 use crate::shortcuts::Shortcuts;
 use crate::theme::{self, Palette, StyledType as _, size, space};
@@ -26,6 +28,7 @@ use gpui_kit::{
     SharedString, Styled, div, px,
 };
 use gpui_kit::{StatefulInteractiveElement as _, TestSupportExt as _};
+pub(crate) use quick::quick;
 use std::rc::Rc;
 
 /// What a row builder reads: the colors, the view, and the focus handles of its controls.
@@ -33,6 +36,7 @@ pub(super) struct Page {
     pub(super) palette: Palette,
     pub(super) settings: Entity<Settings>,
     shortcuts: Option<Entity<Shortcuts>>,
+    dictation: Option<Entity<Dictation>>,
     focus: Vec<FocusHandle>,
     options: Vec<FocusHandle>,
 }
@@ -44,6 +48,23 @@ type Act = fn(&mut Settings, &mut Context<Settings>);
 type Choice = (String, String, bool);
 
 impl Page {
+    fn new(
+        settings: &Entity<Settings>,
+        shortcuts: Option<&Entity<Shortcuts>>,
+        dictation: Option<&Entity<Dictation>>,
+        cx: &App,
+    ) -> Self {
+        let me = settings.read(cx);
+        Self {
+            palette: theme::palette(cx),
+            settings: settings.clone(),
+            shortcuts: shortcuts.cloned(),
+            dictation: dictation.cloned(),
+            focus: me.control_focus.clone(),
+            options: me.option_focus.clone(),
+        }
+    }
+
     /// Runs `act` on the view.
     fn act(&self, act: Act) -> impl Fn(&mut App) + 'static {
         let settings = self.settings.clone();
@@ -158,6 +179,33 @@ fn open_permissions(page: &Page, id: &str) -> AnyElement {
     .into_any_element()
 }
 
+fn open_devices(page: &Page, id: &str, slot: usize) -> AnyElement {
+    let settings = page.settings.clone();
+    ui::button(
+        page.palette,
+        settings_id(id),
+        "Open Devices",
+        Kind::Plain,
+        Some(&page.focus[slot]),
+        true,
+        move |_, cx| settings.update(cx, |_, cx| cx.emit(crate::views::View::Devices)),
+    )
+    .into_any_element()
+}
+
+/// Why the last change did not happen, with the way to Devices when only that helps.
+fn notice_of(page: &Page, id: &str, message: String) -> AnyElement {
+    let button = (message == super::ai::NO_AI_MODEL)
+        .then(|| open_devices(page, "notice.devices", slots::NOTICE));
+    ui::notice_row(
+        page.palette,
+        settings_id(id),
+        message,
+        Notice::Alert,
+        button,
+    )
+}
+
 /// The rows of the Read aloud page, drawn by Read aloud itself so the Manual view shows the
 /// same voice. Preview carries the last error of a read.
 fn read_aloud_rows(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
@@ -208,6 +256,14 @@ fn rows_of(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
             shortcuts::slot(page, hushpen_core::shortcut::Slot::CleanSelection, cx)
         }
         RowId::ResetShortcuts => shortcuts::reset(page, cx),
+        RowId::Language => page.dictation.as_ref().map_or_else(Vec::new, |dictation| {
+            let settings = page.settings.clone();
+            crate::dictation::panel::language_setting(
+                dictation,
+                move |cx| settings.update(cx, |_, cx| cx.emit(crate::views::View::Models)),
+                cx,
+            )
+        }),
         RowId::Microphone => {
             let mic = page.settings.read(cx).mic.clone();
             let denied = mic
@@ -267,16 +323,9 @@ pub(crate) fn model_controls(
     memory_already_visible: bool,
     cx: &mut App,
 ) -> Option<AnyElement> {
-    let me = settings.read(cx);
-    let palette = theme::palette(cx);
-    let page = Page {
-        palette,
-        settings: settings.clone(),
-        shortcuts: None,
-        focus: me.control_focus.clone(),
-        options: me.option_focus.clone(),
-    };
-    let notice = me.notice.clone();
+    let page = Page::new(settings, None, None, cx);
+    let palette = page.palette;
+    let notice = settings.read(cx).notice.clone();
     let mut rows: Vec<_> = ROWS
         .iter()
         .filter(|meta| {
@@ -292,13 +341,13 @@ pub(crate) fn model_controls(
     if !rows.is_empty()
         && let Some(message) = notice
     {
-        rows.push(ui::notice_row(
-            palette,
-            settings_id("source.notice"),
-            message,
-            Notice::Alert,
-            None,
-        ));
+        let id = "source.notice";
+        // On Devices itself there is no page to open.
+        rows.push(if view == crate::views::View::Devices {
+            ui::notice_row(palette, settings_id(id), message, Notice::Alert, None)
+        } else {
+            notice_of(&page, id, message)
+        });
     }
     let title = if view == crate::views::View::Models {
         "Models on this computer"
@@ -319,22 +368,14 @@ pub(crate) fn model_controls(
 pub fn render(
     settings: &Entity<Settings>,
     shortcuts: Option<&Entity<Shortcuts>>,
+    dictation: Option<&Entity<Dictation>>,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
-    let palette = theme::palette(cx);
-    let (query, notice, page) = {
+    let page = Page::new(settings, shortcuts, dictation, cx);
+    let palette = page.palette;
+    let (query, notice) = {
         let me = settings.read(cx);
-        (
-            me.query.clone(),
-            me.notice.clone(),
-            Page {
-                palette,
-                settings: settings.clone(),
-                shortcuts: shortcuts.cloned(),
-                focus: me.control_focus.clone(),
-                options: me.option_focus.clone(),
-            },
-        )
+        (me.query.clone(), me.notice.clone())
     };
     let visible = search::visible(&query);
     // A search shows the matching rows of every page; with none, the page the sidebar picked.
@@ -365,7 +406,8 @@ pub fn render(
         }
         let mut rows = Vec::new();
         for meta in ROWS.iter().filter(|meta| meta.section == section) {
-            if visible.contains(&meta.id) && meta.id.destination().is_none() {
+            let above_the_list = meta.id == RowId::Language && !searching;
+            if visible.contains(&meta.id) && meta.id.destination().is_none() && !above_the_list {
                 let rows = if meta.id.advanced() && !searching {
                     &mut advanced
                 } else {
@@ -389,7 +431,18 @@ pub fn render(
             let link = searching.then(|| open_link(&page, section, &visible));
             // A page's own section needs no heading: the toolbar already names it.
             let titled = searching || section.title() != shown_page.title();
-            sections.push(section_of(palette, section, rows, titled, link.flatten()));
+            let more_help = match &page.shortcuts {
+                Some(shortcuts) if section == Section::Shortcuts => shortcuts.read(cx).off_help(),
+                _ => "",
+            };
+            sections.push(section_of(
+                palette,
+                section,
+                rows,
+                titled,
+                link.flatten(),
+                more_help,
+            ));
         }
     }
     if !advanced.is_empty() {
@@ -479,13 +532,7 @@ pub fn render(
         list = list.child(ui::group(
             settings_id("notice.group"),
             palette,
-            vec![ui::notice_row(
-                palette,
-                settings_id("notice"),
-                message,
-                Notice::Alert,
-                None,
-            )],
+            vec![notice_of(&page, "notice", message)],
         ));
     }
     if searching && sections.is_empty() {
@@ -502,12 +549,13 @@ fn section_of(
     rows: Vec<AnyElement>,
     titled: bool,
     link: Option<AnyElement>,
+    more_help: &str,
 ) -> AnyElement {
     let group = ui::group(settings_id(section.key()), palette, rows);
     let footer = section.footer().map(|text| {
         (
             settings_id(&format!("{}.help", section.key())),
-            text.to_owned(),
+            format!("{text}{more_help}"),
         )
     });
     if !titled {

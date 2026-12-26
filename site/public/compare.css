@@ -1,8 +1,7 @@
 /* Comparison and guide pages. Same colors, type and corners as the home page. */
-:root { --ink: #111; --ink2: #6B6B70; --ink3: #A0A0A6; --line: rgba(0, 0, 0, .08); --line2: rgba(0, 0, 0, .12); --acc: #007AFF; --bg: #F2F2F4; }
+:root { --ink: #111; --line: rgba(0, 0, 0, .08); --line2: rgba(0, 0, 0, .12); --bg: #F2F2F4; }
 body { background: var(--bg); color: var(--ink); }
 ul, ol { list-style: none; margin: 0; padding: 0; }
-a:focus-visible, summary:focus-visible { outline: 2px solid var(--acc); outline-offset: 3px; border-radius: 6px; }
 .sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .wrap { max-width: 1240px; margin: 0 auto; padding: 0 28px; }
 
@@ -31,8 +30,8 @@ a:focus-visible, summary:focus-visible { outline: 2px solid var(--acc); outline-
 
 /* Hero: the benchmarks page type scale (h1 40 px, body 17 px), left aligned */
 .cp-hero { display: flex; flex-direction: column; align-items: flex-start; padding: 48px 0 0; }
-.cp-free { display: inline-flex; align-items: center; gap: 10px; max-width: 100%; margin-bottom: 22px; padding: 5px 14px 5px 5px; border-radius: 99px; background: rgba(0, 0, 0, .045); font-size: 14px; line-height: 1.3; color: var(--ink2); }
-.cp-free b { flex: none; padding: 5px 10px; border-radius: 99px; background: #fff; box-shadow: 0 0 0 .5px var(--line); font-size: 12px; font-weight: 600; line-height: 1; color: var(--ink); }
+.cp-license { display: inline-flex; align-items: center; gap: 10px; max-width: 100%; margin-bottom: 22px; padding: 5px 14px 5px 5px; border-radius: 99px; background: rgba(0, 0, 0, .045); font-size: 14px; line-height: 1.3; color: var(--ink2); }
+.cp-license b { flex: none; padding: 5px 10px; border-radius: 99px; background: #fff; box-shadow: 0 0 0 .5px var(--line); font-size: 12px; font-weight: 600; line-height: 1; color: var(--ink); }
 .cp-hero h1 { max-width: 30ch; font: 700 40px/1.1 var(--sans); letter-spacing: -.02em; color: var(--ink3); text-wrap: balance; }
 .cp-hero h1 em { font-style: normal; color: var(--ink); }
 .cp-lede { max-width: 62ch; margin-top: 12px; font-size: 17px; line-height: 1.55; color: var(--ink2); text-wrap: pretty; }

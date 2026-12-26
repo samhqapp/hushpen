@@ -31,6 +31,7 @@ final class ReadAloudModel {
     /// The downloads that need a Hugging Face token now.
     var asking: TokenRequest?
     private(set) var downloading: String?
+    @ObservationIgnored private var batch: UUID?
     private(set) var progress: UInt64 = 0
     private(set) var total: UInt64 = 0
     private(set) var verifying = false
@@ -107,10 +108,24 @@ final class ReadAloudModel {
     /// Downloads one after the other, and stops at the first one that fails or is canceled.
     func download(_ entries: [VoiceModel]) async {
         guard let speaker, downloading == nil else { return }
+        let generation = speaker.downloadGeneration()
+        await download(entries, transfer: { id, token, callback in
+            try await Task.detached {
+                try speaker.downloadInBatch(generation: generation, id: id, accessToken: token, progress: callback)
+            }.value
+        }, refresh: { await self.refresh() })
+    }
+
+    func download(_ entries: [VoiceModel], transfer: @MainActor (String, String?, VoiceProgress) async throws -> Bool,
+                  refresh: @MainActor () async -> Void) async {
+        let request = UUID()
+        batch = request
+        defer { batch = nil; downloading = nil; verifying = false }
         notice = ""
         // Read once: a phone that locks during the first download gives no token to the next.
         let saved = tokens.read()
         for (index, entry) in entries.enumerated() {
+            guard batch == request, !Task.isCancelled else { return }
             let id = entry.id, rest = Array(entries[index...])
             let token = entry.gated ? saved : nil
             if entry.gated && token == nil {
@@ -124,7 +139,7 @@ final class ReadAloudModel {
             verifying = false
             let callback = VoiceProgress { [weak self] done, total, verifying in
                 Task { @MainActor in
-                    guard let self, self.downloading == id else { return }
+                    guard let self, self.batch == request, self.downloading == id else { return }
                     self.verifying = verifying
                     guard !verifying else { return }
                     self.progress = done
@@ -133,10 +148,11 @@ final class ReadAloudModel {
             }
             var done = false
             do {
-                done = try await Task.detached { try speaker.download(id: id, accessToken: token, progress: callback) }.value
+                done = try await transfer(id, token, callback)
                 // Who downloads a model wants to hear it.
-                if done && models.contains(where: { $0.id == id }) { keep(chosen: id) }
+                if batch == request, done, models.contains(where: { $0.id == id }) { keep(chosen: id) }
             } catch {
+                guard batch == request else { await refresh(); return }
                 let problem = "\(error)"
                 if problem.contains("MODEL_ACCESS_NEEDED") {
                     asking = TokenRequest(entries: rest, reason: phoneError(error))
@@ -145,13 +161,15 @@ final class ReadAloudModel {
                 }
             }
             await refresh()
-            downloading = nil
-            verifying = false
-            guard done else { return }
+            guard batch == request, done else { return }
         }
     }
 
-    func cancelDownload() { speaker?.cancelDownload() }
+    func cancelDownload() {
+        guard batch != nil else { return }
+        batch = nil
+        speaker?.cancelDownload()
+    }
 
     /// Keeps a new token, or goes on with the saved one when `token` is empty.
     func answer(_ request: TokenRequest, token: String) throws {
@@ -333,7 +351,7 @@ final class ReadAloudModel {
     }
 }
 
-private final class VoiceProgress: DownloadProgress, Sendable {
+final class VoiceProgress: DownloadProgress, Sendable {
     private let changed: @Sendable (UInt64, UInt64, Bool) -> Void
     init(changed: @escaping @Sendable (UInt64, UInt64, Bool) -> Void) { self.changed = changed }
     func bytes(done: UInt64, total: UInt64) { changed(done, total, false) }

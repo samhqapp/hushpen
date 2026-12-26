@@ -49,10 +49,17 @@
       this.io = new IntersectionObserver(([e]) => { this.live = e.isIntersecting; el.classList.toggle('live', this.live); this.sync(); });
       this.io.observe(el);
       document.addEventListener('visibilitychange', () => this.sync());
-      if (host.hasAttribute('data-noedit') || this.cine) el.addEventListener('click', () => { this.skip = true; });
+      if (!calm && (host.hasAttribute('data-noedit') || this.cine)) {
+        const next = this.next = document.createElement('button');
+        next.type = 'button';
+        next.className = 'tmo-next';
+        next.setAttribute('aria-label', `Next scene in ${tile.querySelector('h3').textContent}`);
+        next.addEventListener('click', () => { this.skip = true; });
+        host.append(next);
+      }
     }
 
-    destroy() { this.tok++; this.io.disconnect(); this.el.remove(); this.host.classList.remove('tmo-host'); }
+    destroy() { this.tok++; this.io.disconnect(); this.next?.remove(); this.el.remove(); this.host.classList.remove('tmo-host'); }
 
     // The camera is a script animation, which the stylesheet cannot pause off screen, so a scene
     // that scrolls away holds it until it is back.
@@ -263,7 +270,7 @@
   const ni = n => `<svg class="tmn-i" viewBox="0 0 24 24" aria-hidden="true">${NI[n]}</svg>`;
   const NOTES = [
     ['Today', [['Team sync', '9:41 AM'], ['Groceries', '8:12 AM', 'Oat milk, lemons, basil']]],
-    ['Yesterday', [['Marco’s birthday', 'Yesterday', 'Order the cake by Friday']]],
+    ['Yesterday', [["Marco's birthday", 'Yesterday', 'Order the cake by Friday']]],
     ['Previous 7 Days', [['Packing list', 'Monday', 'Rain shell, adapter, wool socks'], ['Book club', 'Sunday', 'Noah picks the next one']]],
   ];
   const desk = (tx, b) => {
