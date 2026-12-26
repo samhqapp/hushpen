@@ -15,14 +15,15 @@ final class Microphone {
     var lost: (() -> Void)?
     private var engine: AVAudioEngine?
     private var sessionActive = false
-    private let tap = MicrophoneTap()
+    private let tap: MicrophoneTap
     private var observers: [NSObjectProtocol] = []
     private var meterTimer: Timer?
     /// A test recording has no microphone to hold.
     private var fixtureHeld = false
     private static let log = Logger(subsystem: "com.mandalsuraj.hushpen", category: "Microphone")
 
-    init() {
+    init(tap: MicrophoneTap = MicrophoneTap()) {
+        self.tap = tap
         observe(AVAudioSession.interruptionNotification) { microphone, note in
             guard note == AVAudioSession.InterruptionType.began.rawValue, microphone.engine != nil else { return }
             Self.log.notice("The microphone was interrupted")
@@ -54,6 +55,18 @@ final class Microphone {
     /// Opens the microphone, which works only while the app is in front. Free when it is open already.
     func open() throws {
         guard !isOpen else { return }
+        try startEngine { try activateAndConnect() }
+    }
+
+    private func startEngine(_ start: () throws -> Void) throws {
+        do { try start() } catch {
+            // A reconnect still needs the file and its duration to finish the interrupted take.
+            releaseEngine()
+            throw error
+        }
+    }
+
+    private func activateAndConnect() throws {
         guard AVAudioApplication.shared.recordPermission == .granted else {
             throw MobileError.Failed(detail: microphoneOffNotice)
         }
@@ -66,10 +79,7 @@ final class Microphone {
         catch { Self.log.error("Vibration stays off while the microphone is open: \(error.localizedDescription, privacy: .public)") }
         try audio.setActive(true)
         sessionActive = true
-        do { try connect() } catch {
-            release()
-            throw error
-        }
+        try connect()
     }
 
     private func connect() throws {
@@ -95,9 +105,13 @@ final class Microphone {
 
     private func reconnect() {
         guard let engine, !engine.isRunning else { return }
+        restoreInput { try activateAndConnect() }
+    }
+
+    func restoreInput(_ reopen: () throws -> Void) {
         disconnect()
         do {
-            try open()
+            try startEngine(reopen)
             Self.log.notice("The microphone changed and goes on")
         } catch {
             Self.log.error("The microphone changed and did not start again: \(error.localizedDescription, privacy: .public)")
@@ -134,6 +148,10 @@ final class Microphone {
     func release() {
         fixtureHeld = false
         stop()
+        releaseEngine()
+    }
+
+    private func releaseEngine() {
         disconnect()
         guard sessionActive else { return }
         sessionActive = false
