@@ -93,10 +93,10 @@
   };
   // Dock icons (48 pt): real Firefox, Files and Text Editor icons, then Hushpen's own icon and Show Apps.
   const APP = {
-    ff: '<img src="assets/linux/firefox.svg" alt="">',
-    fil: '<img src="assets/linux/org.gnome.Nautilus.svg" alt="">',
-    ed: '<img src="assets/linux/org.gnome.TextEditor.svg" alt="">',
-    hp: '<img src="assets/icon-256.webp" alt="">',
+    ff: '<img src="assets/linux/firefox.svg" width="38" height="38" loading="lazy" alt="">',
+    fil: '<img src="assets/linux/org.gnome.Nautilus.svg" width="38" height="38" loading="lazy" alt="">',
+    ed: '<img src="assets/linux/org.gnome.TextEditor.svg" width="38" height="38" loading="lazy" alt="">',
+    hp: '<img src="assets/icon-256.webp" width="38" height="38" loading="lazy" alt="">',
     all: '<svg viewBox="0 0 48 48" aria-hidden="true">' + [14, 24, 34].map(y => [14, 24, 34].map(x => `<circle cx="${x}" cy="${y}" r="2.6" fill="#fff"/>`).join('')).join('') + '</svg>',
   };
   const DEFS = '<svg class="ln-defs" width="0" height="0" aria-hidden="true"><linearGradient id="lnx-exe" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#B4B4B4"/><stop offset="1" stop-color="#868686"/></linearGradient><linearGradient id="lnx-fold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E8693A"/><stop offset="1" stop-color="#DB582B"/></linearGradient><linearGradient id="lnx-fl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F4F4F4"/><stop offset="1" stop-color="#D5D5D5"/></linearGradient></svg>';

@@ -56,7 +56,9 @@
 .cmp-plot svg.dim .ser:not(.on) { opacity: .12; }
 .cmp-plot .hit { stroke: transparent; stroke-width: 16; pointer-events: stroke; }
 .cmp-key li { transition: opacity .22s ease, color .22s ease; -webkit-tap-highlight-color: transparent; }
-.cmp-key.dim li:not(.on) { opacity: .38; }
+.cmp-key button { display: inline-flex; align-items: center; gap: 7px; min-height: 24px; border-radius: 4px; }
+.cmp-key button[aria-pressed="true"] { text-decoration: underline; text-underline-offset: 3px; }
+.cmp-key.dim li:not(.on) svg { opacity: .38; }
 .cmp-key.dim li.on { color: var(--ink); }
 /* The real model name of a legend row shows above it while its line is picked (hover, or tap on a phone). */
 .cmp-key li[data-m] { position: relative; cursor: default; }
@@ -64,7 +66,7 @@
 .cmp-key li.on[data-m]::after { opacity: 1; transform: none; }
 .cmp-key li.r[data-m]::after { left: auto; right: -6px; }
 /* Blue marks the reading rule, so nobody reads a low line as a bad result. #0071E3 is 4.7:1 on white. */
-.cmp-low { color: #0071E3; font-weight: 600; white-space: nowrap; }
+.cmp-low { color: var(--acc); font-weight: 600; white-space: nowrap; }
 /* Rival lines: one gray at lower opacity; a picked rival comes up to full. */
 .cmp-plot .ser.rv path, .cmp-plot .ser.rv circle { stroke-opacity: .55; fill-opacity: .55; transition: stroke-opacity .22s ease, fill-opacity .22s ease; }
 .cmp-plot .ser.rv.on path, .cmp-plot .ser.rv.on circle { stroke-opacity: 1; fill-opacity: 1; }

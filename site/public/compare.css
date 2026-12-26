@@ -1,8 +1,7 @@
 /* Comparison and guide pages. Same colors, type and corners as the home page. */
-:root { --ink: #111; --ink2: #6B6B70; --ink3: #A0A0A6; --line: rgba(0, 0, 0, .08); --line2: rgba(0, 0, 0, .12); --acc: #007AFF; --bg: #F2F2F4; }
+:root { --ink: #111; --line: rgba(0, 0, 0, .08); --line2: rgba(0, 0, 0, .12); --bg: #F2F2F4; }
 body { background: var(--bg); color: var(--ink); }
 ul, ol { list-style: none; margin: 0; padding: 0; }
-a:focus-visible, summary:focus-visible { outline: 2px solid var(--acc); outline-offset: 3px; border-radius: 6px; }
 .sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .wrap { max-width: 1240px; margin: 0 auto; padding: 0 28px; }
 

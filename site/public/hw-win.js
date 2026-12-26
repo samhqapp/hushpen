@@ -174,14 +174,17 @@
   const press = async (b, beat) => { b.classList.add('press'); await beat(160); b.classList.remove('press'); };
   const clear = f => { f.classList.remove('done'); f.textContent = ''; };
 
-  // Profile photos from randomuser.me and the Pumble logo, loaded once up front so a window never shows an
-  // empty picture
+  // Warm the demo assets as the scene approaches, after the hero has priority.
   const AV = ['noah', 'dana', 'leo', 'ingrid', 'sam', 'elena', 'maya', 'tomas'];
-  AV.forEach(n => { new Image().src = `assets/avatars/${n}.jpg`; });
-  new Image().src = 'assets/pumble-logo.svg';
-  // GitHub's and Google's fonts load up front too, so no window first shows a fallback font
-  ['14px hw-mona', '14px hw-gsans'].forEach(f => document.fonts.load(f));
-  const av = n => `<span class="hw-av"><img src="assets/avatars/${n}.jpg" alt=""></span>`;
+  const stage = document.querySelector('.hw-st');
+  if (stage) new IntersectionObserver(([entry], observer) => {
+    if (!entry.isIntersecting) return;
+    observer.disconnect();
+    AV.forEach(n => { new Image().src = `assets/avatars/${n}.jpg`; });
+    new Image().src = 'assets/pumble-logo.svg';
+    ['14px hw-mona', '14px hw-gsans'].forEach(f => document.fonts.load(f));
+  }, { rootMargin: '600px' }).observe(stage);
+  const av = n => `<span class="hw-av"><img src="assets/avatars/${n}.jpg" width="128" height="128" loading="lazy" alt=""></span>`;
 
   // Safari 26 with the compact tab bar: the sidebar and tab group menu, back and forward, the one tab, which
   // is also the address field, with the site's icon, its host, and the page menu, then share, new tab, and
@@ -202,7 +205,7 @@
     n: 2, name: 'Team chat', app: 'Pumble', menus: ['File', 'Edit', 'View', 'Window', 'Help'], shot: '.pb-mn', zone: '.pb-box',
     html: `<div class="hw-w pb">${TL}<div class="pb-ui">
       <div class="pb-tb"><span class="pb-tbi">${pi('side')}</span><i class="pb-vd"></i><span class="pb-tbi">${pi('back')}</span><span class="pb-tbi off">${pi('fwd')}</span><span class="pb-tbi">${pi('hist')}</span><span class="pb-tbi">${pi('dl')}</span></div>
-      <div class="pb-hd"><img class="pb-logo" src="assets/pumble-logo.svg" alt=""><i class="pb-vd"></i><b class="pb-ws">Hushpen</b><span class="pb-ib">${pi('morehz')}</span><div class="pb-q">${pi('search')}<span>Search Hushpen</span></div><span class="pb-ib">${pi('snooze')}</span><i class="pb-vd"></i><span class="pb-ib">${pi('help')}</span><i class="pb-vd"></i><span class="pb-me">${av('noah')}<i></i></span></div>
+      <div class="pb-hd"><img class="pb-logo" src="assets/pumble-logo.svg" width="110" height="28" loading="lazy" alt=""><i class="pb-vd"></i><b class="pb-ws">Hushpen</b><span class="pb-ib">${pi('morehz')}</span><div class="pb-q">${pi('search')}<span>Search Hushpen</span></div><span class="pb-ib">${pi('snooze')}</span><i class="pb-vd"></i><span class="pb-ib">${pi('help')}</span><i class="pb-vd"></i><span class="pb-me">${av('noah')}<i></i></span></div>
       <div class="pb-bd">
         <nav class="pb-sb"><span class="pb-cr">${pi('addc')}<span>Create</span>${pi('down')}</span>
           ${nav('dms', 'Direct messages')}${nav('at', 'Mentions &amp; reactions')}${nav('bmk', 'Saved')}${nav('vdots', 'More')}

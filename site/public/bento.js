@@ -16,7 +16,7 @@
 
   // The flow bar tile: steps through the states by itself, or one by one when clicked
   const ft = document.querySelector('[data-fbtile]');
-  if (ft && window.FlowBar) {
+  if (ft && window.FlowBar && !window.TileMotion) {
     const ORDER = ['listening', 'transcribing', 'cleaning', 'undo', 'pasted', 'copied', 'preparing', 'cancelled', 'error', 'idle'];
     const fb = FlowBar.create(ft.querySelector('[data-fb]'), { scale: 3, seed: 3 });
     const label = ft.querySelector('.fbt-n');
@@ -28,6 +28,12 @@
       label.classList.remove('swap'); void label.offsetWidth; label.classList.add('swap');
     };
     ft.setAttribute('role', 'button');
+    ft.tabIndex = 0;
+    ft.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      ft.click();
+    });
     ft.setAttribute('aria-label', 'Show the next flow bar state');
     ft.addEventListener('click', () => { go(i + 1); until = performance.now() + 9000; });
     go(0);
@@ -198,6 +204,13 @@
       ],
       user: false,
       pick(i) { this.cur = i; this.user = true; },
+      move(event) {
+        const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[event.key];
+        if (!step) return;
+        event.preventDefault();
+        this.pick((this.cur + step + this.list.length) % this.list.length);
+        this.$el.querySelectorAll('[role="radio"]')[this.cur].focus();
+      },
       init() {
         if (calm) return;
         const el = this.$el;

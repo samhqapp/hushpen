@@ -25,7 +25,7 @@
 .ln-tm summary { display: inline-flex; align-items: center; gap: 7px; height: 30px; font-size: 15px; font-weight: 500; color: var(--ink2); cursor: pointer; list-style: none; transition: color .2s; }
 .ln-tm summary::-webkit-details-marker { display: none; }
 .ln-tm summary:hover { color: var(--ink); }
-.ln-tm summary:focus-visible { outline: 2px solid #0A84FF; outline-offset: 3px; border-radius: 6px; }
+.ln-tm summary:focus-visible { border-radius: 6px; }
 .ln-tm summary svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: transform .3s var(--ease); }
 .ln-tm[open] summary svg { transform: rotate(180deg); }
 details.ln-tm::details-content { block-size: 0; overflow: hidden; transition: block-size .45s var(--ease), content-visibility .45s allow-discrete; }

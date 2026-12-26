@@ -76,6 +76,15 @@ function outward(response, stale = false) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    // The shared router sends assets through this Worker. Give unversioned
+    // root styles and scripts a short lifetime without overriding vendor files.
+    if (['GET', 'HEAD'].includes(request.method) && /^\/[\w-]+\.(css|js)$/.test(url.pathname)) {
+      const asset = await env.ASSETS.fetch(request);
+      if (asset.status !== 200 || !/^(text\/css|(?:text|application)\/javascript)\b/i.test(asset.headers.get('content-type'))) return asset;
+      const response = new Response(asset.body, asset);
+      response.headers.set('cache-control', 'public, max-age=300, must-revalidate');
+      return response;
+    }
     if (request.method !== 'GET' || url.pathname !== '/api/releases.json') return env.ASSETS.fetch(request);
     const cache = caches.default;
     const freshKey = new Request(`${url.origin}/api/releases.json?cache=fresh`);

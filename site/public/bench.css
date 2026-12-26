@@ -14,9 +14,9 @@ main.bx { padding-bottom: 96px; }
 .b-hero { display: grid; gap: 28px; padding-top: 48px; }
 .b-hero h1 { font: 700 40px/1.1 var(--sans); letter-spacing: -.02em; text-wrap: balance; }
 .b-hero p { margin-top: 12px; max-width: 62ch; font-size: 17px; line-height: 1.55; color: var(--ink2); text-wrap: pretty; }
-.b-how { display: inline-block; margin-top: 10px; font-size: 15px; color: var(--acc); opacity: .72;
-  text-decoration: underline dotted; text-decoration-thickness: 1px; text-underline-offset: 4px; transition: opacity .15s; }
-.b-how:hover, .b-how:focus-visible { opacity: 1; }
+.b-how { display: inline-block; margin-top: 10px; font-size: 15px; color: var(--acc);
+  text-decoration: underline dotted; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.b-how:hover { text-decoration-style: solid; }
 /* Top numbers: one white card, number left, label right */
 .b-stats { display: grid; grid-template-columns: repeat(3, 1fr); padding: 4px 0; border-radius: 20px; background: #fff; box-shadow: 0 0 0 .5px var(--line); }
 .b-stats li { display: grid; grid-template-columns: auto 1fr; column-gap: 16px; align-items: center; padding: 18px 24px; }
@@ -34,14 +34,14 @@ main.bx { padding-bottom: 96px; }
 .bx-who { white-space: nowrap; }
 .bx-who [data-app] { all: unset; cursor: help; font-weight: 600; color: var(--ink2); text-decoration: underline dotted rgba(0,0,0,.28); text-underline-offset: 3px; }
 .bx-who [data-app="hushpen"] { color: var(--ink); text-decoration-color: rgba(0,0,0,.35); }
-.bx-who [data-app]:focus-visible { background: rgba(0,122,255,.12); border-radius: 4px; }
+.bx-who [data-app]:focus-visible { border-radius: 4px; }
 .bx-who i { font-style: normal; font-weight: 400; color: var(--ink2); margin-left: 5px; }
 
 /* Hover card, one for every app name */
 .bx-card { position: absolute; z-index: 60; width: min(380px, calc(100vw - 24px)); padding: 18px 20px 16px; border-radius: 18px;
   background: rgba(255,255,255,.9); -webkit-backdrop-filter: saturate(180%) blur(24px); backdrop-filter: saturate(180%) blur(24px);
   color: var(--ink); box-shadow: 0 0 0 .5px rgba(0,0,0,.1), 0 2px 6px rgba(0,0,0,.05), 0 22px 56px -14px rgba(0,0,0,.32);
-  font-size: 14px; line-height: 1.45; pointer-events: none; }
+  font-size: 14px; line-height: 1.45; max-height: calc(100vh - 16px); overflow-y: auto; }
 .bx-card:not([hidden]) { animation: bx-in .16s ease-out; }
 @keyframes bx-in { from { opacity: 0; transform: translateY(-3px); } }
 @media (prefers-reduced-motion: reduce) { .bx-card:not([hidden]) { animation: none; } }
@@ -50,11 +50,10 @@ main.bx { padding-bottom: 96px; }
 .bx-card dl { display: grid; grid-template-columns: auto 1fr; gap: 7px 18px; margin: 0; padding-top: 14px; box-shadow: inset 0 .5px 0 var(--line2); }
 .bx-card dt { color: var(--ink3); font-size: 13px; } .bx-card dd { margin: 0; text-align: right; font-weight: 500; overflow-wrap: anywhere; }
 .bx-rt { all: unset; cursor: help; font-weight: 600; color: var(--acc); text-decoration: underline dotted; text-underline-offset: 3px; }
-.bx-rt:focus-visible { background: rgba(0,122,255,.12); border-radius: 4px; }
+.bx-rt:focus-visible { border-radius: 4px; }
 
 /* Sortable headers */
 th button { all: unset; cursor: pointer; display: inline-flex; flex-direction: column; align-items: inherit; border-radius: 6px; }
-th button:focus-visible { background: rgba(0,122,255,.1); }
 th[aria-sort] button > span:first-child::after { content: ""; display: inline-block; width: 0; height: 0; margin-left: 6px; vertical-align: 2px;
   border: 4px solid transparent; border-top-color: var(--ink3); border-bottom: 0; opacity: 0; transition: opacity .15s; }
 th[aria-sort] button:hover > span:first-child::after { opacity: .6; }
@@ -104,7 +103,6 @@ sup.bx-fn { font-size: 10px; color: var(--ink2); margin-left: 1px; }
 .b-seg { display: inline-flex; margin-top: 20px; padding: 3px; border-radius: 10px; background: rgba(0, 0, 0, .06); }
 .b-seg button { all: unset; cursor: pointer; padding: 6px 14px; border-radius: 8px; font-size: 13px; font-weight: 500; color: var(--ink2); transition: background-color .2s, color .2s; }
 .b-seg button[aria-pressed="true"] { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, .12); }
-.b-seg button:focus-visible { background: rgba(0, 122, 255, .12); }
 
 /* Picks */
 .b-picks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 16px; }
@@ -192,7 +190,7 @@ sup.bx-fn { font-size: 10px; color: var(--ink2); margin-left: 1px; }
 .paper-kick { font-size: 13px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--ink2); }
 .paper-top h1 { margin-top: 10px; font: 700 clamp(30px, 4vw, 40px)/1.1 var(--sans); letter-spacing: -.02em; text-wrap: balance; }
 .paper-by { margin-top: 14px; font-size: 14px; color: var(--ink2); }
-.paper a { color: var(--acc); }
+.paper a { color: var(--acc); text-decoration: underline; text-underline-offset: 3px; }
 .paper a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .paper section { margin-top: 48px; }
 .paper h2 { display: flex; align-items: baseline; gap: 12px; font: 700 22px/1.25 var(--sans); letter-spacing: -.015em; }
