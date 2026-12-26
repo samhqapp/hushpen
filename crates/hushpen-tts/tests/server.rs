@@ -22,7 +22,8 @@ const LOAD_MS: u64 = 20;
 /// A model whose audio holds the speaker number: each sample is `speaker / 100`. It writes 100
 /// samples for each byte of text, in three pieces over `job_ms`. A voice that is not a Kokoro
 /// voice fails the job. A folder with `bad` in its name
-/// fails to load. The text `explode` fails, `long` writes more than one frame holds at once.
+/// fails to load, and with `panic` it panics. The text `explode` fails, `panic` panics, `long`
+/// writes more than one frame holds at once.
 struct Fake {
     job_ms: u64,
     loads: Arc<AtomicUsize>,
@@ -51,6 +52,7 @@ impl Session for FakeSession {
                 detail: "boom".into(),
             });
         }
+        assert_ne!(text, "panic", "the fake model panics");
         let voice = voice.unwrap_or(DEFAULT_VOICE);
         let Some(found) = find_voice(voice) else {
             return Err(JobError::Failed {
@@ -81,6 +83,7 @@ impl Session for FakeSession {
 impl Backend for Fake {
     fn load(&self, spec: &LoadSpec) -> Result<Box<dyn Session>, LoadError> {
         thread::sleep(Duration::from_millis(LOAD_MS));
+        assert!(!spec.dir.to_string_lossy().contains("panic"));
         if spec.dir.to_string_lossy().contains("bad") {
             return Err(LoadError {
                 detail: "not a model".into(),
@@ -530,4 +533,29 @@ fn the_end_of_the_input_ends_the_worker_even_during_a_job() {
         "the worker lingered {:?}",
         started.elapsed()
     );
+}
+
+#[test]
+fn a_panic_fails_its_job_or_its_load_and_the_worker_still_speaks() {
+    let mut worker = Worker::start(0);
+    worker.load();
+    worker.speak(1, "panic", None);
+    assert!(matches!(
+        worker.next(),
+        TtsEvent::Error { job: Some(1), code, .. } if code == error::SPEECH_FAILED
+    ));
+    // The model loads again by itself.
+    worker.speak(2, "fine", None);
+    assert!(matches!(worker.next(), TtsEvent::Loading { .. }));
+    assert!(matches!(worker.next(), TtsEvent::Loaded { .. }));
+    assert!(matches!(
+        worker.spoken(2).end,
+        TtsEvent::Done { job: 2, .. }
+    ));
+    assert!(matches!(
+        worker.load_with("panic", 300),
+        TtsEvent::Error { job: None, code, .. } if code == error::TTS_LOAD_FAILED
+    ));
+    assert!(matches!(worker.load(), TtsEvent::Loaded { .. }));
+    assert_eq!(worker.finish(), 0);
 }

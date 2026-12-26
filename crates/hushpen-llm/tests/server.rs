@@ -18,7 +18,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 /// A model that upper-cases the user text. A path with `bad` fails to load, a path with `slow`
-/// takes 300 ms to load.
+/// takes 300 ms to load, and `panic` in the path or as the text panics.
 struct Fake {
     job_ms: u64,
     loads: Arc<AtomicUsize>,
@@ -40,6 +40,7 @@ impl Session for FakeSession {
             }
             thread::sleep(Duration::from_millis(2));
         }
+        assert_ne!(job.user, "panic", "the fake model panics");
         if job.user == "explode" {
             return Err(JobError::failed(error::LLM_GENERATE_FAILED, "boom"));
         }
@@ -78,6 +79,7 @@ impl Backend for Fake {
         if name.contains("slow") {
             thread::sleep(Duration::from_millis(300));
         }
+        assert!(!name.contains("panic"));
         if name.contains("bad") {
             return Err(LoadError {
                 detail: "not a model".into(),
@@ -583,4 +585,29 @@ fn the_end_of_the_input_ends_the_worker_even_during_a_job() {
         "the worker lingered {:?}",
         started.elapsed()
     );
+}
+
+#[test]
+fn a_panic_fails_its_job_or_its_load_and_the_worker_goes_on() {
+    let mut worker = Worker::start(0);
+    worker.load("Qwen3.5-2B-Q4_K_M.gguf");
+    worker.cleanup(1, "panic");
+    assert!(matches!(
+        worker.next(),
+        LlmEvent::Error { job: Some(1), code, .. } if code == error::LLM_GENERATE_FAILED
+    ));
+    // The model loads again by itself.
+    assert!(matches!(worker.next(), LlmEvent::Loading { .. }));
+    assert!(matches!(worker.next(), LlmEvent::Loaded { .. }));
+    worker.cleanup(2, "fine");
+    assert!(matches!(worker.next(), LlmEvent::Result { job: 2, .. }));
+    assert!(matches!(
+        worker.load("Qwen3.5-panic.gguf"),
+        LlmEvent::Error { job: None, code, .. } if code == error::LLM_LOAD_FAILED
+    ));
+    assert!(matches!(
+        worker.load("Qwen3.5-2B-Q4_K_M.gguf"),
+        LlmEvent::Loaded { .. }
+    ));
+    assert_eq!(worker.finish(), 0);
 }

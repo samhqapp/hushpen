@@ -327,9 +327,12 @@ impl Shared {
         else {
             return false;
         };
-        if !answer_pairs(&mut answered, property, self.atoms.MULTIPLE, |target, dest| {
-            self.fill(selection, requestor, target, dest)
-        }) {
+        if !answer_pairs(
+            &mut answered,
+            property,
+            self.atoms.MULTIPLE,
+            |target, dest| self.fill(selection, requestor, target, dest),
+        ) {
             return false;
         }
         self.conn

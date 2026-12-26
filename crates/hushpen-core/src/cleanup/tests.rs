@@ -56,6 +56,12 @@ fn repeated_words_collapse_except_allowed_doubles() {
 }
 
 #[test]
+fn a_number_said_digit_by_digit_keeps_every_digit() {
+    assert_eq!(on("call nine one one"), "Call nine one one.");
+    assert_eq!(on("room two oh oh seven"), "Room two oh oh seven.");
+}
+
+#[test]
 fn spoken_punctuation_becomes_punctuation() {
     assert_eq!(on("hello comma world period"), "Hello, world.");
     assert_eq!(on("is it ready question mark"), "Is it ready?");

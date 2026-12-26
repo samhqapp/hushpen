@@ -25,6 +25,7 @@ use std::io::{Read, Write};
 
 /// While a file watch is on, still re-read a growing WAV this often in case an event is late or lost.
 pub(crate) const WATCH_BACKUP: std::time::Duration = std::time::Duration::from_millis(250);
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -386,40 +387,73 @@ impl Worker {
                 },
             };
             held.idle_done = false;
-            match item {
-                Work::Unload => {
-                    held.engine = None;
-                    held.model = None;
-                    *lock(&self.held_model) = None;
-                }
-                Work::Load { model, idle } => {
-                    held.idle = idle;
-                    self.load(&mut held, model);
-                }
-                Work::Transcribe {
-                    job,
-                    wav_path,
-                    options,
-                    capture_closed,
-                } => {
-                    // The user waits for these words. A long import runs beside other programs.
-                    hushpen_core::threads::run_ahead(true);
-                    self.reload_for(&mut held, job);
-                    self.transcribe(
-                        held.engine.as_deref_mut(),
-                        job,
-                        &wav_path,
-                        &options,
-                        capture_closed.as_deref(),
-                    );
-                }
-                Work::Import { job, path, options } => {
-                    hushpen_core::threads::run_ahead(false);
-                    self.reload_for(&mut held, job);
-                    self.import(held.engine.as_deref_mut(), job, &path, &options);
-                }
+            let job = match &item {
+                Work::Transcribe { job, .. } | Work::Import { job, .. } => Some(*job),
+                Work::Load { .. } | Work::Unload => None,
+            };
+            // A panic must not end this thread: the worker would still answer pings and never
+            // write another word.
+            if catch_unwind(AssertUnwindSafe(|| self.handle(&mut held, item))).is_err() {
+                self.panicked(&mut held, job);
             }
         }
+    }
+
+    fn handle(&self, held: &mut Held, item: Work) {
+        match item {
+            Work::Unload => {
+                held.engine = None;
+                held.model = None;
+                *lock(&self.held_model) = None;
+            }
+            Work::Load { model, idle } => {
+                held.idle = idle;
+                self.load(held, model);
+            }
+            Work::Transcribe {
+                job,
+                wav_path,
+                options,
+                capture_closed,
+            } => {
+                // The user waits for these words. A long import runs beside other programs.
+                hushpen_core::threads::run_ahead(true);
+                self.reload_for(held, job);
+                self.transcribe(
+                    held.engine.as_deref_mut(),
+                    job,
+                    &wav_path,
+                    &options,
+                    capture_closed.as_deref(),
+                );
+            }
+            Work::Import { job, path, options } => {
+                hushpen_core::threads::run_ahead(false);
+                self.reload_for(held, job);
+                self.import(held.engine.as_deref_mut(), job, &path, &options);
+            }
+        }
+    }
+
+    /// The model may be half way through the job, so the next job loads it again, as after an
+    /// idle unload.
+    fn panicked(&self, held: &mut Held, job: Option<u64>) {
+        held.engine = None;
+        *lock(&self.held_model) = None;
+        let event = match job {
+            Some(job) => {
+                if lock(&self.jobs).remove(&job).is_none() {
+                    return;
+                }
+                let detail = "the speech model stopped at this recording";
+                Event::error(Some(job), error::ENGINE_CRASHED, detail)
+            }
+            None => {
+                let detail = "the speech model stopped while it loaded";
+                Event::error(None, error::ENGINE_LOAD_FAILED, detail)
+            }
+        };
+        send(&self.output, &event);
     }
 
     fn on_idle(&self, held: &mut Held) {
@@ -876,6 +910,7 @@ mod tests {
             if options.language.as_deref() == Some("xx") {
                 return Err(EngineError::BadLanguage("xx".into()));
             }
+            assert_ne!(options.language.as_deref(), Some("panic"));
             let mut pcm = Vec::new();
             while source.read(&mut pcm)? {}
             let started = Instant::now();
@@ -918,6 +953,7 @@ mod tests {
             if name.contains("bad") {
                 return Err(EngineError::LoadFailed("not a model".into()));
             }
+            assert!(!name.contains("panic"));
             if name.contains("oldcpu") {
                 return Err(EngineError::UnsupportedCpu("AVX2"));
             }
@@ -1177,6 +1213,27 @@ mod tests {
             session.next(),
             Event::Error { job: Some(5), code, .. } if code == error::ENGINE_NO_MODEL
         ));
+        assert_eq!(session.finish(), 0);
+    }
+
+    #[test]
+    fn a_panic_fails_its_job_or_its_load_and_the_worker_goes_on() {
+        let mut session = Session::start(0);
+        session.load("ggml-tiny.en.bin");
+        session.transcribe(1, Some("panic"));
+        assert!(matches!(
+            session.next(),
+            Event::Error { job: Some(1), code, .. } if code == error::ENGINE_CRASHED
+        ));
+        session.transcribe(2, Some("en"));
+        session.until_result(2);
+        assert_eq!(session.loads(), 2, "the model loaded again");
+        assert!(matches!(
+            session.load("ggml-panic.bin"),
+            Event::Error { job: None, code, .. } if code == error::ENGINE_LOAD_FAILED
+        ));
+        session.transcribe(3, Some("en"));
+        session.until_result(3);
         assert_eq!(session.finish(), 0);
     }
 

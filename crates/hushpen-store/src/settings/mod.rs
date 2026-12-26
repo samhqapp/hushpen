@@ -279,6 +279,7 @@ fn parse(bytes: &[u8], os: Os) -> Option<(State, bool)> {
     let original = document.get("values")?.as_object()?;
     let mut migrated = original.clone();
     remote::drop_phones(&mut migrated);
+    remote::drop_unreadable(&mut migrated);
     let stored = &migrated;
 
     let mut changed = stored != original;

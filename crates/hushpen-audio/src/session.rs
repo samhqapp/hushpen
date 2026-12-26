@@ -165,31 +165,36 @@ pub fn recover_orphans(dir: &Path, now_ms: u64) -> io::Result<Sweep> {
         .collect();
     paths.sort();
     for path in paths {
-        let modified_ms = fs::metadata(&path)?
-            .modified()?
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |age| age.as_millis() as u64);
-        let too_old = now_ms.saturating_sub(modified_ms) > ORPHAN_MAX_AGE_MS;
-        let repaired = if too_old { None } else { repair(&path)? };
-        match repaired {
-            Some(samples) if samples > 0 => {
-                let id = path
-                    .file_stem()
-                    .map(|stem| stem.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                sweep.recovered.push(RecoveredSession {
-                    path,
-                    id,
-                    duration_ms: samples * 1000 / u64::from(TARGET_RATE),
-                });
-            }
-            _ => {
-                fs::remove_file(&path)?;
-                sweep.removed.push(path);
-            }
+        // A file that a virus scanner or a backup holds must not cost the other recordings.
+        match recover_orphan(&path, now_ms) {
+            Ok(Some(session)) => sweep.recovered.push(session),
+            Ok(None) => sweep.removed.push(path),
+            Err(error) => log::warn!("CAPTURE_RECOVERY_SKIPPED {}: {error}", path.display()),
         }
     }
     Ok(sweep)
+}
+
+/// Repairs one file, or deletes it and returns `None`.
+fn recover_orphan(path: &Path, now_ms: u64) -> io::Result<Option<RecoveredSession>> {
+    let modified_ms = fs::metadata(path)?
+        .modified()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |age| age.as_millis() as u64);
+    let too_old = now_ms.saturating_sub(modified_ms) > ORPHAN_MAX_AGE_MS;
+    let repaired = if too_old { None } else { repair(path)? };
+    let Some(samples) = repaired.filter(|samples| *samples > 0) else {
+        fs::remove_file(path)?;
+        return Ok(None);
+    };
+    Ok(Some(RecoveredSession {
+        path: path.to_owned(),
+        id: path
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        duration_ms: samples * 1000 / u64::from(TARGET_RATE),
+    }))
 }
 
 /// Rewrites the two size fields to the bytes that are really in the file and
@@ -461,6 +466,27 @@ mod tests {
         assert_eq!(first.recovered[0].duration_ms, 2_000);
         assert_eq!(fs::read(&path).unwrap(), before);
         assert_eq!(mtime_ms(&path), now, "nothing was written");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_opened_does_not_cost_the_other_recordings() {
+        let dir = tempfile::tempdir().unwrap();
+        let locked = dir.path().join("a.wav");
+        write_session(&locked, 16_000);
+        let good = dir.path().join("b.wav");
+        write_session(&good, 16_000);
+        let set = |on: bool| {
+            let mut permissions = fs::metadata(&locked).unwrap().permissions();
+            permissions.set_readonly(on);
+            fs::set_permissions(&locked, permissions).unwrap();
+        };
+        set(true);
+        let sweep = recover_orphans(dir.path(), mtime_ms(&good));
+        set(false);
+        let sweep = sweep.unwrap();
+        assert!(sweep.recovered.iter().any(|session| session.id == "b"));
+        assert!(sweep.removed.is_empty());
+        assert!(locked.exists());
     }
 
     #[test]

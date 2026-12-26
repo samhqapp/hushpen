@@ -217,7 +217,8 @@ impl AsrEngine for WhisperEngine {
         let preferences = language.and_then(language::auto_preferences);
         let language = language.filter(|&code| code != language::AUTO && preferences.is_none());
         if let Some(code) = language
-            && get_lang_id(code).is_none()
+            // whisper-rs panics on a zero byte, and a paired device can send one.
+            && (code.contains('\0') || get_lang_id(code).is_none())
         {
             return Err(EngineError::BadLanguage(code.to_owned()));
         }
@@ -306,7 +307,7 @@ impl WhisperEngine {
         params.set_print_special(false);
         params.set_print_timestamps(false);
         if let Some(prompt) = options.prompt.as_deref().filter(|p| !p.is_empty()) {
-            params.set_initial_prompt(prompt);
+            params.set_initial_prompt(&prompt.replace('\0', " "));
         }
         let mut selection = LanguageSelection {
             preferred,

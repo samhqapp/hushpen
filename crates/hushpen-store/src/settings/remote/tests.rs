@@ -399,3 +399,35 @@ fn public_device_json_drops_private_fields_and_routes_drop_unknown_or_unsupporte
     assert_eq!(remote.routes.speech, ["pixel"]);
     assert!(remote.routes.cleanup.is_empty());
 }
+
+#[test]
+fn an_entry_this_build_cannot_read_does_not_unpair_the_others() {
+    let root = tempfile::tempdir().unwrap();
+    let settings = SettingsStore::open(root.path()).unwrap();
+    let mut remote = RemoteSettings {
+        enabled: true,
+        devices: vec![server()],
+        endpoints: vec![endpoint()],
+        ..RemoteSettings::default()
+    };
+    remote.routes.speech = vec!["pixel".into(), THIS_COMPUTER.into()];
+    settings.set_remote(&remote).unwrap();
+    let path = settings.path().to_owned();
+    drop(settings);
+
+    let mut document: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    for (key, field) in [("remote.devices", "os"), ("remote.endpoints", "provider")] {
+        let items = document["values"][key].as_array_mut().unwrap();
+        let mut newer = items[0].clone();
+        newer["id"] = json!("newer");
+        newer[field] = json!("from a newer build");
+        let twice = items[0].clone();
+        items.extend([newer, twice]);
+    }
+    std::fs::write(&path, document.to_string()).unwrap();
+
+    let remote = SettingsStore::open(root.path()).unwrap().remote();
+    assert_eq!(remote.devices, [server()]);
+    assert_eq!(remote.endpoints, [endpoint()]);
+    assert_eq!(remote.routes.speech, ["pixel", THIS_COMPUTER]);
+}

@@ -353,7 +353,11 @@ pub fn sweep(db: &Database, root: &Path, now: i64, most: u64) -> Result<usize> {
         if !(old || kept > most) || !has_sound || meeting.state != State::Ready {
             continue;
         }
-        remove_files(root, &meeting)?;
+        // A file that a player holds open must not keep the sound of every older meeting.
+        if let Err(error) = remove_files(root, &meeting) {
+            log::warn!("MEETING_SOUND_KEPT {error}");
+            continue;
+        }
         (meeting.mic_path, meeting.system_path) = (None, None);
         save(db, &meeting)?;
         removed += 1;

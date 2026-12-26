@@ -28,6 +28,11 @@ const ALLOWED_DOUBLES: [&str; 13] = [
     "that", "had", "is", "was", "bye", "no", "ha", "very", "so", "yeah", "really", "knock", "go",
 ];
 
+/// Digits said one by one, as in "nine one one". Dropping one changes the number.
+const SPOKEN_DIGITS: [&str; 11] = [
+    "zero", "oh", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+];
+
 /// A spoken punctuation word after one of these names the thing ("the period of"), so it stays.
 const DETERMINERS: [&str; 18] = [
     "the", "a", "an", "this", "these", "those", "my", "your", "his", "her", "its", "our", "their",
@@ -274,6 +279,7 @@ fn collapse_repeats(tokens: Vec<Tok>) -> Vec<Tok> {
             && key.chars().all(|c| c.is_alphabetic() || c == '\'')
             && !key.is_empty()
             && !ALLOWED_DOUBLES.contains(&key.as_str())
+            && !SPOKEN_DIGITS.contains(&key.as_str())
         {
             continue;
         }

@@ -318,3 +318,33 @@ fn a_failed_copy_cleans_the_target_and_keeps_the_pointer_untouched() {
     // The partial copy is gone; the target is empty again.
     assert!(tree(&target).is_empty(), "{:?}", tree(&target));
 }
+
+#[cfg(unix)]
+#[test]
+fn an_old_folder_that_cannot_be_cleared_does_not_come_back_into_use() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let default = tmp.path().join("default");
+    seed_data(&default);
+    let target = tmp.path().join("moved");
+    // Files in a folder without write permission cannot be deleted. Root ignores it.
+    let stuck = default.join("models/whisper/tiny");
+    let mode = |mode| fs::set_permissions(&stuck, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o555);
+    let root = fs::write(stuck.join("probe"), b"x").is_ok();
+    let moved = data_move::move_data(&default, &target, &default);
+    if stuck.exists() {
+        mode(0o755);
+    }
+    if root {
+        return;
+    }
+    moved.unwrap();
+    assert_eq!(
+        data_dir::effective(&default).unwrap(),
+        fs::canonicalize(&target).unwrap()
+    );
+    assert!(target.join("history/history.db").is_file());
+    assert!(target.join("models/whisper/tiny/model.bin").is_file());
+}

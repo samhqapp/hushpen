@@ -68,6 +68,7 @@ fn run() -> io::Result<()> {
     )
     .map_err(io::Error::other)?;
     let listener = TcpListener::bind(options.listen)?;
+    hushpen_host::clear_recordings(&options.data);
     hushpen_host::restore_run_on(options.asr.clone(), &options.data);
     let workers = Workers::start(
         options.asr.clone(),
@@ -85,12 +86,29 @@ fn run() -> io::Result<()> {
     let mut generation = None;
     let sessions = Arc::new(AtomicUsize::new(0));
     for socket in listener.incoming() {
-        let socket = socket?;
+        // One bad connection or a busy disk must not end the host for every paired device.
+        let socket = match socket {
+            Ok(socket) => socket,
+            Err(problem) => {
+                log::warn!("REMOTE_ACCEPT_FAILED {problem}");
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+        };
         if sessions.load(Ordering::Acquire) >= 32 {
             continue;
         }
-        let state_lock = state_lock(&options)?;
-        let secrets = Secrets::open(&options.data.join("config")).map_err(io::Error::other)?;
+        let opened = state_lock(&options).and_then(|state_lock| {
+            let secrets = Secrets::open(&options.data.join("config")).map_err(io::Error::other)?;
+            Ok((state_lock, secrets))
+        });
+        let (state_lock, secrets) = match opened {
+            Ok(opened) => opened,
+            Err(problem) => {
+                log::warn!("REMOTE_STATE_FAILED connection refused: {problem}");
+                continue;
+            }
+        };
         if let Some(bootstrap) = secrets.pair_offer()
             && generation.as_ref() != Some(&bootstrap)
         {
@@ -104,8 +122,11 @@ fn run() -> io::Result<()> {
         }
         let pins = secrets.paired_clients();
         // Remove the durable offer before authentication, so a restart cannot replay it.
-        if offer.is_some() {
-            secrets.set_pair_offer(None).map_err(io::Error::other)?;
+        if offer.is_some()
+            && let Err(problem) = secrets.set_pair_offer(None)
+        {
+            log::warn!("PAIR_OFFER_KEPT connection refused: {problem}");
+            continue;
         }
         let session = match RemoteStream::accept_with(
             socket,

@@ -537,6 +537,31 @@ pub(super) fn drop_phones(stored: &mut Map<String, Value>) {
     }
 }
 
+/// Takes the entries this build cannot read out of a stored file, such as a device with a system
+/// that only a newer build knows. One of them must not reset the list and unpair every device.
+pub(super) fn drop_unreadable(stored: &mut Map<String, Value>) {
+    let device = |item: &Value| Some(RemoteDevice::from_json(item)?.device.id);
+    let endpoint = |item: &Value| Some(RemoteEndpoint::from_json(item)?.id);
+    keep_readable(stored, "remote.devices", device);
+    keep_readable(stored, "remote.endpoints", endpoint);
+}
+
+fn keep_readable(
+    stored: &mut Map<String, Value>,
+    key: &str,
+    id: impl Fn(&Value) -> Option<String>,
+) {
+    let Some(items) = stored.get_mut(key).and_then(Value::as_array_mut) else {
+        return;
+    };
+    let before = items.len();
+    let mut seen = BTreeSet::new();
+    items.retain(|item| id(item).is_some_and(|id| seen.insert(id)));
+    if items.len() < before {
+        log::warn!("SETTINGS_ENTRY_DROPPED {key} {}", before - items.len());
+    }
+}
+
 pub(super) fn normalize_routes(values: &mut Map<String, Value>) {
     let remote = RemoteSettings::from_values(values);
     values.insert("remote.routes".into(), routes_json(&remote.routes));
