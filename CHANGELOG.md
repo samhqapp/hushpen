@@ -131,6 +131,9 @@
   space.
 - Cancelling speech with Cohere Transcribe on a computer without a GPU no longer
   loads the model again.
+- Phonon and NeuTTS voices start to speak at once at every speed. At any speed
+  but normal, they first made a whole piece of the text, which could take many
+  seconds on a slow device.
 - Read aloud makes sound on Linux computers with an ARM processor. It downloads a
   new voice file of 177 MB.
 - An iPhone with no speech model says so before it records, and shows where to
