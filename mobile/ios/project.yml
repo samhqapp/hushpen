@@ -58,6 +58,7 @@ targets:
         NSSupportsLiveActivities: true
         UIBackgroundModes: [audio]
         NSLocalNetworkUsageDescription: Hushpen connects to the computer or server that you pair or enter in Settings.
+        NSCameraUsageDescription: Hushpen scans the QR code on your computer to pair it with this device.
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
     entitlements:

@@ -1,4 +1,7 @@
+import AVFoundation
 import SwiftUI
+import Vision
+import VisionKit
 
 /// Settings pages for how the text is written: the person's words, the cleanup presets, and where else the work can
 /// run. Each page reads the repository when it opens and after every change.
@@ -187,6 +190,7 @@ struct ComputerScreen: View {
     @State private var code = ""
     @State private var address = ""
     @State private var pairing = false
+    @State private var scanning = false
     @State private var notice = ""
 
     var body: some View {
@@ -201,6 +205,19 @@ struct ComputerScreen: View {
                 }
             }
             Section {
+                if DataScannerViewController.isSupported {
+                    Button("Scan QR Code", systemImage: "qrcode.viewfinder") {
+                        Task {
+                            guard await AVCaptureDevice.requestAccess(for: .video), DataScannerViewController.isAvailable else {
+                                notice = "The camera is unavailable. Enter the code and address below."
+                                return
+                            }
+                            if !pairing { scanning = true }
+                        }
+                    }
+                    .disabled(pairing)
+                    .accessibilityIdentifier("computer.scan")
+                }
                 TextField("8-digit code", text: $code).keyboardType(.numberPad).accessibilityIdentifier("computer.code")
                 TextField("Address, such as 192.168.1.5:47321", text: $address)
                     .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -211,11 +228,26 @@ struct ComputerScreen: View {
             } header: {
                 Text("Pair a computer")
             } footer: {
-                Text("On the computer, run \u{201C}hushpen-host pair\u{201D} and type the code and the address it shows. With Speech or Cleanup on, your recordings or text go to that computer and nowhere else.")
+                Text("Run \u{201C}hushpen-host pair\u{201D} on your computer to get a pairing code. Turn on Speech to send it your recordings or Cleanup to send it your text.")
             }
         }
         .navigationTitle("Paired Computer")
         .task { read() }
+        .sheet(isPresented: $scanning) {
+            NavigationStack {
+                PairingScanner { payload in
+                    guard scanning else { return }
+                    scanning = false
+                    if let payload { pair(qr: payload) }
+                    else { notice = "Could not scan a QR code. Enter the code and address below." }
+                }
+                .navigationTitle("Tap your computer’s QR code")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { scanning = false } }
+                }
+            }
+        }
     }
 
     private func use(_ part: WritableKeyPath<ComputerChoice, String?>, _ id: String) -> Binding<Bool> {
@@ -250,18 +282,61 @@ struct ComputerScreen: View {
         read()
     }
 
-    private func pair() {
+    private func pair(qr: String? = nil) {
+        guard !pairing else { return }
         pairing = true
         let (remote, typed, host) = (repository.remote, code, address)
         Task {
             do {
-                _ = try await Task.detached { try remote.pairCode(code: typed, address: host, name: "") }.value
+                _ = try await Task.detached {
+                    if let qr { return try remote.pairQr(payload: qr, name: "") }
+                    return try remote.pairCode(code: typed, address: host, name: "")
+                }.value
                 code = ""
                 notice = ""
             } catch { notice = phoneError(error) }
             pairing = false
             read()
         }
+    }
+}
+
+/// Tapping the highlighted code selects the computer. Only the core interprets the payload.
+private struct PairingScanner: UIViewControllerRepresentable {
+    let finish: (String?) -> Void
+
+    @MainActor final class Coordinator: NSObject, DataScannerViewControllerDelegate {
+        let finish: (String?) -> Void
+        init(finish: @escaping (String?) -> Void) { self.finish = finish }
+
+        func dataScanner(_ scanner: DataScannerViewController, didTapOn item: RecognizedItem) {
+            guard case .barcode(let barcode) = item else { return }
+            scanner.stopScanning()
+            finish(barcode.payloadStringValue)
+        }
+
+        func dataScanner(_ scanner: DataScannerViewController, becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable) {
+            finish(nil)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(finish: finish) }
+
+    func makeUIViewController(context: Context) -> DataScannerViewController {
+        let scanner = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])], isHighlightingEnabled: true)
+        scanner.delegate = context.coordinator
+        Task { @MainActor [weak scanner] in
+            do { try scanner?.startScanning() }
+            catch { finish(nil) }
+        }
+        return scanner
+    }
+
+    func updateUIViewController(_ scanner: DataScannerViewController, context: Context) {}
+
+    static func dismantleUIViewController(_ scanner: DataScannerViewController, coordinator: Coordinator) {
+        scanner.delegate = nil
+        scanner.stopScanning()
     }
 }
 
