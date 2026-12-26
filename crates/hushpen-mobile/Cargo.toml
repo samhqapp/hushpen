@@ -32,6 +32,7 @@ serde_json.workspace = true
 uniffi.workspace = true
 
 [dev-dependencies]
+hushpen-core = { workspace = true, features = ["test-support"] }
 hushpen-remote = { workspace = true, features = ["test-support"] }
 hushpen-store = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true

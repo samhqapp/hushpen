@@ -15,6 +15,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod sync;
+
+// Secrets keeps a snapshot. Serialize read-modify-write across client instances
+// so saving a sync code cannot overwrite a newly created pairing identity.
+static CONFIG_WRITE: Mutex<()> = Mutex::new(());
+
 const DEFAULT_PORT: u16 = 47321;
 const PAIR_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -52,6 +58,7 @@ impl Saved {
 
 #[derive(uniffi::Object)]
 pub struct RemoteClient {
+    data: PathBuf,
     file: PathBuf,
     identity: Identity,
     resolver: Resolver,
@@ -139,7 +146,7 @@ impl RemoteClient {
             return Err(MobileError::invalid("data folder must be absolute"));
         }
         let config = data.join("config");
-        std::fs::create_dir_all(&config).map_err(MobileError::failed)?;
+        let _guard = lock(&CONFIG_WRITE);
         let secrets = Secrets::open(&config).map_err(MobileError::failed)?;
         let identity = match secrets.noise_private_key() {
             Some(private) => Identity::from_private(private),
@@ -153,6 +160,7 @@ impl RemoteClient {
         .map_err(MobileError::failed)?;
         let file = config.join("desktops.json");
         Ok(Arc::new(Self {
+            data,
             saved: Mutex::new(read(&file)?),
             file,
             identity,

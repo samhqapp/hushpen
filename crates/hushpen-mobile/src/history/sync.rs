@@ -1,10 +1,47 @@
-//! Native callers supply a group key and transport the opaque pages. Phone notes
-//! have their own native stores. Mirror finished notes here by stable id, and
-//! read back the merged text after import. Never pass a recording path.
+//! Paired sync uses the saved group key. The lower-level page API also supports
+//! caller-supplied keys and transport. Mirror finished native notes by stable id
+//! and read back the merged text after import. Never pass a recording path.
 
 use super::{History, MobileError, lock};
-use hushpen_core::{notes::Kind, sync::Cursor};
+use hushpen_core::notes::Kind;
+use hushpen_core::sync::{Cursor, GroupKey, relay};
+use hushpen_store::db::{Database, MIGRATIONS};
 use hushpen_store::{note, sync};
+
+#[derive(Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct SyncReport {
+    /// Notes and dictations changed here, including deletions.
+    pub received: u64,
+    /// Encrypted pages stored by the relay.
+    pub sent: u64,
+    /// Streams containing a page this phone could not authenticate or apply.
+    pub rejected: u64,
+}
+
+impl History {
+    pub(crate) fn run_sync(
+        &self,
+        key: &GroupKey,
+        relay: &mut impl relay::Relay,
+    ) -> Result<SyncReport, MobileError> {
+        // Keep the foreground connection available while waiting for the network.
+        // Never replace a damaged history database from a background sync.
+        let db = Database::open_with_migrations(&self.data.join("history/history.db"), MIGRATIONS)
+            .map_err(MobileError::failed)?;
+        db.connection()
+            .pragma_update(None, "secure_delete", "ON")
+            .map_err(MobileError::failed)?;
+        let outcome = relay::round(&mut sync::Device::new(&db, key), relay);
+        // A later request can fail after earlier pages have already committed.
+        *lock(&self.resume) = None;
+        let outcome = outcome.map_err(MobileError::failed)?;
+        Ok(SyncReport {
+            received: outcome.received,
+            sent: outcome.sent,
+            rejected: outcome.rejected,
+        })
+    }
+}
 
 #[derive(uniffi::Record)]
 pub struct SyncCursor {
