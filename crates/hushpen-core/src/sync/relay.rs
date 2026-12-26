@@ -152,6 +152,27 @@ pub trait Relay {
     ) -> Result<Pushed, Failure>;
 }
 
+/// A borrowed relay is a relay, so one can serve several rounds.
+impl<R: Relay + ?Sized> Relay for &mut R {
+    fn list(&mut self) -> Result<Vec<Stream>, Failure> {
+        (**self).list()
+    }
+
+    fn pull(&mut self, source: &str, after: u64) -> Result<Vec<Vec<u8>>, Failure> {
+        (**self).pull(source, after)
+    }
+
+    fn push(
+        &mut self,
+        source: &str,
+        span: Span,
+        restart: bool,
+        page: &[u8],
+    ) -> Result<Pushed, Failure> {
+        (**self).push(source, span, restart, page)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pushed {
     Stored,

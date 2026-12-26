@@ -73,6 +73,7 @@ embed-resource.workspace = true
 objc2-foundation.workspace = true
 
 [dev-dependencies]
+hushpen-core = { workspace = true, features = ["test-support"] }
 rcgen.workspace = true
 rustls.workspace = true
 hushpen-store = { workspace = true, features = ["test-support", "update-test-feed"] }
