@@ -32,7 +32,7 @@ struct DictionaryScreen: View {
                 Button("Add a Word", systemImage: "plus") { editing = WordDraft() }
                     .accessibilityIdentifier("dictionary.add")
             } footer: {
-                Text("Hushpen writes these words this way. With \u{201C}Heard as\u{201D}, what you say is replaced by the word.")
+                Text("Use Heard as to replace a spoken phrase. For a snippet, enter the saved text in Write as and a name like “snippet signature” in Heard as. Say that name on its own.")
             }
         }
         .navigationTitle("Dictionary")

@@ -122,7 +122,11 @@ impl Controller {
     /// The rule text, then the model's rewrite when AI cleanup is on. Every way the model step
     /// can fail leaves the rule text as the answer; the pipeline hears `Cleaned` either way.
     pub(super) fn clean(&mut self, session: u64, raw: String, queue: &mut VecDeque<AppEvent>) {
-        let rule = self.rule_cleanup(&raw);
+        let snippet = dictionary::is_snippet_command(&raw)
+            .then(|| dictionary::snippet(&raw, &self.dictionary()))
+            .flatten();
+        let verbatim = snippet.is_some();
+        let rule = snippet.unwrap_or_else(|| self.rule_cleanup(&raw));
         let noted = self.takes_note(session, &raw);
         let (found, eager) = {
             let run = self.run_of(session);
@@ -142,7 +146,7 @@ impl Controller {
             lock(&found).cleaned(&record);
             *last.lock().unwrap_or_else(|p| p.into_inner()) = Some((session, record));
         };
-        if noted || !self.ai_wanted() || rule.trim().is_empty() {
+        if verbatim || noted || !self.ai_wanted() || rule.trim().is_empty() {
             if let Some((_, eager)) = &eager {
                 eager.cancel();
             }

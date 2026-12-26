@@ -10,16 +10,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.mandalsuraj.hushpen.PhoneRepository
 import com.mandalsuraj.hushpen.ui.ListGroup
 import com.mandalsuraj.hushpen.ui.ListScreen
 import com.mandalsuraj.hushpen.ui.Notices
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 
 private const val CHECKING = "Checking"
+
+/** Cancel never submits a partially filled code. The Rust client validates the unmodified payload. */
+internal suspend fun pairFromScan(cancelled: Boolean, payload: String?, pair: suspend (String) -> Unit) {
+    if (cancelled) return
+    check(!payload.isNullOrBlank()) { "Could not scan a QR code. Enter the code and address below." }
+    pair(payload)
+}
 
 /** Computers that do speech or cleanup for this phone. Each has its own group, and new ones pair at the end. */
 @Composable
@@ -27,6 +40,7 @@ fun RemoteScreen(repository: PhoneRepository, onBack: (() -> Unit)?) {
     val prefs by repository.remote.collectAsStateWithLifecycle()
     val computers by repository.desktops.collectAsStateWithLifecycle()
     val work = rememberWork("The computer could not be reached.")
+    val context = LocalContext.current
     var code by rememberSaveable { mutableStateOf("") }
     var address by rememberSaveable { mutableStateOf("") }
     var pairing by remember { mutableStateOf(false) }
@@ -45,12 +59,26 @@ fun RemoteScreen(repository: PhoneRepository, onBack: (() -> Unit)?) {
             }
         }
     }
-    fun pair() {
+    fun pair(scan: Boolean = false) {
+        if (pairing) return
         pairing = true
         work.run {
             try {
-                repository.pairDesktop(code, address)
-                code = ""
+                if (scan) {
+                    val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
+                    val (cancelled, payload) = suspendCancellableCoroutine<Pair<Boolean, String?>> { continuation ->
+                        GmsBarcodeScanning.getClient(context, options).startScan().addOnCompleteListener { task ->
+                            continuation.resume(task.isCanceled to if (task.isSuccessful) task.result.rawValue else null)
+                        }
+                    }
+                    pairFromScan(cancelled, payload) {
+                        repository.pairDesktopQr(it)
+                        code = ""
+                    }
+                } else {
+                    repository.pairDesktop(code, address)
+                    code = ""
+                }
             } finally {
                 pairing = false
             }
@@ -72,7 +100,8 @@ fun RemoteScreen(repository: PhoneRepository, onBack: (() -> Unit)?) {
                 danger("Forget This Computer", "Forget ${computer.name}?", "Pair it again to use it later.", "Forget") { work.run { repository.forgetDesktop(computer.id) } }
             }
         }
-        ListGroup("Pair a Computer", "The Hushpen server program on the computer shows the code: run \"hushpen-host pair\". The code works for 2 minutes. The address is the computer's address on your network.") {
+        ListGroup("Pair a Computer", "Run \"hushpen-host pair\" on the computer. Scan its QR code or enter the code and address within 2 minutes.") {
+            button("Scan QR Code", enabled = !pairing) { pair(scan = true) }
             field("Code", code, { code = it.filter(Char::isDigit).take(8) }, "8 digits", keyboard = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.testTag("remote.code"))
             field("Address", address, { address = it.trim() }, "192.168.1.20:47321", keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri), modifier = Modifier.testTag("remote.address"))
             button("Pair", enabled = code.length == 8 && address.isNotBlank(), busy = pairing) { pair() }

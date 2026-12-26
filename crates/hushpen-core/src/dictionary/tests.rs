@@ -232,6 +232,36 @@ fn words_without_a_heard_as_change_nothing() {
 }
 
 #[test]
+fn snippets_expand_only_as_complete_commands_and_stay_out_of_prompts() {
+    let entries = [
+        replace(1, "snippet sign off", "Regards, Jan"),
+        replace(2, "Jan", "January"),
+    ];
+    assert_eq!(
+        snippet("SNIPPET  sign off.", &entries).as_deref(),
+        Some("Regards, Jan")
+    );
+    assert_eq!(snippet("snippet sign", &entries), None);
+    assert_eq!(snippet("my snippet sign off", &entries), None);
+    assert_eq!(
+        apply("my snippet sign off", &entries),
+        "my snippet sign off"
+    );
+    assert_eq!(build_prompt(&entries), "January");
+    assert!(phrases_in("Regards, Jan", &entries).is_empty());
+    assert!(matches!(
+        validate("Another", Some("Snippet sign off!"), &entries, None),
+        Err(Refusal::DuplicateHeardAs(_))
+    ));
+    assert_eq!(
+        validate("a  b\nc", Some("snippet block"), &[], None)
+            .unwrap()
+            .0,
+        "a  b\nc"
+    );
+}
+
+#[test]
 fn the_prompt_lists_phrases_oldest_first_and_without_repeats() {
     let entries = [
         word(3, "Third"),

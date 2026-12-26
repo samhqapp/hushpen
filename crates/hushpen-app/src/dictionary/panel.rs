@@ -61,6 +61,13 @@ pub fn render(dictionary: &Entity<Dictionary>, cx: &mut App) -> impl IntoElement
         )
         .into_any_element(),
     ];
+    group_rows.push(ui::notice_row(
+        palette,
+        hook::id("dictionary", "snippet.help"),
+        "For a snippet, put the text in Write as and a name like “snippet signature” in Heard as. Say that name on its own.".into(),
+        Notice::Info,
+        None,
+    ));
     if let Some(message) = message {
         group_rows.push(ui::notice_row(
             palette,

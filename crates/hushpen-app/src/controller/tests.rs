@@ -542,6 +542,17 @@ fn the_rule_cleanup_inserts_the_text_without_fillers(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_spoken_snippet_inserts_the_saved_text_without_cleaning_it(cx: &mut TestAppContext) {
+    let rig = rig(cx, &["base"], "base");
+    add_entry(&rig, "regards, Jan", Some("snippet signature"));
+    add_entry(&rig, "January", Some("Jan"));
+    assert_eq!(
+        inserted_after_a_run(cx, &rig, "Snippet signature."),
+        "regards, Jan"
+    );
+}
+
+#[gpui_kit::test]
 fn turning_the_rules_off_inserts_the_raw_text(cx: &mut TestAppContext) {
     let rig = rig(cx, &["base"], "base");
     rig.storage
