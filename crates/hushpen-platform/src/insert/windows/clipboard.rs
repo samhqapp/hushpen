@@ -212,8 +212,17 @@ impl Board {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        // The target holds the clipboard open until its copy is complete.
-        let _open = Open::new(self.hwnd)?;
+        self.take_copy(snapshot)
+    }
+
+    /// Reads the text the target just copied and brings back what the user had copied before.
+    fn take_copy(&mut self, snapshot: Vec<Format>) -> Option<String> {
+        // The target holds the clipboard open until its copy is complete, and a clipboard manager
+        // may read it next. The user's own copy is gone already, so this waits as a restore does.
+        let Some(_open) = Open::within(self.hwnd, RESTORE_TRIES) else {
+            log::warn!("The clipboard was busy after a copy of the selection");
+            return None;
+        };
         let mut owner_pid = 0;
         // SAFETY: Ownership is read only, with the clipboard open, so it cannot change before the restore.
         unsafe {
@@ -222,6 +231,11 @@ impl Board {
             }
         }
         if !self.state.get_mut().target_pids.contains(&owner_pid) {
+            // Some apps copy without an owner window. The copy keys were just sent, so this is
+            // their answer: it is not safe to use, but the user's own copy comes back.
+            if owner_pid == 0 {
+                restore_open(snapshot);
+            }
             return None;
         }
         // SAFETY: Clipboard memory remains valid and locked until the copied UTF-16 units are owned.
@@ -570,6 +584,43 @@ mod tests {
         ours.restore(Selection::Clipboard, ());
         assert!(reader.join().unwrap(), "the manager got the text");
         assert_eq!(read(&ours), "an old copy");
+    }
+
+    /// An app that copies a long selection, or a clipboard manager, keeps the clipboard open.
+    #[test]
+    fn a_slow_copy_of_the_selection_does_not_cost_the_earlier_copy() {
+        let _desk = Desk::new();
+        for owned in [true, false] {
+            let mut other = Board::new(Target::default());
+            other.write(Selection::Clipboard, "an old copy").unwrap();
+            assert_eq!(read(&other), "an old copy");
+            let mut ours = Board::new(Target::default());
+            ours.state.get_mut().target_pids.push(std::process::id());
+            let snapshot = {
+                let _open = Open::within(ours.hwnd, RESTORE_TRIES).unwrap();
+                save_open()
+            };
+            let (copied, wait) = std::sync::mpsc::channel();
+            let (finish, finished) = std::sync::mpsc::channel::<()>();
+            let app = std::thread::spawn(move || {
+                let mut app = Board::new(Target::default());
+                let open = Open::within(if owned { app.hwnd } else { HWND::default() }, 200);
+                // SAFETY: The clipboard is open on this thread.
+                unsafe { EmptyClipboard() }.unwrap();
+                app.state.get_mut().text = "selected".encode_utf16().chain(Some(0)).collect();
+                render(app.state.get_mut());
+                copied.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(300));
+                drop(open);
+                let _ = finished.recv();
+            });
+            wait.recv().unwrap();
+            let text = ours.take_copy(snapshot);
+            assert_eq!(text.as_deref(), owned.then_some("selected"));
+            assert_eq!(read(&ours), "an old copy", "owned: {owned}");
+            drop(finish);
+            app.join().unwrap();
+        }
     }
 
     #[test]
