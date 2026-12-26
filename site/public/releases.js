@@ -25,7 +25,6 @@
     document.querySelectorAll('[data-notes]').forEach(el => { el.href = value.stable.notesUrl; });
     document.querySelectorAll('[data-release-note]').forEach(el => {
       el.textContent = value.stable.highlight || '';
-      el.hidden = !value.stable.highlight;
     });
   });
   document.addEventListener('alpine:init', () => {

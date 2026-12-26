@@ -21,19 +21,19 @@
     document.documentElement.dataset.os = current;
     document.querySelectorAll('[data-dl]').forEach(el => {
       el.href = asset?.url || fallback(current === 'windows' || current === 'other');
-      el.setAttribute('aria-label', `Download Hushpen for ${system.name}`);
       el.querySelector('use:not([data-keep])')?.setAttribute('href', system.icon);
       const title = el.querySelector('[data-dl-t]'), sub = el.querySelector('[data-dl-s]');
       if (title) title.textContent = system.kind ? `Download for ${system.name}` : 'Download';
+      else el.setAttribute('aria-label', `Download Hushpen for ${system.name}`);
       if (sub) sub.textContent = system.sub;
     });
     document.querySelectorAll('[data-dl-meta]').forEach(el => {
-      el.replaceChildren();
+      // Keep the focused Other downloads link mounted during release updates.
+      const last = el.lastElementChild;
+      while (el.firstElementChild !== last) el.firstElementChild.remove();
       const labels = [asset ? release.tag : 'Latest version', asset ? size(asset.size) : '', ...system.req].filter(Boolean);
       if (asset && release.prerelease) labels.splice(1, 0, 'Preview');
-      labels.forEach(label => { const li = document.createElement('li'); li.textContent = label; el.append(li); });
-      const li = document.createElement('li'), link = document.createElement('a');
-      link.href = fallback(true); link.textContent = 'Other downloads'; li.append(link); el.append(li);
+      labels.forEach(label => { const li = document.createElement('li'); li.textContent = label; el.insertBefore(li, last); });
     });
     const arch = system.arch || 'x64';
     document.querySelectorAll('[data-linux-download]').forEach(download => { download.href = releases?.stable.assets[`linux-${arch}-appimage`]?.url || fallback(); });
@@ -60,12 +60,27 @@
   live.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap';
   document.body.append(live);
   document.querySelectorAll('[data-copy]').forEach(b => {
+    if (b.matches('.brew')) b.setAttribute('aria-label', `Copy ${b.firstElementChild.textContent} ${b.dataset.copy}`);
     const ic = b.querySelector('.k-copy') || b; // the Homebrew line copies on a click anywhere, its icon sits inside
     ic.innerHTML = SVG;
-    b.addEventListener('click', () => {
-      navigator.clipboard?.writeText(b.dataset.copy).catch(() => {});
-      ic.classList.add('done'); live.textContent = 'Copied';
+    b.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(b.dataset.copy);
+        ic.classList.add('done'); live.textContent = 'Copied';
+      } catch {
+        live.textContent = 'Copy failed. Select and copy the command manually.';
+      }
       setTimeout(() => { ic.classList.remove('done'); live.textContent = ''; }, 1500);
     });
+  });
+
+  // Native summaries handle Enter and Space. Escape also works from a link
+  // or copy button inside an expanded disclosure.
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    const details = event.target.closest('details[open]');
+    if (!details) return;
+    details.open = false;
+    details.querySelector('summary').focus();
   });
 })();

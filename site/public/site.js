@@ -9,16 +9,9 @@
 
   const GH = 'https://github.com/samhqapp/hushpen';
   document.querySelectorAll('[data-gh]').forEach(a => { a.href = GH; });
-  const LX = ['AppImage', 'deb', 'rpm', 'tar.gz'];
-  document.querySelectorAll('[data-lx]').forEach(el => {
-    el.innerHTML = ['x64', 'arm64'].map(a => `<div><b>${a}</b>${LX.map(f => `<a data-lx-kind="linux-${a}-${f === 'AppImage' ? 'appimage' : f === 'tar.gz' ? 'tar' : f}" href="${GH}/releases/latest">${f}</a>`).join('')}</div>`).join('');
-  });
-  window.HushpenReleases.subscribe(({ stable }) => {
-    document.querySelectorAll('[data-lx-kind]').forEach(a => {
-      const file = stable.assets[a.dataset.lxKind];
-      a.href = file?.url || GH + '/releases/latest';
-    });
-    document.querySelectorAll('[data-notes]').forEach(a => { a.href = stable.notesUrl; });
+  // releases.js already updates the static links. Distinguish repeated package names.
+  document.querySelectorAll('[data-lx] [data-asset]').forEach(a => {
+    a.setAttribute('aria-label', `${a.textContent} for Linux ${a.dataset.asset.split('-')[1]}`);
   });
 
   const dtoast = document.querySelector('.dtoast');
@@ -43,7 +36,12 @@
     let on = -1;
     secs.forEach((s, i) => { if (s && s.getBoundingClientRect().top < 140) on = i; });
     if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) on = links.length - 1;
-    links.forEach((a, i) => a.classList.toggle('on', i === on));
+    links.forEach((a, i) => {
+      if (a.classList.contains('on') === (i === on)) return;
+      a.classList.toggle('on', i === on);
+      if (i === on) a.setAttribute('aria-current', 'location');
+      else a.removeAttribute('aria-current');
+    });
     if (on >= 0) { const a = links[on]; ind.style.width = a.offsetWidth + 'px'; ind.style.transform = `translateX(${a.offsetLeft}px)`; ind.style.opacity = 1; }
     else ind.style.opacity = 0;
   };
