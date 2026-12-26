@@ -105,6 +105,14 @@ dictation from the keyboard can go first (`SpeechTurns.kt`): the part it stops i
 read again after it. A recording that was cut off is picked up at the next start.
 New sound is written through to the disk every 10 seconds, so a phone that turns
 off loses only the last seconds.
+One foreground service (`RecordingService.kt`) runs from the first sound to the
+last word, so neither the recording nor its transcription stops when another app
+is in front. Its notice can pause, resume, and stop the recording. A pause lets
+go of the microphone and goes on in the same file. The service has the type
+`microphone` while it records and `dataSync` while it transcribes. It must not
+end between the two: Android 12 and later let no app start such a service from
+the background. Android 15 and later allow `dataSync` six hours a day in the
+background. What is left then is done while the app is open, or at its next start.
 Notes are also offered from the dictations that read like one, such as "remind me
 to" (`NoteFinder.kt`: rules on the device, English only). Nothing becomes a note
 without a tap on Keep.
