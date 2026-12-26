@@ -25,6 +25,7 @@ object NoteFinder {
     private val rules = listOf(
         Rule(FoundKind.Meeting, "$START(?:the )?(?:meeting (?:notes|minutes|summary)|notes from (?:the|today's|our) (?:meeting|call|standup|stand-up|sync))\\b[:,.]?\\s*(.*)"),
         Rule(FoundKind.Meeting, "$START(action items?(?: are| is| from[^.:]*)?\\s*[:,].*)"),
+        Rule(FoundKind.Meeting, "$START(?:the )?action items?\\s+(?:is|are)\\s+(?:to\\s+)?(.+)"),
         Rule(FoundKind.List, "$START((?:shopping|grocery|packing|to-do|to do|todo|check) ?list\\b.*)"),
         Rule(FoundKind.Reminder, "$START(?:can you |could you )?remind me (?:to|about|that)\\s+(.+)"),
         Rule(FoundKind.Reminder, "$START(?:i |we )?(?:must not|mustn't|can't|cannot|don't|do not) forget (?:to|about|that)\\s+(.+)"),

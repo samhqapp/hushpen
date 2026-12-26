@@ -17,7 +17,8 @@ interface NoteShelf {
 
     /** The dictations whose found note the person kept or put away. */
     fun handled(): Set<String>
-    fun handle(source: String)
+    /** The first decision wins. Only Keep supplies a note, saved together with the decision. */
+    fun handle(source: String, keep: Note? = null)
 }
 
 /** A database file in [folder], with the recordings beside it. */
@@ -88,8 +89,17 @@ class NoteStore(context: Context, private val folder: File = File(context.filesD
         buildSet { while (rows.moveToNext()) add(rows.getString(0)) }
     }
 
-    override fun handle(source: String) {
-        writableDatabase.insertWithOnConflict("handled", null, ContentValues(1).apply { put("source", source) }, SQLiteDatabase.CONFLICT_IGNORE)
+    override fun handle(source: String, keep: Note?) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val row = ContentValues(1).apply { put("source", source) }
+            val first = db.insertWithOnConflict("handled", null, row, SQLiteDatabase.CONFLICT_IGNORE) != -1L
+            if (first && keep != null) put(keep)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     companion object {

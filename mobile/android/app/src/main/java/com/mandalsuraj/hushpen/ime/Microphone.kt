@@ -65,16 +65,43 @@ internal class Silence {
 /** Android keeps new sound in memory for a while, and a phone that turns off loses it. Says when it must go to the disk. */
 internal class Unsaved {
     private var bytes = 0
+    private var wasSilent = false
 
-    fun due(count: Int): Boolean {
+    fun due(count: Int, silent: Boolean = false): Boolean {
+        // Android can give us zeros instead of an error when a call takes the microphone.
+        val interrupted = silent && !wasSilent
+        wasSilent = silent
         bytes += count
-        if (bytes < MOST_MS / 1000 * Microphone.SAMPLE_RATE * 2) return false
+        if (!interrupted && bytes < MOST_MS / 1000 * Microphone.SAMPLE_RATE * 2) return false
         bytes = 0
         return true
     }
 
     companion object {
         const val MOST_MS = 10_000
+    }
+}
+
+/** Append PCM directly to one WAV. Its file length is the recovery position even before the header is finalized. */
+internal class WavWriter(private val output: RandomAccessFile, private val limit: Long) {
+    private var written = 0L
+
+    init {
+        output.setLength(0)
+        output.write(Microphone.wavHeader(0))
+    }
+
+    /** False as soon as the last sample fits, even when the microphone read straddles the limit. */
+    fun append(buffer: ByteArray, count: Int): Boolean {
+        val size = minOf(count.toLong(), limit - written).toInt()
+        output.write(buffer, 0, size)
+        written += size
+        return written < limit
+    }
+
+    fun finish() {
+        output.seek(0)
+        output.write(Microphone.wavHeader(written.toInt()))
     }
 }
 
@@ -114,7 +141,7 @@ internal class Microphone(private val context: Context) {
      * The lock comes before the change of threads. Otherwise a [stop] right behind this could run first and leave the microphone on.
      */
     suspend fun start(file: File, maxBytes: Long, settings: MicSettings = MicSettings(), lasting: Boolean = false, onFailure: (Throwable) -> Unit) = operation.withLock { withContext(Dispatchers.IO) {
-        require(maxBytes in 1..Int.MAX_VALUE.toLong() - 44) { "Invalid recording limit." }
+        require(maxBytes in 2..Int.MAX_VALUE.toLong() - 44 && maxBytes % 2 == 0L) { "Invalid recording limit." }
         check(recorder == null) { "Microphone is already recording." }
         val record = open(context)
         try {
@@ -135,19 +162,23 @@ internal class Microphone(private val context: Context) {
         reader = scope.launch(Dispatchers.IO) {
             try {
                 RandomAccessFile(file, "rw").use { output ->
-                    output.setLength(0)
-                    output.write(wavHeader(0))
+                    val wav = WavWriter(output, maxBytes)
+                    val fd = output.fd
                     val buffer = ByteArray(READ_BYTES)
                     var silence = Silence()
                     val unsaved = Unsaved()
                     var saving: Job? = null
+                    var flushDue = lasting
                     while (true) {
                         // After a stop or a pause Android still hands out the sound it holds, and then 0.
                         val asked = phase.value
                         val count = record.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
                         if (count <= 0 && asked == Phase.Off) break
                         if (count <= 0 && asked == Phase.Paused) {
-                            if (lasting) save(output.fd)
+                            if (lasting) {
+                                saving?.join()
+                                save(fd)
+                            }
                             publishLevel(owner, 0f)
                             silence = Silence()
                             rested.value = true
@@ -160,16 +191,17 @@ internal class Microphone(private val context: Context) {
                             val silent = silence.hears(buffer, count)
                             if (gain != 100) amplify(buffer, count, gain)
                             publishLevel(owner, loudness(buffer, count), silent)
-                            check(output.length() + count <= maxBytes + 44) { "The recording reached its maximum length." }
-                            output.write(buffer, 0, count)
+                            check(wav.append(buffer, count)) { "The recording reached its maximum length." }
                             // Beside the reader: a slow disk must not hold up the sound.
-                            if (lasting && unsaved.due(count) && saving?.isActive != true) saving = scope.launch { save(output.fd) }
+                            if (lasting && unsaved.due(count, silent)) flushDue = true
+                            if (flushDue && saving?.isActive != true) {
+                                flushDue = false
+                                saving = launch { save(fd) }
+                            }
                         }
                     }
-                    val length = output.length() - 44
-                    check(length <= Int.MAX_VALUE) { "The recording is too large." }
-                    output.seek(0)
-                    output.write(wavHeader(length.toInt()))
+                    saving?.join()
+                    wav.finish()
                 }
             } catch (error: Throwable) {
                 failure = error
