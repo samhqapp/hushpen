@@ -58,8 +58,18 @@ pub fn display_problem_with(
     })
 }
 
+fn socket_exists(path: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::FileTypeExt;
+        path.metadata().is_ok_and(|meta| meta.file_type().is_socket())
+    }
+    #[cfg(not(target_os = "linux"))]
+    path.exists()
+}
+
 pub fn display_problem() -> Option<Session> {
-    display_problem_with(&|name| std::env::var(name).ok(), &|path| path.exists())
+    display_problem_with(&|name| std::env::var(name).ok(), &socket_exists)
 }
 
 #[cfg(test)]
@@ -143,5 +153,23 @@ mod tests {
             display_problem_with(&|_| None, &|_| false),
             Some(Session::NoDisplay)
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_regular_file_cannot_stand_in_for_a_wayland_socket() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("wayland-0");
+        std::fs::write(&file, []).unwrap();
+        let socket = dir.path().join("wayland-1");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let problem = |path: &Path| {
+            display_problem_with(
+                &|key| (key == "WAYLAND_DISPLAY").then(|| path.to_string_lossy().into_owned()),
+                &socket_exists,
+            )
+        };
+        assert_eq!(problem(&file), Some(Session::Wayland));
+        assert_eq!(problem(&socket), None);
     }
 }
