@@ -77,18 +77,37 @@ pub(super) fn missing_specs(data: &DataDir, entry: &ModelEntry) -> Vec<Spec> {
         .collect()
 }
 
-/// `<file>.download`, with the model id in front for a voice model: two voice folders may
-/// hold a file of the same name, such as `tokenizer.json`. A file in a folder of the model has
-/// the folder in its name.
+/// Never resume a prefix from another revision, even when the catalog reuses the URL
+/// and filename. Keep the extension so the normal sweep collects abandoned revisions.
 fn partial_name(entry: &ModelEntry, file: &ModelFile) -> String {
-    match entry.kind {
-        ModelKind::Voice | ModelKind::VoiceExtra => {
-            format!("{}.{}.download", entry.id, file.file.replace('/', "."))
-        }
-        ModelKind::Speech | ModelKind::Cleanup | ModelKind::Speakers => {
-            format!("{}.download", file.file)
-        }
-    }
+    format!(
+        "{}.{}.{}.download",
+        entry.id,
+        file.file.replace('/', "."),
+        file.sha256
+    )
+}
+
+#[test]
+fn a_new_pin_cannot_resume_a_different_prefix() {
+    let root = tempfile::tempdir().unwrap();
+    let data = DataDir::open(root.path()).unwrap();
+    let mut entry = hushpen_core::catalog::embedded()
+        .voice(hushpen_core::kokoro::MODEL_ID)
+        .unwrap()
+        .clone();
+    let old = missing_specs(&data, &entry);
+    std::fs::create_dir_all(data.downloads_dir()).unwrap();
+    std::fs::write(&old[0].partial, b"first").unwrap();
+    assert_eq!(
+        bytes_to_fetch(&missing_specs(&data, &entry)),
+        entry.bytes() - 5
+    );
+    entry.files[0].sha256 = "0".repeat(64);
+    let new = missing_specs(&data, &entry);
+    assert!(!new[0].partial.exists());
+    assert_eq!(bytes_to_fetch(&new), entry.bytes());
+    assert_eq!(new[1].partial, old[1].partial);
 }
 
 /// The bytes still to come: each file, less what its partial already holds.
