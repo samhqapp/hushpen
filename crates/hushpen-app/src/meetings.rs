@@ -28,6 +28,7 @@ use hushpen_core::error::{
     ENGINE_NO_MODEL, ENGINE_NO_SPEECH, HISTORY_WRITE_FAILED, IMPORT_DECODE_FAILED,
 };
 use hushpen_core::flow_bar::Ask;
+use hushpen_core::meeting::notes::{Notes as MeetingNotes, Turn as NamedTurn};
 use hushpen_core::meeting::script::{Line, Script, of_call, of_room};
 use hushpen_core::meeting::{
     self as rules, Detector, Effect, Mode, Moment, Probe, Prompter, Reply, Snapshot, StopReason,
@@ -60,6 +61,39 @@ const TELL_MS: u64 = 6_000;
 const LOST_MS: u64 = 5_000;
 /// A shorter recording was a slip and is not kept.
 const SHORTEST_MS: u64 = 2_000;
+
+/// Read only the speakers still referenced by a turn. A retry can leave a
+/// previously named speaker with no words in the new transcript.
+pub(crate) fn notes_for(
+    meeting: &Meeting,
+    turns: Vec<store::Turn>,
+    speakers: &[store::Speaker],
+) -> MeetingNotes {
+    let turns = turns
+        .into_iter()
+        .map(|turn| {
+            let speaker = speakers
+                .iter()
+                .find(|s| s.speaker == turn.speaker)
+                .map_or_else(
+                    || format!("Speaker {}", turn.speaker),
+                    |s| s.shown().to_owned(),
+                );
+            NamedTurn {
+                speaker,
+                start_ms: turn.start_ms,
+                end_ms: turn.end_ms,
+                text: turn.text,
+            }
+        })
+        .collect();
+    MeetingNotes::new(
+        &meeting.title,
+        meeting.started_at,
+        meeting.duration_ms,
+        turns,
+    )
+}
 
 const NOT_OPENED: &str = "Only your side was recorded. The computer's sound did not open.";
 /// macOS gives silence and no error when the user did not allow the computer's sound, and has no
@@ -575,6 +609,10 @@ impl Meetings {
             self.say(missing);
         }
         let (db, root) = (&self.storage.database, self.storage.data.root());
+        // The user can rename a recording before its audio devices close.
+        if let Ok(Some(saved)) = store::get(db, &meeting.id) {
+            meeting.title = saved.title;
+        }
         let saved = match length_ms {
             Ok(ms) if ms < SHORTEST_MS => store::delete(db, root, &meeting.id).map(|_| ()),
             Ok(ms) => {
@@ -703,13 +741,37 @@ impl Meetings {
                 if let Err(error) = store::write_down(db, id, &turns, &speakers) {
                     log::error!("{HISTORY_WRITE_FAILED} a meeting was not saved: {error}");
                     self.not_written(id, "The transcript could not be saved.");
+                } else {
+                    if let Err(error) = self.suggest_title(id, turns) {
+                        log::warn!("the meeting title could not be saved: {error}");
+                    }
+                    self.controller
+                        .update(cx, |controller, cx| controller.history_changed(cx));
+                    hook::record_event("meeting", "written");
                 }
-                hook::record_event("meeting", "written");
             }
         }
         self.revision += 1;
         self.write_next(cx);
         cx.notify();
+    }
+
+    fn suggest_title(&self, id: &str, turns: Vec<store::Turn>) -> hushpen_store::Result<()> {
+        let db = &self.storage.database;
+        let Some(mut meeting) = store::get(db, id)? else {
+            return Ok(());
+        };
+        let default = meeting
+            .app
+            .as_deref()
+            .and_then(rules::App::from_key)
+            .map_or("Meeting", rules::App::title);
+        if meeting.title == default && !turns.is_empty() {
+            meeting.title.clear();
+            let notes = notes_for(&meeting, turns, &store::speakers(db, id)?);
+            store::rename(db, id, &notes.title)?;
+        }
+        Ok(())
     }
 
     fn read_list(&self) -> Vec<Meeting> {
@@ -846,6 +908,8 @@ impl Meetings {
         }
         let (db, root) = (&self.storage.database, self.storage.data.root());
         store::delete(db, root, id).map_err(|error| error.to_string())?;
+        self.controller
+            .update(cx, |controller, cx| controller.history_changed(cx));
         self.revision += 1;
         hook::record_event("meeting", "deleted");
         cx.notify();
@@ -866,6 +930,9 @@ impl Meetings {
         match tracks.stop() {
             Ok(ms) => {
                 let mut meeting = live.meeting;
+                if let Ok(Some(saved)) = store::get(&self.storage.database, &meeting.id) {
+                    meeting.title = saved.title;
+                }
                 meeting.duration_ms = i64::try_from(ms).unwrap_or(0);
                 meeting.state = State::Waiting;
                 if let Err(error) = store::save(&self.storage.database, &meeting) {

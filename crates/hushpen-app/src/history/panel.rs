@@ -127,7 +127,9 @@ pub(super) fn elapsed_seconds(ms: i64) -> String {
 }
 
 pub(super) fn source(row: &Row) -> Option<String> {
-    if is_import(row) {
+    if row.kind == "meeting" {
+        Some("Meeting".into())
+    } else if is_import(row) {
         Some(FILE_SOURCE.into())
     } else if is_read(row) {
         Some(READ_SOURCE.into())
@@ -589,7 +591,7 @@ fn toolbar(
             });
         }
     };
-    let can_select = snap.total > 0 || snap.selecting;
+    let can_select = snap.total > 0 || !snap.rows.is_empty() || snap.selecting;
     let can_clear = snap.total > 0;
     ui::row(palette)
         .id(hook::id("history", "toolbar"))

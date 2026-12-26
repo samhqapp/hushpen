@@ -223,6 +223,13 @@ impl Shell {
             &history,
             |shell, _, request: &HistoryRequest, cx| match request {
                 HistoryRequest::ReadAloud(text) => shell.read_again(text, cx),
+                HistoryRequest::OpenMeeting(id) => {
+                    if let Some(notes) = shell.notes.clone() {
+                        shell.select(View::Notes, cx);
+                        let id = id.clone();
+                        cx.defer(move |cx| Notes::from_history(&notes, &id, cx));
+                    }
+                }
             },
         )
         .detach();

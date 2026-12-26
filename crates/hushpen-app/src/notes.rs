@@ -17,8 +17,9 @@ use gpui_kit::{
     App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Window,
 };
 use hushpen_core::flow_bar::clock;
+use hushpen_core::meeting::notes::{Format, Notes as MeetingNotes};
 use hushpen_store::history::{Segment, now_ms};
-use hushpen_store::meeting::{self, Meeting, Speaker, Turn};
+use hushpen_store::meeting::{self, Meeting, Speaker};
 use hushpen_store::note::{self, Note, Stored};
 use serde_json::{Value, json};
 use std::rc::Rc;
@@ -63,7 +64,7 @@ pub enum Open {
     },
     Meeting {
         meeting: Meeting,
-        turns: Vec<Turn>,
+        notes: Rc<MeetingNotes>,
         /// Each with the field of its name.
         speakers: Vec<(Speaker, Entity<InputState>)>,
     },
@@ -75,6 +76,7 @@ pub struct Focus {
     pub undo: FocusHandle,
     pub back: FocusHandle,
     pub copy: FocusHandle,
+    pub export: [FocusHandle; 2],
     pub delete: FocusHandle,
     /// The button beside what an open meeting waits for, or beside the problem over the list.
     pub next: FocusHandle,
@@ -83,6 +85,7 @@ pub struct Focus {
 }
 
 pub struct Notes {
+    window: gpui_kit::AnyWindowHandle,
     storage: Rc<Storage>,
     controller: Entity<Controller>,
     meetings: Entity<Meetings>,
@@ -94,6 +97,8 @@ pub struct Notes {
     undo_generation: u64,
     /// The open meeting is about to be deleted.
     confirming: bool,
+    exporting: bool,
+    notice: Option<String>,
     message: Option<String>,
     /// The revisions of the notes and the meetings the list was read at.
     seen: (u64, u64),
@@ -139,12 +144,14 @@ impl Notes {
             undo: handle(cx),
             back: handle(cx),
             copy: handle(cx),
+            export: [handle(cx), handle(cx)],
             delete: handle(cx),
             next: handle(cx),
             confirm: handle(cx),
             cancel: handle(cx),
         };
         let mut view = Self {
+            window: window.window_handle(),
             storage,
             controller,
             meetings,
@@ -155,6 +162,8 @@ impl Notes {
             undo: None,
             undo_generation: 0,
             confirming: false,
+            exporting: false,
+            notice: None,
             message: None,
             seen: (0, 0),
             focus,
@@ -179,7 +188,19 @@ impl Notes {
             self.seen = now;
             self.reload(cx);
             if let Some(id) = self.open_id() {
+                // A transcription can replace the default title while this
+                // page is open. Keep any edit that has not been saved yet.
+                let refresh_title = matches!(&self.open, Some(Open::Meeting { meeting, .. })
+                    if self.title.read(cx).value().as_ref() == meeting.title.as_str());
                 self.read_open(&id, window, cx);
+                if refresh_title
+                    && let Some(Open::Meeting { meeting, .. }) = &self.open
+                    && self.title.read(cx).value().as_ref() != meeting.title.as_str()
+                {
+                    self.title.update(cx, |input, cx| {
+                        input.set_value(meeting.title.clone(), window, cx)
+                    });
+                }
             }
         }
         // The buttons follow the dictation and the recording.
@@ -246,6 +267,7 @@ impl Notes {
 
     /// Opens the detail view of a note or a meeting.
     pub fn show(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.notice = None;
         self.confirming = false;
         self.message = None;
         self.read_open(id, window, cx);
@@ -256,6 +278,13 @@ impl Notes {
         };
         self.title
             .update(cx, |input, cx| input.set_value(title, window, cx));
+    }
+
+    pub(crate) fn from_history(notes: &Entity<Self>, id: &str, cx: &mut App) {
+        let main = crate::main_window::handle(cx).unwrap_or(notes.read(cx).window);
+        let _ = main.update(cx, |_, window, cx| {
+            notes.update(cx, |notes, cx| notes.show(id, window, cx))
+        });
     }
 
     fn read_open(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -277,6 +306,7 @@ impl Notes {
                 Some(Open::Note { note, segments })
             }
             Ok(Some((_, Some((meeting, turns, speakers))))) => {
+                let notes = Rc::new(crate::meetings::notes_for(&meeting, turns, &speakers));
                 let speakers = speakers
                     .into_iter()
                     .map(|speaker| {
@@ -286,7 +316,7 @@ impl Notes {
                     .collect();
                 Some(Open::Meeting {
                     meeting,
-                    turns,
+                    notes,
                     speakers,
                 })
             }
@@ -356,7 +386,11 @@ impl Notes {
         }
         let id = meeting.id.clone();
         match meeting::name_speaker(&self.storage.database, &id, number, name) {
-            Ok(()) => hook::record_event("notes", "speaker-named"),
+            Ok(()) => {
+                self.controller
+                    .update(cx, |controller, cx| controller.history_changed(cx));
+                hook::record_event("notes", "speaker-named");
+            }
             Err(error) => self.message = Some(error.to_string()),
         }
         self.read_open(&id, window, cx);
@@ -364,6 +398,7 @@ impl Notes {
 
     /// Goes back to the list.
     pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.notice = None;
         self.open = None;
         self.confirming = false;
         self.message = None;
@@ -388,6 +423,9 @@ impl Notes {
         self.show(&id, window, cx);
         if let Err(error) = saved {
             self.message = Some(error.to_string());
+        } else if matches!(self.open, Some(Open::Meeting { .. })) {
+            self.controller
+                .update(cx, |controller, cx| controller.history_changed(cx));
         }
     }
 
@@ -414,6 +452,54 @@ impl Notes {
         };
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         hook::record_event("notes", "copied");
+    }
+
+    fn export(&mut self, format: Format, cx: &mut Context<Self>) {
+        use crate::history::{export, save_dialog};
+        let Some(Open::Meeting { notes, meeting, .. }) = &self.open else {
+            return;
+        };
+        if self.exporting || notes.turns.is_empty() {
+            return;
+        }
+        let id = meeting.id.clone();
+        let extension = match format {
+            Format::Plain => "txt",
+            Format::Markdown => "md",
+        };
+        let name = format!("hushpen-meeting-{}.{extension}", meeting.started_at);
+        let content = notes.render(format);
+        self.exporting = true;
+        self.message = None;
+        self.notice = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = save_dialog::choose(
+                cx,
+                "Export meeting notes",
+                export::default_directory(),
+                name,
+            )
+            .await
+            .and_then(|path| {
+                path.map(|path| export::write_export(path, extension, &content))
+                    .transpose()
+            });
+            let _ = this.update(cx, |me, cx| {
+                me.exporting = false;
+                if me.open_id().as_ref() == Some(&id) {
+                    match result {
+                        Ok(Some(path)) => {
+                            me.notice = Some(format!("Saved to {}.", export::shown_path(&path)))
+                        }
+                        Ok(None) => {}
+                        Err(message) => me.message = Some(message),
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Deletes the open note, or asks about the open meeting.
@@ -558,23 +644,7 @@ pub(super) fn moment(ms: i64) -> String {
 fn text_of(open: &Open) -> String {
     match open {
         Open::Note { note, .. } => note.body.clone(),
-        Open::Meeting {
-            turns, speakers, ..
-        } => {
-            let names: Vec<(i64, &str)> = speakers
-                .iter()
-                .map(|(speaker, _)| (speaker.speaker, speaker.shown()))
-                .collect();
-            turns
-                .iter()
-                .map(|turn| {
-                    let name = names.iter().find(|(number, _)| *number == turn.speaker);
-                    let name = name.map_or("", |(_, name)| name);
-                    format!("[{}] {name}: {}", moment(turn.start_ms), turn.text)
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
+        Open::Meeting { notes, .. } => notes.render(Format::Plain),
     }
 }
 

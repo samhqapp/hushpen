@@ -4,6 +4,7 @@ use super::{History, PAGE, ROW_HEIGHT, Strip};
 use crate::hook;
 use gpui_kit::{Context, FocusHandle, Point, Window, px};
 use hushpen_store::history::{self, Row};
+use hushpen_store::meeting;
 use hushpen_store::suggestion;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -174,10 +175,48 @@ impl History {
         Some(handle)
     }
 
+    /// Merge links to saved meetings into the same (time, id) cursor as
+    /// dictations. Keep the transcript in Notes, including on Clear history.
+    fn page(&self, after: Option<&history::Cursor>) -> hushpen_store::Result<history::Page> {
+        let db = &self.storage.database;
+        let mut page = history::page(db, &self.query, after, PAGE)?;
+        let meetings = meeting::search(db, &self.query)?;
+        page.rows.extend(
+            meetings
+                .into_iter()
+                .filter(|m| {
+                    m.state == meeting::State::Ready
+                        && after.is_none_or(|cursor| {
+                            (m.started_at, &m.id) < (cursor.created_at, &cursor.id)
+                        })
+                })
+                .take(PAGE + 1)
+                .map(|m| Row {
+                    id: m.id,
+                    created_at: m.started_at,
+                    kind: "meeting".into(),
+                    status: "completed".into(),
+                    duration_ms: m.duration_ms,
+                    final_text: Some(m.title),
+                    ..Row::default()
+                }),
+        );
+        page.rows
+            .sort_by(|a, b| (b.created_at, &b.id).cmp(&(a.created_at, &a.id)));
+        if page.rows.len() > PAGE {
+            page.rows.truncate(PAGE);
+            page.next = page.rows.last().map(|row| history::Cursor {
+                created_at: row.created_at,
+                id: row.id.clone(),
+            });
+        }
+        Ok(page)
+    }
+
     /// Reads the first page again, with the search that is typed.
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
         let started = Instant::now();
-        match history::page(&self.storage.database, &self.query, None, PAGE) {
+        match self.page(None) {
             Ok(page) => {
                 self.rows = page.rows;
                 self.next = page.next;
@@ -242,7 +281,7 @@ impl History {
         let Some(cursor) = self.next.clone() else {
             return;
         };
-        match history::page(&self.storage.database, &self.query, Some(&cursor), PAGE) {
+        match self.page(Some(&cursor)) {
             Ok(page) => {
                 self.rows.extend(page.rows);
                 self.next = page.next;

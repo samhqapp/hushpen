@@ -110,6 +110,24 @@ fn nothing_is_recorded_before_the_user_says_yes(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn an_automatic_title_never_replaces_a_name_given_while_recording(cx: &mut TestAppContext) {
+    for custom in [None, Some("Planning")] {
+        let fixture = Fixture::new(cx);
+        fixture.world.lock().unwrap().you = "The launch moved to Friday.".into();
+        fixture.pass(cx, 6, &zoom());
+        fixture.answer(cx, true);
+        if let Some(title) = custom {
+            store::rename(&fixture.rig.storage.database, &fixture.list()[0].id, title).unwrap();
+        }
+        fixture.answer(cx, true);
+        assert_eq!(
+            fixture.list()[0].title,
+            custom.unwrap_or("The launch moved to Friday")
+        );
+    }
+}
+
+#[gpui_kit::test]
 fn a_call_is_recorded_and_written_down_with_both_sides(cx: &mut TestAppContext) {
     let fixture = Fixture::new(cx);
     fixture.pass(cx, 10, &zoom());

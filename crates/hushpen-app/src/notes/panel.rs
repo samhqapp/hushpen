@@ -12,9 +12,10 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, InteractiveElement, IntoElement, ParentElement, Role,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
+use hushpen_core::meeting::notes::{Format, Turn};
 use hushpen_core::notes::Kind as NoteKind;
 use hushpen_store::history::Segment;
-use hushpen_store::meeting::{Meeting, Speaker, State, Turn};
+use hushpen_store::meeting::{Meeting, State};
 use hushpen_store::note::Note;
 
 const EMPTY_TEXT: &str = "No notes yet. Press New note, or start a dictation with \u{201c}Take \
@@ -269,7 +270,9 @@ fn detail_rows(palette: Palette, notes: &Entity<Notes>, open: Open, cx: &App) ->
     let view = notes.read(cx);
     let (line, written) = match &open {
         Open::Note { note, .. } => (note_line(note), true),
-        Open::Meeting { meeting, turns, .. } => (meeting_line(meeting, None), !turns.is_empty()),
+        Open::Meeting { meeting, notes, .. } => {
+            (meeting_line(meeting, None), !notes.turns.is_empty())
+        }
     };
     let back = ui::back_button(
         palette,
@@ -328,11 +331,68 @@ fn detail_rows(palette: Palette, notes: &Entity<Notes>, open: Open, cx: &App) ->
         Open::Note { note, segments } => note_rows(palette, notes, note, &segments, &mut rows, cx),
         Open::Meeting {
             meeting,
-            turns,
+            notes: minutes,
             speakers,
         } => {
             meeting_rows(palette, notes, &meeting, &mut rows, cx);
-            let named: Vec<Speaker> = speakers.iter().map(|(who, _)| who.clone()).collect();
+            if written {
+                let mut export = ui::row(palette)
+                    .gap(px(space::SM))
+                    .child(ui::title(palette).flex_1().child("Export meeting notes"));
+                for (index, (label, format)) in
+                    [("Markdown", Format::Markdown), ("TXT", Format::Plain)]
+                        .into_iter()
+                        .enumerate()
+                {
+                    export = export.child(ui::button(
+                        palette,
+                        hook::indexed("notes", "export", index),
+                        label,
+                        Kind::Plain,
+                        Some(&view.focus.export[index]),
+                        !view.exporting,
+                        act(notes, move |notes, _, cx| notes.export(format, cx)),
+                    ));
+                }
+                rows.push(export.into_any_element());
+                if let Some(message) = &view.notice {
+                    rows.push(ui::notice_row(
+                        palette,
+                        hook::id("notes", "saved"),
+                        message.clone(),
+                        Notice::Info,
+                        None,
+                    ));
+                }
+                for (key, label, lines) in [
+                    ("summary", "Summary", &minutes.summary),
+                    ("actions", "Action items", &minutes.actions),
+                    ("decisions", "Decisions", &minutes.decisions),
+                ] {
+                    if !lines.is_empty() {
+                        rows.push(
+                            ui::row(palette)
+                                .py(px(space::SM))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .gap(px(space::XXS))
+                                        .child(ui::secondary(palette).child(label))
+                                        .child(
+                                            div()
+                                                .id(hook::id("notes", key))
+                                                .test_support()
+                                                .child(lines.join("\n")),
+                                        ),
+                                )
+                                .into_any_element(),
+                        );
+                    }
+                }
+            }
             rows.extend(
                 speakers
                     .into_iter()
@@ -352,10 +412,11 @@ fn detail_rows(palette: Palette, notes: &Entity<Notes>, open: Open, cx: &App) ->
                     }),
             );
             rows.extend(
-                turns
+                minutes
+                    .turns
                     .iter()
                     .enumerate()
-                    .map(|(index, turn)| turn_row(palette, index, turn, &named)),
+                    .map(|(index, turn)| turn_row(palette, index, turn)),
             );
         }
     }
@@ -507,10 +568,8 @@ fn meeting_rows(
     }
 }
 
-fn turn_row(palette: Palette, index: usize, turn: &Turn, speakers: &[Speaker]) -> AnyElement {
-    let name = speakers.iter().find(|who| who.speaker == turn.speaker);
-    let name = name.map_or("", |who| who.shown());
-    let head = format!("{name} \u{b7} {}", moment(turn.start_ms));
+fn turn_row(palette: Palette, index: usize, turn: &Turn) -> AnyElement {
+    let head = format!("{} \u{b7} {}", turn.speaker, moment(turn.start_ms));
     ui::row(palette)
         .py(px(space::SM))
         .child(
