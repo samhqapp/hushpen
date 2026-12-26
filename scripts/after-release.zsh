@@ -2,7 +2,7 @@
 # Last release step. Usage: zsh scripts/after-release.zsh <version> [hotfix reason]   such as: zsh scripts/after-release.zsh 2.6.0
 # Pass the same hotfix reason as the release.yml dispatch when it skipped the 7-day wait.
 # Run it after you dispatch release.yml for the tag. It waits (at most 60 minutes) until that workflow run succeeds
-# and the GitHub release for the tag exists, then runs samhq_backend's publish-release.zsh in no-upload mode: it
+# and the GitHub release for the tag is public, then runs samhq_backend's publish-release.zsh in no-upload mode: it
 # writes and pushes releases.json and the Homebrew cask, and waits until api.samhq.app serves the version.
 # CI never pushes to the private samhq_backend, so this local step does it. A -rc.N tag is not published.
 set -euo pipefail
@@ -21,9 +21,17 @@ command -v gh >/dev/null || die "install the GitHub CLI"
 
 deadline=$(( SECONDS + 3600 ))  # a full six-platform build took over 30 minutes on 2026-12-18
 while :; do
-  read -r state conclusion <<<"$(gh run list -R $repo --workflow release.yml --limit 1 --json status,conclusion --jq '.[0] | "\(.status) \(.conclusion)"')"
-  [[ $state == completed && $conclusion != success ]] && die "the latest release.yml run ended with $conclusion"
-  [[ $state == completed ]] && gh release view $tag -R $repo >/dev/null 2>&1 && break
+  # The dispatch runs on a branch. Its run-name carries the requested tag.
+  run=$(gh run list -R $repo --workflow release.yml --limit 100 --json displayTitle,status,conclusion \
+    --jq "map(select(.displayTitle == \"Release $tag\")) | .[0] // empty | [.status, .conclusion] | @tsv")
+  read -r state conclusion <<<"$run"
+  if [[ $state == completed ]]; then
+    [[ $conclusion == success ]] || die "the latest release.yml run for $tag ended with $conclusion"
+    # Authenticated maintainers can see the draft before the manual publish step.
+    published=$(gh release view "$tag" -R $repo --json tagName,isDraft,isPrerelease \
+      --jq 'select(.isDraft == false and .isPrerelease == false) | .tagName')
+    [[ $published == "$tag" ]] && break
+  fi
   (( SECONDS < deadline )) || die "no finished release.yml run and $tag release within 60 minutes (last run: ${state:-none})"
   sleep 20
 done
