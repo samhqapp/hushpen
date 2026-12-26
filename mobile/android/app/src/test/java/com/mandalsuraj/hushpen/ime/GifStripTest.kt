@@ -44,6 +44,8 @@ class GifStripTest {
     private val asked = mutableListOf<String>()
     private val sent = mutableListOf<String>()
     private var problem: Exception? = null
+    private var allowed = true
+    private lateinit var gifs: Gifs
 
     private val klipy = object : GifSearchInterface {
         override fun page(query: String, page: UInt): GifPage {
@@ -63,7 +65,7 @@ class GifStripTest {
     }
 
     private fun show(query: String, height: Dp = 92.dp) {
-        val gifs = Gifs(CoroutineScope(network), temporary.newFolder(), { klipy }, { true }, network)
+        gifs = Gifs(CoroutineScope(network), temporary.newFolder(), { klipy }, { allowed }, network)
         val editor = KeyboardActions(
             type = { false }, space = {}, backspace = {}, deleteWord = {}, enter = {}, moveCursor = {}, otherKeyboards = { emptyList() }, switchTo = {},
             showKeyboardPicker = {}, undo = {}, openSettings = {}, openApp = {},
@@ -116,6 +118,23 @@ class GifStripTest {
         row.performScrollToNode(hasContentDescription("Try Again"))
         compose.onNodeWithText("KLIPY did not answer. Check your connection.").assertIsDisplayed().assertHeightIsAtLeast(18.dp)
         compose.onNode(hasContentDescription("Try Again") and hasClickAction()).assertIsDisplayed().assertHeightIsAtLeast(40.dp)
+    }
+
+    @Test fun theSameWordsAreAskedAgainWhenTheKeyboardComesBackToThem() {
+        show("cat")
+        assertEquals("cat 1", asked.first())
+        asked.clear()
+        allowed = false
+        compose.runOnIdle { gifs.clear() }
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        assertEquals("A closed keyboard asks for nothing.", emptyList<String>(), asked)
+        allowed = true
+        compose.runOnIdle { gifs.opened() }
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        assertEquals("cat 1", asked.first())
+        compose.onNode(hasContentDescription("cat 1 0")).assertIsDisplayed()
     }
 
     @Test fun aTapSendsTheGifUnderTheFinger() {

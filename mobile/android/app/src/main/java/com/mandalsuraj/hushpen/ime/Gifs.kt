@@ -142,6 +142,10 @@ internal class Gifs(
 ) {
     private val mutableList = MutableStateFlow(GifList())
     val list = mutableList.asStateFlow()
+    private val mutableOpenings = MutableStateFlow(0)
+
+    /** Counts how often the keyboard opened. A GIF page that was up before then has nothing left and asks again. */
+    val openings = mutableOpenings.asStateFlow()
 
     /** A preview that nobody waits for anymore leaves this line before it is loaded. */
     private val previews = io.limitedParallelism(LOADS)
@@ -281,6 +285,11 @@ internal class Gifs(
         }
     }
 
+    /** The keyboard is open, so [allowed] can say yes again. */
+    fun opened() {
+        mutableOpenings.value++
+    }
+
     /** Forgets everything when the keyboard closes or the search is turned off. */
     fun clear() {
         search?.cancel()
@@ -396,7 +405,8 @@ internal fun GifGrid(board: Board, model: KeyboardViewModel, words: String, modi
         return
     }
     val list by model.gifs.list.collectAsState()
-    LaunchedEffect(words) { model.gifs.show(words) }
+    val opening by model.gifs.openings.collectAsState()
+    LaunchedEffect(words, opening) { model.gifs.show(words) }
     val note = note(list)
     if (list.tiles.isEmpty() && note != null) {
         Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { GifNote(board, note, list.problem != null, model.gifs::again) }
@@ -425,7 +435,8 @@ internal fun GifGrid(board: Board, model: KeyboardViewModel, words: String, modi
 @Composable
 internal fun GifStrip(board: Board, gifs: Gifs, sending: StateFlow<String?>, onSend: (Gif) -> Unit, query: String, height: Dp) {
     val list by gifs.list.collectAsState()
-    LaunchedEffect(query) { gifs.typed(query) }
+    val opening by gifs.openings.collectAsState()
+    LaunchedEffect(query, opening) { gifs.typed(query) }
     val note = note(list)
     val low = height < NoteHeight
     Box(Modifier.fillMaxWidth().height(height), contentAlignment = Alignment.Center) {
