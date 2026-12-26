@@ -12,6 +12,9 @@ import android.util.Log
 import android.view.View
 import java.util.concurrent.Executors
 
+/** What a pulse is for. A letter is the lightest, and a key that changes something is a little firmer, as on our iPhone keyboard. */
+internal enum class Tap(val part: Float) { Letter(1f), Space(1.1f), Delete(1.15f), Modifier(1.15f), Enter(1.25f), Step(.85f), Hold(1.6f) }
+
 internal data class Pulse(val milliseconds: Long, val amplitude: Int)
 
 /** The sound and the vibration of a key. Android can take its time for both, so they never run on the thread that draws. */
@@ -34,28 +37,32 @@ internal class KeyFeedback(view: View) {
             field = value
         }
 
-    fun key() = press(AudioManager.FX_KEYPRESS_STANDARD)
-    fun delete() = press(AudioManager.FX_KEYPRESS_DELETE)
-    fun enter() = press(AudioManager.FX_KEYPRESS_RETURN)
-    fun space() = press(AudioManager.FX_KEYPRESS_SPACEBAR)
-    fun repeat() = press(AudioManager.FX_KEYPRESS_DELETE)
+    fun key() = press(AudioManager.FX_KEYPRESS_STANDARD, Tap.Letter)
+    fun modifier() = press(AudioManager.FX_KEYPRESS_STANDARD, Tap.Modifier)
+    fun delete() = press(AudioManager.FX_KEYPRESS_DELETE, Tap.Delete)
+    fun enter() = press(AudioManager.FX_KEYPRESS_RETURN, Tap.Enter)
+    fun space() = press(AudioManager.FX_KEYPRESS_SPACEBAR, Tap.Space)
 
-    fun longPress() = vibrate(holdStrength(strength(prefs.hapticStrength)))
-    fun trackpad() = vibrate(strength(prefs.hapticStrength))
-    fun step() = vibrate(strength(prefs.hapticStrength))
-    fun confirm() = vibrate(holdStrength(strength(prefs.hapticStrength)))
+    /** A held delete key goes on more softly than it began. */
+    fun repeat() = press(AudioManager.FX_KEYPRESS_DELETE, Tap.Step)
+
+    fun longPress() = vibrate(Tap.Hold)
+    fun trackpad() = vibrate(Tap.Step)
+    fun step() = vibrate(Tap.Step)
+    fun confirm() = vibrate(Tap.Hold)
 
     fun reject() = play {
-        val pulse = pulse(holdStrength(strength(prefs.hapticStrength)), amplitudes)
+        val pulse = pulse(strength(prefs.hapticStrength, Tap.Hold), amplitudes)
         VibrationEffect.createWaveform(longArrayOf(0, pulse.milliseconds, 70, pulse.milliseconds), -1)
     }
 
-    private fun press(effect: Int) {
+    private fun press(effect: Int, tap: Tap) {
         sound(effect)
-        vibrate(strength(prefs.hapticStrength))
+        vibrate(tap)
     }
 
-    private fun vibrate(strength: Float) = play {
+    private fun vibrate(tap: Tap) = play {
+        val strength = strength(prefs.hapticStrength, tap)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && clicks) {
             VibrationEffect.startComposition().addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, strength).compose()
         } else {
@@ -103,13 +110,11 @@ internal class KeyFeedback(view: View) {
             return if (linear == 0f) 0f else (linear * linear).coerceAtLeast(QUIETEST)
         }
 
-        fun strength(choice: HapticStrength): Float = when (choice) {
+        fun strength(choice: HapticStrength, tap: Tap): Float = (tap.part * when (choice) {
             HapticStrength.Light -> .4f
             HapticStrength.Medium -> .65f
             HapticStrength.Strong -> 1f
-        }
-
-        fun holdStrength(strength: Float): Float = (strength * 1.6f).coerceAtMost(1f)
+        }).coerceAtMost(1f)
 
         fun pulse(strength: Float, amplitudeControl: Boolean): Pulse = if (amplitudeControl) {
             Pulse(12L + (10 * strength).toLong(), (40 + (215 * strength).toInt()).coerceIn(1, 255))

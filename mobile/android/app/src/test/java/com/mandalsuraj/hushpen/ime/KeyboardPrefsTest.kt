@@ -145,13 +145,17 @@ class KeyboardPrefsTest {
     }
 
     @Test fun vibrationFollowsTheChosenStrength() {
-        val strengths = HapticStrength.entries.map(KeyFeedback::strength)
+        val strengths = HapticStrength.entries.map { KeyFeedback.strength(it, Tap.Letter) }
         assertEquals(listOf(.4f, .65f, 1f), strengths)
         assertEquals(listOf(Pulse(16, 126), Pulse(18, 179), Pulse(22, 255)), strengths.map { KeyFeedback.pulse(it, true) })
         assertEquals(listOf(15L, 21L, 30L), strengths.map { KeyFeedback.pulse(it, false).milliseconds })
         assertEquals(VibrationEffect.DEFAULT_AMPLITUDE, KeyFeedback.pulse(1f, false).amplitude)
-        assertEquals(.4f, KeyFeedback.holdStrength(.25f), .0001f)
-        assertEquals(1f, KeyFeedback.holdStrength(1f), 0f)
+        HapticStrength.entries.forEach { choice ->
+            val felt = listOf(Tap.Step, Tap.Letter, Tap.Space, Tap.Delete, Tap.Enter, Tap.Hold).map { KeyFeedback.strength(choice, it) }
+            assertEquals("A key that does more is never softer.", felt.sorted(), felt)
+            assertTrue(felt.all { it in 0f..1f })
+        }
+        assertEquals(.64f, KeyFeedback.strength(HapticStrength.Light, Tap.Hold), .0001f)
     }
 
     @Test fun toolsThatBecameKeysLeaveTheBarAndAnEmptyBarStaysEmpty() {
