@@ -229,17 +229,17 @@
       "description": "English voices for reading text aloud. You can mix two or more voices.",
       "speed": 4,
       "accuracy": 4,
-      "quantization": "Q8F16",
-      "ram_idle_bytes": 310000000,
-      "ram_peak_bytes": 520000000,
+      "quantization": "INT8",
+      "ram_idle_bytes": 350000000,
+      "ram_peak_bytes": 800000000,
       "recommended_for": "Reading text and files aloud in English",
       "source_page": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX",
       "files": [
         {
           "file": "model.int8.onnx",
-          "bytes": 86033585,
-          "sha256": "04c658aec1b6008857c2ad10f8c589d4180d0ec427e7e6118ceb487e215c3cd0",
-          "url": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231/onnx/model_q8f16.onnx",
+          "bytes": 177464632,
+          "sha256": "6607a397d77b8514065420b7c1e7320117f7aabfdb45ce15f0050c5b0fe75aea",
+          "url": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231/onnx/model_uint8.onnx",
           "replaces": [
             {
               "bytes": 114202993,
@@ -254,8 +254,8 @@
               "sha256": "ba4527a874b42b21e35f468c10d326fdff3c7fc8cac1f85e9eb6c0dfc35c334a"
             },
             {
-              "bytes": 177464632,
-              "sha256": "6607a397d77b8514065420b7c1e7320117f7aabfdb45ce15f0050c5b0fe75aea"
+              "bytes": 86033585,
+              "sha256": "04c658aec1b6008857c2ad10f8c589d4180d0ec427e7e6118ceb487e215c3cd0"
             }
           ]
         },
@@ -273,48 +273,9 @@
         }
       ],
       "processors": {
-        "aarch64": {
-          "quantization": "INT8",
-          "ram_idle_bytes": 350000000,
-          "ram_peak_bytes": 800000000,
-          "files": [
-            {
-              "file": "model.int8.onnx",
-              "bytes": 177464632,
-              "sha256": "6607a397d77b8514065420b7c1e7320117f7aabfdb45ce15f0050c5b0fe75aea",
-              "url": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231/onnx/model_uint8.onnx",
-              "replaces": [
-                {
-                  "bytes": 114202993,
-                  "sha256": "75635ea3b85a32d00094dcdd61a258aba87c160f7c264c304a7b3ae9d734195e"
-                },
-                {
-                  "bytes": 114203756,
-                  "sha256": "4b86207ef680e394d8343bee22dfc4c512e5c707c6d9578e3f35ab09bffd6b36"
-                },
-                {
-                  "bytes": 86033585,
-                  "sha256": "04c658aec1b6008857c2ad10f8c589d4180d0ec427e7e6118ceb487e215c3cd0"
-                },
-                {
-                  "bytes": 163234740,
-                  "sha256": "ba4527a874b42b21e35f468c10d326fdff3c7fc8cac1f85e9eb6c0dfc35c334a"
-                }
-              ]
-            },
-            {
-              "file": "voices.bin",
-              "bytes": 28200960,
-              "sha256": "1c5a5b983d3d50d8586d437a51f3faa2da7919ce76a013c081e65671a3447c29",
-              "url": "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0/resolve/57adb37fc0e8d4bd430cfc1b8f8c2294945b9af2/voices.bin"
-            },
-            {
-              "file": "tokens.txt",
-              "bytes": 687,
-              "sha256": "6ebb6bb288f20f3ae8d004d3c2ca27697da27c037d75e81a60e2a6a663f95425",
-              "url": "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0/resolve/57adb37fc0e8d4bd430cfc1b8f8c2294945b9af2/tokens.txt"
-            }
-          ]
+        "apple": {
+          "ram_idle_bytes": 454000000,
+          "ram_peak_bytes": 804000000
         },
         "x86_64": {
           "quantization": "F16",
