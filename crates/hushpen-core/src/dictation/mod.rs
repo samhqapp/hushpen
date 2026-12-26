@@ -286,6 +286,8 @@ pub struct Config {
     pub done_ms: u64,
     pub cancelled_ms: u64,
     pub failed_ms: u64,
+    /// Keep the foreground recording for Recover while a transcription failure is visible.
+    pub retry_transcription: bool,
     /// Holding the hold key records. Off, the key only gives the built-in hands-free gestures.
     pub hold_to_talk: bool,
     /// A double tap of the hold key starts hands-free: the built-in hands-free is on.
@@ -299,6 +301,7 @@ impl Default for Config {
             done_ms: 1_500,
             cancelled_ms: 500,
             failed_ms: 2_000,
+            retry_transcription: false,
             hold_to_talk: true,
             double_tap: true,
         }

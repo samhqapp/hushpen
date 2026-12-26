@@ -62,6 +62,13 @@ class KeyboardPartsTest {
         assertEquals(Strip.Tools, shown("idle", "30 seconds left."))
     }
 
+    @Test fun theRetryStaysWhileTheRecordingCanBeUsed() {
+        val failed = KeyboardState(phase = "failed", retrySession = 7uL)
+        assertEquals(Strip.Notice, strip(failed, passing = false, search = false))
+        assertEquals(Strip.Tools, strip(failed.copy(retrySession = null), passing = false, search = false))
+        assertEquals(Strip.Tools, strip(failed.copy(canDictate = false), passing = false, search = false))
+    }
+
     @Test fun noticesAreSentencesAndTheAppOpensOnlyWhereItHelps() {
         assertEquals("No speech heard", barNotice("ENGINE_NO_SPEECH"))
         assertEquals("Dictation failed", barNotice("SOME_NEW_CODE"))

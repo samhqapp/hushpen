@@ -1173,6 +1173,72 @@ fn a_new_dictation_in_between_drops_the_kept_audio_and_recover_does_nothing() {
 }
 
 #[test]
+fn retry_reuses_the_recording_and_saves_only_the_final_result() {
+    let mut m = reach(State::Transcribing);
+    m.set_config(Config {
+        retry_transcription: true,
+        ..Config::default()
+    });
+    let effects = handle(
+        &mut m,
+        AppEvent::TranscribeFailed {
+            session: 1,
+            code: ENGINE_CRASHED,
+        },
+        LATER,
+    );
+    assert_eq!(m.state(), State::Failed);
+    assert_eq!(m.recoverable(LATER), Some(1));
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::SaveRow { .. } | Effect::DropAudio { .. }))
+    );
+    assert_eq!(
+        handle(&mut m, AppEvent::Recover, LATER + 1),
+        [Effect::Transcribe { session: 1 }]
+    );
+    assert!(handle(&mut m, AppEvent::Recover, LATER + 2).is_empty());
+    handle(&mut m, transcribed(1), LATER + 3);
+    handle(&mut m, cleaned(1), LATER + 4);
+    let effects = handle(&mut m, AppEvent::Inserted { session: 1 }, LATER + 5);
+    assert_eq!(effects[0], done_row(1, CLEAN));
+    assert!(handle(&mut m, AppEvent::Tick, LATER + RECOVER_MS).is_empty());
+}
+
+#[test]
+fn retry_expires_on_the_deadline_or_a_new_recording() {
+    for expire in [true, false] {
+        let mut m = reach(State::Transcribing);
+        m.set_config(Config {
+            retry_transcription: true,
+            failed_ms: RECOVER_MS,
+            ..Config::default()
+        });
+        handle(
+            &mut m,
+            AppEvent::TranscribeFailed {
+                session: 1,
+                code: ENGINE_CRASHED,
+            },
+            LATER,
+        );
+        let deadline = LATER + RECOVER_MS;
+        assert_eq!(m.next_deadline_ms(), Some(deadline));
+        let effects = if expire {
+            assert!(handle(&mut m, AppEvent::Recover, deadline).is_empty());
+            handle(&mut m, AppEvent::Tick, deadline)
+        } else {
+            handle(&mut m, AppEvent::HoldDown, LATER + 10)
+        };
+        assert_eq!(effects[0], failed_row(None, ENGINE_CRASHED));
+        assert!(!m.holds());
+        assert!(handle(&mut m, AppEvent::Recover, deadline + 1).is_empty());
+        assert!(handle(&mut m, AppEvent::Tick, deadline + 2).is_empty());
+    }
+}
+
+#[test]
 fn recover_after_a_cancel_while_transcribing_starts_the_transcription_again() {
     let mut m = reach(State::Transcribing);
     handle(&mut m, AppEvent::Esc, LATER);

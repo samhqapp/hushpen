@@ -97,6 +97,7 @@ internal fun strip(state: KeyboardState, passing: Boolean, search: Boolean): Str
     state.phase == "listening" -> Strip.Listening
     state.phase == "cancelled" -> Strip.Cancelled
     state.phase in FlowPhases -> Strip.Working
+    state.retrySession != null && state.canDictate -> Strip.Notice
     passing && (state.phase == "failed" || barNotice(state.notice) != null) -> Strip.Notice
     passing && state.phase == "done" -> Strip.Inserted
     search -> Strip.Search
@@ -173,7 +174,13 @@ internal fun BoardBar(
                     }
                     Strip.Notice -> Centered {
                         BarText(barNotice(state.notice) ?: "Dictation failed", style.label, Modifier.rise(0).weight(1f, fill = false))
-                        if (pageFor(state.notice) != null) RoundAction(board, "Open Hushpen", R.drawable.f7_arrow_up_right, Modifier.rise(1), board.actions.openApp)
+                        if (pageFor(state.notice) != null) {
+                            RoundAction(board, "Open Hushpen", R.drawable.f7_arrow_up_right, Modifier.rise(1), board.actions.openApp)
+                        } else if (state.canDictate && state.retrySession != null) {
+                            RoundAction(board, "Retry transcription", R.drawable.f7_arrow_counterclockwise, Modifier.rise(1)) {
+                                model.retry(state.retrySession)
+                            }
+                        }
                     }
                 }
             }

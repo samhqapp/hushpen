@@ -41,13 +41,12 @@ impl Run {
     }
 }
 
-/// A cancelled session that Recover can still bring back.
+/// A cancelled or failed session that Recover can still bring back.
 struct Held {
     session: u64,
     mode: Mode,
-    /// The state it was cancelled in, which decides what is left once the wait ends.
-    from: State,
-    raw: String,
+    /// Finalize only if the user lets the recording go without recovering it.
+    on_expiry: Effect,
     until: u64,
 }
 
@@ -99,7 +98,7 @@ impl DictationMachine {
             .map(|held| held.session)
     }
 
-    /// A cancelled session still waits for Recover. Its audio is on disk until the wait ends.
+    /// A session still waits for Recover. Its audio is on disk until the wait ends.
     pub fn holds(&self) -> bool {
         self.held.is_some()
     }
@@ -304,6 +303,24 @@ impl DictationMachine {
                 let Some(slot) = self.find(session, State::Transcribing) else {
                     return Vec::new();
                 };
+                if self.config.retry_transcription
+                    && matches!(slot, Slot::Front)
+                    && self.run.mode != Mode::Command
+                    && self.held.is_none()
+                {
+                    self.held = Some(Held {
+                        session,
+                        mode: self.run.mode,
+                        on_expiry: failed_row(session, None, code),
+                        until: now.saturating_add(self.config.failed_ms),
+                    });
+                    return self.finish(
+                        slot,
+                        State::Failed,
+                        vec![Effect::Notify { session, code }],
+                        now,
+                    );
+                }
                 let effects = vec![
                     failed_row(session, None, code),
                     Effect::Notify { session, code },
@@ -539,27 +556,34 @@ impl DictationMachine {
             _ => Effect::StopLlm { session },
         });
         effects.push(Effect::Cue(Cue::Cancel));
-        let held = Held {
-            session,
-            mode: self.run.mode,
-            from,
-            raw: self.run.raw.clone(),
-            until: now + RECOVER_MS,
+        let on_expiry = match from {
+            State::Listening => Effect::DropAudio { session },
+            State::Cleaning => cancelled_row(session, Some(self.run.raw.clone())),
+            _ => cancelled_row(session, None),
         };
         if recover {
-            self.held = Some(held);
-        } else {
-            effects.extend(left_of(held));
+            self.held = Some(Held {
+                session,
+                mode: self.run.mode,
+                on_expiry,
+                until: now.saturating_add(RECOVER_MS),
+            });
+        } else if from != State::Listening {
+            effects.push(on_expiry);
         }
         self.finish(Slot::Front, State::Cancelled, effects, now)
     }
 
-    /// Ends the wait of the cancelled session: what it leaves behind is settled now.
+    /// A new recording or the deadline ends the wait for Recover.
     fn release_held(&mut self) -> Vec<Effect> {
-        self.held.take().and_then(left_of).into_iter().collect()
+        self.held
+            .take()
+            .map(|held| held.on_expiry)
+            .into_iter()
+            .collect()
     }
 
-    /// Recover: the cancelled session transcribes its audio again and goes on as if the user
+    /// Recover: the held session transcribes its audio again and goes on as if the user
     /// had finished it. An older session that came to the front meanwhile goes back behind it.
     fn recover(&mut self, now: u64) -> Vec<Effect> {
         let Some(held) = self.held.take_if(|held| now < held.until) else {
@@ -628,18 +652,6 @@ fn failed_row(session: u64, text: Option<String>, code: &'static str) -> Effect 
         status: RowStatus::Failed,
         text,
         code: Some(code),
-    }
-}
-
-/// What a cancelled session leaves once nothing can bring it back: no row for a recording that
-/// never got to the engine, a cancelled row for one that did.
-fn left_of(held: Held) -> Option<Effect> {
-    match held.from {
-        State::Listening => (held.mode != Mode::Command).then_some(Effect::DropAudio {
-            session: held.session,
-        }),
-        State::Cleaning => Some(cancelled_row(held.session, Some(held.raw))),
-        _ => Some(cancelled_row(held.session, None)),
     }
 }
 
