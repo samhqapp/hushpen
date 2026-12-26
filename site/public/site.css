@@ -459,3 +459,28 @@ main > .sec:last-child { margin-bottom: 32px; }
 
 /* The first chart is drawn by charts.js. Its room is kept, so nothing below it moves while the page loads. */
 .demo-pareto { min-height: 802px; } @media (max-width: 1050px) { .demo-pareto { min-height: 829px; } } @media (max-width: 760px) { .demo-pareto { min-height: 853px; } } @media (max-width: 430px) { .demo-pareto { min-height: 900px; } } @media (max-width: 400px) { .demo-pareto { min-height: 945px; } }
+
+/* ---------- Color, in about every second section: coral is speed, amber is sound, teal is where it runs. --c is the color of a section, --c-ink its text shade. ---------- */
+:root { --co: #ff5c4d; --co-ink: #b23a28; --am: #dc9427; --am-ink: #83540e; --te: #3f7f8c; --te-ink: #2c6270; }
+:is(#speed, #b-numbers) { --c: var(--co); } #read-aloud, .demo-mix { --c: var(--am); --c-ink: var(--am-ink); } :is(#platforms, #setup, #devices, #picks, #model-list) { --c: var(--te); --c-ink: var(--te-ink); }
+/* A pen mark behind a key number */
+:is(#speed, #read-aloud, #b-numbers) .stat > b { width: fit-content; margin-inline: -.1em; padding-inline: .1em; border-radius: .12em; background: linear-gradient(color-mix(in srgb, var(--c) 26%, transparent) 0 0) 0 86% / 100% .3em no-repeat; }
+/* "Lower is better." as a soft tinted label */
+:is(#speed, #b-lengths) .coral { padding: 3px 10px; border-radius: 99px; background: color-mix(in srgb, var(--co) 11%, transparent); color: var(--co-ink); }
+/* The default model leads its chart; the other Hushpen bars stay ink. */
+#speed .bench .bar.us:first-child u, #eager :is(.pr-b span + span i, .prs-k span + span::before) { background: var(--co); }
+.more .ic { transition: translate .15s, color .15s; } :is(#speed, #read-aloud) .more:is(:hover, :focus-visible) .ic { color: var(--co); }
+/* The voice player: tinted wave, a colored dot in the thumb, a soft light around it that grows while it plays. */
+.demo-mix .vo-w i { background: color-mix(in srgb, var(--c) 36%, #d8d2c6); } .demo-mix .vo-w span + span i { background: var(--c); }
+.demo-mix .rng { --accent: var(--c); }
+.demo-mix .rng::-webkit-slider-thumb { background: radial-gradient(circle, var(--c) 0 4px, #fff 4.75px); box-shadow: 0 0 0 1px rgb(66 52 30 / .1), 0 0 0 6px color-mix(in srgb, var(--c) 15%, transparent), 0 2px 6px rgb(66 52 30 / .18); }
+.demo-mix .rng::-moz-range-thumb { background: radial-gradient(circle, var(--c) 0 4px, #fff 4.75px); box-shadow: 0 0 0 1px rgb(66 52 30 / .1), 0 0 0 6px color-mix(in srgb, var(--c) 15%, transparent), 0 2px 6px rgb(66 52 30 / .18); }
+.demo-mix .vo { position: relative; } .demo-mix .vo::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 40%, transparent), 0 8px 24px -10px color-mix(in srgb, var(--c) 60%, transparent); opacity: 0; transition: opacity .3s; } .demo-mix[data-playing=true] .vo::after { opacity: 1; }
+/* Words with two sounds */
+#read-aloud mark { background: color-mix(in srgb, var(--c) 20%, transparent); } #read-aloud .hg b { color: var(--c-ink); font-weight: 600; }
+/* Where it runs: a check in front of each system line, teal icons and step numbers, and the button's icon takes the color on hover */
+.plat p::before { content: ""; display: inline-block; width: 16px; height: 16px; margin-right: 7px; vertical-align: -2.5px; background: var(--c-ink); mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat; }
+.plat b .ic { transition: color .15s; } .plat:is(:hover, :focus-visible) b .ic, .plat > .ic, #setup h3 .ic, :is(#setup, #devices) .steps li::before { color: var(--c-ink); }
+#devices .dv-l .r { stroke: var(--c); } #devices .dv-l circle { fill: var(--c); } #devices .sw { --accent: var(--c); } #devices .dv-d .on > span .ic { color: var(--c); }
+#picks .over { width: fit-content; margin: 0 0 12px -2px; padding: 4px 11px; border-radius: 99px; font-weight: 500; background: color-mix(in srgb, var(--c) 13%, transparent); color: var(--c-ink); }
+#model-list .mx td:last-child { color: var(--c-ink); font-weight: 560; font-variant-numeric: tabular-nums; }
