@@ -147,7 +147,10 @@ internal class Gifs(
     private val pictures = io.limitedParallelism(2)
     private var visit = Visit()
     private var search: Job? = null
-    private var free = 0L
+
+    /** Until when KLIPY wants no searches, and until when no previews. They come from different servers. */
+    @Volatile private var free = 0L
+    @Volatile private var rest = 0L
 
     init {
         scope.launch(io) { folder.deleteRecursively() }
@@ -295,15 +298,20 @@ internal class Gifs(
         mutableList.value = try {
             val (next, more) = withContext(io) {
                 val wait = free - now()
-                if (wait > 0) throw GifException.Busy((wait / 1000 + 1).toUInt())
-                val answer = here.klipy().page(words, page.toUInt())
+                if (wait > 0) throw GifException.Busy(((wait + 999) / 1000).toUInt())
+                val answer = try {
+                    here.klipy().page(words, page.toUInt())
+                } catch (error: GifException.Busy) {
+                    // Only KLIPY sets the time. A tap on Try Again before it is over must not make it longer.
+                    free = until(error)
+                    throw error
+                }
                 answer.gifs.map { GifTile(it, blur(it.blur)) } to answer.more
             }
             GifList(words, (before + next).distinctBy { it.gif.id }, page, more && page < PAGES).also { here.answers[words] = it }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            if (error is GifException.Busy) free = now() + error.seconds.toLong() * 1000
             GifList(words, before, page - 1, more = before.isNotEmpty(), problem = problem(error))
         }
     }
@@ -314,19 +322,27 @@ internal class Gifs(
         here.kept(file.url)?.let { return it }
         if (!allowed()) return null
         return withContext(previews) {
+            if (now() < rest) return@withContext null
             try {
                 here.preview(file.url)
             } catch (error: CancellationException) {
                 throw error
+            } catch (error: GifException.Busy) {
+                rest = until(error)
+                null
             } catch (_: Exception) {
                 null
             }
         }
     }
 
+    private fun until(error: GifException.Busy) = now() + error.seconds.toLong() * 1000
+
     private fun problem(error: Exception): String = when (error) {
         is GifException.Unreachable -> "KLIPY did not answer. Check your connection."
-        is GifException.Busy -> error.seconds.toInt().let { "Too many searches. Try again in ${if (it < 90) "$it seconds" else "${(it + 59) / 60} minutes"}." }
+        is GifException.Busy -> error.seconds.toInt().let {
+            "Too many searches. Try again in ${if (it == 1) "1 second" else if (it < 90) "$it seconds" else "${(it + 59) / 60} minutes"}."
+        }
         is GifException.Refused, is MobileException -> "GIF search is not available right now."
         else -> "The GIFs did not load."
     }
