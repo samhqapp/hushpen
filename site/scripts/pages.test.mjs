@@ -8,6 +8,21 @@ const files = readdirSync(root, { recursive: true });
 const pages = files.filter(file => file.endsWith('.html'));
 const markup = file => read(file).replace(/<!--[\s\S]*?-->|<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
 
+test('page copy, metadata and structured answers follow the same editorial rules', () => {
+  const scripts = files.filter(name => /^[^/]+\.js$/.test(name));
+  for (const file of [...pages, 'llms.txt', ...scripts]) {
+    const source = read(file);
+    const script = file.endsWith('.js');
+    const copy = script ? source.replace(/^\s*\/\/.*$/gm, '') : source;
+    assert.ok((copy.match(/\bfree\b/gi) ?? []).length <= (script ? 0 : 1),
+      `${file}: use "free" at most once, including social cards and JSON-LD`);
+    assert.doesNotMatch(source, /[\u2014\u2018\u2019\u201c\u201d]|&(?:mdash|[lr][sd]quo);/i,
+      `${file}: use straight quotes and remove em dashes`);
+    assert.doesNotMatch(source, /(?:written|generated|created|co-authored) by (?:an? )?(?:AI\b|ChatGPT|Claude|Codex)/i,
+      `${file}: remove generated attribution`);
+  }
+});
+
 test('every page has a keyboard bypass and native summary controls', () => {
   for (const file of pages) {
     const html = markup(file);

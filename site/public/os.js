@@ -1,9 +1,9 @@
 // ?os=mac|linux-x64|linux-arm64|windows forces a download target for testing.
 (() => {
   const { size, fallback, subscribe } = window.HushpenReleases;
-  const mac = { kind: 'macos-dmg', name: 'Mac', sub: 'Free · Apple silicon', icon: '#i-apple', req: ['macOS 13 or later'], toast: 'Open it from Downloads, then drag Hushpen to Applications.' };
-  const linux = arch => ({ kind: `linux-${arch}-appimage`, name: 'Linux', sub: `Free · AppImage · ${arch}`, icon: '#i-tux', req: [`Linux ${arch}`, 'X11 desktop'], arch, toast: 'Make it executable, then double-click it.' });
-  const systems = { mac, 'linux-x64': linux('x64'), 'linux-arm64': linux('arm64'), windows: { kind: 'windows-setup', name: 'Windows', sub: 'Free · x64 · Per-user setup', icon: '#i-windows', req: ['Windows x64'], toast: 'Open the setup file from Downloads.' }, other: { name: 'your computer', sub: 'Free · Mac, Linux and Windows', icon: '#i-dl', req: [] } };
+  const mac = { kind: 'macos-dmg', name: 'Mac', sub: 'Apple silicon', icon: '#i-apple', req: ['macOS 13 or later'], toast: 'Open it from Downloads, then drag Hushpen to Applications.' };
+  const linux = arch => ({ kind: `linux-${arch}-appimage`, name: 'Linux', sub: `AppImage · ${arch}`, icon: '#i-tux', req: [`Linux ${arch}`, 'X11 desktop'], arch, toast: 'Make it executable, then double-click it.' });
+  const systems = { mac, 'linux-x64': linux('x64'), 'linux-arm64': linux('arm64'), windows: { kind: 'windows-setup', name: 'Windows', sub: 'x64 · Per-user setup', icon: '#i-windows', req: ['Windows x64'], toast: 'Open the setup file from Downloads.' }, other: { name: 'your computer', sub: 'Mac, Linux and Windows', icon: '#i-dl', req: [] } };
   const aliases = { mac: 'mac', macos: 'mac', linux: 'linux-x64', 'linux-x64': 'linux-x64', 'linux-arm64': 'linux-arm64', windows: 'windows', other: 'other' };
   const ua = navigator.userAgent, uad = navigator.userAgentData, platform = uad?.platform || navigator.platform || '';
   const forced = aliases[(new URLSearchParams(location.search).get('os') || '').toLowerCase()];
