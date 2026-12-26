@@ -15,7 +15,12 @@
   --btn: var(--ink); --btn-ink: #fff; --ease: cubic-bezier(.2, 0, 0, 1);
 }
 *, ::before, ::after { box-sizing: border-box; margin: 0; }
-html { -webkit-text-size-adjust: 100%; scroll-padding-top: 76px; }
+html { -webkit-text-size-adjust: 100%; scroll-padding-top: 76px; scrollbar-width: none; } html::-webkit-scrollbar { display: none; }
+/* The page scroll bar is a thin knob that kit.js draws over the page: no track, no room taken, on screen only while you scroll or point at it. */
+.sbar { position: fixed; z-index: 70; inset: 0 0 0 auto; width: 14px; touch-action: none; } .sbar[hidden] { display: none; }
+.sbar i { position: absolute; top: 0; right: 3px; width: 5px; border-radius: 3px; background: rgb(29 29 31 / .4); opacity: 0; transition: opacity .3s, background-color .2s; }
+.sbar.on i { opacity: 1; transition-duration: .15s, .2s; } .sbar:is(:hover, .drag) i { background: rgb(29 29 31 / .55); }
+@media (pointer: coarse) { .sbar { display: none; } }
 body { background: var(--paper); color: var(--ink); font: 400 var(--p)/1.5 var(--body); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
 img, video { display: block; max-width: 100%; height: auto; }
 a { color: inherit; text-decoration: none; }
