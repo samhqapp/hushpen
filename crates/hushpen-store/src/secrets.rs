@@ -6,6 +6,7 @@
 
 use crate::{Error, Result, atomic};
 use hushpen_core::endpoint::{check_url, key_is_valid};
+use hushpen_core::sync::GroupKey;
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 use std::fs;
@@ -20,6 +21,8 @@ const HUGGING_FACE_FIELD: &str = "huggingFaceToken";
 const NOISE_FIELD: &str = "noiseStaticPrivateKey";
 const PAIR_FIELD: &str = "pairOffer";
 const CLIENTS_FIELD: &str = "pairedClients";
+/// The sync key of notes and history, as the code a person copies to another device.
+const SYNC_FIELD: &str = "syncKey";
 const PRIVATE_MODE: u32 = 0o600;
 
 pub struct Secrets {
@@ -228,6 +231,17 @@ impl Secrets {
             return Err(Error::InvalidSetting(CLIENTS_FIELD.into()));
         }
         self.set_field(CLIENTS_FIELD, Some(value))
+    }
+
+    /// The key this device syncs notes and history with. Whoever has it can read them, so
+    /// it stays out of settings and logs. `None` while sync is off.
+    pub fn sync_key(&self) -> Option<GroupKey> {
+        GroupKey::parse(self.lock().get(SYNC_FIELD)?.as_str()?)
+    }
+
+    /// Saves the key, or removes it for `None`, which turns sync off on this device.
+    pub fn set_sync_key(&self, key: Option<&GroupKey>) -> Result<()> {
+        self.set_field(SYNC_FIELD, key.map(|key| Value::String(key.code())))
     }
 
     fn set_field(&self, field: &str, value: Option<Value>) -> Result<()> {

@@ -221,3 +221,36 @@ fn authentication_and_sql_failures_leave_rows_and_cursor_untouched() {
     assert_eq!(sync::apply(&b, KEY, &bytes).unwrap().changed, 2);
     assert!(sync::cursor(&b, &source).unwrap().is_some());
 }
+
+#[test]
+fn the_sync_key_is_kept_in_the_secrets_file_until_it_is_removed() {
+    use hushpen_core::sync::GroupKey;
+    use hushpen_store::secrets::Secrets;
+    let tmp = tempfile::tempdir().unwrap();
+    let secrets = Secrets::open(tmp.path()).unwrap();
+    assert!(secrets.sync_key().is_none());
+    let key = GroupKey::generate().unwrap();
+    secrets.set_sync_key(Some(&key)).unwrap();
+    assert_eq!(secrets.sync_key(), Some(key.clone()));
+
+    // The next start reads the same key, and the other secrets stay beside it.
+    secrets.set_hugging_face_token(Some("hf_token")).unwrap();
+    let again = Secrets::open(tmp.path()).unwrap();
+    assert_eq!(again.sync_key(), Some(key.clone()));
+    let file = std::fs::read_to_string(again.path()).unwrap();
+    assert!(file.contains(&key.code()));
+
+    // A file edited by hand into something that is no key reads as no key.
+    std::fs::write(again.path(), file.replace(&key.code(), "0000-0000")).unwrap();
+    assert!(Secrets::open(tmp.path()).unwrap().sync_key().is_none());
+
+    again.set_sync_key(None).unwrap();
+    let last = Secrets::open(tmp.path()).unwrap();
+    assert!(last.sync_key().is_none());
+    assert_eq!(last.hugging_face_token().as_deref(), Some("hf_token"));
+    assert!(
+        !std::fs::read_to_string(last.path())
+            .unwrap()
+            .contains(&key.code())
+    );
+}
