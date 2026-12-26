@@ -94,23 +94,37 @@ fn has_metadata(path: &Path) -> Result<bool, String> {
     Ok(tail.windows(10).any(|window| window == b"n_speakers"))
 }
 
-/// The file to load for the model at `source`: `source` itself when it has the metadata,
-/// else [`RUN_MODEL_FILE`] next to it, written unless a copy with the same metadata that is
-/// not older than `source` is there.
+/// A matching trailer cannot detect damage to the graph. Compare the whole copy with
+/// the verified source and the exact metadata for this machine, using bounded memory.
+fn matches_source(source: &Path, copy: &Path, extra: &[u8]) -> std::io::Result<bool> {
+    let source = fs::File::open(source)?;
+    let mut copy = fs::File::open(copy)?;
+    if copy.metadata()?.len() != source.metadata()?.len() + extra.len() as u64 {
+        return Ok(false);
+    }
+    let mut expected = source.chain(extra);
+    let mut left = vec![0; 128 * 1024];
+    let mut right = vec![0; left.len()];
+    loop {
+        let n = expected.read(&mut left)?;
+        if n == 0 {
+            return Ok(true);
+        }
+        copy.read_exact(&mut right[..n])?;
+        if left[..n] != right[..n] {
+            return Ok(false);
+        }
+    }
+}
+
+/// Load the source directly if tagged, otherwise reuse or rebuild [`RUN_MODEL_FILE`].
 pub fn runnable(source: &Path, threads: i32) -> Result<PathBuf, String> {
     if has_metadata(source)? {
         return Ok(source.to_path_buf());
     }
     let extra = metadata(NEEDS_OPTIONS.then(|| session_options(threads)));
     let path = source.with_file_name(RUN_MODEL_FILE);
-    let modified = |path: &Path| fs::metadata(path).and_then(|meta| meta.modified()).ok();
-    let source_len = fs::metadata(source)
-        .map_err(|error| format!("cannot read {}: {error}", source.display()))?
-        .len();
-    let fresh = fs::metadata(&path).is_ok_and(|meta| meta.len() == source_len + extra.len() as u64)
-        && modified(&path) >= modified(source)
-        && tail(&path, extra.len() as u64).is_ok_and(|tail| tail == extra);
-    if fresh {
+    if matches_source(source, &path, &extra).unwrap_or(false) {
         return Ok(path);
     }
     let partial = path.with_extension("partial");
@@ -130,6 +144,20 @@ pub fn runnable(source: &Path, threads: i32) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_size_corruption_before_the_metadata_is_repaired() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("weights.onnx");
+        fs::write(&source, vec![7; 300_000]).unwrap();
+        let copy = runnable(&source, 2).unwrap();
+        let expected = fs::read(&copy).unwrap();
+        let mut corrupt = expected.clone();
+        corrupt[151_000] ^= 1;
+        fs::write(&copy, corrupt).unwrap();
+        assert_eq!(runnable(&source, 2).unwrap(), copy);
+        assert!(fs::read(&copy).unwrap() == expected, "damaged graph reused");
+    }
 
     #[test]
     fn a_model_without_metadata_gets_a_copy_with_it_and_keeps_its_own_bytes() {
