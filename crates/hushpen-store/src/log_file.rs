@@ -66,8 +66,14 @@ impl RotatingFile {
     /// a power loss.
     pub fn write_line(&mut self, line: &str) -> Result<()> {
         let length = line.len() as u64;
-        if self.size > 0 && self.size + length > self.max_bytes {
-            self.rotate()?;
+        if self.size > 0
+            && self.size + length > self.max_bytes
+            && let Err(error) = self.rotate()
+            // Another program can hold the file for a while. The line goes into the full file,
+            // and the next line tries again, until the file is twice its size.
+            && self.size + length > self.max_bytes.saturating_mul(2)
+        {
+            return Err(error);
         }
         self.file
             .write_all(line.as_bytes())
@@ -98,14 +104,19 @@ impl RotatingFile {
         let numbered = |n: usize| PathBuf::from(format!("{}.{n}", self.path.display()));
         let context =
             |e: io::Error| Error::io(format!("could not rotate {}", self.path.display()), e);
-        let _ = fs::remove_file(numbered(self.files - 1));
-        for n in (1..self.files - 1).rev() {
-            if numbered(n).exists() {
-                fs::rename(numbered(n), numbered(n + 1)).map_err(context)?;
-            }
-        }
         if self.files > 1 {
-            fs::rename(&self.path, numbered(1)).map_err(context)?;
+            // The live file moves first: when another program holds it, no old file is lost.
+            let aside = PathBuf::from(format!("{}.rotating", self.path.display()));
+            fs::rename(&self.path, &aside).map_err(context)?;
+            let shifted = (1..self.files - 1)
+                .rev()
+                .filter(|n| numbered(*n).exists())
+                .try_for_each(|n| fs::rename(numbered(n), numbered(n + 1)))
+                .and_then(|()| fs::rename(&aside, numbered(1)));
+            if let Err(error) = shifted {
+                let _ = fs::rename(&aside, &self.path);
+                return Err(context(error));
+            }
         } else {
             fs::remove_file(&self.path).map_err(context)?;
         }
