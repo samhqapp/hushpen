@@ -24,6 +24,21 @@
 
   // Highlight one line: the rest drop to low opacity, and the picked one comes to the front.
   let pin = null;
+  const buttons = new Map();
+  for (const li of key.querySelectorAll('li[data-s]')) {
+    const series = S.find(s => s.id === li.dataset.s);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.setAttribute('aria-pressed', 'false');
+    const time = series.v[LAST];
+    const result = time == null ? 'no 30-minute result' : `${time} seconds for 30 minutes`;
+    button.setAttribute('aria-label', [li.textContent.trim(), li.dataset.m, result].filter(Boolean).join(', '));
+    button.append(...li.childNodes);
+    li.append(button);
+    buttons.set(series.id, button);
+    button.addEventListener('focus', () => hl(series.id));
+    button.addEventListener('blur', () => hl(pin));
+  }
   const hl = id => {
     svg.classList.toggle('dim', !!id); key.classList.toggle('dim', !!id);
     for (const s of S) { L[s.id].g.classList.toggle('on', s.id === id); gL.appendChild(L[s.id].g); }
@@ -33,7 +48,15 @@
     if (id) gL.appendChild(L[id].g);
   };
   const over = e => { const t = e.target.closest('[data-s]'); if (t) hl(t.dataset.s); };
-  const tap = e => { const t = e.target.closest('[data-s]'); if (t) { pin = pin === t.dataset.s ? null : t.dataset.s; hl(pin); } };
+  const select = id => {
+    pin = id;
+    buttons.forEach((button, name) => button.setAttribute('aria-pressed', String(name === pin)));
+    hl(pin);
+  };
+  const tap = e => { const t = e.target.closest('[data-s]'); if (t) select(pin === t.dataset.s ? null : t.dataset.s); };
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && key.classList.contains('dim')) select(null);
+  });
   for (const n of [key, gH]) { n.addEventListener('pointerover', over); n.addEventListener('pointerleave', () => hl(pin)); n.addEventListener('click', tap); }
 
   // Gap block: a big MacWhisper multiple, VoiceInk and Buzz under it, and a bracket from Hushpen C Nano to MacWhisper.
@@ -92,7 +115,7 @@
   let t = 0;
   function frame() {
     if (!W) return;
-    const u = calm ? END : t % TOTAL, live = 1 - io(cl((u - END) / FADE));
+    const u = calm || pin || focused ? END : t % TOTAL, live = 1 - io(cl((u - END) / FADE));
     for (const s of S) {
       const l = L[s.id], v = s.v[LAST];
       if (v == null) { l.ln.setAttribute('opacity', .5); l.dot.setAttribute('opacity', .5); continue; } // Handy: no 30 minute result
@@ -112,7 +135,10 @@
   }
 
   let last = 0, raf = 0, seen = false, held = false;
-  const loop = now => { const dt = Math.min(64, now - (last || now)); last = now; if (!held) t += dt; frame(); raf = requestAnimationFrame(loop); };
+  let focused = false;
+  key.addEventListener('focusin', () => { focused = true; });
+  key.addEventListener('focusout', () => { focused = false; });
+  const loop = now => { const dt = Math.min(64, now - (last || now)); last = now; if (!held && !pin && !focused) t += dt; frame(); raf = requestAnimationFrame(loop); };
   const run = () => {
     const go = !calm && seen && !document.hidden;
     if (go && !raf) { last = 0; raf = requestAnimationFrame(loop); }
