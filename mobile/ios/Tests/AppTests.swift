@@ -189,6 +189,36 @@ final class AppTests: XCTestCase {
         XCTAssertTrue(remote.desktops().isEmpty)
     }
 
+    func testSyncNeedsAPairedComputerAndMirrorsOnlyFinishedNotes() async throws {
+        let before = try await repository.syncCode()
+        XCTAssertNil(before)
+        try await repository.startSync(code: nil)
+        let generated = try await repository.syncCode()
+        let code = try XCTUnwrap(generated)
+        var note = Note(text: "Body", createdAt: Date(timeIntervalSince1970: 1))
+        note.state = .recording
+        try await repository.saveNoteForSync(note, updatedMs: 1000)
+        let unfinished = try await repository.syncedNotes()
+        XCTAssertTrue(unfinished.isEmpty)
+        note.state = .done
+        try await repository.saveNoteForSync(note, updatedMs: 2000)
+        do {
+            _ = try await repository.syncWithDesktop(id: "unknown")
+            XCTFail("Sync requires a paired computer.")
+        } catch MobileError.InvalidInput(_) {}
+        try await repository.stopSync()
+        let stopped = try await repository.syncCode()
+        XCTAssertNil(stopped)
+        try await repository.startSync(code: code.lowercased())
+        let joined = try await repository.syncCode()
+        XCTAssertTrue(joined == code)
+        let saved = try await repository.syncedNotes()
+        XCTAssertEqual(saved, [SyncNote(id: note.id.uuidString, title: "", body: "Body", createdMs: 1000, updatedMs: 2000)])
+        try await repository.deleteNoteForSync(id: note.id.uuidString)
+        let remaining = try await repository.syncedNotes()
+        XCTAssertTrue(remaining.isEmpty)
+    }
+
     func testSpokenSnippetKeepsTheSavedText() async throws {
         _ = try repository.words.add(phrase: "regards, Jan", heardAs: "snippet signature")
         let result = try await repository.cleanup(text: "Snippet signature.")

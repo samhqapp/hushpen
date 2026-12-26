@@ -30,6 +30,8 @@ import com.mandalsuraj.hushpen.core.RemoteDesktop
 import com.mandalsuraj.hushpen.core.Speaker
 import com.mandalsuraj.hushpen.core.SpeakerLabels
 import com.mandalsuraj.hushpen.core.StepProgress
+import com.mandalsuraj.hushpen.core.SyncNote
+import com.mandalsuraj.hushpen.core.SyncReport
 import com.mandalsuraj.hushpen.core.VoiceChoice
 import com.mandalsuraj.hushpen.core.VoiceClip
 import com.mandalsuraj.hushpen.core.VoiceModel
@@ -68,6 +70,8 @@ import com.mandalsuraj.hushpen.ime.MicTuner
 import com.mandalsuraj.hushpen.ime.RecentEmoji
 import com.mandalsuraj.hushpen.ime.SpeechRoute
 import com.mandalsuraj.hushpen.ime.SpeechSource
+import com.mandalsuraj.hushpen.notes.Note
+import com.mandalsuraj.hushpen.notes.NoteState
 import com.mandalsuraj.hushpen.notes.Stretch
 import com.mandalsuraj.hushpen.screens.DictionaryData
 import com.mandalsuraj.hushpen.screens.ModelsData
@@ -770,6 +774,33 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     suspend fun pingDesktop(id: String): Int = withContext(Dispatchers.IO) {
         initialize()
         remoteClient.ping(id).toInt()
+    }
+
+    /** A null code creates a group. Pairing alone never starts sync. */
+    suspend fun startSync(code: String?) = withContext(Dispatchers.IO) { remoteClient.startSync(code) }
+
+    suspend fun syncCode(): String? = withContext(Dispatchers.IO) { remoteClient.syncCode() }
+
+    suspend fun stopSync() = withContext(Dispatchers.IO) { remoteClient.stopSync() }
+
+    /** Mirror only local edits to finished notes. Recordings stay in the native store. */
+    suspend fun saveNoteForSync(note: Note, updatedMs: Long) = withContext(Dispatchers.IO) {
+        if (note.state == NoteState.Done) {
+            historyStore.syncSaveNote(SyncNote(note.id, note.title, note.text, note.createdMs, updatedMs))
+        }
+    }
+
+    suspend fun deleteNoteForSync(id: String) = withContext(Dispatchers.IO) { historyStore.syncDeleteNote(id) }
+
+    suspend fun syncedNotes(): List<SyncNote> = withContext(Dispatchers.IO) { historyStore.syncNotes() }
+
+    suspend fun syncWithDesktop(id: String): SyncReport = withContext(Dispatchers.IO) {
+        try {
+            remoteClient.syncWith(id, historyStore)
+        } finally {
+            // Received pages may have committed before the connection failed.
+            mutableChanges.update { it + 1 }
+        }
     }
 
     suspend fun setRemote(prefs: RemotePrefs) = withContext(Dispatchers.IO) {

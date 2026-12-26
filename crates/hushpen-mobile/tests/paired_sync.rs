@@ -1,0 +1,335 @@
+//! Public phone bindings and the desktop store, each with its own identity,
+//! meet only through the production host on loopback.
+
+use hushpen_core::notes::{Kind, structure};
+use hushpen_core::remote::UnloadRule;
+use hushpen_core::sync::relay::{Outcome, round};
+use hushpen_core::sync::{GroupKey, group, span};
+use hushpen_host::{Workers, serve_session};
+use hushpen_mobile::{History, NewHistoryEntry, RemoteClient, SyncNote, SyncReport};
+use hushpen_remote::sync::RelayClient;
+use hushpen_remote::{Identity, PairOffer, RemoteStream, Resolver};
+use hushpen_store::db::Database;
+use hushpen_store::history::{self, Row, Segment};
+use hushpen_store::note::{self, Note};
+use hushpen_store::sync::{self, Device};
+use std::fs;
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const TIMEOUT: Duration = Duration::from_secs(5);
+
+struct Host {
+    listener: TcpListener,
+    server: Identity,
+    phone_pin: [u8; 32],
+    desktop: Identity,
+    workers: Arc<Workers>,
+    data: tempfile::TempDir,
+}
+
+impl Host {
+    fn pair(phone: &RemoteClient) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = Identity::generate().unwrap();
+        let address = listener.local_addr().unwrap();
+        let expires = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 90;
+        let mut offer = PairOffer::new(
+            address.ip().to_string(),
+            address.port(),
+            server.public(),
+            expires,
+        )
+        .unwrap();
+        offer.open_window("Relay").unwrap();
+        let qr = offer.qr_payload();
+        let phone_pin = thread::scope(|scope| {
+            let peer = scope.spawn(|| {
+                let socket = listener.accept().unwrap().0;
+                RemoteStream::accept(socket, &server, &[], Some(&mut offer), TIMEOUT)
+                    .unwrap()
+                    .peer_key
+            });
+            phone.pair_qr(qr, String::new()).unwrap();
+            peer.join().unwrap()
+        });
+        let data = tempfile::tempdir().unwrap();
+        let missing = data.path().join("missing");
+        let workers = Workers::start(missing.clone(), missing, &data.path().join("logs")).unwrap();
+        Self {
+            listener,
+            server,
+            phone_pin,
+            desktop: Identity::generate().unwrap(),
+            workers,
+            data,
+        }
+    }
+
+    // One connection per round. Join the host before examining its files.
+    fn serve(&self, pin: [u8; 32]) -> thread::JoinHandle<()> {
+        let listener = self.listener.try_clone().unwrap();
+        let server = Identity::from_private(self.server.private()).unwrap();
+        let root = self.data.path().to_owned();
+        let workers = self.workers.clone();
+        thread::spawn(move || {
+            let socket = listener.accept().unwrap().0;
+            let session = RemoteStream::accept(socket, &server, &[pin], None, TIMEOUT).unwrap();
+            serve_session(session.stream, workers, &root, UnloadRule::KeepLoaded).unwrap();
+        })
+    }
+
+    fn phone(&self, phone: &RemoteClient, history: &Arc<History>) -> SyncReport {
+        let server = self.serve(self.phone_pin);
+        let report = phone
+            .sync_with(phone.desktops()[0].id.clone(), history.clone())
+            .unwrap();
+        server.join().unwrap();
+        report
+    }
+
+    fn desktop(&self, db: &Database, key: &GroupKey) -> Outcome {
+        let server = self.serve(self.desktop.public());
+        let session = RemoteStream::connect(
+            self.listener.local_addr().unwrap(),
+            &self.desktop,
+            self.server.public(),
+            None,
+            TIMEOUT,
+            &Resolver::default(),
+        )
+        .unwrap();
+        let mut relay = RelayClient::open(session.stream, key).unwrap();
+        let outcome = round(&mut Device::new(db, key), &mut relay).unwrap();
+        drop(relay);
+        server.join().unwrap();
+        outcome
+    }
+
+    fn pages(&self, key: &GroupKey, source: &str) -> Vec<PathBuf> {
+        let folder = self
+            .data
+            .path()
+            .join("sync")
+            .join(group(&key.access()).unwrap())
+            .join(source);
+        let mut pages: Vec<_> = fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        pages.sort();
+        pages
+    }
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        self.workers.shutdown();
+    }
+}
+
+#[test]
+fn phone_and_desktop_exchange_notes_history_edits_and_deletions() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("phone").to_str().unwrap().to_owned();
+    let phone = RemoteClient::new(data.clone()).unwrap();
+    let history = History::new(data.clone()).unwrap();
+    let host = Host::pair(&phone);
+    let db = Database::open(&dir.path().join("desktop.db")).unwrap();
+    let key = GroupKey::generate().unwrap();
+    phone.start_sync(Some(key.code())).unwrap();
+    let id = history
+        .save(NewHistoryEntry {
+            created_ms: 1000,
+            spoken_ms: 400,
+            took_ms: 51,
+            raw_text: "mobile original".into(),
+            text: "mobile dictation".into(),
+            model_id: "base".into(),
+            language: "en".into(),
+            cleanup: "used".into(),
+        })
+        .unwrap();
+    history
+        .sync_save_note(SyncNote {
+            id: "mobile-note".into(),
+            title: "Mobile title".into(),
+            body: "mobile body".into(),
+            created_ms: 1000,
+            updated_ms: 1000,
+        })
+        .unwrap();
+    let mut desktop = Note::new(
+        structure(Kind::Todo, "Call Sam."),
+        "desktop original",
+        "notes",
+        2,
+    );
+    desktop.id = "desktop-note".into();
+    let lines = [Segment {
+        idx: 0,
+        start_ms: 0,
+        end_ms: 25,
+        text: "spoken line".into(),
+    }];
+    note::save(&db, &desktop, &lines).unwrap();
+    history::save(
+        &db,
+        &Row {
+            id: "desktop-row".into(),
+            kind: "dictation".into(),
+            status: "completed".into(),
+            final_text: Some("desktop dictation".into()),
+            audio_path: Some("audio/private.wav".into()),
+            ..Row::default()
+        },
+        &lines,
+    )
+    .unwrap();
+
+    // Reopen to use the persisted identity, pairing and sync key.
+    drop(phone);
+    let phone = RemoteClient::new(data.clone()).unwrap();
+    assert_eq!(host.phone(&phone, &history).sent, 1);
+    assert_eq!(host.desktop(&db, &key).received, 2);
+    assert_eq!(
+        note::get(&db, "mobile-note").unwrap().unwrap().body,
+        "mobile body"
+    );
+    let row = history::get(&db, &id).unwrap().unwrap();
+    assert_eq!(row.final_text.as_deref(), Some("mobile dictation"));
+    assert_eq!(row.raw_text.as_deref(), Some("mobile original"));
+    assert_eq!(host.phone(&phone, &history).received, 2);
+    assert_eq!(
+        history.get("desktop-row".into()).unwrap().unwrap().text,
+        "desktop dictation"
+    );
+    let mobile_db = Database::open(&dir.path().join("phone/history/history.db")).unwrap();
+    assert!(
+        history::get(&mobile_db, "desktop-row")
+            .unwrap()
+            .unwrap()
+            .audio_path
+            .is_none()
+    );
+    assert_eq!(history::segments(&mobile_db, "desktop-row").unwrap(), lines);
+    for source in [history.sync_id().unwrap(), sync::id(&db).unwrap()] {
+        let pages = host.pages(&key, &source);
+        assert!(!pages.is_empty());
+        for page in pages {
+            let bytes = fs::read(page).unwrap();
+            assert_eq!(span(&key.secret(), &bytes).unwrap().1.source, source);
+            assert!(span(&GroupKey::generate().unwrap().secret(), &bytes).is_err());
+            for private in [
+                "mobile body",
+                "mobile dictation",
+                "mobile original",
+                "desktop original",
+                "desktop dictation",
+                "private.wav",
+                "spoken line",
+                "mobile-note",
+                &key.code(),
+            ] {
+                assert!(
+                    !bytes
+                        .windows(private.len())
+                        .any(|w| w == private.as_bytes())
+                );
+            }
+        }
+    }
+
+    let mut edit = history
+        .sync_notes()
+        .unwrap()
+        .into_iter()
+        .find(|n| n.id == desktop.id)
+        .unwrap();
+    edit.body = "edited on phone".into();
+    edit.updated_ms += 1;
+    history.sync_save_note(edit).unwrap();
+    history.delete("desktop-row".into()).unwrap();
+    note::rename(&db, "mobile-note", "edited on desktop", 2000).unwrap();
+    history::delete(&db, &id).unwrap();
+    host.phone(&phone, &history);
+    assert_eq!(host.desktop(&db, &key).received, 2);
+    assert_eq!(host.phone(&phone, &history).received, 2);
+    let changed = note::get(&db, &desktop.id).unwrap().unwrap();
+    assert_eq!(changed.body, "edited on phone");
+    assert_eq!(changed.spoken, desktop.spoken);
+    assert_eq!(changed.items, desktop.items);
+    assert_eq!(note::segments(&db, &desktop.id).unwrap(), lines);
+    assert!(
+        history
+            .sync_notes()
+            .unwrap()
+            .iter()
+            .any(|n| n.title == "edited on desktop")
+    );
+    assert_eq!(history::count(&db).unwrap(), 0);
+    assert!(history.get(id).unwrap().is_none());
+    history.sync_delete_note(desktop.id.clone()).unwrap();
+    note::delete(&db, "mobile-note").unwrap();
+    host.phone(&phone, &history);
+    host.desktop(&db, &key);
+    host.phone(&phone, &history);
+    assert!(history.sync_notes().unwrap().is_empty());
+    assert!(note::list(&db, "", 10).unwrap().is_empty());
+    assert_eq!(host.desktop(&db, &key), Outcome::default());
+    let reopened = History::new(data).unwrap();
+    assert_eq!(host.phone(&phone, &reopened), SyncReport::default());
+    phone.stop_sync().unwrap();
+    assert_eq!(phone.desktops().len(), 1);
+}
+
+#[test]
+fn phone_rejects_a_damaged_page_and_resumes_from_the_last_good_cursor() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("phone").to_str().unwrap().to_owned();
+    let phone = RemoteClient::new(data.clone()).unwrap();
+    let history = History::new(data).unwrap();
+    let host = Host::pair(&phone);
+    phone.start_sync(None).unwrap();
+    let key = GroupKey::parse(&phone.sync_code().unwrap().unwrap()).unwrap();
+    let db = Database::open(&dir.path().join("desktop.db")).unwrap();
+    for index in 0..129 {
+        let mut note = Note::new(
+            structure(Kind::Note, "Private"),
+            "private text",
+            "notes",
+            index,
+        );
+        note.id = format!("note-{index}");
+        note::save(&db, &note, &[]).unwrap();
+    }
+    assert_eq!(host.desktop(&db, &key).sent, 2);
+    let source = sync::id(&db).unwrap();
+    let pages = host.pages(&key, &source);
+    let page = fs::read(&pages[1]).unwrap();
+    let mut damaged = page.clone();
+    *damaged.last_mut().unwrap() ^= 1;
+    fs::write(&pages[1], damaged).unwrap();
+    let report = host.phone(&phone, &history);
+    assert_eq!((report.received, report.rejected), (128, 1));
+    assert_eq!(
+        history
+            .sync_cursor(source.clone())
+            .unwrap()
+            .unwrap()
+            .revision,
+        128
+    );
+    fs::write(&pages[1], page).unwrap();
+    let report = host.phone(&phone, &history);
+    assert_eq!((report.received, report.rejected), (1, 0));
+    assert_eq!(history.sync_notes().unwrap().len(), 129);
+    assert_eq!(history.sync_cursor(source).unwrap().unwrap().revision, 129);
+}

@@ -4,7 +4,7 @@
 //! so the phone keeps it in a small table of its own that goes with the row.
 
 mod sync;
-pub use sync::{SyncCursor, SyncNote};
+pub use sync::{SyncCursor, SyncNote, SyncReport};
 
 use crate::{MobileError, lock};
 use hushpen_core::export::{self, Format, Item};
@@ -86,6 +86,7 @@ struct Resume {
 
 #[derive(uniffi::Object)]
 pub struct History {
+    pub(crate) data: PathBuf,
     db: Mutex<Database>,
     resume: Mutex<Option<Resume>>,
 }
@@ -134,6 +135,7 @@ impl History {
             .execute_batch(PHONE_RUN)
             .map_err(MobileError::failed)?;
         Ok(Arc::new(Self {
+            data,
             db: Mutex::new(db),
             resume: Mutex::new(None),
         }))
@@ -438,6 +440,31 @@ mod tests {
             language: "en".into(),
             cleanup: "used".into(),
         }
+    }
+
+    #[test]
+    fn sync_resets_paging_even_if_a_push_fails_after_import() {
+        use hushpen_core::sync::{GroupKey, relay::Memory};
+
+        let dir = tempfile::tempdir().unwrap();
+        let open =
+            |name: &str| History::new(dir.path().join(name).to_str().unwrap().into()).unwrap();
+        let (a, b) = (open("a"), open("b"));
+        let key = GroupKey::generate().unwrap();
+        let mut relay = Memory::default();
+        a.save(entry(3, "new", 1)).unwrap();
+        a.run_sync(&key, &mut relay).unwrap();
+        b.save(entry(1, "old", 1)).unwrap();
+        b.save(entry(2, "middle", 1)).unwrap();
+        assert_eq!(b.list(String::new(), 1, 0).unwrap()[0].text, "middle");
+        assert!(lock(&b.resume).is_some());
+        relay.room = Some(0);
+        let error = b.run_sync(&key, &mut relay).unwrap_err();
+        assert!(error.to_string().contains("no room"));
+        assert_eq!(b.list(String::new(), 1, 1).unwrap()[0].text, "middle");
+        relay.room = None;
+        let report = b.run_sync(&key, &mut relay).unwrap();
+        assert_eq!((report.received, report.sent), (0, 1));
     }
 
     #[test]

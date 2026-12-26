@@ -1,15 +1,21 @@
 package com.mandalsuraj.hushpen
 
 import android.app.ActivityManager
+import android.content.ContextWrapper
 import android.os.Debug
 import android.os.SystemClock
 import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import com.mandalsuraj.hushpen.core.Engine
 import com.mandalsuraj.hushpen.core.LocalCleanup
+import com.mandalsuraj.hushpen.core.MobileException
 import com.mandalsuraj.hushpen.core.ModelKind
 import com.mandalsuraj.hushpen.core.ModelRepository
+import com.mandalsuraj.hushpen.notes.Note
+import com.mandalsuraj.hushpen.notes.NoteKind
+import com.mandalsuraj.hushpen.notes.NoteState
 import java.io.File
+import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -29,6 +35,36 @@ class PhoneModelsTest {
         }
 
     @Test(timeout = 240_000) fun s1MiniCleansWithTheDesktopPrompt() = cleanup("s1-mini")
+
+    @Test fun syncNeedsAPairedComputerAndMirrorsOnlyFinishedNotes() = runBlocking {
+        val folder = File(context.cacheDir, "sync_${UUID.randomUUID()}")
+        val phone = PhoneRepository(object : ContextWrapper(context) {
+            override fun getFilesDir(): File = folder
+        })
+        try {
+            assertTrue(phone.syncCode() == null)
+            phone.startSync(null)
+            val code = checkNotNull(phone.syncCode())
+            val note = Note("local", NoteKind.Voice, "Title", "Body", 1000)
+            phone.saveNoteForSync(note.copy(state = NoteState.Recording), 1000)
+            assertTrue(phone.syncedNotes().isEmpty())
+            phone.saveNoteForSync(note, 2000)
+            val failure = runCatching { phone.syncWithDesktop("unknown") }.exceptionOrNull()
+            assertTrue(failure is MobileException.InvalidInput)
+            phone.stopSync()
+            assertTrue(phone.syncCode() == null)
+            phone.startSync(code.lowercase())
+            assertTrue(phone.syncCode() == code)
+            val saved = phone.syncedNotes().single()
+            assertEquals(note.text, saved.body)
+            assertEquals(2000L, saved.updatedMs)
+            phone.deleteNoteForSync(saved.id)
+            assertTrue(phone.syncedNotes().isEmpty())
+        } finally {
+            phone.shutdown()
+            folder.deleteRecursively()
+        }
+    }
 
     @Test fun catalogUsesThePhonesPhysicalMemoryWithoutModelFixtures() {
         val capacity = memory.totalMem.toULong()

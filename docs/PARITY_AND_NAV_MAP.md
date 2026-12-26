@@ -261,13 +261,17 @@ computer the count starts at the main window on Home, on a phone at the Home tab
 |---|---|
 | Live insertion into another app while speaking | Windows |
 | GPU switch and an accelerated speech backend in the packaged build | Windows |
-| Sync of notes and history | iOS and Android. A phone has no place to enter the sync key and runs no sync. |
+| Sync of notes and history | iOS and Android still need controls to start, join, run and stop sync, and to connect native note changes to the shared history database. |
 
 Computers sync notes and history through a server from Your devices. The first computer makes a
 sync key in Devices > Sync, and each other computer enters it. The server stores the data sealed
 with that key and cannot read it. Recordings stay on the device that made them. This was built
 and tested on Windows, not on macOS or Linux, and a server set up before this needs Set Up run
 again.
+
+The Android and iOS repositories can save a sync key, mirror finished note text and run a
+round through one paired computer. The Rust phone API and desktop store exchanged notes and
+history through a host on Linux. The native app builds and device checks are still pending.
 
 The QR scanners need camera checks on both phones and an iOS build. Android spelling and
 transcription retry also need device checks.
