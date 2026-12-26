@@ -22,7 +22,7 @@ pub use engine::{Engine, LivePartial, Transcript};
 pub use gifs::{Gif, GifError, GifFile, GifPage, GifSearch};
 pub use history::{
     History, HistoryActivity, HistoryCursor, HistoryEntry, HistoryPage, HistoryTotals,
-    NewHistoryEntry,
+    NewHistoryEntry, SyncCursor, SyncNote,
 };
 pub use local_cleanup::LocalCleanup;
 pub use models::{

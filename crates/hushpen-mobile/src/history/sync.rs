@@ -1,0 +1,125 @@
+//! Native callers supply a group key and transport the opaque pages. Phone notes
+//! have their own native stores. Mirror finished notes here by stable id, and
+//! read back the merged text after import. Never pass a recording path.
+
+use super::{History, MobileError, lock};
+use hushpen_core::{notes::Kind, sync::Cursor};
+use hushpen_store::{note, sync};
+
+#[derive(uniffi::Record)]
+pub struct SyncCursor {
+    pub source: String,
+    pub revision: u64,
+}
+
+/// Fields common to a finished phone voice note and a desktop note.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SyncNote {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub created_ms: i64,
+    pub updated_ms: i64,
+}
+
+fn key_bytes(key: &[u8]) -> Result<&[u8; 32], MobileError> {
+    key.try_into()
+        .map_err(|_| MobileError::invalid("Sync requires a 32-byte key."))
+}
+
+#[uniffi::export]
+impl History {
+    /// Send this id to the receiver before asking for its saved cursor.
+    pub fn sync_id(&self) -> Result<String, MobileError> {
+        sync::id(&lock(&self.db)).map_err(MobileError::failed)
+    }
+
+    pub fn sync_cursor(&self, source: String) -> Result<Option<SyncCursor>, MobileError> {
+        let cursor = sync::cursor(&lock(&self.db), &source).map_err(MobileError::failed)?;
+        Ok(cursor.map(|c| SyncCursor {
+            source: c.source,
+            revision: c.revision,
+        }))
+    }
+
+    /// Start with the receiver's cursor, or None for a full reconciliation.
+    pub fn sync_export(
+        &self,
+        key: Vec<u8>,
+        after: Option<SyncCursor>,
+    ) -> Result<Vec<u8>, MobileError> {
+        let after = after.map(|c| Cursor {
+            source: c.source,
+            revision: c.revision,
+        });
+        sync::export(&lock(&self.db), key_bytes(&key)?, after.as_ref()).map_err(MobileError::failed)
+    }
+
+    /// Returns the number of winning rows. Continue until the cursor stops advancing.
+    pub fn sync_apply(&self, key: Vec<u8>, envelope: Vec<u8>) -> Result<u64, MobileError> {
+        let db = lock(&self.db);
+        let applied = sync::apply(&db, key_bytes(&key)?, &envelope).map_err(MobileError::failed)?;
+        *lock(&self.resume) = None;
+        Ok(applied.changed as u64)
+    }
+
+    /// Update only the common fields. Preserve desktop tags, action items,
+    /// reminders, original speech and timed lines, even after a phone edit.
+    pub fn sync_save_note(&self, note: SyncNote) -> Result<(), MobileError> {
+        if note.id.is_empty() {
+            return Err(MobileError::invalid("A note needs a stable id."));
+        }
+        let db = lock(&self.db);
+        let tx = db
+            .connection()
+            .unchecked_transaction()
+            .map_err(MobileError::failed)?;
+        if let Some(existing) = note::get(&db, &note.id).map_err(MobileError::failed)? {
+            if existing.title != note.title || existing.body != note.body {
+                tx.execute(
+                    "UPDATE note SET title=?1, body=?2, updated_at=?3 WHERE id=?4",
+                    rusqlite::params![note.title, note.body, note.updated_ms, note.id],
+                )
+                .map_err(MobileError::failed)?;
+            }
+        } else {
+            let row = note::Note {
+                id: note.id,
+                title: note.title,
+                body: note.body,
+                created_at: note.created_ms,
+                updated_at: note.updated_ms,
+                kind: Kind::Note,
+                source: "notes".into(),
+                spoken: String::new(),
+                transcript_id: None,
+                meeting_id: None,
+                tags: vec![],
+                items: vec![],
+                remind_at: None,
+            };
+            note::save(&db, &row, &[]).map_err(MobileError::failed)?;
+        }
+        tx.commit().map_err(MobileError::failed)
+    }
+
+    pub fn sync_delete_note(&self, id: String) -> Result<(), MobileError> {
+        note::delete(&lock(&self.db), &id)
+            .map(drop)
+            .map_err(MobileError::failed)
+    }
+
+    pub fn sync_notes(&self) -> Result<Vec<SyncNote>, MobileError> {
+        let notes = note::list(&lock(&self.db), "", usize::MAX).map_err(MobileError::failed)?;
+        Ok(notes
+            .into_iter()
+            .map(|note| SyncNote {
+                id: note.id,
+                title: note.title,
+                body: note.body,
+                created_ms: note.created_at,
+                updated_ms: note.updated_at,
+            })
+            .collect())
+    }
+}

@@ -3905,6 +3905,8 @@ dependencies = [
 name = "hushpen-core"
 version = "2.7.2"
 dependencies = [
+ "chacha20poly1305",
+ "getrandom 0.3.4",
  "libc",
  "serde",
  "serde_json",
@@ -4042,6 +4044,7 @@ dependencies = [
  "log",
  "rusqlite",
  "rustix",
+ "serde",
  "serde_json",
  "sha2 0.11.0",
  "tempfile",

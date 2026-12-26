@@ -8,7 +8,7 @@ pub const TITLE_CHARS: usize = 60;
 /// More tags than this are speech that only looks like tags.
 const MAX_TAGS: usize = 12;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ActionItem {
     pub text: String,
     pub done: bool,

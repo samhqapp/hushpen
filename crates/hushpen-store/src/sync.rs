@@ -1,0 +1,209 @@
+//! Opt-in sync for the desktop and phone history database. The first call
+//! indexes existing rows. SQLite tracks subsequent writes from every connection,
+//! including bulk clears, pruning, undo, and edits to a note's children.
+
+use crate::{Result, db::Database, history, note};
+use hushpen_core::sync::{Collection, Cursor, Error, Replica};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize)]
+enum Record {
+    Note(note::Stored),
+    Dictation(Box<history::Stored>),
+}
+
+/// Stable per database. A new database starts a new stream.
+pub fn id(db: &Database) -> Result<String> {
+    with_replica(db, |replica| Ok(replica.id().to_owned()))
+}
+
+/// The receiver sends this to the named source when requesting another page.
+pub fn cursor(db: &Database, source: &str) -> Result<Option<Cursor>> {
+    with_replica(db, |replica| Ok(replica.cursor(source)))
+}
+
+pub fn export(db: &Database, key: &[u8; 32], after: Option<&Cursor>) -> Result<Vec<u8>> {
+    with_replica(db, |replica| {
+        replica.export(key, after, |collection, id| {
+            Ok(match collection {
+                Collection::Note => Record::Note(note::Stored {
+                    note: note::get(db, id)?.ok_or(Error::Invalid)?,
+                    segments: note::segments(db, id)?,
+                }),
+                Collection::Dictation => Record::Dictation(Box::new(history::Stored {
+                    row: history::get(db, id)?
+                        .filter(eligible)
+                        .ok_or(Error::Invalid)?,
+                    segments: history::segments(db, id)?,
+                })),
+            })
+        })
+    })
+}
+
+fn eligible(row: &history::Row) -> bool {
+    row.kind == "dictation" && row.status == "completed"
+}
+
+/// Local audio files are never sent. After commit the desktop caller can
+/// remove recordings belonging to deleted history rows using its usual cleanup.
+#[derive(Default)]
+pub struct Applied {
+    pub changed: usize,
+    pub removed_audio: Vec<String>,
+}
+
+pub fn apply(db: &Database, key: &[u8; 32], envelope: &[u8]) -> Result<Applied> {
+    with_replica(db, |replica| {
+        let changes = replica.apply::<Record>(key, envelope)?;
+        let mut result = Applied {
+            changed: changes.len(),
+            ..Applied::default()
+        };
+        for change in changes {
+            let id = change.id;
+            match change.collection {
+                Collection::Note => {
+                    db.connection()
+                        .execute("DELETE FROM note WHERE id = ?1", [&id])?;
+                    match change.value {
+                        Some(Record::Note(stored)) if stored.note.id == id => {
+                            note::restore(db, &stored)?
+                        }
+                        None => {}
+                        _ => return Err(Error::Invalid.into()),
+                    }
+                }
+                Collection::Dictation => {
+                    let local = history::get(db, &id)?;
+                    if local.as_ref().is_some_and(|row| !eligible(row)) {
+                        return Err(Error::Invalid.into());
+                    }
+                    match change.value {
+                        Some(Record::Dictation(stored))
+                            if stored.row.id == id && eligible(&stored.row) =>
+                        {
+                            history::apply_remote(db, &stored)?;
+                        }
+                        None => {
+                            if let Some(path) = local.and_then(|row| row.audio_path) {
+                                result.removed_audio.push(path);
+                            }
+                            db.connection()
+                                .execute("DELETE FROM transcript WHERE id = ?1", [&id])?;
+                        }
+                        _ => return Err(Error::Invalid.into()),
+                    }
+                }
+            }
+        }
+        Ok(result)
+    })
+}
+
+fn with_replica<T>(db: &Database, work: impl FnOnce(&mut Replica) -> Result<T>) -> Result<T> {
+    history::ensure_writable(db)?;
+    let tx = Transaction::new_unchecked(db.connection(), TransactionBehavior::Immediate)?;
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS sync_state (
+        singleton INTEGER PRIMARY KEY CHECK(singleton = 1), metadata BLOB NOT NULL
+    )",
+    )?;
+    let state: Option<Vec<u8>> = tx
+        .query_row(
+            "SELECT metadata FROM sync_state WHERE singleton = 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let mut replica = match state.as_deref() {
+        Some(data) => serde_json::from_slice(data).map_err(|_| Error::Invalid)?,
+        None => {
+            start_tracking(&tx)?;
+            Replica::new()?
+        }
+    };
+    {
+        let mut query = tx.prepare(
+            "SELECT is_note, id, CASE WHEN is_note THEN NOT EXISTS (
+                SELECT 1 FROM note WHERE note.id = sync_pending.id
+             ) ELSE NOT EXISTS (
+                SELECT 1 FROM transcript WHERE transcript.id = sync_pending.id
+                  AND kind = 'dictation' AND status = 'completed'
+             ) END FROM sync_pending ORDER BY rowid",
+        )?;
+        let mut pending = query.query([])?;
+        while let Some(row) = pending.next()? {
+            let collection = if row.get(0)? {
+                Collection::Note
+            } else {
+                Collection::Dictation
+            };
+            replica.record(collection, row.get(1)?, row.get(2)?)?;
+        }
+    }
+    let result = work(&mut replica)?;
+    // Imports also fire triggers. Their original stamps are already installed.
+    // The immediate transaction prevents discarding any concurrent local writes.
+    tx.execute("DELETE FROM sync_pending", [])?;
+    let metadata = serde_json::to_vec(&replica).map_err(|_| Error::Invalid)?;
+    if state.as_ref() != Some(&metadata) {
+        tx.execute(
+            "INSERT OR REPLACE INTO sync_state VALUES (1, ?1)",
+            [metadata],
+        )?;
+    }
+    tx.commit()?;
+    Ok(result)
+}
+
+fn start_tracking(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE sync_pending (
+            is_note INTEGER NOT NULL, id TEXT NOT NULL, UNIQUE(is_note, id)
+         );
+         INSERT INTO sync_pending SELECT 1, id FROM note;
+         INSERT INTO sync_pending SELECT 0, id FROM transcript
+           WHERE kind = 'dictation' AND status = 'completed';",
+    )?;
+    // Names and predicates are fixed here, never supplied by peers. During a
+    // cascade the parent trigger already captures a removed transcript.
+    for (table, field, is_note) in [
+        ("note", "id", 1),
+        ("note_item", "note_id", 1),
+        ("note_tag", "note_id", 1),
+        ("note_segment", "note_id", 1),
+        ("transcript", "id", 0),
+        ("segment", "transcript_id", 0),
+    ] {
+        for (event, row) in [("INSERT", "NEW"), ("UPDATE", "NEW"), ("DELETE", "OLD")] {
+            // Local audio compaction or expiration must never win over a text edit.
+            let columns = if table == "transcript" && event == "UPDATE" {
+                format!(
+                    " OF {}",
+                    history::synced_fields().collect::<Vec<_>>().join(", ")
+                )
+            } else {
+                String::new()
+            };
+            let condition = match table {
+                "transcript" => {
+                    format!("WHEN {row}.kind = 'dictation' AND {row}.status = 'completed'")
+                }
+                "segment" => format!(
+                    "WHEN EXISTS (SELECT 1 FROM transcript WHERE id = {row}.{field}
+                    AND kind = 'dictation' AND status = 'completed')"
+                ),
+                _ => String::new(),
+            };
+            conn.execute_batch(&format!(
+                "CREATE TRIGGER sync_{table}_{event} AFTER {event}{columns} ON {table} {condition}
+                 BEGIN
+                    INSERT INTO sync_pending VALUES ({is_note}, {row}.{field}) ON CONFLICT DO NOTHING;
+                 END;"
+            ))?;
+        }
+    }
+    Ok(())
+}
