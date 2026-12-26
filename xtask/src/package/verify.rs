@@ -24,6 +24,7 @@ const DEB_DEPENDS: &[&str] = &[
     "libxkbcommon-x11-0",
     "libasound2t64 | libasound2",
     "libfontconfig1",
+    "pipewire-bin",
 ];
 const RPM_REQUIRES: &[&str] = &[
     "vulkan-loader",
@@ -31,6 +32,7 @@ const RPM_REQUIRES: &[&str] = &[
     "libxkbcommon-x11",
     "alsa-lib",
     "fontconfig",
+    "pipewire-utils",
 ];
 
 fn capture(command: &mut Command, what: &str) -> Result<String, String> {
@@ -990,6 +992,15 @@ pub fn run_verify(root: &Path, args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packages_require_and_verify_pw_dump_even_without_a_linked_library() {
+        let deps = super::super::deps::derive(&[], b"").unwrap();
+        assert!(deps.deb_depends.iter().any(|p| p == "pipewire-bin"));
+        assert!(DEB_DEPENDS.contains(&"pipewire-bin"));
+        assert!(deps.rpm_requires.iter().any(|p| p == "pipewire-utils"));
+        assert!(RPM_REQUIRES.contains(&"pipewire-utils"));
+    }
 
     #[test]
     fn a_renamed_tar_is_not_a_portable_zip() {

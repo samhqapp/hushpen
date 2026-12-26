@@ -184,12 +184,13 @@ pub fn derive(needed: &[String], bytes: &[u8]) -> Result<Deps, String> {
         .iter()
         .filter_map(|soname| find(soname).map(|lib| lib.deb.to_string()))
         .collect();
-    deb_depends.push(DEB_VULKAN_DRIVER.to_string());
+    // Call detection and recording both run pw-dump. It has no linked soname.
+    deb_depends.extend([DEB_VULKAN_DRIVER, "pipewire-bin"].map(String::from));
     let mut rpm_requires: Vec<String> = wanted
         .iter()
         .filter_map(|soname| find(soname).map(|lib| lib.rpm.to_string()))
         .collect();
-    rpm_requires.push(RPM_VULKAN_DRIVER.to_string());
+    rpm_requires.extend([RPM_VULKAN_DRIVER, "pipewire-utils"].map(String::from));
     for list in [&mut deb_depends, &mut rpm_requires] {
         list.sort();
         list.dedup();
