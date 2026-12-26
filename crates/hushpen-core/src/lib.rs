@@ -33,6 +33,7 @@ pub mod protocol;
 pub mod remote;
 pub mod shortcut;
 pub mod speakers;
+pub mod sync;
 pub mod threads;
 pub mod transcript;
 pub mod tts_protocol;
