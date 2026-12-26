@@ -12,6 +12,7 @@ use hushpen_remote::{Identity, QrPayload, RemoteStream, Resolver, Session, Worke
 use hushpen_store::secrets::Secrets;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -57,6 +58,8 @@ pub struct RemoteClient {
     resolver: Resolver,
     saved: Mutex<Vec<Saved>>,
     speech: Mutex<Option<EngineClient>>,
+    /// Counts the cancels, so one that comes while the phone still connects is not lost.
+    cancels: AtomicU64,
 }
 
 fn hex(key: &[u8; 32]) -> String {
@@ -157,6 +160,7 @@ impl RemoteClient {
             identity,
             resolver: Resolver::default(),
             speech: Mutex::new(None),
+            cancels: AtomicU64::new(0),
         }))
     }
 
@@ -262,12 +266,21 @@ impl RemoteClient {
                 .filter(|code| entry.supports_language(code))
                 .unwrap_or(hushpen_core::language::AUTO),
         );
-        let client = EngineClient::start_link(
-            Link::Remote(RemoteSpec::new(self.connect(&id)?, WorkerKind::Speech)),
-            Timing::default(),
-            EngineLog::discard(),
-        );
-        *lock(&self.speech) = Some(client.clone());
+        let cancels = self.cancels.load(Ordering::Acquire);
+        let stream = self.connect(&id)?;
+        let client = {
+            let mut speech = lock(&self.speech);
+            if self.cancels.load(Ordering::Acquire) != cancels {
+                return Err(MobileError::failed("dictation cancelled"));
+            }
+            let client = EngineClient::start_link(
+                Link::Remote(RemoteSpec::new(stream, WorkerKind::Speech)),
+                Timing::default(),
+                EngineLog::discard(),
+            );
+            *speech = Some(client.clone());
+            client
+        };
         let loaded = client
             .load_model(LoadSpec {
                 path: PathBuf::from(&entry.files[0].file),
@@ -423,7 +436,12 @@ impl RemoteClient {
     /// Ends a running call. Waiting for its end can take a second, and the phones cancel on the
     /// thread that draws, so another thread waits.
     fn release(&self) {
-        if let Some(client) = lock(&self.speech).take() {
+        let running = {
+            let mut speech = lock(&self.speech);
+            self.cancels.fetch_add(1, Ordering::AcqRel);
+            speech.take()
+        };
+        if let Some(client) = running {
             std::thread::spawn(move || client.shutdown());
         }
     }
@@ -553,6 +571,35 @@ mod tests {
         reopened.forget(desktop.id.clone()).unwrap();
         assert!(reopened.desktops().is_empty());
         assert!(reopened.ping(desktop.id).is_err());
+    }
+
+    #[test]
+    fn a_cancel_while_the_phone_still_connects_stops_the_dictation() {
+        let folder = tempfile::tempdir().unwrap();
+        let client = RemoteClient::new(folder.path().to_string_lossy().into_owned()).unwrap();
+        let computer = TestComputer::open();
+        lock(&client.saved).push(Saved {
+            name: "Desk".into(),
+            address: format!("127.0.0.1:{}", computer.port),
+            key: computer.identity.public(),
+        });
+        let id = client.desktops()[0].id.clone();
+        let wav = folder.path().join("a.wav");
+        std::fs::write(&wav, b"RIFF").unwrap();
+        let model = catalog::embedded().whisper[0].id.clone();
+        let dictation = {
+            let client = Arc::clone(&client);
+            let wav = wav.to_string_lossy().into_owned();
+            std::thread::spawn(move || client.transcribe(id, wav, model, None, None))
+        };
+        // The computer has not answered yet, so the phone still waits for the handshake.
+        std::thread::sleep(Duration::from_millis(300));
+        client.cancel();
+        let peer = computer.accept(vec![client.identity.public()], None);
+        let problem = dictation.join().unwrap().unwrap_err();
+        assert!(problem.to_string().contains("cancelled"), "{problem}");
+        assert!(lock(&client.speech).is_none());
+        drop(peer);
     }
 
     #[test]
