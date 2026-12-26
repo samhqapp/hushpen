@@ -62,6 +62,22 @@ test('images reserve space and only hero images request high priority', () => {
   }
 });
 
+test('every page hides the native scroll bar and draws the floating one', () => {
+  for (const sheet of ['kit.css', 'site.css']) {
+    const css = read(sheet);
+    assert.match(css, /html \{[^}]*scrollbar-width: none/, `${sheet}: hide the native page scroll bar on html`);
+    assert.match(css, /\.sbar i \{/, `${sheet}: style the .sbar knob that kit.js draws`);
+  }
+  for (const file of files.filter(name => name.endsWith('.css'))) {
+    assert.doesNotMatch(read(file), /scrollbar-gutter/, `${file}: the page scroll bar takes no room, remove scrollbar-gutter`);
+  }
+  for (const file of pages) {
+    const html = read(file);
+    assert.match(html, /<link rel="stylesheet" href="\/?(?:kit|site)\.css">/, `${file}: load kit.css or site.css, which hide the native scroll bar`);
+    assert.match(html, /<script src="\/?kit\.js" defer><\/script>/, `${file}: load kit.js, which draws the scroll bar`);
+  }
+});
+
 function luminance(hex) {
   const [r, g, b] = hex.match(/../g).map(pair => parseInt(pair, 16) / 255)
     .map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
