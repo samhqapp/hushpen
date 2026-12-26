@@ -7,14 +7,13 @@ use crate::error::CaptureError;
 use hushpen_core::meeting::pipewire::{self, Graph};
 use pulseaudio::{Client, ClientError, RecordStream, protocol};
 use std::ffi::CString;
-use std::io::Read as _;
+use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::pin::pin;
-use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::Sender;
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::Thread;
 use std::time::{Duration, Instant};
@@ -26,10 +25,11 @@ const FRAGMENT: u32 = RATE / 50 * CHANNELS as u32 * 4;
 const WAIT: Duration = Duration::from_millis(100);
 /// How often it looks for another stream of the call, or another default output.
 const POLL: Duration = Duration::from_secs(1);
-/// A wedged PipeWire daemon must never block stop/quit indefinitely.
-const PW_DUMP_TIMEOUT: Duration = Duration::from_secs(2);
-/// The same for each answer of the PulseAudio server.
+/// Limit each answer of the PulseAudio server.
 const SERVER_TIMEOUT: Duration = Duration::from_secs(2);
+
+#[path = "../../../pw_dump.rs"]
+mod pw_dump;
 
 pub(super) fn supported() -> bool {
     true
@@ -81,57 +81,36 @@ fn is_under(mut id: u32, ancestor: u32) -> bool {
     false
 }
 
-/// Runs `command` and returns its stdout if it succeeds within `timeout`. Drains stdout on a
-/// reader thread so large dumps cannot fill the pipe buffer, and kills the child on timeout.
-fn output_with_timeout(mut command: Command, timeout: Duration) -> Option<Vec<u8>> {
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let mut stdout = child.stdout.take()?;
-    let (tx, rx) = mpsc::channel();
-    let Ok(reader) = std::thread::Builder::new()
-        .name("hushpen-pw-dump".into())
-        .spawn(move || {
-            let mut bytes = Vec::new();
-            let result = stdout.read_to_end(&mut bytes).map(|_| bytes);
-            let _ = tx.send(result);
-        })
-    else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return None;
-    };
-    let bytes = match rx.recv_timeout(timeout) {
-        Ok(Ok(bytes)) => bytes,
-        _ => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return None;
-        }
-    };
-    let status = child.wait().ok()?;
-    let _ = reader.join();
-    status.success().then_some(bytes)
+/// What to record now, or `None` without PipeWire, `pw-dump`, or an output.
+fn look(program: Option<u32>, stop: &AtomicBool) -> Option<Want> {
+    let graph = pw_dump::graph(|| stop.load(Ordering::SeqCst))?;
+    want(&graph, program, is_under)
 }
 
-/// What to record now, or `None` without PipeWire, `pw-dump`, or an output.
-fn look(program: Option<u32>) -> Option<Want> {
-    let bytes = output_with_timeout(Command::new("pw-dump"), PW_DUMP_TIMEOUT)?;
-    want(&pipewire::read(&bytes)?, program, is_under)
+/// The PulseAudio client has a background thread that owns the socket and the audio callback.
+/// Wake it even if the server never answers a stream creation or deletion request.
+struct Disconnect(UnixStream);
+
+impl Drop for Disconnect {
+    fn drop(&mut self) {
+        let _ = self.0.shutdown(Shutdown::Both);
+    }
 }
 
 /// Connects to the server at `path`. The handshake reads the socket on this thread, so the
 /// socket gets the limit.
-fn connect(path: &Path) -> Result<Client, CaptureError> {
+fn connect(path: &Path) -> Result<(Client, Disconnect), CaptureError> {
     let socket = UnixStream::connect(path).map_err(failed)?;
     socket
         .set_read_timeout(Some(SERVER_TIMEOUT))
         .map_err(failed)?;
+    socket
+        .set_write_timeout(Some(SERVER_TIMEOUT))
+        .map_err(failed)?;
+    let disconnect = Disconnect(socket.try_clone().map_err(failed)?);
     let cookie = pulseaudio::cookie_path_from_env().and_then(|path| std::fs::read(path).ok());
-    Client::new_unix(c"hushpen-meeting", socket, cookie).map_err(failed)
+    let client = Client::new_unix(c"hushpen-meeting", socket, cookie).map_err(failed)?;
+    Ok((client, disconnect))
 }
 
 /// Waits for an answer of the server until `stop` or the limit.
@@ -161,6 +140,7 @@ fn answer<T>(
 }
 
 struct Stream {
+    _disconnect: Disconnect,
     stream: RecordStream,
     /// The stream ends with its connection.
     _client: Client,
@@ -168,9 +148,12 @@ struct Stream {
 
 impl Stream {
     fn open(want: &Want, tx: &Sender<Msg>, stop: &AtomicBool) -> Result<Self, CaptureError> {
+        if stop.load(Ordering::SeqCst) {
+            return Err(failed("recording stopped"));
+        }
         let path = pulseaudio::socket_path_from_env()
             .ok_or_else(|| failed("there is no PulseAudio server"))?;
-        let client = connect(&path)?;
+        let (client, disconnect) = connect(&path)?;
         let monitor = CString::new(format!("{}.monitor", want.sink)).map_err(failed)?;
         let params = protocol::RecordStreamParams {
             sample_spec: protocol::SampleSpec {
@@ -212,6 +195,7 @@ impl Stream {
         };
         let stream = answer(client.create_record_stream(params, heard), stop)?;
         Ok(Self {
+            _disconnect: disconnect,
             stream,
             _client: client,
         })
@@ -230,7 +214,7 @@ pub(super) fn record(
     stop: &AtomicBool,
     opened: &Sender<Result<Scope, CaptureError>>,
 ) -> Result<(), CaptureError> {
-    let mut wanted = look(program)
+    let mut wanted = look(program, stop)
         .ok_or_else(|| failed("this computer needs PipeWire with pw-dump and an output"))?;
     let mut stream = Some(Stream::open(&wanted, tx, stop)?);
     let _ = opened.send(Ok(match (program, wanted.stream) {
@@ -245,7 +229,9 @@ pub(super) fn record(
         }
         next_poll = Instant::now() + POLL;
         // No answer, such as while the sound server restarts: the file gets silence.
-        let Some(now) = look(program) else { continue };
+        let Some(now) = look(program, stop) else {
+            continue;
+        };
         if now != wanted || !stream.as_ref().is_some_and(|stream| stream.alive(stop)) {
             drop(stream.take());
             // The call can end while the server is slow or the output changes.
@@ -264,6 +250,8 @@ pub(super) fn record(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Read as _;
+    use std::process::Command;
 
     const CALL: &[u8] = include_bytes!("../../../hushpen-core/src/meeting/pipewire_call.json");
 
@@ -312,18 +300,58 @@ mod tests {
     }
 
     #[test]
+    fn disconnect_ends_loopback_even_when_the_client_still_holds_the_socket() {
+        let (client, mut server) = UnixStream::pair().unwrap();
+        server.set_read_timeout(Some(WAIT)).unwrap();
+        let disconnect = Disconnect(client.try_clone().unwrap());
+        drop(disconnect);
+        assert_eq!(server.read(&mut [0]).unwrap(), 0);
+        assert!(
+            client.peer_addr().is_ok(),
+            "the client still owns its handle"
+        );
+    }
+
+    #[test]
+    fn dumps_larger_than_the_socket_buffer_are_drained_and_runaway_output_is_rejected() {
+        let mut large = Command::new("head");
+        large.args(["-c", "1048576", "/dev/zero"]);
+        let bytes = pw_dump::output(large, pw_dump::TIMEOUT, || false).unwrap();
+        assert_eq!(bytes.len(), 1024 * 1024);
+
+        let mut runaway = Command::new("cat");
+        runaway.arg("/dev/zero");
+        assert_eq!(pw_dump::output(runaway, pw_dump::TIMEOUT, || false), None);
+    }
+
+    #[test]
+    fn stop_cancels_a_stalled_dump_before_its_deadline() {
+        let mut slow = Command::new("sleep");
+        slow.arg("10");
+        let started = Instant::now();
+        assert_eq!(
+            pw_dump::output(slow, pw_dump::TIMEOUT, || started.elapsed() >= WAIT),
+            None
+        );
+        assert!(started.elapsed() < pw_dump::TIMEOUT / 2);
+    }
+
+    #[test]
     fn command_timeout_kills_a_hung_process_and_reads_a_fast_one() {
         let mut fast = Command::new("sh");
         fast.args(["-c", "printf '[]'"]);
         assert_eq!(
-            output_with_timeout(fast, Duration::from_secs(2)).as_deref(),
+            pw_dump::output(fast, pw_dump::TIMEOUT, || false).as_deref(),
             Some(&b"[]"[..])
         );
 
         let mut slow = Command::new("sh");
         slow.args(["-c", "exec sleep 30"]);
         let started = Instant::now();
-        assert_eq!(output_with_timeout(slow, Duration::from_millis(150)), None);
+        assert_eq!(
+            pw_dump::output(slow, Duration::from_millis(150), || false),
+            None
+        );
         assert!(started.elapsed() < Duration::from_secs(2));
     }
 }

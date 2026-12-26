@@ -6,10 +6,7 @@ use crate::x11util::{fail, intern, with_x11};
 use hushpen_core::meeting::pipewire::{self, Graph};
 use hushpen_core::meeting::{Probe, Program, Snapshot, needs_titles};
 use std::collections::BTreeMap;
-use std::io::Read as _;
-use std::process::{Command, Stdio};
 use std::sync::Mutex;
-use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, Window};
 use x11rb::rust_connection::RustConnection;
@@ -18,8 +15,9 @@ use x11rb::rust_connection::RustConnection;
 const LOOK_EVERY: Duration = Duration::from_secs(3);
 /// How long it rests while `pw-dump` is missing or has never found a server.
 const RETRY: Duration = Duration::from_secs(30);
-/// A wedged PipeWire daemon must never stall the UI or probe thread.
-const PW_DUMP_TIMEOUT: Duration = Duration::from_secs(2);
+
+#[path = "../../../pw_dump.rs"]
+mod pw_dump;
 
 #[derive(Default)]
 pub struct LinuxProbe {
@@ -64,45 +62,8 @@ pub fn supported() -> bool {
     yes
 }
 
-/// Runs `command` and returns its stdout if it succeeds within `timeout`. Drains stdout on a
-/// reader thread so large dumps cannot fill the pipe buffer, and kills the child on timeout.
-fn output_with_timeout(mut command: Command, timeout: Duration) -> Option<Vec<u8>> {
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let mut stdout = child.stdout.take()?;
-    let (tx, rx) = mpsc::channel();
-    let Ok(reader) = std::thread::Builder::new()
-        .name("hushpen-pw-dump".into())
-        .spawn(move || {
-            let mut bytes = Vec::new();
-            let result = stdout.read_to_end(&mut bytes).map(|_| bytes);
-            let _ = tx.send(result);
-        })
-    else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return None;
-    };
-    let bytes = match rx.recv_timeout(timeout) {
-        Ok(Ok(bytes)) => bytes,
-        _ => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return None;
-        }
-    };
-    let status = child.wait().ok()?;
-    let _ = reader.join();
-    status.success().then_some(bytes)
-}
-
 pub fn graph() -> Option<Graph> {
-    let bytes = output_with_timeout(Command::new("pw-dump"), PW_DUMP_TIMEOUT)?;
-    pipewire::read(&bytes)
+    pw_dump::graph(|| false)
 }
 
 fn look(graph: &Graph) -> Snapshot {
@@ -145,8 +106,9 @@ fn add_with_parents(tree: &mut Tree, mut id: u32) {
 /// inside its sandbox, which is some other process outside.
 fn is_named(tree: &Tree, id: u32, binary: &str) -> bool {
     // The kernel keeps 15 bytes of a name.
-    tree.name(id)
-        .is_some_and(|name| binary.as_bytes().starts_with(name.as_bytes()) && !name.is_empty())
+    tree.name(id).is_some_and(|name| {
+        !name.is_empty() && (binary == name || (name.len() == 15 && binary.starts_with(name)))
+    })
 }
 
 /// One entry for each program that records, without this app.
@@ -259,6 +221,7 @@ fn read(conn: &RustConnection, window: Window, property: u32, kind: u32) -> Opti
 mod tests {
     use super::*;
     use hushpen_core::meeting::{App, app_of};
+    use std::process::Command;
 
     const CALL: &[u8] = include_bytes!("../../../hushpen-core/src/meeting/pipewire_call.json");
 
@@ -283,6 +246,14 @@ mod tests {
         assert_eq!(seen, [("pacat", true, 36), ("zoom", true, 34)]);
         assert_eq!(app_of(&found[1]), Some(App::Zoom));
         assert_eq!(app_of(&found[0]), None);
+    }
+
+    #[test]
+    fn only_a_kernel_truncated_name_can_match_a_prefix() {
+        let tree = tree(&[(34, 1, "team"), (35, 1, "teams-for-linux")]);
+        assert!(!is_named(&tree, 34, "teams"));
+        assert!(is_named(&tree, 35, "teams-for-linux-bin"));
+        assert!(is_named(&tree, 35, "teams-for-linux"));
     }
 
     #[test]
@@ -393,7 +364,7 @@ mod tests {
         assert_eq!(probe.rest(false), RETRY, "a computer without PipeWire");
         assert_eq!(probe.rest(true), LOOK_EVERY);
         let ends = Duration::from_millis(hushpen_core::meeting::Timing::default().end_ms);
-        assert!(probe.rest(false) + 2 * PW_DUMP_TIMEOUT < ends);
+        assert!(probe.rest(false) + 2 * pw_dump::TIMEOUT < ends);
     }
 
     #[test]
@@ -432,14 +403,36 @@ mod tests {
         let mut fast = Command::new("sh");
         fast.args(["-c", "printf '[]'"]);
         assert_eq!(
-            output_with_timeout(fast, Duration::from_secs(2)).as_deref(),
+            pw_dump::output(fast, pw_dump::TIMEOUT, || false).as_deref(),
             Some(&b"[]"[..])
         );
 
         let mut slow = Command::new("sh");
         slow.args(["-c", "exec sleep 30"]);
         let started = Instant::now();
-        assert_eq!(output_with_timeout(slow, Duration::from_millis(150)), None);
+        assert_eq!(
+            pw_dump::output(slow, Duration::from_millis(150), || false),
+            None
+        );
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn closing_stdout_does_not_remove_the_exit_deadline() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "printf '[]'; exec 1>&-; exec sleep 10"]);
+        let started = Instant::now();
+        assert_eq!(
+            pw_dump::output(command, Duration::from_millis(150), || false),
+            None
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_failed_dump_is_discarded_even_if_it_looks_complete() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "printf '[]'; exit 1"]);
+        assert_eq!(pw_dump::output(command, pw_dump::TIMEOUT, || false), None);
     }
 }
