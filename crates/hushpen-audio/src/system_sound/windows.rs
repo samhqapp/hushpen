@@ -416,9 +416,15 @@ mod tests {
             .unwrap();
         playing.play().unwrap();
         std::thread::sleep(Duration::from_millis(300));
-        let _com = Com::new().unwrap();
-        let ours = tone_in(Scope::Program(std::process::id()));
-        let others = tone_in(Scope::Computer);
+        // cpal set this thread's COM mode, and the recording needs its own, as in the app.
+        let (ours, others) = std::thread::spawn(|| {
+            let _com = Com::new().unwrap();
+            let ours = tone_in(Scope::Program(std::process::id()));
+            (ours, tone_in(Scope::Computer))
+        })
+        .join()
+        .unwrap();
+        println!("own sound {ours:.6}, everything else {others:.6}");
         assert!(ours > f64::from(VOLUME) / 4.0, "the tone plays: {ours}");
         assert!(
             others < ours / 10.0,
