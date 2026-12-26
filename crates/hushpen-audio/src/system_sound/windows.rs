@@ -9,7 +9,7 @@ use std::mem::{ManuallyDrop, size_of};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, E_ABORT, ERROR_TIMEOUT, HANDLE, WAIT_FAILED};
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
     AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK,
@@ -43,6 +43,9 @@ const FLOAT: u16 = 3;
 /// The buffer Windows keeps, in units of 100 ns: 200 ms.
 const BUFFER: i64 = 2_000_000;
 const WAIT_MS: u32 = 100;
+const RETRY: Duration = Duration::from_millis(WAIT_MS as u64);
+/// Return to the stop and device checks even if packets keep arriving.
+const PACKETS_PER_WAKE: usize = 64;
 /// How often the default output is looked up, to follow a headset that connects.
 const DEVICE_POLL: Duration = Duration::from_secs(1);
 
@@ -98,26 +101,35 @@ impl Drop for Stream {
     }
 }
 
-pub(super) fn open(scope: Scope) -> Result<Stream, CaptureError> {
+fn open(scope: Scope, stop: &AtomicBool) -> Result<Stream, CaptureError> {
+    if stop.load(Ordering::SeqCst) {
+        return Err(failed(E_ABORT.into()));
+    }
     match scope {
-        Scope::Program(id) => process_client(id, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE)
-            .and_then(|client| start(client, None)),
-        Scope::Computer => computer(),
+        Scope::Program(id) => {
+            process_client(id, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, stop)
+                .and_then(|client| start(client, None))
+        }
+        Scope::Computer => computer(stop),
     }
     .map_err(failed)
 }
 
 /// Everything the computer plays except this app, so Hushpen's cues and Read aloud are not in
 /// the other side of a call. A Windows that cannot leave a program out gives the default output.
-fn computer() -> windows::core::Result<Stream> {
+fn computer(stop: &AtomicBool) -> windows::core::Result<Stream> {
     // The first way also opens on a PC with no output, and would record only silence.
     let (client, device) = output_client()?;
     process_client(
         std::process::id(),
         PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+        stop,
     )
     .and_then(|others| start(others, None))
     .or_else(|error| {
+        if stop.load(Ordering::SeqCst) {
+            return Err(error);
+        }
         log::info!("the computer's sound includes Hushpen's own: {error}");
         start(client, Some(device))
     })
@@ -155,7 +167,11 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for Activated_Impl {
 }
 
 /// The sound of process `id` and its children, or of every other program.
-fn process_client(id: u32, mode: PROCESS_LOOPBACK_MODE) -> windows::core::Result<IAudioClient> {
+fn process_client(
+    id: u32,
+    mode: PROCESS_LOOPBACK_MODE,
+    stop: &AtomicBool,
+) -> windows::core::Result<IAudioClient> {
     let mut params = AUDIOCLIENT_ACTIVATION_PARAMS {
         ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
         Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
@@ -195,15 +211,34 @@ fn process_client(id: u32, mode: PROCESS_LOOPBACK_MODE) -> windows::core::Result
         )?
     };
     // Windows reads the request during the call; the wait is for its answer.
-    let _ = finished.recv_timeout(Duration::from_secs(3));
+    wait_for_activation(&finished, stop)?;
     let mut result = windows::core::HRESULT(0);
     let mut client: Option<IUnknown> = None;
-    // SAFETY: both out pointers are live. An operation that is not done gives an error.
+    // SAFETY: both out pointers are live and ActivateCompleted has signalled.
     unsafe { operation.GetActivateResult(&mut result, &mut client)? };
     result.ok()?;
     client
         .ok_or_else(windows::core::Error::empty)?
         .cast::<IAudioClient>()
+}
+
+fn wait_for_activation(
+    finished: &mpsc::Receiver<()>,
+    stop: &AtomicBool,
+) -> windows::core::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !stop.load(Ordering::SeqCst) {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match finished.recv_timeout(RETRY.min(left)) {
+            Ok(()) => return Ok(()),
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) if left.is_zero() => {
+                return Err(ERROR_TIMEOUT.into());
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
+    Err(E_ABORT.into())
 }
 
 fn start(client: IAudioClient, device: Option<String>) -> windows::core::Result<Stream> {
@@ -262,43 +297,63 @@ pub(super) fn record(
     opened: &Sender<Result<Scope, CaptureError>>,
 ) -> Result<(), CaptureError> {
     let _com = Com::new()?;
-    let (stream, scope) = super::first_that_opens(program, open)?;
+    let (stream, scope) = super::first_that_opens(program, |scope| open(scope, stop))?;
     let _ = opened.send(Ok(scope));
-    run(stream, scope, tx, stop)
-}
-
-/// Sends every packet until `stop`. An output that goes away or changes is opened again.
-fn run(
-    mut stream: Stream,
-    scope: Scope,
-    tx: &Sender<Msg>,
-    stop: &AtomicBool,
-) -> Result<(), CaptureError> {
     let mut next_poll = Instant::now() + DEVICE_POLL;
     let pool = Pool::new();
-    let mut lost = false;
+    let last = follow(
+        stream,
+        scope,
+        stop,
+        |scope| open(scope, stop),
+        |stream| {
+            // SAFETY: the stream owns the event.
+            if unsafe { WaitForSingleObject(stream.wake.0, WAIT_MS) } == WAIT_FAILED {
+                return false;
+            }
+            if let Err(error) = drain(&stream.capture, tx, &pool) {
+                log::info!("the computer's sound broke off and opens again: {error}");
+                return false;
+            }
+            if let Some(device) = &stream.device
+                && Instant::now() >= next_poll
+            {
+                next_poll = Instant::now() + DEVICE_POLL;
+                return default_output().is_ok_and(|(_, now)| now == *device);
+            }
+            true
+        },
+    );
+    if let Some(stream) = last {
+        let _ = drain(&stream.capture, tx, &pool);
+    }
+    Ok(())
+}
+
+/// Release an invalid client before trying to replace it. Once a program is
+/// selected, a reconnect must never widen the recording to the whole PC.
+fn follow<T>(
+    stream: T,
+    scope: Scope,
+    stop: &AtomicBool,
+    mut reopen: impl FnMut(Scope) -> Result<T, CaptureError>,
+    mut read: impl FnMut(&T) -> bool,
+) -> Option<T> {
+    let mut current = Some(stream);
     while !stop.load(Ordering::SeqCst) {
-        if lost {
-            std::thread::sleep(Duration::from_millis(u64::from(WAIT_MS)));
-            match open(scope) {
-                Ok(opened) => (stream, lost) = (opened, false),
-                // No output right now, such as between two headsets. The file gets silence.
-                Err(_) => continue,
+        if let Some(stream) = &current {
+            if !read(stream) {
+                current = None;
+            }
+        } else {
+            // The file clock fills the gap between headsets with silence.
+            std::thread::sleep(RETRY);
+            if !stop.load(Ordering::SeqCst) {
+                current = reopen(scope).ok();
             }
         }
-        // SAFETY: the stream owns the event.
-        unsafe { WaitForSingleObject(stream.wake.0, WAIT_MS) };
-        if let Err(error) = drain(&stream.capture, tx, &pool) {
-            log::info!("the computer's sound broke off and opens again: {error}");
-            lost = true;
-        }
-        if stream.device.is_some() && Instant::now() >= next_poll {
-            next_poll = Instant::now() + DEVICE_POLL;
-            lost |= default_output().is_ok_and(|(_, now)| Some(now) != stream.device);
-        }
     }
-    let _ = drain(&stream.capture, tx, &pool);
-    Ok(())
+    current
 }
 
 fn drain(
@@ -309,7 +364,10 @@ fn drain(
     // SAFETY: the client is live. A buffer holds `frames` frames of the format from `start`
     // until it is released, and is copied before that.
     unsafe {
-        while capture.GetNextPacketSize()? > 0 {
+        for _ in 0..PACKETS_PER_WAKE {
+            if capture.GetNextPacketSize()? == 0 {
+                break;
+            }
             let (mut data, mut frames, mut flags, mut clock) = (std::ptr::null_mut(), 0, 0, 0);
             capture.GetBuffer(&mut data, &mut frames, &mut flags, None, Some(&mut clock))?;
             let count = frames as usize * usize::from(CHANNELS);
@@ -357,9 +415,78 @@ mod tests {
     /// About -60 dB, which nobody hears.
     const VOLUME: f32 = 0.001;
 
+    #[test]
+    fn a_disconnected_stream_is_released_before_retrying_the_same_scope() {
+        use std::rc::Rc;
+        for scope in [Scope::Program(42), Scope::Computer] {
+            let stop = AtomicBool::new(false);
+            let old = Rc::new("old");
+            let closed = Rc::downgrade(&old);
+            let mut attempts = 0;
+            let mut heard = Vec::new();
+            let last = follow(
+                old,
+                scope,
+                &stop,
+                |wanted| {
+                    assert!(closed.upgrade().is_none());
+                    assert_eq!(wanted, scope);
+                    attempts += 1;
+                    match attempts {
+                        1 => Err(CaptureError::unavailable("between headsets")),
+                        2 => Ok(Rc::new("new")),
+                        _ => panic!("reopened a working stream"),
+                    }
+                },
+                |stream| {
+                    heard.push(**stream);
+                    if **stream == "old" {
+                        return false;
+                    }
+                    stop.store(true, Ordering::SeqCst);
+                    true
+                },
+            );
+            assert_eq!(heard, ["old", "new"]);
+            assert_eq!(*last.unwrap(), "new");
+        }
+    }
+
+    #[test]
+    fn stopping_during_reactivation_needs_no_windows_callback() {
+        use std::sync::Arc;
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
+        let (opening, started) = mpsc::channel();
+        let (done, ended) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let (_handler, pending) = mpsc::channel();
+            let last = follow(
+                (),
+                Scope::Computer,
+                &stopped,
+                |_| {
+                    opening.send(()).unwrap();
+                    let error = wait_for_activation(&pending, &stopped).unwrap_err();
+                    assert_eq!(error.code(), E_ABORT);
+                    Err(failed(error))
+                },
+                |_| false,
+            );
+            assert!(last.is_none());
+            done.send(()).unwrap();
+        });
+        started.recv_timeout(Duration::from_secs(5)).unwrap();
+        stop.store(true, Ordering::SeqCst);
+        ended
+            .recv_timeout(Duration::from_secs(2))
+            .expect("stop waited for activation");
+        worker.join().unwrap();
+    }
+
     /// How loud the test tone is in one second of `scope`.
     fn tone_in(scope: Scope) -> f64 {
-        let stream = open(scope).unwrap();
+        let stream = open(scope, &AtomicBool::new(false)).unwrap();
         let (tx, rx) = mpsc::channel();
         let pool = Pool::new();
         let until = Instant::now() + Duration::from_secs(1);
