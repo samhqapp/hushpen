@@ -35,6 +35,10 @@ windows = { workspace = true, features = [
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libloading.workspace = true
+# Who records, on a computer without `pw-dump`.
+pulseaudio.workspace = true
+# SO_PASSCRED, which lets a user without the cookie file into the PulseAudio server.
+rustix = { workspace = true, features = ["net"] }
 x11rb.workspace = true
 zbus.workspace = true
 

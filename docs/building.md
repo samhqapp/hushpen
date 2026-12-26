@@ -153,11 +153,11 @@ are known before any grouping.
 | System | Who uses the microphone | Sound of the call |
 | --- | --- | --- |
 | Windows | WASAPI sessions | The call program, or the whole output without Hushpen's own sounds |
-| Linux with PipeWire | `pw-dump` | The one stream of the call program, or the whole output |
+| Linux with PipeWire or PulseAudio | `pw-dump`, or else the PulseAudio server | The one stream of the call program, or the whole output |
 | macOS 14.6 and later | Core Audio process objects | The whole output without Hushpen's own sounds (process tap) |
 
 Window titles come from the window system. A native Wayland browser shows none, so its calls are
-not noticed. Without PipeWire and `pw-dump`, or before macOS 14.6, no call is offered and a
+not noticed. Without a sound server that answers, or before macOS 14.6, no call is offered and a
 meeting is recorded from the microphone. macOS asks once to record the computer's sound; a user
 who says no gets a silent second file.
 

@@ -1,7 +1,7 @@
 //! The sound the computer plays, for the other side of a call.
 //!
-//! On Windows it comes from one program and its children, and on Linux from the one stream a
-//! program plays; both fall back to the whole output. macOS records the whole output. On Windows
+//! On Windows it comes from one program and its children, and on Linux (PipeWire or PulseAudio)
+//! from the one stream a program plays; both fall back to the whole output. macOS records the whole output. On Windows
 //! and macOS the whole output leaves out Hushpen's own sounds. A system that cannot do it records
 //! the microphone only.
 
