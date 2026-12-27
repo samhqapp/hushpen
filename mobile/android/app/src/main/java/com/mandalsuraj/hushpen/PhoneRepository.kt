@@ -300,7 +300,10 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     internal fun shutdown() {
         if (localHolder.isInitialized()) local.shutdown()
-        if (engineHolder.isInitialized()) engine.shutdown()
+        if (engineHolder.isInitialized()) {
+            mutableLoaded.value = null
+            engine.shutdown()
+        }
         if (speakerHolder.isInitialized()) speaker.shutdown()
     }
 
@@ -309,7 +312,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     }
 
     private fun loadSpeech(model: String) {
-        if (mutableLoaded.value != model) mutableLoaded.value = null
+        mutableLoaded.value = null
         try {
             engine.load(model)
         } catch (problem: Exception) {
@@ -322,8 +325,8 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     }
 
     private fun unloadSpeech() {
-        engine.unload()
         mutableLoaded.value = null
+        engine.unload()
     }
 
     fun setActivityVisible(visible: Boolean) {
@@ -385,6 +388,8 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         threads = mutableDictation.value.threads,
         desktop = speechDesktop(),
         online = mutableOnline.value.speechEndpoint()?.let { "${it.baseUrl} ${it.model}" },
+        downloading = mutableDownload.value.modelId == mutableSelected.value,
+        installed = mutableModels.value.any { it.id == mutableSelected.value && it.status == ModelStatus.READY },
     )
 
     suspend fun loadSelectedModel(): SpeechRoute = withContext(Dispatchers.IO) {
@@ -646,7 +651,9 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     private val mutableRemote = MutableStateFlow(RemotePrefs.read(preferences))
     val remote: StateFlow<RemotePrefs> = mutableRemote
     val speechSources: Flow<SpeechSource> =
-        combine(mutableSelected, mutableRemote, mutableOnline, mutableDictation) { _, _, _, _ -> speechSource() }.distinctUntilChanged()
+        combine(mutableSelected, mutableRemote, mutableOnline, mutableDictation, mutableModels, mutableDownload.map { it.modelId }.distinctUntilChanged()) {
+            speechSource()
+        }.distinctUntilChanged()
 
     /** For what follows from other values. It lives as long as the app, like this repository. */
     private val derived = CoroutineScope(Dispatchers.Default)

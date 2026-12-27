@@ -126,6 +126,7 @@ class KeyboardViewModel(
             releasing?.cancelAndJoin()
         },
         load = { repository.loadSelectedModel() },
+        loaded = { repository.loadedSpeech.value },
         publish = { voice, note -> mutableState.value = state.value.copy(voice = voice, voiceNote = note) },
     )
     private val folder = File(context.cacheDir, "dictation")
@@ -158,7 +159,7 @@ class KeyboardViewModel(
             EmojiData.load(context)
         }
         viewModelScope.launch { repository.speechSources.collect { if (wanted) warm() } }
-        viewModelScope.launch { repository.loadedSpeech.collect { warmer.invalidate(it) } }
+        viewModelScope.launch { repository.loadedSpeech.collect { warmer.engineChanged() } }
         viewModelScope.launch { prefs.map { it.gifs }.distinctUntilChanged().collect { if (!it) endGifs() } }
         viewModelScope.launch {
             for ((owner, event) in events) {
@@ -256,9 +257,7 @@ class KeyboardViewModel(
         release = null
         wanted = true
         if (state.value.phase in BusyPhases) return
-        val loaded = repository.loadedSpeech.value
-        warmer.invalidate(loaded)
-        warmer.warm(repository.speechSource(), refusal(), loaded)
+        warmer.warm(repository.speechSource(), refusal())
     }
 
     private fun refusal(): String? = when {
