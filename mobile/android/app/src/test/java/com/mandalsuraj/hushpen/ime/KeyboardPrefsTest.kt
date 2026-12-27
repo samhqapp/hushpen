@@ -12,6 +12,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KeyboardPrefsTest {
+    @Test fun fieldSpecificKeysFollowTheEditorTypeWithoutChangingOtherSearchFields() {
+        val text = InputType.TYPE_CLASS_TEXT
+        assertEquals(KeyField.Email, EditorTraits.field(text or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, 0))
+        assertEquals(KeyField.Email, EditorTraits.field(text or InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS, 0))
+        assertEquals(KeyField.Url, EditorTraits.field(text or InputType.TYPE_TEXT_VARIATION_URI, 0))
+        assertEquals(KeyField.Web, EditorTraits.field(text or InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT, EditorInfo.IME_ACTION_SEARCH))
+        assertEquals(KeyField.Text, EditorTraits.field(text, EditorInfo.IME_ACTION_SEARCH))
+        assertEquals(KeyField.Numeric, EditorTraits.field(InputType.TYPE_CLASS_PHONE, 0))
+        assertEquals(KeyField.Numeric, EditorTraits.field(InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD, 0))
+    }
+
     @Test fun defaultsAreBiggerAndSubtle() {
         val prefs = KeyboardPrefs()
         assertEquals(2, prefs.heightStep)
@@ -85,19 +96,16 @@ class KeyboardPrefsTest {
         assertNull(KeyboardLayout.hint(2, 9, digits = true, symbols = true))
     }
 
-    @Test fun everyTabletKeyHasTheSignThatStandsOnIt() {
+    @Test fun tabletPullsUseTheSameThreeLetterRowsWithoutExtraColumns() {
         for (layout in KeyLayout.entries) {
-            val rows = KeyboardLayout.pad(KeyboardLayout.letters(layout), digits = true)
-            assertTrue(layout.name, rows.all { row -> row.signs.size >= row.keys.size })
-            assertEquals(listOf(",", "."), rows[2].keys.takeLast(2).map { it.low })
-            assertEquals(listOf("!", "?"), rows[2].signs.subList(rows[2].keys.size - 2, rows[2].keys.size))
+            KeyboardLayout.letters(layout).rows.forEachIndexed { row, keys ->
+                assertTrue(layout.name, keys.indices.all { KeyboardLayout.pull(row, it, false) != null })
+            }
         }
-        assertTrue("The number row has the digits already.", KeyboardLayout.pad(KeyboardLayout.letters(KeyLayout.Qwerty), digits = false)[0].signs.isEmpty())
-        for (more in listOf(false, true)) for (numberRow in listOf(false, true)) {
-            val rows = KeyboardLayout.padSigns(more, numberRow)
-            assertEquals(listOf(10, 9, 9), rows.map { it.keys.size })
-            assertTrue(rows.all { it.signs.isEmpty() || it.signs.size == it.keys.size })
-        }
+        assertNull(KeyboardLayout.pull(0, 0, true))
+        assertNull(KeyboardLayout.pull(2, 7, false))
+        assertEquals(listOf(10, 10, 5), KeyboardLayout.Numbers.map { it.size })
+        assertEquals(listOf(10, 10, 5), KeyboardLayout.More.map { it.size })
     }
 
     @Test fun aClosedKeyboardDoesNotCountAsLowMemory() {

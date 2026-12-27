@@ -6,6 +6,7 @@ internal val ToolbarItem.label: String
     get() = when (this) {
         ToolbarItem.Clipboard -> "Clipboard"
         ToolbarItem.Undo -> "Undo"
+        ToolbarItem.Redo -> "Redo"
         ToolbarItem.Presets -> "Cleanup Preset"
         ToolbarItem.Language -> "Language"
         ToolbarItem.PasteLast -> "Paste Last Dictation"
@@ -27,6 +28,7 @@ internal val ToolbarItem.icon: Int
     get() = when (this) {
         ToolbarItem.Clipboard -> R.drawable.ms_content_paste
         ToolbarItem.Undo -> R.drawable.f7_arrow_uturn_left
+        ToolbarItem.Redo -> R.drawable.f7_arrow_uturn_right
         ToolbarItem.Presets -> R.drawable.f7_text_badge_checkmark
         ToolbarItem.Language -> R.drawable.ms_translate
         ToolbarItem.PasteLast -> R.drawable.f7_text_insert

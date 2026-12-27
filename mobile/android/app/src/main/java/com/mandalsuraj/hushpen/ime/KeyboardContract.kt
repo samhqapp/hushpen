@@ -12,7 +12,7 @@ enum class HapticStrength { Light, Medium, Strong }
 enum class MicMode { TapAndHold, TapOnly, HoldOnly }
 enum class OneHanded { Off, Left, Right }
 enum class KeyLayout { Qwerty, Qwertz, Azerty }
-enum class ToolbarItem { Clipboard, Undo, Presets, Language, PasteLast, ReadAloud, Edit, KeyboardPicker }
+enum class ToolbarItem { Clipboard, Undo, Redo, Presets, Language, PasteLast, ReadAloud, Edit, KeyboardPicker }
 
 @Immutable
 data class KeyboardPrefs(
@@ -118,7 +118,7 @@ data class KeyboardPrefs(
         val ClipCountChoices = listOf(50, 100, 200, 500)
         val ClipAgeChoices = listOf(1, 7, 30, 90, 0)
         val GainChoices = listOf(50, 75, 100, 150, 200, 300)
-        val DefaultPins = listOf(ToolbarItem.Clipboard, ToolbarItem.Undo, ToolbarItem.Presets, ToolbarItem.Language)
+        val DefaultPins = listOf(ToolbarItem.Clipboard, ToolbarItem.Undo, ToolbarItem.Redo, ToolbarItem.Presets, ToolbarItem.Language)
 
         fun encodePins(pins: List<ToolbarItem>) = pins.joinToString(",") { it.name }
 
@@ -206,8 +206,10 @@ data class EnterKey(val description: String, val icon: Int, val action: Boolean 
     }
 }
 
+internal enum class KeyField { Text, Email, Url, Web, Numeric }
+
 @Immutable
-internal data class EditorTraits(val learns: Boolean = true, val opening: Opening = Opening()) {
+internal data class EditorTraits(val learns: Boolean = true, val opening: Opening = Opening(), val field: KeyField = KeyField.Text) {
     companion object {
         private val TextPasswords = setOf(
             InputType.TYPE_TEXT_VARIATION_PASSWORD, InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
@@ -226,7 +228,21 @@ internal data class EditorTraits(val learns: Boolean = true, val opening: Openin
         fun learns(inputType: Int, imeOptions: Int): Boolean =
             !password(inputType) && imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0
 
-        fun of(info: EditorInfo, opening: Opening) = EditorTraits(learns(info.inputType, info.imeOptions), opening)
+        fun field(inputType: Int, options: Int): KeyField {
+            if (!text(inputType)) return when (inputType and InputType.TYPE_MASK_CLASS) {
+                InputType.TYPE_CLASS_NUMBER, InputType.TYPE_CLASS_PHONE, InputType.TYPE_CLASS_DATETIME -> KeyField.Numeric
+                else -> KeyField.Text
+            }
+            return when (inputType and InputType.TYPE_MASK_VARIATION) {
+                InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS -> KeyField.Email
+                InputType.TYPE_TEXT_VARIATION_URI -> KeyField.Url
+                InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT -> if (options and EditorInfo.IME_MASK_ACTION == EditorInfo.IME_ACTION_SEARCH) KeyField.Web else KeyField.Text
+                else -> KeyField.Text
+            }
+        }
+
+        fun of(info: EditorInfo, opening: Opening) =
+            EditorTraits(learns(info.inputType, info.imeOptions), opening, field(info.inputType, info.imeOptions))
 
         fun tablet(smallestWidthDp: Int): Boolean = smallestWidthDp >= 600
     }
@@ -236,7 +252,6 @@ internal data class EditorTraits(val learns: Boolean = true, val opening: Openin
 internal interface KeyModel {
     fun update(change: (KeyboardPrefs) -> KeyboardPrefs)
     fun shiftTap()
-    fun capsLock()
     fun symbols()
     fun letters()
     fun toggle()
@@ -248,9 +263,6 @@ internal interface KeyModel {
 /** Another keyboard the user has turned on, by the name Android shows for it. */
 @Immutable
 data class OtherKeyboard(val id: String, val name: String)
-
-/** The keys that only an iPad keyboard has. */
-enum class PadKey { Tab, Undo, Redo, Hide }
 
 class KeyboardActions(
     val type: (String) -> Boolean,
@@ -266,11 +278,13 @@ class KeyboardActions(
     /** Both leave the keyboard: every keyboard setting, and Hushpen itself for what only the app can fix. */
     val openSettings: () -> Unit,
     val openApp: () -> Unit,
-    val pad: (PadKey) -> Unit = {},
+    val hide: () -> Unit = {},
+    val redo: () -> Unit = {},
     /** Leaves the keyboard too, for the app's Models page. */
     val openModels: () -> Unit = {},
     /** A tapped suggestion takes the place of the word at the cursor. */
     val pickWord: (String) -> Unit = {},
+    val moveLines: (Int) -> Unit = {},
 ) {
     /** The same keys, typing into a search field of the keyboard. The editor stays as it is. */
     fun into(field: () -> String, change: (String) -> Unit, done: () -> Unit) = KeyboardActions(
@@ -283,10 +297,10 @@ class KeyboardActions(
         otherKeyboards = otherKeyboards,
         switchTo = switchTo,
         showKeyboardPicker = showKeyboardPicker,
-        undo = undo,
+        undo = {},
         openSettings = openSettings,
         openApp = openApp,
-        pad = { if (it == PadKey.Hide) pad(it) },
+        hide = hide,
         openModels = openModels,
     )
 }

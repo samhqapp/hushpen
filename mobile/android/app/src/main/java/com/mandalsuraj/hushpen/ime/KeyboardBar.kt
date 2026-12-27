@@ -3,7 +3,6 @@ package com.mandalsuraj.hushpen.ime
 import android.content.Intent
 import android.os.SystemClock
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -349,8 +348,13 @@ internal enum class VoiceGlyph { Mic, Check, Busy }
 
 /** The voice key and the voice pill show the same thing: a gray microphone until the model is ready, then a blue one. */
 internal class VoiceLook(val glyph: VoiceGlyph, val ink: Color, val loading: Boolean = false) {
-    /** While it listens the whole shape is blue. */
+    /** While listening the checkmark stays visible even if the model is still warming. */
     val on get() = glyph == VoiceGlyph.Check
+    fun fill(state: KeyboardState, style: KeyboardStyle, idle: Color) = when {
+        !on -> idle
+        state.voice == Voice.Ready && state.canDictate -> style.action
+        else -> style.waiting
+    }
 }
 
 internal fun voiceLook(state: KeyboardState, style: KeyboardStyle) = when {
@@ -358,13 +362,12 @@ internal fun voiceLook(state: KeyboardState, style: KeyboardStyle) = when {
     !canStart(state.phase) -> VoiceLook(VoiceGlyph.Busy, style.waiting)
     !state.canDictate -> VoiceLook(VoiceGlyph.Mic, style.waiting.copy(alpha = .5f))
     state.voice == Voice.Ready -> VoiceLook(VoiceGlyph.Mic, style.tint)
-    else -> VoiceLook(VoiceGlyph.Mic, style.waiting, state.voice == Voice.Loading)
+    else -> VoiceLook(VoiceGlyph.Mic, style.waiting, state.voice == Voice.Loading || state.voice == Voice.Downloading)
 }
 
 @Composable
 private fun VoiceMark(look: VoiceLook, pressed: Boolean, style: KeyboardStyle, size: Dp) {
-    val color by animateColorAsState(look.ink, tween(250), label = "ink")
-    val ink = if (pressed && look.on) style.label else color
+    val ink = if (pressed && look.on) style.label else look.ink
     Crossfade(look.glyph, Modifier.shimmer(look.loading, style.shimmer), tween(150), label = "voice") { glyph ->
         Box(Modifier.size(size), contentAlignment = Alignment.Center) {
             when (glyph) {
@@ -384,7 +387,7 @@ private fun VoicePill(state: KeyboardState, micMode: MicMode, model: KeyModel, b
     val mode by rememberUpdatedState(micMode)
     val touch = remember { KeyTouch() }
     var pressed by remember { mutableStateOf(false) }
-    val fill by animateColorAsState(if (look.on) style.action else style.key, tween(250), label = "fill")
+    val fill = look.fill(state, style, style.key)
     Box(
         Modifier
             .width(56.dp)
@@ -432,7 +435,7 @@ internal fun RowScope.VoiceKey(board: Board, model: KeyModel, state: KeyboardSta
     val look = voiceLook(state, style)
     val phase by rememberUpdatedState(state.phase)
     val mode by rememberUpdatedState(micMode)
-    val fill by animateColorAsState(if (look.on) style.action else style.function, tween(250), label = "fill")
+    val fill = look.fill(state, style, style.function)
     KeyCell(
         board,
         "Voice key",
@@ -491,6 +494,8 @@ internal fun voiceState(state: KeyboardState): String = when (state.phase) {
     else -> when {
         !state.canDictate -> "Off in password fields"
         state.voice == Voice.Ready -> "Ready"
+        state.voice == Voice.Remote -> "Remote dictation"
+        state.voice == Voice.Downloading -> "Downloading the speech model"
         state.voice == Voice.Loading -> "Loading the speech model"
         state.voice == Voice.Unavailable -> barNotice(state.voiceNote) ?: "Unavailable"
         else -> "Not loaded"

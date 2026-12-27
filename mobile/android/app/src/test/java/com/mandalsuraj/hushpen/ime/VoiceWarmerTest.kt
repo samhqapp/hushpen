@@ -16,11 +16,13 @@ class VoiceWarmerTest {
     private val base = SpeechSource("base")
     private var voice = Voice.Cold
     private var note = ""
+    private var loaded: String? = "base"
     private val loads = mutableListOf<CompletableDeferred<SpeechRoute>>()
 
     private fun TestScope.warmer(settle: suspend () -> Unit = {}) = VoiceWarmer(
         this,
         settle,
+        loaded = { loaded },
         load = {
             val load = CompletableDeferred<SpeechRoute>().also(loads::add)
             withContext(NonCancellable) { load.await() }
@@ -47,10 +49,10 @@ class VoiceWarmerTest {
         assertEquals(1, loads.size)
     }
 
-    @Test fun aModelInMemoryStaysReadyAtTheNextField() = runTest {
+    @Test fun evenACachedModelWaitsForTheEngineCheck() = runTest {
         val warmer = warmer()
-        warmer.warm(base, null, "base")
-        assertEquals(Voice.Ready, voice)
+        warmer.warm(base, null)
+        assertEquals(Voice.Loading, voice)
         advanceTimeBy(100)
         assertEquals(1, loads.size)
         loads[0].complete(SpeechRoute.Local("base"))
@@ -60,7 +62,7 @@ class VoiceWarmerTest {
 
     @Test fun aModelThatLeftTheMemoryShowsThatItLoads() = runTest {
         val warmer = warmer()
-        warmer.warm(base, null, "base")
+        warmer.warm(base, null)
         advanceTimeBy(1000)
         assertEquals(Voice.Loading, voice)
         loads[0].complete(SpeechRoute.Local("base"))
@@ -68,7 +70,7 @@ class VoiceWarmerTest {
         assertEquals(Voice.Ready, voice)
         // Closed while it still looks: nothing changes the mark of a closed keyboard.
         warmer.clear()
-        warmer.warm(base, null, "base")
+        warmer.warm(base, null)
         runCurrent()
         warmer.clear()
         advanceTimeBy(1000)
@@ -78,9 +80,10 @@ class VoiceWarmerTest {
 
     @Test fun aCheckThatFailsShowsItsReason() = runTest {
         val warmer = warmer()
-        warmer.warm(base, null, "base")
+        warmer.warm(base, null)
         runCurrent()
-        warmer.invalidate(null)
+        loaded = null
+        warmer.engineChanged()
         loads[0].completeExceptionally(IllegalStateException("No model"))
         runCurrent()
         assertEquals(Voice.Unavailable, voice)
@@ -119,12 +122,12 @@ class VoiceWarmerTest {
         runCurrent()
         warmer.clear()
         warmer.warm(base, null)
-        warmer.invalidate("base")
+        warmer.engineChanged()
         runCurrent()
         assertEquals(Voice.Loading, voice)
         loads[0].complete(SpeechRoute.Local("base"))
         runCurrent()
-        warmer.invalidate("base")
+        warmer.engineChanged()
         assertEquals(Voice.Loading, voice)
         assertEquals(2, loads.size)
         loads[1].complete(SpeechRoute.Local("base"))
@@ -141,6 +144,7 @@ class VoiceWarmerTest {
         runCurrent()
         assertEquals(Voice.Loading, voice)
         assertEquals(2, loads.size)
+        loaded = "small"
         loads[1].complete(SpeechRoute.Local("small"))
         runCurrent()
         assertEquals(Voice.Ready, voice)
@@ -155,14 +159,14 @@ class VoiceWarmerTest {
         assertEquals(0, loads.size)
     }
 
-    @Test fun remoteSpeechIsReadyWithoutALocalLoad() = runTest {
+    @Test fun configuringRemoteSpeechDoesNotConfirmAnyModelIsLoaded() = runTest {
         val warmer = warmer()
         warmer.warm(base.copy(desktop = "desk"), null)
         runCurrent()
-        assertEquals(Voice.Ready, voice)
+        assertEquals(Voice.Remote, voice)
         assertEquals(0, loads.size)
-        warmer.invalidate(null)
-        assertEquals(Voice.Ready, voice)
+        warmer.engineChanged()
+        assertEquals(Voice.Remote, voice)
         warmer.warm(base, null)
         runCurrent()
         assertEquals(Voice.Loading, voice)
@@ -178,7 +182,8 @@ class VoiceWarmerTest {
         loads[0].complete(SpeechRoute.Local("base"))
         runCurrent()
         assertEquals(Voice.Ready, voice)
-        warmer.invalidate(null)
+        loaded = null
+        warmer.engineChanged()
         assertEquals(Voice.Cold, voice)
         release = CompletableDeferred()
         warmer.warm(base, null)
@@ -187,8 +192,56 @@ class VoiceWarmerTest {
         release.complete(Unit)
         runCurrent()
         assertEquals(2, loads.size)
+        loaded = "base"
         loads[1].complete(SpeechRoute.Local("base"))
         runCurrent()
         assertEquals(Voice.Ready, voice)
+    }
+
+    @Test fun micFollowsDownloadWarmUpUnloadAndExternalReload() = runTest {
+        val warmer = warmer()
+        fun check(expected: Voice) {
+            assertEquals(expected, voice)
+            for (style in listOf(KeyboardStyle.Light, KeyboardStyle.Dark)) {
+                val state = KeyboardState(voice = voice)
+                val ready = voice == Voice.Ready
+                assertEquals(if (ready) style.tint else style.waiting, voiceLook(state, style).ink)
+                val recording = state.copy(phase = "listening")
+                assertEquals(if (ready) style.action else style.waiting, voiceLook(recording, style).fill(recording, style, style.key))
+            }
+        }
+        check(Voice.Cold)
+        warmer.warm(base.copy(installed = false), null)
+        check(Voice.Unavailable)
+        warmer.warm(base.copy(downloading = true), null)
+        check(Voice.Downloading)
+        warmer.warm(base, null)
+        runCurrent()
+        check(Voice.Loading)
+        loads.single().complete(SpeechRoute.Local("base"))
+        runCurrent()
+        check(Voice.Ready)
+        loaded = null
+        warmer.engineChanged()
+        check(Voice.Cold)
+        loaded = "other"
+        warmer.engineChanged()
+        check(Voice.Cold)
+        loaded = "base"
+        warmer.engineChanged()
+        check(Voice.Ready)
+        warmer.warm(base.copy(downloading = true), null)
+        warmer.engineChanged()
+        check(Voice.Downloading)
+    }
+
+    @Test fun releaseBetweenEngineCompletionAndUiDispatchCannotTurnBlue() = runTest {
+        val warmer = warmer()
+        warmer.warm(base, null)
+        runCurrent()
+        loads.single().complete(SpeechRoute.Local("base"))
+        loaded = null
+        runCurrent()
+        assertEquals(Voice.Cold, voice)
     }
 }

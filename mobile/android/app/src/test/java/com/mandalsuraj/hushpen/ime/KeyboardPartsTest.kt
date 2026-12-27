@@ -138,8 +138,13 @@ class KeyboardPartsTest {
             val rows = (0 until KeyboardPrefs.HeightSteps).map { KeyMetrics.of(it, screen).rowHeight }
             assertEquals(rows.sorted().distinct(), rows)
         }
-        val apple = KeyScreen.entries.map { KeyMetrics.of(2, it).rowHeight.value }
-        assertEquals("The middle step is Apple's own height.", listOf(54f, 40f, 64f, 86f), apple)
+        assertEquals(listOf(54f, 40f, 64f, 72f), KeyScreen.entries.map { KeyMetrics.of(2, it).rowHeight.value })
+        for (screen in listOf(KeyScreen.Tablet, KeyScreen.Wide)) {
+            val small = KeyMetrics.of(2, screen, 600)
+            val large = KeyMetrics.of(2, screen, 1316)
+            assertTrue(small.gap < large.gap && small.side < large.side && small.radius < large.radius)
+            assertTrue(small.rowHeight < large.rowHeight && small.size("a").value < large.size("a").value)
+        }
     }
 
     @Test fun eachScreenGetsItsOwnRows() {
@@ -147,6 +152,7 @@ class KeyboardPartsTest {
         assertEquals(KeyScreen.Short, KeyScreen.of(tablet = false, widthDp = 914, heightDp = 411))
         assertEquals(KeyScreen.Tablet, KeyScreen.of(tablet = true, widthDp = 823, heightDp = 1316))
         assertEquals(KeyScreen.Wide, KeyScreen.of(tablet = true, widthDp = 1316, heightDp = 823))
-        assertTrue("An iPad shows no letter over a pressed key.", KeyScreen.entries.filter { KeyMetrics.of(2, it).pad == null } == listOf(KeyScreen.Phone, KeyScreen.Short))
+        assertEquals(KeyScreen.Phone, KeyScreen.of(tablet = true, widthDp = 420, heightDp = 823))
+        assertEquals(KeyScreen.Short, KeyScreen.of(tablet = true, widthDp = 900, heightDp = 410))
     }
 }

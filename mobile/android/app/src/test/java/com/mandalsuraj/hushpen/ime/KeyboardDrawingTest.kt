@@ -24,6 +24,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.Density
 import com.mandalsuraj.hushpen.R
 import com.mandalsuraj.hushpen.ui.HushpenTheme
+import java.io.File
 import kotlin.math.abs
 import kotlin.math.max
 import kotlinx.coroutines.MainScope
@@ -41,7 +42,6 @@ import org.robolectric.annotation.GraphicsMode
 internal object NoModel : KeyModel {
     override fun update(change: (KeyboardPrefs) -> KeyboardPrefs) = Unit
     override fun shiftTap() = Unit
-    override fun capsLock() = Unit
     override fun symbols() = Unit
     override fun letters() = Unit
     override fun toggle() = Unit
@@ -59,6 +59,7 @@ class KeyboardDrawingTest(private val device: String, private val dark: Boolean)
         private val Screens = mapOf(
             "phone" to ("w411dp-h914dp-port-xxhdpi" to KeyScreen.Phone),
             "tablet" to ("w800dp-h1280dp-port-xhdpi" to KeyScreen.Tablet),
+            "wide" to ("w1316dp-h823dp-land-xhdpi" to KeyScreen.Wide),
         )
 
         @JvmStatic
@@ -83,7 +84,7 @@ class KeyboardDrawingTest(private val device: String, private val dark: Boolean)
             type = { false }, space = {}, backspace = {}, deleteWord = {}, enter = {}, moveCursor = {}, otherKeyboards = { emptyList() }, switchTo = {},
             showKeyboardPicker = {}, undo = {}, openSettings = {}, openApp = {},
         )
-        val board = Board(style, KeyMetrics.of(KeyboardPrefs.HeightSteps / 2, screen), KeyFeedback(View(app)), nothing, MainScope()) { state.shift }
+        val board = Board(style, KeyMetrics.of(KeyboardPrefs.HeightSteps / 2, screen, app.resources.configuration.screenWidthDp), KeyFeedback(View(app)), nothing, MainScope()) { state.shift }
         compose.setContent {
             HushpenTheme(dark, style.controls) {
                 CompositionLocalProvider(LocalDensity provides Density(density, fontScale = 1f)) {
@@ -93,14 +94,25 @@ class KeyboardDrawingTest(private val device: String, private val dark: Boolean)
         }
     }
 
-    private fun keys(): List<Key> {
+    private fun keys(snapshot: String? = null): List<Key> {
         compose.waitForIdle()
         val view = (compose.onRoot().fetchSemanticsNode().root as ViewRootForTest).view
         val picture = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-        view.draw(Canvas(picture))
-        return compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).fetchSemanticsNodes().map { node ->
+        compose.runOnUiThread { view.draw(Canvas(picture)) }
+        val nodes = compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).fetchSemanticsNodes()
+        val keys = nodes.map { node ->
             measure(picture, node.config[SemanticsProperties.ContentDescription].single(), node.boundsInRoot)
         }
+        val folder = System.getProperty("hushpen.screens")
+        if (snapshot != null && folder != null) {
+            val height = (nodes.maxOf { it.boundsInRoot.bottom } + KeyMetrics.BottomInset.value * density).toInt().coerceAtMost(picture.height)
+            val board = Bitmap.createBitmap(picture, 0, 0, picture.width, height)
+            val theme = if (dark) "dark" else "light"
+            File(File(folder).apply { mkdirs() }, "keyboard_${device}_${theme}_$snapshot.png").outputStream().use {
+                board.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+        }
+        return keys
     }
 
     /** The face is what has the color of a key, and the ink is what stands out from it, without the small sign in the corner. */
@@ -109,9 +121,8 @@ class KeyboardDrawingTest(private val device: String, private val dark: Boolean)
         val middle = cell.center.y.toInt()
         val fill = (cell.left.toInt() until cell.right.toInt()).map { picture.getPixel(it, middle) }.first { it in fills }
         val face = bounds(cell) { x, y -> picture.getPixel(x, y) == fill }!!
-        val corner = if (device == "tablet" && name.length == 1) 17 * density else 0f
         val inner = face.deflate(3 * density)
-        val ink = bounds(inner) { x, y -> far(picture.getPixel(x, y), fill) && !(x > face.right - corner * 1.2f && y < face.top + corner) }
+        val ink = bounds(inner) { x, y -> far(picture.getPixel(x, y), fill) }
         return Key(name, face, ink)
     }
 
@@ -139,11 +150,11 @@ class KeyboardDrawingTest(private val device: String, private val dark: Boolean)
 
     @Test fun everyLetterWordAndIconStandsInTheMiddleOfItsKey() {
         show()
-        checkCentered(keys())
+        checkCentered(keys("letters"))
         state = KeyboardState(shift = true)
         checkCentered(keys())
         state = KeyboardState(symbols = true)
-        checkCentered(keys())
+        checkCentered(keys("symbols"))
     }
 
     @Test fun theSpaceBarIsTheOnlyEmptyKeyAndTheWidestOne() {
@@ -156,6 +167,9 @@ class KeyboardDrawingTest(private val device: String, private val dark: Boolean)
     @Test fun theBottomRowIsEvenAndEndsWhereTheRowsOverItEnd() {
         show()
         val keys = keys()
+        assertEquals("qwertyuiopasdfghjklzxcvbnm", keys.filter { it.name.length == 1 }.joinToString("") { it.name })
+        assertEquals(listOf("Shift", "Backspace", "Symbols", "Emoji", "Space", "Voice key", "Return"),
+            keys.filter { it.name.length > 1 }.map { it.name })
         val line = keys.maxOf { it.face.bottom }
         val bottom = keys.filter { abs(it.face.bottom - line) < 2 }.sortedBy { it.face.left }
         val heights = keys.map { it.face.height }
@@ -166,5 +180,8 @@ class KeyboardDrawingTest(private val device: String, private val dark: Boolean)
         assertTrue("The gaps between them are equal: $gaps", gaps.max() - gaps.min() <= 2)
         assertEquals("The left ends line up.", keys.minOf { it.face.left }, bottom.first().face.left, 2f)
         assertEquals("The right ends line up.", keys.maxOf { it.face.right }, bottom.last().face.right, 2f)
+        state = KeyboardState(symbols = true)
+        assertEquals(listOf("More symbols", "Backspace", "Letters", "Emoji", "Space", "Voice key", "Return"),
+            keys().filter { it.name.length > 1 }.map { it.name })
     }
 }

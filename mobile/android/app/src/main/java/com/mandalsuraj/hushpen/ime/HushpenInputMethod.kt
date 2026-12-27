@@ -168,10 +168,12 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
             descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
             val actions = KeyboardActions(
                 type = ::type, space = ::space, backspace = ::backspace, deleteWord = ::deleteWord, enter = ::enter,
-                moveCursor = ::moveCursor, otherKeyboards = ::otherKeyboards, switchTo = ::switchTo, showKeyboardPicker = ::showKeyboardPicker,
-                undo = ::undo, openSettings = { open(MainActivity.OPEN_KEYBOARD_SETTINGS) },
+                moveCursor = ::moveCursor, moveLines = { moveCursor(it, vertical = true) },
+                otherKeyboards = ::otherKeyboards, switchTo = ::switchTo, showKeyboardPicker = ::showKeyboardPicker,
+                undo = { editHistory(redo = false) }, redo = { editHistory(redo = true) },
+                openSettings = { open(MainActivity.OPEN_KEYBOARD_SETTINGS) },
                 openApp = { open(pageFor(model.state.value.notice) ?: Intent.ACTION_MAIN) },
-                pad = ::pad, openModels = { open(DownloadService.OPEN_MODELS) }, pickWord = ::pickWord,
+                hide = { requestHideSelf(0) }, openModels = { open(DownloadService.OPEN_MODELS) }, pickWord = ::pickWord,
             )
             setContent { HushpenKeyboard(model, enterKey.value, actions, traits.value, ::tintBars) { cover = it } }
         }
@@ -236,12 +238,12 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         enterKey.value = EnterKey.of(info)
         val back = returns(info)
         if (!back) field = info.packageName to info.inputType
-        // Every opening shows the letters first, also in the field it was closed in.
         val same = restarting || back
         val stickers = Stickers.back()
         traits.value = EditorTraits.of(info, if (same) traits.value.opening else Opening(stickers))
         if (model.inputOpen) model.refreshInput(allowsDictation(info))
         else model.openInput(allowsDictation(info), ::insertDictation)
+        if (!same && traits.value.field == KeyField.Numeric && !model.state.value.symbols) model.symbols()
         life.handleLifecycleEvent(Lifecycle.Event.ON_START)
         life.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         model.autoShift(info.isText && info.initialCapsMode != 0)
@@ -279,7 +281,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         val known = around.change
         around.reported(newSelStart, newSelEnd)
         if (receipt?.let { around.start != it.end || around.selected } == true) receipt = null
-        model.setUndo(receipt != null)
+        model.setUndo(receipt?.redo == false)
         model.setSelection(around.selected)
         if (around.selected) suggest(null)
         if (around.change != known && !around.selected) follow()
@@ -442,50 +444,29 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         follow()
     }
 
-    /** Moves the cursor by whole characters for the space bar trackpad. Falls back to arrow keys. */
-    private fun moveCursor(steps: Int) {
+    /** One selection update per sample. Never block a drag on an editor text query. */
+    private fun moveCursor(steps: Int, vertical: Boolean = false) {
         if (steps == 0) return
         receipt = null
+        model.setUndo(false)
         lastSpace = 0L
         val connection = currentInputConnection ?: return
-        if (around.start < 0 || currentInputEditorInfo?.inputType == InputType.TYPE_NULL) {
-            repeat(abs(steps)) { sendDownUpKeyEvents(if (steps < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT) }
-            return
-        }
         val reach = (abs(steps) * TextAround.CHARACTER).coerceAtMost(TextAround.ASK)
-        val units = when {
-            readable(currentInputEditorInfo) -> cursorMove((if (steps < 0) textBefore(reach) else textAfter(reach)) ?: return, steps)
-            steps < 0 -> steps.coerceAtLeast(-minOf(around.start, around.end))
-            else -> connection.getTextAfterCursor(steps, 0)?.length ?: 0
+        val text = if (steps < 0) around.before(reach) else around.after(reach)
+        if (!vertical && text != null && readable(currentInputEditorInfo)) {
+            val units = cursorMove(text, steps)
+            if (units == 0 && !around.selected) return
+            around.moved(units)
+            if (connection.setSelection(around.start, around.end)) return follow()
         }
-        // At the edge of the text there is nothing to tell the app, and the finger goes on.
-        if (units == 0 && !around.selected) return
-        around.moved(units)
-        connection.setSelection(around.start, around.end)
-        follow()
-    }
-
-    /** The keys that only an iPad keyboard has. */
-    private fun pad(key: PadKey) {
-        when (key) {
-            PadKey.Hide -> requestHideSelf(0)
-            PadKey.Undo -> if (receipt != null) undo() else {
-                shortcut(KeyEvent.KEYCODE_Z, KeyEvent.META_CTRL_ON)
-                model.changed(undone = true)
-            }
-            PadKey.Redo -> shortcut(KeyEvent.KEYCODE_Z, KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)
-            PadKey.Tab -> {
-                // In a longer text it is a character. Everywhere else it goes to the next field.
-                val info = currentInputEditorInfo
-                if (info != null && info.isText && info.inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0) {
-                    type("\t")
-                } else {
-                    receipt = null
-                    sendDownUpKeyEvents(KeyEvent.KEYCODE_TAB)
-                    around.forget()
-                }
-            }
+        // Only the editor knows its wrapped lines. Wait for its selection report before using the cache again.
+        around.forget()
+        val arrow = when {
+            vertical -> if (steps < 0) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN
+            steps < 0 -> KeyEvent.KEYCODE_DPAD_LEFT
+            else -> KeyEvent.KEYCODE_DPAD_RIGHT
         }
+        repeat(abs(steps)) { sendDownUpKeyEvents(arrow) }
     }
 
     /** Text fields, web pages and most editors undo with the shortcut of a hardware keyboard. In a terminal it means something else. */
@@ -576,26 +557,38 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         return (if (lead) " " else "") + text + (if (trail) " " else "")
     }
 
-    private fun undo() {
-        val inserted = receipt ?: return
+    private fun editHistory(redo: Boolean) {
         val connection = currentInputConnection ?: return
-        val actual = connection.getTextBeforeCursor(inserted.before.length + inserted.text.length, 0)?.toString() ?: ""
+        val inserted = receipt
+        if (inserted == null || inserted.redo != redo) {
+            receipt = null
+            shortcut(KeyEvent.KEYCODE_Z, KeyEvent.META_CTRL_ON or (if (redo) KeyEvent.META_SHIFT_ON else 0))
+            model.changed(undone = !redo)
+            model.setUndo(false)
+            return
+        }
+        val actual = connection.getTextBeforeCursor(inserted.before.length + inserted.text.length, 0)?.toString()
         receipt = null
-        if (inserted.matches(around.start, around.end, actual)) {
+        if (actual != null && inserted.matches(around.start, around.end, actual)) {
             val start = inserted.end - inserted.text.length
             connection.beginBatchEdit()
             try {
                 if (connection.setSelection(start, inserted.end)) {
-                    connection.commitText(inserted.replaced, 1)
-                    around.open(start + inserted.replaced.length, start + inserted.replaced.length)
+                    if (connection.commitText(inserted.replaced, 1)) {
+                        val inverse = inserted.reversed()
+                        around.open(inverse.end, inverse.end)
+                        receipt = inverse
+                        model.changed(undone = !redo)
+                    } else {
+                        connection.setSelection(inserted.end, inserted.end)
+                    }
                 }
             } finally {
                 connection.endBatchEdit()
             }
-        } else {
-            model.notice("The text changed. Undo is unavailable.")
         }
-        model.setUndo(false)
+        if (receipt == null) model.notice(if (redo) "Redo is unavailable." else "Undo is unavailable.")
+        model.setUndo(receipt?.redo == false)
         follow()
     }
 

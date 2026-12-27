@@ -1,18 +1,20 @@
 package com.mandalsuraj.hushpen.ime
 
+import com.mandalsuraj.hushpen.NO_SPEECH_MODEL
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-enum class Voice { Cold, Loading, Ready, Unavailable }
+enum class Voice { Cold, Downloading, Loading, Ready, Remote, Unavailable }
 
 data class SpeechSource(
     val model: String,
     val threads: Int = 0,
     val desktop: String? = null,
     val online: String? = null,
+    val downloading: Boolean = false,
+    val installed: Boolean = true,
 ) {
     val remote: Boolean get() = desktop != null || online != null
 }
@@ -26,6 +28,7 @@ internal class VoiceWarmer(
     private val scope: CoroutineScope,
     private val settle: suspend () -> Unit,
     private val load: suspend () -> SpeechRoute,
+    private val loaded: () -> String?,
     private val publish: (Voice, String) -> Unit,
 ) {
     private var generation = 0
@@ -33,21 +36,18 @@ internal class VoiceWarmer(
     private var current: SpeechSource? = null
     private var voice = Voice.Cold
 
-    /** The model in [loaded] is most likely still in memory. It counts as ready, and only a check that takes longer shows. */
-    fun warm(source: SpeechSource, refusal: String?, loaded: String? = null) {
-        if (refusal == null && source == current && (voice == Voice.Loading || voice == Voice.Ready)) return
+    fun warm(source: SpeechSource, refusal: String?) {
+        if (refusal == null && source == current && (voice == Voice.Loading || voice == Voice.Ready && loaded() == source.model)) return
         val previous = job
         clear()
         if (refusal != null) return show(Voice.Unavailable, refusal)
         current = source
-        if (source.remote) return show(Voice.Ready)
+        if (source.remote) return show(Voice.Remote)
+        if (source.downloading) return show(Voice.Downloading)
+        if (!source.installed || source.model.isBlank()) return show(Voice.Unavailable, NO_SPEECH_MODEL)
         val token = generation
-        show(if (loaded == source.model) Voice.Ready else Voice.Loading)
+        show(Voice.Loading)
         job = scope.launch {
-            val slow = launch {
-                delay(CHECK)
-                show(Voice.Loading)
-            }
             previous?.join()
             settle()
             val route = try {
@@ -57,18 +57,18 @@ internal class VoiceWarmer(
             } catch (error: Exception) {
                 if (token == generation) show(Voice.Unavailable, error.message ?: "The speech model did not load.")
                 return@launch
-            } finally {
-                slow.cancel()
             }
             if (token != generation) return@launch
-            if (route == SpeechRoute.Local(source.model)) show(Voice.Ready) else clear()
+            if (route == SpeechRoute.Local(source.model) && loaded() == source.model) show(Voice.Ready) else show(Voice.Cold)
         }
     }
 
-    /** While a check runs, its own answer counts. */
-    fun invalidate(loaded: String?) {
+    /** A note or live transcription can also load or release the shared engine. */
+    fun engineChanged() {
         val source = current ?: return
-        if (!source.remote && voice == Voice.Ready && job?.isActive != true && loaded != source.model) clear()
+        if (source.remote || source.downloading || !source.installed || source.model.isBlank() || voice == Voice.Loading) return
+        if (loaded() == source.model) show(Voice.Ready)
+        else if (voice == Voice.Ready) show(Voice.Cold)
     }
 
     fun clear() {
@@ -81,10 +81,5 @@ internal class VoiceWarmer(
     private fun show(next: Voice, note: String = "") {
         voice = next
         publish(next, note)
-    }
-
-    private companion object {
-        /** Milliseconds. A look at a model that is in memory took about 40. */
-        const val CHECK = 150L
     }
 }

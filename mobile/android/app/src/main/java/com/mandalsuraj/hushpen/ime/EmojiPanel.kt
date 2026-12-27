@@ -248,7 +248,7 @@ internal fun EmojiPanel(board: Board, model: KeyboardViewModel, emoji: EmojiStat
                 }
                 BackspaceKey(board, weight = 1.1f, lead = 0f, bare = true)
                 if (places != null) {
-                    PadTap(board, "Hide keyboard", R.drawable.f7_keyboard_chevron_compact_down, places.hide, Color.Transparent, style.icon) { board.actions.pad(PadKey.Hide) }
+                    PadTap(board, "Hide keyboard", R.drawable.f7_keyboard_chevron_compact_down, places.hide, Color.Transparent, style.icon, board.actions.hide)
                 }
             }
         }

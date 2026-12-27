@@ -217,6 +217,12 @@ private fun QuickPanel(
         Group(board) {
             SwitchRow(board, "Number Row", prefs.numberRow) { on -> model.update { it.copy(numberRow = on) } }
             RowLine()
+            SwitchRow(board, "Suggestions", prefs.suggestions) { on -> model.update { it.copy(suggestions = on) } }
+            RowLine()
+            SwitchRow(board, "Auto-Correction", prefs.autoCorrect && prefs.suggestions, enabled = prefs.suggestions) { on ->
+                model.update { it.copy(autoCorrect = on) }
+            }
+            RowLine()
             SwitchRow(board, "Sound", prefs.sound) { on -> model.update { it.copy(sound = on) } }
             RowLine()
             SwitchRow(board, "Vibration", prefs.haptics && motor, if (motor) null else "No vibration motor", motor) { on -> model.update { it.copy(haptics = on) } }
@@ -271,10 +277,8 @@ private fun QuickPanel(
             look()
         }
         Group(board) {
-            if (board.metrics.pad == null) {
-                SwitchRow(board, "Key Preview", prefs.popups) { on -> model.update { it.copy(popups = on) } }
-                RowLine()
-            }
+            SwitchRow(board, "Key Preview", prefs.popups) { on -> model.update { it.copy(popups = on) } }
+            RowLine()
             AppRow(board, "All Keyboard Settings", open = board.actions.openSettings)
         }
     }
