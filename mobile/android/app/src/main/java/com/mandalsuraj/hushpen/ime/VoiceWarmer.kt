@@ -1,9 +1,9 @@
 package com.mandalsuraj.hushpen.ime
 
+import com.mandalsuraj.hushpen.NO_SPEECH_MODEL
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import com.mandalsuraj.hushpen.NO_SPEECH_MODEL
 import kotlinx.coroutines.launch
 
 enum class Voice { Cold, Downloading, Loading, Ready, Remote, Unavailable }
@@ -66,7 +66,7 @@ internal class VoiceWarmer(
     /** A note or live transcription can also load or release the shared engine. */
     fun engineChanged() {
         val source = current ?: return
-        if (source.remote || source.downloading || !source.installed || voice == Voice.Loading) return
+        if (source.remote || source.downloading || !source.installed || source.model.isBlank() || voice == Voice.Loading) return
         if (loaded() == source.model) show(Voice.Ready)
         else if (voice == Voice.Ready) show(Voice.Cold)
     }
@@ -82,5 +82,4 @@ internal class VoiceWarmer(
         voice = next
         publish(next, note)
     }
-
 }

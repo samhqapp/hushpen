@@ -12,6 +12,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KeyboardPrefsTest {
+    @Test fun fieldSpecificKeysFollowTheEditorTypeWithoutChangingOtherSearchFields() {
+        val text = InputType.TYPE_CLASS_TEXT
+        assertEquals(KeyField.Email, EditorTraits.field(text or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, 0))
+        assertEquals(KeyField.Email, EditorTraits.field(text or InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS, 0))
+        assertEquals(KeyField.Url, EditorTraits.field(text or InputType.TYPE_TEXT_VARIATION_URI, 0))
+        assertEquals(KeyField.Web, EditorTraits.field(text or InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT, EditorInfo.IME_ACTION_SEARCH))
+        assertEquals(KeyField.Text, EditorTraits.field(text, EditorInfo.IME_ACTION_SEARCH))
+        assertEquals(KeyField.Numeric, EditorTraits.field(InputType.TYPE_CLASS_PHONE, 0))
+        assertEquals(KeyField.Numeric, EditorTraits.field(InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD, 0))
+    }
+
     @Test fun defaultsAreBiggerAndSubtle() {
         val prefs = KeyboardPrefs()
         assertEquals(2, prefs.heightStep)

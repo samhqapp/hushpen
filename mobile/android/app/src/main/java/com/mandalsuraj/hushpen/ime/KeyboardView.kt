@@ -261,7 +261,7 @@ private fun Keyboard(
                                     else if (!beside) EmojiResults(board, model, emoji, traits.learns, Modifier.fillMaxWidth())
                                     KeyArea(board, model, state, prefs, if (gifs) SearchGifs else SearchDone, emoji::done, { show(Panel.Quick) }, voice = false)
                                 }
-                                shown == Panel.None -> KeyArea(board, model, state, prefs, enterKey, { show(Panel.Emoji) }, { show(Panel.Quick) })
+                                shown == Panel.None -> KeyArea(board, model, state, prefs, enterKey, { show(Panel.Emoji) }, { show(Panel.Quick) }, field = traits.field)
                                 else -> {
                                     val high = remember { raised }
                                     PanelArea(shown, board, model, prefs, state, drag, wide, if (fromQuick) ({ show(Panel.Quick) }) else null, ::show, run, Modifier.height(if (high) tall else height))

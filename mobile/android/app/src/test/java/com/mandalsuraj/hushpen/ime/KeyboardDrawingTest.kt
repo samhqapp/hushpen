@@ -24,6 +24,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.Density
 import com.mandalsuraj.hushpen.R
 import com.mandalsuraj.hushpen.ui.HushpenTheme
+import java.io.File
 import kotlin.math.abs
 import kotlin.math.max
 import kotlinx.coroutines.MainScope
@@ -93,14 +94,24 @@ class KeyboardDrawingTest(private val device: String, private val dark: Boolean)
         }
     }
 
-    private fun keys(): List<Key> {
+    private fun keys(snapshot: String? = null): List<Key> {
         compose.waitForIdle()
         val view = (compose.onRoot().fetchSemanticsNode().root as ViewRootForTest).view
         val picture = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-        view.draw(Canvas(picture))
-        return compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).fetchSemanticsNodes().map { node ->
+        compose.runOnUiThread { view.draw(Canvas(picture)) }
+        val keys = compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).fetchSemanticsNodes().map { node ->
             measure(picture, node.config[SemanticsProperties.ContentDescription].single(), node.boundsInRoot)
         }
+        val folder = System.getProperty("hushpen.screens")
+        if (snapshot != null && folder != null) {
+            val height = keys.maxOf { it.face.bottom }.toInt().coerceAtMost(picture.height)
+            val board = Bitmap.createBitmap(picture, 0, 0, picture.width, height)
+            val theme = if (dark) "dark" else "light"
+            File(File(folder).apply { mkdirs() }, "keyboard_${device}_${theme}_$snapshot.png").outputStream().use {
+                board.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+        }
+        return keys
     }
 
     /** The face is what has the color of a key, and the ink is what stands out from it, without the small sign in the corner. */
@@ -138,11 +149,11 @@ class KeyboardDrawingTest(private val device: String, private val dark: Boolean)
 
     @Test fun everyLetterWordAndIconStandsInTheMiddleOfItsKey() {
         show()
-        checkCentered(keys())
+        checkCentered(keys("letters"))
         state = KeyboardState(shift = true)
         checkCentered(keys())
         state = KeyboardState(symbols = true)
-        checkCentered(keys())
+        checkCentered(keys("symbols"))
     }
 
     @Test fun theSpaceBarIsTheOnlyEmptyKeyAndTheWidestOne() {

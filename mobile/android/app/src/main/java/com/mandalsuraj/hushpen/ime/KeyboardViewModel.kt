@@ -158,7 +158,13 @@ class KeyboardViewModel(
             }
             EmojiData.load(context)
         }
-        viewModelScope.launch { repository.speechSources.collect { if (wanted) warm() } }
+        viewModelScope.launch {
+            repository.speechSources.collect {
+                if (wanted) {
+                    if (state.value.phase in BusyPhases) warmer.clear() else warm()
+                }
+            }
+        }
         viewModelScope.launch { repository.loadedSpeech.collect { warmer.engineChanged() } }
         viewModelScope.launch { prefs.map { it.gifs }.distinctUntilChanged().collect { if (!it) endGifs() } }
         viewModelScope.launch {

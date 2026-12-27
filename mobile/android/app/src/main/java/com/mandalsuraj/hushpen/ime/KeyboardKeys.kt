@@ -114,7 +114,7 @@ internal class Board(
     var under by mutableStateOf<KeyTouch?>(null)
     var left by mutableStateOf<KeyTouch?>(null)
 
-    /** 1 while the space bar is a trackpad: the letters are gone and every key is pale. */
+    /** Fades the labels and key faces during a spacebar drag. */
     val ghost = Animatable(0f)
     val typing = mutableMapOf<KeyTouch, KeyText>()
     private var open: KeyTouch? = null
@@ -180,6 +180,7 @@ internal fun KeyArea(
     openSettings: () -> Unit,
     modifier: Modifier = Modifier,
     voice: Boolean = true,
+    field: KeyField = KeyField.Text,
 ) {
     val metrics = board.metrics
     var more by remember { mutableStateOf(false) }
@@ -200,7 +201,24 @@ internal fun KeyArea(
         KeyRow {
             SymbolsKey(board, model, state, 1.25f)
             emoji(1.25f)
-            SpaceKey(board, if (voice) 5f else 6.25f)
+            val middle = if (voice) 5f else 6.25f
+            when (if (state.symbols) KeyField.Text else field) {
+                KeyField.Email -> {
+                    SpaceKey(board, middle - 2f)
+                    CharKey(board, KeyText("@"))
+                    CharKey(board, KeyText("."))
+                }
+                KeyField.Web -> {
+                    SpaceKey(board, middle - 1f)
+                    CharKey(board, KeyText("."))
+                }
+                KeyField.Url -> {
+                    CharKey(board, KeyText("."), weight = middle / 3)
+                    CharKey(board, KeyText("/"), weight = middle / 3)
+                    CharKey(board, KeyText(".com"), weight = middle / 3)
+                }
+                else -> SpaceKey(board, middle)
+            }
             if (voice) VoiceKey(board, model, state, prefs.micMode, 1.25f)
             ReturnKey(board, enterKey, 1.25f)
         }
@@ -451,7 +469,7 @@ private fun RowScope.CharKey(
         onHold = hint?.let { { board.actions.type(it) } },
         track = { touch, id -> trackChar(board, touch, id, key, hint, pull) },
     ) {
-        val size = metrics.size(text)
+        val size = if (text.length > 1) metrics.wordSize * .8f else metrics.size(text)
         val still = Modifier.centered(text, size)
         if (pull != null) {
             PadLabels(board, text, size, still, pull, hint != null)
@@ -702,7 +720,7 @@ private suspend fun AwaitPointerEventScope.awaitSlide(board: Board, touch: KeyTo
 
 private suspend fun AwaitPointerEventScope.trackChar(board: Board, touch: KeyTouch, id: PointerId, key: KeyText, hint: String?, pull: Pull? = null) {
     val text = board.begin(touch, key)
-    if (board.callouts) board.popup = KeyPopup(touch, touch.key, text)
+    if (board.callouts && text.length == 1) board.popup = KeyPopup(touch, touch.key, text)
     board.feedback.key()
     val from = currentEvent.changes.first { it.id == id }.position
     val start = from.takeIf { pull != null }

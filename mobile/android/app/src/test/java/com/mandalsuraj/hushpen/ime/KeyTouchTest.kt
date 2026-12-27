@@ -31,7 +31,7 @@ class KeyTouchTest {
     private val moves = mutableListOf<Int>()
     private val lines = mutableListOf<Int>()
 
-    private fun show(screen: KeyScreen, prefs: KeyboardPrefs = KeyboardPrefs()) {
+    private fun show(screen: KeyScreen, prefs: KeyboardPrefs = KeyboardPrefs(), field: KeyField = KeyField.Text) {
         val actions = KeyboardActions(
             type = { typed += it; true }, space = { typed += " " }, backspace = {}, deleteWord = {}, enter = {},
             moveCursor = { moves += it }, moveLines = { lines += it }, otherKeyboards = { emptyList() }, switchTo = {},
@@ -42,7 +42,7 @@ class KeyTouchTest {
             val scope = rememberCoroutineScope()
             val board = remember { Board(KeyboardStyle.Light, KeyMetrics.of(2, screen), feedback, actions, scope) }
             board.prefs = prefs
-            HushpenTheme(false, KeyboardStyle.Light.controls) { KeyArea(board, NoModel, KeyboardState(), prefs, EnterKey("Return", R.drawable.f7_return), {}, {}) }
+            HushpenTheme(false, KeyboardStyle.Light.controls) { KeyArea(board, NoModel, KeyboardState(), prefs, EnterKey("Return", R.drawable.f7_return), {}, {}, field = field) }
         }
         compose.waitForIdle()
     }
@@ -62,6 +62,16 @@ class KeyTouchTest {
         val (from, to) = center("q") to center("w")
         touch { down(from); moveTo(to); up() }
         assertEquals(listOf("w"), typed)
+    }
+
+    @Test fun urlBottomRowTypesDotSlashAndDomainOnTablet() {
+        show(KeyScreen.Tablet, field = KeyField.Url)
+        val keys = listOf(".", "/", ".com")
+        for (key in keys) {
+            val point = center(key)
+            touch { down(point); up() }
+        }
+        assertEquals(keys, typed)
     }
 
     @Test fun theLastLetterOfASlideOverManyIsTheOneTyped() {

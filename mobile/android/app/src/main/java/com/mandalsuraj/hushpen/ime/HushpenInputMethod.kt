@@ -238,12 +238,12 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         enterKey.value = EnterKey.of(info)
         val back = returns(info)
         if (!back) field = info.packageName to info.inputType
-        // Every opening shows the letters first, also in the field it was closed in.
         val same = restarting || back
         val stickers = Stickers.back()
         traits.value = EditorTraits.of(info, if (same) traits.value.opening else Opening(stickers))
         if (model.inputOpen) model.refreshInput(allowsDictation(info))
         else model.openInput(allowsDictation(info), ::insertDictation)
+        if (!same && traits.value.field == KeyField.Numeric && !model.state.value.symbols) model.symbols()
         life.handleLifecycleEvent(Lifecycle.Event.ON_START)
         life.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         model.autoShift(info.isText && info.initialCapsMode != 0)

@@ -206,8 +206,10 @@ data class EnterKey(val description: String, val icon: Int, val action: Boolean 
     }
 }
 
+internal enum class KeyField { Text, Email, Url, Web, Numeric }
+
 @Immutable
-internal data class EditorTraits(val learns: Boolean = true, val opening: Opening = Opening()) {
+internal data class EditorTraits(val learns: Boolean = true, val opening: Opening = Opening(), val field: KeyField = KeyField.Text) {
     companion object {
         private val TextPasswords = setOf(
             InputType.TYPE_TEXT_VARIATION_PASSWORD, InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
@@ -226,7 +228,21 @@ internal data class EditorTraits(val learns: Boolean = true, val opening: Openin
         fun learns(inputType: Int, imeOptions: Int): Boolean =
             !password(inputType) && imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0
 
-        fun of(info: EditorInfo, opening: Opening) = EditorTraits(learns(info.inputType, info.imeOptions), opening)
+        fun field(inputType: Int, options: Int): KeyField {
+            if (!text(inputType)) return when (inputType and InputType.TYPE_MASK_CLASS) {
+                InputType.TYPE_CLASS_NUMBER, InputType.TYPE_CLASS_PHONE, InputType.TYPE_CLASS_DATETIME -> KeyField.Numeric
+                else -> KeyField.Text
+            }
+            return when (inputType and InputType.TYPE_MASK_VARIATION) {
+                InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS -> KeyField.Email
+                InputType.TYPE_TEXT_VARIATION_URI -> KeyField.Url
+                InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT -> if (options and EditorInfo.IME_MASK_ACTION == EditorInfo.IME_ACTION_SEARCH) KeyField.Web else KeyField.Text
+                else -> KeyField.Text
+            }
+        }
+
+        fun of(info: EditorInfo, opening: Opening) =
+            EditorTraits(learns(info.inputType, info.imeOptions), opening, field(info.inputType, info.imeOptions))
 
         fun tablet(smallestWidthDp: Int): Boolean = smallestWidthDp >= 600
     }
