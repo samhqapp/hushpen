@@ -251,9 +251,9 @@ internal data class KeyMetrics(
                 KeyScreen.Phone -> KeyMetrics(Phone[at], 54f, KeyLabels.Phone, 6.3.dp, 11.dp, 3.85.dp, 40.dp, barTop = 9.dp, barFoot = 4.dp)
                 KeyScreen.Short -> KeyMetrics(Short[at], 54f, KeyLabels.Phone, 6.3.dp, 7.dp, 3.85.dp, 40.dp, barTop = 6.dp, barFoot = 2.5.dp)
                 KeyScreen.Tablet -> KeyMetrics((Tablet[at] * height).roundToInt(), 64f, KeyLabels.Tablet,
-                    10.dp * factor, 11.dp * height, 9.dp * factor, 44.dp, 8.dp, 3.5.dp, PadPlaces.Tablet, 11.dp * height)
+                    10.dp * factor, 11.dp * height, 9.dp * factor, 44.dp, 8.dp, 3.5.dp, PadPlaces.Tablet, 10.dp * height)
                 KeyScreen.Wide -> KeyMetrics((Wide[at] * height).roundToInt(), 72f, KeyLabels.Wide,
-                    14.dp * factor, 12.dp * height, 16.dp * factor, 44.dp, 8.dp, 2.dp, PadPlaces.Wide, 12.dp * height)
+                    14.dp * factor, 12.dp * height, 16.dp * factor, 44.dp, 8.dp, 2.dp, PadPlaces.Wide, minOf(11.dp * height, 11.dp))
             }
         }
 

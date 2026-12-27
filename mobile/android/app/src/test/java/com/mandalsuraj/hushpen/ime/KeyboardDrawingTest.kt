@@ -99,12 +99,13 @@ class KeyboardDrawingTest(private val device: String, private val dark: Boolean)
         val view = (compose.onRoot().fetchSemanticsNode().root as ViewRootForTest).view
         val picture = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
         compose.runOnUiThread { view.draw(Canvas(picture)) }
-        val keys = compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).fetchSemanticsNodes().map { node ->
+        val nodes = compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).fetchSemanticsNodes()
+        val keys = nodes.map { node ->
             measure(picture, node.config[SemanticsProperties.ContentDescription].single(), node.boundsInRoot)
         }
         val folder = System.getProperty("hushpen.screens")
         if (snapshot != null && folder != null) {
-            val height = keys.maxOf { it.face.bottom }.toInt().coerceAtMost(picture.height)
+            val height = (nodes.maxOf { it.boundsInRoot.bottom } + KeyMetrics.BottomInset.value * density).toInt().coerceAtMost(picture.height)
             val board = Bitmap.createBitmap(picture, 0, 0, picture.width, height)
             val theme = if (dark) "dark" else "light"
             File(File(folder).apply { mkdirs() }, "keyboard_${device}_${theme}_$snapshot.png").outputStream().use {
