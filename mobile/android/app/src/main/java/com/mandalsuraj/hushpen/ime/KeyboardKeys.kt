@@ -155,7 +155,7 @@ internal class Board(
     }
 
     fun pale(on: Boolean) {
-        scope.launch { ghost.animateTo(if (on) 1f else 0f, tween(160)) }
+        scope.launch { ghost.animateTo(if (on) .85f else 0f, tween(if (on) 70 else 110)) }
     }
 
     fun letGo(pull: Pull) {
@@ -420,7 +420,7 @@ internal fun RowScope.KeyCell(
                     if (board.borders && fill != Color.Transparent) drawRoundRect(style.shadow, Offset(0f, KeyMetrics.KeyEdge.toPx()), size, corner)
                     drawRoundRect(if (pale > 0f) lerp(shown, style.ghost, pale) else shown, cornerRadius = corner)
                 }
-                // The space bar trackpad hides every label; a layer does that without recomposing.
+                // Dim labels in the drawing layer without recomposing the keys.
                 .graphicsLayer { alpha = 1f - board.ghost.value },
             contentAlignment = Alignment.Center,
         ) { content { held && board.left !== touch || board.under === touch } }
@@ -809,43 +809,48 @@ internal suspend fun AwaitPointerEventScope.choose(board: Board, touch: KeyTouch
 
 private suspend fun AwaitPointerEventScope.trackSpace(board: Board, touch: KeyTouch, id: PointerId) {
     board.begin(touch, SpaceText)
-    board.feedback.space()
-    if (withTimeoutOrNull(board.prefs.longPressMs.toLong()) { awaitRelease(id) } == null) {
-        if (touch.pending != null && board.prefs.trackpad) {
-            touch.pending = null
-            trackCursor(board, id)
-        } else {
-            awaitRelease(id)
-        }
+    if (!board.prefs.trackpad || board.search != null) {
+        board.feedback.space()
+        awaitRelease(id)
+        return board.commit(touch)
     }
-    board.commit(touch)
-}
-
-/** The space bar as a trackpad: each step of sideways travel moves the cursor one character. */
-private suspend fun AwaitPointerEventScope.trackCursor(board: Board, id: PointerId) {
-    board.feedback.longPress()
-    board.pale(true)
+    val down = currentEvent.changes.first { it.id == id }
+    val pad = SpaceTrackpad(down.uptimeMillis)
+    fun activate() {
+        touch.pending = null
+        board.feedback.trackpad()
+        board.pale(true)
+    }
     try {
-        val step = KeyMetrics.TrackpadStep.toPx()
-        var anchor = Float.NaN
         while (true) {
-            val change = awaitPointerEvent().changes.firstOrNull { it.id == id } ?: return
-            change.consume()
-            if (!change.pressed) return
-            val x = change.position.x
-            if (anchor.isNaN()) {
-                anchor = x
+            val event = if (pad.active) awaitPointerEvent() else withTimeoutOrNull(pad.remaining) { awaitPointerEvent() }
+            // Fast two-thumb typing may already have flushed the space.
+            if (!pad.active && touch.pending == null) return
+            if (event == null) {
+                pad.hold()
+                activate()
                 continue
             }
-            val steps = ((x - anchor) / step).toInt()
+            val change = event.changes.firstOrNull { it.id == id } ?: return
+            if (change.isConsumed) return
+            change.consume()
+            val wasActive = pad.active
+            val offset = (change.position - down.position) / density
+            val steps = pad.move(offset.x, offset.y, change.uptimeMillis)
+            if (!wasActive && pad.active) activate()
             if (steps != 0) {
-                anchor += steps * step
-                board.actions.moveCursor(steps)
-                board.feedback.trackpad()
+                if (pad.vertical) board.actions.moveLines(steps) else board.actions.moveCursor(steps)
+            }
+            if (!change.pressed) {
+                if (!pad.active) {
+                    board.feedback.space()
+                    board.commit(touch)
+                }
+                return
             }
         }
     } finally {
-        board.pale(false)
+        if (pad.active) board.pale(false)
     }
 }
 

@@ -28,17 +28,21 @@ import org.robolectric.annotation.Config
 class KeyTouchTest {
     @get:Rule val compose = createComposeRule()
     private val typed = mutableListOf<String>()
+    private val moves = mutableListOf<Int>()
+    private val lines = mutableListOf<Int>()
 
-    private fun show(screen: KeyScreen) {
+    private fun show(screen: KeyScreen, prefs: KeyboardPrefs = KeyboardPrefs()) {
         val actions = KeyboardActions(
-            type = { typed += it; true }, space = {}, backspace = {}, deleteWord = {}, enter = {}, moveCursor = {}, otherKeyboards = { emptyList() }, switchTo = {},
+            type = { typed += it; true }, space = { typed += " " }, backspace = {}, deleteWord = {}, enter = {},
+            moveCursor = { moves += it }, moveLines = { lines += it }, otherKeyboards = { emptyList() }, switchTo = {},
             showKeyboardPicker = {}, undo = {}, openSettings = {}, openApp = {},
         )
         val feedback = KeyFeedback(View(RuntimeEnvironment.getApplication()))
         compose.setContent {
             val scope = rememberCoroutineScope()
             val board = remember { Board(KeyboardStyle.Light, KeyMetrics.of(2, screen), feedback, actions, scope) }
-            HushpenTheme(false, KeyboardStyle.Light.controls) { KeyArea(board, NoModel, KeyboardState(), KeyboardPrefs(), EnterKey("Return", R.drawable.f7_return), {}, {}) }
+            board.prefs = prefs
+            HushpenTheme(false, KeyboardStyle.Light.controls) { KeyArea(board, NoModel, KeyboardState(), prefs, EnterKey("Return", R.drawable.f7_return), {}, {}) }
         }
         compose.waitForIdle()
     }
@@ -95,5 +99,46 @@ class KeyTouchTest {
         compose.mainClock.advanceTimeBy(900)
         touch { moveBy(Offset(0f, 60 * density)); up() }
         assertEquals(listOf("-"), typed)
+    }
+
+    @Test fun onlyTheTapTypesASpaceEvenWhenADragIsReportedOnLift() {
+        show(KeyScreen.Wide)
+        val space = center("Space")
+        touch { down(space); updatePointerTo(0, space + Offset(14f * density, 0f)); up() }
+        touch { down(space); moveBy(Offset(0f, -25f * density)); up() }
+        touch { down(space); moveBy(Offset(8f * density, 0f)); moveTo(space); up() }
+        touch { down(space); up() }
+        assertEquals(listOf(" "), typed)
+        assertEquals(listOf(-1), lines)
+        assertEquals(3, moves.size)
+    }
+
+    @Test fun holdActivatesWellBeforeTheConfiguredLongPressAndCancelNeverTypes() {
+        show(KeyScreen.Phone, KeyboardPrefs(longPressMs = 650))
+        val space = center("Space")
+        touch { down(space); advanceEventTime(150) }
+        compose.mainClock.advanceTimeBy(150)
+        touch { up() }
+        touch { down(space); cancel() }
+        assertEquals(emptyList<String>(), typed)
+    }
+
+    @Test fun disabledTrackpadLeavesTheSpaceKeyAlone() {
+        show(KeyScreen.Phone, KeyboardPrefs(trackpad = false))
+        val space = center("Space")
+        touch { down(space); moveBy(Offset(20f * density, 0f)); up() }
+        assertEquals(listOf(" "), typed)
+        assertEquals(emptyList<Int>(), moves)
+    }
+
+    @Test fun tabletLongPressUsesTheSameDigitAndSymbolAsPhoneHints() {
+        show(KeyScreen.Tablet, KeyboardPrefs(numberHints = true, symbolHints = true))
+        for (label in listOf("e", "x")) {
+            val key = center(label)
+            touch { down(key); advanceEventTime(450) }
+            compose.mainClock.advanceTimeBy(450)
+            touch { up() }
+        }
+        assertEquals(listOf("3", "\""), typed)
     }
 }

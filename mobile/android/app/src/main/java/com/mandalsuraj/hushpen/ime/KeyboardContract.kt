@@ -270,6 +270,7 @@ class KeyboardActions(
     val openModels: () -> Unit = {},
     /** A tapped suggestion takes the place of the word at the cursor. */
     val pickWord: (String) -> Unit = {},
+    val moveLines: (Int) -> Unit = {},
 ) {
     /** The same keys, typing into a search field of the keyboard. The editor stays as it is. */
     fun into(field: () -> String, change: (String) -> Unit, done: () -> Unit) = KeyboardActions(

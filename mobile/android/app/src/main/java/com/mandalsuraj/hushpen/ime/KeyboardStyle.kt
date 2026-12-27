@@ -263,7 +263,6 @@ internal data class KeyMetrics(
         /** How far under the room over the bar a finger still takes the top edge of the board. */
         val EdgeReach = 3.dp
         val BottomInset = 2.dp
-        val TrackpadStep = 9.dp
         val ResizeStep = 22.dp
         val BoardRadius = 26.dp
         val Board = RoundedCornerShape(topStart = BoardRadius, topEnd = BoardRadius)

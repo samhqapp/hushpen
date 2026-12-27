@@ -168,7 +168,8 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
             descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
             val actions = KeyboardActions(
                 type = ::type, space = ::space, backspace = ::backspace, deleteWord = ::deleteWord, enter = ::enter,
-                moveCursor = ::moveCursor, otherKeyboards = ::otherKeyboards, switchTo = ::switchTo, showKeyboardPicker = ::showKeyboardPicker,
+                moveCursor = ::moveCursor, moveLines = { moveCursor(it, vertical = true) },
+                otherKeyboards = ::otherKeyboards, switchTo = ::switchTo, showKeyboardPicker = ::showKeyboardPicker,
                 undo = ::undo, openSettings = { open(MainActivity.OPEN_KEYBOARD_SETTINGS) },
                 openApp = { open(pageFor(model.state.value.notice) ?: Intent.ACTION_MAIN) },
                 pad = ::pad, openModels = { open(DownloadService.OPEN_MODELS) }, pickWord = ::pickWord,
@@ -442,27 +443,29 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         follow()
     }
 
-    /** Moves the cursor by whole characters for the space bar trackpad. Falls back to arrow keys. */
-    private fun moveCursor(steps: Int) {
+    /** One selection update per sample. Never block a drag on an editor text query. */
+    private fun moveCursor(steps: Int, vertical: Boolean = false) {
         if (steps == 0) return
         receipt = null
+        model.setUndo(false)
         lastSpace = 0L
         val connection = currentInputConnection ?: return
-        if (around.start < 0 || currentInputEditorInfo?.inputType == InputType.TYPE_NULL) {
-            repeat(abs(steps)) { sendDownUpKeyEvents(if (steps < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT) }
-            return
-        }
         val reach = (abs(steps) * TextAround.CHARACTER).coerceAtMost(TextAround.ASK)
-        val units = when {
-            readable(currentInputEditorInfo) -> cursorMove((if (steps < 0) textBefore(reach) else textAfter(reach)) ?: return, steps)
-            steps < 0 -> steps.coerceAtLeast(-minOf(around.start, around.end))
-            else -> connection.getTextAfterCursor(steps, 0)?.length ?: 0
+        val text = if (steps < 0) around.before(reach) else around.after(reach)
+        if (!vertical && text != null && readable(currentInputEditorInfo)) {
+            val units = cursorMove(text, steps)
+            if (units == 0 && !around.selected) return
+            around.moved(units)
+            if (connection.setSelection(around.start, around.end)) return follow()
         }
-        // At the edge of the text there is nothing to tell the app, and the finger goes on.
-        if (units == 0 && !around.selected) return
-        around.moved(units)
-        connection.setSelection(around.start, around.end)
-        follow()
+        // Only the editor knows its wrapped lines. Wait for its selection report before using the cache again.
+        around.forget()
+        val arrow = when {
+            vertical -> if (steps < 0) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN
+            steps < 0 -> KeyEvent.KEYCODE_DPAD_LEFT
+            else -> KeyEvent.KEYCODE_DPAD_RIGHT
+        }
+        repeat(abs(steps)) { sendDownUpKeyEvents(arrow) }
     }
 
     /** The keys that only an iPad keyboard has. */
