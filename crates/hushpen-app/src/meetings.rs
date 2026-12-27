@@ -332,16 +332,18 @@ impl Meetings {
         }
     }
 
-    /// Runs once a second.
-    pub(crate) fn look(&mut self, seen: Option<&Snapshot>, cx: &mut Context<Self>) {
-        let now = (self.clock)();
-        let mode = self.mode();
+    fn refresh_detection(
+        &mut self,
+        now: u64,
+        mode: Mode,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(rules::App) -> bool + use<> {
         let ignored = self
             .storage
             .settings
             .get(IGNORED_SETTING)
             .unwrap_or_default();
-        let allowed = |app: rules::App| {
+        let allowed = move |app: rules::App| {
             mode != Mode::Off && ignored.get(app.key()).and_then(Value::as_bool) != Some(true)
         };
         let disabled = self.detector.current().filter(|app| !allowed(*app));
@@ -358,8 +360,16 @@ impl Meetings {
             self.detector = Detector::default();
             self.process = None;
         }
+        allowed
+    }
+
+    /// Runs once a second.
+    pub(crate) fn look(&mut self, seen: Option<&Snapshot>, cx: &mut Context<Self>) {
+        let now = (self.clock)();
+        let mode = self.mode();
+        let allowed = self.refresh_detection(now, mode, cx);
         if let Some(seen) = seen
-            && let Some(event) = self.detector.update_allowed(now, seen, allowed)
+            && let Some(event) = self.detector.update_allowed(now, seen, &allowed)
         {
             let app = match event {
                 rules::Event::Started { app, .. } => {
@@ -437,6 +447,17 @@ impl Meetings {
     }
 
     fn open(&mut self, app: Option<rules::App>, cx: &mut Context<Self>) {
+        // A stop during device setup still needs the opening callback to finish its files.
+        // Automatic starts also have to respect a move of the data folder.
+        if self.live.is_some() || self.storage.moving.get() {
+            self.prompter.failed();
+            self.refusal = Some(if self.live.is_some() {
+                "The previous recording is still stopping. Try again in a moment.".into()
+            } else {
+                "The data folder is moving. Record again when it is done.".into()
+            });
+            return;
+        }
         self.problem = None;
         let title = app.map_or("Meeting", rules::App::title);
         let system = hushpen_audio::system_sound::supported();
@@ -528,6 +549,7 @@ impl Meetings {
 
     fn fail_open(&mut self, message: &str, cx: &mut Context<Self>) {
         self.prompter.failed();
+        self.stopping = false;
         self.say(message);
         self.revision += 1;
         self.follow_mode();
@@ -808,12 +830,16 @@ impl Meetings {
     }
 
     /// The buttons of [`Self::ask`]: `yes` is the right one.
-    pub fn answer(&mut self, yes: bool, cx: &mut Context<Self>) {
-        let reply = match (self.ask(), yes) {
-            (Some(Ask::Record(_)), true) => Reply::Record,
-            (Some(Ask::Record(_)), false) => Reply::NotNow,
-            (Some(Ask::StillRecording), false) => Reply::KeepOn,
-            (Some(_), true) => Reply::Stop,
+    pub fn answer(&mut self, shown: Ask, yes: bool, cx: &mut Context<Self>) {
+        // A second click on Record must not stop the recording it just started.
+        // The elapsed time on a valid Stop button can change between frames.
+        let Some(current) = self.ask() else { return };
+        let reply = match (shown, current, yes) {
+            (Ask::Record(a), Ask::Record(b), true) if a == b => Reply::Record,
+            (Ask::Record(a), Ask::Record(b), false) if a == b => Reply::NotNow,
+            (Ask::StillRecording, Ask::StillRecording, false) => Reply::KeepOn,
+            (Ask::StillRecording, Ask::StillRecording, true)
+            | (Ask::Recording { .. }, Ask::Recording { .. }, true) => Reply::Stop,
             _ => return,
         };
         self.reply(reply, cx);
@@ -830,13 +856,17 @@ impl Meetings {
     }
 
     fn reply(&mut self, reply: Reply, cx: &mut Context<Self>) {
-        // The tray can ask while the data folder moves, and the new audio would be left behind.
-        if matches!(reply, Reply::Record) && self.storage.moving.get() {
-            self.refusal = Some("The data folder is moving. Record again when it is done.".into());
-            cx.notify();
-            return;
+        let now = (self.clock)();
+        // A bar or tray action can arrive between a settings change and the next probe.
+        if reply == Reply::Record
+            && let Some(app) = self.prompter.open()
+        {
+            let allowed = self.refresh_detection(now, self.mode(), cx);
+            if !allowed(app) {
+                return;
+            }
         }
-        let effect = self.prompter.reply((self.clock)(), reply);
+        let effect = self.prompter.reply(now, reply);
         self.run_effect(effect, cx);
     }
 
