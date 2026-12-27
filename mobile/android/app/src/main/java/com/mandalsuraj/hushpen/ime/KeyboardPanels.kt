@@ -271,10 +271,8 @@ private fun QuickPanel(
             look()
         }
         Group(board) {
-            if (board.metrics.pad == null) {
-                SwitchRow(board, "Key Preview", prefs.popups) { on -> model.update { it.copy(popups = on) } }
-                RowLine()
-            }
+            SwitchRow(board, "Key Preview", prefs.popups) { on -> model.update { it.copy(popups = on) } }
+            RowLine()
             AppRow(board, "All Keyboard Settings", open = board.actions.openSettings)
         }
     }

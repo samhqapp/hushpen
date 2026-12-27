@@ -101,7 +101,7 @@ internal class Board(
     var search: KeyboardActions? = null
     val actions: KeyboardActions get() = search ?: editor
     var prefs = KeyboardPrefs()
-    val callouts get() = prefs.popups && metrics.pad == null
+    val callouts get() = prefs.popups
     var borders by mutableStateOf(true)
 
     /** The whole keyboard, where popups may go, and the part with the keys. Both in the root. */
@@ -195,10 +195,6 @@ internal fun KeyArea(
             .onGloballyPositioned { board.keys = it.boundsInRoot() }
             .padding(start = metrics.side, end = metrics.side, bottom = KeyMetrics.BottomInset),
     ) {
-        if (metrics.pad != null) {
-            PadRows(board, model, state, prefs, enterKey, more, flip, voice, emoji)
-            return@Column
-        }
         if (prefs.numberRow) KeyRow { KeyboardLayout.NumberRow.forEach { CharKey(board, it) } }
         if (state.symbols) SymbolRows(board, prefs.numberRow, more, flip) else LetterRows(board, model, state, prefs)
         KeyRow {
@@ -216,8 +212,14 @@ private fun ColumnScope.LetterRows(board: Board, model: KeyModel, state: Keyboar
     val upper = state.shift || state.capsLock
     val rows = KeyboardLayout.letters(prefs.layout).rows
     val digits = prefs.numberHints && !prefs.numberRow
+    @Composable
+    fun RowScope.letter(row: Int, index: Int, key: KeyText, lead: Float = 0f, trail: Float = 0f) {
+        val hint = KeyboardLayout.hint(row, index, digits, prefs.symbolHints)
+        val sign = if (board.metrics.pad != null) hint ?: KeyboardLayout.pull(row, index, prefs.numberRow) else null
+        CharKey(board, key, upper, 1f + lead + trail, lead, trail, hint, sign)
+    }
     KeyRow {
-        rows[0].forEachIndexed { index, key -> CharKey(board, key, upper, hint = KeyboardLayout.hint(0, index, digits, prefs.symbolHints)) }
+        rows[0].forEachIndexed { index, key -> letter(0, index, key) }
     }
     KeyRow {
         // The outer letters also take the half key of empty board beside them.
@@ -225,12 +227,12 @@ private fun ColumnScope.LetterRows(board: Board, model: KeyModel, state: Keyboar
         rows[1].forEachIndexed { index, key ->
             val lead = if (index == 0) pad else 0f
             val trail = if (index == rows[1].lastIndex) pad else 0f
-            CharKey(board, key, upper, 1f + lead + trail, lead, trail, KeyboardLayout.hint(1, index, digits, prefs.symbolHints))
+            letter(1, index, key, lead, trail)
         }
     }
     KeyRow {
         ShiftKey(board, model, state, 1.5f, SIDE_KEY_SPACE)
-        rows[2].forEachIndexed { index, key -> CharKey(board, key, upper, hint = KeyboardLayout.hint(2, index, digits, prefs.symbolHints)) }
+        rows[2].forEachIndexed { index, key -> letter(2, index, key) }
         BackspaceKey(board)
     }
 }
@@ -248,75 +250,23 @@ private fun ColumnScope.SymbolRows(board: Board, numberRow: Boolean, more: Boole
     }
 }
 
-/** The rows of a tablet, 12.5 letters wide. The keys at both ends of the bottom row are as wide as Tab and delete over them. */
-@Composable
-private fun ColumnScope.PadRows(
-    board: Board, model: KeyModel, state: KeyboardState, prefs: KeyboardPrefs, enterKey: EnterKey,
-    more: Boolean, flip: () -> Unit, voice: Boolean, emoji: @Composable RowScope.(Float) -> Unit,
-) {
-    val upper = state.shift || state.capsLock
-    val rows = if (state.symbols) KeyboardLayout.padSigns(more, prefs.numberRow) else KeyboardLayout.pad(KeyboardLayout.letters(prefs.layout), !prefs.numberRow)
-    val keys: @Composable RowScope.(PadRow) -> Unit = { row -> row.keys.forEachIndexed { index, key -> PadChar(board, key, upper, row.signs.getOrNull(index)) } }
-    if (prefs.numberRow) KeyRow { KeyboardLayout.NumberRow.forEach { PadChar(board, it, upper, null, 1.25f) } }
-    KeyRow {
-        PadTap(board, "Tab", R.drawable.tab_arrow, 1.25f) { board.actions.pad(PadKey.Tab) }
-        keys(rows[0])
-        BackspaceKey(board, 1.25f, 0f)
-    }
-    KeyRow {
-        // A French middle row has ten letters, so the keys beside it are narrower.
-        val spare = 10 - rows[1].keys.size
-        val side = 1.1f + .45f * spare
-        // Pale while this keyboard knows of nothing to undo or redo. The app can know of more, so the key works all the same.
-        val ink = { known: Boolean -> if (known) board.style.label else board.style.label.copy(alpha = .3f) }
-        when {
-            !state.symbols -> TapKey(board, "Caps lock", side, model::capsLock, state = if (state.capsLock) "On" else "Off") {
-                KeyIcon(board, if (state.capsLock) R.drawable.f7_capslock_fill else R.drawable.f7_capslock, board.style.label)
-            }
-            more -> PadTap(board, "Redo", R.drawable.f7_arrow_uturn_right, side, tint = ink(state.undone)) { board.actions.pad(PadKey.Redo) }
-            else -> PadTap(board, "Undo", R.drawable.f7_arrow_uturn_left, side, tint = ink(state.changed)) { board.actions.pad(PadKey.Undo) }
-        }
-        keys(rows[1])
-        ReturnKey(board, enterKey, 1.4f + .55f * spare)
-    }
-    KeyRow {
-        val turn: @Composable RowScope.(Float) -> Unit = { weight -> if (state.symbols) MoreKey(board, more, flip, weight) else ShiftKey(board, model, state, weight) }
-        turn(2f)
-        keys(rows[2])
-        turn(1.5f)
-    }
-    KeyRow {
-        emoji(PAD_SIDE)
-        SymbolsKey(board, model, state, PAD_SIDE)
-        if (voice) VoiceKey(board, model, state, prefs.micMode, PAD_SIDE)
-        SpaceKey(board, 12.5f - PAD_SIDE * if (voice) 5 else 4)
-        SymbolsKey(board, model, state, PAD_SIDE)
-        PadTap(board, "Hide keyboard", R.drawable.f7_keyboard_chevron_compact_down, PAD_SIDE) { board.actions.pad(PadKey.Hide) }
-    }
-}
-
-/** How many letters wide each function key in the bottom row of a tablet is. */
-private const val PAD_SIDE = 1.25f
-
 @Composable
 private fun RowScope.ShiftKey(board: Board, model: KeyModel, state: KeyboardState, weight: Float, trail: Float = 0f) = TapKey(
     board, "Shift", weight, model::shiftTap, trail, if (state.capsLock) "Caps lock" else if (state.shift) "On" else "Off",
 ) {
-    // A tablet has its own key for caps lock, and only that one shows it.
-    KeyIcon(board, if (state.capsLock && board.metrics.pad == null) R.drawable.f7_capslock_fill else if (state.shift) R.drawable.f7_shift_fill else R.drawable.f7_shift, board.style.label)
+    KeyIcon(board, if (state.capsLock) R.drawable.f7_capslock_fill else if (state.shift) R.drawable.f7_shift_fill else R.drawable.f7_shift, board.style.label)
 }
 
 @Composable
 private fun RowScope.MoreKey(board: Board, more: Boolean, flip: () -> Unit, weight: Float, trail: Float = 0f) =
     TapKey(board, if (more) "Symbols" else "More symbols", weight, flip, trail) {
-        // On a phone both are smaller than the word in the bottom row, as Apple's are.
-        KeyWord(board, if (more) "123" else "#+=", if (board.metrics.pad != null) 1f else if (more) .91f else .78f)
+        KeyWord(board, if (more) "123" else "#+=", if (more) .91f else .78f)
     }
 
 @Composable
 private fun RowScope.SymbolsKey(board: Board, model: KeyModel, state: KeyboardState, weight: Float) =
     TapKey(board, if (state.symbols) "Letters" else "Symbols", weight, model::symbols, onTyped = model::letters) {
-        KeyWord(board, if (state.symbols) "ABC" else if (board.metrics.pad == null) "123" else ".?123")
+        KeyWord(board, if (state.symbols) "ABC" else "123")
     }
 
 @Composable
@@ -325,7 +275,6 @@ private fun KeyWord(board: Board, text: String, part: Float = 1f) {
     KeyLabel(text, board.style.label, size, Modifier.centered(text, size), raised = true, style = LocalTextStyle.current.merge(Word))
 }
 
-/** With its kerning the font pulls the period of ".?123" under the question mark. */
 private val Word = TextStyle(letterSpacing = 0.em, fontFeatureSettings = "'kern' 0")
 
 /** Shift and delete are a little narrower than their cell, as Apple's are. */
@@ -481,14 +430,16 @@ internal fun RowScope.KeyCell(
 @Composable
 private fun RowScope.CharKey(
     board: Board, key: KeyText, upper: Boolean = false, weight: Float = 1f, lead: Float = 0f, trail: Float = 0f, hint: String? = null,
+    sign: String? = null,
 ) {
     val style = board.style
     val metrics = board.metrics
     val text = if (upper) key.high else key.low
+    val pull = remember(sign) { sign?.let(::Pull) }
     KeyCell(
         board,
         text,
-        pressedFill = style.keyPressed,
+        pressedFill = if (board.callouts) style.keyPressed else style.padPressed,
         weight = weight,
         lead = lead,
         trail = trail,
@@ -497,43 +448,23 @@ private fun RowScope.CharKey(
             board.feedback.key()
             board.actions.type(board.text(key))
         },
-        track = { touch, id -> trackChar(board, touch, id, key, hint) },
+        onHold = hint?.let { { board.actions.type(it) } },
+        track = { touch, id -> trackChar(board, touch, id, key, hint, pull) },
     ) {
         val size = metrics.size(text)
-        KeyLabel(text, style.label, size, Modifier.centered(text, size), raised = true)
-        if (hint != null) KeyLabel(hint, style.hint, metrics.hintSize, Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = 4.dp))
-    }
-}
-
-/** A key of a tablet. With a [sign] it types that one when it is pulled down. */
-@Composable
-private fun RowScope.PadChar(board: Board, key: KeyText, upper: Boolean, sign: String?, weight: Float = 1f) {
-    val style = board.style
-    val text = if (upper) key.high else key.low
-    val pull = remember(sign) { sign?.let(::Pull) }
-    KeyCell(
-        board,
-        text,
-        pressedFill = style.padPressed,
-        weight = weight,
-        types = key,
-        onTap = {
-            board.feedback.key()
-            board.actions.type(board.text(key))
-        },
-        track = { touch, id -> trackChar(board, touch, id, key, null, pull) },
-    ) {
-        // Alone on its key a comma is bigger than a letter, or it would look lost there.
-        val stop = key in KeyboardLayout.PadStops
-        val size = board.metrics.size(text) * if (stop) 1.2f else 1f
-        val still = Modifier.centered(text, size, lift = if (stop) .22f else 0f)
-        if (pull == null) KeyLabel(text, style.label, size, still, raised = true) else PadLabels(board, text, size, still, pull)
+        val still = Modifier.centered(text, size)
+        if (pull != null) {
+            PadLabels(board, text, size, still, pull, hint != null)
+        } else {
+            KeyLabel(text, style.label, size, still, raised = true)
+            if (hint != null) KeyLabel(hint, style.hint, metrics.hintSize, Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = 4.dp))
+        }
     }
 }
 
 /** The letter in the middle, and its sign small in the upper right corner. The further the key is pulled down, the more the sign takes the letter's place. */
 @Composable
-private fun PadLabels(board: Board, text: String, size: TextUnit, still: Modifier, pull: Pull) {
+private fun PadLabels(board: Board, text: String, size: TextUnit, still: Modifier, pull: Pull, showHint: Boolean) {
     val style = board.style
     val metrics = board.metrics
     val inset = metrics.pad?.sign ?: return
@@ -557,7 +488,7 @@ private fun PadLabels(board: Board, text: String, size: TextUnit, still: Modifie
                 val y = (inset.height.toPx() + capital).roundToInt() - label[FirstBaseline]
                 val middle = label[FirstBaseline] - capital / 2
                 label.placeWithLayer(x, y) {
-                    alpha = style.sign + (1f - style.sign) * pull.part
+                    alpha = if (showHint) style.sign + (1f - style.sign) * pull.part else pull.part
                     scaleX = 1f + (grown - 1f) * pull.part
                     scaleY = scaleX
                     translationX = pull.part * ((constraints.maxWidth - label.width) / 2f - x)
@@ -580,9 +511,9 @@ private const val CAPITAL = .727f
  * plain centered text is off. Small letters go by their middle part, so `p` and `d` stay on the line of `o`.
  * [lift] raises what hardly has any height of its own, as a part of the font size.
  */
-private fun Modifier.centered(text: String, size: TextUnit, lift: Float = 0f) = layout { measurable, constraints ->
+private fun Modifier.centered(text: String, size: TextUnit) = layout { measurable, constraints ->
     val label = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
-    val under = size.toPx() * ((if (text[0].isLowerCase()) SMALL else CAPITAL) / 2 - lift)
+    val under = size.toPx() * (if (text[0].isLowerCase()) SMALL else CAPITAL) / 2
     layout(constraints.maxWidth, constraints.maxHeight) {
         label.place((constraints.maxWidth - label.width) / 2, (constraints.maxHeight / 2f + under).roundToInt() - label[FirstBaseline])
     }
@@ -827,6 +758,7 @@ private suspend fun AwaitPointerEventScope.followSlide(board: Board, touch: KeyT
 
 /** The sign follows the finger down. Lifting types it once it has taken the letter's place, and before that the letter. */
 private suspend fun AwaitPointerEventScope.followPull(board: Board, touch: KeyTouch, id: PointerId, text: String, pull: Pull, from: Float) {
+    board.popup = null
     try {
         // A quick pull can arrive as one jump, so the event that started it counts too.
         var change = currentEvent.changes.firstOrNull { it.id == id } ?: return

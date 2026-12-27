@@ -114,7 +114,7 @@ private fun Keyboard(
     val state by model.state.collectAsState()
     val screen = LocalConfiguration.current
     val tablet = EditorTraits.tablet(screen.smallestScreenWidthDp)
-    val metrics = KeyMetrics.of(prefs.heightStep, KeyScreen.of(tablet, screen.screenWidthDp, screen.screenHeightDp))
+    val metrics = KeyMetrics.of(prefs.heightStep, KeyScreen.of(tablet, screen.screenWidthDp, screen.screenHeightDp), screen.screenWidthDp)
     val view = LocalView.current
     val feedback = remember(view) { KeyFeedback(view) }
     val scope = rememberCoroutineScope()

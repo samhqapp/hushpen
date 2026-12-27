@@ -431,12 +431,6 @@ class KeyboardViewModel(
         lastShiftTap = now
     }
 
-    /** The Caps lock key of a tablet. */
-    override fun capsLock() {
-        autoShifted = false
-        mutableState.value = state.value.copy(capsLock = !state.value.capsLock, shift = false)
-    }
-
     /** Follows the editor's capitalization at the cursor, but never undoes a shift the user set. */
     fun autoShift(on: Boolean) {
         val current = state.value

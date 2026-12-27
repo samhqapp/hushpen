@@ -108,18 +108,15 @@ internal fun keyboardSections(model: SettingsViewModel): List<Section> {
                 if (keys.suggestions) "Apply Android’s recommended spelling when you press space" else "Turn on Suggestions first",
                 "autocorrect spelling", enabled = keys.suggestions,
             ) { on -> update { it.copy(autoCorrect = on) } }
-            if (device == "phone") toggle("Key Preview", keys.popups, "A large letter above your finger", "character popup shows") { on -> update { it.copy(popups = on) } }
+            toggle("Key Preview", keys.popups, "A large letter above your finger", "character popup shows") { on -> update { it.copy(popups = on) } }
             toggle("Double Space Types a Period", keys.doubleSpace, words = "\".\" shortcut double tap space bar") { on -> update { it.copy(doubleSpace = on) } }
-            toggle("Move the Cursor with the Space Bar", keys.trackpad, "Hold the space bar and slide", "trackpad") { on -> update { it.copy(trackpad = on) } }
+            toggle("Move the Cursor with the Space Bar", keys.trackpad, "Slide or briefly hold, then drag across text or between lines", "trackpad") { on -> update { it.copy(trackpad = on) } }
             toggle("Enable Caps Lock", keys.capsLock, words = "double tap shift") { on -> update { it.copy(capsLock = on) } }
-            // The keys of a tablet show their second sign themselves, as on an iPad.
-            if (device == "phone") {
-                toggle(
-                    "Hold for Numbers", keys.numberHints && !keys.numberRow, if (keys.numberRow) "Off while the number row shows" else "On the letters of the top row",
-                    "hints long press digits", enabled = !keys.numberRow,
-                ) { on -> update { it.copy(numberHints = on) } }
-                toggle("Hold for Symbols", keys.symbolHints, "On the letters of the lower rows", "hints long press") { on -> update { it.copy(symbolHints = on) } }
-            }
+            toggle(
+                "Hold for Numbers", keys.numberHints && !keys.numberRow, if (keys.numberRow) "Off while the number row shows" else "On the letters of the top row",
+                "hints long press digits", enabled = !keys.numberRow,
+            ) { on -> update { it.copy(numberHints = on) } }
+            toggle("Hold for Symbols", keys.symbolHints, "On the letters of the lower rows", "hints long press") { on -> update { it.copy(symbolHints = on) } }
         }
         section("Clipboard", "Keeps what you copy while Hushpen is your keyboard. Copied passwords are never kept. Pinned clips are never deleted automatically.") {
             toggle("Clipboard History", keys.clipboard) { on -> update { it.copy(clipboard = on) } }

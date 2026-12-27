@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mandalsuraj.hushpen.ui.IosColors
+import kotlin.math.roundToInt
 
 /** Colors after Apple's iOS 27 keyboard. The keys that type stand out from the board, and all the others share one quieter fill. */
 @Immutable
@@ -38,7 +39,7 @@ internal class KeyboardStyle(
     val shadow: Color,
     /** A letter under a finger. Its callout shows the letter bigger. */
     val keyPressed: Color,
-    /** The same on a tablet, which has no callouts, so the key itself has to answer. */
+    /** Stronger feedback when key previews are off. */
     val padPressed: Color,
     /** The space bar and the function keys under a finger. */
     val functionPressed: Color,
@@ -87,7 +88,7 @@ internal class KeyboardStyle(
             ghost = Color(0xFFF1F2F6),
             label = Color(0xFF000000),
             hint = Color(0x993C3C43),
-            sign = .45f,
+            sign = .64f,
             action = Color(0xFF007AFF),
             onAction = Color(0xFFFFFFFF),
             error = Color(0xFFFF3B30),
@@ -116,7 +117,7 @@ internal class KeyboardStyle(
             ghost = Color(0xFF38383A),
             label = Color(0xFFFFFFFF),
             hint = Color(0x99EBEBF5),
-            sign = .5f,
+            sign = .72f,
             action = Color(0xFF007AFF),
             onAction = Color(0xFFFFFFFF),
             error = Color(0xFFFF453A),
@@ -159,14 +160,14 @@ internal fun Modifier.shimmer(on: Boolean, color: Color): Modifier {
     }
 }
 
-/** A phone, a phone on its side, a tablet, and a tablet on its side. Apple has its own rows for each. */
+/** Screen size changes the key metrics, never the row order. */
 internal enum class KeyScreen {
     Phone, Short, Tablet, Wide;
 
     companion object {
         fun of(tablet: Boolean, widthDp: Int, heightDp: Int) = when {
-            tablet -> if (widthDp > heightDp) Wide else Tablet
             heightDp < 480 -> Short
+            tablet && widthDp >= 600 -> if (widthDp > heightDp) Wide else Tablet
             else -> Phone
         }
     }
@@ -177,8 +178,8 @@ internal enum class KeyScreen {
 internal class KeyLabels(val letter: Float, val capital: Float, val word: Float, val icon: Float, val hint: Float) {
     companion object {
         val Phone = KeyLabels(letter = 24f, capital = 21f, word = 17f, icon = 22.5f, hint = 10f)
-        val Tablet = KeyLabels(letter = 24f, capital = 22f, word = 16f, icon = 24f, hint = 12f)
-        val Wide = KeyLabels(letter = 28f, capital = 26f, word = 18f, icon = 27f, hint = 14f)
+        val Tablet = KeyLabels(letter = 27f, capital = 24f, word = 19f, icon = 25f, hint = 12f)
+        val Wide = KeyLabels(letter = 29f, capital = 26f, word = 20f, icon = 27f, hint = 14f)
     }
 }
 
@@ -211,7 +212,7 @@ internal data class KeyMetrics(
     val barHeight: Dp,
     val barTop: Dp,
     val barFoot: Dp,
-    /** Set for the keys of a tablet: a second sign on each letter, and no bigger letter over a pressed key. */
+    /** Tablet pull-down gestures and emoji controls. */
     val pad: PadPlaces? = null,
     val radius: Dp = Radius,
 ) {
@@ -239,16 +240,20 @@ internal data class KeyMetrics(
         private val Phone = intArrayOf(46, 50, 54, 60, 66)
         private val Short = intArrayOf(36, 38, 40, 43, 46)
         private val Tablet = intArrayOf(54, 59, 64, 70, 76)
-        private val Wide = intArrayOf(70, 78, 86, 93, 100)
+        private val Wide = intArrayOf(58, 64, 72, 78, 84)
 
-        /** The middle step is Apple's own height. */
-        fun of(step: Int, screen: KeyScreen = KeyScreen.Phone): KeyMetrics {
+        fun of(step: Int, screen: KeyScreen = KeyScreen.Phone, widthDp: Int = if (screen == KeyScreen.Wide) 1316 else 823): KeyMetrics {
             val at = step.coerceIn(0, KeyboardPrefs.HeightSteps - 1)
+            // Width already stretches the ten cells. Grow the other dimensions more slowly.
+            val factor = (widthDp / (if (screen == KeyScreen.Wide) 1316f else 823f)).coerceIn(.75f, 1.25f)
+            val height = 1f + (factor - 1f) * .4f
             return when (screen) {
                 KeyScreen.Phone -> KeyMetrics(Phone[at], 54f, KeyLabels.Phone, 6.3.dp, 11.dp, 3.85.dp, 40.dp, barTop = 9.dp, barFoot = 4.dp)
                 KeyScreen.Short -> KeyMetrics(Short[at], 54f, KeyLabels.Phone, 6.3.dp, 7.dp, 3.85.dp, 40.dp, barTop = 6.dp, barFoot = 2.5.dp)
-                KeyScreen.Tablet -> KeyMetrics(Tablet[at], 64f, KeyLabels.Tablet, 10.dp, 9.dp, 4.dp, 44.dp, barTop = 8.dp, barFoot = 3.5.dp, PadPlaces.Tablet, 10.dp)
-                KeyScreen.Wide -> KeyMetrics(Wide[at], 86f, KeyLabels.Wide, 14.dp, 12.dp, 8.dp, 44.dp, barTop = 8.dp, barFoot = 2.dp, PadPlaces.Wide, 12.dp)
+                KeyScreen.Tablet -> KeyMetrics((Tablet[at] * height).roundToInt(), 64f, KeyLabels.Tablet,
+                    10.dp * factor, 11.dp * height, 9.dp * factor, 44.dp, 8.dp, 3.5.dp, PadPlaces.Tablet, 11.dp * height)
+                KeyScreen.Wide -> KeyMetrics((Wide[at] * height).roundToInt(), 72f, KeyLabels.Wide,
+                    14.dp * factor, 12.dp * height, 16.dp * factor, 44.dp, 8.dp, 2.dp, PadPlaces.Wide, 12.dp * height)
             }
         }
 

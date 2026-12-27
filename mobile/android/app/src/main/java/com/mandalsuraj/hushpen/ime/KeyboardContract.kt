@@ -236,7 +236,6 @@ internal data class EditorTraits(val learns: Boolean = true, val opening: Openin
 internal interface KeyModel {
     fun update(change: (KeyboardPrefs) -> KeyboardPrefs)
     fun shiftTap()
-    fun capsLock()
     fun symbols()
     fun letters()
     fun toggle()
