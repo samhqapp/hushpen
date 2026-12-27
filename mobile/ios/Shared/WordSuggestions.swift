@@ -3,6 +3,7 @@ import Foundation
 /// The spelling the phone knows. The keyboard uses iOS's own checker, and the tests a small list.
 @MainActor
 protocol WordSource {
+    var usesEnglish: Bool { get }
     func isWord(_ word: String) -> Bool
     func guesses(for word: String) -> [String]
     func completions(of word: String) -> [String]
@@ -26,12 +27,13 @@ struct WordSuggestions: Equatable, Sendable {
     static func make(for typed: String, corrects: Bool, from source: any WordSource) -> WordSuggestions {
         guard !typed.isEmpty, typed.count <= 24 else { return .none }
         let lower = typed.lowercased()
-        let known = commonWords.lazy.filter { $0.hasPrefix(lower) && $0.count > lower.count }.prefix(count)
+        let common = source.usesEnglish ? commonWords : []
+        let known = common.lazy.filter { $0.hasPrefix(lower) && $0.count > lower.count }.prefix(count)
         var correction: String?
         if corrects {
             if let own = source.replacement(for: typed) {
                 correction = own
-            } else if let fixed = contractions[lower] {
+            } else if source.usesEnglish, let fixed = contractions[lower] {
                 correction = cased(fixed, like: typed)
             } else if typed.count >= 3, isPlain(typed), !source.isWord(typed) {
                 // Only a slip of one finger. A bigger change is a guess, so the user picks it in the bar.
@@ -53,7 +55,7 @@ struct WordSuggestions: Equatable, Sendable {
         }
         return WordSuggestions(
             typed: typed, options: options, correction: correction,
-            next: KeyTargets.next(after: lower, common: commonWords, known: completions)
+            next: KeyTargets.next(after: lower, common: common, known: completions)
         )
     }
 

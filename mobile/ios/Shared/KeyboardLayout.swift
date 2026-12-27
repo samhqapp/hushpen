@@ -2,7 +2,7 @@ import CoreGraphics
 
 /// What a key does. A character key carries the lower-case sign it stands for.
 enum KeyID: Hashable, Sendable {
-    case character(String), space, enter, backspace, shift, capsLock, symbols, more, emoji, globe, dictate, tab, undo, redo, dismiss
+    case character(String), space, enter, backspace, shift, symbols, more, emoji, globe
 
     var character: String? {
         if case let .character(text) = self { text } else { nil }
@@ -11,7 +11,7 @@ enum KeyID: Hashable, Sendable {
     /// Shift, 123 and #+= act the moment they are touched, and the same finger can slide on to a letter.
     var actsAtOnce: Bool {
         switch self {
-        case .shift, .capsLock, .symbols, .more, .backspace: true
+        case .shift, .symbols, .more, .backspace: true
         default: false
         }
     }
@@ -24,24 +24,17 @@ enum KeyField: Sendable { case text, email, url, web }
 
 /// One key: what a finger may touch, what is painted, and the second sign of an iPad key.
 struct KeyCap: Identifiable, Equatable, Sendable {
-    enum Corner: Sendable { case left, right }
-
     /// Also the accessibility identifier.
     let id: String
     let key: KeyID
     var sign: String?
-    /// Where an iPad puts the icon or word of a function key: in its outer lower corner.
-    var corner: Corner?
-    /// The keys of a 13-inch iPad that shift turns into their sign, as on a Mac.
-    var shifts = false
     var cell: CGRect
     var face: CGRect
 }
 
 /// Sizes read from Apple's iOS 27 keyboards: an iPhone 402 pt wide, and an iPad 834 pt wide in both directions.
 struct KeyMetrics: Equatable, Sendable {
-    /// `padFull` is the keyboard of a 13-inch iPad, with a row of numbers and a Mac's signs.
-    enum Board: Sendable { case phone, phoneWide, pad, padWide, padFull }
+    enum Board: Sendable { case phone, phoneWide, pad, padWide }
 
     let board: Board
     let row: CGFloat
@@ -56,8 +49,6 @@ struct KeyMetrics: Equatable, Sendable {
     let icon: CGFloat
     /// The gray sign over an iPad letter.
     let hint: CGFloat
-    /// From the outer lower corner of an iPad key to its icon.
-    let corner: CGSize
     /// iOS has put its empty strip over the keyboard, so the bar is lower by about as much.
     var underStrip = false
 
@@ -66,7 +57,7 @@ struct KeyMetrics: Equatable, Sendable {
     var isPad: Bool { ![.phone, .phoneWide].contains(board) }
     /// Letters grow over a finger on an iPhone only.
     var showsCallouts: Bool { !isPad }
-    var rows: Int { board == .padFull ? 5 : 4 }
+    let rows = 4
     var keysHeight: CGFloat { row * CGFloat(rows) }
     var height: CGFloat { bar + keysHeight + bottom }
 
@@ -128,26 +119,18 @@ struct KeyMetrics: Equatable, Sendable {
             // The rows have a fixed height for each class of screen. The large iPhones have slightly taller ones.
             return KeyMetrics(
                 board: low ? .phoneWide : .phone, row: low ? 40 : width >= 414 ? 56 : 54, gap: 6.3, rowGap: low ? 7 : 11, side: 3.85, radius: 9,
-                letter: low ? 22 : 25, symbol: low ? 20 : 22, word: low ? 16 : 18, icon: low ? 20 : 22, hint: 10, corner: .zero
-            )
-        }
-        // Only the 13-inch iPad is this wide in either direction.
-        if width >= (landscape ? 1300 : 1000) {
-            return KeyMetrics(
-                board: .padFull, row: landscape ? 74 : 60, gap: landscape ? 12 : 9, rowGap: landscape ? 11 : 9, side: landscape ? 7 : 4,
-                radius: landscape ? 11 : 10, letter: landscape ? 25 : 22, symbol: landscape ? 19 : 17, word: landscape ? 17 : 15,
-                icon: landscape ? 23 : 20, hint: landscape ? 19 : 17, corner: CGSize(width: landscape ? 11 : 9, height: landscape ? 10 : 8)
+                letter: low ? 22 : 25, symbol: low ? 20 : 22, word: low ? 16 : 18, icon: low ? 20 : 22, hint: 10
             )
         }
         if landscape {
             return KeyMetrics(
                 board: .padWide, row: 86, gap: 14, rowGap: 12, side: 8, radius: 12,
-                letter: 26, symbol: 30, word: 19, icon: 25, hint: 15, corner: CGSize(width: 11, height: 10)
+                letter: 26, symbol: 30, word: 19, icon: 25, hint: 15
             )
         }
         return KeyMetrics(
             board: .pad, row: 64, gap: 10, rowGap: 9, side: 4, radius: 10,
-            letter: 22, symbol: 20, word: 15, icon: 22, hint: 12, corner: CGSize(width: 8, height: 7)
+            letter: 24, symbol: 22, word: 18, icon: 22, hint: 13
         )
     }
 }
@@ -159,11 +142,7 @@ enum KeyboardLayout {
         _ metrics: KeyMetrics, width: CGFloat, insets: (left: CGFloat, right: CGFloat) = (0, 0),
         page: KeyPage = .letters, field: KeyField = .text, globe: Bool = false
     ) -> [KeyCap] {
-        let rows = switch metrics.board {
-        case .phone, .phoneWide: phoneRows(page, field: field, globe: globe)
-        case .pad, .padWide: padRows(page, globe: globe)
-        case .padFull: fullRows(page, globe: globe)
-        }
+        let rows = phoneRows(page, field: field, globe: globe)
         let left = insets.left + metrics.side
         let room = width - left - insets.right - metrics.side
         return rows.enumerated().flatMap { index, slots -> [KeyCap] in
@@ -175,7 +154,7 @@ enum KeyboardLayout {
                 let from = cell.minX + slot.lead * unit + metrics.gap / 2
                 let to = cell.maxX - slot.trail * unit - metrics.gap / 2
                 return KeyCap(
-                    id: slot.id, key: slot.key, sign: slot.sign, corner: slot.corner, shifts: metrics.board == .padFull && slot.sign != nil, cell: cell,
+                    id: slot.id, key: slot.key, sign: metrics.isPad ? slot.key.character.flatMap { padSigns[$0] } : nil, cell: cell,
                     face: CGRect(x: from, y: cell.minY + metrics.rowGap / 2, width: to - from, height: metrics.row - metrics.rowGap)
                 )
             }
@@ -190,8 +169,6 @@ enum KeyboardLayout {
         var weight: CGFloat = 1
         var lead: CGFloat = 0
         var trail: CGFloat = 0
-        var sign: String?
-        var corner: KeyCap.Corner?
 
         var id: String {
             let name = switch key {
@@ -200,19 +177,12 @@ enum KeyboardLayout {
             case .enter: "return"
             case .backspace: "backspace"
             case .shift: "shift"
-            case .capsLock: "capsLock"
             case .symbols: "symbols"
             case .more: "more"
             case .emoji: "emoji"
             case .globe: "next"
-            case .dictate: "mic.key"
-            case .tab: "tab"
-            case .undo: "undoKey"
-            case .redo: "redoKey"
-            case .dismiss: "hide"
             }
-            // An iPad has shift and .?123 on both sides.
-            return "keyboard.\(name)\(corner == .right && [.shift, .symbols, .more].contains(key) ? ".right" : "")"
+            return "keyboard.\(name)"
         }
     }
 
@@ -253,67 +223,9 @@ enum KeyboardLayout {
         return [signs(letters[0]), home, [Slot(key: .shift, weight: 1.5, trail: sideSpace)] + signs(letters[2]) + [delete], bottom]
     }
 
-    private static let padLetterSigns = ["1234567890", "@#$&*()'\"", "%-+=/;:!?"]
-    private static let padNumbers = ["1234567890", "@#$&*()'\"", "%-+=/;:,."]
-    private static let padMore = ["1234567890", "€£¥_^[]{}", "§|~…\\<>!?"]
-
-    /// The rows of an iPad, 12.5 letters wide.
-    private static func padRows(_ page: KeyPage, globe: Bool) -> [[Slot]] {
-        func pulled(_ keys: String, _ signs: String) -> [Slot] {
-            zip(keys, signs).map { Slot(key: .character(String($0)), sign: String($1)) }
-        }
-        let rows: [[Slot]] = switch page {
-        case .letters: [pulled(letters[0], padLetterSigns[0]), pulled(letters[1], padLetterSigns[1]), pulled(letters[2] + ",.", padLetterSigns[2])]
-        case .numbers: [signs(padNumbers[0]), pulled(padNumbers[1], padMore[1]), pulled(padNumbers[2], padMore[2])]
-        case .more: padMore.map { signs($0) }
-        }
-        let caps: KeyID = switch page {
-        case .letters: .capsLock
-        case .numbers: .undo
-        case .more: .redo
-        }
-        let turn: KeyID = page == .letters ? .shift : .more
-        return [
-            [Slot(key: .tab, weight: 1.25, corner: .left)] + rows[0] + [Slot(key: .backspace, weight: 1.25, corner: .right)],
-            [Slot(key: caps, weight: 1.55, corner: .left)] + rows[1] + [Slot(key: .enter, weight: 1.95, corner: .right)],
-            [Slot(key: turn, weight: 2, corner: .left)] + rows[2] + [Slot(key: turn, weight: 1.5, corner: .right)],
-            padBottom(globe: globe),
-        ]
-    }
-
-    private static func padBottom(globe: Bool) -> [Slot] {
-        var bottom = globe ? [Slot(key: .globe, weight: 1.05, corner: .left)] : []
-        bottom += [KeyID.emoji, .symbols, .dictate].map { Slot(key: $0, weight: 1.05, corner: .left) }
-        return bottom + [
-            Slot(key: .space, weight: globe ? 5.3 : 6.35),
-            Slot(key: .symbols, weight: 1.5, corner: .right), Slot(key: .dismiss, weight: 1.5, corner: .right),
-        ]
-    }
-
-    /// The five rows of a 13-inch iPad, 14.5 keys wide. The signs over the numbers are those of a Mac.
-    private static func fullRows(_ page: KeyPage, globe: Bool) -> [[Slot]] {
-        func pulled(_ keys: String, _ signs: String) -> [Slot] {
-            zip(keys, signs).map { Slot(key: .character(String($0)), sign: String($1)) }
-        }
-        let top = pulled("`1234567890-=", "~!@#$%^&*()_+") + [Slot(key: .backspace, weight: 1.5, corner: .right)]
-        let tab = Slot(key: .tab, weight: 1.5, corner: .left)
-        guard page == .letters else {
-            let rows = page == .numbers ? ["[]{}#%^*+\\|~§", "/:;()$&@\"_°", ".,?!'<>€£¥"] : ["€£¥₹¢¶•°…–—«»", "¿¡‰†‡§™©®¬±", "≈≠≤≥÷×√∞µπ"]
-            let caps: KeyID = page == .numbers ? .undo : .redo
-            return [
-                top, [tab] + signs(rows[0]),
-                [Slot(key: caps, weight: 1.75, corner: .left)] + signs(rows[1]) + [Slot(key: .enter, weight: 1.75, corner: .right)],
-                [Slot(key: .more, weight: 2.25, corner: .left)] + signs(rows[2]) + [Slot(key: .more, weight: 2.25, corner: .right)],
-                padBottom(globe: globe),
-            ]
-        }
-        return [
-            top, [tab] + signs(letters[0]) + pulled("[]\\", "{}|"),
-            [Slot(key: .capsLock, weight: 1.75, corner: .left)] + signs(letters[1]) + pulled(";'", ":\"") + [Slot(key: .enter, weight: 1.75, corner: .right)],
-            [Slot(key: .shift, weight: 2.25, corner: .left)] + signs(letters[2]) + pulled(",./", "<>?") + [Slot(key: .shift, weight: 2.25, corner: .right)],
-            padBottom(globe: globe),
-        ]
-    }
+    private static let padSigns = Swift.Dictionary(uniqueKeysWithValues:
+        zip(letters.joined(), "1234567890@#$&*()'\"%-+=/;:").map { (String($0), String($1)) }
+    )
 
     // MARK: Accents
 
@@ -328,6 +240,7 @@ enum KeyboardLayout {
 
     /// What a held key offers, or nothing.
     static func choices(for key: String, upper: Bool) -> [String] {
+        if key == ".com" { return [".org", ".net", ".com", ".edu", ".co"] }
         guard let row = accents[key] else { return [] }
         return row.map { shown(String($0), upper: upper) }
     }

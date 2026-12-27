@@ -61,6 +61,6 @@ final class HapticStrengthTests: XCTestCase {
         XCTAssertEqual(HapticTap(.space), .space)
         XCTAssertEqual(HapticTap(.backspace), .delete)
         XCTAssertEqual(HapticTap(.enter), .enter)
-        for key: KeyID in [.shift, .capsLock, .symbols, .more, .emoji, .globe] { XCTAssertEqual(HapticTap(key), .modifier) }
+        for key: KeyID in [.shift, .symbols, .more, .emoji, .globe] { XCTAssertEqual(HapticTap(key), .modifier) }
     }
 }

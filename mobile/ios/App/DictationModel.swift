@@ -37,6 +37,7 @@ final class DictationModel {
     private var asks: FlowSessionObservation?
     private var touches: FlowTouch.Observer?
     private var pulse: Timer?
+    private var preparing: Date?
     private(set) var listeningSince = Date()
 
     init(repository: PhoneRepository, store: FlowSessionStore) throws {
@@ -60,15 +61,24 @@ final class DictationModel {
     // MARK: Ready microphone
 
     /// Tells the keyboard about the speech model and the microphone.
-    func report(_ model: SpeechStatus.Model? = nil) {
-        SpeechStatus(model: model ?? (repository.speechReady ? .ready : .missing), readyUntil: readyUntil).write()
+    func report() {
+        let model: SpeechStatus.Model
+        if state == "listening", preparing != nil { model = .loading }
+        else if state == "listening", repository.speechPrepared { model = .ready }
+        else { model = repository.speechReady ? .idle : .missing }
+        SpeechStatus(model: model, since: preparing ?? Date(), readyUntil: readyUntil).write()
     }
 
     /// Loads the speech model while the keyboard shows that it does.
     private func prepare() {
-        report(.loading)
+        guard preparing == nil, !repository.speechElsewhere else { return }
+        let token = generation
+        preparing = Date()
+        report()
         Task {
             await repository.prepareSpeech()
+            guard generation == token else { return }
+            preparing = nil
             report()
         }
     }
@@ -218,6 +228,7 @@ final class DictationModel {
     /// Ends the dictation. A `failure` tells the keyboard why no text came; without one the session is cancelled.
     func abort(failure: String? = nil) {
         generation = UUID()
+        preparing = nil
         timer?.cancel()
         timer = nil
         observation = nil
@@ -241,6 +252,7 @@ final class DictationModel {
         recoverable = false
         state = "idle"
         rest()
+        report()
     }
 
     private func scheduleWake() {
@@ -314,7 +326,9 @@ final class DictationModel {
             for effect in try machine.handle(event: event, nowMs: time) { try execute(effect) }
             let snapshot = machine.snapshot(nowMs: now())
             let cancelled = snapshot.state == "cancelled" && state != "cancelled"
+            let wasListening = state == "listening"
             state = snapshot.state
+            if wasListening && state != "listening" { report() }
             recoverable = snapshot.recoverableSession != nil
             busy = ["listening", "transcribing", "cleaning"].contains(state)
             beat()
@@ -342,6 +356,7 @@ final class DictationModel {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 if self.busy { self.handleSignal() }
+                if self.state == "listening", self.preparing == nil, self.repository.speechPrepared { self.report() }
                 if self.busy { return self.microphone.beat() }
                 self.pulse?.invalidate()
                 self.pulse = nil
@@ -430,7 +445,11 @@ final class DictationModel {
             }
             jobs[session] = Task { [weak self, repository] in
                 do {
-                    let cleaned = try await repository.cleanup(text: raw)
+                    if let enabled = KeyboardSetting.defaults?.object(forKey: KeyboardSetting.cleanupKey) as? Bool,
+                       enabled != repository.choices.cleanup {
+                        try await Task.detached { [repository] in try repository.setCleanup(enabled) }.value
+                    }
+                    let cleaned = try await repository.cleanup(text: raw, keyboard: true)
                     guard let self, self.generation == token, !Task.isCancelled else { return }
                     self.notes[session]?.cleanup = cleaned.outcome
                     self.send(.cleaned(session: session, text: cleaned.text))

@@ -120,6 +120,17 @@ final class FlowUITests: XCTestCase {
         expect(editor.textFields["editor.first"], "1e")
     }
 
+    func testSpaceDragMovesBeforeTextWithoutInsertingASpace() {
+        openEditor()
+        let field = editor.textFields["editor.first"]
+        for key in ["h", "i"] { element("keyboard.key.\(key)", in: editor).tap() }
+        expect(field, "Hi")
+        let space = element("keyboard.space", in: editor).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        space.press(forDuration: 0.05, thenDragTo: space.withOffset(CGVector(dx: -50, dy: 0)))
+        element("keyboard.key.a", in: editor).tap()
+        expect(field, "AHi")
+    }
+
     func testUndoAndRedoButtonsStepTypedText() {
         editor.launch()
         let field = editor.textFields["editor.first"]
@@ -151,8 +162,7 @@ final class FlowUITests: XCTestCase {
         let field = editor.textFields["editor.first"]
         let q = element("keyboard.key.q", in: editor).frame, a = element("keyboard.key.a", in: editor).frame
         var gaps = [CGPoint(x: a.midX, y: (q.maxY + a.minY) / 2)]
-        // An iPad has the caps lock key beside the A.
-        if UIDevice.current.userInterfaceIdiom == .phone { gaps.append(CGPoint(x: a.minX / 3, y: a.midY)) }
+        gaps.append(CGPoint(x: a.minX / 3, y: a.midY))
         for (index, point) in gaps.enumerated() {
             editor.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x, dy: point.y)).tap()
             let typed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in (field.value as? String)?.count == index + 1 }, object: nil)
@@ -262,12 +272,21 @@ final class FlowUITests: XCTestCase {
     func testTheKeysAreInPlaceAfterATurn() {
         openEditor()
         let space = element("keyboard.space", in: editor), bar = element("keyboard.status", in: editor)
+        let enter = element("keyboard.return", in: editor)
         let key = space.frame, strip = bar.frame
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
-        let wide = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in space.frame.width > key.width + 50 }, object: nil)
+        let window = editor.windows.firstMatch
+        let wide = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let bounds = window.frame
+            return bounds.width > bounds.height && space.frame.width > key.width + 50 && enter.isHittable
+        }, object: nil)
         XCTAssertEqual(XCTWaiter().wait(for: [wide], timeout: 10), .completed)
-        attach(editor, name: "Turned", keep: true)
+        // The app screenshot can still crop the rotated keyboard to its old portrait bounds.
+        let turned = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        turned.name = "Turned"
+        turned.lifetime = .keepAlways
+        add(turned)
         XCUIDevice.shared.orientation = .portrait
         let same = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in space.frame == key && bar.frame == strip }, object: nil)
         XCTAssertEqual(XCTWaiter().wait(for: [same], timeout: 10), .completed, "\(space.frame) and \(bar.frame) instead of \(key) and \(strip)")
@@ -429,14 +448,18 @@ final class FlowUITests: XCTestCase {
 
     func testKeyboardStopsBackgroundFlowWithoutOpeningTheApp() {
         openEditor()
+        XCTAssertEqual(element("keyboard.mic", in: editor).value as? String, "Speech model not ready")
         startFromKeyboard()
         editor.activate()
         useKeyboard()
         let finish = element("keyboard.finish", in: editor)
         XCTAssertTrue(finish.waitForExistence(timeout: 10))
+        expectation(for: NSPredicate(format: "value == %@", "Speech model ready"), evaluatedWith: finish)
+        waitForExpectations(timeout: 30)
         attach(editor, name: "Listening", keep: true)
         finish.tap()
         waitForInsertion(in: editor.textFields["editor.first"])
+        XCTAssertEqual(element("keyboard.mic", in: editor).value as? String, "Speech model not ready")
     }
 
     func testStopOnHomeTurnsTheWaitingMicrophoneOff() {

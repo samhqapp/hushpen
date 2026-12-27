@@ -9,7 +9,7 @@ struct EmojiPanel: View {
 
     var body: some View {
         let pad = model.metrics.isPad
-        let row = model.metrics.board == .padFull || model.metrics.board == .padWide ? 60 : model.metrics.row
+        let row = model.metrics.board == .padWide ? 60 : model.metrics.row
         VStack(spacing: 0) {
             GeometryReader { proxy in
                 let title: CGFloat = pad ? 28 : 21

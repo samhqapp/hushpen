@@ -55,6 +55,7 @@ final class TypingTests: XCTestCase {
     // MARK: Words
 
     @MainActor private struct Words: WordSource {
+        var usesEnglish = true
         var known: Set<String> = ["the", "hello", "well", "were", "form", "from"]
         var guessed = ["teh": ["the", "tech"], "helo": ["hello", "help"], "zzgh": ["laugh"], "hel": ["hey", "help"]]
         func isWord(_ word: String) -> Bool { known.contains(word.lowercased()) }
@@ -64,6 +65,9 @@ final class TypingTests: XCTestCase {
     }
 
     @MainActor func testOneSlipIsCorrectedAndKeepsItsCapital() {
+        let other = Words(usesEnglish: false, known: ["bonjour"], guessed: [:])
+        XCTAssertNil(WordSuggestions.make(for: "dont", corrects: true, from: other).correction)
+        XCTAssertFalse(WordSuggestions.make(for: "th", corrects: true, from: other).options.contains("the"))
         func fix(_ word: String) -> String? { WordSuggestions.make(for: word, corrects: true, from: Words()).correction }
         XCTAssertEqual(fix("teh"), "the")
         XCTAssertEqual(fix("Helo"), "Hello")
@@ -92,7 +96,8 @@ final class TypingTests: XCTestCase {
     // MARK: Emoji
 
     func testTheEmojiListReadsAndSearches() throws {
-        let text = try String(contentsOf: sourceFile("../android/app/src/main/assets/emoji.txt"), encoding: .utf8)
+        let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "emoji", withExtension: "txt"))
+        let text = try String(contentsOf: file, encoding: .utf8)
         let sections = EmojiBook.parse(text)
         XCTAssertEqual(sections.map(\.title), ["Smileys & People", "Animals & Nature", "Food & Drink", "Activity", "Travel & Places", "Objects", "Symbols", "Flags"])
         XCTAssertGreaterThan(sections.flatMap(\.emoji).count, 1_800)
@@ -115,13 +120,22 @@ final class TypingTests: XCTestCase {
         func look(_ model: SpeechStatus.Model?, age: TimeInterval = 1, access: Bool = true, linked: Bool = true) -> VoicePillLook {
             .resting(access: access, linked: linked, speech: model.map { SpeechStatus(model: $0, since: now.addingTimeInterval(-age)) }, now: now)
         }
-        XCTAssertEqual(look(.ready), .ready)
-        XCTAssertEqual(look(nil), .ready, "an app that said nothing yet does not gray the pill")
+        XCTAssertEqual(look(nil), .waiting)
+        XCTAssertEqual(look(.idle), .waiting)
         XCTAssertEqual(look(.loading), .loading)
-        XCTAssertEqual(look(.loading, age: SpeechStatus.longestLoad + 1), .ready, "the shimmer ends when the app is gone")
+        XCTAssertEqual(look(.ready), .ready)
+        XCTAssertEqual(look(.ready, age: SpeechStatus.lifetime), .waiting)
+        XCTAssertEqual(look(.ready, age: -1), .waiting)
+        XCTAssertEqual(look(.loading, age: SpeechStatus.longestLoad + 1), .waiting)
         XCTAssertEqual(look(.missing), .waiting)
         XCTAssertEqual(look(.ready, access: false), .waiting)
         XCTAssertEqual(look(.ready, linked: false), .waiting)
+        let until = now.addingTimeInterval(60)
+        for model in [SpeechStatus.Model.idle, .loading, .ready, .idle] {
+            let status = SpeechStatus(model: model, since: now, readyUntil: until)
+            XCTAssertTrue(status.startsInPlace(now: now))
+            XCTAssertEqual(VoicePillLook.resting(access: true, linked: true, speech: status, now: now) == .ready, model == .ready)
+        }
     }
 
     func testTheMicrophoneStaysReadyForFiveMinutesUnlessAPersonChose() throws {

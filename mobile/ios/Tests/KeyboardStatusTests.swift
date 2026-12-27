@@ -9,6 +9,8 @@ final class KeyboardStatusTests: XCTestCase {
         XCTAssertTrue(status(keyboards: ["en_US@sw=QWERTY;hw=Automatic", KeyboardStatus.bundleIdentifier]).added)
         XCTAssertFalse(status(keyboards: [KeyboardStatus.bundleIdentifier]).fullAccess)
         XCTAssertTrue(status(keyboards: [KeyboardStatus.bundleIdentifier], access: true).fullAccess)
+        XCTAssertTrue(status(keyboards: ["en_CA@sw=QWERTY"], access: true).added)
+        XCTAssertTrue(status(access: true).added)
         XCTAssertFalse(status(keyboards: ["en_US@sw=QWERTY;hw=Automatic", "\(KeyboardStatus.bundleIdentifier).other"]).added)
     }
 

@@ -26,7 +26,7 @@ enum Palette {
     /// Every key while the space bar works as a trackpad.
     static let ghost = Color(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.55, darkAlpha: 0.1)
     static let label = Color(light: 0x000000, dark: 0xFFFFFF)
-    static let sign = Color(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.4, darkAlpha: 0.45)
+    static let sign = Color(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.63, darkAlpha: 0.68)
     static let keyShadow = Color(light: 0x000000, dark: 0x000000, lightAlpha: 0.1, darkAlpha: 0.25)
     static let popup = Color(light: 0xFFFFFF, dark: 0x4A4A4B)
     static let picked = Color(light: 0x007AFF, dark: 0x0A84FF)
@@ -35,11 +35,11 @@ enum Palette {
     static let field = Color(light: 0xEFF0F5, dark: 0x3B3B3C)
     static let tab = Color(light: 0xBDBFCA, dark: 0x4A4A4D)
     static let otherTab = Color(light: 0x6C6D70, dark: 0x98989D)
-    static let title = Color(light: 0x7D7E83, dark: 0xA5A6A9)
+    static let title = Color(light: 0x56575D, dark: 0xB9BBC0)
     static let separator = Color(light: 0x3C3C43, dark: 0xFFFFFF, lightAlpha: 0.2, darkAlpha: 0.18)
     static let blue = Color(uiColor: .systemBlue)
     /// The voice pill until the speech model is ready.
-    static let waiting = Color(light: 0x8E8E93, dark: 0x636366)
+    static let waiting = Color(light: 0x707075, dark: 0x636366)
     /// The ink of a control that cannot act now. A color, not a fade.
     static let dimInk = Color(uiColor: .tertiaryLabel)
     static let buttonTint = Color(light: 0x3C3C43, dark: 0xFFFFFF, lightAlpha: 0.12, darkAlpha: 0.16)

@@ -33,6 +33,16 @@ final class PhoneRepository: @unchecked Sendable {
     private var settings: PhoneSettings
     private let lock = NSLock()
     private let speech = NSLock()
+    // Read on the main actor without waiting for a potentially long engine operation.
+    private var preparedModel: String?
+    var speechPrepared: Bool {
+        lock.withLock { preparedModel == settings.speechModel && settings.computer?.speech == nil && settings.server?.speech == nil }
+    }
+
+    private func unloadSpeech() throws {
+        lock.withLock { preparedModel = nil }
+        try engine.unload()
+    }
 
     init(data: URL, physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) throws {
         self.data = data
@@ -114,6 +124,9 @@ final class PhoneRepository: @unchecked Sendable {
             }
             if ProcessInfo.processInfo.environment["HUSHPEN_TEST_HISTORY"] == "demo" { try repository.seedDemoHistory() }
             #endif
+            repository.sharePresets()
+            do { try repository.shareSnippets() }
+            catch { Logger(subsystem: "com.mandalsuraj.hushpen", category: "Keyboard").error("Could not refresh snippets.") }
             return repository
         }.value
     }
@@ -180,6 +193,21 @@ final class PhoneRepository: @unchecked Sendable {
 
     var choices: PhoneSettings { lock.withLock { settings } }
 
+    func sharePresets() {
+        let items = choices.presets(builtIns: builtInPresets)
+        KeyboardSetting.defaults?.set(items.map { ["id": $0.id, "name": $0.name] }, forKey: KeyboardSetting.presetsKey)
+    }
+
+    func shareSnippets(root: URL? = KeyboardStatus.groupRoot) throws {
+        let snippets = try words.list().compactMap { entry -> KeyboardSnippet? in
+            guard let trigger = entry.heardAs else { return nil }
+            let parts = trigger.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+            guard parts.count == 2, parts[0].lowercased() == "snippet" else { return nil }
+            return KeyboardSnippet(id: entry.id, name: String(parts[1]), text: entry.phrase)
+        }
+        try KeyboardSnippet.save(snippets, root: root)
+    }
+
     /// Changes the saved choices. Nothing changes when `body` or the save throws.
     func change(_ body: (inout PhoneSettings) throws -> Void) throws {
         try lock.withLock {
@@ -219,7 +247,7 @@ final class PhoneRepository: @unchecked Sendable {
         return try speech.withLock {
             defer {
                 if !keepLoaded {
-                    do { try engine.unload() }
+                    do { try unloadSpeech() }
                     catch { Logger(subsystem: "com.mandalsuraj.hushpen", category: "Dictation").error("Speech model could not unload: \(error.localizedDescription, privacy: .public)") }
                 }
             }
@@ -283,7 +311,7 @@ final class PhoneRepository: @unchecked Sendable {
     /// Removes a downloaded model. One in use goes too: the page says so before.
     func delete(id: String) async throws {
         try await Task.detached { [self] in
-            try speech.withLock { try engine.unload() }
+            try speech.withLock { try unloadSpeech() }
             if id == selectedCleanupModel { localCleanup.unload() }
             try catalog.delete(id: id)
         }.value
@@ -321,7 +349,7 @@ final class PhoneRepository: @unchecked Sendable {
             throw MobileError.InvalidInput(detail: "Choose a downloaded speech or cleanup model.")
         }
         try speech.withLock {
-            try engine.unload()
+            try unloadSpeech()
             try lock.withLock {
                 var next = settings
                 next.speechModel = id
@@ -336,7 +364,12 @@ final class PhoneRepository: @unchecked Sendable {
         guard !speechElsewhere else { return }
         await Task.detached { [self] in
             speech.withLock {
-                do { try engine.load(modelId: selectedModel) }
+                let id = selectedModel
+                lock.withLock { preparedModel = nil }
+                do {
+                    try engine.load(modelId: id)
+                    lock.withLock { preparedModel = id }
+                }
                 catch { Logger(subsystem: "com.mandalsuraj.hushpen", category: "Dictation").error("Speech model did not load early: \(error.localizedDescription, privacy: .public)") }
             }
         }.value
@@ -357,7 +390,7 @@ final class PhoneRepository: @unchecked Sendable {
 
     /// Frees a model that was loaded early for a dictation that ended without text.
     func releaseSpeech() {
-        Task.detached { [self] in speech.withLock { try? engine.unload() } }
+        Task.detached { [self] in speech.withLock { try? unloadSpeech() } }
     }
 
     func transcribe(wav: URL, onlyHere: Bool = false) async throws -> Transcript {
@@ -374,12 +407,16 @@ final class PhoneRepository: @unchecked Sendable {
 
     /// Rules, then the chosen preset on the paired computer, the person's server or the phone, then their words.
     /// A computer or server that fails leaves the text of the rules.
-    func cleanup(text: String) async throws -> CleanupResult {
+    func cleanup(text: String, keyboard: Bool = false) async throws -> CleanupResult {
         try await Task.detached { [self] in
             if let snippet = words.snippet(text: text) {
                 return CleanupResult(text: snippet, outcome: "off")
             }
-            let chosen = choices
+            var chosen = choices
+            if keyboard, let id = KeyboardSetting.defaults?.string(forKey: KeyboardSetting.presetKey),
+               chosen.presets(builtIns: builtInPresets).contains(where: { $0.id == id }) {
+                chosen.preset = id
+            }
             let plan = chosen.plan(builtIns: builtInPresets)
             let options = CleanupOptions(rules: true, spokenPunctuation: true, profile: plan.profile)
             func rules(_ outcome: String? = nil) throws -> CleanupResult {

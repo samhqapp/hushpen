@@ -62,7 +62,7 @@ private extension KeyboardPill {
 
     var label: String {
         switch self {
-        case .idle: "Ready"
+        case .idle: "Keyboard tools"
         case .starting: "Starting"
         case .listening: "Listening"
         case .transcribing: "Transcribing"
@@ -174,6 +174,15 @@ private struct Strip: View {
                 tool("arrow.uturn.forward", label: "Redo typing", id: "keyboard.edit.redo", enabled: model.canRedoEdit, action: model.redoEdit)
                 if model.hasSelection && model.fullAccess {
                     tool("wand.and.stars", label: "Edit by voice", id: "keyboard.edit.voice") { model.editByVoice { openURL($0) } }
+                } else if model.fullAccess {
+                    PasteButton(payloadType: String.self) { strings in
+                        if let text = strings.first { model.controller?.insertVerbatim(text) }
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonBorderShape(.circle)
+                    .controlSize(.small)
+                    .frame(width: 44, height: model.metrics.tool)
+                    .accessibilityIdentifier("keyboard.paste")
                 }
                 if !model.leftHanded { Spacer(minLength: 0) }
             }
@@ -357,45 +366,45 @@ private struct Elapsed: View {
 
 // MARK: - Voice
 
-/// Always at the end of the bar. Blue with a microphone when a dictation can start, gray with a light that crosses it
-/// while the speech model loads, blue with a check while it listens.
+/// The icon follows the recording. Only the engine determines the color.
 struct VoicePill: View {
     let model: KeyboardModel
 
     static let size = CGSize(width: 62, height: 34)
 
     var body: some View {
+        let look = VoicePillLook.resting(access: model.fullAccess, linked: model.url != nil || model.pill == .listening, speech: model.speech)
         Group {
             switch model.pill {
             case .listening:
-                Button(action: model.stop) { face(.finish) }
+                Button(action: model.stop) { face(look) }
                     .accessibilityLabel("Finish dictation")
+                    .accessibilityValue(look.label)
                     .accessibilityIdentifier("keyboard.finish")
             case .starting, .transcribing:
-                face(.busy).accessibilityLabel(model.pill == .starting ? "Starting" : "Transcribing").accessibilityIdentifier("keyboard.busy")
+                face(.waiting).accessibilityLabel(model.pill == .starting ? "Starting" : "Transcribing").accessibilityIdentifier("keyboard.busy")
             default:
-                DictateLink(model: model) { face(.resting(access: model.fullAccess, linked: model.url != nil, speech: model.speech)) }
+                DictateLink(model: model) { face(look) }.accessibilityValue(look.label)
             }
         }
         .buttonStyle(TapStyle(onPress: model.keyFeedback))
     }
 
     private func face(_ look: VoicePillLook) -> some View {
-        let gray = look == .waiting || look == .loading
+        let gray = look != .ready
         return Capsule()
             .fill(gray ? Palette.waiting : Palette.action)
             .overlay {
-                if look == .busy {
+                if model.pill == .starting || model.pill == .transcribing {
                     ProgressView().tint(.white)
                 } else {
-                    Image(systemName: look == .finish ? "checkmark" : "mic.fill")
+                    Image(systemName: model.pill == .listening ? "checkmark" : "mic.fill")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.white)
                 }
             }
             .overlay { if look == .loading { Shimmer().clipShape(Capsule()) } }
             .frame(width: Self.size.width, height: Self.size.height)
-            .animation(.easeOut(duration: 0.2), value: gray)
             .frame(height: model.metrics.tool)
             .contentShape(Rectangle())
     }
@@ -404,7 +413,6 @@ struct VoicePill: View {
 /// Starts a dictation: in place while the app holds the microphone, else through the app, which iOS asks for.
 struct DictateLink<Label: View>: View {
     let model: KeyboardModel
-    var id = "keyboard.mic"
     @ViewBuilder let label: Label
     @Environment(\.openURL) private var openURL
 
@@ -420,27 +428,8 @@ struct DictateLink<Label: View>: View {
                 Button(action: model.retry) { label }.accessibilityLabel("Dictate")
             }
         }
-        .accessibilityIdentifier(id)
-        .accessibilityValue(model.speech?.loads() == true ? "Loading the speech model" : "")
+        .accessibilityIdentifier("keyboard.mic")
     }
-}
-
-/// The microphone key of an iPad's bottom row. It does what the pill does.
-struct VoiceKey: View {
-    let model: KeyboardModel
-
-    var body: some View {
-        Group {
-            if model.pill == .listening {
-                Button(action: model.stop) { area }.accessibilityLabel("Finish dictation")
-            } else {
-                DictateLink(model: model, id: "keyboard.mic.key") { area }
-            }
-        }
-        .buttonStyle(TapStyle(onPress: model.keyFeedback))
-    }
-
-    private var area: some View { Color.black.opacity(0.001).contentShape(Rectangle()) }
 }
 
 /// A light that keeps crossing the pill.
@@ -466,6 +455,9 @@ private struct Shimmer: View {
 /// The keyboard's own settings, in place of the keys. A change works at once; the last row opens the app's Settings.
 private struct QuickSettings: View {
     let model: KeyboardModel
+    @AppStorage(KeyboardSetting.presetKey, store: KeyboardSetting.defaults) private var preset = ""
+    @State private var snippets: [KeyboardSnippet] = []
+    @State private var presets: [[String: String]] = []
 
     var body: some View {
         ScrollView {
@@ -477,12 +469,14 @@ private struct QuickSettings: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, 12)
                 }
-                toggle("Text Cleanup", "wand.and.sparkles", on: model.cleanup, key: KeyboardSetting.cleanupKey)
-                // An iPad has no motor.
-                if UIDevice.current.userInterfaceIdiom == .phone { vibration }
-                toggle("Suggestions", "text.word.spacing", on: model.suggests, key: KeyboardSetting.suggestionsKey)
-                toggle("Auto-Correction", "textformat.abc.dottedunderline", on: model.corrects, key: KeyboardSetting.correctionKey)
-                toggle("Left-handed keyboard", "hand.point.left", on: model.leftHanded, key: KeyboardSetting.leftHandedKey)
+                Group {
+                    toggle("Text Cleanup", "wand.and.sparkles", on: model.cleanup, key: KeyboardSetting.cleanupKey)
+                    if UIDevice.current.userInterfaceIdiom == .phone { vibration }
+                    toggle("Suggestions", "text.word.spacing", on: model.suggests, key: KeyboardSetting.suggestionsKey)
+                    toggle("Auto-Correction", "textformat.abc.dottedunderline", on: model.corrects, key: KeyboardSetting.correctionKey)
+                    toggle("Left-handed keyboard", "hand.point.left", on: model.leftHanded, key: KeyboardSetting.leftHandedKey)
+                }
+                .disabled(!model.fullAccess)
                 Link(destination: KeyboardSetting.page) {
                     HStack(spacing: 12) {
                         icon("gearshape")
@@ -495,6 +489,51 @@ private struct QuickSettings: View {
                 }
                 .buttonStyle(TapStyle(onPress: model.keyFeedback))
                 .accessibilityIdentifier("keyboard.settings.all")
+                HStack {
+                    icon("globe")
+                    Text("Spelling")
+                    Spacer()
+                    Picker("Spelling", selection: Binding(get: { model.language }, set: { model.language = $0 })) {
+                        ForEach(KeyboardModel.languages, id: \.self) { language in
+                            Text(Locale.current.localizedString(forIdentifier: language) ?? language).tag(language)
+                        }
+                    }
+                    .labelsHidden()
+                    .accessibilityIdentifier("keyboard.settings.language")
+                }
+                .frame(minHeight: Self.row)
+                if model.fullAccess {
+                    if !presets.isEmpty {
+                        HStack {
+                            icon("text.quote")
+                            Text("Cleanup Preset")
+                            Spacer()
+                            Picker("Cleanup Preset", selection: $preset) {
+                                Text("App default").tag("")
+                                ForEach(presets, id: \.self) { item in
+                                    if let id = item["id"], let name = item["name"] { Text(name).tag(id) }
+                                }
+                            }
+                            .labelsHidden()
+                            .accessibilityIdentifier("keyboard.settings.preset")
+                        }
+                        .frame(minHeight: Self.row)
+                        .disabled(!model.cleanup)
+                    }
+                    ForEach(snippets) { snippet in
+                        Button { model.controller?.insertVerbatim(snippet.text) } label: {
+                            HStack(spacing: 12) {
+                                icon("text.insert")
+                                Text(snippet.name).foregroundStyle(Palette.label)
+                                Spacer()
+                            }
+                            .frame(minHeight: Self.row)
+                            .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Insert snippet \(snippet.name)")
+                        .accessibilityIdentifier("keyboard.snippet.\(snippet.id)")
+                    }
+                }
             }
             .font(.system(size: 17))
             .padding(.horizontal, 16)
@@ -507,6 +546,12 @@ private struct QuickSettings: View {
         .scrollIndicators(.hidden)
         .scrollEdgeEffectHidden(true, for: .all)
         .scrollEdgeFade()
+        .onAppear {
+            guard model.fullAccess else { return }
+            snippets = KeyboardSnippet.read(root: KeyboardStatus.groupRoot)
+            presets = KeyboardSetting.defaults?.array(forKey: KeyboardSetting.presetsKey) as? [[String: String]] ?? []
+            if !presets.contains(where: { $0["id"] == preset }) { preset = "" }
+        }
     }
 
     private static let row: CGFloat = 50
