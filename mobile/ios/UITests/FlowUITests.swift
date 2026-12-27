@@ -272,12 +272,21 @@ final class FlowUITests: XCTestCase {
     func testTheKeysAreInPlaceAfterATurn() {
         openEditor()
         let space = element("keyboard.space", in: editor), bar = element("keyboard.status", in: editor)
+        let enter = element("keyboard.return", in: editor)
         let key = space.frame, strip = bar.frame
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
-        let wide = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in space.frame.width > key.width + 50 }, object: nil)
+        let window = editor.windows.firstMatch
+        let wide = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let bounds = window.frame
+            return bounds.width > bounds.height && space.frame.width > key.width + 50 && enter.isHittable
+        }, object: nil)
         XCTAssertEqual(XCTWaiter().wait(for: [wide], timeout: 10), .completed)
-        attach(editor, name: "Turned", keep: true)
+        // The app screenshot can still crop the rotated keyboard to its old portrait bounds.
+        let turned = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        turned.name = "Turned"
+        turned.lifetime = .keepAlways
+        add(turned)
         XCUIDevice.shared.orientation = .portrait
         let same = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in space.frame == key && bar.frame == strip }, object: nil)
         XCTAssertEqual(XCTWaiter().wait(for: [same], timeout: 10), .completed, "\(space.frame) and \(bar.frame) instead of \(key) and \(strip)")
