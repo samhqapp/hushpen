@@ -65,7 +65,7 @@ final class TypingTests: XCTestCase {
     }
 
     @MainActor func testOneSlipIsCorrectedAndKeepsItsCapital() {
-        let other = Words(usesEnglish: false)
+        let other = Words(usesEnglish: false, known: ["bonjour"], guessed: [:])
         XCTAssertNil(WordSuggestions.make(for: "dont", corrects: true, from: other).correction)
         XCTAssertFalse(WordSuggestions.make(for: "th", corrects: true, from: other).options.contains("the"))
         func fix(_ word: String) -> String? { WordSuggestions.make(for: word, corrects: true, from: Words()).correction }

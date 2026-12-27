@@ -220,7 +220,7 @@ final class KeyTouchTests: XCTestCase {
 
     /// The keys press and release at once, as Apple's do. Only the letters fade when the space bar becomes a trackpad.
     func testKeyViewsHaveNoAnimationModifiers() throws {
-        let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "KeysView", withExtension: "swift"))
+        let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "KeysView", withExtension: "txt"))
         let source = try String(contentsOf: file, encoding: .utf8)
         let section = try XCTUnwrap(source.components(separatedBy: "// MARK: - Keys").last?.components(separatedBy: "// MARK: - Trackpad").first)
         for banned in [".animation(", "withAnimation", ".opacity(", ".scaleEffect(", ".transition(", "Animation", ".blur("] {

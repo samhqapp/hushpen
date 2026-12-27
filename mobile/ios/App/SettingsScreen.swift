@@ -290,6 +290,8 @@ struct SettingsScreen: View {
             LabeledContent {
                 HStack { Text(value).foregroundStyle(.secondary); ReadyMark(label: "\(title) \(value)") }
             } label: { RowTitle(title: title, symbol: symbol) }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(title) \(value)")
                 .accessibilityIdentifier(id)
         } else {
             Button(action: action) {

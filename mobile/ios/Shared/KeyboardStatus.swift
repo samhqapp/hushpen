@@ -131,7 +131,8 @@ struct KeyboardStatus: Equatable {
     /// promises neither to an app, so a keyboard that ran in the last day counts too.
     init(keyboards: [String]?, access: Bool, heartbeat: KeyboardHeartbeat?, now: Date = Date()) {
         let recent = heartbeat.flatMap { (0..<86_400).contains(now.timeIntervalSince($0.seenAt)) ? $0 : nil }
-        added = keyboards?.contains(Self.bundleIdentifier) ?? (recent != nil)
+        // iOS can grant Full Access before the app sees the updated keyboard list.
+        added = access || (keyboards?.contains(Self.bundleIdentifier) ?? (recent != nil))
         fullAccess = access || recent?.hasFullAccess == true
     }
 
