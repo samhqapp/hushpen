@@ -55,6 +55,7 @@ struct DictionaryScreen: View {
     private func change(_ body: (Dictionary) throws -> Void) {
         do {
             try body(repository.words)
+            try repository.shareSnippets()
             notice = ""
         } catch { notice = phoneError(error) }
         read()
@@ -145,6 +146,7 @@ struct PresetsScreen: View {
     private func change(_ body: (inout PhoneSettings) throws -> Void) {
         do {
             try repository.change(body)
+            repository.sharePresets()
             notice = ""
         } catch { notice = phoneError(error) }
         read()

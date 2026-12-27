@@ -34,6 +34,8 @@ enum KeyboardSetting {
     /// The on and off switch of 2.5.0 and before.
     static let hapticsSwitchKey = "keyboardHaptics"
     static let cleanupKey = "textCleanup"
+    static let presetsKey = "keyboardPresets"
+    static let presetKey = "keyboardPreset"
     static let suggestionsKey = "keyboardSuggestions"
     static let correctionKey = "keyboardCorrection"
     static let gifsKey = "gifSearch"
@@ -68,15 +70,40 @@ enum KeyboardSetting {
     static let readyChoices = [0, 5, 15, 60]
 }
 
+/// Only explicit snippets belong in the keyboard. Keep ordinary dictionary entries and prompts in the app.
+struct KeyboardSnippet: Codable, Equatable, Identifiable {
+    let id: Int64
+    let name: String
+    let text: String
+
+    static func save(_ snippets: [Self], root: URL?) throws {
+        guard let root else { throw FlowSessionError.unavailable }
+        let file = root.appendingPathComponent("keyboard_snippets.json")
+        try JSONEncoder().encode(snippets).write(to: file, options: [.atomic, .completeFileProtection])
+        var excluded = file
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try excluded.setResourceValues(values)
+    }
+
+    static func read(root: URL?) -> [Self] {
+        guard let file = root?.appendingPathComponent("keyboard_snippets.json"),
+              let data = try? Data(contentsOf: file) else { return [] }
+        return (try? JSONDecoder().decode([Self].self, from: data)) ?? []
+    }
+}
+
 /// What the app says about speech, for the voice pill of the keyboard.
 struct SpeechStatus: Codable, Equatable, Sendable {
-    enum Model: String, Codable, Sendable { case missing, loading, ready }
+    enum Model: String, Codable, Sendable { case missing, idle, loading, ready }
 
-    static let key = "speechStatus"
+    // Older builds wrote "ready" for a file on disk.
+    static let key = "liveSpeechStatus"
+    static let lifetime: TimeInterval = 3
     /// A model that still loads after this long belongs to an app that iOS has ended.
     static let longestLoad: TimeInterval = 90
 
-    var model = Model.ready
+    var model = Model.idle
     var since = Date()
     /// The app holds the microphone open until then, and starts a dictation when the keyboard asks.
     var readyUntil: Date?
@@ -91,6 +118,7 @@ struct SpeechStatus: Codable, Equatable, Sendable {
     }
 
     func loads(now: Date = Date()) -> Bool { model == .loading && (0..<Self.longestLoad).contains(now.timeIntervalSince(since)) }
+    func loaded(now: Date = Date()) -> Bool { model == .ready && (0..<Self.lifetime).contains(now.timeIntervalSince(since)) }
     func startsInPlace(now: Date = Date()) -> Bool { model != .missing && readyUntil.map { $0 > now } ?? false }
 }
 

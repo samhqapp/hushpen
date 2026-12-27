@@ -73,6 +73,13 @@ final class KeyboardModel {
     var cleanup = false
     var suggests = true
     var corrects = true
+    static let languages = UITextChecker.availableLanguages.sorted()
+    var language = UserDefaults.standard.string(forKey: "keyboardLanguage") ?? "en_US" {
+        didSet {
+            UserDefaults.standard.set(language, forKey: "keyboardLanguage")
+            controller?.refreshWords()
+        }
+    }
     var gifsAllowed = false
     var canUndoEdit = false
     var canRedoEdit = false
@@ -114,7 +121,6 @@ final class KeyboardModel {
     /// What a key shows and types with the shift of this moment.
     func text(of cap: KeyCap) -> String {
         guard let character = cap.key.character else { return "" }
-        if cap.shifts { return shift.state == .once ? cap.sign ?? character : character }
         return KeyboardLayout.shown(character, upper: shift.isOn)
     }
 
@@ -127,8 +133,8 @@ final class KeyboardModel {
         switch event {
         case let .down(key): keyFeedback(for: key)
         case .accents: controller?.tick()
-        case let .trackpad(on): if on { controller?.tick() }
-        case let .move(steps): controller?.moveCursor(steps)
+        case let .trackpad(on): controller?.trackpad(on)
+        case let .move(steps): if query == nil { controller?.moveCursor(steps) }
         case .deleteWord: if query == nil { controller?.deleteWord() } else { deleteFromQuery(word: true) }
         case let .text(text): type(text)
         case let .press(key): press(key)
@@ -146,19 +152,14 @@ final class KeyboardModel {
         case .backspace:
             if query == nil { controller?.backspace() } else { deleteFromQuery(word: false) }
         case .shift: shift.tap(at: ProcessInfo.processInfo.systemUptime)
-        case .capsLock: shift.toggleLock()
         case .symbols: setPage(page == .letters ? .numbers : .letters)
         case .more: setPage(page == .more ? .numbers : .more)
         case .emoji: open(.emoji)
-        case .tab: controller?.type("\t")
-        case .undo: undoEdit()
-        case .redo: redoEdit()
-        case .dismiss: controller?.dismissKeyboard()
-        case .globe, .dictate: break
+        case .globe: break
         }
     }
 
-    private func type(_ text: String) {
+    func type(_ text: String) {
         if page != .letters, text != " " { signTyped = true }
         if query == nil { controller?.type(text) } else { query?.append(text) }
         // While shift is held down it stays on for every letter.
@@ -212,6 +213,7 @@ final class KeyboardModel {
     // MARK: Settings
 
     func readSettings() {
+        let previous = (suggests, corrects)
         leftHanded = KeyboardSetting.leftHanded
         haptics = KeyboardSetting.haptics
         cleanup = KeyboardSetting.cleanup
@@ -219,6 +221,7 @@ final class KeyboardModel {
         corrects = KeyboardSetting.correction
         gifsAllowed = KeyboardSetting.gifs
         gifs.setAllowed(gifsAllowed && fullAccess)
+        if previous != (suggests, corrects) { controller?.refreshWords() }
     }
 
     /// Taps once, so the new strength is felt.
@@ -232,7 +235,6 @@ final class KeyboardModel {
     func set(_ on: Bool, for key: String) {
         KeyboardSetting.defaults?.set(on, forKey: key)
         readSettings()
-        controller?.followText()
     }
 
     func pick(_ word: String) { controller?.pick(word) }

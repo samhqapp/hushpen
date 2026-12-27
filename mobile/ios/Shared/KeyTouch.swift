@@ -47,7 +47,9 @@ final class KeyTracker {
     }
 
     /// The finger travel on the held space bar that moves the cursor by one letter.
-    static let cursorStep: CGFloat = 9
+    static let cursorStep: CGFloat = 7.5
+    static let spaceDelay: TimeInterval = 0.135
+    private static let lineStep: CGFloat = 26
     /// The travel that turns an iPad key into its gray sign.
     static let pullLength: CGFloat = 44
     private static let slop: CGFloat = 6
@@ -72,12 +74,15 @@ final class KeyTracker {
     @ObservationIgnored var next: [String: Double] = [:]
     @ObservationIgnored var holdDelay: TimeInterval = 0.4
     @ObservationIgnored private var timers: [Int: Task<Void, Never>] = [:]
-    @ObservationIgnored private var lastX: CGFloat = 0
+    @ObservationIgnored private var lastPoint = CGPoint.zero
+    @ObservationIgnored private var lastTime: TimeInterval = 0
+    @ObservationIgnored private var remainder = CGPoint.zero
+    @ObservationIgnored var lineStride = 36
 
     /// The keys that look pressed. One whose letter is out already looks up again.
     var pressed: Set<String> { Set(presses.values.filter { !$0.spent }.map(\.current.id)) }
 
-    /// The key whose cell holds the point. The globe and the iPad's microphone key take their own touches.
+    /// The globe takes its own touches.
     func cap(at point: CGPoint) -> KeyCap? { caps.first { $0.cell.contains(point) && Self.follows($0.key) } }
 
     /// A finger can land between or beside the keys, so the key it means is the closest one.
@@ -85,15 +90,20 @@ final class KeyTracker {
         cap(at: point) ?? caps.filter { Self.follows($0.key) }.min { distance(from: point, to: $0.cell) < distance(from: point, to: $1.cell) }
     }
 
-    private static func follows(_ key: KeyID) -> Bool { key != .globe && key != .dictate }
+    private static func follows(_ key: KeyID) -> Bool { key != .globe }
 
-    func down(_ touch: Int, at point: CGPoint) {
+    func down(_ touch: Int, at point: CGPoint, time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         guard trackpad == nil, presses[touch] == nil, let hit = nearest(to: point) else { return }
         // The click and the tap of the motor come first: the letter before this one takes time to type.
         onEvent(.down(hit.key))
         flush()
         let cap = KeyTargets.resolve(point, hit: hit, caps: caps, next: next)
         presses[touch] = Press(origin: cap, current: cap, start: point)
+        if cap.key == .space {
+            lastPoint = point
+            lastTime = time
+            remainder = .zero
+        }
         if cap.key.actsAtOnce {
             if cap.key == .backspace { next = [:] }
             onEvent(.press(cap.key))
@@ -104,13 +114,14 @@ final class KeyTracker {
         }
     }
 
-    func move(_ touch: Int, to point: CGPoint) {
+    func move(_ touch: Int, to point: CGPoint, time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         guard var press = presses[touch], !press.spent else { return }
-        if trackpad == touch {
-            let steps = Int((point.x - lastX) / Self.cursorStep)
-            guard steps != 0 else { return }
-            lastX += CGFloat(steps) * Self.cursorStep
-            onEvent(.move(steps))
+        if press.origin.key == .space {
+            if trackpad == nil {
+                guard abs(point.x - press.start.x) >= 7 || abs(point.y - press.start.y) >= Self.lineStep / 2 else { return }
+                held(touch)
+            }
+            if trackpad == touch { scrub(to: point, time: time) }
             return
         }
         if let popup = press.popup {
@@ -149,8 +160,28 @@ final class KeyTracker {
         if !cap.key.actsAtOnce { waitForHold(touch) } else { stop(touch) }
     }
 
-    func up(_ touch: Int, at point: CGPoint) {
-        move(touch, to: point)
+    private func scrub(to point: CGPoint, time: TimeInterval) {
+        let dx = point.x - lastPoint.x, dy = point.y - lastPoint.y
+        let elapsed = max(time - lastTime, 1.0 / 240)
+        lastPoint = point
+        lastTime = time
+        // Keep slow corrections at 1x and ease into 3x at 900 points per second.
+        let speed = min(1, max(0, (abs(dx) / elapsed - 120) / 780))
+        let gain = 1 + 2 * speed * speed * (3 - 2 * speed)
+        // A reversal never pays off the previous direction's fractional step.
+        if dx * remainder.x < 0 { remainder.x = 0 }
+        if dy * remainder.y < 0 { remainder.y = 0 }
+        remainder.x += dx * gain / Self.cursorStep
+        remainder.y += dy / Self.lineStep
+        let columns = Int(remainder.x), lines = Int(remainder.y)
+        remainder.x -= CGFloat(columns)
+        remainder.y -= CGFloat(lines)
+        let steps = columns + lines * lineStride
+        if steps != 0 { onEvent(.move(steps)) }
+    }
+
+    func up(_ touch: Int, at point: CGPoint, time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        move(touch, to: point, time: time)
         guard let press = presses[touch] else { return }
         let steers = trackpad == touch
         finish(touch)
@@ -203,9 +234,10 @@ final class KeyTracker {
     /// A held letter offers its accents, and a held space bar becomes a trackpad.
     private func waitForHold(_ touch: Int) {
         stop(touch)
-        guard let cap = presses[touch]?.current, cap.key == .space || !choices(cap.key).isEmpty else { return }
-        timers[touch] = Task { [weak self, holdDelay] in
-            try? await Task.sleep(for: .seconds(holdDelay))
+        guard let press = presses[touch], press.origin.key == .space || !choices(press.current.key).isEmpty else { return }
+        let delay = press.origin.key == .space ? Self.spaceDelay : holdDelay
+        timers[touch] = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled else { return }
             self?.held(touch)
         }
@@ -213,9 +245,9 @@ final class KeyTracker {
 
     private func held(_ touch: Int) {
         guard var press = presses[touch], !press.spent else { return }
-        if press.current.key == .space {
+        if press.origin.key == .space {
             guard trackpad == nil else { return }
-            lastX = press.start.x
+            stop(touch)
             trackpad = touch
             onEvent(.trackpad(true))
             return

@@ -130,7 +130,15 @@ targets:
     type: bundle.unit-test
     platform: iOS
     # The app has the core's own GifSearch and none of the key colors, so the keyboard's compile into the tests.
-    sources: [Tests, Keyboard/GifSearch.swift, Keyboard/KeyboardStyle.swift]
+    sources:
+      - Tests
+      - Keyboard/GifSearch.swift
+      - Keyboard/KeyboardStyle.swift
+      # A simulator cannot always read the checkout on a removable drive.
+      - path: Keyboard/KeysView.swift
+        buildPhase: resources
+      - path: ../android/app/src/main/assets/emoji.txt
+        buildPhase: resources
     dependencies:
       - target: Hushpen
     settings:

@@ -8,13 +8,17 @@ enum VoicePillLook: Equatable, Sendable {
     case loading
     /// Gray: Full Access or a speech model is missing. A tap says or opens what to do.
     case waiting
-    /// Blue with a check that ends the take.
-    case finish
-    /// Blue with a spinner, while text is made.
-    case busy
-
     static func resting(access: Bool, linked: Bool, speech: SpeechStatus?, now: Date = Date()) -> VoicePillLook {
-        guard access, linked, speech?.model != .missing else { return .waiting }
-        return speech?.loads(now: now) == true ? .loading : .ready
+        guard access, linked, let speech else { return .waiting }
+        if speech.loads(now: now) { return .loading }
+        return speech.loaded(now: now) ? .ready : .waiting
+    }
+
+    var label: String {
+        switch self {
+        case .waiting: "Speech model not ready"
+        case .loading: "Loading the speech model"
+        case .ready: "Speech model ready"
+        }
     }
 }

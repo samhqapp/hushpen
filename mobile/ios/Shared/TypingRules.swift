@@ -23,9 +23,6 @@ struct ShiftKey: Equatable, Sendable {
         lastTap = now
     }
 
-    /// The Caps Lock key of an iPad.
-    mutating func toggleLock() { state = state == .locked ? .off : .locked }
-
     /// A letter is out. Only one was asked for, unless the lock is on.
     mutating func typed() { if state == .once { state = .off } }
 

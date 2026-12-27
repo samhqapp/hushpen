@@ -48,6 +48,8 @@ final class AppTests: XCTestCase {
     }
 
     func testFailedModelSelectionPreservesSavedChoice() async {
+        await repository.prepareSpeech()
+        XCTAssertFalse(repository.speechPrepared)
         do {
             try await repository.selectModel(id: "parakeet-v3-q4_k")
             XCTFail("A missing model must not become selected.")
@@ -102,6 +104,16 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(dictation.state, "idle")
         XCTAssertEqual(try store.current()?.state, .failed)
         XCTAssertEqual(try store.current()?.message, "Download a speech model in Hushpen.")
+    }
+
+    func testKeyboardOnlyGetsNamedSnippetsAndForgetsDeletedOnes() throws {
+        _ = try repository.words.add(phrase: "Hushpen", heardAs: "hush pen")
+        let entry = try repository.words.add(phrase: "Kind regards", heardAs: "Snippet signature")
+        try repository.shareSnippets(root: folder)
+        XCTAssertEqual(KeyboardSnippet.read(root: folder), [KeyboardSnippet(id: entry.id, name: "signature", text: "Kind regards")])
+        try repository.words.delete(id: entry.id)
+        try repository.shareSnippets(root: folder)
+        XCTAssertTrue(KeyboardSnippet.read(root: folder).isEmpty)
     }
 
     func testPhoneHistoryKeepsSearchesPrunesAndClearsOnThePhone() async throws {

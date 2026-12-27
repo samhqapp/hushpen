@@ -16,8 +16,8 @@ final class KeyboardLayoutTests: XCTestCase {
         Screen(name: "iPad mini", width: 744, landscape: false, pad: true, board: .pad),
         Screen(name: "iPad 11", width: 834, landscape: false, pad: true, board: .pad),
         Screen(name: "iPad 11 on its side", width: 1194, landscape: true, pad: true, board: .padWide),
-        Screen(name: "iPad 13", width: 1032, landscape: false, pad: true, board: .padFull),
-        Screen(name: "iPad 13 on its side", width: 1376, landscape: true, pad: true, board: .padFull),
+        Screen(name: "iPad 13", width: 1032, landscape: false, pad: true, board: .pad),
+        Screen(name: "iPad 13 on its side", width: 1376, landscape: true, pad: true, board: .padWide),
     ]
 
     private func metrics(_ screen: Screen) -> KeyMetrics { .of(width: screen.width, landscape: screen.landscape, pad: screen.pad) }
@@ -145,25 +145,30 @@ final class KeyboardLayoutTests: XCTestCase {
         XCTAssertEqual(bottom(.url), [.symbols, .emoji, .character("."), .character("/"), .character(".com"), .enter])
     }
 
-    func testTheIPadHasItsOwnKeysAndSigns() throws {
+    func testTheIPadKeepsPullDownSigns() {
         let caps = KeyboardLayout.caps(.of(width: 834, landscape: false, pad: true), width: 834)
-        let keys = Set(caps.map(\.key))
-        for key in [KeyID.tab, .capsLock, .dismiss, .dictate, .emoji] { XCTAssertTrue(keys.contains(key), "\(key)") }
-        XCTAssertEqual(caps.filter { $0.key == .shift }.count, 2)
-        XCTAssertEqual(caps.filter { $0.key == .symbols }.count, 2)
-        for (letter, sign) in ["q": "1", "p": "0", "a": "@", "l": "\"", "z": "%", ",": "!", ".": "?"] {
+        XCTAssertEqual(caps.compactMap(\.sign).count, 26)
+        for (letter, sign) in ["q": "1", "p": "0", "a": "@", "l": "\"", "z": "%"] {
             XCTAssertEqual(caps.first { $0.key == .character(letter) }?.sign, sign)
         }
         XCTAssertFalse(KeyMetrics.of(width: 834, landscape: false, pad: true).showsCallouts)
     }
 
-    func testTheLargeIPadHasARowOfNumbersThatShiftTurnsIntoSigns() throws {
-        let caps = KeyboardLayout.caps(.of(width: 1376, landscape: true, pad: true), width: 1376)
-        let one = try XCTUnwrap(caps.first { $0.key == .character("1") })
-        XCTAssertEqual(one.cell.minY, 0)
-        XCTAssertEqual(one.sign, "!")
-        XCTAssertTrue(one.shifts)
-        XCTAssertFalse(try XCTUnwrap(caps.first { $0.key == .character("q") }).shifts)
+    func testEveryIPadMatchesTheFourPhoneRows() {
+        let phone = KeyMetrics.of(width: 402, landscape: false, pad: false)
+        for screen in screens where screen.pad {
+            for page in [KeyPage.letters, .numbers, .more] {
+                for field in [KeyField.text, .email, .url, .web] {
+                    for globe in [false, true] {
+                        func rows(_ m: KeyMetrics, _ width: CGFloat) -> [[KeyID]] {
+                            let caps = KeyboardLayout.caps(m, width: width, page: page, field: field, globe: globe)
+                            return (0..<m.rows).map { row in caps.filter { $0.cell.minY == CGFloat(row) * m.row }.map(\.key) }
+                        }
+                        XCTAssertEqual(rows(metrics(screen), screen.width), rows(phone, 402), screen.name)
+                    }
+                }
+            }
+        }
     }
 
     func testTheNotchMovesTheKeysOfAnIPhoneOnItsSide() {
@@ -186,6 +191,8 @@ final class KeyboardLayoutTests: XCTestCase {
         XCTAssertTrue(KeyboardLayout.choices(for: "s", upper: true).contains("ẞ"))
         XCTAssertEqual(KeyboardLayout.choices(for: "x", upper: false), [])
         XCTAssertEqual(KeyboardLayout.shown(".com", upper: true), ".com")
+        XCTAssertTrue(KeyboardLayout.choices(for: ".com", upper: false).contains(".org"))
+        XCTAssertTrue(KeyboardLayout.choices(for: "?", upper: false).contains("¿"))
     }
 
     func testTheAccentsStayInsideTheKeyboardAndOverTheirKey() throws {

@@ -100,6 +100,7 @@ final class KeyboardController: UIInputViewController {
         ])
         host.didMove(toParent: self)
         dictionary.readReplacements(from: self)
+        dictionary.language = model.language
     }
 
     /// iOS keeps the old height of an open keyboard until the view around it lays out again.
@@ -260,6 +261,7 @@ final class KeyboardController: UIInputViewController {
 
     override func textDidChange(_ textInput: (any UITextInput)?) {
         super.textDidChange(textInput)
+        guard model.keys.trackpad == nil else { return }
         model.hasSelection = textDocumentProxy.selectedText?.isEmpty == false
         contextEvents += 1
         dropStaleHistory()
@@ -270,6 +272,7 @@ final class KeyboardController: UIInputViewController {
 
     override func selectionDidChange(_ textInput: (any UITextInput)?) {
         super.selectionDidChange(textInput)
+        guard model.keys.trackpad == nil else { return }
         model.hasSelection = textDocumentProxy.selectedText?.isEmpty == false
         contextEvents += 1
         dropStaleHistory()
@@ -346,6 +349,7 @@ final class KeyboardController: UIInputViewController {
     private func forgetMicrophone() {
         guard var speech = SpeechStatus.read() else { return }
         speech.readyUntil = nil
+        speech.model = .idle
         speech.write()
         model.speech = speech
     }
@@ -356,7 +360,8 @@ final class KeyboardController: UIInputViewController {
         shareStatus()
         model.fullAccess = hasFullAccess
         model.readSettings()
-        let speech = SpeechStatus.read()
+        var speech = SpeechStatus.read()
+        if speech?.model == .ready, speech?.loaded() != true { speech?.model = .idle }
         if model.speech != speech { model.speech = speech }
         guard hasFullAccess else {
             watching.cancel()
@@ -588,7 +593,21 @@ final class KeyboardController: UIInputViewController {
         typed()
     }
 
-    func enter() { type("\n") }
+    func enter() {
+        if model.returnKey.enabled { type("\n") }
+    }
+
+    func insertVerbatim(_ text: String) {
+        guard visible, hostActive, hasFullAccess, !text.isEmpty, textDocumentProxy.isSecureTextEntry != true else { return }
+        let replaced = textDocumentProxy.selectedText ?? ""
+        textDocumentProxy.insertText(text)
+        record(added: text, removed: replaced, joining: false)
+        spacedAt = 0
+        ownSpace = false
+        corrected = nil
+        typed()
+        model.open(.keys)
+    }
 
     func backspace() {
         let proxy = textDocumentProxy
@@ -609,6 +628,7 @@ final class KeyboardController: UIInputViewController {
     }
 
     func deleteWord() {
+        if textDocumentProxy.selectedText?.isEmpty == false { return backspace() }
         let before = textDocumentProxy.documentContextBeforeInput ?? ""
         let count = TypingRules.wordLength(before: before)
         for _ in 0..<count { textDocumentProxy.deleteBackward() }
@@ -630,8 +650,24 @@ final class KeyboardController: UIInputViewController {
         followText()
     }
 
+    func trackpad(_ on: Bool) {
+        if on {
+            tick()
+            suggesting?.cancel()
+            refreshing?.cancel()
+        } else if visible && hostActive {
+            followed = nil
+            model.hasSelection = textDocumentProxy.selectedText?.isEmpty == false
+            dropStaleHistory()
+            readField()
+            followText()
+            refreshSoon()
+        }
+    }
+
     func moveCursor(_ steps: Int) {
         ownSpace = false
+        spacedAt = 0
         corrected = nil
         let text = steps < 0 ? textDocumentProxy.documentContextBeforeInput : textDocumentProxy.documentContextAfterInput
         textDocumentProxy.adjustTextPosition(byCharacterOffset: TypingRules.offset(steps, through: text))
@@ -665,6 +701,12 @@ final class KeyboardController: UIInputViewController {
 
     private var checksWords: Bool {
         model.field == .text && textDocumentProxy.autocorrectionType != .no && textDocumentProxy.isSecureTextEntry != true
+    }
+
+    func refreshWords() {
+        dictionary.language = model.language
+        followed = nil
+        followText()
     }
 
     private func correction(before: String?) -> (typed: String, fixed: String)? {
@@ -728,6 +770,7 @@ final class KeyboardController: UIInputViewController {
     /// moved the cursor or the field changed, the history is stale and goes.
     private func apply(removing: String, inserting: String, take: () -> Void) {
         guard historyValid,
+              textDocumentProxy.selectedText?.isEmpty != false,
               removing.isEmpty || textDocumentProxy.documentContextBeforeInput?.hasSuffix(removing) == true else {
             history.clear()
             publishHistory()

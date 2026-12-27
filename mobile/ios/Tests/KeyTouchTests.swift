@@ -104,14 +104,66 @@ final class KeyTouchTests: XCTestCase {
     func testAHeldSpaceBarMovesTheCursorAndTypesNoSpace() async throws {
         let (keys, box) = board()
         let space = center(.space, in: keys)
-        keys.down(1, at: space)
-        try await Task.sleep(for: .seconds(0.3))
+        keys.holdDelay = 0.4
+        XCTAssertTrue((0.12...0.15).contains(KeyTracker.spaceDelay))
+        keys.down(1, at: space, time: 0)
+        try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(keys.trackpad, 1)
-        keys.move(1, to: CGPoint(x: space.x + KeyTracker.cursorStep * 3 + 1, y: space.y - 40))
-        keys.move(1, to: CGPoint(x: space.x + KeyTracker.cursorStep + 1, y: space.y))
-        keys.up(1, at: CGPoint(x: space.x + KeyTracker.cursorStep + 1, y: space.y))
-        XCTAssertEqual(box.events, [.trackpad(true), .move(3), .move(-1), .trackpad(false)].map { $0 }, "\(box.events)")
+        keys.move(1, to: CGPoint(x: space.x + KeyTracker.cursorStep * 3 + 1, y: space.y), time: 0.3)
+        keys.up(1, at: CGPoint(x: space.x + KeyTracker.cursorStep + 1, y: space.y), time: 0.5)
+        XCTAssertEqual(box.events, [.trackpad(true), .move(3), .move(-2), .trackpad(false)])
         XCTAssertNil(keys.trackpad)
+    }
+
+    func testDragActivatesBeforeHoldAndConsumesEvenTheLastSample() {
+        let (keys, box) = board()
+        let p = center(.space, in: keys)
+        keys.down(1, at: p, time: 0)
+        keys.move(1, to: CGPoint(x: p.x + 7, y: p.y), time: 0.08)
+        XCTAssertEqual(box.events, [.trackpad(true)])
+        keys.down(2, at: center(letter("h"), in: keys))
+        keys.up(1, at: p, time: 0.16)
+        keys.up(2, at: p)
+        XCTAssertEqual(box.events, [.trackpad(true), .trackpad(false)])
+        keys.down(3, at: p, time: 1)
+        keys.up(3, at: CGPoint(x: p.x - 30, y: p.y), time: 1.02)
+        XCTAssertEqual(box.events.suffix(3), [.trackpad(true), .move(-12), .trackpad(false)])
+        keys.down(4, at: p)
+        keys.up(4, at: CGPoint(x: p.x + 4, y: p.y))
+        XCTAssertEqual(box.events.filter { $0 == .press(.space) }.count, 1)
+    }
+
+    func testSwipeSpeedScalesTravelAndFractionalMovesReverseCleanly() {
+        for (duration, steps) in [(0.4, 4), (0.06, 7), (0.02, 12)] {
+            let (keys, box) = board()
+            let p = center(.space, in: keys)
+            keys.down(1, at: p, time: 0)
+            keys.up(1, at: CGPoint(x: p.x + 30, y: p.y), time: duration)
+            XCTAssertEqual(box.events, [.trackpad(true), .move(steps), .trackpad(false)])
+        }
+        let (keys, box) = board()
+        let p = center(.space, in: keys)
+        keys.down(1, at: p, time: 0)
+        for i in 1...58 {
+            keys.move(1, to: CGPoint(x: p.x + CGFloat(i) / 4, y: p.y), time: Double(i) / 100)
+        }
+        XCTAssertEqual(box.events, [.trackpad(true), .move(1)])
+        keys.move(1, to: CGPoint(x: p.x + 7, y: p.y), time: 0.7)
+        keys.cancel(1)
+        XCTAssertEqual(box.events, [.trackpad(true), .move(1), .move(-1), .trackpad(false)])
+    }
+
+    func testVerticalTravelMovesLinesAndCancellationResetsTheNextTouch() {
+        let (keys, box) = board(834, pad: true)
+        let p = center(.space, in: keys)
+        keys.lineStride = 65
+        keys.down(1, at: p)
+        keys.move(1, to: CGPoint(x: p.x, y: p.y - 30))
+        keys.move(1, to: p)
+        keys.cancelAll()
+        keys.down(2, at: p)
+        keys.up(2, at: p)
+        XCTAssertEqual(box.events, [.trackpad(true), .move(-65), .move(65), .trackpad(false), .press(.space)])
     }
 
     func testShiftAndNumbersActAtOnceAndSlideOnToAKey() {
@@ -168,16 +220,12 @@ final class KeyTouchTests: XCTestCase {
 
     /// The keys press and release at once, as Apple's do. Only the letters fade when the space bar becomes a trackpad.
     func testKeyViewsHaveNoAnimationModifiers() throws {
-        let source = try String(contentsOf: sourceFile("Keyboard/KeysView.swift"), encoding: .utf8)
+        let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "KeysView", withExtension: "swift"))
+        let source = try String(contentsOf: file, encoding: .utf8)
         let section = try XCTUnwrap(source.components(separatedBy: "// MARK: - Keys").last?.components(separatedBy: "// MARK: - Trackpad").first)
         for banned in [".animation(", "withAnimation", ".opacity(", ".scaleEffect(", ".transition(", "Animation", ".blur("] {
             XCTAssertFalse(section.contains(banned), "Keys section uses \(banned)")
         }
         XCTAssertTrue(section.contains("$0.animation = nil"), "the key area must strip inherited animations")
     }
-}
-
-/// A file of `mobile/ios`, for the tests that read the project itself.
-func sourceFile(_ path: String, from test: String = #filePath) -> URL {
-    URL(fileURLWithPath: test).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent(path)
 }

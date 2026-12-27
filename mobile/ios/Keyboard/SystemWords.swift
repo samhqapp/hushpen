@@ -4,7 +4,8 @@ import UIKit
 @MainActor
 final class SystemWords: WordSource {
     private let checker = UITextChecker()
-    private let language = "en_US"
+    var language = "en_US"
+    var usesEnglish: Bool { language.hasPrefix("en") }
     private var replacements: [String: String] = [:]
     /// Names from Contacts are right as they are.
     private var names: Set<String> = []

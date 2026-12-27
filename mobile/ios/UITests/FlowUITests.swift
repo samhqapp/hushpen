@@ -120,6 +120,17 @@ final class FlowUITests: XCTestCase {
         expect(editor.textFields["editor.first"], "1e")
     }
 
+    func testSpaceDragMovesBeforeTextWithoutInsertingASpace() {
+        openEditor()
+        let field = editor.textFields["editor.first"]
+        for key in ["h", "i"] { element("keyboard.key.\(key)", in: editor).tap() }
+        expect(field, "Hi")
+        let space = element("keyboard.space", in: editor).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        space.press(forDuration: 0.05, thenDragTo: space.withOffset(CGVector(dx: -50, dy: 0)))
+        element("keyboard.key.a", in: editor).tap()
+        expect(field, "AHi")
+    }
+
     func testUndoAndRedoButtonsStepTypedText() {
         editor.launch()
         let field = editor.textFields["editor.first"]
@@ -151,8 +162,7 @@ final class FlowUITests: XCTestCase {
         let field = editor.textFields["editor.first"]
         let q = element("keyboard.key.q", in: editor).frame, a = element("keyboard.key.a", in: editor).frame
         var gaps = [CGPoint(x: a.midX, y: (q.maxY + a.minY) / 2)]
-        // An iPad has the caps lock key beside the A.
-        if UIDevice.current.userInterfaceIdiom == .phone { gaps.append(CGPoint(x: a.minX / 3, y: a.midY)) }
+        gaps.append(CGPoint(x: a.minX / 3, y: a.midY))
         for (index, point) in gaps.enumerated() {
             editor.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x, dy: point.y)).tap()
             let typed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in (field.value as? String)?.count == index + 1 }, object: nil)
@@ -429,14 +439,18 @@ final class FlowUITests: XCTestCase {
 
     func testKeyboardStopsBackgroundFlowWithoutOpeningTheApp() {
         openEditor()
+        XCTAssertEqual(element("keyboard.mic", in: editor).value as? String, "Speech model not ready")
         startFromKeyboard()
         editor.activate()
         useKeyboard()
         let finish = element("keyboard.finish", in: editor)
         XCTAssertTrue(finish.waitForExistence(timeout: 10))
+        expectation(for: NSPredicate(format: "value == %@", "Speech model ready"), evaluatedWith: finish)
+        waitForExpectations(timeout: 30)
         attach(editor, name: "Listening", keep: true)
         finish.tap()
         waitForInsertion(in: editor.textFields["editor.first"])
+        XCTAssertEqual(element("keyboard.mic", in: editor).value as? String, "Speech model not ready")
     }
 
     func testStopOnHomeTurnsTheWaitingMicrophoneOff() {

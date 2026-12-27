@@ -19,13 +19,10 @@ struct KeysView: View {
                     key(cap, pressed: pressed.contains(cap.id))
                 }
                 KeyTouchLayer(tracker: model.keys, caps: caps, bar: model.metrics.bar + model.resultsHeight).accessibilityHidden(true)
-                // These two need the touch events of iOS itself, so they lie over the touch layer.
-                ForEach(caps.filter { $0.key == .globe || $0.key == .dictate }) { cap in
-                    Group {
-                        if cap.key == .globe { GlobeTouch(controller: model.controller) } else { VoiceKey(model: model) }
-                    }
-                    .frame(width: cap.cell.width, height: cap.cell.height)
-                    .offset(x: cap.cell.minX, y: cap.cell.minY)
+                if let cap = caps.first(where: { $0.key == .globe }) {
+                    GlobeTouch(controller: model.controller)
+                        .frame(width: cap.cell.width, height: cap.cell.height)
+                        .offset(x: cap.cell.minX, y: cap.cell.minY)
                 }
                 Popups(model: model, width: proxy.size.width)
             }
@@ -39,7 +36,7 @@ struct KeysView: View {
         let press = model.keys.presses.values.first { $0.current.id == cap.id && !$0.spent }
         return KeyView(
             cap: cap, metrics: model.metrics, text: model.text(of: cap), pressed: pressed, pull: press?.pull ?? 0,
-            ghost: model.keys.trackpad != nil, shift: cap.key == .shift || cap.key == .capsLock ? model.shift.state : .off,
+            ghost: model.keys.trackpad != nil, shift: cap.key == .shift ? model.shift.state : .off,
             page: model.page, enter: cap.key == .enter ? (model.query == nil ? model.returnKey : ReturnKey(.search)) : nil
         )
         .equatable()
@@ -52,7 +49,20 @@ struct KeysView: View {
             model.keyFeedback(for: cap.key)
             model.press(cap.key)
         }
-        .accessibilityHidden(cap.key == .globe || cap.key == .dictate)
+        .accessibilityActions {
+            if let sign = cap.sign { Button(sign) { model.type(sign) } }
+            if let character = cap.key.character {
+                ForEach(KeyboardLayout.choices(for: character, upper: model.shift.isOn), id: \.self) { item in
+                    if item != model.text(of: cap) { Button(item) { model.type(item) } }
+                }
+            }
+            if cap.key == .space && model.query == nil {
+                Button("Move left") { model.controller?.moveCursor(-1) }
+                Button("Move right") { model.controller?.moveCursor(1) }
+            }
+        }
+        .disabled(cap.key == .enter && model.query == nil && !model.returnKey.enabled)
+        .accessibilityHidden(cap.key == .globe)
         .offset(x: cap.face.minX, y: cap.face.minY)
     }
 
@@ -60,19 +70,13 @@ struct KeysView: View {
         switch cap.key {
         case .character: model.text(of: cap)
         case .space: "space"
-        case .enter: model.returnKey.label
+        case .enter: model.query == nil ? model.returnKey.label : "Search"
         case .backspace: "Delete"
         case .shift: model.shift.state == .locked ? "Caps Lock on" : "Shift"
-        case .capsLock: "Caps Lock"
         case .symbols: model.page == .letters ? "Numbers" : "Letters"
         case .more: model.page == .more ? "Numbers" : "Symbols"
         case .emoji: "Emoji"
         case .globe: "Next keyboard"
-        case .dictate: "Dictate"
-        case .tab: "Tab"
-        case .undo: "Undo"
-        case .redo: "Redo"
-        case .dismiss: "Hide keyboard"
         }
     }
 }
@@ -101,11 +105,6 @@ private struct KeyView: View, Equatable {
             if let sign = cap.sign { signed(sign) } else {
                 Text(text).font(.system(size: size(of: text)))
             }
-        } else if let corner = cap.corner {
-            symbol
-                .padding(.horizontal, metrics.corner.width)
-                .padding(.vertical, metrics.corner.height)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: corner == .left ? .bottomLeading : .bottomTrailing)
         } else {
             symbol
         }
@@ -114,14 +113,13 @@ private struct KeyView: View, Equatable {
     /// An iPad key with a second sign. Pulled down, the sign grows and takes the place of the letter.
     private func signed(_ sign: String) -> some View {
         let up = metrics.board == .padWide ? metrics.row * 0.17 : metrics.row * 0.16
-        let equal = !(cap.key.character?.first?.isLetter ?? true)
         return ZStack {
             Text(sign)
                 .font(.system(size: metrics.hint + (metrics.letter - metrics.hint) * pull))
-                .foregroundStyle(pull > 0.5 || (equal && metrics.board != .padFull) ? Palette.label : Palette.sign)
+                .foregroundStyle(pull > 0.5 ? Palette.label : Palette.sign)
                 .offset(y: -up * (1 - pull))
             if pull < 0.5 {
-                Text(cap.shifts ? cap.key.character ?? "" : text)
+                Text(text)
                     .font(.system(size: size(of: text) * (1 - pull * 0.6)))
                     .offset(y: up * (0.75 + pull))
             }
@@ -130,7 +128,6 @@ private struct KeyView: View, Equatable {
 
     private func size(of text: String) -> CGFloat {
         if text.count > 1 { return metrics.word }
-        if cap.shifts { return metrics.symbol }
         return text.first?.isLetter == true ? metrics.letter : metrics.symbol
     }
 
@@ -139,16 +136,10 @@ private struct KeyView: View, Equatable {
         case .enter: icon(enter?.symbol ?? "return")
         case .backspace: icon(pressed ? "delete.left.fill" : "delete.left")
         case .shift: icon(shift == .locked ? "capslock.fill" : shift == .once ? "shift.fill" : "shift")
-        case .capsLock: icon(shift == .locked ? "capslock.fill" : "capslock")
-        case .symbols: word(page == .letters ? (metrics.isPad ? ".?123" : "123") : "ABC")
+        case .symbols: word(page == .letters ? "123" : "ABC")
         case .more: word(page == .more ? "123" : "#+=")
         case .emoji: icon("face.smiling")
         case .globe: icon("globe")
-        case .dictate: icon("mic")
-        case .tab: icon("arrow.right.to.line")
-        case .undo: icon("arrow.uturn.backward")
-        case .redo: icon("arrow.uturn.forward")
-        case .dismiss: icon("keyboard.chevron.compact.down")
         // Apple leaves its space bar empty.
         case .space, .character: EmptyView()
         }
@@ -206,20 +197,24 @@ private final class KeyTouchView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        // UITextDocumentProxy exposes offsets but no line geometry.
+        tracker.lineStride = max(1, Int(bounds.width / 10))
         tracker.board = CGRect(x: 2, y: 2 - bar, width: bounds.width - 4, height: bounds.height + bar)
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         // iOS can report two fingers at once in any order. The one that landed first types first.
-        for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) { tracker.down(token(touch), at: touch.location(in: self)) }
+        for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
+            tracker.down(token(touch), at: touch.location(in: self), time: touch.timestamp)
+        }
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        for touch in touches { tracker.move(token(touch), to: touch.location(in: self)) }
+        for touch in touches { tracker.move(token(touch), to: touch.location(in: self), time: touch.timestamp) }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        for touch in touches { tracker.up(token(touch), at: touch.location(in: self)) }
+        for touch in touches { tracker.up(token(touch), at: touch.location(in: self), time: touch.timestamp) }
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -319,11 +314,12 @@ private struct AccentRow: View {
 /// The letters leave the keys while the space bar moves the cursor, and come back after it.
 private struct GhostFade<Content: View>: View {
     let hidden: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewBuilder let content: Content
 
     var body: some View {
         content
             .opacity(hidden ? 0 : 1)
-            .animation(.easeOut(duration: 0.16), value: hidden)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: hidden)
     }
 }
