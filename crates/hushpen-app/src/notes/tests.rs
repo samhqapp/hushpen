@@ -178,18 +178,27 @@ fn a_note_is_ticked_renamed_copied_and_deleted_with_an_undo(cx: &mut TestAppCont
     let page = open(cx);
     let id = page.add(cx, Kind::Todo, "buy milk and call Ana", 1_000);
     let stored = |page: &Page| note::get(&page.rig.storage.database, &id).unwrap();
+    let revision = |cx: &mut TestAppContext| {
+        page.rig
+            .controller
+            .read_with(cx, |controller, _| controller.notes_revision())
+    };
+    let start = revision(cx);
     page.click(cx, "notes.row.0");
     assert!(page.present(cx, "notes.detail"));
     page.click(cx, "notes.tick.0");
     assert!(stored(&page).unwrap().items[0].done);
+    assert_eq!(revision(cx), start + 1);
     page.click(cx, "notes.tick.0");
     assert!(!stored(&page).unwrap().items[0].done);
+    assert_eq!(revision(cx), start + 2);
 
     page.click(cx, "notes.name");
     page.press(cx, "end");
     page.type_text(cx, " today");
     page.press(cx, "enter");
     assert!(stored(&page).unwrap().title.ends_with(" today"));
+    assert_eq!(revision(cx), start + 3);
 
     page.click(cx, "notes.copy");
     let copied = crate::controller::testkit::clipboard(cx).unwrap();
@@ -198,9 +207,11 @@ fn a_note_is_ticked_renamed_copied_and_deleted_with_an_undo(cx: &mut TestAppCont
     page.click(cx, "notes.delete");
     assert!(stored(&page).is_none());
     assert!(page.present(cx, "notes.list") && page.present(cx, "notes.undo"));
+    assert_eq!(revision(cx), start + 4);
     page.click(cx, "notes.undo");
     assert!(stored(&page).unwrap().title.ends_with(" today"));
     assert!(!page.present(cx, "notes.undo"));
+    assert_eq!(revision(cx), start + 5);
     assert_eq!(page.message(cx), None);
 }
 
@@ -234,6 +245,28 @@ fn a_generated_title_refreshes_an_open_meeting_without_erasing_edits(cx: &mut Te
     meeting::rename(&page.rig.storage.database, &id, "New title").unwrap();
     page.changed(cx);
     assert_eq!(title(cx), edited);
+}
+
+#[gpui_kit::test]
+fn a_synced_title_refreshes_an_open_note_without_erasing_edits(cx: &mut TestAppContext) {
+    let page = open(cx);
+    let id = page.add(cx, Kind::Note, "The lift is broken.", 1_000);
+    page.click(cx, "notes.row.0");
+    let input = page
+        .notes
+        .read_with(cx, |notes, _| notes.title_input().clone());
+    let title = |cx: &mut TestAppContext| input.read_with(cx, |input, _| input.value().to_string());
+    let db = &page.rig.storage.database;
+    note::rename(db, &id, "Title from phone", 2_000).unwrap();
+    page.changed(cx);
+    assert_eq!(title(cx), "Title from phone");
+
+    page.click(cx, "notes.name");
+    page.press(cx, "end");
+    page.type_text(cx, " with local edit");
+    note::rename(db, &id, "Another title from phone", 3_000).unwrap();
+    page.changed(cx);
+    assert_eq!(title(cx), "Title from phone with local edit");
 }
 
 #[gpui_kit::test]
