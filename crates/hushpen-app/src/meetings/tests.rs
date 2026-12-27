@@ -53,7 +53,8 @@ impl Fixture {
     }
 
     fn answer(&self, cx: &mut TestAppContext, yes: bool) {
-        self.meetings.update(cx, |me, cx| me.answer(yes, cx));
+        let shown = self.ask(cx).expect("a prompt to answer");
+        self.meetings.update(cx, |me, cx| me.answer(shown, yes, cx));
         settle(cx, &self.rig);
     }
 
@@ -94,6 +95,93 @@ fn changing_detection_with_an_offer_open_respects_the_new_settings(cx: &mut Test
     fixture.pass(cx, 10, &calls);
     assert_eq!(fixture.ask(cx), None);
     assert!(fixture.world.lock().unwrap().asked.is_empty());
+}
+
+#[gpui_kit::test]
+fn a_pending_offer_checks_settings_before_the_next_probe(cx: &mut TestAppContext) {
+    for (key, value) in [
+        (MODE_SETTING, json!("off")),
+        (IGNORED_SETTING, json!({"zoom": true})),
+    ] {
+        for tray in [false, true] {
+            let fixture = Fixture::new(cx);
+            fixture.pass(cx, 6, &zoom());
+            assert_eq!(fixture.ask(cx), Some(Ask::Record(Call::Zoom)));
+            fixture.set(key, value.clone());
+            if tray {
+                fixture.meetings.update(cx, |me, cx| me.toggle(cx));
+            } else {
+                fixture.answer(cx, true);
+            }
+            assert_eq!(fixture.ask(cx), None);
+            assert_eq!(fixture.meetings.read_with(cx, |me, _| me.open_call()), None);
+            assert!(fixture.list().is_empty());
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_second_click_on_record_cannot_stop_a_call(cx: &mut TestAppContext) {
+    let fixture = Fixture::new(cx);
+    fixture.pass(cx, 6, &zoom());
+    let offer = fixture.ask(cx).unwrap();
+    fixture.answer(cx, true);
+    fixture
+        .meetings
+        .update(cx, |me, cx| me.answer(offer, true, cx));
+    let stop = fixture.ask(cx).unwrap();
+    assert!(matches!(stop, Ask::Recording { .. }));
+    fixture.pass(cx, 8, &zoom());
+    fixture
+        .meetings
+        .update(cx, |me, cx| me.answer(stop, true, cx));
+    assert_eq!(fixture.ask(cx), None);
+}
+
+#[gpui_kit::test]
+fn restarting_during_open_keeps_the_first_recording(cx: &mut TestAppContext) {
+    let fixture = Fixture::new(cx);
+    fixture.meetings.update(cx, |me, cx| {
+        me.toggle(cx);
+        me.toggle(cx);
+        me.toggle(cx);
+    });
+    settle(cx, &fixture.rig);
+    assert_eq!(fixture.ask(cx), None);
+    assert_eq!(fixture.list().len(), 1);
+    assert_eq!(fixture.list()[0].state, State::Ready);
+    fixture.meetings.update(cx, |me, cx| me.toggle(cx));
+    settle(cx, &fixture.rig);
+    assert!(matches!(fixture.ask(cx), Some(Ask::Recording { .. })));
+}
+
+#[gpui_kit::test]
+fn automatic_recording_waits_for_a_manual_retry_after_a_data_move(cx: &mut TestAppContext) {
+    let fixture = Fixture::new(cx);
+    fixture.set(MODE_SETTING, json!("auto"));
+    fixture.rig.storage.moving.set(true);
+    fixture.pass(cx, 10, &zoom());
+    assert!(fixture.list().is_empty());
+    assert_eq!(fixture.ask(cx), None);
+    fixture.rig.storage.moving.set(false);
+    fixture.meetings.update(cx, |me, cx| me.toggle(cx));
+    settle(cx, &fixture.rig);
+    assert_eq!(fixture.world.lock().unwrap().asked, [Some(42)]);
+}
+
+#[gpui_kit::test]
+fn rejoining_within_the_stop_prompt_keeps_one_recording(cx: &mut TestAppContext) {
+    let fixture = Fixture::new(cx);
+    fixture.pass(cx, 6, &zoom());
+    fixture.answer(cx, true);
+    fixture.pass(cx, 16, &Snapshot::default());
+    assert_eq!(fixture.ask(cx), Some(Ask::StillRecording));
+    fixture.pass(cx, 35, &zoom());
+    assert!(matches!(fixture.ask(cx), Some(Ask::Recording { .. })));
+    assert_eq!(fixture.world.lock().unwrap().asked, [Some(42)]);
+    fixture.pass(cx, 46, &Snapshot::default());
+    assert_eq!(fixture.ask(cx), None);
+    assert_eq!(fixture.list()[0].state, State::Ready);
 }
 
 #[gpui_kit::test]
@@ -331,6 +419,24 @@ fn an_offer_waits_for_the_end_of_a_dictation(cx: &mut TestAppContext) {
     send_at(cx, &fixture.rig, now, AppEvent::Esc).unwrap();
     fixture.pass(cx, 10, &zoom());
     assert_eq!(fixture.ask(cx), Some(Ask::Record(Call::Zoom)));
+}
+
+#[gpui_kit::test]
+fn a_late_open_failure_clears_the_hangup_prompt(cx: &mut TestAppContext) {
+    let fixture = Fixture::new(cx);
+    fixture.pass(cx, 6, &zoom());
+    fixture.meetings.update(cx, |me, cx| me.toggle(cx));
+    let open = fixture.rig.work.borrow_mut().pop_front().unwrap();
+    fixture.pass(cx, 16, &Snapshot::default());
+    assert_eq!(fixture.ask(cx), Some(Ask::StillRecording));
+    fixture.world.lock().unwrap().refuse = true;
+    open();
+    settle(cx, &fixture.rig);
+    assert!(fixture.list().is_empty());
+    fixture.world.lock().unwrap().refuse = false;
+    fixture.meetings.update(cx, |me, cx| me.toggle(cx));
+    settle(cx, &fixture.rig);
+    assert!(matches!(fixture.ask(cx), Some(Ask::Recording { .. })));
 }
 
 #[gpui_kit::test]

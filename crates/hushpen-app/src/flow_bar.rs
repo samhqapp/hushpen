@@ -722,7 +722,7 @@ impl FlowBar {
             }
             Ask::Record(_) | Ask::Recording { .. } | Ask::StillRecording => {
                 if let Some(meetings) = &self.meetings {
-                    meetings.update(cx, |meetings, cx| meetings.answer(yes, cx));
+                    meetings.update(cx, |meetings, cx| meetings.answer(ask, yes, cx));
                 }
                 Ok(())
             }
