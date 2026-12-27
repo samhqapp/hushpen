@@ -16,6 +16,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ToolDragTest {
+    @Test fun undoAndRedoWorkForTypedTextAndExistingToolbarChoicesSurvive() {
+        val typing = KeyboardState(changed = true)
+        assertTrue(Undo.enabled(typing))
+        assertFalse(ToolbarItem.Redo.enabled(typing))
+        assertTrue(ToolbarItem.Redo.enabled(typing.copy(undone = true)))
+        assertEquals(listOf(Undo, Language), KeyboardPrefs.decodePins("Undo,Language"))
+        assertTrue(ToolbarItem.Redo in KeyboardPrefs.DefaultPins)
+    }
+
     private val pins = listOf(Clipboard, Undo, Language)
     private val first = PointerId(1)
     private val second = PointerId(2)

@@ -12,7 +12,7 @@ enum class HapticStrength { Light, Medium, Strong }
 enum class MicMode { TapAndHold, TapOnly, HoldOnly }
 enum class OneHanded { Off, Left, Right }
 enum class KeyLayout { Qwerty, Qwertz, Azerty }
-enum class ToolbarItem { Clipboard, Undo, Presets, Language, PasteLast, ReadAloud, Edit, KeyboardPicker }
+enum class ToolbarItem { Clipboard, Undo, Redo, Presets, Language, PasteLast, ReadAloud, Edit, KeyboardPicker }
 
 @Immutable
 data class KeyboardPrefs(
@@ -118,7 +118,7 @@ data class KeyboardPrefs(
         val ClipCountChoices = listOf(50, 100, 200, 500)
         val ClipAgeChoices = listOf(1, 7, 30, 90, 0)
         val GainChoices = listOf(50, 75, 100, 150, 200, 300)
-        val DefaultPins = listOf(ToolbarItem.Clipboard, ToolbarItem.Undo, ToolbarItem.Presets, ToolbarItem.Language)
+        val DefaultPins = listOf(ToolbarItem.Clipboard, ToolbarItem.Undo, ToolbarItem.Redo, ToolbarItem.Presets, ToolbarItem.Language)
 
         fun encodePins(pins: List<ToolbarItem>) = pins.joinToString(",") { it.name }
 
@@ -248,9 +248,6 @@ internal interface KeyModel {
 @Immutable
 data class OtherKeyboard(val id: String, val name: String)
 
-/** The keys that only an iPad keyboard has. */
-enum class PadKey { Tab, Undo, Redo, Hide }
-
 class KeyboardActions(
     val type: (String) -> Boolean,
     val space: () -> Unit,
@@ -265,7 +262,8 @@ class KeyboardActions(
     /** Both leave the keyboard: every keyboard setting, and Hushpen itself for what only the app can fix. */
     val openSettings: () -> Unit,
     val openApp: () -> Unit,
-    val pad: (PadKey) -> Unit = {},
+    val hide: () -> Unit = {},
+    val redo: () -> Unit = {},
     /** Leaves the keyboard too, for the app's Models page. */
     val openModels: () -> Unit = {},
     /** A tapped suggestion takes the place of the word at the cursor. */
@@ -283,10 +281,10 @@ class KeyboardActions(
         otherKeyboards = otherKeyboards,
         switchTo = switchTo,
         showKeyboardPicker = showKeyboardPicker,
-        undo = undo,
+        undo = {},
         openSettings = openSettings,
         openApp = openApp,
-        pad = { if (it == PadKey.Hide) pad(it) },
+        hide = hide,
         openModels = openModels,
     )
 }

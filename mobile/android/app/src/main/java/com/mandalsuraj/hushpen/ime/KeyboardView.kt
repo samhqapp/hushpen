@@ -141,6 +141,7 @@ private fun Keyboard(
             ToolbarItem.Language -> show(Panel.Language)
             ToolbarItem.PasteLast -> model.pasteLast()
             ToolbarItem.Undo -> actions.undo()
+            ToolbarItem.Redo -> actions.redo()
             ToolbarItem.Edit -> model.editSelection()
             ToolbarItem.KeyboardPicker -> actions.showKeyboardPicker()
             ToolbarItem.ReadAloud -> model.readAloud()
