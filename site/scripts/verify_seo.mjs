@@ -27,12 +27,21 @@ const descriptionOf = html => text(html.match(/<meta name="description" content=
 const graphOf = data => data['@graph'] ?? [(({ '@context': _, ...node }) => node)(data)];
 
 const appBase = graphOf(JSON.parse([...read('index.html').matchAll(LD)][0][1])).find(n => n['@type'] === 'SoftwareApplication');
-const app = { ...appBase, softwareVersion: version, installUrl: 'https://github.com/samhqapp/hushpen/releases/latest' };
+const releases = 'https://github.com/samhqapp/hushpen/releases';
+const installers = ['macos-arm64.dmg', 'windows-x64-setup.exe', 'linux-x64.AppImage', 'linux-arm64.AppImage', 'android.apk'];
+const app = {
+  ...appBase, softwareVersion: version,
+  installUrl: releases + '/latest',
+  downloadUrl: installers.map(name => `${releases}/download/v${version}/Hushpen-${version}-${name}`),
+};
 
 if (process.argv.includes('--write')) {
+  const today = new Date().toISOString().slice(0, 10);
+  let sitemap = read('sitemap.xml');
   for (const file of templates) {
     const html = read(file);
     const nodes = graphOf(JSON.parse([...html.matchAll(LD)][0][1]));
+    const before = JSON.stringify(nodes);
     const questions = faqs(html);
     const graph = questions.length ? nodes : nodes.filter(n => n['@type'] !== 'FAQPage');
     const put = (type, node) => {
@@ -49,9 +58,16 @@ if (process.argv.includes('--write')) {
         { '@type': 'ListItem', position: i + 1, name, item: ORIGIN + (i ? urlPath(file) : '/') })) });
     }
     if (questions.length) put('FAQPage', { '@type': 'FAQPage', mainEntity: questions });
+    if (JSON.stringify(graph) !== before) {
+      page.dateModified = today;
+      const prefix = `<loc>${page.url}</loc><lastmod>`;
+      sitemap = sitemap.replace(/<loc>[^<]+<\/loc><lastmod>[\d-]+/g,
+        entry => entry.startsWith(prefix) ? prefix + today : entry);
+    }
     const json = `{"@context":"https://schema.org","@graph":[\n${graph.map(n => JSON.stringify(n)).join(',\n')}\n]}`;
     writeFileSync(join(root, file), html.replace(LD, () => `<script type="application/ld+json">\n${json.replace(/</g, '\\u003c')}\n</script>`));
   }
+  writeFileSync(join(root, 'sitemap.xml'), sitemap);
 }
 
 const errors = [];
@@ -116,6 +132,11 @@ for (const file of [...templates, '404.html']) {
   for (const name of ['og:title', 'og:description', 'og:url', 'og:image', 'og:image:alt', 'twitter:card', 'twitter:title', 'twitter:description', 'twitter:image', 'twitter:image:alt']) {
     check(meta(name), `${file}: no ${name}`);
   }
+  for (const card of ['og', 'twitter']) {
+    const image = meta(card + ':image') ?? '';
+    check(image.startsWith(ORIGIN + '/') && target(file, image.slice(ORIGIN.length)).exists,
+      `${file}: missing ${card} image ${image}`);
+  }
 
   const nodes = [];
   for (const [, json] of html.matchAll(LD)) {
@@ -137,8 +158,13 @@ for (const file of [...templates, '404.html']) {
       `${file}: Dataset needs a name, a description of 50 characters or more, a creator, variableMeasured and the page URL`);
   }
   const a = node('SoftwareApplication');
-  check(a?.offers?.price === '0' && a.softwareVersion === version && a.downloadUrl && a.screenshot,
+  check(a?.offers?.price === '0' && a.softwareVersion === version && a.installUrl === app.installUrl &&
+    JSON.stringify(a.downloadUrl) === JSON.stringify(app.downloadUrl) && a.screenshot?.length,
     `${file}: SoftwareApplication missing or stale (run with --write)`);
+  for (const image of [a?.image, ...[a?.screenshot].flat()]) {
+    check(image?.startsWith(ORIGIN + '/') && target(file, image.slice(ORIGIN.length)).exists,
+      `${file}: missing SoftwareApplication image ${image}`);
+  }
   modified.set(ORIGIN + urlPath(file), nodes.map(n => n.dateModified).filter(Boolean).sort().at(-1));
   if (file !== 'index.html') {
     const crumbs = node('BreadcrumbList')?.itemListElement ?? [];
@@ -155,9 +181,9 @@ for (const file of [...templates, '404.html']) {
 }
 
 for (const file of readdirSync(root, { recursive: true })) {
-  if (file === 'privacy.html' || !/\.(html|js|css|txt|md|xml|sh|ps1)$/.test(file)) continue;
-  const term = read(file).match(/telemetry|indiecrumb|share anonymous/i)?.[0];
-  check(!term, `${file}: "${term}" belongs only on /privacy`);
+  if (!/\.(html|js|css|txt|md|xml|sh|ps1)$/.test(file)) continue;
+  const term = read(file).match(/telemetry|indiecrumb|share\s+anonymous|cloudflare|railway/i)?.[0];
+  check(!term, `${file}: remove "${term}" from the public site`);
 }
 
 // Home, the comparison page and each alternative page must agree on where an app runs.
@@ -217,7 +243,9 @@ check(llms.includes(`(${pressKit})`) && !llms.includes(ORIGIN + '/press/'), 'llm
 check(llms.includes(`(${ORIGIN}/patchnotes)`), 'llms.txt: missing patch notes');
 for (const file of pages) check(llms.includes(`(${ORIGIN}${urlPath(file)})`), `llms.txt: missing ${file}`);
 for (const [, url] of llms.matchAll(/(https:\/\/hushpen\.samhq\.app[^\s)`]*)/g)) {
-  if (url !== ORIGIN + '/patchnotes') check(target('index.html', url.slice(ORIGIN.length) || '/').exists, `llms.txt: broken ${url}`);
+  if (url === ORIGIN + '/patchnotes') continue;
+  const t = target('index.html', url.slice(ORIGIN.length) || '/');
+  check(t.exists && (!t.hash || read(t.file).includes(`id="${t.hash}"`)), `llms.txt: broken ${url}`);
 }
 
 if (errors.length) { console.error(errors.join('\n')); process.exit(1); }

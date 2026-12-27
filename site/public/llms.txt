@@ -12,10 +12,10 @@
 
 ## Features
 
-- Desktop dictation with a global shortcut. Android records from the keyboard. On iOS, the app records and the keyboard inserts the transcript.
+- Global hotkeys on desktop. Hold Right Option on Mac or Right Alt on Windows and Linux X11 to talk. Release the key to type. Android records from the keyboard. On iOS, the app records and the keyboard inserts the transcript.
 - Optional AI cleanup with a local model (S1-mini by Superwhisper for English, or Qwen3.5 2B) or your own OpenAI-compatible endpoint. Off until you turn it on.
-- Read Aloud uses local Kokoro 82M voices on desktop in 2.7.2.
-- Audio file transcription (WAV, MP3, FLAC, M4A, AIFF, Ogg Vorbis) with TXT, SRT, VTT and JSON export. Video files are not supported yet.
+- Read Aloud uses local Kokoro 82M voices on desktop in 2.7.2. Chatterbox is no longer available.
+- Audio file transcription (WAV, MP3, FLAC, M4A, AIFF, Ogg Vorbis) with TXT, SRT, VTT and JSON export. For video subtitles, extract the audio first and use Whisper Turbo, Small or Base to time whole phrases.
 - Personal dictionary and searchable history
 - Pairing with your own computers to run models on them
 
@@ -30,6 +30,8 @@ Local models process speech on your device. A paired computer or an external ser
 - [Unreleased features](https://github.com/samhqapp/hushpen/blob/master/CHANGELOG.md#unreleased)
 
 ## Local speech models
+
+Macs with Apple silicon can use Metal. Windows x64 needs an AVX2 processor and runs speech models on the CPU in 2.7.2. Linux x64 tests the CPU and Vulkan graphics card and uses the faster one. See the [model guide](https://hushpen.samhq.app/speech-to-text#models).
 
 Models download from Hugging Face only when you ask. Each line gives the download size, memory after loading, words right out of 100 on 36 English clips, and the time to transcribe 1 minute of speech. Measured on an Apple M4 Pro Mac.
 
