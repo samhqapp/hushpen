@@ -154,7 +154,7 @@ pub enum Scene {
     ModelsBottom,
     /// The details sheet of the default speech model.
     ModelsDetails,
-    /// "dictation" in the Models search field: rows from two sections, and the third hidden.
+    /// "fast" in the Models search field: rows from two sections, and the others hidden.
     ModelsSearch,
     /// A Models query no model matches.
     ModelsNoMatch,
@@ -2188,7 +2188,7 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             click(cx, handle, "sidebar.models");
             click(cx, handle, "models.search");
             let query = if matches!(scene, Scene::ModelsSearch) {
-                "dictation"
+                "fast"
             } else {
                 "zebra"
             };

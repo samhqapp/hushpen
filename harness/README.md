@@ -198,7 +198,8 @@ baselines is an explicit step: run the test with `HUSHPEN_PIXEL_UPDATE=1` and
 `HUSHPEN_PIXEL_BASELINES` pointing at a writable folder, then review and commit the PNGs.
 On a Linux host, start that container with `--user "$(id -u):$(id -g)"`. The image runs as root,
 so without it the build writes root-owned files into the mounted target folder and later builds
-as your user fail with "Permission denied".
+as your user fail with "Permission denied". Set `HOME` and `TMPDIR` to the same folder: the
+baselines show the data folder as `~/hushpen-pixel/...`.
 
 ## Mac
 
