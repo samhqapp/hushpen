@@ -156,6 +156,26 @@ final class FlowUITests: XCTestCase {
         expect(field, "Hi")
     }
 
+    /// iOS does not call the keyboard about the keyboard's own typing, but the search key must still follow it.
+    func testTheSearchKeyFollowsTheText() {
+        openEditor()
+        element("editor.search", in: editor).tap()
+        useKeyboard()
+        let search = element("keyboard.return", in: editor), delete = element("keyboard.backspace", in: editor)
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        XCTAssertFalse(search.isEnabled, "an empty search cannot start")
+        element("keyboard.key.h", in: editor).tap()
+        XCTAssertTrue(search.wait(for: \.isEnabled, toEqual: true, timeout: 5), "the key stays gray although the field has text")
+        attach(editor, name: "Search key", keep: true)
+        delete.tap()
+        XCTAssertTrue(search.wait(for: \.isEnabled, toEqual: false, timeout: 5))
+        element("keyboard.key.h", in: editor).tap()
+        search.tap()
+        // A field with no wish of its own starts with a capital letter.
+        waitForText("Searched H", id: "editor.search.value", in: editor, timeout: 5)
+        XCTAssertTrue(search.wait(for: \.isEnabled, toEqual: false, timeout: 5), "the app has emptied the field")
+    }
+
     /// iOS gives a keyboard no touch where it painted nothing, so a gap must still type the key next to it.
     func testATouchBetweenTheKeysStillTypes() {
         openEditor()

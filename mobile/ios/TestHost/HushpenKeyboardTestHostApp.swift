@@ -12,6 +12,7 @@ struct PlaceholderEditor: View {
     @State private var first = ""
     @State private var second = ""
     @State private var keyboard = ""
+    @State private var searched = ""
 
     var body: some View {
         Form {
@@ -22,6 +23,9 @@ struct PlaceholderEditor: View {
             RefusingEditor()
                 .frame(height: 32)
                 .accessibilityIdentifier("editor.refusing")
+            SearchField(searched: $searched)
+                .accessibilityIdentifier("editor.search")
+            Text(searched).accessibilityIdentifier("editor.search.value")
             Text(first).accessibilityIdentifier("editor.first.value")
             Text(second).accessibilityIdentifier("editor.second.value")
             // The height of the keyboard with everything iOS puts around it, which only the app can tell.
@@ -30,6 +34,35 @@ struct PlaceholderEditor: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidChangeFrameNotification)) { note in
             guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
             keyboard = "\(frame.height)"
+        }
+    }
+}
+
+/// A search that wants text before it can start. Return starts it and empties the field.
+private struct SearchField: UIViewRepresentable {
+    @Binding var searched: String
+
+    func makeUIView(context: Context) -> UITextField {
+        let field = UITextField()
+        field.placeholder = "Search"
+        field.returnKeyType = .search
+        field.enablesReturnKeyAutomatically = true
+        field.delegate = context.coordinator
+        return field
+    }
+
+    func updateUIView(_ field: UITextField, context: Context) {}
+
+    func makeCoordinator() -> Searcher { Searcher { searched = $0 } }
+
+    final class Searcher: NSObject, UITextFieldDelegate {
+        private let found: (String) -> Void
+        init(found: @escaping (String) -> Void) { self.found = found }
+
+        func textFieldShouldReturn(_ field: UITextField) -> Bool {
+            found("Searched \(field.text ?? "")")
+            field.text = ""
+            return false
         }
     }
 }
