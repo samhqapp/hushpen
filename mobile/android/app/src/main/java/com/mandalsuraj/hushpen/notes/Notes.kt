@@ -312,9 +312,7 @@ class Notes(
         transcribeWaiting()
     }
 
-    suspend fun rename(id: String, title: String, body: String? = null) = change(id) {
-        it.withText(body ?: it.text).copy(title = title.trim())
-    }
+    suspend fun edit(id: String, edit: NoteEdit) = change(id, edit::applyTo)
 
     suspend fun name(id: String, speaker: Int, name: String) = change(id) {
         it.copy(names = if (name.isBlank()) it.names - speaker else it.names + (speaker to name.trim()))

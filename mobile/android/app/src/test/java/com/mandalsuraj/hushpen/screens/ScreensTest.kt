@@ -60,6 +60,7 @@ import com.mandalsuraj.hushpen.download.DownloadFailure
 import com.mandalsuraj.hushpen.download.DownloadStatus
 import com.mandalsuraj.hushpen.notes.FoundNote
 import com.mandalsuraj.hushpen.notes.Note
+import com.mandalsuraj.hushpen.notes.NoteEdit
 import com.mandalsuraj.hushpen.notes.NoteKind
 import com.mandalsuraj.hushpen.notes.NoteLine
 import com.mandalsuraj.hushpen.notes.NoteProgress
@@ -108,7 +109,7 @@ internal class FakeNotes : NotesData {
         recording.value = null
     }
     override suspend fun again(id: String) { actions += "again:$id" }
-    override suspend fun edit(id: String, title: String, body: String) = all.update { notes -> notes?.map { if (it.id == id) it.copy(title = title, text = body) else it } }
+    override suspend fun edit(id: String, edit: NoteEdit) = all.update { notes -> notes?.map { if (it.id == id) edit.applyTo(it) else it } }
     override suspend fun name(id: String, speaker: Int, name: String) = all.update { notes -> notes?.map { if (it.id == id) it.copy(names = it.names + (speaker to name)) else it } }
     override suspend fun delete(ids: Collection<String>) = all.update { notes -> notes?.filter { it.id !in ids } }
     override suspend fun keep(found: FoundNote) {

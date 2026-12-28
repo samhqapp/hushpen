@@ -4,6 +4,7 @@ import android.app.Application
 import android.database.sqlite.SQLiteDatabase
 import com.mandalsuraj.hushpen.core.SyncNote
 import com.mandalsuraj.hushpen.data.HistoryItem
+import com.mandalsuraj.hushpen.notes.NotesTest.Mirror
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -29,16 +30,6 @@ class NoteStoreTest {
     private fun store() = NoteStore(RuntimeEnvironment.getApplication(), folder.root)
     private fun TestScope.notes(store: NoteStore, speech: NoteSpeech = NotesTest.Speech()) =
         Notes(store, speech, NotesTest.Mic(5_000), backgroundScope, StandardTestDispatcher(testScheduler))
-
-    private class Mirror : NoteSync {
-        val rows = mutableMapOf<String, SyncNote>()
-        override fun noteStoreId() = "phone"
-        override suspend fun saveNoteForSync(note: Note, updatedMs: Long) {
-            rows[note.syncId] = SyncNote(note.syncId, note.title, note.text, note.createdMs, updatedMs)
-        }
-        override suspend fun deleteNoteForSync(id: String) { rows.remove(id) }
-        override suspend fun syncedNotes() = rows.values.toList()
-    }
 
     private fun TestScope.connected(db: NoteStore, sync: Mirror) =
         Notes(db, NotesTest.Speech(), NotesTest.Mic(5000), backgroundScope, StandardTestDispatcher(testScheduler), sync = sync)
@@ -68,7 +59,7 @@ class NoteStoreTest {
             val notes = connected(db, sync)
             notes.prepareSync()
             assertEquals(setOf("text"), sync.rows.keys)
-            notes.rename("text", "Edited", "New body")
+            notes.edit("text", NoteEdit("Edited", "New body"))
             notes.prepareSync()
             assertEquals("New body", sync.rows.getValue("text").body)
             assertEquals("Edited", sync.rows.getValue("text").title)
@@ -95,7 +86,7 @@ class NoteStoreTest {
             notes.mergeSync()
             assertEquals("Second", notes.all.value!!.single().text)
             assertEquals(id, notes.all.value!!.single().id)
-            notes.rename(id, "Local", "Pending")
+            notes.edit(id, NoteEdit("Local", "Pending"))
             notes.mergeSync()
             notes.prepareSync()
             assertEquals("Pending", sync.rows.values.single().body)

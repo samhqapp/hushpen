@@ -1,5 +1,6 @@
 package com.mandalsuraj.hushpen.notes
 
+import com.mandalsuraj.hushpen.core.SyncNote
 import com.mandalsuraj.hushpen.ime.Microphone
 import com.mandalsuraj.hushpen.ime.WavWriter
 import java.io.File
@@ -46,6 +47,16 @@ class NotesTest {
             if (keep != null) put(keep)
             done += source
         }
+    }
+
+    internal class Mirror : NoteSync {
+        val rows = mutableMapOf<String, SyncNote>()
+        override fun noteStoreId() = "phone"
+        override suspend fun saveNoteForSync(note: Note, updatedMs: Long) {
+            rows[note.syncId] = SyncNote(note.syncId, note.title, note.text, note.createdMs, updatedMs)
+        }
+        override suspend fun deleteNoteForSync(id: String) { rows.remove(id) }
+        override suspend fun syncedNotes() = rows.values.toList()
     }
 
     internal class Speech : NoteSpeech {
@@ -95,8 +106,39 @@ class NotesTest {
     private val services = mutableListOf<Boolean>()
     private var clock = 1_000L
 
-    private fun TestScope.notes(mic: Mic = Mic(5_000)) =
-        Notes(shelf, speech, mic, backgroundScope, StandardTestDispatcher(testScheduler), { clock++ }) { services += it }
+    private fun TestScope.notes(mic: Mic = Mic(5_000), sync: NoteSync? = null) =
+        Notes(shelf, speech, mic, backgroundScope, StandardTestDispatcher(testScheduler), { clock++ }, sync) { services += it }
+
+    @Test fun editsKeepFieldsSyncedWhileTheSheetWasOpenThroughTheNextSync() = runTest {
+        val sync = Mirror()
+        val notes = notes(sync = sync)
+        suspend fun checkEdit(title: String, body: String, expectedTitle: String, expectedBody: String) {
+            val original = Note("id", NoteKind.Found, "Title", "Body", 10)
+            shelf.put(original)
+            notes.prepareSync()
+            val edit = NoteEdit.changes(original.title, original.text, title, body)
+            val remote = SyncNote("id", "Desktop title", "Desktop body", 10, 500)
+            sync.rows["id"] = remote
+            notes.mergeSync()
+            if (edit != null) notes.edit(original.id, edit)
+            val saved = shelf.notes.getValue("id")
+            assertEquals(expectedTitle, saved.title)
+            assertEquals(expectedBody, saved.text)
+            assertEquals(if (edit == null) "phone" else null, saved.mirroredIn)
+            notes.prepareSync()
+            val sent = sync.rows.getValue("id")
+            assertEquals(expectedTitle, sent.title)
+            assertEquals(expectedBody, sent.body)
+            if (edit == null) assertEquals(remote, sent)
+        }
+        checkEdit(" Local ", "Body", "Local", "Desktop body")
+        checkEdit("Title", "Local", "Desktop title", "Local")
+        checkEdit("Local", "New body", "Local", "New body")
+        checkEdit("", "Body", "", "Desktop body")
+        checkEdit("Title", "", "Desktop title", "")
+        checkEdit("Title", "Body", "Desktop title", "Desktop body")
+        assertNull(NoteEdit.changes("Title", "Body", " Title ", "Body"))
+    }
 
     @Test fun aRecordingIsSavedBeforeItsFirstSoundAndBecomesText() = runTest {
         val notes = notes()
@@ -355,7 +397,7 @@ class NotesTest {
         assertEquals(listOf("Good morning.", "Hi, shall we start?"), note.lines.map { it.text })
         assertEquals(listOf(0, 1), note.speakers)
         notes.name(note.id, 1, " Ana ")
-        notes.rename(note.id, "Standup")
+        notes.edit(note.id, NoteEdit(title = "Standup"))
         notes.again(note.id)
         runCurrent()
         val again = notes.all.value!!.single()
@@ -415,7 +457,7 @@ class NotesTest {
     @Test fun whatThePersonTypesWhileItIsInWorkIsKept() = runTest {
         val notes = notes()
         speech.text = {
-            notes.rename(shelf.notes.keys.single(), "My title")
+            notes.edit(shelf.notes.keys.single(), NoteEdit(title = "My title"))
             "Hello there."
         }
         notes.record(NoteKind.Voice)

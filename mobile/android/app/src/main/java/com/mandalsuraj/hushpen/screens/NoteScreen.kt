@@ -41,6 +41,7 @@ import com.mandalsuraj.hushpen.SPEAKER_LABELS
 import com.mandalsuraj.hushpen.SpeakerModel
 import com.mandalsuraj.hushpen.data.spokenLabel
 import com.mandalsuraj.hushpen.notes.Note
+import com.mandalsuraj.hushpen.notes.NoteEdit
 import com.mandalsuraj.hushpen.notes.NoteKind
 import com.mandalsuraj.hushpen.notes.NoteLine
 import com.mandalsuraj.hushpen.notes.NoteState
@@ -141,9 +142,14 @@ fun NoteScreen(model: NotesViewModel, models: ModelsViewModel, id: String, actio
     }
 
     if (titling) {
-        var title by rememberSaveable(id) { mutableStateOf(note.title) }
-        var body by rememberSaveable(id) { mutableStateOf(note.text) }
-        IosSheet("Edit Note", { titling = false }, { model.edit(id, title, body) }, canFinish = title.isNotBlank() || body.isNotBlank()) {
+        // Sync can replace note while the sheet is open. Restore the baseline with the draft.
+        val originalTitle = rememberSaveable(id) { note.title }
+        val originalBody = rememberSaveable(id) { note.text }
+        var title by rememberSaveable(id) { mutableStateOf(originalTitle) }
+        var body by rememberSaveable(id) { mutableStateOf(originalBody) }
+        IosSheet("Edit Note", { titling = false }, {
+            NoteEdit.changes(originalTitle, originalBody, title, body)?.let { model.edit(id, it) }
+        }, canFinish = title.isNotBlank() || body.isNotBlank()) {
             val first = Modifier.firstFocus()
             ListGroup {
                 field("Title", title, { title = it }, "Title", showLabel = false, modifier = first.testTag("note.editTitle"))

@@ -6,6 +6,23 @@ import org.json.JSONObject
 
 enum class NoteKind { Voice, Meeting, Found }
 
+/** Null keeps the latest stored field. An empty string clears it. */
+data class NoteEdit(val title: String? = null, val body: String? = null) {
+    fun applyTo(note: Note): Note {
+        val updated = body?.let(note::withText) ?: note
+        return if (title == null) updated else updated.copy(title = title.trim())
+    }
+
+    companion object {
+        fun changes(originalTitle: String, originalBody: String, title: String, body: String): NoteEdit? {
+            val changedTitle = title.takeUnless { it.trim() == originalTitle.trim() }
+            val changedBody = body.takeUnless { it == originalBody }
+            if (changedTitle == null && changedBody == null) return null
+            return NoteEdit(changedTitle, changedBody)
+        }
+    }
+}
+
 /** [Waiting] has a recording and no text yet. A note stays [Failed] with its recording, so nothing spoken is lost. */
 enum class NoteState { Recording, Waiting, Done, Failed }
 
