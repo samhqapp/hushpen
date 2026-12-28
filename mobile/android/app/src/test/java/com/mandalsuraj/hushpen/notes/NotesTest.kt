@@ -1,5 +1,6 @@
 package com.mandalsuraj.hushpen.notes
 
+import com.mandalsuraj.hushpen.core.SyncNote
 import com.mandalsuraj.hushpen.ime.Microphone
 import com.mandalsuraj.hushpen.ime.WavWriter
 import java.io.File
@@ -46,6 +47,16 @@ class NotesTest {
             if (keep != null) put(keep)
             done += source
         }
+    }
+
+    internal class Mirror : NoteSync {
+        val rows = mutableMapOf<String, SyncNote>()
+        override fun noteStoreId() = "phone"
+        override suspend fun saveNoteForSync(note: Note, updatedMs: Long) {
+            rows[note.syncId] = SyncNote(note.syncId, note.title, note.text, note.createdMs, updatedMs)
+        }
+        override suspend fun deleteNoteForSync(id: String) { rows.remove(id) }
+        override suspend fun syncedNotes() = rows.values.toList()
     }
 
     internal class Speech : NoteSpeech {
@@ -95,8 +106,149 @@ class NotesTest {
     private val services = mutableListOf<Boolean>()
     private var clock = 1_000L
 
-    private fun TestScope.notes(mic: Mic = Mic(5_000)) =
-        Notes(shelf, speech, mic, backgroundScope, StandardTestDispatcher(testScheduler), { clock++ }) { services += it }
+    private fun TestScope.notes(mic: Mic = Mic(5_000), sync: NoteSync? = null) =
+        Notes(shelf, speech, mic, backgroundScope, StandardTestDispatcher(testScheduler), { clock++ }, sync) { services += it }
+
+    @Test fun editsKeepFieldsSyncedWhileTheSheetWasOpenThroughTheNextSync() = runTest {
+        suspend fun checkEdit(title: String, body: String, expectedTitle: String, expectedBody: String) {
+            val sync = Mirror()
+            val notes = notes(sync = sync)
+            val original = Note("id", NoteKind.Found, "Title", "Body", 10)
+            shelf.put(original)
+            notes.prepareSync()
+            val edit = NoteEdit.changes(original.title, original.text, title, body)
+            val remote = SyncNote("id", "Desktop title", "Desktop body", 10, 500)
+            sync.rows["id"] = remote
+            notes.mergeSync()
+            if (edit != null) notes.edit(original.id, edit)
+            val saved = shelf.notes.getValue("id")
+            assertEquals(expectedTitle, saved.title)
+            assertEquals(expectedBody, saved.text)
+            assertEquals(if (edit == null) "phone" else null, saved.mirroredIn)
+            notes.prepareSync()
+            val sent = sync.rows.getValue("id")
+            assertEquals(expectedTitle, sent.title)
+            assertEquals(expectedBody, sent.body)
+            if (edit == null) assertEquals(remote, sent)
+        }
+        checkEdit(" Local ", "Body", "Local", "Desktop body")
+        checkEdit("Title", "Local", "Desktop title", "Local")
+        checkEdit("Local", "New body", "Local", "New body")
+        checkEdit("", "Body", "", "Desktop body")
+        checkEdit("Title", "", "Desktop title", "")
+        checkEdit("Title", "Body", "Desktop title", "Desktop body")
+        assertNull(NoteEdit.changes("Title", "Body", " Title ", "Body"))
+    }
+
+    @Test fun editsDuringSyncKeepIncomingFieldsAcrossRetries() = runTest {
+        suspend fun checkEdit(edit: NoteEdit, title: String, body: String) {
+            val sync = Mirror()
+            val notes = notes(sync = sync)
+            shelf.put(Note("id", NoteKind.Found, "Title", "Body", 10))
+            notes.prepareSync()
+            notes.edit("id", edit)
+            sync.rows["id"] = SyncNote("id", "Desktop title", "Desktop body", 10, 500)
+            notes.mergeSync(completed = false)
+            assertEquals(title, shelf.get("id")!!.title)
+            assertEquals(body, shelf.get("id")!!.text)
+            notes.prepareSync()
+            assertEquals(title, sync.rows.getValue("id").title)
+            assertEquals(body, sync.rows.getValue("id").body)
+            notes.mergeSync(completed = false)
+            notes.prepareSync()
+            sync.rows["id"] = SyncNote("id", "Later title", "Later body", 10, 600)
+            notes.mergeSync()
+            notes.prepareSync()
+            assertEquals(edit.title ?: "Later title", sync.rows.getValue("id").title)
+            assertEquals(edit.body ?: "Later body", sync.rows.getValue("id").body)
+            notes.mergeSync()
+            sync.rows["id"] = SyncNote("id", "Final title", "Final body", 10, 700)
+            notes.mergeSync()
+            assertEquals("Final title", shelf.get("id")!!.title)
+            assertEquals("Final body", shelf.get("id")!!.text)
+        }
+        checkEdit(NoteEdit(title = "Local"), "Local", "Desktop body")
+        checkEdit(NoteEdit(body = "Local"), "Desktop title", "Local")
+        checkEdit(NoteEdit(title = ""), "", "Desktop body")
+        checkEdit(NoteEdit(body = ""), "Desktop title", "")
+        checkEdit(NoteEdit("Local", "Both"), "Local", "Both")
+    }
+
+    @Test fun retryAfterAMirrorWriteDoesNotRestampOrDuplicateTheNote() = runTest {
+        val sync = Mirror()
+        val notes = notes(sync = sync)
+        val row = SyncNote("id", "Title", "Body", 10, 500)
+        sync.rows[row.id] = row
+        shelf.put(Note(row.id, NoteKind.Found, row.title, row.body, row.createdMs))
+        assertFalse(notes.prepareSync())
+        notes.mergeSync()
+        assertEquals(row, sync.rows.values.single())
+        assertEquals("phone", shelf.all().single().mirroredIn)
+    }
+
+    @Test fun deletingAnUntrackedDraftBeforeSyncLeavesADifferentNativeNoteAlone() = runTest {
+        val sync = Mirror()
+        val notes = notes(sync = sync)
+        val row = SyncNote("id", "Title", "Newer", 10, 500)
+        sync.rows[row.id] = row
+        shelf.put(Note(row.id, NoteKind.Found, "Edit", "Old", 10))
+        notes.delete(listOf(row.id))
+        assertEquals(row, sync.rows.values.single())
+        notes.mergeSync()
+        assertEquals("Newer", shelf.all().single().text)
+    }
+
+    @Test fun failedShelfWriteDoesNotLoseIncomingFieldsOrLaterEdits() = runTest {
+        val sync = Mirror()
+        val notes = notes(sync = sync)
+        shelf.put(Note("id", NoteKind.Found, "Title", "Body", 10))
+        notes.prepareSync()
+        notes.edit("id", NoteEdit(title = "Local"))
+        sync.rows["id"] = SyncNote("id", "Desktop", "New body", 10, 500)
+        shelf.full = true
+        val failure = runCatching { notes.mergeSync() }.exceptionOrNull()
+        assertEquals("The storage is full.", failure?.message)
+        shelf.full = false
+        notes.edit("id", NoteEdit(title = "Revised"))
+        notes.prepareSync()
+        assertEquals("Revised", sync.rows.getValue("id").title)
+        assertEquals("New body", sync.rows.getValue("id").body)
+        notes.edit("id", NoteEdit(body = "Local text"))
+        sync.rows["id"] = SyncNote("id", "Desktop", "Later body", 10, 600)
+        notes.mergeSync()
+        notes.prepareSync()
+        assertEquals("Revised", sync.rows.getValue("id").title)
+        assertEquals("Local text", sync.rows.getValue("id").body)
+        notes.mergeSync()
+        sync.rows["id"] = SyncNote("id", "After sync", "Other text", 10, 700)
+        notes.mergeSync()
+        assertEquals("After sync", shelf.get("id")!!.title)
+        assertEquals("Other text", shelf.get("id")!!.text)
+    }
+
+    @Test fun oppositeClearsNeverSaveAnEmptyNoteInEitherOrder() = runTest {
+        for (clearTitle in listOf(true, false)) for (saveFirst in listOf(true, false)) {
+            val sync = Mirror()
+            val notes = notes(sync = sync)
+            shelf.put(Note("id", NoteKind.Found, "Title", "Body", 10))
+            notes.prepareSync()
+            val edit = if (clearTitle) NoteEdit(title = "") else NoteEdit(body = "")
+            val row = if (clearTitle) SyncNote("id", "Title", "", 10, 500) else SyncNote("id", "", "Body", 10, 500)
+            if (saveFirst) notes.edit("id", edit)
+            sync.rows["id"] = row
+            notes.mergeSync()
+            if (saveFirst) {
+                assertEquals(Notes.CLEAR_CONFLICT, shelf.get("id")!!.problem)
+            } else {
+                val failure = runCatching { notes.edit("id", edit) }.exceptionOrNull()
+                assertEquals(NoteEdit.EMPTY, failure?.message)
+            }
+            assertEquals(row.title, shelf.get("id")!!.title)
+            assertEquals(row.body, shelf.get("id")!!.text)
+            notes.prepareSync()
+            assertEquals(row, sync.rows.getValue("id"))
+        }
+    }
 
     @Test fun aRecordingIsSavedBeforeItsFirstSoundAndBecomesText() = runTest {
         val notes = notes()
@@ -355,7 +507,7 @@ class NotesTest {
         assertEquals(listOf("Good morning.", "Hi, shall we start?"), note.lines.map { it.text })
         assertEquals(listOf(0, 1), note.speakers)
         notes.name(note.id, 1, " Ana ")
-        notes.rename(note.id, "Standup")
+        notes.edit(note.id, NoteEdit(title = "Standup"))
         notes.again(note.id)
         runCurrent()
         val again = notes.all.value!!.single()
@@ -415,7 +567,7 @@ class NotesTest {
     @Test fun whatThePersonTypesWhileItIsInWorkIsKept() = runTest {
         val notes = notes()
         speech.text = {
-            notes.rename(shelf.notes.keys.single(), "My title")
+            notes.edit(shelf.notes.keys.single(), NoteEdit(title = "My title"))
             "Hello there."
         }
         notes.record(NoteKind.Voice)

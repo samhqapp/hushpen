@@ -7,6 +7,7 @@ import com.mandalsuraj.hushpen.SpeakerModel
 import com.mandalsuraj.hushpen.data.HistoryItem
 import com.mandalsuraj.hushpen.notes.FoundNote
 import com.mandalsuraj.hushpen.notes.Note
+import com.mandalsuraj.hushpen.notes.NoteEdit
 import com.mandalsuraj.hushpen.notes.NoteKind
 import com.mandalsuraj.hushpen.notes.NoteProgress
 import com.mandalsuraj.hushpen.notes.NoteState
@@ -43,7 +44,7 @@ interface NotesData {
     suspend fun stop()
     suspend fun discard()
     suspend fun again(id: String)
-    suspend fun edit(id: String, title: String, body: String)
+    suspend fun edit(id: String, edit: NoteEdit)
     suspend fun name(id: String, speaker: Int, name: String)
     suspend fun delete(ids: Collection<String>)
     suspend fun keep(found: FoundNote)
@@ -93,7 +94,7 @@ class NotesViewModel(private val data: NotesData) : ViewModel() {
     fun stop() = run { data.stop() }
     fun discard() = run { data.discard() }
     fun again(id: String) = run { data.again(id) }
-    fun edit(id: String, title: String, body: String) = run { data.edit(id, title, body) }
+    fun edit(id: String, edit: NoteEdit) = run { data.edit(id, edit) }
     fun name(id: String, speaker: Int, name: String) = run { data.name(id, speaker, name) }
     fun delete(id: String) = run { data.delete(listOf(id)) }
     fun keep(found: FoundNote) = run { data.keep(found) }

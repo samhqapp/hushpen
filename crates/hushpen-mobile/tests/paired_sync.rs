@@ -2,8 +2,9 @@
 //! meet only through the production host on loopback.
 
 use hushpen_core::notes::{Kind, structure};
+use hushpen_core::protocol::{FrameKind, read_frame, write_frame};
 use hushpen_core::remote::UnloadRule;
-use hushpen_core::sync::relay::{Outcome, round};
+use hushpen_core::sync::relay::{Outcome, Reply, Request, round};
 use hushpen_core::sync::{GroupKey, group, span};
 use hushpen_host::{Workers, serve_session};
 use hushpen_mobile::{History, NewHistoryEntry, RemoteClient, SyncNote, SyncPhase, SyncReport};
@@ -95,9 +96,8 @@ impl Host {
         report
     }
 
-    fn desktop(&self, db: &Database, key: &GroupKey) -> Outcome {
-        let server = self.serve(self.desktop.public());
-        let session = RemoteStream::connect(
+    fn connect(&self) -> RemoteStream {
+        RemoteStream::connect(
             self.listener.local_addr().unwrap(),
             &self.desktop,
             self.server.public(),
@@ -105,12 +105,55 @@ impl Host {
             TIMEOUT,
             &Resolver::default(),
         )
-        .unwrap();
-        let mut relay = RelayClient::open(session.stream, key).unwrap();
+        .unwrap()
+        .stream
+    }
+
+    fn desktop(&self, db: &Database, key: &GroupKey) -> Outcome {
+        let server = self.serve(self.desktop.public());
+        let mut relay = RelayClient::open(self.connect(), key).unwrap();
         let outcome = round(&mut Device::new(db, key), &mut relay).unwrap();
         drop(relay);
         server.join().unwrap();
         outcome
+    }
+
+    // Forward the real session up to the exact frame lost on the network.
+    fn interrupt(&self, fault: Fault) {
+        let socket = self.listener.accept().unwrap().0;
+        let mut phone =
+            RemoteStream::accept(socket, &self.server, &[self.phone_pin], None, TIMEOUT)
+                .unwrap()
+                .stream;
+        let server = self.serve(self.desktop.public());
+        let mut host = self.connect();
+        let forward = |from: &mut RemoteStream, to: &mut RemoteStream| {
+            let frame = read_frame(from).unwrap().unwrap();
+            write_frame(to, frame.kind, &frame.payload).unwrap();
+        };
+        forward(&mut phone, &mut host); // worker
+        forward(&mut host, &mut phone); // Ready
+        forward(&mut phone, &mut host); // List
+        forward(&mut host, &mut phone); // Streams, already up to date
+        let push = read_frame(&mut phone).unwrap().unwrap();
+        assert!(matches!(
+            serde_json::from_slice::<Request>(&push.payload).unwrap(),
+            Request::Push { .. }
+        ));
+        let page = read_frame(&mut phone).unwrap().unwrap();
+        assert_eq!(page.kind, FrameKind::Binary);
+        if matches!(fault, Fault::Stored) {
+            write_frame(&mut host, push.kind, &push.payload).unwrap();
+            write_frame(&mut host, page.kind, &page.payload).unwrap();
+            let stored = read_frame(&mut host).unwrap().unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Reply>(&stored.payload).unwrap(),
+                Reply::Stored
+            );
+        }
+        drop(phone);
+        drop(host);
+        server.join().unwrap();
     }
 
     fn pages(&self, key: &GroupKey, source: &str) -> Vec<PathBuf> {
@@ -133,6 +176,333 @@ impl Drop for Host {
     fn drop(&mut self) {
         self.workers.shutdown();
     }
+}
+
+#[test]
+fn interrupted_phone_edit_respects_desktop_delete() {
+    interrupted_edit("phone", "body", DesktopEdit::Delete, None);
+}
+
+#[test]
+fn interrupted_phone_edit_keeps_desktop_title() {
+    interrupted_edit(
+        "title",
+        "phone",
+        DesktopEdit::Title("desktop"),
+        Some(("desktop", "phone")),
+    );
+}
+
+#[test]
+fn interrupted_phone_edit_keeps_desktop_body() {
+    interrupted_edit(
+        "phone",
+        "body",
+        DesktopEdit::Body("desktop"),
+        Some(("phone", "desktop")),
+    );
+}
+
+#[test]
+fn interrupted_phone_edit_avoids_empty_note_after_opposite_clears() {
+    interrupted_edit("", "body", DesktopEdit::Body(""), Some(("title", "")));
+}
+
+#[test]
+fn interrupted_phone_edit_uploads_both_offline_fields() {
+    interrupted_edit(
+        "offline",
+        "changed",
+        DesktopEdit::Unchanged,
+        Some(("offline", "changed")),
+    );
+}
+
+enum DesktopEdit {
+    Delete,
+    Title(&'static str),
+    Body(&'static str),
+    Unchanged,
+}
+
+#[derive(Clone, Copy)]
+enum Fault {
+    Push,
+    Stored,
+    Legacy,
+}
+
+macro_rules! relay_cases {
+    ($module:ident, $fault:expr) => {
+        mod $module {
+            use super::*;
+
+            #[test]
+            fn desktop_title() {
+                relay_retry($fault, DesktopEdit::Title("desktop"));
+            }
+
+            #[test]
+            fn desktop_body() {
+                relay_retry($fault, DesktopEdit::Body("desktop"));
+            }
+
+            #[test]
+            fn desktop_delete() {
+                relay_retry($fault, DesktopEdit::Delete);
+            }
+        }
+    };
+}
+
+relay_cases!(relay_lost_push, Fault::Push);
+relay_cases!(relay_lost_stored, Fault::Stored);
+relay_cases!(relay_legacy_stamp, Fault::Legacy);
+
+// ee58eb5a imported revision 1 (local clock 2), then stamped the whole edit at 3.
+// Write that old disk format directly so future save/export code cannot add intent.
+fn legacy_edit(data: &str, edit: &SyncNote, phone: &str, desktop: &str) {
+    let db = Database::open(&PathBuf::from(data).join("history/history.db")).unwrap();
+    let tx = db.connection().unchecked_transaction().unwrap();
+    let state = serde_json::json!({
+        "id": phone, "clock": 3, "received": { (desktop): 1 },
+        "winners": { "Note": { (edit.id.clone()): {
+            "stamp": { "time": 3, "deleted": false, "origin": phone }, "revision": 3
+        }}}
+    });
+    tx.execute_batch("DROP TABLE IF EXISTS sync_note_edit")
+        .unwrap();
+    assert_eq!(
+        tx.execute(
+            "UPDATE note SET title=?1, body=?2, updated_at=2 WHERE id=?3",
+            [&edit.title, &edit.body, &edit.id]
+        )
+        .unwrap(),
+        1
+    );
+    tx.execute("DELETE FROM sync_pending", []).unwrap();
+    assert_eq!(
+        tx.execute(
+            "UPDATE sync_state SET metadata=?1 WHERE singleton=1",
+            [serde_json::to_vec(&state).unwrap()]
+        )
+        .unwrap(),
+        1
+    );
+    tx.commit().unwrap();
+}
+
+fn relay_retry(fault: Fault, change: DesktopEdit) {
+    const CHILD: &str = "HUSHPEN_TEST_RELAY_RETRY";
+    if let Ok(data) = std::env::var(CHILD) {
+        let phone = RemoteClient::new(data.clone()).unwrap();
+        let history = History::new(data).unwrap();
+        let status = phone.sync_now(history, None).unwrap();
+        assert_eq!(status, phone.sync_status().unwrap());
+        assert_eq!(status.phase, SyncPhase::Offline);
+        assert!(status.can_retry && status.report.is_none());
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("phone").to_str().unwrap().to_owned();
+    let path = dir.path().join("desktop.db");
+    let db = Database::open(&path).unwrap();
+    let phone = RemoteClient::new(data.clone()).unwrap();
+    let history = History::new(data.clone()).unwrap();
+    let host = Host::pair(&phone);
+    let key = GroupKey::generate().unwrap();
+    phone.start_sync(Some(key.code())).unwrap();
+    let mut item = Note::new(structure(Kind::Note, "body"), "spoken", "notes", 1);
+    item.title = "title".into();
+    item.body = "body".into();
+    note::save(&db, &item, &[]).unwrap();
+    assert_eq!(host.desktop(&db, &key).sent, 1);
+    assert_eq!(host.phone(&phone, &history).received, 1);
+    let source = history.sync_id().unwrap();
+    let mut edit = history.sync_notes().unwrap().pop().unwrap();
+    edit.updated_ms = 2;
+    if matches!(change, DesktopEdit::Title(_)) {
+        edit.body = "phone".into();
+    } else {
+        edit.title = "phone".into();
+    }
+    if matches!(fault, Fault::Legacy) {
+        legacy_edit(&data, &edit, &source, &sync::id(&db).unwrap());
+    } else {
+        history.sync_save_note(edit.clone()).unwrap();
+    }
+    drop(history);
+    drop(phone);
+    if !matches!(fault, Fault::Legacy) {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", thread::current().name().unwrap()])
+            .env(CHILD, &data)
+            .spawn()
+            .unwrap();
+        host.interrupt(fault);
+        assert!(child.wait().unwrap().success());
+    }
+    // Without field intent the old row belongs in recovery, not over the desktop edit.
+    let legacy = matches!(fault, Fault::Legacy);
+    let expected = match change {
+        DesktopEdit::Title(value) => {
+            note::rename(&db, &item.id, value, 3).unwrap();
+            Some((value, if legacy { "body" } else { "phone" }))
+        }
+        DesktopEdit::Body(value) => {
+            db.connection()
+                .execute(
+                    "UPDATE note SET body=?1, updated_at=3 WHERE id=?2",
+                    [value, &item.id],
+                )
+                .unwrap();
+            Some((if legacy { "title" } else { "phone" }, value))
+        }
+        DesktopEdit::Delete => {
+            note::delete(&db, &item.id).unwrap();
+            None
+        }
+        DesktopEdit::Unchanged => unreachable!(),
+    };
+    let first = host.desktop(&db, &key);
+    assert_eq!(first.rejected, 0);
+    let before_retry = note::get(&db, &item.id).unwrap();
+    let phone = RemoteClient::new(data.clone()).unwrap();
+    let history = History::new(data.clone()).unwrap();
+    assert_eq!(
+        history.sync_notes().unwrap().as_slice(),
+        std::slice::from_ref(&edit)
+    );
+    assert_eq!(host.phone(&phone, &history).rejected, 0);
+    let after_retry = history.sync_notes().unwrap();
+    assert_eq!(host.desktop(&db, &key).rejected, 0);
+    assert_eq!(host.phone(&phone, &history).rejected, 0);
+    let check = |db: &Database, history: &History| {
+        let mobile = history.sync_notes().unwrap();
+        let desktop = note::get(db, &item.id).unwrap();
+        let fields = |n: &Note| (n.title.clone(), n.body.clone());
+        let actual = mobile
+            .iter()
+            .find(|n| n.id == item.id)
+            .map(|n| (n.title.clone(), n.body.clone()));
+        let wanted = expected.map(|(t, b)| (t.to_owned(), b.to_owned()));
+        assert_eq!(
+            (actual, desktop.as_ref().map(fields)),
+            (wanted.clone(), wanted),
+            "desktop before phone retry: {:?}",
+            before_retry.as_ref().map(fields)
+        );
+        if legacy {
+            assert!(
+                mobile
+                    .iter()
+                    .any(|n| n.id != item.id && n.title == edit.title && n.body == edit.body),
+                "missing recovery copy of the legacy edit"
+            );
+        }
+    };
+    check(&db, &history);
+    assert_eq!(
+        after_retry
+            .iter()
+            .find(|n| n.id == item.id)
+            .map(|n| (n.title.as_str(), n.body.as_str())),
+        expected,
+        "phone reported success before reconciling the desktop change"
+    );
+    match change {
+        DesktopEdit::Title(t) => assert_eq!(before_retry.as_ref().unwrap().title, t),
+        DesktopEdit::Body(b) => assert_eq!(before_retry.as_ref().unwrap().body, b),
+        DesktopEdit::Delete => assert!(before_retry.is_none()),
+        DesktopEdit::Unchanged => unreachable!(),
+    }
+    drop((phone, history, db));
+    let db = Database::open(&path).unwrap();
+    let phone = RemoteClient::new(data.clone()).unwrap();
+    let history = History::new(data).unwrap();
+    check(&db, &history);
+    assert_eq!(host.desktop(&db, &key), Outcome::default());
+    assert_eq!(host.phone(&phone, &history), SyncReport::default());
+    check(&db, &history);
+}
+
+fn interrupted_edit(
+    title: &str,
+    body: &str,
+    desktop_edit: DesktopEdit,
+    expected: Option<(&str, &str)>,
+) {
+    // Run the save in a separate process so no phone state can survive in memory.
+    const CHILD: &str = "HUSHPEN_TEST_PHONE_EDIT_DIR";
+    if let Ok(data) = std::env::var(CHILD) {
+        let history = History::new(data).unwrap();
+        let mut edit = history.sync_notes().unwrap().pop().unwrap();
+        edit.title = title.into();
+        edit.updated_ms = 2;
+        history.sync_save_note(edit.clone()).unwrap();
+        edit.body = body.into();
+        history.sync_save_note(edit).unwrap();
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("phone").to_str().unwrap().to_owned();
+    let phone = RemoteClient::new(data.clone()).unwrap();
+    let history = History::new(data.clone()).unwrap();
+    let host = Host::pair(&phone);
+    let db = Database::open(&dir.path().join("desktop.db")).unwrap();
+    let key = GroupKey::generate().unwrap();
+    phone.start_sync(Some(key.code())).unwrap();
+    let mut note = Note::new(structure(Kind::Note, "body"), "spoken", "notes", 1);
+    note.title = "title".into();
+    note.body = "body".into();
+    note::save(&db, &note, &[]).unwrap();
+    assert_eq!(host.desktop(&db, &key).sent, 1);
+    assert_eq!(host.phone(&phone, &history).received, 1);
+    drop(history);
+    drop(phone);
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", thread::current().name().unwrap()])
+        .env(CHILD, &data)
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    match desktop_edit {
+        DesktopEdit::Delete => {
+            note::delete(&db, &note.id).unwrap();
+        }
+        DesktopEdit::Title(value) => note::rename(&db, &note.id, value, 3).unwrap(),
+        DesktopEdit::Body(value) => {
+            db.connection()
+                .execute(
+                    "UPDATE note SET body=?1, updated_at=3 WHERE id=?2",
+                    [value, &note.id],
+                )
+                .unwrap();
+        }
+        DesktopEdit::Unchanged => {}
+    }
+    assert_eq!(host.desktop(&db, &key).rejected, 0);
+    let phone = RemoteClient::new(data.clone()).unwrap();
+    let history = History::new(data).unwrap();
+    let offline = history.sync_notes().unwrap().pop().unwrap();
+    assert_eq!(
+        (offline.title.as_str(), offline.body.as_str()),
+        (title, body)
+    );
+    assert_eq!(host.phone(&phone, &history).rejected, 0);
+    assert_eq!(host.desktop(&db, &key).rejected, 0);
+    let mobile = history.sync_notes().unwrap();
+    let desktop = note::get(&db, &note.id).unwrap();
+    assert_eq!(
+        (
+            mobile.first().map(|n| (n.title.as_str(), n.body.as_str())),
+            desktop
+                .as_ref()
+                .map(|n| (n.title.as_str(), n.body.as_str())),
+        ),
+        (expected, expected)
+    );
 }
 
 #[test]

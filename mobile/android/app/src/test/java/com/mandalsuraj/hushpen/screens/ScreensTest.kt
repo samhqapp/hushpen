@@ -23,6 +23,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -60,6 +61,7 @@ import com.mandalsuraj.hushpen.download.DownloadFailure
 import com.mandalsuraj.hushpen.download.DownloadStatus
 import com.mandalsuraj.hushpen.notes.FoundNote
 import com.mandalsuraj.hushpen.notes.Note
+import com.mandalsuraj.hushpen.notes.NoteEdit
 import com.mandalsuraj.hushpen.notes.NoteKind
 import com.mandalsuraj.hushpen.notes.NoteLine
 import com.mandalsuraj.hushpen.notes.NoteProgress
@@ -108,7 +110,7 @@ internal class FakeNotes : NotesData {
         recording.value = null
     }
     override suspend fun again(id: String) { actions += "again:$id" }
-    override suspend fun edit(id: String, title: String, body: String) = all.update { notes -> notes?.map { if (it.id == id) it.copy(title = title, text = body) else it } }
+    override suspend fun edit(id: String, edit: NoteEdit) = all.update { notes -> notes?.map { if (it.id == id) edit.applyTo(it) else it } }
     override suspend fun name(id: String, speaker: Int, name: String) = all.update { notes -> notes?.map { if (it.id == id) it.copy(names = it.names + (speaker to name)) else it } }
     override suspend fun delete(ids: Collection<String>) = all.update { notes -> notes?.filter { it.id !in ids } }
     override suspend fun keep(found: FoundNote) {
@@ -434,6 +436,22 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         toMiddle(hasText("Try Again") and hasClickAction()).assertIsDisplayed()
         checkLayout()
         picture("note-no-model")
+    }
+
+    @Test fun clearingTheLastFieldAfterSyncExplainsWhyDoneIsDisabled() {
+        fake.all.value = listOf(voice)
+        show { NoteScreen(notes, modelsPage, "v", actions, { }, { }) { } }
+        compose.onNodeWithContentDescription("Edit Note").performClick()
+        compose.waitForIdle()
+        fake.all.value = listOf(voice.copy(text = ""))
+        compose.onNodeWithTag("note.editTitle").performTextReplacement("")
+        compose.onNodeWithContentDescription("Done").assertIsNotEnabled()
+        compose.onNodeWithText(NoteEdit.EMPTY).assertExists()
+        compose.onNodeWithTag("note.editBody").performTextReplacement("Keep this")
+        compose.onNodeWithContentDescription("Done").performClick()
+        compose.waitForIdle()
+        assertEquals("", fake.all.value!!.single().title)
+        assertEquals("Keep this", fake.all.value!!.single().text)
     }
 
     @Test fun aNoteGetsAnotherTitle() {

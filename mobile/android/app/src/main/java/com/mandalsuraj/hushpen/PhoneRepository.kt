@@ -815,13 +815,12 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     suspend fun syncNow(id: String?): SyncStatus = withContext(Dispatchers.IO) {
         val notes = (context as? NotesHost)?.notes
-        notes?.prepareSync()
         val status = try {
-            remoteClient.syncNow(historyStore, id)
+            val exchange = { remoteClient.syncNow(historyStore, id) }
+            notes?.syncNow(exchange) ?: exchange()
         } finally {
             // Received pages may have committed before the connection failed.
             mutableChanges.update { it + 1 }
-            notes?.mergeSync()
         }
         if (status.phase == SyncPhase.SYNCED) preferences.edit().putLong("lastSynced", System.currentTimeMillis()).apply()
         status

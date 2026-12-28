@@ -6,6 +6,27 @@ import org.json.JSONObject
 
 enum class NoteKind { Voice, Meeting, Found }
 
+/** Null keeps the latest stored field. An empty string clears it. */
+data class NoteEdit(val title: String? = null, val body: String? = null) {
+    fun wouldBeEmpty(note: Note) = (title ?: note.title).isBlank() && (body ?: note.text).isBlank()
+
+    fun applyTo(note: Note): Note {
+        val updated = body?.let(note::withText) ?: note
+        return if (title == null) updated else updated.copy(title = title.trim())
+    }
+
+    companion object {
+        const val EMPTY = "Add a title or some text to save this note."
+
+        fun changes(originalTitle: String, originalBody: String, title: String, body: String): NoteEdit? {
+            val changedTitle = title.takeUnless { it.trim() == originalTitle.trim() }
+            val changedBody = body.takeUnless { it == originalBody }
+            if (changedTitle == null && changedBody == null) return null
+            return NoteEdit(changedTitle, changedBody)
+        }
+    }
+}
+
 /** [Waiting] has a recording and no text yet. A note stays [Failed] with its recording, so nothing spoken is lost. */
 enum class NoteState { Recording, Waiting, Done, Failed }
 
@@ -30,6 +51,11 @@ data class Note(
     val problem: String? = null,
     val mirroredIn: String? = null,
     val remoteId: String? = null,
+    /** The mirror whose next incoming row must keep each local edit. */
+    val titleEditedIn: String? = null,
+    val bodyEditedIn: String? = null,
+    /** Keep a recovered draft and its recording on this phone, even after further edits. */
+    val localOnly: Boolean = false,
 ) {
     val syncId get() = remoteId ?: id
 
