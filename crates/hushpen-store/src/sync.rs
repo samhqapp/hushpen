@@ -4,9 +4,10 @@
 
 use crate::{Result, db::Database, history, note};
 use hushpen_core::sync::relay::{self, Failure, Span};
-use hushpen_core::sync::{Collection, Cursor, Error, GroupKey, Replica};
+use hushpen_core::sync::{Collection, Cursor, Error, GroupKey, NoteMerge, Replica};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Serialize, Deserialize)]
 enum Record {
@@ -49,14 +50,6 @@ pub fn stage_note_edit(
 
 pub fn export(db: &Database, key: &[u8; 32], after: Option<&Cursor>) -> Result<Vec<u8>> {
     with_replica(db, |replica| {
-        // The relay pulls first. Only now can the merged note take a local stamp.
-        let mut edits = db
-            .connection()
-            .prepare("SELECT id FROM sync_note_edit ORDER BY rowid")?;
-        for id in edits.query_map([], |row| row.get(0))? {
-            replica.record(Collection::Note, id?, false)?;
-        }
-        db.connection().execute("DELETE FROM sync_note_edit", [])?;
         replica.export(key, after, |collection, id| {
             Ok(match collection {
                 Collection::Note => Record::Note(Box::new(note::Stored {
@@ -92,7 +85,7 @@ pub fn apply(db: &Database, key: &[u8; 32], envelope: &[u8]) -> Result<Applied> 
 
 /// Commit all cursors and winners together, or none if any page is missing or invalid.
 pub fn reconcile(db: &Database, key: &[u8; 32], pages: &[Vec<u8>]) -> Result<Applied> {
-    import(db, |replica| replica.reconcile(key, pages))
+    import(db, |replica| replica.reconcile_steps(key, pages))
 }
 
 fn import(
@@ -102,17 +95,66 @@ fn import(
     ) -> std::result::Result<Vec<hushpen_core::sync::Change<Record>>, Error>,
 ) -> Result<Applied> {
     with_replica(db, |replica| {
-        let changes = merge(replica)?;
+        let mut changes = BTreeMap::new();
+        let mut recovered = 0;
+        for change in merge(replica)? {
+            let key = (change.collection, change.id);
+            let mut value = change.value;
+            if let Some(Record::Note(stored)) = &value
+                && stored.note.id != key.1
+            {
+                return Err(Error::Invalid.into());
+            }
+            if matches!(change.note_merge, Some(NoteMerge::RecoverIncoming)) {
+                let Some(Record::Note(stored)) = value else {
+                    return Err(Error::Invalid.into());
+                };
+                recover(db, *stored)?;
+                recovered += 1;
+                continue;
+            }
+            if let Some(selection) = change.note_merge {
+                let local = match changes.remove(&key) {
+                    Some(Some(Record::Note(stored))) => *stored,
+                    None => note::Stored {
+                        note: note::get(db, &key.1)?.ok_or(Error::Invalid)?,
+                        segments: note::segments(db, &key.1)?,
+                    },
+                    _ => return Err(Error::Invalid.into()),
+                };
+                match (selection, &mut value) {
+                    (NoteMerge::RecoverLocal, incoming) => {
+                        if !matches!(incoming, Some(Record::Note(r)) if r.note.title == local.note.title && r.note.body == local.note.body)
+                        {
+                            recover(db, local)?;
+                        }
+                    }
+                    (
+                        NoteMerge::Fields {
+                            title,
+                            body,
+                            details,
+                        },
+                        Some(Record::Note(remote)),
+                    ) => {
+                        merge_note(remote, local, title, body, details);
+                    }
+                    _ => return Err(Error::Invalid.into()),
+                }
+            }
+            changes.insert(key, value);
+        }
         let mut result = Applied {
-            changed: changes.len(),
+            changed: changes.len() + recovered,
             ..Applied::default()
         };
-        for change in changes {
-            let id = change.id;
-            match change.collection {
-                Collection::Note => match change.value {
-                    Some(Record::Note(stored)) if stored.note.id == id => {
-                        import_note(db, &stored)?;
+        for ((collection, id), value) in changes {
+            match collection {
+                Collection::Note => match value {
+                    Some(Record::Note(stored)) => {
+                        db.connection()
+                            .execute("DELETE FROM note WHERE id=?1", [&id])?;
+                        note::restore(db, &stored)?;
                     }
                     None => {
                         db.connection()
@@ -125,7 +167,7 @@ fn import(
                     if local.as_ref().is_some_and(|row| !eligible(row)) {
                         return Err(Error::Invalid.into());
                     }
-                    match change.value {
+                    match value {
                         Some(Record::Dictation(stored))
                             if stored.row.id == id && eligible(&stored.row) =>
                         {
@@ -147,42 +189,45 @@ fn import(
     })
 }
 
-fn import_note(db: &Database, stored: &note::Stored) -> Result<()> {
-    let conn = db.connection();
-    let id = &stored.note.id;
-    let edit = conn
-        .query_row(
-            "SELECT CASE WHEN title_changed THEN title END,
-                CASE WHEN body_changed THEN body END, updated_at
-         FROM sync_note_edit JOIN note USING(id) WHERE id=?1",
-            [id],
-            |row| {
-                Ok((
-                    row.get::<_, Option<String>>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, i64>(2)?,
-                ))
-            },
-        )
-        .optional()?;
-    conn.execute("DELETE FROM note WHERE id=?1", [id])?;
-    note::restore(db, stored)?;
-    if let Some((title, body, updated)) = edit {
-        let merged_title = title.as_deref().unwrap_or(&stored.note.title);
-        let merged_body = body.as_deref().unwrap_or(&stored.note.body);
-        // Opposite clears must leave the incoming version for Android's conflict warning.
-        if !merged_title.trim().is_empty() || !merged_body.trim().is_empty() {
-            conn.execute(
-                "UPDATE note SET title=?1, body=?2, updated_at=max(updated_at, ?3) WHERE id=?4",
-                rusqlite::params![merged_title, merged_body, updated, id],
-            )?;
-            conn.execute(
-                "INSERT INTO sync_note_edit VALUES (?1, ?2, ?3)",
-                rusqlite::params![id, title.is_some(), body.is_some()],
-            )?;
+// Import triggers are cleared on commit, so a recovery copy stays local until edited.
+fn recover(db: &Database, mut copy: note::Stored) -> Result<()> {
+    copy.note.id = history::new_id(copy.note.created_at.max(0) as u64);
+    copy.note.remind_at = None;
+    note::restore(db, &copy)
+}
+
+fn merge_note(
+    remote: &mut note::Stored,
+    local: note::Stored,
+    title: bool,
+    body: bool,
+    details: bool,
+) {
+    let title = if title {
+        &remote.note.title
+    } else {
+        &local.note.title
+    };
+    let body = if body {
+        &remote.note.body
+    } else {
+        &local.note.body
+    };
+    // Opposite clears keep the desktop version for Android's conflict warning.
+    if title.trim().is_empty() && body.trim().is_empty() {
+        if !details {
+            *remote = local;
         }
+        return;
     }
-    Ok(())
+    let updated = remote.note.updated_at.max(local.note.updated_at);
+    let (title, body) = (title.clone(), body.clone());
+    if !details {
+        *remote = local;
+    }
+    remote.note.title = title;
+    remote.note.body = body;
+    remote.note.updated_at = updated;
 }
 
 /// How many notes and dictations the database tracks, the deleted ones too.
@@ -291,16 +336,35 @@ fn with_replica<T>(db: &Database, work: impl FnOnce(&mut Replica) -> Result<T>) 
             Replica::new()?
         }
     };
+    // Desktop writes also come from other connections. Preserve their field
+    // intent until the next transaction folds it into the durable replica.
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS sync_note_fields (
+            id TEXT PRIMARY KEY REFERENCES note(id) ON DELETE CASCADE,
+            title_changed INTEGER NOT NULL, body_changed INTEGER NOT NULL
+         );
+         CREATE TRIGGER IF NOT EXISTS sync_note_text AFTER UPDATE OF title, body ON note
+         BEGIN
+            INSERT INTO sync_note_fields VALUES (NEW.id, OLD.title != NEW.title, OLD.body != NEW.body)
+            ON CONFLICT(id) DO UPDATE SET
+              title_changed = title_changed OR excluded.title_changed,
+              body_changed = body_changed OR excluded.body_changed;
+         END;
+         INSERT OR IGNORE INTO sync_pending SELECT 1, id FROM sync_note_edit;"
+    )?;
     {
         let mut query = tx.prepare(
-            "SELECT is_note, id, CASE WHEN is_note THEN NOT EXISTS (
+            "SELECT is_note, sync_pending.id, CASE WHEN is_note THEN NOT EXISTS (
                 SELECT 1 FROM note WHERE note.id = sync_pending.id
              ) ELSE NOT EXISTS (
                 SELECT 1 FROM transcript WHERE transcript.id = sync_pending.id
                   AND kind = 'dictation' AND status = 'completed'
-             ) END FROM sync_pending
-             WHERE NOT is_note OR NOT EXISTS (SELECT 1 FROM sync_note_edit WHERE id=sync_pending.id)
-             ORDER BY rowid",
+             ) END, coalesce(e.title_changed, f.title_changed, 0),
+             coalesce(e.body_changed, f.body_changed, 0), e.id IS NULL
+             FROM sync_pending
+             LEFT JOIN sync_note_edit e ON e.id=sync_pending.id
+             LEFT JOIN sync_note_fields f ON f.id=sync_pending.id
+             ORDER BY sync_pending.rowid",
         )?;
         let mut pending = query.query([])?;
         while let Some(row) = pending.next()? {
@@ -309,13 +373,20 @@ fn with_replica<T>(db: &Database, work: impl FnOnce(&mut Replica) -> Result<T>) 
             } else {
                 Collection::Dictation
             };
-            replica.record(collection, row.get(1)?, row.get(2)?)?;
+            let deleted: bool = row.get(2)?;
+            if collection == Collection::Note && !deleted {
+                replica.record_note(row.get(1)?, row.get(3)?, row.get(4)?, row.get(5)?)?;
+            } else {
+                replica.record(collection, row.get(1)?, deleted)?;
+            }
         }
     }
     let result = work(&mut replica)?;
     // Imports also fire triggers. Their original stamps are already installed.
     // The immediate transaction prevents discarding any concurrent local writes.
-    tx.execute("DELETE FROM sync_pending", [])?;
+    tx.execute_batch(
+        "DELETE FROM sync_pending; DELETE FROM sync_note_edit; DELETE FROM sync_note_fields;",
+    )?;
     let metadata = serde_json::to_vec(&replica).map_err(|_| Error::Invalid)?;
     if state.as_ref() != Some(&metadata) {
         tx.execute(

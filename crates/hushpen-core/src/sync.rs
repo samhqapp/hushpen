@@ -1,4 +1,4 @@
-//! Local-first, whole-record sync. Each installation owns one durable replica per
+//! Local-first sync. Each installation owns one durable replica per
 //! sync group. Supply a dedicated random 32-byte group key over a trusted channel.
 //! Only the version and random nonce are public. Group members trust each other.
 //!
@@ -66,8 +66,56 @@ struct Stamp {
 #[derive(Clone, Serialize, Deserialize)]
 struct Winner {
     stamp: Stamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fields: Option<NoteFields>,
     // Local delivery order, independent of the originating peer's time.
     revision: u64,
+}
+
+// Untouched fields retain the stamp of the base, even after export, retry and forwarding.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct NoteFields {
+    title: Stamp,
+    body: Stamp,
+    details: Stamp,
+    // Only an explicit restoration can supersede a deletion.
+    restored: Option<Stamp>,
+}
+
+impl NoteFields {
+    fn initial(stamp: &Stamp) -> Self {
+        Self {
+            title: stamp.clone(),
+            body: stamp.clone(),
+            details: stamp.clone(),
+            restored: None,
+        }
+    }
+
+    fn valid(&self, stamp: &Stamp) -> bool {
+        [&self.title, &self.body, &self.details]
+            .iter()
+            .all(|field| {
+                field.time > 0
+                    && field.time <= stamp.time
+                    && !field.deleted
+                    && !field.origin.is_empty()
+            })
+            && self.restored.as_ref().is_none_or(|s| {
+                s.deleted && s.time > 0 && s.time < stamp.time && !s.origin.is_empty()
+            })
+    }
+}
+
+/// Which parts of an incoming note supersede the saved version.
+pub enum NoteMerge {
+    Fields {
+        title: bool,
+        body: bool,
+        details: bool,
+    },
+    RecoverLocal,
+    RecoverIncoming,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +131,10 @@ pub struct Change<T> {
     /// None is a deletion, retained indefinitely even when the row is gone.
     pub value: Option<T>,
     stamp: Stamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fields: Option<NoteFields>,
+    #[serde(skip)]
+    pub note_merge: Option<NoteMerge>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -144,6 +196,14 @@ impl Replica {
             return Err(Error::Invalid);
         }
         let time = self.clock.checked_add(1).ok_or(Error::Exhausted)?;
+        let fields = if deleted && collection == Collection::Note {
+            self.winners
+                .get(&collection)
+                .and_then(|rows| rows.get(&id))
+                .and_then(|old| old.fields.clone())
+        } else {
+            None
+        };
         self.install(
             collection,
             id,
@@ -152,16 +212,73 @@ impl Replica {
                 deleted,
                 origin: self.id.clone(),
             },
+            fields,
         );
         Ok(())
     }
 
-    fn install(&mut self, collection: Collection, id: String, stamp: Stamp) {
+    /// Record a local note write against its last saved field versions.
+    pub fn record_note(
+        &mut self,
+        id: String,
+        title: bool,
+        body: bool,
+        details: bool,
+    ) -> Result<(), Error> {
+        let stamp = Stamp {
+            time: self.clock.checked_add(1).ok_or(Error::Exhausted)?,
+            deleted: false,
+            origin: self.id.clone(),
+        };
+        if id.is_empty() {
+            return Err(Error::Invalid);
+        }
+        let mut fields = NoteFields::initial(&stamp);
+        if let Some(old) = self
+            .winners
+            .get(&Collection::Note)
+            .and_then(|rows| rows.get(&id))
+        {
+            if old.stamp.deleted {
+                fields.restored = Some(old.stamp.clone());
+            } else {
+                // An already pending pre-upgrade write has no trigger history.
+                if old.fields.is_none() && !title && !body {
+                    return self.record(Collection::Note, id, false);
+                }
+                let base = old
+                    .fields
+                    .clone()
+                    .unwrap_or_else(|| NoteFields::initial(&old.stamp));
+                fields.restored = base.restored;
+                if !title {
+                    fields.title = base.title;
+                }
+                if !body {
+                    fields.body = base.body;
+                }
+                if !details {
+                    fields.details = base.details;
+                }
+            }
+        }
+        self.install(Collection::Note, id, stamp, Some(fields));
+        Ok(())
+    }
+
+    fn install(
+        &mut self,
+        collection: Collection,
+        id: String,
+        stamp: Stamp,
+        fields: Option<NoteFields>,
+    ) {
         self.clock += 1;
         self.winners.entry(collection).or_default().insert(
             id,
             Winner {
                 stamp,
+                fields,
                 revision: self.clock,
             },
         );
@@ -183,15 +300,15 @@ impl Replica {
         for (&collection, rows) in &self.winners {
             for (id, winner) in rows {
                 if winner.revision > after {
-                    pending.push((winner.revision, collection, id, &winner.stamp));
+                    pending.push((winner.revision, collection, id, winner));
                 }
             }
         }
         pending.sort_unstable_by_key(|entry| entry.0);
         let mut changes = Vec::new();
         let mut revision = after;
-        for (seq, collection, id, stamp) in pending.into_iter().take(PAGE) {
-            let value = if stamp.deleted {
+        for (seq, collection, id, winner) in pending.into_iter().take(PAGE) {
+            let value = if winner.stamp.deleted {
                 None
             } else {
                 Some(read(collection, id)?)
@@ -199,7 +316,9 @@ impl Replica {
             changes.push(Change {
                 collection,
                 id: id.clone(),
-                stamp: stamp.clone(),
+                stamp: winner.stamp.clone(),
+                fields: winner.fields.clone(),
+                note_merge: None,
                 value,
             });
             revision = seq;
@@ -236,20 +355,31 @@ impl Replica {
         key: &[u8; 32],
         pages: &[Vec<u8>],
     ) -> Result<Vec<Change<T>>, Error> {
+        let mut winners = BTreeMap::new();
+        for change in self.reconcile_steps(key, pages)? {
+            winners.insert((change.collection, change.id.clone()), change);
+        }
+        Ok(winners.into_values().collect())
+    }
+
+    /// A field merge can depend on a previous page in the same transaction.
+    pub fn reconcile_steps<T: DeserializeOwned>(
+        &mut self,
+        key: &[u8; 32],
+        pages: &[Vec<u8>],
+    ) -> Result<Vec<Change<T>>, Error> {
         let mut deltas = pages
             .iter()
             .map(|page| decode::<T>(key, page))
             .collect::<Result<Vec<_>, _>>()?;
         deltas.sort_unstable_by_key(|delta| (delta.after, delta.through.revision));
         let mut staged = self.clone();
-        let mut winners = BTreeMap::new();
+        let mut steps = Vec::new();
         for delta in deltas {
-            for change in staged.merge(delta)? {
-                winners.insert((change.collection, change.id.clone()), change);
-            }
+            steps.extend(staged.merge(delta)?);
         }
         *self = staged;
-        Ok(winners.into_values().collect())
+        Ok(steps)
     }
 
     fn merge<T>(&mut self, delta: Delta<T>) -> Result<Vec<Change<T>>, Error> {
@@ -279,30 +409,124 @@ impl Replica {
                 || change.stamp.time == 0
                 || change.stamp.time > through.revision
                 || change.stamp.origin.is_empty()
+                || change.fields.as_ref().is_some_and(|fields| {
+                    change.collection != Collection::Note || !fields.valid(&change.stamp)
+                })
             {
                 return Err(Error::Invalid);
             }
             clock = clock.max(change.stamp.time);
         }
-        let accepted: Vec<_> = changes
-            .into_iter()
-            .filter(|change| {
-                self.winners
-                    .get(&change.collection)
-                    .and_then(|rows| rows.get(&change.id))
-                    .is_none_or(|winner| change.stamp > winner.stamp)
-            })
-            .collect();
+        let mut accepted = Vec::new();
+        for mut change in changes {
+            if let Some(old) = self
+                .winners
+                .get(&change.collection)
+                .and_then(|rows| rows.get(&change.id))
+                && !self.resolve(old, &mut change, clock)?
+            {
+                continue;
+            }
+            accepted.push(change);
+        }
         clock
             .checked_add(accepted.len() as u64)
             .ok_or(Error::Exhausted)?;
         self.clock = clock;
         for change in &accepted {
-            self.install(change.collection, change.id.clone(), change.stamp.clone());
+            if matches!(change.note_merge, Some(NoteMerge::RecoverIncoming)) {
+                continue;
+            }
+            self.install(
+                change.collection,
+                change.id.clone(),
+                change.stamp.clone(),
+                change.fields.clone(),
+            );
         }
         self.received
             .insert(through.source, previous.max(through.revision));
         Ok(accepted)
+    }
+
+    fn resolve<T>(&self, old: &Winner, change: &mut Change<T>, clock: u64) -> Result<bool, Error> {
+        let newer = change.stamp > old.stamp;
+        if change.collection != Collection::Note || old.stamp == change.stamp {
+            return Ok(newer);
+        }
+        if old.stamp.deleted {
+            if change.stamp.deleted {
+                return Ok(newer);
+            }
+            if old.fields.is_some() && change.fields.is_none() && newer {
+                // An old peer cannot prove this was an undo. Never revive the deleted id.
+                change.note_merge = Some(NoteMerge::RecoverIncoming);
+                return Ok(self
+                    .received
+                    .get(&change.stamp.origin)
+                    .is_none_or(|seen| *seen < change.stamp.time));
+            }
+            return Ok(change.fields.as_ref().map_or(newer, |fields| {
+                fields.restored.as_ref().is_some_and(|s| s >= &old.stamp)
+            }));
+        }
+        if let Some(local) = &old.fields {
+            if change.stamp.deleted {
+                return Ok(local.restored.as_ref().is_none_or(|s| s < &change.stamp));
+            }
+            let Some(remote) = &mut change.fields else {
+                return Ok(newer);
+            };
+            if local.restored != remote.restored {
+                return Ok(remote.restored > local.restored);
+            }
+            let title = remote.title > local.title;
+            let body = remote.body > local.body;
+            let details = remote.details > local.details;
+            if !title && !body && !details {
+                return Ok(false);
+            }
+            if remote.title < local.title
+                || remote.body < local.body
+                || remote.details < local.details
+            {
+                // With two phone clears, both peers must choose the same nonempty row.
+                let take_details = details || (remote.details == local.details && newer);
+                if !title {
+                    remote.title = local.title.clone();
+                }
+                if !body {
+                    remote.body = local.body.clone();
+                }
+                if !details {
+                    remote.details = local.details.clone();
+                }
+                change.note_merge = Some(NoteMerge::Fields {
+                    title,
+                    body,
+                    details: take_details,
+                });
+                // Publish a composite as a new row for peers that compare whole records.
+                change.stamp = Stamp {
+                    origin: self.id.clone(),
+                    time: clock.checked_add(1).ok_or(Error::Exhausted)?,
+                    deleted: false,
+                };
+            }
+            return Ok(true);
+        }
+        // A pre-field local stamp cannot tell which text was edited. A new
+        // version from a previously seen source must not erase that draft.
+        if old.stamp.origin == self.id
+            && self
+                .received
+                .get(&change.stamp.origin)
+                .is_some_and(|seen| *seen < change.stamp.time)
+        {
+            change.note_merge = Some(NoteMerge::RecoverLocal);
+            return Ok(true);
+        }
+        Ok(newer)
     }
 }
 
@@ -358,6 +582,32 @@ mod tests {
         source
             .export(KEY, cursor, |_, _| Ok::<_, Error>(value))
             .unwrap()
+    }
+
+    #[test]
+    fn legacy_edit_cannot_revive_a_versioned_deletion() {
+        let mut desktop = Replica::new().unwrap();
+        desktop.record_note("id".into(), true, true, true).unwrap();
+        let mut legacy = Replica::new().unwrap();
+        let first = export(&desktop, None, "base");
+        legacy.apply::<String>(KEY, &first).unwrap();
+        legacy.record(Note, "id".into(), false).unwrap();
+        let edit = export(&legacy, None, "offline draft");
+        desktop.record(Note, "id".into(), true).unwrap();
+        let changes = desktop.apply::<String>(KEY, &edit).unwrap();
+        assert!(matches!(
+            changes[0].note_merge,
+            Some(NoteMerge::RecoverIncoming)
+        ));
+        assert_eq!(changes[0].value.as_deref(), Some("offline draft"));
+        assert!(desktop.apply::<String>(KEY, &edit).unwrap().is_empty());
+        let mut other = Replica::new().unwrap();
+        let page = export(&desktop, None, "never sent");
+        assert!(
+            other.apply::<String>(KEY, &page).unwrap()[0]
+                .value
+                .is_none()
+        );
     }
 
     #[test]

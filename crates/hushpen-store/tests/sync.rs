@@ -42,6 +42,114 @@ fn pull(to: &Database, from: &Database) -> usize {
 }
 
 #[test]
+fn concurrent_note_fields_survive_reversed_batches_and_later_edits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let open = |name: &str| Database::open(&tmp.path().join(name)).unwrap();
+    let (a, b) = (open("a"), open("b"));
+    seed(&a);
+    pull(&b, &a);
+    note::rename(&a, "shared", "new title", 3).unwrap();
+    note::set_done(&a, "shared", 0, true, 4).unwrap();
+    let tx = b.connection().unchecked_transaction().unwrap();
+    sync::stage_note_edit(&tx, "shared", false, true).unwrap();
+    tx.execute("UPDATE note SET body='new body', updated_at=2", [])
+        .unwrap();
+    tx.commit().unwrap();
+    let mut pages = [
+        sync::export(&a, KEY, None).unwrap(),
+        sync::export(&b, KEY, None).unwrap(),
+    ];
+    for name in ["c", "d"] {
+        let receiver = open(name);
+        assert_eq!(sync::reconcile(&receiver, KEY, &pages).unwrap().changed, 2);
+        let row = note::get(&receiver, "shared").unwrap().unwrap();
+        assert_eq!(
+            (row.title.as_str(), row.body.as_str()),
+            ("new title", "new body")
+        );
+        assert_eq!(row.updated_at, 4);
+        assert!(row.items[0].done);
+        assert_eq!(
+            note::segments(&receiver, "shared").unwrap(),
+            note::segments(&a, "shared").unwrap()
+        );
+        assert_eq!(sync::reconcile(&receiver, KEY, &pages).unwrap().changed, 0);
+        pages.reverse();
+    }
+    let c = open("c");
+    note::rename(&c, "shared", "later", 5).unwrap();
+    pull(&a, &c);
+    pull(&b, &a);
+    let row = note::get(&b, "shared").unwrap().unwrap();
+    assert_eq!(
+        (row.title.as_str(), row.body.as_str()),
+        ("later", "new body")
+    );
+}
+
+#[test]
+fn opposite_phone_clears_choose_one_nonempty_version_on_both_receivers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let open = |name: &str| Database::open(&tmp.path().join(name)).unwrap();
+    let (a, b) = (open("a"), open("b"));
+    seed(&a);
+    pull(&b, &a);
+    for (db, title) in [(&a, true), (&b, false)] {
+        let tx = db.connection().unchecked_transaction().unwrap();
+        sync::stage_note_edit(&tx, "shared", title, !title).unwrap();
+        tx.execute(
+            if title {
+                "UPDATE note SET title=''"
+            } else {
+                "UPDATE note SET body=''"
+            },
+            [],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+    }
+    let left = sync::export(&a, KEY, None).unwrap();
+    let right = sync::export(&b, KEY, None).unwrap();
+    sync::apply(&b, KEY, &left).unwrap();
+    sync::apply(&a, KEY, &right).unwrap();
+    let row = note::get(&a, "shared").unwrap().unwrap();
+    assert_ne!(row.title.is_empty(), row.body.is_empty());
+    assert_eq!(note::get(&b, "shared").unwrap().unwrap(), row);
+    assert_eq!(pull(&b, &a), 0);
+    assert_eq!(pull(&a, &b), 0);
+}
+
+#[test]
+fn only_an_explicit_restore_supersedes_a_note_tombstone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let open = |name: &str| Database::open(&tmp.path().join(name)).unwrap();
+    let (a, b) = (open("a"), open("b"));
+    seed(&a);
+    pull(&b, &a);
+    let removed = note::delete(&a, "shared").unwrap().unwrap();
+    let tombstone = sync::export(&a, KEY, None).unwrap();
+    for title in ["first", "later", "last"] {
+        note::rename(&b, "shared", title, 9).unwrap();
+        sync::id(&b).unwrap();
+    }
+    let stale = sync::export(&b, KEY, None).unwrap();
+    sync::apply(&a, KEY, &stale).unwrap();
+    sync::apply(&b, KEY, &tombstone).unwrap();
+    assert!(note::get(&a, "shared").unwrap().is_none());
+    assert!(note::get(&b, "shared").unwrap().is_none());
+    note::restore(&a, &removed).unwrap();
+    pull(&b, &a);
+    sync::apply(&b, KEY, &tombstone).unwrap();
+    sync::apply(&a, KEY, &stale).unwrap();
+    for db in [&a, &b] {
+        assert_eq!(
+            note::get(db, "shared").unwrap().as_ref(),
+            Some(&removed.note)
+        );
+    }
+}
+
+#[test]
 fn three_peers_converge_after_concurrent_edits_relay_and_restart() {
     let tmp = tempfile::tempdir().unwrap();
     let open = |name: &str| Database::open(&tmp.path().join(name)).unwrap();
