@@ -32,6 +32,7 @@ final class KeyboardController: UIInputViewController {
     /// The text before the cursor that shift and the words were last set for.
     private var followed: String?
     private var keyboardType: UIKeyboardType?
+    private var fieldText = FieldText()
     /// When the space bar was last typed: a second one soon after makes a period.
     private var spacedAt: TimeInterval = 0
     private var refreshing: Task<Void, Never>?
@@ -168,6 +169,7 @@ final class KeyboardController: UIInputViewController {
         hostActive = true
         model.needsGlobe = needsInputModeSwitchKey
         startRefreshing()
+        heardText()
         readField()
         followText()
     }
@@ -250,6 +252,7 @@ final class KeyboardController: UIInputViewController {
         contextEvents += 1
         dropStaleHistory()
         refreshSoon()
+        heardText()
         readField()
         followText()
     }
@@ -578,6 +581,7 @@ final class KeyboardController: UIInputViewController {
     }
 
     func enter() {
+        readReturnKey()
         if model.returnKey.enabled { type("\n") }
     }
 
@@ -606,6 +610,8 @@ final class KeyboardController: UIInputViewController {
             let removed = proxy.selectedText ?? proxy.documentContextBeforeInput?.last.map(String.init) ?? ""
             proxy.deleteBackward()
             record(added: "", removed: removed)
+            // A field that tells nothing still loses a character.
+            if removed.isEmpty { edited(added: 0, removed: 1) }
         }
         typed()
         followText()
@@ -675,12 +681,26 @@ final class KeyboardController: UIInputViewController {
         default: .text
         }
         if model.field != field { model.field = field }
-        var key = ReturnKey(proxy.returnKeyType ?? .default)
-        key.enabled = !(proxy.enablesReturnKeyAutomatically ?? false) || proxy.hasText
-        if model.returnKey != key { model.returnKey = key }
+        readReturnKey()
         guard keyboardType != type else { return }
         keyboardType = type
         model.setPage([.numbersAndPunctuation, .numberPad, .decimalPad, .asciiCapableNumberPad, .phonePad].contains(type) ? .numbers : .letters)
+    }
+
+    /// A search wants text before it can start. iOS does not report the keyboard's own typing in every app, so this runs
+    /// after each edit too.
+    private func readReturnKey() {
+        let proxy = textDocumentProxy
+        var key = ReturnKey(proxy.returnKeyType ?? .default)
+        key.enabled = !(proxy.enablesReturnKeyAutomatically ?? false) || fieldText.hasText(told: proxy.hasText)
+        if model.returnKey != key { model.returnKey = key }
+    }
+
+    private func heardText() { fieldText.heard(hasText: textDocumentProxy.hasText, in: document) }
+
+    private func edited(added: Int, removed: Int) {
+        fieldText.edited(added: added, removed: removed, in: document)
+        readReturnKey()
     }
 
     private var checksWords: Bool {
@@ -735,6 +755,8 @@ final class KeyboardController: UIInputViewController {
         dropStaleHistory()
         history.record(added: added, removed: removed, joining: joining)
         publishHistory()
+        // Search, Go and Send start something and leave no text.
+        edited(added: added == "\n" && model.returnKey.acts ? 0 : added.count, removed: removed.count)
     }
 
     /// The history belongs to one text field. When the field changes, the history goes.
@@ -763,6 +785,7 @@ final class KeyboardController: UIInputViewController {
         take()
         for _ in removing { textDocumentProxy.deleteBackward() }
         if !inserting.isEmpty { textDocumentProxy.insertText(inserting) }
+        edited(added: inserting.count, removed: removing.count)
         insertion = nil
         if model.pill == .inserted { model.pill = .idle }
         publishHistory()
@@ -795,6 +818,7 @@ final class KeyboardController: UIInputViewController {
         if !insertion.replaced.isEmpty { textDocumentProxy.insertText(insertion.replaced) }
         history.discardLast(added: insertion.text)
         publishHistory()
+        edited(added: insertion.replaced.count, removed: insertion.text.count)
         self.insertion = nil
         model.pill = .idle
         refresh()
