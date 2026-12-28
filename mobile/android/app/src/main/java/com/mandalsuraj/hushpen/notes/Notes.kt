@@ -3,6 +3,8 @@ package com.mandalsuraj.hushpen.notes
 import android.util.Log
 import androidx.compose.runtime.Immutable
 import com.mandalsuraj.hushpen.core.SyncNote
+import com.mandalsuraj.hushpen.core.SyncPhase
+import com.mandalsuraj.hushpen.core.SyncStatus
 import com.mandalsuraj.hushpen.data.HistoryItem
 import java.io.File
 import java.util.UUID
@@ -94,6 +96,7 @@ class Notes(
 
     private val control = Mutex()
     private val changes = Mutex()
+    private val syncing = Mutex()
     private val working = Mutex()
 
     private val counting = Any()
@@ -328,7 +331,7 @@ class Notes(
 
     suspend fun delete(ids: Collection<String>) = withContext(io) {
         changes.withLock {
-            for (id in ids) shelf.get(id)?.let { sync?.deleteNoteForSync(it.syncId) }
+            for (id in ids) shelf.get(id)?.takeUnless { it.localOnly }?.let { sync?.deleteNoteForSync(it.syncId) }
             shelf.delete(ids)
             publish()
         }
@@ -351,23 +354,55 @@ class Notes(
         return withText(incoming.body ?: text).copy(title = incoming.title ?: title)
     }
 
-    suspend fun prepareSync() = withContext(io) {
-        val mirror = sync ?: return@withContext
+    suspend fun syncNow(exchange: suspend () -> SyncStatus): SyncStatus = syncing.withLock {
+        suspend fun round(): SyncStatus {
+            var completed = false
+            try {
+                return exchange().also { completed = it.phase == SyncPhase.SYNCED }
+            } finally {
+                // An interrupted pull can still have committed some pages.
+                mergeSync(completed)
+            }
+        }
+        // Only a complete pull can supply the untouched fields for a new whole-row timestamp.
+        prepareSync(includeEdits = false)
+        val first = round()
+        if (first.phase == SyncPhase.SYNCED && prepareSync(includeEdits = true)) round() else first
+    }
+
+    private fun Note.keepLocal() = copy(
+        localOnly = true, mirroredIn = null, remoteId = null, titleEditedIn = null, bodyEditedIn = null,
+        problem = listOfNotNull(problem, DELETE_CONFLICT).joinToString("\n"),
+    )
+
+    internal suspend fun prepareSync(includeEdits: Boolean = true) = withContext(io) {
+        val mirror = sync ?: return@withContext false
         changes.withLock {
             val source = mirror.noteStoreId()
-            val outgoing = shelf.all().filter { it.state == NoteState.Done && it.mirroredIn != source }
+            val outgoing = shelf.all().filter {
+                !it.localOnly && it.state == NoteState.Done && it.mirroredIn != source && (includeEdits || !it.pendingIn(source))
+            }
             // A previous merge may have failed after the mirror committed incoming pages.
             val rows = if (outgoing.any { it.pendingIn(source) }) mirror.syncedNotes().associateBy { it.id } else emptyMap()
+            var saved = false
             try {
                 for (note in outgoing) {
                     val row = rows[note.syncId]
+                    if (note.pendingIn(source) && row == null) {
+                        shelf.put(note.keepLocal())
+                        continue
+                    }
                     val next = if (row != null && note.pendingIn(source)) note.mergeRow(row, source) else note
-                    if (next.mirroredIn != source) mirror.saveNoteForSync(next, now())
+                    if (next.mirroredIn != source) {
+                        mirror.saveNoteForSync(next, now())
+                        saved = true
+                    }
                     shelf.put(next.copy(mirroredIn = source))
                 }
             } finally {
-                if (rows.isNotEmpty()) publish()
+                if (outgoing.isNotEmpty()) publish()
             }
+            saved
         }
     }
 
@@ -378,12 +413,13 @@ class Notes(
             val rows = mirror.syncedNotes().associateBy { it.id }.toMutableMap()
             try {
                 for (note in shelf.all()) {
+                    if (note.localOnly) continue
                     val row = rows.remove(note.syncId)
                     if (note.state != NoteState.Done) continue
                     val prepared = note.mirroredIn == source
                     if (!prepared && !note.pendingIn(source)) continue
                     if (row == null) {
-                        if (prepared) shelf.delete(listOf(note.id))
+                        if (note.pendingIn(source)) shelf.put(note.keepLocal()) else shelf.delete(listOf(note.id))
                         continue
                     }
                     val merged = note.mergeRow(row, source)
@@ -431,6 +467,7 @@ class Notes(
     }
 
     companion object {
+        const val DELETE_CONFLICT = "Another device deleted this note. Your edits are saved only on this phone."
         const val CLEAR_CONFLICT = "Sync kept the other device’s version because clearing both fields would leave this note empty."
         /** The longest part. A mid-range tablet (Galaxy Tab S9 FE) reads it in about 6 s. */
         private const val PART_MS = 20_000L

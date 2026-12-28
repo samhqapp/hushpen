@@ -3,6 +3,8 @@ package com.mandalsuraj.hushpen.notes
 import android.app.Application
 import android.database.sqlite.SQLiteDatabase
 import com.mandalsuraj.hushpen.core.SyncNote
+import com.mandalsuraj.hushpen.core.SyncPhase
+import com.mandalsuraj.hushpen.core.SyncStatus
 import com.mandalsuraj.hushpen.data.HistoryItem
 import com.mandalsuraj.hushpen.notes.NotesTest.Mirror
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -51,6 +53,25 @@ class NoteStoreTest {
         }
     }
 
+    @Test fun upgradingVersionTwoSeparatesAnUntrackedDesktopEditFromANewNote() = runTest {
+        SQLiteDatabase.openOrCreateDatabase(folder.root.resolve("notes.db"), null).use { db ->
+            db.execSQL("CREATE TABLE notes (id TEXT PRIMARY KEY, kind TEXT, title TEXT, text TEXT, created INTEGER, duration INTEGER, state TEXT, lines TEXT, names TEXT, source TEXT, problem TEXT, mirrored TEXT, remote TEXT)")
+            db.execSQL("CREATE TABLE handled (source TEXT PRIMARY KEY)")
+            db.execSQL("INSERT INTO notes VALUES ('a','Found','Edit','Body',5,0,'Done','[]','{}',NULL,'Warning',NULL,'desktop')")
+            db.execSQL("INSERT INTO notes VALUES ('b','Found','New','Body',6,0,'Done','[]','{}',NULL,NULL,NULL,NULL)")
+            db.version = 2
+        }
+        val sync = Mirror()
+        store().use { db ->
+            connected(db, sync).syncNow { SyncStatus(SyncPhase.SYNCED, "", false, null) }
+            assertEquals(setOf("b"), sync.rows.keys)
+            val recovered = db.get("a")!!
+            assertTrue(recovered.localOnly)
+            assertTrue(recovered.problem!!.startsWith("Warning\n"))
+            assertEquals("Edit", recovered.title)
+        }
+    }
+
     @Test fun existingNotesAndLocalChangesRoundTripWithoutCopyingUnfinishedRecordings() = runTest {
         val sync = Mirror()
         store().use { db ->
@@ -90,10 +111,99 @@ class NoteStoreTest {
             notes.mergeSync()
             notes.prepareSync()
             assertEquals("Pending", sync.rows.values.single().body)
+            notes.mergeSync() // This edit reached the other device before deletion.
             sync.rows.clear()
             notes.mergeSync()
             assertTrue(notes.all.value!!.isEmpty())
             assertNull(db.get(id))
+        }
+    }
+
+    @Test fun retryPullsTheDesktopWinnerBeforeStampingAnEditAfterReopen() = runTest {
+        val phone = Mirror()
+        val desktop = Mirror()
+        val original = SyncNote("id", "Title", "Body", 10, 100)
+        val synced = SyncStatus(SyncPhase.SYNCED, "", false, null)
+        for (title in listOf(true, false)) for (clear in listOf(false, true)) {
+            val edit = if (title) NoteEdit(title = if (clear) "" else "Local") else NoteEdit(body = if (clear) "" else "Local")
+            val other = if (clear) "" else "Desktop"
+            val remote = if (title) original.copy(body = other, updatedMs = 200) else original.copy(title = other, updatedMs = 200)
+            desktop.rows["id"] = remote
+            phone.rows["id"] = original
+            store().use { db ->
+                db.put(Note("id", NoteKind.Found, "Title", "Body", 10, mirroredIn = "phone"))
+                val notes = connected(db, phone)
+                notes.syncNow {
+                    notes.edit("id", edit)
+                    SyncStatus(SyncPhase.OFFLINE, "", true, null)
+                }
+                assertEquals(original, phone.rows["id"])
+            }
+            store().use { db ->
+                val notes = connected(db, phone)
+                var rounds = 0
+                notes.syncNow {
+                    val local = phone.rows.getValue("id")
+                    if (rounds++ == 0) assertEquals(original, local)
+                    val winner = maxOf(local, desktop.rows.getValue("id"), compareBy { it.updatedMs })
+                    phone.rows["id"] = winner
+                    desktop.rows["id"] = winner
+                    synced
+                }
+                val saved = db.get("id")!!
+                val expectedTitle = if (clear) remote.title else edit.title ?: remote.title
+                val expectedBody = if (clear) remote.body else edit.body ?: remote.body
+                assertEquals(expectedTitle, saved.title)
+                assertEquals(expectedBody, saved.text)
+                assertEquals(expectedTitle, desktop.rows.getValue("id").title)
+                assertEquals(expectedBody, desktop.rows.getValue("id").body)
+                assertEquals(if (clear) Notes.CLEAR_CONFLICT else null, saved.problem)
+                assertEquals(if (clear) 1 else 2, rounds)
+                assertNull(saved.titleEditedIn)
+                assertNull(saved.bodyEditedIn)
+            }
+        }
+    }
+
+    @Test fun deletionKeepsPendingEditsAndAudioOnlyOnThePhoneAcrossUpgradeAndRetry() = runTest {
+        val sync = Mirror()
+        SQLiteDatabase.openOrCreateDatabase(folder.root.resolve("notes.db"), null).use { db ->
+            db.execSQL("CREATE TABLE notes (id TEXT PRIMARY KEY, kind TEXT, title TEXT, text TEXT, created INTEGER, duration INTEGER, state TEXT, lines TEXT, names TEXT, source TEXT, problem TEXT, mirrored TEXT, remote TEXT, title_edited_in TEXT, body_edited_in TEXT)")
+            db.execSQL("CREATE TABLE handled (source TEXT PRIMARY KEY)")
+            db.execSQL("INSERT INTO notes VALUES ('a','Meeting','Local','Body',5,10,'Done','[]','{}',NULL,NULL,NULL,'desktop','phone',NULL)")
+            db.version = 3
+        }
+        val synced = SyncStatus(SyncPhase.SYNCED, "", false, null)
+        store().use { db ->
+            val notes = connected(db, sync)
+            db.audio("a").writeText("audio")
+            db.put(Note("b", NoteKind.Found, "Title", "Body", 10, mirroredIn = "phone"))
+            sync.rows["b"] = SyncNote("b", "Title", "Body", 10, 100)
+            db.put(Note("c", NoteKind.Found, "Prepared", "Edit", 10, mirroredIn = "phone", bodyEditedIn = "phone"))
+            db.put(Note("new", NoteKind.Found, "New", "Text", 20))
+            notes.syncNow {
+                assertFalse("desktop" in sync.rows)
+                notes.edit("b", NoteEdit(body = "Edited"))
+                sync.rows.remove("b")
+                SyncStatus(SyncPhase.PARTIAL, "", true, null)
+            }
+            assertEquals(setOf("new"), sync.rows.keys)
+        }
+        store().use { db ->
+            val notes = connected(db, sync)
+            notes.syncNow { synced }
+            assertEquals("Local", db.get("a")!!.title)
+            assertEquals("audio", db.audio("a").readText())
+            assertEquals("Edited", db.get("b")!!.text)
+            assertEquals("Edit", db.get("c")!!.text)
+            for (id in listOf("a", "b", "c")) {
+                assertTrue(db.get(id)!!.localOnly)
+                assertEquals(Notes.DELETE_CONFLICT, db.get(id)!!.problem)
+            }
+            notes.edit("a", NoteEdit(body = "More"))
+            notes.syncNow { synced }
+            assertEquals("More", db.get("a")!!.text)
+            assertEquals(setOf("new"), sync.rows.keys)
         }
     }
 
