@@ -290,6 +290,31 @@ fn a_due_check_runs_at_start_and_the_next_start_within_a_day_does_not(cx: &mut T
 }
 
 #[gpui_kit::test]
+fn interrupted_check_retries_hourly_until_success(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.set("updates.check", json!(true));
+    rig.checker.answer(Err(CheckError {
+        transient: true,
+        ..CheckError::new(UPDATE_CHECK_FAILED, "offline")
+    }));
+    rig.start(cx);
+    rig.now.set(rig.now.get() + HOUR_MS - 1);
+    rig.start(cx);
+    assert_eq!(rig.checker.calls(), 1);
+    rig.now.set(rig.now.get() + 1);
+    rig.set("updates.check", json!(false));
+    rig.start(cx);
+    assert_eq!(rig.checker.calls(), 1);
+    rig.set("updates.check", json!(true));
+    rig.start(cx);
+    assert_eq!(rig.checker.calls(), 2);
+    assert!(!rig.checker.counts()[1].contains("&d=1"));
+    rig.now.set(rig.now.get() + HOUR_MS);
+    rig.start(cx);
+    assert_eq!(rig.checker.calls(), 2);
+}
+
+#[gpui_kit::test]
 fn check_now_ignores_the_daily_limit(cx: &mut TestAppContext) {
     let rig = rig(cx);
     rig.set("updates.check", json!(true));
@@ -496,6 +521,7 @@ fn a_failed_check_shows_a_plain_sentence_and_keeps_the_code_in_the_hook(cx: &mut
     rig.set("updates.check", json!(true));
     rig.checker.answer(Err(CheckError {
         code: UPDATE_SIGNATURE_INVALID,
+        transient: false,
         detail: "the signature does not match the update key".into(),
     }));
     rig.check_now(cx);
@@ -509,6 +535,7 @@ fn a_failed_check_shows_a_plain_sentence_and_keeps_the_code_in_the_hook(cx: &mut
 
     rig.checker.answer(Err(CheckError {
         code: UPDATE_CHECK_FAILED,
+        transient: true,
         detail: "cannot reach github.com".into(),
     }));
     rig.check_now(cx);
@@ -787,6 +814,7 @@ fn a_failed_download_ends_in_the_error_state_with_the_code_and_keeps_running(
     rig.installer.is(InstallKind::AppImage);
     *rig.installer.stage_error.lock().unwrap() = Some(CheckError {
         code: UPDATE_HASH_MISMATCH,
+        transient: false,
         detail: "the file does not match the manifest".into(),
     });
     rig.set("updates.autoInstall", json!(true));
@@ -809,6 +837,7 @@ fn a_helper_that_cannot_start_leaves_the_app_running_with_an_error(cx: &mut Test
     check_in(&rig, cx, offered_with_file("2.1.0"));
     *rig.installer.restart_error.lock().unwrap() = Some(CheckError {
         code: UPDATE_SWAP_FAILED,
+        transient: false,
         detail: "cannot start the update helper".into(),
     });
     rig.updater.update(cx, |me, cx| me.restart_to_update(cx));

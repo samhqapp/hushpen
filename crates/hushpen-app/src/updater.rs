@@ -1,6 +1,6 @@
 //! The opt-in update check: when it runs, what it found, and what the views show about it.
 //!
-//! A check runs on its own only while `updates.check` is on, at most once every 24 hours, and
+//! A check runs on its own only while `updates.check` is on, daily (hourly after interruption), and
 //! at once when the user presses Check now. Check for Updates in About runs one check even while
 //! the switch is off, and leaves the switch off. A check sends no identifier. While the switch is
 //! on, each check also sends the anonymous count of [`Count`] to the shared update API, and the
@@ -46,6 +46,7 @@ pub(crate) use panel::{banner, rows};
 const CHECK: &str = "updates.check";
 const AUTO_INSTALL: &str = "updates.autoInstall";
 const LAST_CHECK: &str = "updates.lastCheckAt";
+const RETRY_PENDING: &str = "updates.retryPending";
 const DISMISSED: &str = "updates.dismissedVersion";
 /// The last day and month the server counted, set only after it answered 2xx or 404.
 const COUNT_DAY: &str = "updates.countedDay";
@@ -211,9 +212,13 @@ impl Updater {
     }
 
     fn check_if_due(&mut self, cx: &mut Context<Self>) {
+        let last = self.last_check();
+        let now = (self.clock)();
+        let retry = self.stored_bool(RETRY_PENDING)
+            && Duration::from_millis(now.saturating_sub(last)) >= RECHECK_EVERY;
         if self
             .machine
-            .check_due(self.checks_on(), self.last_check(), (self.clock)())
+            .check_due(self.checks_on(), if retry { 0 } else { last }, now)
         {
             self.begin_check(cx);
         }
@@ -322,8 +327,17 @@ impl Updater {
         cx: &mut Context<Self>,
     ) {
         let previous = self.state().key();
+        let retry = matches!(&result, Err(error) if error.transient);
         if !self.machine.finish_check(run, result) {
             return;
+        }
+        if retry != self.stored_bool(RETRY_PENDING)
+            && let Err(error) = self
+                .storage
+                .settings
+                .set_internal(RETRY_PENDING, json!(retry))
+        {
+            log::warn!("could not save update retry status: {error}");
         }
         if let State::Error(error) = self.state() {
             log::warn!("{} {}", error.code, error.detail);

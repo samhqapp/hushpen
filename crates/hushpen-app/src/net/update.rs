@@ -39,6 +39,13 @@ fn failed(detail: impl Into<String>) -> CheckError {
     CheckError::new(UPDATE_CHECK_FAILED, detail)
 }
 
+fn interrupted(detail: String) -> CheckError {
+    CheckError {
+        transient: true,
+        ..failed(detail)
+    }
+}
+
 fn signature_error(detail: impl Into<String>) -> CheckError {
     CheckError::new(UPDATE_SIGNATURE_INVALID, detail)
 }
@@ -225,7 +232,10 @@ impl UpdateFeed {
                 Ok(response) => response,
                 Err(FetchError(error)) => {
                     record(Purpose::UpdateCheck, &current.host, "error");
-                    return Err(failed(format!("cannot reach {}: {error}", current.host)));
+                    return Err(interrupted(format!(
+                        "cannot reach {}: {error}",
+                        current.host
+                    )));
                 }
             };
             record(
@@ -241,7 +251,7 @@ impl UpdateFeed {
                         .take(limit + 1)
                         .read_to_end(&mut body)
                         .map_err(|error| {
-                            failed(format!("{} stopped sending: {error}", current.host))
+                            interrupted(format!("{} stopped sending: {error}", current.host))
                         })?;
                     if body.len() as u64 > limit {
                         return Err(failed(format!("{} sent more than it should", current.host)));
@@ -265,6 +275,9 @@ impl UpdateFeed {
                         .policy
                         .check_redirect(&target)
                         .map_err(|blocked| blocked_error(&blocked))?;
+                }
+                status @ (408 | 429 | 500..=599) => {
+                    return Err(interrupted(format!("{} answered {status}", current.host)));
                 }
                 status => {
                     return Err(failed(format!("{} answered {status}", current.host)));

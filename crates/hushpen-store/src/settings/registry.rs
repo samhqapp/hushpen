@@ -395,6 +395,7 @@ pub(super) static REGISTRY: &[Spec] = &[
     spec!(internal "onboarding.step", Kind::OptionalText(64), |_| json!("")),
     spec!(internal "permissions.lastGranted", Kind::BoolMap, |_| json!({})),
     spec!(internal "updates.lastCheckAt", Kind::Int(0, i64::MAX), |_| json!(0)),
+    spec!(internal "updates.retryPending", Kind::Bool, |_| json!(false)),
     spec!(internal "updates.dismissedVersion", Kind::OptionalText(64), |_| {
         json!("")
     }),
