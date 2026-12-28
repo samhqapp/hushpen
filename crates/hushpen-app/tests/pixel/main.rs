@@ -911,7 +911,8 @@ fn the_flow_bar_holds_its_size_while_it_animates() {
         work_ms: 900 + frame as u64 * 1000 / 30,
         ..Props::new(BarState::Transcribing)
     };
-    let states: [(&str, &dyn Fn(usize) -> Props, Appearance); 4] = [
+    type PropsAt<'a> = &'a dyn Fn(usize) -> Props;
+    let states: [(&str, PropsAt, Appearance); 4] = [
         ("listening", &listening, Appearance::Dark),
         ("transcribing", &transcribing, Appearance::Dark),
         ("cleaning", &cleaning, Appearance::Dark),
