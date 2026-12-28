@@ -310,7 +310,7 @@ pub fn checks(os: Os, capabilities: Capabilities, facts: &Facts) -> Vec<Check> {
                 Permission::InputMonitoring,
                 facts,
                 "Hushpen can detect when you press the hold key.",
-                "Allow Input Monitoring so Hushpen can detect when you press the hold key.",
+                "Allow it so Hushpen can detect when you press the hold key.",
             ),
         ],
         Os::Windows => vec![

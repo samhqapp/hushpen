@@ -138,16 +138,18 @@ pub fn ai_model(page: &Page, cx: &mut App) -> Vec<AnyElement> {
         "English only. You pick the tone and format, but cannot edit the prompt"
     };
     // A ready model needs no action, so its state joins the subtitle instead of a row of its own.
+    // It comes before the long text, which the end of the line can cut.
     let ready = local && matches!(status, Some(AiStatus::Ready));
-    let mut detail = if local {
+    let detail = if local {
         let size = crate::models::panel::format_size(model.bytes());
-        format!("{size} · {capabilities}")
+        if ready {
+            format!("{size} · {} · {capabilities}", status_text(status, on))
+        } else {
+            format!("{size} · {capabilities}")
+        }
     } else {
         format!("Remote · {capabilities}")
     };
-    if ready {
-        detail = format!("{detail} · {}", status_text(status, on));
-    }
     let menu = page.picker_open("cleanup.aiModel", cx).then(|| {
         let choices = offered
             .into_iter()

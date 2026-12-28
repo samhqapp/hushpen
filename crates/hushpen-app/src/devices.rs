@@ -203,9 +203,8 @@ impl Devices {
             add_route_menu: None,
             context_menu: None,
             focus: focus::Focus::default(),
-            host: cx.new(|cx| {
-                InputState::new(window, cx).placeholder("server.example.com or 192.168.1.20")
-            }),
+            // The field is `HOST_FIELD_WIDTH` wide: a longer example is cut in the middle of a word.
+            host: cx.new(|cx| InputState::new(window, cx).placeholder("192.168.1.20")),
             search: cx.new(|cx| InputState::new(window, cx).placeholder("Search")),
             visible: false,
             reprobe: None,

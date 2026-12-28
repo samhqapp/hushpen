@@ -6,6 +6,7 @@ use crate::theme::{self, Palette, SECONDARY, StyledType, TOOLBAR_TITLE, space};
 use crate::ui::{self, Kind, Notice};
 use crate::{hook, motion};
 use gpui_kit::TestSupportExt as _;
+use gpui_kit::assets::IconName;
 use gpui_kit::component::input::InputState;
 use gpui_kit::{
     AnyElement, App, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
@@ -13,6 +14,7 @@ use gpui_kit::{
 };
 
 const EMPTY_TEXT: &str = "No words yet. Add names and terms that Hushpen should get right.";
+const SNIPPET_HELP: &str = "For a snippet, put the text in Write as and a name like “snippet signature” in Heard as. Say that name on its own.";
 
 struct RowView {
     id: i64,
@@ -61,13 +63,22 @@ pub fn render(dictionary: &Entity<Dictionary>, cx: &mut App) -> impl IntoElement
         )
         .into_any_element(),
     ];
-    group_rows.push(ui::notice_row(
-        palette,
-        hook::id("dictionary", "snippet.help"),
-        "For a snippet, put the text in Write as and a name like “snippet signature” in Heard as. Say that name on its own.".into(),
-        Notice::Info,
-        None,
-    ));
+    // In the size of the other help lines, so the whole sentence fits on one line.
+    group_rows.push(
+        ui::row(palette)
+            .child(ui::icon(palette, IconName::Info))
+            .child(
+                ui::secondary(palette)
+                    .id(hook::id("dictionary", "snippet.help"))
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(SNIPPET_HELP)
+                    .flex_1()
+                    .min_w_0()
+                    .child(SNIPPET_HELP),
+            )
+            .into_any_element(),
+    );
     if let Some(message) = message {
         group_rows.push(ui::notice_row(
             palette,
