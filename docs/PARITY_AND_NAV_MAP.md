@@ -518,7 +518,7 @@ the speech model loaded".
 | Global keys | Shortcuts in other apps |
 | Global keys are not running. Use the record button in Hushpen instead. | Shortcuts are not working right now. Use the Record button in Hushpen instead. |
 | Hushpen can hear the hold key. | Hushpen can detect when you press the hold key. |
-| Allow Input Monitoring so Hushpen can hear the hold key. | Allow Input Monitoring so Hushpen can detect when you press the hold key. |
+| Allow Input Monitoring so Hushpen can hear the hold key. | Allow it so Hushpen can detect when you press the hold key. |
 | No tray watcher was found. Keep the Hushpen window open to use its controls. (Linux) | This desktop does not show tray icons. Keep the Hushpen window open to use its controls. |
 | Input boost | Microphone boost |
 | Audio enhance | Clearer speech |
