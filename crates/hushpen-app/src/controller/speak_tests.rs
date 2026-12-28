@@ -16,6 +16,7 @@ pub(crate) const SELECTION: &str = "the zebrafinch sings at dawn";
 pub(crate) struct FakePlayer {
     spoken: RefCell<Vec<String>>,
     pub(crate) playing: Cell<bool>,
+    pub(crate) starting: Cell<bool>,
     stops: Cell<usize>,
     refusal: RefCell<Option<String>>,
 }
@@ -33,6 +34,10 @@ pub(crate) fn setup(
         playing: Rc::new({
             let player = Rc::clone(&player);
             move |_| player.playing.get()
+        }),
+        starting: Rc::new({
+            let player = Rc::clone(&player);
+            move |_| player.starting.get()
         }),
         stop: Rc::new({
             let player = Rc::clone(&player);

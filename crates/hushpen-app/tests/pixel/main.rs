@@ -24,7 +24,9 @@ use compare::{Outcome, compare, diff_image};
 use gpui_kit::{AppContext as _, HeadlessAppContext, px, size};
 use gpui_wgpu::CosmicTextSystem;
 use hushpen_app::assets::{AppAssets, register_fonts};
-use hushpen_app::flow_bar::view::{CANCELLED_TEXT, Preview, Props, WAVE_BARS, measure_in, size_of};
+use hushpen_app::flow_bar::view::{
+    CANCELLED_TEXT, Preview, Props, STARTING_TEXT, WAVE_BARS, measure_in, size_of,
+};
 use hushpen_app::flow_bar::working::{LONG_WAIT_MS, Mix, Stage};
 use hushpen_app::mic::{MicBackend, MicSession};
 use hushpen_app::settings::SettingsPage;
@@ -676,6 +678,15 @@ fn flow_bar_states() -> Vec<(&'static str, Props)> {
     // A shortcut reading under the pointer: Stop shows at the right.
     let mut reading_hover = working(Stage::Speaking, None, 420);
     reading_hover.hover = true;
+    // The wait for the first sound of a shortcut reading, at rest and under the pointer.
+    let starting = Props {
+        message: STARTING_TEXT.into(),
+        ..working(Stage::Starting, None, 700)
+    };
+    let starting_hover = Props {
+        hover: true,
+        ..starting.clone()
+    };
     let message = |state: BarState, text: &str, open_history: bool| Props {
         message: text.into(),
         open_history,
@@ -732,6 +743,8 @@ fn flow_bar_states() -> Vec<(&'static str, Props)> {
         ),
         ("flowbar-transcribing-still", still),
         ("flowbar-reading-hover", reading_hover),
+        ("flowbar-reading-starting", starting),
+        ("flowbar-reading-starting-hover", starting_hover),
         (
             "flowbar-result",
             message(BarState::Result, result_text(false), false),

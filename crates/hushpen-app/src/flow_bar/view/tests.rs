@@ -387,6 +387,34 @@ fn the_reading_pill_under_the_pointer_shows_stop_where_finish_stands(cx: &mut Te
     assert_eq!(stop.label(), Some("Stop reading"));
 }
 
+#[gpui_kit::test]
+fn the_wait_for_the_voice_offers_stop_and_keeps_its_size_and_wave(cx: &mut TestAppContext) {
+    let starting = Props {
+        stage: Stage::Starting,
+        still: true,
+        ..line(BarState::Transcribing, STARTING_TEXT, 118.4)
+    };
+    let hover = Props {
+        hover: true,
+        ..starting.clone()
+    };
+    assert_eq!(size_of(&starting), size_of(&hover));
+    let rest = Drawn::open(cx, starting);
+    assert_eq!(rest.edges(cx, "stop-reading"), None);
+    let hovered = Drawn::open(cx, hover);
+    assert!(hovered.edges(cx, "stop-reading").is_some());
+    assert_eq!(hovered.edges(cx, "wave"), rest.edges(cx, "wave"));
+
+    // Before the line shows, the wait looks and stops like the reading itself.
+    let early = Props {
+        stage: Stage::Starting,
+        still: true,
+        hover: true,
+        ..Props::new(BarState::Transcribing)
+    };
+    assert!(Drawn::open(cx, early).edges(cx, "stop-reading").is_some());
+}
+
 #[test]
 fn a_turning_wave_starts_from_the_old_bars_and_ends_on_the_new_ones() {
     let mut listening = Props::new(BarState::Listening);
@@ -413,7 +441,12 @@ fn a_turning_wave_starts_from_the_old_bars_and_ends_on_the_new_ones() {
 #[test]
 fn the_wave_never_moves_up_or_down() {
     let mut looks = Vec::new();
-    for stage in [Stage::Transcribing, Stage::Cleaning, Stage::Preparing] {
+    for stage in [
+        Stage::Transcribing,
+        Stage::Cleaning,
+        Stage::Preparing,
+        Stage::Starting,
+    ] {
         looks.extend((0..400).map(|frame| Props {
             stage,
             stage_ms: frame * 16,

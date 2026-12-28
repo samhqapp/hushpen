@@ -644,6 +644,7 @@ struct ReadAloudScreen: View {
                 Text(voice.language).font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
+            if speaks && !model.heard { ProgressView() }
             GlyphButton(symbol: speaks ? "stop.fill" : "play.fill", label: speaks ? "Stop" : "Preview \(voice.name)", size: 17) {
                 if speaks { model.stop() } else {
                     closeMicrophone()

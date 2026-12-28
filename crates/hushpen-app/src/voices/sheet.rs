@@ -139,6 +139,7 @@ fn list_page(
                     index,
                     used: used.as_ref() == Some(&voice.id),
                     playing: read.previewed_voice() == Some(voice.id.as_str()),
+                    starting: read.starting(),
                 };
                 voice_row(palette, library, me, voice, view)
             }
@@ -165,6 +166,8 @@ struct RowView {
     used: bool,
     /// Its sample plays.
     playing: bool,
+    /// The voice that plays has not made the first sound yet.
+    starting: bool,
 }
 
 /// Lightest to heaviest: play, rename, delete, then Use or the words In use.
@@ -179,6 +182,7 @@ fn voice_row(
         index,
         used,
         playing,
+        starting,
     } = view;
     let focus = &me.focus.rows[index];
     let name = &voice.name;
@@ -261,6 +265,10 @@ fn voice_row(
                 .flex()
                 .items_center()
                 .gap(px(space::SM))
+                .children(
+                    (playing && starting)
+                        .then(|| ui::waiting(palette, hook::indexed("voices", "starting", index))),
+                )
                 .child(
                     ui::icon_group(ICON_SLOTS, space::SM)
                         .child(play)

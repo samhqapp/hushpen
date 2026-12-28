@@ -13,6 +13,7 @@ mod menu_tests;
 mod rows;
 mod sheet;
 mod tooltip;
+mod waiting;
 
 pub(crate) use announced::announced;
 #[cfg(test)]
@@ -31,6 +32,7 @@ pub use rows::{
 pub use sheet::{Sheet, sheet};
 pub(crate) use tooltip::is_covered;
 pub use tooltip::{covered, tooltip, tooltip_card, tooltip_if_cut};
+pub use waiting::waiting;
 
 use crate::theme::{BODY, Palette, SECONDARY, StyledType, size, space};
 use gpui_kit::assets::IconName;
