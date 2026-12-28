@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
-/// An automatic check runs at most this often.
+/// Normal interval outside network retries.
 pub const CHECK_INTERVAL_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// Whether an automatic check may run. `last_check_ms` is the stored time of the last check in
@@ -436,6 +436,7 @@ pub fn delivery(kind: InstallKind, target: Option<&str>, manifest: &Manifest) ->
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckError {
+    pub transient: bool,
     pub code: &'static str,
     /// Names a host or a field, without private request values.
     pub detail: String,
@@ -444,6 +445,7 @@ pub struct CheckError {
 impl CheckError {
     pub fn new(code: &'static str, detail: impl Into<String>) -> Self {
         Self {
+            transient: false,
             code,
             detail: detail.into(),
         }
