@@ -185,8 +185,8 @@
 - The Search key on the iPhone and iPad keyboard turns blue as soon as you type.
   It could stay gray and do nothing although the field had text. The same goes
   for Go and Send.
-- The buttons over the iPhone keyboard no longer touch its top edge in an app
-  that opens its text field by itself when you come back to it.
+- The buttons over the iPhone keyboard always keep some space above them. In some
+  apps they could touch the keyboard's top edge.
 
 ## 2.7.2
 
