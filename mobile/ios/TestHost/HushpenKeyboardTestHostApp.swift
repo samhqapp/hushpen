@@ -23,8 +23,8 @@ struct PlaceholderEditor: View {
             RefusingEditor()
                 .frame(height: 32)
                 .accessibilityIdentifier("editor.refusing")
-            SilentSearch(text: $searched)
-                .frame(height: 32)
+            SearchField(searched: $searched)
+                .accessibilityIdentifier("editor.search")
             Text(searched).accessibilityIdentifier("editor.search.value")
             Text(first).accessibilityIdentifier("editor.first.value")
             Text(second).accessibilityIdentifier("editor.second.value")
@@ -38,42 +38,32 @@ struct PlaceholderEditor: View {
     }
 }
 
-/// A search field with its own text engine, which never tells a keyboard what stands in it. Return starts the search.
-private struct SilentSearch: UIViewRepresentable {
-    @Binding var text: String
+/// A search that wants text before it can start. Return starts it and empties the field.
+private struct SearchField: UIViewRepresentable {
+    @Binding var searched: String
 
-    func makeUIView(context: Context) -> Field {
-        let field = Field()
-        field.changed = { text = $0 }
+    func makeUIView(context: Context) -> UITextField {
+        let field = UITextField()
+        field.placeholder = "Search"
+        field.returnKeyType = .search
+        field.enablesReturnKeyAutomatically = true
+        field.delegate = context.coordinator
         return field
     }
 
-    func updateUIView(_ field: Field, context: Context) {}
+    func updateUIView(_ field: UITextField, context: Context) {}
 
-    final class Field: UILabel, UIKeyInput {
-        var changed: (String) -> Void = { _ in }
-        var returnKeyType = UIReturnKeyType.search
-        var enablesReturnKeyAutomatically = true
-        var hasText: Bool { text?.isEmpty == false }
-        override var canBecomeFirstResponder: Bool { true }
+    func makeCoordinator() -> Searcher { Searcher { searched = $0 } }
 
-        override init(frame: CGRect) {
-            super.init(frame: frame)
-            isUserInteractionEnabled = true
-            isAccessibilityElement = true
-            accessibilityIdentifier = "editor.search"
-            addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(focus)))
+    final class Searcher: NSObject, UITextFieldDelegate {
+        private let found: (String) -> Void
+        init(found: @escaping (String) -> Void) { self.found = found }
+
+        func textFieldShouldReturn(_ field: UITextField) -> Bool {
+            found("Searched \(field.text ?? "")")
+            field.text = ""
+            return false
         }
-
-        required init?(coder: NSCoder) { nil }
-
-        @objc private func focus() { _ = becomeFirstResponder() }
-
-        func insertText(_ new: String) {
-            if new == "\n" { changed("Searched \(text ?? "")") } else { text = (text ?? "") + new }
-        }
-
-        func deleteBackward() { text = String((text ?? "").dropLast()) }
     }
 }
 
