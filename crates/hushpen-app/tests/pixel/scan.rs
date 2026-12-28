@@ -447,6 +447,8 @@ pub fn line_report(image: &RgbaImage, nodes: &[Node]) -> (String, Vec<String>) {
 /// The room a row has for its text: 13 px body at 1.3 and 11 px secondary at 1.3.
 const ROW_MIN: f32 = 36.0;
 const ROW_MAX: f32 = 36.0 + 11.0 * 1.3 + 1.0;
+/// A box lower than this hides the bottoms of "g" and "y" in 13 px type.
+const TITLE_MIN: f32 = 13.0 * 1.3 - 0.4;
 const TITLE_MAX: f32 = 13.0 * 1.3 + 1.0;
 const SECONDARY_MAX: f32 = 11.0 * 1.3 + 1.0;
 /// Rows that hold more than a line by design: the text areas of Read aloud, of the words of a new
@@ -533,6 +535,12 @@ pub fn row_report(nodes: &[Node]) -> (String, Vec<String>) {
         } else {
             continue;
         };
+        if node.id.ends_with(".title") && node.rect.h < TITLE_MIN {
+            problems.push(format!(
+                "{} is {:.1} px high: it cuts off letters such as g. Use `truncate_tight`",
+                node.id, node.rect.h
+            ));
+        }
         if node.rect.h > limit {
             problems.push(format!(
                 "{} is {:.1} px high: more than one line",
@@ -593,6 +601,35 @@ mod tests {
                 36.0
             )]
         );
+    }
+
+    /// A title box as high as its type cut the bottoms of "g" and "y"; two lines are too many.
+    #[test]
+    fn a_title_box_that_cuts_letters_is_found() {
+        let problems = |height| {
+            let title = Node {
+                id: "models.sheet.title".into(),
+                path: vec!["models.sheet.title".into()],
+                role: None,
+                rect: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 400.0,
+                    h: height,
+                },
+                focused: false,
+                checked: None,
+                visible: true,
+            };
+            let (_, problems) = row_report(&[title]);
+            problems
+                .iter()
+                .filter(|problem| problem.starts_with("models.sheet.title"))
+                .count()
+        };
+        assert_eq!(problems(13.0), 1, "as high as the type");
+        assert_eq!(problems(17.0), 0, "one whole line");
+        assert_eq!(problems(33.8), 1, "two lines");
     }
 
     /// The Files queue scrolled down: Choose Files at y 67 crosses the 20 px fade under the

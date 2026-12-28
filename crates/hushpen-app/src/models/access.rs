@@ -374,7 +374,7 @@ fn header(palette: Palette, title: String) -> impl IntoElement {
                 .aria_label(title.clone())
                 .text_token(TOOLBAR_TITLE)
                 .text_color(palette.label)
-                .truncate()
+                .truncate_tight()
                 .child(title),
         )
         .child(

@@ -328,7 +328,7 @@ pub fn preview_sheet(
                 .aria_label(pack.name.clone())
                 .text_token(TOOLBAR_TITLE)
                 .text_color(palette.label)
-                .truncate()
+                .truncate_tight()
                 .child(pack.name.clone()),
         )
         .child(

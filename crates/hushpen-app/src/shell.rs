@@ -657,8 +657,8 @@ impl Shell {
                 .flex_1()
                 .min_w_0()
                 .ml(px(space::LG))
-                .mt(px(theme::chrome_top(TOOLBAR_TITLE.size)))
-                .truncate()
+                .truncate_tight()
+                .mt(px(theme::chrome_top(theme::TIGHT_TITLE_HEIGHT)))
                 .text_token(TOOLBAR_TITLE)
                 .text_color(palette.label)
                 .child("Hushpen"),
@@ -897,8 +897,8 @@ impl Shell {
                     .test_support()
                     .aria_label(title)
                     .min_w_0()
-                    .truncate()
-                    .mt(px(theme::chrome_top(TOOLBAR_TITLE.size)))
+                    .truncate_tight()
+                    .mt(px(theme::chrome_top(theme::TIGHT_TITLE_HEIGHT)))
                     .text_token(TOOLBAR_TITLE)
                     .text_color(palette.label)
                     .child(title),

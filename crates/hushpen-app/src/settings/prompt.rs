@@ -468,7 +468,7 @@ fn header(palette: Palette, title: String, line: String) -> AnyElement {
                 .aria_label(title.clone())
                 .text_token(TOOLBAR_TITLE)
                 .text_color(palette.label)
-                .truncate()
+                .truncate_tight()
                 .child(title),
         )
         .child(

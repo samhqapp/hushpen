@@ -424,11 +424,26 @@ pub const SECONDARY: TextToken = TextToken {
     line_height: 1.3,
 };
 
+/// The room above and below a tight line that its letters may use. At 13 px, "g" and "y" reach
+/// 1.4 px under a line as high as the type.
+const TIGHT_ROOM: f32 = 2.0;
+
+/// The height of a toolbar title with that room, for `chrome_top`.
+pub const TIGHT_TITLE_HEIGHT: f32 = TOOLBAR_TITLE.size + 2.0 * TIGHT_ROOM;
+
 pub trait StyledType: Styled + Sized {
     fn text_token(self, token: TextToken) -> Self {
         self.text_size(px(token.size))
             .font_weight(FontWeight(token.weight))
             .line_height(relative(token.line_height))
+    }
+
+    /// One line, cut with an ellipsis, for `TOOLBAR_TITLE` and `BUTTON`. `truncate` hides all that
+    /// is outside the box, and their line is only as high as the type, so it also hid the bottoms
+    /// of "g" and "y". The padding shows them, and the margin keeps the text and its neighbors in
+    /// place. Set a margin of your own after it.
+    fn truncate_tight(self) -> Self {
+        self.truncate().py(px(TIGHT_ROOM)).my(px(-TIGHT_ROOM))
     }
 }
 
