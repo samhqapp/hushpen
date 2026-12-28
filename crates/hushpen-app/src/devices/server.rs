@@ -519,7 +519,7 @@ pub(super) fn kept_rows(palette: Palette, devices: &Entity<Devices>, cx: &App) -
             "rule",
             "When the model is not used",
             "Keep in memory",
-            "Stays loaded while \u{201c}Keep the speech model loaded\u{201d} is on",
+            "Stays loaded while the switch above is on",
         ),
         (
             "idleTime",

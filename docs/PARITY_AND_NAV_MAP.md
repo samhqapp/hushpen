@@ -556,7 +556,7 @@ the speech model loaded".
 | Load before you speak | Keep the speech model loaded |
 | Keep {name} ready when local speech is enabled. Uses about {size}. | {name} stays loaded, so dictation starts at once. Uses about {size}. |
 | Keep {name} ready for dictation. Uses about {size} while on. | Keeps {name} loaded so dictation starts at once. Uses about {size} while on. |
-| Stays loaded while Load before you speak is on | Stays loaded while "Keep the speech model loaded" is on |
+| Stays loaded while Load before you speak is on | Stays loaded while "Keep the speech model loaded" is on. In the sheet of a server: Stays loaded while the switch above is on |
 | Page out | Move to disk |
 | After the idle time, the model moves to swap and stays loaded. | After the idle time, moves the model to disk. The next dictation brings it back. |
 | When idle | When the model is not used |
@@ -586,7 +586,7 @@ the speech model loaded".
 | In use (cleanup model) | Used for cleanup |
 | {rule} · change it in Devices | {rule}, with an Open Devices button that shows the details of this server |
 | No device in the route is ready. Check Devices or add This computer to the list. | None of the devices set to run this is ready. Open Devices and check them, or add This computer to the list. |
-| Asleep (Models, a server) | Not answering |
+| Asleep (Models, a server) | Models unloaded |
 | Quantization | Compression |
 | SHA-256 | Checksum (SHA-256) |
 | Fast mode shows text as you speak. Supports 25 European languages. | Shows the text while you speak. 25 European languages. |
