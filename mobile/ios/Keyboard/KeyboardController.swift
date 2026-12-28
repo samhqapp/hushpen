@@ -9,10 +9,6 @@ final class KeyboardController: UIInputViewController {
     private var history = EditHistory()
     private var visible = false
     private var hostActive = true
-    private var signs = StripSigns()
-    private var underStrip = false
-    /// The user has gone to another keyboard, so ours comes back in an app that has loaded that one.
-    private static let switchedKey = "switchedAway"
     private var delivering = false
     private var insertion: (document: UUID?, text: String, context: String, replaced: String)?
     private var rescued: String?
@@ -107,15 +103,7 @@ final class KeyboardController: UIInputViewController {
         guard view.bounds.width > 0 else { return }
         let screen = view.window?.windowScene?.screen.bounds.size ?? .zero
         let pad = traitCollection.userInterfaceIdiom == .pad
-        var metrics = KeyMetrics.of(width: view.bounds.width, landscape: screen.width > screen.height, pad: pad)
-        // Until iOS has a height for a new keyboard, its window is as high as the screen.
-        if signs.openedAt == nil, let opened = view.superview?.bounds.height, opened < screen.height * 0.8 {
-            signs.opened(at: opened, switched: UserDefaults.standard.bool(forKey: Self.switchedKey))
-            UserDefaults.standard.removeObject(forKey: Self.switchedKey)
-            underStrip = !pad && metrics.hasStrip(openedAt: opened, loaded: signs.loaded)
-        }
-        metrics.underStrip = underStrip
-        model.metrics = metrics
+        model.metrics = KeyMetrics.of(width: view.bounds.width, landscape: screen.width > screen.height, pad: pad)
         model.insets = view.safeAreaInsets
     }
 
@@ -202,11 +190,6 @@ final class KeyboardController: UIInputViewController {
     }
 
     @objc private func resumeHost() {
-        signs.appCameToFront(paused: !hostActive)
-        if !underStrip, let openedAt = signs.openedAt, model.metrics.hasStrip(openedAt: openedAt, loaded: signs.loaded) {
-            underStrip = true
-            view.setNeedsLayout()
-        }
         hostActive = true
         if viewIfLoaded?.window != nil { startRefreshing() }
     }
@@ -227,8 +210,6 @@ final class KeyboardController: UIInputViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         visible = false
-        // A field that is closed has no document any more. One that goes on with another keyboard has.
-        if hostActive, document != nil { UserDefaults.standard.set(true, forKey: Self.switchedKey) }
         motor.stop()
         model.keys.cancelAll()
         model.open(.keys)

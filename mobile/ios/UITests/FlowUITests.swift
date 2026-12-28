@@ -190,9 +190,9 @@ final class FlowUITests: XCTestCase {
         }
     }
 
-    /// iOS adds an empty strip over the keyboard once its app has loaded Apple's own. The bar makes up for it, so the voice
-    /// pill always has about as much room over it as under it, from the first opening on.
-    func testTheToolsStandInTheMiddleOfTheirSpace() throws {
+    /// iOS adds an empty strip over the keyboard once its app has loaded Apple's own, and never tells. The bar is the same
+    /// either way, so the voice pill never touches the top edge and never moves against the keys.
+    func testTheToolsNeverTouchTheTopEdge() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "An iPad's bar never changes.")
         openEditor()
         let space = element("keyboard.space", in: editor), pill = element("keyboard.mic", in: editor), key = element("keyboard.key.q", in: editor)
@@ -206,8 +206,9 @@ final class FlowUITests: XCTestCase {
             sleep(1)
             attach(editor, name: name, keep: true)
             let over = pill.frame.midY - 17 - (editor.frame.maxY - height()), under = key.frame.minY - pill.frame.midY - 17
-            XCTAssertEqual(over, under, accuracy: 2, "\(name): the pill is off balance")
-            XCTAssertEqual(over, strip ? 17 : 12, accuracy: 1.5, "\(name): the space over the pill")
+            XCTAssertEqual(under, 12.5, accuracy: 1.5, "\(name): the space under the pill")
+            // The strip was 17 to 21 points high on an iPhone 13 Pro with iOS 27.3.
+            XCTAssertEqual(over, strip ? 27 : 8, accuracy: strip ? 3.5 : 1.5, "\(name): the space over the pill")
             XCTAssertEqual(space.frame.maxY, bottom ?? space.frame.maxY, accuracy: 1, "\(name): the keys have moved")
             bottom = space.frame.maxY
         }
