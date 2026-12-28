@@ -24,8 +24,39 @@ pub fn cursor(db: &Database, source: &str) -> Result<Option<Cursor>> {
     with_replica(db, |replica| Ok(replica.cursor(source)))
 }
 
+const NOTE_EDITS: &str = "CREATE TABLE IF NOT EXISTS sync_note_edit (
+    id TEXT PRIMARY KEY REFERENCES note(id) ON DELETE CASCADE,
+    title_changed INTEGER NOT NULL, body_changed INTEGER NOT NULL
+)";
+
+/// Keep field intent in the same transaction as the phone's offline edit.
+/// A second save before export must preserve the first save's fields too.
+pub fn stage_note_edit(
+    tx: &Transaction<'_>,
+    id: &str,
+    title_changed: bool,
+    body_changed: bool,
+) -> Result<()> {
+    tx.execute_batch(NOTE_EDITS)?;
+    tx.execute(
+        "INSERT INTO sync_note_edit VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET
+         title_changed = title_changed OR excluded.title_changed,
+         body_changed = body_changed OR excluded.body_changed",
+        rusqlite::params![id, title_changed, body_changed],
+    )?;
+    Ok(())
+}
+
 pub fn export(db: &Database, key: &[u8; 32], after: Option<&Cursor>) -> Result<Vec<u8>> {
     with_replica(db, |replica| {
+        // The relay pulls first. Only now can the merged note take a local stamp.
+        let mut edits = db
+            .connection()
+            .prepare("SELECT id FROM sync_note_edit ORDER BY rowid")?;
+        for id in edits.query_map([], |row| row.get(0))? {
+            replica.record(Collection::Note, id?, false)?;
+        }
+        db.connection().execute("DELETE FROM sync_note_edit", [])?;
         replica.export(key, after, |collection, id| {
             Ok(match collection {
                 Collection::Note => Record::Note(Box::new(note::Stored {
@@ -79,17 +110,16 @@ fn import(
         for change in changes {
             let id = change.id;
             match change.collection {
-                Collection::Note => {
-                    db.connection()
-                        .execute("DELETE FROM note WHERE id = ?1", [&id])?;
-                    match change.value {
-                        Some(Record::Note(stored)) if stored.note.id == id => {
-                            note::restore(db, &stored)?
-                        }
-                        None => {}
-                        _ => return Err(Error::Invalid.into()),
+                Collection::Note => match change.value {
+                    Some(Record::Note(stored)) if stored.note.id == id => {
+                        import_note(db, &stored)?;
                     }
-                }
+                    None => {
+                        db.connection()
+                            .execute("DELETE FROM note WHERE id = ?1", [&id])?;
+                    }
+                    _ => return Err(Error::Invalid.into()),
+                },
                 Collection::Dictation => {
                     let local = history::get(db, &id)?;
                     if local.as_ref().is_some_and(|row| !eligible(row)) {
@@ -115,6 +145,44 @@ fn import(
         }
         Ok(result)
     })
+}
+
+fn import_note(db: &Database, stored: &note::Stored) -> Result<()> {
+    let conn = db.connection();
+    let id = &stored.note.id;
+    let edit = conn
+        .query_row(
+            "SELECT CASE WHEN title_changed THEN title END,
+                CASE WHEN body_changed THEN body END, updated_at
+         FROM sync_note_edit JOIN note USING(id) WHERE id=?1",
+            [id],
+            |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    conn.execute("DELETE FROM note WHERE id=?1", [id])?;
+    note::restore(db, stored)?;
+    if let Some((title, body, updated)) = edit {
+        let merged_title = title.as_deref().unwrap_or(&stored.note.title);
+        let merged_body = body.as_deref().unwrap_or(&stored.note.body);
+        // Opposite clears must leave the incoming version for Android's conflict warning.
+        if !merged_title.trim().is_empty() || !merged_body.trim().is_empty() {
+            conn.execute(
+                "UPDATE note SET title=?1, body=?2, updated_at=max(updated_at, ?3) WHERE id=?4",
+                rusqlite::params![merged_title, merged_body, updated, id],
+            )?;
+            conn.execute(
+                "INSERT INTO sync_note_edit VALUES (?1, ?2, ?3)",
+                rusqlite::params![id, title.is_some(), body.is_some()],
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// How many notes and dictations the database tracks, the deleted ones too.
@@ -203,6 +271,7 @@ impl relay::Local for Device<'_> {
 fn with_replica<T>(db: &Database, work: impl FnOnce(&mut Replica) -> Result<T>) -> Result<T> {
     history::ensure_writable(db)?;
     let tx = Transaction::new_unchecked(db.connection(), TransactionBehavior::Immediate)?;
+    tx.execute_batch(NOTE_EDITS)?;
     tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS sync_state (
         singleton INTEGER PRIMARY KEY CHECK(singleton = 1), metadata BLOB NOT NULL
@@ -229,7 +298,9 @@ fn with_replica<T>(db: &Database, work: impl FnOnce(&mut Replica) -> Result<T>) 
              ) ELSE NOT EXISTS (
                 SELECT 1 FROM transcript WHERE transcript.id = sync_pending.id
                   AND kind = 'dictation' AND status = 'completed'
-             ) END FROM sync_pending ORDER BY rowid",
+             ) END FROM sync_pending
+             WHERE NOT is_note OR NOT EXISTS (SELECT 1 FROM sync_note_edit WHERE id=sync_pending.id)
+             ORDER BY rowid",
         )?;
         let mut pending = query.query([])?;
         while let Some(row) = pending.next()? {

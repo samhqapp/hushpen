@@ -125,6 +125,13 @@ impl History {
             .map_err(MobileError::failed)?;
         if let Some(existing) = note::get(&db, &note.id).map_err(MobileError::failed)? {
             if existing.title != note.title || existing.body != note.body {
+                sync::stage_note_edit(
+                    &tx,
+                    &note.id,
+                    existing.title != note.title,
+                    existing.body != note.body,
+                )
+                .map_err(MobileError::failed)?;
                 tx.execute(
                     "UPDATE note SET title=?1, body=?2, updated_at=?3 WHERE id=?4",
                     rusqlite::params![note.title, note.body, note.updated_ms, note.id],

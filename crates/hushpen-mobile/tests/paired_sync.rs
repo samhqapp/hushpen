@@ -136,6 +136,132 @@ impl Drop for Host {
 }
 
 #[test]
+fn interrupted_phone_edit_respects_desktop_delete() {
+    interrupted_edit("phone", "body", DesktopEdit::Delete, None);
+}
+
+#[test]
+fn interrupted_phone_edit_keeps_desktop_title() {
+    interrupted_edit(
+        "title",
+        "phone",
+        DesktopEdit::Title("desktop"),
+        Some(("desktop", "phone")),
+    );
+}
+
+#[test]
+fn interrupted_phone_edit_keeps_desktop_body() {
+    interrupted_edit(
+        "phone",
+        "body",
+        DesktopEdit::Body("desktop"),
+        Some(("phone", "desktop")),
+    );
+}
+
+#[test]
+fn interrupted_phone_edit_avoids_empty_note_after_opposite_clears() {
+    interrupted_edit("", "body", DesktopEdit::Body(""), Some(("title", "")));
+}
+
+#[test]
+fn interrupted_phone_edit_uploads_both_offline_fields() {
+    interrupted_edit(
+        "offline",
+        "changed",
+        DesktopEdit::Unchanged,
+        Some(("offline", "changed")),
+    );
+}
+
+enum DesktopEdit {
+    Delete,
+    Title(&'static str),
+    Body(&'static str),
+    Unchanged,
+}
+
+fn interrupted_edit(
+    title: &str,
+    body: &str,
+    desktop_edit: DesktopEdit,
+    expected: Option<(&str, &str)>,
+) {
+    // Run the save in a separate process so no phone state can survive in memory.
+    const CHILD: &str = "HUSHPEN_TEST_PHONE_EDIT_DIR";
+    if let Ok(data) = std::env::var(CHILD) {
+        let history = History::new(data).unwrap();
+        let mut edit = history.sync_notes().unwrap().pop().unwrap();
+        edit.title = title.into();
+        edit.updated_ms = 2;
+        history.sync_save_note(edit.clone()).unwrap();
+        edit.body = body.into();
+        history.sync_save_note(edit).unwrap();
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("phone").to_str().unwrap().to_owned();
+    let phone = RemoteClient::new(data.clone()).unwrap();
+    let history = History::new(data.clone()).unwrap();
+    let host = Host::pair(&phone);
+    let db = Database::open(&dir.path().join("desktop.db")).unwrap();
+    let key = GroupKey::generate().unwrap();
+    phone.start_sync(Some(key.code())).unwrap();
+    let mut note = Note::new(structure(Kind::Note, "body"), "spoken", "notes", 1);
+    note.title = "title".into();
+    note.body = "body".into();
+    note::save(&db, &note, &[]).unwrap();
+    assert_eq!(host.desktop(&db, &key).sent, 1);
+    assert_eq!(host.phone(&phone, &history).received, 1);
+    drop(history);
+    drop(phone);
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", thread::current().name().unwrap()])
+        .env(CHILD, &data)
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    match desktop_edit {
+        DesktopEdit::Delete => {
+            note::delete(&db, &note.id).unwrap();
+        }
+        DesktopEdit::Title(value) => note::rename(&db, &note.id, value, 3).unwrap(),
+        DesktopEdit::Body(value) => {
+            db.connection()
+                .execute(
+                    "UPDATE note SET body=?1, updated_at=3 WHERE id=?2",
+                    [value, &note.id],
+                )
+                .unwrap();
+        }
+        DesktopEdit::Unchanged => {}
+    }
+    assert_eq!(host.desktop(&db, &key).rejected, 0);
+    let phone = RemoteClient::new(data.clone()).unwrap();
+    let history = History::new(data).unwrap();
+    let offline = history.sync_notes().unwrap().pop().unwrap();
+    assert_eq!(
+        (offline.title.as_str(), offline.body.as_str()),
+        (title, body)
+    );
+    assert_eq!(host.phone(&phone, &history).rejected, 0);
+    assert_eq!(host.desktop(&db, &key).rejected, 0);
+    let mobile = history.sync_notes().unwrap();
+    let desktop = note::get(&db, &note.id).unwrap();
+    assert_eq!(
+        (
+            mobile.first().map(|n| (n.title.as_str(), n.body.as_str())),
+            desktop
+                .as_ref()
+                .map(|n| (n.title.as_str(), n.body.as_str())),
+        ),
+        (expected, expected)
+    );
+}
+
+#[test]
 fn reversed_pages_reconcile_both_collections_and_replay_after_restart() {
     let dir = tempfile::tempdir().unwrap();
     let open = || History::new(dir.path().join("phone").to_str().unwrap().into()).unwrap();
