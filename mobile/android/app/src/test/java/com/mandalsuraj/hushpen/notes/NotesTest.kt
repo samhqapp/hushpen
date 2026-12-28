@@ -140,6 +140,92 @@ class NotesTest {
         assertNull(NoteEdit.changes("Title", "Body", " Title ", "Body"))
     }
 
+    @Test fun editsDuringSyncKeepIncomingFieldsAcrossRetries() = runTest {
+        val sync = Mirror()
+        val notes = notes(sync = sync)
+        suspend fun checkEdit(edit: NoteEdit, title: String, body: String) {
+            shelf.put(Note("id", NoteKind.Found, "Title", "Body", 10))
+            notes.prepareSync()
+            notes.edit("id", edit)
+            sync.rows["id"] = SyncNote("id", "Desktop title", "Desktop body", 10, 500)
+            notes.mergeSync(completed = false)
+            assertEquals(title, shelf.get("id")!!.title)
+            assertEquals(body, shelf.get("id")!!.text)
+            notes.prepareSync()
+            assertEquals(title, sync.rows.getValue("id").title)
+            assertEquals(body, sync.rows.getValue("id").body)
+            notes.mergeSync(completed = false)
+            notes.prepareSync()
+            sync.rows["id"] = SyncNote("id", "Later title", "Later body", 10, 600)
+            notes.mergeSync()
+            notes.prepareSync()
+            assertEquals(edit.title ?: "Later title", sync.rows.getValue("id").title)
+            assertEquals(edit.body ?: "Later body", sync.rows.getValue("id").body)
+            notes.mergeSync()
+            sync.rows["id"] = SyncNote("id", "Final title", "Final body", 10, 700)
+            notes.mergeSync()
+            assertEquals("Final title", shelf.get("id")!!.title)
+            assertEquals("Final body", shelf.get("id")!!.text)
+        }
+        checkEdit(NoteEdit(title = "Local"), "Local", "Desktop body")
+        checkEdit(NoteEdit(body = "Local"), "Desktop title", "Local")
+        checkEdit(NoteEdit(title = ""), "", "Desktop body")
+        checkEdit(NoteEdit(body = ""), "Desktop title", "")
+        checkEdit(NoteEdit("Local", "Both"), "Local", "Both")
+    }
+
+    @Test fun failedShelfWriteDoesNotLoseIncomingFieldsOrLaterEdits() = runTest {
+        val sync = Mirror()
+        val notes = notes(sync = sync)
+        shelf.put(Note("id", NoteKind.Found, "Title", "Body", 10))
+        notes.prepareSync()
+        notes.edit("id", NoteEdit(title = "Local"))
+        sync.rows["id"] = SyncNote("id", "Desktop", "New body", 10, 500)
+        shelf.full = true
+        val failure = runCatching { notes.mergeSync() }.exceptionOrNull()
+        assertEquals("The storage is full.", failure?.message)
+        shelf.full = false
+        notes.edit("id", NoteEdit(title = "Revised"))
+        notes.prepareSync()
+        assertEquals("Revised", sync.rows.getValue("id").title)
+        assertEquals("New body", sync.rows.getValue("id").body)
+        notes.edit("id", NoteEdit(body = "Local text"))
+        sync.rows["id"] = SyncNote("id", "Desktop", "Later body", 10, 600)
+        notes.mergeSync()
+        notes.prepareSync()
+        assertEquals("Revised", sync.rows.getValue("id").title)
+        assertEquals("Local text", sync.rows.getValue("id").body)
+        notes.mergeSync()
+        sync.rows["id"] = SyncNote("id", "After sync", "Other text", 10, 700)
+        notes.mergeSync()
+        assertEquals("After sync", shelf.get("id")!!.title)
+        assertEquals("Other text", shelf.get("id")!!.text)
+    }
+
+    @Test fun oppositeClearsNeverSaveAnEmptyNoteInEitherOrder() = runTest {
+        val sync = Mirror()
+        val notes = notes(sync = sync)
+        for (clearTitle in listOf(true, false)) for (saveFirst in listOf(true, false)) {
+            shelf.put(Note("id", NoteKind.Found, "Title", "Body", 10))
+            notes.prepareSync()
+            val edit = if (clearTitle) NoteEdit(title = "") else NoteEdit(body = "")
+            val row = if (clearTitle) SyncNote("id", "Title", "", 10, 500) else SyncNote("id", "", "Body", 10, 500)
+            if (saveFirst) notes.edit("id", edit)
+            sync.rows["id"] = row
+            notes.mergeSync()
+            if (saveFirst) {
+                assertEquals(Notes.CLEAR_CONFLICT, shelf.get("id")!!.problem)
+            } else {
+                val failure = runCatching { notes.edit("id", edit) }.exceptionOrNull()
+                assertEquals(NoteEdit.EMPTY, failure?.message)
+            }
+            assertEquals(row.title, shelf.get("id")!!.title)
+            assertEquals(row.body, shelf.get("id")!!.text)
+            notes.prepareSync()
+            assertEquals(row, sync.rows.getValue("id"))
+        }
+    }
+
     @Test fun aRecordingIsSavedBeforeItsFirstSoundAndBecomesText() = runTest {
         val notes = notes()
         notes.record(NoteKind.Voice)

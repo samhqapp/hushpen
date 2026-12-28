@@ -147,11 +147,13 @@ fun NoteScreen(model: NotesViewModel, models: ModelsViewModel, id: String, actio
         val originalBody = rememberSaveable(id) { note.text }
         var title by rememberSaveable(id) { mutableStateOf(originalTitle) }
         var body by rememberSaveable(id) { mutableStateOf(originalBody) }
+        val edit = NoteEdit.changes(originalTitle, originalBody, title, body)
+        val empty = (edit ?: NoteEdit()).wouldBeEmpty(note)
         IosSheet("Edit Note", { titling = false }, {
-            NoteEdit.changes(originalTitle, originalBody, title, body)?.let { model.edit(id, it) }
-        }, canFinish = title.isNotBlank() || body.isNotBlank()) {
+            if (edit != null) model.edit(id, edit)
+        }, canFinish = !empty) {
             val first = Modifier.firstFocus()
-            ListGroup {
+            ListGroup(footer = if (empty) NoteEdit.EMPTY else null) {
                 field("Title", title, { title = it }, "Title", showLabel = false, modifier = first.testTag("note.editTitle"))
                 field("Text", body, { body = it }, "Text", lines = 8, showLabel = false, modifier = Modifier.testTag("note.editBody"))
             }

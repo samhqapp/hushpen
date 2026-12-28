@@ -23,6 +23,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -435,6 +436,22 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         toMiddle(hasText("Try Again") and hasClickAction()).assertIsDisplayed()
         checkLayout()
         picture("note-no-model")
+    }
+
+    @Test fun clearingTheLastFieldAfterSyncExplainsWhyDoneIsDisabled() {
+        fake.all.value = listOf(voice)
+        show { NoteScreen(notes, modelsPage, "v", actions, { }, { }) { } }
+        compose.onNodeWithContentDescription("Edit Note").performClick()
+        compose.waitForIdle()
+        fake.all.value = listOf(voice.copy(text = ""))
+        compose.onNodeWithTag("note.editTitle").performTextReplacement("")
+        compose.onNodeWithContentDescription("Done").assertIsNotEnabled()
+        compose.onNodeWithText(NoteEdit.EMPTY).assertExists()
+        compose.onNodeWithTag("note.editBody").performTextReplacement("Keep this")
+        compose.onNodeWithContentDescription("Done").performClick()
+        compose.waitForIdle()
+        assertEquals("", fake.all.value!!.single().title)
+        assertEquals("Keep this", fake.all.value!!.single().text)
     }
 
     @Test fun aNoteGetsAnotherTitle() {

@@ -97,6 +97,32 @@ class NoteStoreTest {
         }
     }
 
+    @Test fun retryAfterRestartMergesCommittedPagesBeforeWritingTheMirror() = runTest {
+        val sync = Mirror()
+        store().use { db ->
+            val notes = connected(db, sync)
+            db.put(Note("a", NoteKind.Found, "Title", "Body", 10))
+            db.put(Note("b", NoteKind.Found, "Title", "Body", 20))
+            notes.prepareSync()
+            notes.edit("a", NoteEdit(title = "Local"))
+            notes.edit("b", NoteEdit(body = "Local"))
+            sync.rows["a"] = SyncNote("a", "Remote", "New body", 10, 500)
+            sync.rows["b"] = SyncNote("b", "New title", "Remote", 20, 500)
+            // The app stops before mergeSync can read either row.
+        }
+        store().use { db ->
+            val notes = connected(db, sync)
+            notes.prepareSync()
+            assertEquals("Local", sync.rows.getValue("a").title)
+            assertEquals("New body", sync.rows.getValue("a").body)
+            assertEquals("New title", sync.rows.getValue("b").title)
+            assertEquals("Local", sync.rows.getValue("b").body)
+            notes.mergeSync()
+            assertEquals("New body", db.get("a")!!.text)
+            assertEquals("New title", db.get("b")!!.title)
+        }
+    }
+
     @Test fun aTitleChangeKeepsAudioAndTimedSpeakers() = runTest {
         val sync = Mirror()
         store().use { db ->

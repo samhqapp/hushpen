@@ -312,7 +312,15 @@ class Notes(
         transcribeWaiting()
     }
 
-    suspend fun edit(id: String, edit: NoteEdit) = change(id, edit::applyTo)
+    suspend fun edit(id: String, edit: NoteEdit) = change(id) { old ->
+        require(!edit.wouldBeEmpty(old)) { NoteEdit.EMPTY }
+        val source = old.mirroredIn ?: old.titleEditedIn ?: old.bodyEditedIn
+        edit.applyTo(old).copy(
+            titleEditedIn = if (edit.title != null) source else old.titleEditedIn,
+            bodyEditedIn = if (edit.body != null) source else old.bodyEditedIn,
+            problem = old.problem?.removeSuffix(CLEAR_CONFLICT)?.trimEnd()?.ifEmpty { null },
+        )
+    }
 
     suspend fun name(id: String, speaker: Int, name: String) = change(id) {
         it.copy(names = if (name.isBlank()) it.names - speaker else it.names + (speaker to name.trim()))
@@ -326,19 +334,44 @@ class Notes(
         }
     }
 
+    private fun Note.pendingIn(source: String) = titleEditedIn == source || bodyEditedIn == source
+
+    private fun Note.mergeRow(row: SyncNote, source: String): Note {
+        if (row.title.isBlank() && row.body.isBlank()) return this
+        if (row.title == title && row.body == text) return this
+        val incoming = NoteEdit(
+            title = row.title.takeUnless { titleEditedIn == source },
+            body = row.body.takeUnless { bodyEditedIn == source },
+        )
+        if (incoming.wouldBeEmpty(this)) {
+            // Opposite clears cannot both stand. Keep the nonempty synced version and explain why.
+            val warning = listOfNotNull(problem, CLEAR_CONFLICT).joinToString("\n")
+            return withText(row.body).copy(title = row.title, problem = warning, mirroredIn = source, titleEditedIn = null, bodyEditedIn = null)
+        }
+        return withText(incoming.body ?: text).copy(title = incoming.title ?: title)
+    }
+
     suspend fun prepareSync() = withContext(io) {
         val mirror = sync ?: return@withContext
         changes.withLock {
             val source = mirror.noteStoreId()
-            for (note in shelf.all()) {
-                if (note.state != NoteState.Done || note.mirroredIn == source) continue
-                mirror.saveNoteForSync(note, now())
-                shelf.put(note.copy(mirroredIn = source))
+            val outgoing = shelf.all().filter { it.state == NoteState.Done && it.mirroredIn != source }
+            // A previous merge may have failed after the mirror committed incoming pages.
+            val rows = if (outgoing.any { it.pendingIn(source) }) mirror.syncedNotes().associateBy { it.id } else emptyMap()
+            try {
+                for (note in outgoing) {
+                    val row = rows[note.syncId]
+                    val next = if (row != null && note.pendingIn(source)) note.mergeRow(row, source) else note
+                    if (next.mirroredIn != source) mirror.saveNoteForSync(next, now())
+                    shelf.put(next.copy(mirroredIn = source))
+                }
+            } finally {
+                if (rows.isNotEmpty()) publish()
             }
         }
     }
 
-    suspend fun mergeSync() = withContext(NonCancellable + io) {
+    suspend fun mergeSync(completed: Boolean = true) = withContext(NonCancellable + io) {
         val mirror = sync ?: return@withContext
         changes.withLock {
             val source = mirror.noteStoreId()
@@ -346,10 +379,20 @@ class Notes(
             try {
                 for (note in shelf.all()) {
                     val row = rows.remove(note.syncId)
-                    // A change during the network round is still pending on this phone.
-                    if (note.state != NoteState.Done || note.mirroredIn != source) continue
-                    if (row == null) shelf.delete(listOf(note.id))
-                    else if (note.title != row.title || note.text != row.body) shelf.put(note.withText(row.body).copy(title = row.title))
+                    if (note.state != NoteState.Done) continue
+                    val prepared = note.mirroredIn == source
+                    if (!prepared && !note.pendingIn(source)) continue
+                    if (row == null) {
+                        if (prepared) shelf.delete(listOf(note.id))
+                        continue
+                    }
+                    val merged = note.mergeRow(row, source)
+                    val next = when {
+                        merged.title != row.title || merged.text != row.body -> merged.copy(mirroredIn = null)
+                        prepared && completed && merged.pendingIn(source) -> merged.copy(titleEditedIn = null, bodyEditedIn = null)
+                        else -> merged
+                    }
+                    if (next != note) shelf.put(next)
                 }
                 for (row in rows.values) {
                     // Never use an incoming ID as an audio path or navigation route.
@@ -388,6 +431,7 @@ class Notes(
     }
 
     companion object {
+        const val CLEAR_CONFLICT = "Sync kept the other device’s version because clearing both fields would leave this note empty."
         /** The longest part. A mid-range tablet (Galaxy Tab S9 FE) reads it in about 6 s. */
         private const val PART_MS = 20_000L
         /** A tap on record and stop right after it is a mistake, not a note. */

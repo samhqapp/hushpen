@@ -8,12 +8,16 @@ enum class NoteKind { Voice, Meeting, Found }
 
 /** Null keeps the latest stored field. An empty string clears it. */
 data class NoteEdit(val title: String? = null, val body: String? = null) {
+    fun wouldBeEmpty(note: Note) = (title ?: note.title).isBlank() && (body ?: note.text).isBlank()
+
     fun applyTo(note: Note): Note {
         val updated = body?.let(note::withText) ?: note
         return if (title == null) updated else updated.copy(title = title.trim())
     }
 
     companion object {
+        const val EMPTY = "Add a title or some text to save this note."
+
         fun changes(originalTitle: String, originalBody: String, title: String, body: String): NoteEdit? {
             val changedTitle = title.takeUnless { it.trim() == originalTitle.trim() }
             val changedBody = body.takeUnless { it == originalBody }
@@ -47,6 +51,9 @@ data class Note(
     val problem: String? = null,
     val mirroredIn: String? = null,
     val remoteId: String? = null,
+    /** The mirror whose next incoming row must keep each local edit. */
+    val titleEditedIn: String? = null,
+    val bodyEditedIn: String? = null,
 ) {
     val syncId get() = remoteId ?: id
 
