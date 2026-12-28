@@ -301,7 +301,7 @@ fn the_other_kokoro_weights_update_leave_the_disk_and_can_serve_as_fallback() {
 
     // The new weights take the place of the old ones and of their loadable copy.
     let download = files::Download::new(dir.clone(), specs, true).unwrap();
-    let transfer = |spec: &Spec, _: &AtomicBool, _: &mut dyn FnMut(Progress)| {
+    let transfer = move |spec: &Spec, _: &AtomicBool, _: &mut dyn FnMut(Progress)| {
         place_at(&spec.dest, spec.bytes, &spec.sha256);
         Ok(Outcome::Done)
     };
