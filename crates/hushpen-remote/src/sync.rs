@@ -35,6 +35,7 @@ impl<S: Read + Write> RelayClient<S> {
                 stream,
                 access: key.access(),
             }),
+            Ok(Reply::Ready { version }) if version < VERSION => Err(Failure::Outdated),
             Ok(Reply::Ready { .. }) => Err(Failure::Relay(
                 "The server uses a newer sync than this app. Update Hushpen.".into(),
             )),
@@ -199,6 +200,11 @@ mod tests {
         let key = key();
         assert!(matches!(
             RelayClient::greet(wire(vec![]), &key),
+            Err(Failure::Outdated)
+        ));
+        let legacy = wire(vec![Answer::Json(json!({"type":"ready","version":1}))]);
+        assert!(matches!(
+            RelayClient::greet(legacy, &key),
             Err(Failure::Outdated)
         ));
         let newer = wire(vec![Answer::Json(

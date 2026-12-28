@@ -12,8 +12,9 @@ use serde::{Deserialize, Serialize};
 /// before its device writes it again from the start.
 const SLACK: u64 = 16;
 
-/// Bumped when a message changes shape. The relay sends it in [`Reply::Ready`].
-pub const VERSION: u32 = 1;
+/// Version 1 peers overwrite whole notes and can discard another device's field edits.
+/// Require matching versions before exchanging the shared notes and history stream.
+pub const VERSION: u32 = 2;
 
 /// The most pages a relay sends for one `Pull`.
 pub const PULL_PAGES: usize = 16;
@@ -119,7 +120,7 @@ pub enum Failure {
     Local(String),
     /// The connection or the relay failed.
     Relay(String),
-    /// The server runs a version from before sync.
+    /// The server predates this sync protocol.
     Outdated,
     /// The relay has no room left for this device's pages.
     Full,
@@ -129,7 +130,7 @@ impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Local(detail) | Self::Relay(detail) => f.write_str(detail),
-            Self::Outdated => f.write_str("The server does not support sync yet."),
+            Self::Outdated => f.write_str("Update Hushpen on the server to resume sync."),
             Self::Full => f.write_str("The server has no room left for sync."),
         }
     }
