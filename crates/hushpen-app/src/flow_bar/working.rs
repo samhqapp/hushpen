@@ -12,8 +12,10 @@ pub enum Stage {
     Cleaning,
     /// The cleanup model loads, which can take seconds the first time.
     Preparing,
-    /// The read-aloud shortcut reads the selection: from the first sentence's synthesis to
-    /// the end of the sound.
+    /// The read-aloud shortcut took the selection and the voice makes its first sound, which
+    /// can take seconds.
+    Starting,
+    /// The read-aloud shortcut reads the selection: from the first sound to the last.
     Speaking,
 }
 
@@ -95,7 +97,7 @@ pub fn base(stage: Stage) -> Style {
     match stage {
         Stage::Transcribing | Stage::Speaking => Style::Flow,
         Stage::Cleaning => Style::Ribbon,
-        Stage::Preparing => Style::Breathe,
+        Stage::Preparing | Stage::Starting => Style::Breathe,
     }
 }
 
@@ -105,7 +107,7 @@ pub fn long(stage: Stage) -> Style {
         Stage::Transcribing => Style::Ripple,
         // Speech plays for as long as the text is; the wave keeps moving with it.
         Stage::Speaking => Style::Flow,
-        Stage::Cleaning | Stage::Preparing => Style::Breathe,
+        Stage::Cleaning | Stage::Preparing | Stage::Starting => Style::Breathe,
     }
 }
 
@@ -260,6 +262,10 @@ mod tests {
             mix_at(Stage::Preparing, None, 1_000),
             Mix::of(Style::Breathe)
         );
+        // The wait for the voice breathes for as long as it takes, then turns to the flow.
+        for ms in [100, LONG_WAIT_MS + 30_000] {
+            assert_eq!(mix_at(Stage::Starting, None, ms), Mix::of(Style::Breathe));
+        }
     }
 
     #[test]
@@ -319,6 +325,7 @@ mod tests {
             ));
         }
         runs.push(live_frames(Stage::Preparing, Stage::Cleaning, 200, end));
+        runs.push(live_frames(Stage::Starting, Stage::Speaking, 2_100, end));
         for frames in &runs {
             for pair in frames.windows(2) {
                 for (a, b) in pair[0].iter().zip(&pair[1]) {

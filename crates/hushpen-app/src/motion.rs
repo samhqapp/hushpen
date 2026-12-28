@@ -2,6 +2,7 @@
 //! animation plays once when its state changes, never on a plain re-render. It eases out with no
 //! bounce, and it moves only opacity, a few pixels of offset, or a fill, never the layout of
 //! text. Under Reduce Motion each one shows its final state at once and asks for no frames.
+//! Only a wait repeats ([`elapsed`]), and it ends with the wait.
 //!
 //! Time comes from the executor's clock, so a test with a fake clock steps an animation frame by
 //! frame. A unit test sees only final states unless it plays motion on purpose, and the pixel
@@ -104,6 +105,18 @@ pub fn enter(
     let now = cx.background_executor().now();
     let started = *window.use_keyed_state(id, cx, |_, _| now).read(cx);
     progress(Some(started), now, duration, window, cx)
+}
+
+/// The milliseconds since the place `id` first rendered, for a wave that moves while something
+/// waits. It asks for the next frame each time. `None` is no motion: draw one still frame.
+pub fn elapsed(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> Option<u64> {
+    let now = cx.background_executor().now();
+    let started = *window.use_keyed_state(id, cx, |_, _| now).read(cx);
+    if !animates(cx) {
+        return None;
+    }
+    window.request_animation_frame();
+    Some(now.saturating_duration_since(started).as_millis() as u64)
 }
 
 /// The progress, from 0 to 1, since `key` last changed in the place `id`, such as the view in

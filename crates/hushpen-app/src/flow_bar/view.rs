@@ -7,7 +7,7 @@
 //! each end of a pill without circles.
 
 use super::FlowBar;
-use super::working::{self, BEAD_GAP, BEAD_WIDTH, Mix, Stage};
+use super::working::{self, BEAD_GAP, BEAD_WIDTH, Bead, Mix, Stage};
 use crate::hook;
 use crate::theme::hud::{BODY_SM, color, radius, size};
 use crate::theme::{FONT_FAMILY, StyledType, space};
@@ -56,6 +56,10 @@ pub const HISTORY_LABEL: &str = "Open history";
 pub const RECOVER_LABEL: &str = "Recover";
 /// What the pill asking to learn a word says while the pointer is on its Add button.
 pub const LEARN_LABEL: &str = "Add to Dictionary";
+/// What the pill says while a shortcut reading waits for its first sound, and while the pointer
+/// is on that pill.
+pub const STARTING_TEXT: &str = "Preparing the voice";
+pub const STOP_HOVER: &str = "Stop";
 
 /// One bar of a waveform on one frame: its height and its opacity. Every bar is centred on the
 /// pill's middle line, so the wave never moves up or down.
@@ -152,13 +156,21 @@ impl Props {
         self.stage == Stage::Preparing || !self.message.is_empty()
     }
 
-    /// What the processing pill says: only the wait for the model shows its text, the others
+    /// The pill shows a shortcut reading, which the pointer can stop.
+    pub fn reading(&self) -> bool {
+        self.state == BarState::Transcribing
+            && matches!(self.stage, Stage::Starting | Stage::Speaking)
+    }
+
+    /// What the processing pill says: only the wait for a model shows its text, the others
     /// are the label of the pill.
     pub fn working_text(&self) -> &str {
         if !self.message.is_empty() {
             &self.message
         } else if self.preparing() {
             "Preparing the AI model"
+        } else if self.stage == Stage::Starting {
+            STARTING_TEXT
         } else if self.stage == Stage::Speaking {
             "Reading aloud"
         } else {
@@ -317,20 +329,41 @@ fn own_wave(props: &Props) -> Option<Vec<WaveBar>> {
             } else {
                 working::beads(props.stage, props.from, props.stage_ms, props.work_ms)
             };
-            let count = beads.len();
-            Some(
-                beads
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, bead)| WaveBar {
-                        height: (bead.height * pinch(index, count)).max(BEAD_WIDTH),
-                        alpha: bead.glow,
-                    })
-                    .collect(),
-            )
+            Some(bead_bars(beads))
         }
         _ => None,
     }
+}
+
+/// The processing wave as bars, lower at both ends.
+fn bead_bars(beads: Vec<Bead>) -> Vec<WaveBar> {
+    let count = beads.len();
+    beads
+        .into_iter()
+        .enumerate()
+        .map(|(index, bead)| WaveBar {
+            height: (bead.height * pinch(index, count)).max(BEAD_WIDTH),
+            alpha: bead.glow,
+        })
+        .collect()
+}
+
+/// The breathing wave of the pill for a wait in a window, in the color `tone`: `ms` into the
+/// wait, or one still frame with `None` (Reduce Motion).
+pub fn waiting_wave(ms: Option<u64>, tone: Hsla) -> impl IntoElement {
+    let bars = bead_bars(match ms {
+        Some(ms) => working::beads(Stage::Starting, None, ms, ms),
+        None => working::still(Stage::Starting),
+    });
+    canvas(
+        |_, _, _| (),
+        move |area, _, window, _| {
+            paint_bars(area.origin, &bars, window, |_, alpha| tone.opacity(alpha));
+        },
+    )
+    .flex_none()
+    .w(px(working::width()))
+    .h(px(HEIGHT))
 }
 
 /// The waveform as this frame draws it, partway through a turn from another one.
@@ -409,7 +442,7 @@ pub fn content(
             .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
                 up_outside.update(cx, |bar, cx| bar.release(cx));
             });
-        if props.state == BarState::Transcribing && props.stage == Stage::Speaking {
+        if props.reading() {
             let hovered = bar.clone();
             pill = pill.on_hover(move |inside: &bool, _: &mut Window, cx: &mut App| {
                 hovered.update(cx, |bar, cx| bar.hover_button(*inside, cx));
@@ -467,6 +500,24 @@ fn pill_row(props: &Props, bar: Option<&Entity<FlowBar>>, ghost: Option<&Props>)
                     .into_any_element()
             })
             .child(round_button(Round::Finish, bar, appear)),
+        // The wait for the voice under the pointer: the wave stays, Stop takes the place of the
+        // line, and the pill keeps its size. The part of a point the line leaves free sits on
+        // both sides, as in the centered row.
+        BarState::Transcribing if props.preparing() && props.reading() && props.hover => base
+            .pl(px(size::INSET + (room - props.text_width).max(0.0) / 2.0))
+            .pr(px(size::BUTTON_INSET))
+            .gap(px(space::SM))
+            .child(wave(props))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(status_text(STOP_HOVER, color::TEXT_PRIMARY, room)),
+            )
+            .child(round_button(Round::Stop, bar, appear)),
         BarState::Transcribing if props.preparing() => centered()
             .gap(px(space::SM))
             .child(wave(props))
@@ -485,7 +536,7 @@ fn pill_row(props: &Props, bar: Option<&Entity<FlowBar>>, ghost: Option<&Props>)
             }
             // The reading pill under the pointer: Stop at the right, where Finish is while
             // listening, and the wave stays in the middle.
-            None if props.stage == Stage::Speaking && props.hover => base
+            None if props.reading() && props.hover => base
                 .px(px(size::BUTTON_INSET))
                 .justify_between()
                 .child(circle_place(appear))
@@ -667,16 +718,28 @@ fn wave(props: &Props) -> impl IntoElement {
             canvas(
                 |_, _, _| (),
                 move |area, _, window, _| {
-                    for (index, rect) in bar_rects(&bars).into_iter().enumerate() {
-                        if let Some(path) = rounded_bar(area.origin, rect) {
-                            let fill = bar_fill(index, bars.len(), progress);
-                            window.paint_path(path, bar_tone(fill, bars[index].alpha));
-                        }
-                    }
+                    let count = bars.len();
+                    paint_bars(area.origin, &bars, window, |index, alpha| {
+                        bar_tone(bar_fill(index, count, progress), alpha)
+                    });
                 },
             )
             .size_full(),
         )
+}
+
+/// Paints each bar of a wave from `origin`, in the color `tone` gives for its place and opacity.
+fn paint_bars(
+    origin: gpui_kit::Point<gpui_kit::Pixels>,
+    bars: &[WaveBar],
+    window: &mut Window,
+    tone: impl Fn(usize, f32) -> Hsla,
+) {
+    for (index, rect) in bar_rects(bars).into_iter().enumerate() {
+        if let Some(path) = rounded_bar(origin, rect) {
+            window.paint_path(path, tone(index, bars[index].alpha));
+        }
+    }
 }
 
 /// Each bar's box in the wave, `(x, y, width, height)` in points from its top left, as the old

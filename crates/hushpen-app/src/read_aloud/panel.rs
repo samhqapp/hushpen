@@ -582,6 +582,7 @@ pub fn preview_row(
 ) -> AnyElement {
     let view = read.read(cx);
     let previewing = view.previewing();
+    let starting = previewing && view.starting();
     let press = {
         let read = read.clone();
         move |_: &mut Window, cx: &mut App| {
@@ -593,20 +594,27 @@ pub fn preview_row(
         palette,
         hook::id(scope, "preview.row"),
         "Preview",
-        Some(if previewing {
+        Some(if starting {
+            "Starting\u{2026}".to_owned()
+        } else if previewing {
             "Playing\u{2026}".to_owned()
         } else {
             "Reads a short sample with this voice and speed".to_owned()
         }),
-        ui::button(
-            palette,
-            hook::id(scope, "preview"),
-            if previewing { "Stop" } else { "Preview" },
-            Kind::Plain,
-            Some(&view.focus.preview),
-            view.unavailable().is_none(),
-            press,
-        ),
+        div()
+            .flex()
+            .items_center()
+            .gap(px(space::SM))
+            .children(starting.then(|| ui::waiting(palette, hook::id(scope, "preview.starting"))))
+            .child(ui::button(
+                palette,
+                hook::id(scope, "preview"),
+                if previewing { "Stop" } else { "Preview" },
+                Kind::Plain,
+                Some(&view.focus.preview),
+                view.unavailable().is_none(),
+                press,
+            )),
     )
 }
 
@@ -732,6 +740,11 @@ fn actions_row(palette: Palette, read: &Entity<ReadAloud>, cx: &App) -> AnyEleme
                 .flex_1()
                 .min_w_0()
                 .child(status),
+        )
+        // The wave stands where the progress of a long text shows once the voice speaks.
+        .children(
+            view.starting()
+                .then(|| ui::waiting(palette, hook::id(SCOPE, "starting"))),
         )
         .children(fraction.map(|fraction| {
             div()

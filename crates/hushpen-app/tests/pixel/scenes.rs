@@ -308,6 +308,8 @@ pub enum FilesShot {
     Queue,
     /// Read aloud with text in the text area, opened in the mode the user last picked.
     ReadAloud,
+    /// Read aloud after Play, before the first sound: the wave of the wait beside Starting.
+    ReadStarting,
     /// Read aloud with Heart at 70 blended with Adam at 30: the weight, Blend with, and Add
     /// Voice rows.
     ReadKokoroMix,
@@ -323,11 +325,12 @@ pub enum FilesShot {
 }
 
 impl FilesShot {
-    pub const ALL: [FilesShot; 9] = [
+    pub const ALL: [FilesShot; 10] = [
         FilesShot::Empty,
         FilesShot::DragOver,
         FilesShot::Queue,
         FilesShot::ReadAloud,
+        FilesShot::ReadStarting,
         FilesShot::ReadKokoroMix,
         FilesShot::ReadKokoroMixMenu,
         FilesShot::ReadKokoroMenuFiltered,
@@ -339,6 +342,7 @@ impl FilesShot {
         matches!(
             self,
             FilesShot::ReadAloud
+                | FilesShot::ReadStarting
                 | FilesShot::ReadKokoroMix
                 | FilesShot::ReadKokoroMixMenu
                 | FilesShot::ReadKokoroMenuFiltered
@@ -362,6 +366,7 @@ impl FilesShot {
             FilesShot::DragOver => "files-drag-over",
             FilesShot::Queue => "files-queue",
             FilesShot::ReadAloud => "files-read-aloud",
+            FilesShot::ReadStarting => "files-read-aloud-starting",
             FilesShot::ReadKokoroMix => "files-read-aloud-kokoro-mix",
             FilesShot::ReadKokoroMixMenu => "files-read-aloud-kokoro-mix-menu",
             FilesShot::ReadKokoroMenuFiltered => "files-read-aloud-kokoro-menu-filtered",
@@ -1139,8 +1144,11 @@ impl SpeechEngine for KokoroVoices {
             .collect())
     }
 
+    /// The first sound never comes, so a capture shows the wait for it.
     fn speak(&self, _: &str, _: Option<&str>, _: f32) -> Result<Pcm, SpeechError> {
-        Err(SpeechError::failed("the scenes play no sound"))
+        loop {
+            std::thread::park();
+        }
     }
 }
 
@@ -1160,8 +1168,11 @@ impl SpeechEngine for NeuttsVoices {
             .collect())
     }
 
+    /// The first sound never comes, so a capture shows the wait for it.
     fn speak(&self, _: &str, _: Option<&str>, _: f32) -> Result<Pcm, SpeechError> {
-        Err(SpeechError::failed("the scenes play no sound"))
+        loop {
+            std::thread::park();
+        }
     }
 }
 
@@ -2081,6 +2092,7 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
         }
         Scene::Files(
             shot @ (FilesShot::ReadAloud
+            | FilesShot::ReadStarting
             | FilesShot::ReadKokoroMix
             | FilesShot::ReadKokoroMixMenu
             | FilesShot::ReadKokoroMenuFiltered
@@ -2096,6 +2108,9 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             })
             .expect("type the text");
             cx.run_until_parked();
+            if shot == FilesShot::ReadStarting {
+                click(cx, handle, "read.play");
+            }
             if matches!(
                 shot,
                 FilesShot::ReadKokoroMixMenu | FilesShot::ReadKokoroMenuFiltered

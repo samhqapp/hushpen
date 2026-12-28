@@ -471,7 +471,7 @@ fn schema_2_reads_the_details_and_requires_them() {
 #[test]
 fn the_kokoro_voice_is_pinned_file_by_file_with_every_file_the_worker_opens() {
     // `riscv64` has no values of its own: an unlisted processor gets the shared file.
-    for processor in ["apple", "aarch64", "riscv64"] {
+    for processor in ["aarch64", "riscv64"] {
         the_kokoro_pins(
             processor,
             "model_uint8.onnx",
@@ -479,6 +479,12 @@ fn the_kokoro_voice_is_pinned_file_by_file_with_every_file_the_worker_opens() {
             "6607a397d77b8514065420b7c1e7320117f7aabfdb45ce15f0050c5b0fe75aea",
         );
     }
+    the_kokoro_pins(
+        "apple",
+        "model_q8f16.onnx",
+        86_033_585,
+        "04c658aec1b6008857c2ad10f8c589d4180d0ec427e7e6118ceb487e215c3cd0",
+    );
     the_kokoro_pins(
         "x86_64",
         "model_fp16.onnx",
@@ -490,7 +496,7 @@ fn the_kokoro_voice_is_pinned_file_by_file_with_every_file_the_worker_opens() {
 #[test]
 fn kokoro_states_the_memory_measured_on_each_processor() {
     for (processor, quantization, idle, peak) in [
-        ("apple", "INT8", 454_000_000, 804_000_000),
+        ("apple", "Q8F16", 310_000_000, 520_000_000),
         ("aarch64", "INT8", 350_000_000, 800_000_000),
         ("riscv64", "INT8", 350_000_000, 800_000_000),
         ("x86_64", "F16", 350_000_000, 840_000_000),
@@ -510,11 +516,11 @@ fn kokoro_states_the_memory_measured_on_each_processor() {
     }
 }
 
-/// `model_q8f16` is silent where ONNX Runtime calculates float16 as such, so it is only ever a
-/// file to replace, also on a processor the catalog does not name.
+/// `model_q8f16` is silent where ONNX Runtime calculates float16 as such, so off Apple it is only
+/// ever a file to replace, also on a processor the catalog does not name.
 #[test]
-fn no_processor_downloads_the_q8f16_kokoro_weights() {
-    for processor in ["apple", "aarch64", "x86_64", "riscv64"] {
+fn only_apple_downloads_the_q8f16_kokoro_weights() {
+    for processor in ["aarch64", "x86_64", "riscv64"] {
         let catalog = Catalog::parse_for(EMBEDDED, processor).unwrap();
         let weights = &catalog.voice(crate::kokoro::MODEL_ID).unwrap().files[0];
         assert!(!weights.url.contains("q8f16"), "{processor}");
@@ -609,7 +615,6 @@ fn the_voice_models_are_listed_in_order_and_a_phone_gets_those_that_fit() {
     assert_eq!(ids(phone_voices(0)), [phonon, neutts]);
     let minimum = match PROCESSOR {
         "x86_64" => 2_520_000_000,
-        "apple" => 2_412_000_000,
         _ => 2_400_000_000,
     };
     assert_eq!(ids(phone_voices(minimum - 1)), [phonon, neutts]);
@@ -787,15 +792,28 @@ fn kokoro_replaces_the_first_weights_it_shipped_with() {
         pin.sha256,
         "75635ea3b85a32d00094dcdd61a258aba87c160f7c264c304a7b3ae9d734195e"
     );
-    // The q8f16 weights a Mac used before the uint8 ones. A data folder can move to any processor.
-    for processor in ["apple", "aarch64", "x86_64"] {
+    // Macs had the uint8 weights for a while (#274) and are back on the q8f16 ones (#190).
+    let q8f16 = (
+        86_033_585,
+        "04c658aec1b6008857c2ad10f8c589d4180d0ec427e7e6118ceb487e215c3cd0",
+    );
+    let uint8 = (
+        177_464_632,
+        "6607a397d77b8514065420b7c1e7320117f7aabfdb45ce15f0050c5b0fe75aea",
+    );
+    for (processor, (bytes, sha256)) in [
+        ("apple", uint8),
+        ("aarch64", q8f16),
+        ("x86_64", q8f16),
+        ("x86_64", uint8),
+    ] {
         let catalog = Catalog::parse_for(EMBEDDED, processor).unwrap();
         let entry = catalog.voice(crate::kokoro::MODEL_ID).unwrap();
-        let pin = entry.files[0].old_pin_of_size(86_033_585);
+        let pin = entry.files[0].old_pin_of_size(bytes);
         assert_eq!(
             pin.map(|pin| pin.sha256.as_str()),
-            Some("04c658aec1b6008857c2ad10f8c589d4180d0ec427e7e6118ceb487e215c3cd0"),
-            "{processor}"
+            Some(sha256),
+            "{processor} {bytes}"
         );
     }
     assert_eq!(model.old_pin_of_size(model.bytes), None);

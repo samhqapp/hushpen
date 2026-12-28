@@ -426,8 +426,13 @@ fn preview_reads_the_sample_with_the_blend_and_stays_out_of_history(cx: &mut Tes
         read.set_speed(1.5, cx).unwrap();
         read.preview(cx).unwrap();
     });
-    assert!(fixture.read.read_with(cx, |read, _| read.previewing()));
+    assert!(
+        fixture
+            .read
+            .read_with(cx, |read, _| read.previewing() && read.starting())
+    );
     run_all(cx, &fixture);
+    assert!(!fixture.read.read_with(cx, |read, _| read.starting()));
     let spoken = fixture.kokoro.spoken.lock().unwrap().clone();
     assert!(!spoken.is_empty());
     assert!(spoken.iter().all(|(text, voice, speed)| {
@@ -536,12 +541,14 @@ fn playback_starts_with_the_first_chunk_before_the_rest_is_made(cx: &mut TestApp
         .recv_timeout(Duration::from_secs(10))
         .unwrap();
     assert!(matches!(first, SpeechEvent::Audio { done: 1, total, .. } if total > 1));
+    assert_eq!(state(cx, &fixture)["starting"], true, "no sound yet");
 
     fixture.read.update(cx, |read, cx| read.speech(first, cx));
     let playing = fixture.read.read_with(cx, |read, _| {
         read.audio.as_ref().unwrap().player.is_playing()
     });
     assert!(playing, "the first chunk plays at once");
+    assert_eq!(state(cx, &fixture)["starting"], false);
     assert_eq!(
         state(cx, &fixture)["complete"],
         false,

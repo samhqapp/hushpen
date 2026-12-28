@@ -1327,6 +1327,60 @@ fn a_shortcut_reading_wakes_the_sleeping_loop_when_it_starts_and_ends(cx: &mut T
     );
 }
 
+/// From the press of the shortcut to the first sound the pill breathes, also with Reduce Motion
+/// on, and a voice that takes a moment gets its line. The pointer can stop it all the while.
+#[gpui_kit::test]
+fn a_shortcut_reading_shows_that_the_voice_gets_ready_until_it_speaks(cx: &mut TestAppContext) {
+    use crate::controller::speak_tests::{SELECTION, setup};
+    let (rig, _, player) = setup(cx, Some(SELECTION));
+    let bar = bar_on(cx, rig);
+    player.starting.set(true);
+
+    // The selection is still being read.
+    send_at(cx, &bar.rig, 10_000, AppEvent::ReadAloud).unwrap();
+    assert_eq!(bar.state(cx), BarState::Transcribing);
+    let props = bar.props(cx);
+    assert_eq!((props.stage, props.message.as_str()), (Stage::Starting, ""));
+    assert_eq!(props.working_text(), view::STARTING_TEXT);
+
+    // The voice has the text and makes its first sound.
+    let job = bar.rig.work.borrow_mut().pop_front().unwrap();
+    job();
+    cx.run_until_parked();
+    bar.at(10_000 + NAME_AFTER_MS - 1);
+    bar.tick(cx);
+    assert_eq!(bar.props(cx).message, "", "a fast voice needs no line");
+    bar.at(10_000 + NAME_AFTER_MS);
+    bar.tick(cx);
+    let props = bar.props(cx);
+    assert_eq!(props.stage, Stage::Starting);
+    assert_eq!(props.message, view::STARTING_TEXT);
+    assert!(props.still && props.reading());
+
+    // The first sound.
+    player.starting.set(false);
+    bar.at(12_000);
+    bar.tick(cx);
+    let props = bar.props(cx);
+    assert_eq!((props.stage, props.message.as_str()), (Stage::Speaking, ""));
+
+    player.playing.set(false);
+    bar.rig
+        .controller
+        .update(cx, |controller, cx| controller.speaker_changed(cx));
+    assert_eq!(bar.state(cx), BarState::Idle);
+}
+
+#[gpui_kit::test]
+fn a_shortcut_with_nothing_selected_goes_from_the_wait_to_its_reason(cx: &mut TestAppContext) {
+    use crate::controller::speak_tests::{press, setup};
+    let (rig, ..) = setup(cx, None);
+    let bar = bar_on(cx, rig);
+    press(cx, &bar.rig, 10_000).unwrap();
+    assert_eq!(bar.state(cx), BarState::Blocked);
+    assert_eq!(bar.props(cx).message, "Select text first");
+}
+
 #[gpui_kit::test]
 fn a_second_keep_click_cannot_undo_a_new_note(cx: &mut TestAppContext) {
     let rig = rig(cx, &["base"], "base");

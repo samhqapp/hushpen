@@ -48,9 +48,11 @@ use std::time::Duration;
 /// The way the read-aloud shortcut reaches this player: the selection goes into the text
 /// area and plays.
 pub fn speaker(read: &Entity<ReadAloud>) -> crate::controller::Speaker {
-    let (playing, stop, speak) = (read.clone(), read.clone(), read.clone());
+    let (playing, starting) = (read.clone(), read.clone());
+    let (stop, speak) = (read.clone(), read.clone());
     crate::controller::Speaker {
         playing: Rc::new(move |cx| playing.read(cx).playing()),
+        starting: Rc::new(move |cx| starting.read(cx).starting()),
         stop: Rc::new(move |cx| stop.update(cx, |read, cx| read.stop(cx))),
         speak: Rc::new(move |text, cx| {
             speak.update(cx, |read, cx| {
@@ -585,6 +587,15 @@ impl ReadAloud {
                 .audio
                 .as_ref()
                 .is_some_and(|audio| audio.player.is_playing())
+    }
+
+    /// True from Play until the voice has made the first sound.
+    pub fn starting(&self) -> bool {
+        self.job.as_ref().is_some_and(|job| job.play)
+            && self
+                .audio
+                .as_ref()
+                .is_some_and(|audio| audio.player.duration_ms() == 0)
     }
 
     /// True while a Preview plays or is being made.
@@ -1392,6 +1403,7 @@ impl ReadAloud {
             "needs_model": self.needs_model(),
             "text_chars": self.text.read(cx).value().chars().count(),
             "playing": self.playing(),
+            "starting": self.starting(),
             "previewing": self.previewing(),
             "exporting": self.exporting(),
             "choosing": self.choosing,

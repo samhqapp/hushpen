@@ -48,6 +48,9 @@ const SPOT_KEY: &str = "overlay.customPos";
 /// How often the bar reads the pipeline while it rests, and while it moves or a press is down.
 const TICK: Duration = Duration::from_millis(50);
 const FRAME: Duration = Duration::from_millis(16);
+/// A reading that starts sooner than this never says that the voice is getting ready, so the
+/// pill of a fast voice does not grow and shrink again at once.
+const NAME_AFTER_MS: u64 = 400;
 /// The screen when the display server will not say.
 const FALLBACK_SCREEN: Screen = Screen {
     origin: (0.0, 0.0),
@@ -279,9 +282,10 @@ impl FlowBar {
         let (mut shown, stage) = {
             let controller = self.controller.read(cx);
             // A clean-up of the selection has no session; the pill shows it as a cleanup.
-            // A shortcut reading has no session either; the pill shows it while it is made and
-            // plays.
-            let reading = controller.reading(cx) && controller.state() == State::Idle;
+            // A shortcut reading has no session either; the pill shows it from the press of the
+            // shortcut to the last sound.
+            let starting = controller.read_starting(cx);
+            let reading = (starting || controller.reading(cx)) && controller.state() == State::Idle;
             let pipeline = if controller.tidying() {
                 State::Cleaning
             } else if reading {
@@ -289,7 +293,9 @@ impl FlowBar {
             } else {
                 controller.state()
             };
-            let stage = if reading {
+            let stage = if reading && starting {
+                Stage::Starting
+            } else if reading {
                 Stage::Speaking
             } else if controller.ai_phase() == Some(Phase::Preparing) {
                 Stage::Preparing
@@ -371,7 +377,15 @@ impl FlowBar {
         } else {
             self.work = None;
         }
-        let reading = state == BarState::Transcribing && stage == Stage::Speaking;
+        if shown.message.is_empty()
+            && self.work.is_some_and(|work| {
+                work.stage == Stage::Starting && now.saturating_sub(work.since) >= NAME_AFTER_MS
+            })
+        {
+            shown.message = view::STARTING_TEXT.to_owned();
+        }
+        let reading =
+            state == BarState::Transcribing && matches!(stage, Stage::Starting | Stage::Speaking);
         if !matches!(
             state,
             BarState::Undo
@@ -832,7 +846,7 @@ fn wake_on_pipeline_change(cx: &mut App, controller: &Entity<Controller>) -> Unb
     let key = |controller: &Controller, cx: &App| {
         (
             controller.state(),
-            controller.reading(cx),
+            controller.reading(cx) || controller.read_starting(cx),
             controller.tidying(),
             controller.flash().map(|flash| flash.seq),
             controller.failure_code(),

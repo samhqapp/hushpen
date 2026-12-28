@@ -233,13 +233,25 @@ fn a_failed_trial_load_keeps_the_previous_weights_and_runtime() {
     assert!(!files::fallback_ready(&dir, &entry));
 }
 
-/// A Mac from before the uint8 weights holds the q8f16 ones (#190). Empty files of the pinned
-/// sizes stand in for the real ones: nothing here reads their content.
+/// The Kokoro weights of the other processor: a Mac that had the uint8 ones for a while goes back
+/// to the smaller q8f16 ones (#190), and the other way around on ARM Linux. Empty files of the
+/// pinned sizes stand in for the real ones: nothing here reads their content.
 #[test]
-fn the_q8f16_kokoro_weights_of_an_older_mac_update_and_can_serve_as_fallback() {
+fn the_other_kokoro_weights_update_leave_the_disk_and_can_serve_as_fallback() {
     use hushpen_core::kokoro;
-    const Q8F16_BYTES: u64 = 86_033_585;
-    const Q8F16_SHA: &str = "04c658aec1b6008857c2ad10f8c589d4180d0ec427e7e6118ceb487e215c3cd0";
+    const Q8F16: (u64, &str) = (
+        86_033_585,
+        "04c658aec1b6008857c2ad10f8c589d4180d0ec427e7e6118ceb487e215c3cd0",
+    );
+    const UINT8: (u64, &str) = (
+        177_464_632,
+        "6607a397d77b8514065420b7c1e7320117f7aabfdb45ce15f0050c5b0fe75aea",
+    );
+    let (old_bytes, old_sha) = if cfg!(target_vendor = "apple") {
+        UINT8
+    } else {
+        Q8F16
+    };
     let tmp = tempfile::tempdir().unwrap();
     let data = hushpen_store::data_dir::DataDir::open(tmp.path()).unwrap();
     let entry = hushpen_core::catalog::embedded()
@@ -247,18 +259,17 @@ fn the_q8f16_kokoro_weights_of_an_older_mac_update_and_can_serve_as_fallback() {
         .unwrap();
     let dir = files::folder(&data, entry);
     std::fs::create_dir_all(&dir).unwrap();
-    let place = |name: &str, bytes: u64, hash: &str| {
-        let path = dir.join(name);
-        std::fs::File::create(&path)
-            .unwrap()
-            .set_len(bytes)
-            .unwrap();
-        model_files::write_stamp(&path, hash).unwrap();
+    let place_at = |path: &std::path::Path, bytes: u64, hash: &str| {
+        std::fs::File::create(path).unwrap().set_len(bytes).unwrap();
+        model_files::write_stamp(path, hash).unwrap();
     };
+    let place = |name: &str, bytes: u64, hash: &str| place_at(&dir.join(name), bytes, hash);
     let weights = &entry.files[0];
     assert_eq!(weights.file, kokoro::MODEL_FILE);
-    assert_ne!(weights.bytes, Q8F16_BYTES);
-    place(kokoro::MODEL_FILE, Q8F16_BYTES, Q8F16_SHA);
+    assert_ne!(weights.bytes, old_bytes);
+    place(kokoro::MODEL_FILE, old_bytes, old_sha);
+    // The worker's loadable copy is as large as the weights it comes from.
+    place(kokoro::RUN_MODEL_FILE, old_bytes, old_sha);
     for file in &entry.files[1..] {
         place(&file.file, file.bytes, &file.sha256);
     }
@@ -282,9 +293,37 @@ fn the_q8f16_kokoro_weights_of_an_older_mac_update_and_can_serve_as_fallback() {
     assert!(files::fallback_ready(&dir, entry));
 
     // A file of the old size that its stamp gives another hash is damaged.
-    model_files::write_stamp(&dir.join(kokoro::MODEL_FILE), &"0".repeat(64)).unwrap();
+    let old = dir.join(kokoro::MODEL_FILE);
+    model_files::write_stamp(&old, &"0".repeat(64)).unwrap();
     assert!(!files::is_update(&dir, entry));
     assert!(!files::fallback_ready(&dir, entry));
+    model_files::write_stamp(&old, old_sha).unwrap();
+
+    // The new weights take the place of the old ones and of their loadable copy.
+    let download = files::Download::new(dir.clone(), specs, true).unwrap();
+    let transfer = move |spec: &Spec, _: &AtomicBool, _: &mut dyn FnMut(Progress)| {
+        place_at(&spec.dest, spec.bytes, &spec.sha256);
+        Ok(Outcome::Done)
+    };
+    let outcome = download.run(entry, &transfer, &mut |_| {}, |candidate| {
+        let runtime = candidate.join(kokoro::RUN_MODEL_FILE);
+        place_at(&runtime, weights.bytes, &weights.sha256);
+        Ok(())
+    });
+    assert_eq!(outcome.unwrap(), Outcome::Done);
+    download.install().unwrap();
+    drop(download);
+    assert!(!files::is_update(&dir, entry));
+    assert!(files::missing_specs(&data, entry).is_empty());
+    let sizes: Vec<u64> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|file| file.unwrap().metadata().unwrap().len())
+        .collect();
+    assert!(!sizes.contains(&old_bytes), "{sizes:?}");
+    assert_eq!(
+        sizes.iter().filter(|size| **size == weights.bytes).count(),
+        2
+    );
 }
 
 #[test]

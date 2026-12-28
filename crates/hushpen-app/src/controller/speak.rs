@@ -18,6 +18,8 @@ pub type Speak = Rc<dyn Fn(String, &mut App) -> Result<(), String>>;
 #[derive(Clone)]
 pub struct Speaker {
     pub playing: Rc<dyn Fn(&App) -> bool>,
+    /// It plays, but the voice has not made the first sound yet.
+    pub starting: Rc<dyn Fn(&App) -> bool>,
     pub stop: Rc<dyn Fn(&mut App)>,
     pub speak: Speak,
 }
@@ -34,6 +36,17 @@ impl Controller {
                 .speaker
                 .as_ref()
                 .is_some_and(|speaker| (speaker.playing)(cx))
+    }
+
+    /// Whether a shortcut reading waits for its first sound: the selection is being read, or the
+    /// voice is getting ready.
+    pub fn read_starting(&self, cx: &App) -> bool {
+        self.speaking.is_some()
+            || (self.reading(cx)
+                && self
+                    .speaker
+                    .as_ref()
+                    .is_some_and(|speaker| (speaker.starting)(cx)))
     }
 
     /// The player changed: a reading that ended leaves the flow bar.
@@ -112,6 +125,7 @@ impl Controller {
         })
         .detach();
         self.speaking = Some(seq);
+        cx.notify();
     }
 
     /// The answer of the selection read, or `None` once [`SELECTION_WAIT`] passed.
