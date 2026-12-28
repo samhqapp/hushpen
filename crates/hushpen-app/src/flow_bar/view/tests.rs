@@ -389,11 +389,14 @@ fn the_reading_pill_under_the_pointer_shows_stop_where_finish_stands(cx: &mut Te
 
 #[gpui_kit::test]
 fn the_wait_for_the_voice_offers_stop_and_keeps_its_size_and_wave(cx: &mut TestAppContext) {
-    let starting = Props {
+    let mut starting = Props {
         stage: Stage::Starting,
         still: true,
-        ..line(BarState::Transcribing, STARTING_TEXT, 118.4)
+        ..line(BarState::Transcribing, STARTING_TEXT, 0.0)
     };
+    // As wide as the font draws it, like the app: the wave stands beside the real line.
+    cx.update(gpui_kit::init);
+    cx.update(|cx| measure_in(&mut starting, cx));
     let hover = Props {
         hover: true,
         ..starting.clone()
