@@ -54,7 +54,7 @@ data class Note(
     /** The mirror whose next incoming row must keep each local edit. */
     val titleEditedIn: String? = null,
     val bodyEditedIn: String? = null,
-    /** A remote deletion won while edits were still pending. Keep the recording and edits on this phone. */
+    /** Keep a recovered draft and its recording on this phone, even after further edits. */
     val localOnly: Boolean = false,
 ) {
     val syncId get() = remoteId ?: id

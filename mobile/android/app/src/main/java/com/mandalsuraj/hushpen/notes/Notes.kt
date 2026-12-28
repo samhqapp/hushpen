@@ -331,13 +331,24 @@ class Notes(
 
     suspend fun delete(ids: Collection<String>) = withContext(io) {
         changes.withLock {
-            for (id in ids) shelf.get(id)?.takeUnless { it.localOnly }?.let { sync?.deleteNoteForSync(it.syncId) }
+            if (sync != null) {
+                val notes = ids.mapNotNull(shelf::get).filterNot { it.localOnly }
+                val rows = if (notes.any { it.untracked() }) sync.syncedNotes().associateBy { it.id } else emptyMap()
+                for (note in notes) {
+                    if (!note.untracked() || note.matches(rows[note.id])) sync.deleteNoteForSync(note.syncId)
+                }
+            }
             shelf.delete(ids)
             publish()
         }
     }
 
     private fun Note.pendingIn(source: String) = titleEditedIn == source || bodyEditedIn == source
+
+    // A v2 phone edit lost the same markers that are absent on a brand new note, even after upgrading to v4.
+    private fun Note.untracked() = mirroredIn == null && remoteId == null && titleEditedIn == null && bodyEditedIn == null
+
+    private fun Note.matches(row: SyncNote?) = row != null && title == row.title && text == row.body
 
     private fun Note.mergeRow(row: SyncNote, source: String): Note {
         if (row.title.isBlank() && row.body.isBlank()) return this
@@ -370,9 +381,9 @@ class Notes(
         if (first.phase == SyncPhase.SYNCED && prepareSync(includeEdits = true)) round() else first
     }
 
-    private fun Note.keepLocal() = copy(
+    private fun Note.keepLocal(reason: String = DELETE_CONFLICT) = copy(
         localOnly = true, mirroredIn = null, remoteId = null, titleEditedIn = null, bodyEditedIn = null,
-        problem = listOfNotNull(problem, DELETE_CONFLICT).joinToString("\n"),
+        problem = listOfNotNull(problem, reason).joinToString("\n"),
     )
 
     internal suspend fun prepareSync(includeEdits: Boolean = true) = withContext(io) {
@@ -383,11 +394,16 @@ class Notes(
                 !it.localOnly && it.state == NoteState.Done && it.mirroredIn != source && (includeEdits || !it.pendingIn(source))
             }
             // A previous merge may have failed after the mirror committed incoming pages.
-            val rows = if (outgoing.any { it.pendingIn(source) }) mirror.syncedNotes().associateBy { it.id } else emptyMap()
+            val rows = if (outgoing.any { it.pendingIn(source) || it.untracked() }) mirror.syncedNotes().associateBy { it.id } else emptyMap()
             var saved = false
             try {
                 for (note in outgoing) {
                     val row = rows[note.syncId]
+                    if (note.untracked() && row != null) {
+                        // A matching write may have reached the mirror just before the app stopped.
+                        shelf.put(if (note.matches(row)) note.copy(mirroredIn = source) else note.keepLocal(UNTRACKED_CONFLICT))
+                        continue
+                    }
                     if (note.pendingIn(source) && row == null) {
                         shelf.put(note.keepLocal())
                         continue
@@ -467,6 +483,7 @@ class Notes(
     }
 
     companion object {
+        private const val UNTRACKED_CONFLICT = "This note differs from the synced version. Your copy is saved only on this phone."
         const val DELETE_CONFLICT = "Another device deleted this note. Your edits are saved only on this phone."
         const val CLEAR_CONFLICT = "Sync kept the other device’s version because clearing both fields would leave this note empty."
         /** The longest part. A mid-range tablet (Galaxy Tab S9 FE) reads it in about 6 s. */

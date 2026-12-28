@@ -72,6 +72,69 @@ class NoteStoreTest {
         }
     }
 
+    @Test fun versionTwoPhoneEditSurvivesUpgradeAndRestart() = runTest {
+        SQLiteDatabase.openOrCreateDatabase(folder.root.resolve("notes.db"), null).use { db ->
+            db.execSQL("CREATE TABLE notes (id TEXT PRIMARY KEY, kind TEXT, title TEXT, text TEXT, created INTEGER, duration INTEGER, state TEXT, lines TEXT, names TEXT, source TEXT, problem TEXT, mirrored TEXT, remote TEXT)")
+            db.execSQL("CREATE TABLE handled (source TEXT PRIMARY KEY)")
+            db.execSQL("INSERT INTO notes VALUES ('a','Meeting','Phone','Old',5,10,'Done','[]','{}',NULL,'Warning',NULL,NULL)")
+            db.execSQL("INSERT INTO notes VALUES ('b','Found','New','Body',6,0,'Done','[]','{}',NULL,NULL,NULL,NULL)")
+            db.version = 2
+        }
+        store().use { db ->
+            assertEquals(2, db.all().size)
+            db.audio("a").writeText("audio")
+        }
+        checkPhoneRecovery()
+    }
+
+    @Test fun alreadyUpgradedPhoneEditSurvivesRestart() = runTest {
+        store().use { db ->
+            db.put(Note("a", NoteKind.Meeting, "Phone", "Old", 5, problem = "Warning"))
+            db.audio("a").writeText("audio")
+            db.put(Note("b", NoteKind.Found, "New", "Body", 6))
+            assertEquals(4, db.readableDatabase.version)
+        }
+        checkPhoneRecovery()
+    }
+
+    private suspend fun TestScope.checkPhoneRecovery() {
+        val sync = Mirror()
+        val native = SyncNote("a", "Original", "Newer", 5, 200)
+        sync.rows["a"] = native
+        val synced = SyncStatus(SyncPhase.SYNCED, "", false, null)
+        store().use { db ->
+            connected(db, sync).syncNow {
+                assertEquals(native, sync.rows["a"])
+                assertEquals("Body", sync.rows.getValue("b").body)
+                synced
+            }
+        }
+        store().use { db ->
+            val notes = connected(db, sync)
+            notes.syncNow { synced }
+            assertEquals(3, db.all().size)
+            val draft = db.get("a")!!
+            assertTrue(draft.localOnly)
+            assertTrue(draft.problem!!.startsWith("Warning\n"))
+            assertEquals("Phone", draft.title)
+            assertEquals("Old", draft.text)
+            assertEquals("audio", db.audio(draft.id).readText())
+            val live = db.all().single { it.remoteId == "a" }
+            assertFalse(live.id == draft.id)
+            assertEquals("Newer", live.text)
+            notes.edit(draft.id, NoteEdit(body = "Private"))
+            notes.syncNow { synced }
+            assertEquals(native, sync.rows["a"])
+            notes.edit(live.id, NoteEdit(title = "Public"))
+            notes.syncNow { synced }
+            assertEquals("Public", sync.rows.getValue("a").title)
+            assertEquals("Newer", sync.rows.getValue("a").body)
+            assertEquals("Private", db.get(draft.id)!!.text)
+            notes.delete(listOf(draft.id))
+            assertEquals(setOf("a", "b"), sync.rows.keys)
+        }
+    }
+
     @Test fun existingNotesAndLocalChangesRoundTripWithoutCopyingUnfinishedRecordings() = runTest {
         val sync = Mirror()
         store().use { db ->

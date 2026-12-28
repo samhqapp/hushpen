@@ -110,9 +110,9 @@ class NotesTest {
         Notes(shelf, speech, mic, backgroundScope, StandardTestDispatcher(testScheduler), { clock++ }, sync) { services += it }
 
     @Test fun editsKeepFieldsSyncedWhileTheSheetWasOpenThroughTheNextSync() = runTest {
-        val sync = Mirror()
-        val notes = notes(sync = sync)
         suspend fun checkEdit(title: String, body: String, expectedTitle: String, expectedBody: String) {
+            val sync = Mirror()
+            val notes = notes(sync = sync)
             val original = Note("id", NoteKind.Found, "Title", "Body", 10)
             shelf.put(original)
             notes.prepareSync()
@@ -141,9 +141,9 @@ class NotesTest {
     }
 
     @Test fun editsDuringSyncKeepIncomingFieldsAcrossRetries() = runTest {
-        val sync = Mirror()
-        val notes = notes(sync = sync)
         suspend fun checkEdit(edit: NoteEdit, title: String, body: String) {
+            val sync = Mirror()
+            val notes = notes(sync = sync)
             shelf.put(Note("id", NoteKind.Found, "Title", "Body", 10))
             notes.prepareSync()
             notes.edit("id", edit)
@@ -172,6 +172,30 @@ class NotesTest {
         checkEdit(NoteEdit(title = ""), "", "Desktop body")
         checkEdit(NoteEdit(body = ""), "Desktop title", "")
         checkEdit(NoteEdit("Local", "Both"), "Local", "Both")
+    }
+
+    @Test fun retryAfterAMirrorWriteDoesNotRestampOrDuplicateTheNote() = runTest {
+        val sync = Mirror()
+        val notes = notes(sync = sync)
+        val row = SyncNote("id", "Title", "Body", 10, 500)
+        sync.rows[row.id] = row
+        shelf.put(Note(row.id, NoteKind.Found, row.title, row.body, row.createdMs))
+        assertFalse(notes.prepareSync())
+        notes.mergeSync()
+        assertEquals(row, sync.rows.values.single())
+        assertEquals("phone", shelf.all().single().mirroredIn)
+    }
+
+    @Test fun deletingAnUntrackedDraftBeforeSyncLeavesADifferentNativeNoteAlone() = runTest {
+        val sync = Mirror()
+        val notes = notes(sync = sync)
+        val row = SyncNote("id", "Title", "Newer", 10, 500)
+        sync.rows[row.id] = row
+        shelf.put(Note(row.id, NoteKind.Found, "Edit", "Old", 10))
+        notes.delete(listOf(row.id))
+        assertEquals(row, sync.rows.values.single())
+        notes.mergeSync()
+        assertEquals("Newer", shelf.all().single().text)
     }
 
     @Test fun failedShelfWriteDoesNotLoseIncomingFieldsOrLaterEdits() = runTest {
@@ -203,9 +227,9 @@ class NotesTest {
     }
 
     @Test fun oppositeClearsNeverSaveAnEmptyNoteInEitherOrder() = runTest {
-        val sync = Mirror()
-        val notes = notes(sync = sync)
         for (clearTitle in listOf(true, false)) for (saveFirst in listOf(true, false)) {
+            val sync = Mirror()
+            val notes = notes(sync = sync)
             shelf.put(Note("id", NoteKind.Found, "Title", "Body", 10))
             notes.prepareSync()
             val edit = if (clearTitle) NoteEdit(title = "") else NoteEdit(body = "")
