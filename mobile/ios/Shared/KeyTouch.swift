@@ -36,6 +36,7 @@ final class KeyTracker {
         var current: KeyCap
         /// Where the finger landed. A pull and a hold are measured from here.
         var start: CGPoint
+        let startedAt: TimeInterval
         var popup: AccentPopup?
         var choice = 0
         /// How far an iPad key is pulled down: 1 types its gray sign.
@@ -93,12 +94,18 @@ final class KeyTracker {
     private static func follows(_ key: KeyID) -> Bool { key != .globe }
 
     func down(_ touch: Int, at point: CGPoint, time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        // If the hold timer is late, don't flush an already-held space as a typed key.
+        if trackpad == nil, let space = presses.first(where: {
+            $0.value.origin.key == .space && !$0.value.spent && time >= $0.value.startedAt + Self.spaceDelay
+        }) {
+            held(space.key)
+        }
         guard trackpad == nil, presses[touch] == nil, let hit = nearest(to: point) else { return }
         // The click and the tap of the motor come first: the letter before this one takes time to type.
         onEvent(.down(hit.key))
         flush()
         let cap = KeyTargets.resolve(point, hit: hit, caps: caps, next: next)
-        presses[touch] = Press(origin: cap, current: cap, start: point)
+        presses[touch] = Press(origin: cap, current: cap, start: point, startedAt: time)
         if cap.key == .space {
             lastPoint = point
             lastTime = time
@@ -118,7 +125,9 @@ final class KeyTracker {
         guard var press = presses[touch], !press.spent else { return }
         if press.origin.key == .space {
             if trackpad == nil {
-                guard abs(point.x - press.start.x) >= 7 || abs(point.y - press.start.y) >= Self.lineStep / 2 else { return }
+                let heldLongEnough = time >= press.startedAt + Self.spaceDelay
+                let dragged = abs(point.x - press.start.x) >= 7 || abs(point.y - press.start.y) >= Self.lineStep / 2
+                guard heldLongEnough || dragged else { return }
                 held(touch)
             }
             if trackpad == touch { scrub(to: point, time: time) }

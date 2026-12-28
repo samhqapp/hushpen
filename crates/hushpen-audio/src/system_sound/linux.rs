@@ -51,6 +51,29 @@ struct Want {
     stream: Option<u32>,
 }
 
+impl Want {
+    /// Try the stream first. A server may list a stream but refuse a direct recording of it.
+    /// In that case use the monitor of the output the call actually plays through.
+    fn open<T>(
+        &self,
+        stop: &AtomicBool,
+        mut open: impl FnMut(&Self) -> Result<T, CaptureError>,
+    ) -> Result<(T, bool), CaptureError> {
+        match open(self) {
+            Ok(stream) => Ok((stream, self.stream.is_some())),
+            Err(error) if self.stream.is_some() && !stop.load(Ordering::SeqCst) => {
+                log::debug!("recording the call's output, not its stream: {error}");
+                let output = Self {
+                    sink: self.sink.clone(),
+                    stream: None,
+                };
+                open(&output).map(|stream| (stream, false))
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
 /// The one stream of the program when it has exactly one, or all of the default output.
 fn want(graph: &Graph, program: Option<u32>, under: impl Fn(u32, u32) -> bool) -> Option<Want> {
     if let Some(program) = program
@@ -237,15 +260,17 @@ pub(super) fn record(
     stop: &AtomicBool,
     opened: &Sender<Result<Scope, CaptureError>>,
 ) -> Result<(), CaptureError> {
+    let open = |wanted: &Want| wanted.open(stop, |want| Stream::open(want, tx, stop));
     let first = || -> Result<_, CaptureError> {
         let wanted = look(program, stop)
             .ok_or_else(|| failed("this computer needs PipeWire or PulseAudio, and an output"))?;
-        let stream = Stream::open(&wanted, tx, stop)?;
-        Ok((wanted, Some(stream)))
+        let (stream, direct) = open(&wanted)?;
+        Ok((wanted, stream, direct))
     };
-    let (mut wanted, mut stream) = open_first(first, stop, START_FOR)?;
-    let _ = opened.send(Ok(match (program, wanted.stream) {
-        (Some(id), Some(_)) => Scope::Program(id),
+    let (mut wanted, stream, direct) = open_first(first, stop, START_FOR)?;
+    let mut stream = Some(stream);
+    let _ = opened.send(Ok(match (program, direct) {
+        (Some(id), true) => Scope::Program(id),
         _ => Scope::Computer,
     }));
     let mut next_poll = Instant::now() + POLL;
@@ -265,7 +290,8 @@ pub(super) fn record(
             if stop.load(Ordering::SeqCst) {
                 break;
             }
-            stream = Stream::open(&now, tx, stop)
+            stream = open(&now)
+                .map(|(stream, _)| stream)
                 .map_err(|error| log::info!("the computer's sound opens again later: {error}"))
                 .ok();
             wanted = now;
@@ -311,6 +337,52 @@ mod tests {
         assert_eq!(want(&graph, Some(34), same), Some(of(Some(55))));
         // Its one stream goes to no output yet, so the whole output holds the call.
         assert_eq!(want(&graph, Some(41), same), Some(of(None)));
+    }
+
+    #[test]
+    fn a_refused_direct_stream_falls_back_to_the_calls_own_output() {
+        let stop = AtomicBool::new(false);
+        let call = Want {
+            sink: "headset".into(),
+            stream: Some(55),
+        };
+        let mut attempted = Vec::new();
+        let (opened, direct) = call
+            .open(&stop, |want| {
+                attempted.push(want.clone());
+                if want.stream.is_some() {
+                    Err(failed("direct recording refused"))
+                } else {
+                    Ok(want.sink.clone())
+                }
+            })
+            .unwrap();
+        assert_eq!(opened, "headset");
+        assert!(!direct);
+        assert_eq!(attempted.len(), 2);
+        assert_eq!(attempted[0], call);
+        assert_eq!(attempted[1].stream, None);
+
+        assert_eq!(
+            call.open(&stop, |want| Ok(want.stream)).unwrap(),
+            (Some(55), true)
+        );
+    }
+
+    #[test]
+    fn a_cancelled_open_does_not_try_the_output_monitor() {
+        let stop = AtomicBool::new(false);
+        let call = Want {
+            sink: "headset".into(),
+            stream: Some(55),
+        };
+        let error = call.open(&stop, |want| {
+            assert_eq!(want, &call);
+            stop.store(true, Ordering::SeqCst);
+            Err::<(), _>(failed("recording stopped"))
+        });
+        let error = error.unwrap_err().to_string();
+        assert!(error.ends_with("recording stopped"));
     }
 
     #[test]

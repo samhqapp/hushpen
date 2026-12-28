@@ -115,6 +115,36 @@ final class KeyTouchTests: XCTestCase {
         XCTAssertNil(keys.trackpad)
     }
 
+    func testSpaceReleaseUsesTouchTimeEvenWhenTheHoldTimerHasNotRun() {
+        let (keys, box) = board()
+        let p = center(.space, in: keys)
+        keys.down(1, at: p, time: 0)
+        keys.up(1, at: p, time: KeyTracker.spaceDelay)
+        XCTAssertEqual(box.events, [.trackpad(true), .trackpad(false)])
+        XCTAssertNil(keys.trackpad)
+
+        keys.down(2, at: p, time: 1)
+        keys.up(2, at: p, time: 1 + KeyTracker.spaceDelay - 0.001)
+        XCTAssertEqual(box.events.last, .press(.space))
+    }
+
+    func testAnotherFingerDoesNotFlushAnOverdueSpaceHold() {
+        let (keys, box) = board(834, pad: true)
+        let p = center(.space, in: keys)
+        let h = center(letter("h"), in: keys)
+        keys.down(1, at: p, time: 0)
+        keys.down(2, at: h, time: KeyTracker.spaceDelay)
+        keys.up(2, at: h, time: 0.15)
+        keys.up(1, at: p, time: 0.17)
+        XCTAssertEqual(box.events, [.trackpad(true), .trackpad(false)])
+
+        keys.down(3, at: p, time: 1)
+        keys.down(4, at: h, time: 1.05)
+        keys.up(3, at: p, time: 1.07)
+        keys.up(4, at: h, time: 1.08)
+        XCTAssertEqual(box.events.suffix(2), [.press(.space), .press(letter("h"))])
+    }
+
     func testDragActivatesBeforeHoldAndConsumesEvenTheLastSample() {
         let (keys, box) = board()
         let p = center(.space, in: keys)

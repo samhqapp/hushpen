@@ -70,6 +70,15 @@ pub enum Open {
     },
 }
 
+impl Open {
+    fn title(&self) -> &str {
+        match self {
+            Self::Note { note, .. } => &note.title,
+            Self::Meeting { meeting, .. } => &meeting.title,
+        }
+    }
+}
+
 pub struct Focus {
     pub note: FocusHandle,
     pub meeting: FocusHandle,
@@ -188,17 +197,19 @@ impl Notes {
             self.seen = now;
             self.reload(cx);
             if let Some(id) = self.open_id() {
-                // A transcription can replace the default title while this
-                // page is open. Keep any edit that has not been saved yet.
-                let refresh_title = matches!(&self.open, Some(Open::Meeting { meeting, .. })
-                    if self.title.read(cx).value().as_ref() == meeting.title.as_str());
+                // A sync or transcription can change the title while this page is open.
+                // Keep any edit that has not been saved yet.
+                let refresh_title = self
+                    .open
+                    .as_ref()
+                    .is_some_and(|open| self.title.read(cx).value().as_ref() == open.title());
                 self.read_open(&id, window, cx);
                 if refresh_title
-                    && let Some(Open::Meeting { meeting, .. }) = &self.open
-                    && self.title.read(cx).value().as_ref() != meeting.title.as_str()
+                    && let Some(open) = &self.open
+                    && self.title.read(cx).value().as_ref() != open.title()
                 {
                     self.title.update(cx, |input, cx| {
-                        input.set_value(meeting.title.clone(), window, cx)
+                        input.set_value(open.title().to_owned(), window, cx)
                     });
                 }
             }
@@ -271,13 +282,11 @@ impl Notes {
         self.confirming = false;
         self.message = None;
         self.read_open(id, window, cx);
-        let title = match &self.open {
-            Some(Open::Note { note, .. }) => note.title.clone(),
-            Some(Open::Meeting { meeting, .. }) => meeting.title.clone(),
-            None => return,
-        };
-        self.title
-            .update(cx, |input, cx| input.set_value(title, window, cx));
+        if let Some(open) = &self.open {
+            self.title.update(cx, |input, cx| {
+                input.set_value(open.title().to_owned(), window, cx)
+            });
+        }
     }
 
     pub(crate) fn from_history(notes: &Entity<Self>, id: &str, cx: &mut App) {
@@ -426,6 +435,8 @@ impl Notes {
         } else if matches!(self.open, Some(Open::Meeting { .. })) {
             self.controller
                 .update(cx, |controller, cx| controller.history_changed(cx));
+        } else {
+            self.note_changed(cx);
         }
     }
 
@@ -440,6 +451,8 @@ impl Notes {
         let db = &self.storage.database;
         if let Err(error) = note::set_done(db, &id, position, done, now_ms()) {
             self.message = Some(error.to_string());
+        } else {
+            self.note_changed(cx);
         }
         self.reload(cx);
         self.read_open(&id, window, cx);
@@ -507,7 +520,12 @@ impl Notes {
         match &self.open {
             Some(Open::Note { note, .. }) => {
                 match note::delete(&self.storage.database, &note.id) {
-                    Ok(stored) => self.offer_undo(stored, cx),
+                    Ok(stored) => {
+                        if stored.is_some() {
+                            self.note_changed(cx);
+                        }
+                        self.offer_undo(stored, cx);
+                    }
                     Err(error) => {
                         self.message = Some(error.to_string());
                         cx.notify();
@@ -574,8 +592,15 @@ impl Notes {
         };
         if let Err(error) = note::restore(&self.storage.database, &stored) {
             self.message = Some(error.to_string());
+        } else {
+            self.note_changed(cx);
         }
         self.reload(cx);
+    }
+
+    fn note_changed(&self, cx: &mut Context<Self>) {
+        self.controller
+            .update(cx, |controller, cx| controller.notes_changed(cx));
     }
 
     /// Starts a recording that becomes a note, or ends it.
