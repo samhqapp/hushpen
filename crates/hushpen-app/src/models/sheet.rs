@@ -230,7 +230,7 @@ fn header(palette: Palette, row: &Row, info: Option<&ModelInfo>) -> impl IntoEle
                 .aria_label(row.entry.name.clone())
                 .text_token(TOOLBAR_TITLE)
                 .text_color(palette.label)
-                .truncate()
+                .truncate_tight()
                 .child(row.entry.name.clone()),
         )
         .children(info.map(|info| line("sheet.description", info.description.clone())))

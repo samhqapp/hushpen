@@ -231,7 +231,7 @@ fn shortcut_row(palette: Palette, shortcuts: &Entity<Shortcuts>, row: Row) -> An
     let mut shown = div()
         .id(hook::id("settings", &format!("shortcut.{key}.text")))
         .min_w_0()
-        .truncate()
+        .truncate_tight()
         .child(row.shown.clone());
     if !row.recording {
         shown = ui::tooltip_if_cut(shown, row.shown.clone());

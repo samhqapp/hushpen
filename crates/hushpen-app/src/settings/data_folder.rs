@@ -260,6 +260,7 @@ pub fn move_sheet(
             .aria_label(title)
             .text_token(TOOLBAR_TITLE)
             .text_color(palette.label)
+            .truncate_tight()
             .child(title)
             .into_any_element(),
         body: vec![

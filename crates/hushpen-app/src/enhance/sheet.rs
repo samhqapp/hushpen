@@ -71,7 +71,7 @@ fn header(palette: Palette, title: &'static str, line: &'static str) -> AnyEleme
                 .aria_label(title)
                 .text_token(TOOLBAR_TITLE)
                 .text_color(palette.label)
-                .truncate()
+                .truncate_tight()
                 .child(title),
         )
         .child(

@@ -670,7 +670,7 @@ pub(super) fn menu_button<F: Fn(&mut Window, &mut App) + 'static>(
         } else {
             palette.label_tertiary
         })
-        .child(div().min_w_0().truncate().child(current))
+        .child(div().min_w_0().truncate_tight().child(current))
         .child(glyph(palette, IconName::ChevronDown));
     if enabled {
         let on_click = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {

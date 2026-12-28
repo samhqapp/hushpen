@@ -127,9 +127,8 @@ impl Models {
                 {
                     Some((Status::Ready, Some(ms))) => (format!("{ms} ms"), true),
                     Some((Status::Ready, None)) => ("Ready".to_owned(), true),
-                    Some((Status::Asleep | Status::Unreachable, _)) => {
-                        ("Not answering".to_owned(), false)
-                    }
+                    Some((Status::Asleep, _)) => ("Models unloaded".to_owned(), false),
+                    Some((Status::Unreachable, _)) => ("Not answering".to_owned(), false),
                     _ => ("Not checked".to_owned(), false),
                 };
                 Choice {
