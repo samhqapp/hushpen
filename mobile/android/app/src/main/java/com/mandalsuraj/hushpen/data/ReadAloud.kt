@@ -19,8 +19,11 @@ data class ReadAloudPrefs(val model: String = DefaultModel, val voice: String = 
     companion object {
         const val DefaultModel = "kokoro-82m-int8"
 
-        /** NeuTTS Mini 1, the model that also reads in voices made from a recording. */
-        const val CloningModel = "neutts-mini-1-q8_0"
+        /** Makes voices from a recording, which only a computer does. A phone that has it from an earlier version can delete it. */
+        const val VoiceEncoder = "neutts-voice-encoder-q8_0"
+
+        /** NeuTTS Mini 1, the model that also reads in the voices that a person made with an earlier version. */
+        const val OwnVoicesModel = "neutts-mini-1-q8_0"
 
         /** The longest name the core takes for such a voice. */
         const val NameLimit = 40

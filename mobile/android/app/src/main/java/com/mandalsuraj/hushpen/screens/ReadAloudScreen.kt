@@ -30,9 +30,9 @@ import com.mandalsuraj.hushpen.ui.Notices
 private const val SAMPLE = "This is a test of the voice."
 
 @Composable
-fun ReadAloudScreen(repository: PhoneRepository, downloads: DownloadControl, beforeDownload: () -> Unit, onClone: () -> Unit, onBack: (() -> Unit)?) {
+fun ReadAloudScreen(repository: PhoneRepository, downloads: DownloadControl, beforeDownload: () -> Unit, onBack: (() -> Unit)?) {
     val models by repository.voiceModels.collectAsStateWithLifecycle()
-    val cloning by repository.cloning.collectAsStateWithLifecycle()
+    val parts by repository.neuttsParts.collectAsStateWithLifecycle()
     val prefs by repository.readAloud.collectAsStateWithLifecycle()
     val heard by repository.voiceHeard.collectAsStateWithLifecycle()
     val loads = rememberVoiceDownloads(repository, downloads, beforeDownload)
@@ -51,12 +51,14 @@ fun ReadAloudScreen(repository: PhoneRepository, downloads: DownloadControl, bef
     var opened by remember { mutableStateOf<ClonedVoice?>(null) }
     val downloaded = models.filter { it.ready }
     val ready = downloaded.any { it.id == prefs.model }
-    val extras = cloning?.extras.orEmpty()
+    val extras = parts?.extras.orEmpty()
+    val optional = extras.filter { it.id != ReadAloudPrefs.VoiceEncoder }
+    val ownVoices = parts?.ownVoices.orEmpty()
     // Decided once for each visit: the downloads come first only while there is no voice to use.
     val downloadFirst = rememberSaveable(models.isEmpty()) { downloaded.isEmpty() }
     LaunchedEffect(Unit) { work.run { repository.loadVoices() } }
-    // An extra can bring voices too, and so does the person.
-    LaunchedEffect(prefs.model, cloning) { work.run { voices = repository.voiceChoices(prefs.model) } }
+    // An extra can bring voices too, and a voice of the person can go.
+    LaunchedEffect(prefs.model, parts) { work.run { voices = repository.voiceChoices(prefs.model) } }
     DisposableEffect(Unit) { onDispose { repository.stopSpeaking() } }
     fun save(next: ReadAloudPrefs) = work.run { repository.setReadAloud(next) }
     // After a download or a delete, a voice model that is on the phone is in use without another tap.
@@ -77,14 +79,14 @@ fun ReadAloudScreen(repository: PhoneRepository, downloads: DownloadControl, bef
     }
 
     val voiceModels = @Composable {
-        val languages = if (models.any { it.id == ReadAloudPrefs.CloningModel }) "NeuTTS Mini 1 speaks 9 languages, the others only English." else "English voices."
-        ListGroup("Voice Model", "$languages They run on this $device.") {
+        val languages = if (models.any { it.id == ReadAloudPrefs.OwnVoicesModel }) "NeuTTS Mini 1 speaks 9 languages, the others only English." else "English voices."
+        ListGroup("Voice Model", if (loads.status.busy) DOWNLOAD_NOTE else "$languages They run on this $device.") {
             models.forEach { model -> voiceModel(model, loads, inUse = model.id == prefs.model) { save(prefs.copy(model = model.id, voice = "")) } }
         }
     }
     val voice = @Composable {
         ListGroup("Try It", if (ready) null else "Download a voice model to hear it.") {
-            field("Text to read", sample, { sample = it.take(2000) }, "Type something", lines = 2, showLabel = false, modifier = Modifier.testTag("voice.sample"))
+            field("Text to read", sample, { sample = it.take(2000) }, "Type something", grows = true, showLabel = false, modifier = Modifier.testTag("voice.sample"))
             button(if (speaking) "Stop" else "Speak", enabled = speaking || (ready && sample.isNotBlank()), spinner = speaking && !heard) { speak() }
         }
         ListGroup(footer = if (ready) null else "Each voice model has its own voices. Download one to choose a voice.", lone = true) {
@@ -92,17 +94,15 @@ fun ReadAloudScreen(repository: PhoneRepository, downloads: DownloadControl, bef
             menu("Voice", choices, choices.firstOrNull { it.id == prefs.voice } ?: choices.first(), VoiceChoice::name, enabled = ready) { save(prefs.copy(voice = it.id)) }
             menu("Speed", ReadAloudPrefs.Speeds, prefs.speed, { "${"%.2f".format(it).trimEnd('0').trimEnd('.', ',')}\u00D7" }) { save(prefs.copy(speed = it)) }
         }
-        ListGroup("Other Apps", "Select text in any app and tap Speak with Hushpen. With Hushpen as the preferred engine, apps that read with the system voice use these voices too, at the speed set there.") {
-            link("System Voice", if (systemVoice) "Hushpen" else "Not Hushpen", onClick = { openVoiceSettings(context) })
+        ListGroup("Other Apps", "Select text in any app and tap Speak with Hushpen. Android decides where that stands in the menu. With Hushpen as the preferred engine, apps that read with the system voice use these voices too, at the speed set there.") {
+            link("System Voice", if (systemVoice) "Hushpen" else "Not Hushpen", "Opens Android's text-to-speech settings", "engine shortcut", onClick = { openVoiceSettings(context) })
         }
-        if (ready && prefs.model == ReadAloudPrefs.CloningModel) {
-            ListGroup("Your Voices", "Make a voice from a short recording. It stays on this $device.") {
-                link("Clone a Voice", onClick = onClone)
-                cloning?.voices.orEmpty().forEach { own -> link(own.name, value = own.language) { opened = own } }
-            }
-            ListGroup("Optional Parts", "The voice encoder makes voices from a recording. The Japanese part is for reading Japanese.") {
-                extras.forEach { voiceModel(it, loads) }
-            }
+        // Voices from an earlier version. They stay until the person deletes them, also without the model that reads in them.
+        if (ownVoices.isNotEmpty()) ListGroup("Your Voices", "You made these with an earlier version of Hushpen. They stay on this $device and need NeuTTS Mini 1.") {
+            ownVoices.forEach { own -> link(own.name, value = own.language) { opened = own } }
+        }
+        if (ready && prefs.model == ReadAloudPrefs.OwnVoicesModel && optional.isNotEmpty()) ListGroup("Optional Parts", if (loads.status.busy) DOWNLOAD_NOTE else "The Japanese part is for reading Japanese.") {
+            optional.forEach { voiceModel(it, loads) }
         }
     }
 
@@ -113,9 +113,9 @@ fun ReadAloudScreen(repository: PhoneRepository, downloads: DownloadControl, bef
             if (downloadFirst) voiceModels()
             voice()
             if (!downloadFirst) voiceModels()
-            val parts = extras.filter { it.ready }
-            if (downloaded.isNotEmpty() || parts.isNotEmpty() || loads.hasToken) ListGroup(Advanced, collapsed = true) {
-                (downloaded + parts).forEach { model -> danger("Delete ${model.name}", "Delete ${model.name}?", "This frees ${sizeLabel(model.bytes)}. You can download it again.", "Delete") { work.run { repository.deleteVoice(model.id) } } }
+            val added = extras.filter { it.ready }
+            if (downloaded.isNotEmpty() || added.isNotEmpty() || loads.hasToken) ListGroup(Advanced, collapsed = true) {
+                (downloaded + added).forEach { model -> danger("Delete ${model.name}", "Delete ${model.name}?", "This frees ${sizeLabel(model.bytes)}. ${if (model.id == ReadAloudPrefs.VoiceEncoder) "Nothing on this $device needs it." else "You can download it again."}", "Delete") { work.run { repository.deleteVoice(model.id) } } }
                 if (loads.hasToken) danger("Remove Hugging Face Token", "Remove the token?", "Downloaded models stay. The next download of NeuTTS asks for a token again.", "Remove") { work.run { repository.setModelToken("") } }
             }
         }
@@ -124,8 +124,8 @@ fun ReadAloudScreen(repository: PhoneRepository, downloads: DownloadControl, bef
     TokenSheet(loads, models + extras)
     opened?.let { own ->
         OwnVoiceSheet(
-            own, work, speaking, waiting = speaking && !heard,
-            onSpeak = { speak(prefs.copy(model = ReadAloudPrefs.CloningModel, voice = own.id)) },
+            own, work, speaking, waiting = speaking && !heard, able = downloaded.any { it.id == ReadAloudPrefs.OwnVoicesModel },
+            onSpeak = { speak(prefs.copy(model = ReadAloudPrefs.OwnVoicesModel, voice = own.id)) },
             onRename = { repository.renameClonedVoice(own.id, it) },
             onDelete = { repository.deleteClonedVoice(own.id) },
         ) { opened = null }
@@ -144,13 +144,13 @@ private fun openVoiceSettings(context: Context) {
 /** A voice that the person made. A name that is refused stays in its field. */
 @Composable
 private fun OwnVoiceSheet(
-    voice: ClonedVoice, work: Work, speaking: Boolean, waiting: Boolean,
+    voice: ClonedVoice, work: Work, speaking: Boolean, waiting: Boolean, able: Boolean,
     onSpeak: () -> Unit, onRename: suspend (String) -> Unit, onDelete: suspend () -> Unit, onClose: () -> Unit,
 ) {
     var name by remember(voice.id) { mutableStateOf(voice.name) }
     IosSheet(voice.name, onClose) { close ->
         Notices(listOfNotNull(work.notice))
-        ListGroup { button(if (speaking) "Stop" else "Preview", spinner = waiting, onClick = onSpeak) }
+        ListGroup { button(if (speaking) "Stop" else "Preview", enabled = able || speaking, spinner = waiting, detail = if (able) null else "Download NeuTTS Mini 1 to hear it", onClick = onSpeak) }
         ListGroup("Name") {
             field("Name", name, { name = it.take(ReadAloudPrefs.NameLimit) }, voice.name, showLabel = false, modifier = Modifier.testTag("own.name"))
             button("Save Name", enabled = name.isNotBlank() && name.trim() != voice.name) {

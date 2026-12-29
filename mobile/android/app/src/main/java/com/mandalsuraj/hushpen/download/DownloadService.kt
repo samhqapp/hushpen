@@ -19,6 +19,7 @@ import com.mandalsuraj.hushpen.PhoneApplication
 import com.mandalsuraj.hushpen.R
 import com.mandalsuraj.hushpen.SPEAKER_LABELS
 import com.mandalsuraj.hushpen.notes.RecordingService
+import com.mandalsuraj.hushpen.screens.CHECKING_FILE
 import com.mandalsuraj.hushpen.screens.sizeLabel
 import com.mandalsuraj.hushpen.ui.readable
 import kotlinx.coroutines.CoroutineScope
@@ -130,7 +131,7 @@ class DownloadService : Service() {
         val text = when {
             status.waitingForNetwork -> "Waiting for a network connection"
             status.retryInMs > 0 -> "Connection lost. Trying again"
-            bytes.verifying -> "Checking the file"
+            bytes.verifying -> CHECKING_FILE
             total > 0 -> "${sizeLabel(bytes.done)} of ${sizeLabel(bytes.total)}"
             else -> "Starting"
         } + if (status.queued.isEmpty()) "" else " · ${status.queued.size} more queued"

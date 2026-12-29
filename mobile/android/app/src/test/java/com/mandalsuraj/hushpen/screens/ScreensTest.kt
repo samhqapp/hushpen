@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -29,8 +30,10 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -45,7 +48,6 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.mandalsuraj.hushpen.Cloning
 import com.mandalsuraj.hushpen.DownloadState
 import com.mandalsuraj.hushpen.NO_SPEECH_MODEL
 import com.mandalsuraj.hushpen.SPEAKER_LABELS
@@ -69,6 +71,8 @@ import com.mandalsuraj.hushpen.notes.NoteState
 import com.mandalsuraj.hushpen.notes.Notes
 import com.mandalsuraj.hushpen.notes.Recording
 import com.mandalsuraj.hushpen.ui.HushpenTheme
+import com.mandalsuraj.hushpen.ui.ListGroup
+import com.mandalsuraj.hushpen.ui.ListScreen
 import com.mandalsuraj.hushpen.ui.LocalIos
 import java.io.File
 import java.io.FileOutputStream
@@ -170,11 +174,12 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         compose.waitForIdle()
     }
 
-    private fun picture(name: String) {
+    /** An open menu is a [root] of its own, over the page. */
+    private fun picture(name: String, root: SemanticsNodeInteraction = compose.onRoot()) {
         compose.mainClock.advanceTimeBy(1_000)
         val folder = File(System.getProperty("hushpen.screens") ?: return).apply { mkdirs() }
         // Not captureToImage: it waits for a frame of a real screen, and there is none.
-        val view = (compose.onRoot().fetchSemanticsNode().root as ViewRootForTest).view
+        val view = (root.fetchSemanticsNode().root as ViewRootForTest).view
         val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
         compose.runOnUiThread { view.draw(Canvas(bitmap)) }
         FileOutputStream(File(folder, "$name-$room.png")).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -517,68 +522,90 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         assertEquals(listOf("done"), asked)
     }
 
-    private val encoder = VoiceModel("neutts-voice-encoder-q8_0", "NeuTTS Voice Encoder", "", 49_000_000u, ready = false, gated = true, sourcePage = "https://huggingface.co/neuphonic/neutts-mini-1")
-    private val clone = FakeClone().apply { cloning.value = Cloning(listOf(encoder), emptyList(), listOf(encoder)) }
+    private val phonon = VoiceModel("phonon-31m-en-q8", "Phonon 31M", "", 72_000_000u, ready = false, gated = false, sourcePage = "")
+    private val neutts = VoiceModel("neutts-mini-1-q8_0", "NeuTTS Mini 1", "", 79_000_000u, ready = false, gated = true, sourcePage = "https://huggingface.co/neuphonic/neutts-mini-1")
     private val token = mutableStateOf("")
+    private val chosen = mutableStateOf("Easton (American, male)")
+    private val sample = mutableStateOf("This is a test of the voice.")
 
-    private fun clonePage(): CloneViewModel {
-        val model = CloneViewModel(clone)
-        show {
-            val status = downloads.status.collectAsStateWithLifecycle()
-            val download = models.download.collectAsStateWithLifecycle()
-            val saved = remember { derivedStateOf { token.value.isNotEmpty() } }
-            val loads = remember { VoiceDownloads(downloads, status, download, saved, { token.value = it }, actions.beforeDownload) }
-            CloneScreen(model, loads, actions.beforeRecording) { asked += "back" }
+    /** The parts of the Read Aloud page that need no voice model behind them. */
+    private fun voicePage() = show {
+        val status = downloads.status.collectAsStateWithLifecycle()
+        val download = models.download.collectAsStateWithLifecycle()
+        val saved = remember { derivedStateOf { token.value.isNotEmpty() } }
+        val loads = remember { VoiceDownloads(downloads, status, download, saved, { token.value = it }, actions.beforeDownload) }
+        ListScreen("Read Aloud", { asked += "back" }) {
+            ListGroup("Voice Model", if (loads.status.busy) DOWNLOAD_NOTE else null) { listOf(phonon, neutts).forEach { voiceModel(it, loads) } }
+            ListGroup("Try It") { field("Text to read", sample.value, { sample.value = it }, grows = true, showLabel = false, modifier = Modifier.testTag("voice.sample")) }
+            ListGroup { menu("Voice", listOf("Easton (American, male)", "Juniper (American, female)", "Elodie-Rose (British, female)"), chosen.value, { it }) { chosen.value = it } }
         }
-        return model
+        TokenSheet(loads, listOf(phonon, neutts))
     }
 
-    @Test fun cloningAsksForTheTokenThenForTheRecording() {
-        val model = clonePage()
+    private fun linesOf(text: String): Int {
+        val found = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(found)
+        return found.single().lineCount
+    }
+
+    @Test fun aGatedVoiceAsksForATokenFirst() {
+        voicePage()
         checkLayout()
-        picture("clone-missing")
-        compose.onNodeWithContentDescription("Download NeuTTS Voice Encoder").performClick()
+        compose.onNodeWithContentDescription("Download NeuTTS Mini 1").performClick()
         compose.waitForIdle()
         assertEquals("No download without a token.", emptyList<String>(), downloads.actions)
         compose.onNodeWithTag("token.field").performScrollTo().performTextInput("hf_test")
         compose.onNodeWithText("Save and Download").performScrollTo().performClick()
         compose.waitForIdle()
         assertEquals("hf_test", token.value)
-        assertEquals(listOf("start:${encoder.id}"), downloads.actions)
+        assertEquals(listOf("start:${neutts.id}"), downloads.actions)
         compose.onAllNodesWithTag("token.field").assertCountEquals(0)
-
-        clone.cloning.value = Cloning(listOf(encoder.copy(ready = true)), emptyList(), emptyList())
-        compose.waitForIdle()
-        checkLayout()
-        picture("clone")
-        compose.onNodeWithText("Record or choose a recording first").performScrollTo().assertIsDisplayed()
-        model.choose("content://recording")
-        compose.waitForIdle()
-        compose.onNodeWithTag("clone.clip").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("The words.").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("clone.name").performScrollTo().performTextInput("Ana")
-        compose.waitForIdle()
-        checkLayout()
-        picture("clone-filled")
-        clone.warning = "The recording is quiet."
-        compose.onNodeWithText("Create Voice").performScrollTo().performClick()
-        compose.waitForIdle()
-        compose.onNodeWithText("The recording is quiet.").performScrollTo().assertIsDisplayed()
-        checkLayout()
-        picture("clone-made")
-        compose.onNodeWithText("Done").performScrollTo().performClick()
-        assertEquals(listOf("notice", "back"), asked)
+        assertEquals(listOf("notice"), asked)
     }
 
     @Test fun aRefusedTokenOpensTheStepsAgainWithTheReason() {
         token.value = "hf_old"
-        downloads.status.value = DownloadStatus(failure = DownloadFailure(encoder.id, "detail=MODEL_ACCESS_NEEDED: Hugging Face did not accept the token."))
-        clonePage()
+        downloads.status.value = DownloadStatus(failure = DownloadFailure(neutts.id, "detail=MODEL_ACCESS_NEEDED: Hugging Face did not accept the token."))
+        voicePage()
         compose.onNodeWithText("Hugging Face did not accept the token.").assertIsDisplayed()
         compose.onNodeWithText("Download with the Saved Token").performScrollTo().performClick()
         compose.waitForIdle()
-        assertEquals(listOf("start:${encoder.id}"), downloads.actions)
+        assertEquals(listOf("start:${neutts.id}"), downloads.actions)
         compose.onAllNodesWithTag("token.field").assertCountEquals(0)
+    }
+
+    @Test fun aVoiceDownloadSaysHowFarItIsAndThatItGoesOn() {
+        downloads.status.value = DownloadStatus(modelId = phonon.id)
+        models.download.value = DownloadState(phonon.id, 40_000_000u, 72_000_000u)
+        voicePage()
+        compose.onNodeWithText("Downloading 40 MB of 72 MB").assertIsDisplayed()
+        compose.onNodeWithText(DOWNLOAD_NOTE).assertIsDisplayed()
+        checkLayout()
+        picture("voice-download")
+        models.download.value = DownloadState(phonon.id, 72_000_000u, 72_000_000u, verifying = true)
+        compose.waitForIdle()
+        compose.onNodeWithText(CHECKING_FILE).assertIsDisplayed()
+        downloads.status.value = DownloadStatus()
+        models.download.value = DownloadState()
+        compose.waitForIdle()
+        compose.onNodeWithText(DOWNLOAD_NOTE).assertDoesNotExist()
+    }
+
+    /** Twice as large text on a small phone may take a second line. It is never cut off. */
+    @Test fun theSampleAndEveryVoiceNameTakeOneLine() {
+        voicePage()
+        fun check(text: String) = assertTrue("$text has ${linesOf(text)} lines", linesOf(text) == 1 || fontScale > 1f)
+        listOf(sample.value, phonon.name, neutts.name, chosen.value).forEach(::check)
+        val field = compose.onNodeWithTag("voice.sample")
+        val low = field.fetchSemanticsNode().size.height
+        sample.value = "A longer text shows in full. ".repeat(12)
+        compose.waitForIdle()
+        assertTrue(field.fetchSemanticsNode().size.height > low * 2)
+        sample.value = "Short."
+        compose.onNode(hasText("Voice") and hasClickAction()).performScrollTo().performClick()
+        compose.waitForIdle()
+        picture("voice-menu", compose.onAllNodes(isRoot()).onLast())
+        listOf("Juniper (American, female)", "Elodie-Rose (British, female)").forEach(::check)
     }
 
     companion object {
