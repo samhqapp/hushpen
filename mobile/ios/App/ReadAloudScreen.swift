@@ -365,7 +365,8 @@ final class ReadAloudModel {
 
     /// Keeps what iOS can use the same as what is downloaded and chosen here.
     func shareVoices() async {
-        guard let speaker, let root = SystemVoices.root, let data = try? folder() else { return }
+        // A test with its own folder must not take away the voices of the app on this phone.
+        guard data == nil, let speaker, let root = SystemVoices.root, let data = try? folder() else { return }
         let chosen = settings.string(forKey: Self.voiceKey) ?? "", speed = settings.object(forKey: Self.speedKey) as? Double ?? 1
         let entry = models.first { $0.id == Self.systemModel && $0.ready }
         do {

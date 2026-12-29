@@ -74,14 +74,35 @@ final class SystemVoiceUnit: AVSpeechSynthesisProviderAudioUnit, @unchecked Send
 
     private static func speak(_ speech: SpeechText, voice: String, sink: Sink) throws {
         guard let root = SystemVoices.root, let shared = SystemVoices.read(root) else { throw MobileError.Failed(detail: "No voice model is shared.") }
-        let speaker = try speaker ?? Speaker.withMemory(dataDir: root.path, physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory)
+        let speaker = try speaker ?? Speaker.withMemory(dataDir: folder(root).path, physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory)
         self.speaker = speaker
         let start = ContinuousClock.now
         for part in speech.parts {
             guard sink.isCurrent else { return }
             try speaker.speak(modelId: shared.model, text: part, voice: voice, speed: Float(speech.speed), sink: sink)
         }
-        logger.info("Spoke \(speech.text.count) characters: first sound after \(sink.first.map { ms($0 - start) } ?? -1) ms, all after \(ms(ContinuousClock.now - start)) ms, memory \(memory()) MB, \(os_proc_available_memory() / 1_048_576) MB left")
+        let report = "Spoke \(speech.text.count) characters: first sound after \(sink.first.map { ms($0 - start) } ?? -1) ms, all after \(ms(ContinuousClock.now - start)) ms, memory \(memory()) MB, \(os_proc_available_memory() / 1_048_576) MB left"
+        logger.notice("\(report, privacy: .public)")
+        #if DEBUG
+        // The iPhone's log drops lines, so a measurement reads this file.
+        let file = try folder(root).appendingPathComponent("report.txt")
+        let before = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+        try (before + report + "\n").write(to: file, atomically: true, encoding: .utf8)
+        #endif
+    }
+
+    /// iOS lets this extension read the App Group but not write there, and the core keeps a log beside its models. So the core
+    /// gets a folder of this extension, with a link to the shared models in it.
+    private static func folder(_ root: URL) throws -> URL {
+        let files = FileManager.default
+        let own = try files.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("voices", isDirectory: true)
+        let link = own.appendingPathComponent("models"), models = root.appendingPathComponent("models")
+        if (try? files.destinationOfSymbolicLink(atPath: link.path)) != models.path {
+            try files.createDirectory(at: own, withIntermediateDirectories: true)
+            try? files.removeItem(at: link)
+            try files.createSymbolicLink(at: link, withDestinationURL: models)
+        }
+        return own
     }
 
     private static func ms(_ time: Duration) -> Int64 { time.components.seconds * 1000 + time.components.attoseconds / 1_000_000_000_000_000 }
