@@ -246,7 +246,8 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             preferences.edit().putString("speechModel", usable).putBoolean(SPEECH_MOVED, true).commit()
         }
         if (!preferences.getBoolean(SPEECH_MOVED, false)) return
-        val name = mutableModels.value.firstOrNull { it.id == usable }?.name
+        // The selection can also be the recommended model, which is not there before its download.
+        val name = mutableModels.value.firstOrNull { it.id == usable && it.status == ModelStatus.READY }?.name
         mutableMoved.value = movedNotice(name, catalog.stored().any { it.retired })
     }
 
@@ -259,6 +260,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     override suspend fun refresh() = withContext(Dispatchers.IO) {
         initialize()
         mutableModels.value = catalog.models()
+        if (mutableMoved.value != null) leaveRetiredModel()
         mutableSystemAvailable.value = system.available()
     }
 
