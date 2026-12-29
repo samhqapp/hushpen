@@ -2,9 +2,9 @@
 # Last release step. Usage: zsh scripts/after-release.zsh <version> [hotfix reason]   such as: zsh scripts/after-release.zsh 2.6.0
 # Pass the same hotfix reason as the release.yml dispatch when it skipped the 7-day wait.
 # Run it after you dispatch release.yml for the tag. It waits (at most 60 minutes) until that workflow run succeeds
-# and the GitHub release for the tag is public, then runs samhq_backend's publish-release.zsh in no-upload mode: it
+# and the GitHub release for the tag is public, then runs the release publish helper in no-upload mode: it
 # writes and pushes releases.json and the Homebrew cask, and waits until api.samhq.app serves the version.
-# CI never pushes to the private samhq_backend, so this local step does it. A -rc.N tag is not published.
+# CI never pushes to the release backend, so this local step does it. A -rc.N tag is not published.
 set -euo pipefail
 setopt extended_glob
 die() { print -u2 "after-release: $*"; exit 1 }
