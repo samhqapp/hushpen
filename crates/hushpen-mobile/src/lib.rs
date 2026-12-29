@@ -39,7 +39,7 @@ pub use system_llm::{
     CleanupOptions, CleanupProfile, CleanupResult, SystemCleanup, SystemLlm, clean_text,
     clean_text_prompted, clean_text_with, cleanup_profiles, valid_cleanup_prompt,
 };
-pub use voice::{ClonedVoice, NewVoice, Speaker, SpeechSink, VoiceChoice, VoiceClip, VoiceModel};
+pub use voice::{ClonedVoice, Speaker, SpeechSink, VoiceChoice, VoiceModel};
 
 uniffi::setup_scaffolding!();
 
