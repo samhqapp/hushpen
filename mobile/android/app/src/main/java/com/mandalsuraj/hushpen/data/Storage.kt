@@ -17,9 +17,10 @@ class StorageScanner(private val filesDir: File, private val cacheDir: File, pri
         File(cacheDir, "clipboard") to "Shared clipboard copies",
     )
 
-    fun items(models: List<StorageItem>): List<StorageItem> = buildList {
+    /** [voiceNames] has the name of each voice model by its id, which is also the name of its folder. */
+    fun items(models: List<StorageItem>, voiceNames: Map<String, String> = emptyMap()): List<StorageItem> = buildList {
         addAll(models)
-        voices.listFiles()?.filter(File::isDirectory)?.forEach { add(folder("voice:${it.name}", "voice", it.name, it)) }
+        voices.listFiles()?.filter(File::isDirectory)?.forEach { add(folder("voice:${it.name}", "voice", voiceNames[it.name] ?: it.name, it)) }
         add(folder(SpeakersId, "model", "Speaker labels", speakers))
         add(folder(HistoryId, "history", "Dictation history", history))
         add(StorageItem(NotesId, "audio", "Recordings of notes", notes.sumOf(File::length), notes.maxOfOrNull(File::lastModified) ?: 0))

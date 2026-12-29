@@ -69,6 +69,7 @@ fun HomeScreen(
     val download by models.download.collectAsStateWithLifecycle()
     val status by models.status.collectAsStateWithLifecycle()
     val notice by models.notice.collectAsStateWithLifecycle()
+    val moved by models.moved.collectAsStateWithLifecycle()
     val activity by home.activity.collectAsStateWithLifecycle()
     val recent by home.recent.collectAsStateWithLifecycle()
     val storage by home.storage.collectAsStateWithLifecycle()
@@ -108,7 +109,7 @@ fun HomeScreen(
                 val wide = maxWidth > 900.dp
                 val numbers: @Composable () -> Unit = { activity?.let { Numbers(it, typingSpeed, wide) { onTab(Tab.Stats) } } }
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Notices(listOfNotNull(notice))
+                    Notices(listOfNotNull(moved, notice))
                     if (missing) SetupCard(setup, model, download, status, actions) { onOpen(Screen.Models) }
                     val now = recording
                     if (now != null) RecordingCard(now, notes.level, notes.silent, { notes.stop() }, { notes.discard() }, onPause = { notes.togglePause() })

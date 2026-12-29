@@ -186,6 +186,7 @@ class DataStoresTest {
             val items = scanner.items(listOf(StorageItem("model:tiny", "model", "Tiny", 1_000, 5)))
             assertEquals(StorageUsage(1_700, 100, 100, 57, 30), scanner.usage(items))
             assertTrue(items.none { it.bytes == 0L })
+            assertEquals("Kokoro 82M", scanner.items(emptyList(), mapOf("kokoro-82m-int8" to "Kokoro 82M")).single { it.kind == "voice" }.name)
             assertTrue(scanner.delete("audio:dictation/old.wav"))
             assertFalse(old.exists())
             assertFalse(scanner.delete("audio:dictation/new.wav"))

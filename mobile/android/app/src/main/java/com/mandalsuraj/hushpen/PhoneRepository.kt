@@ -165,6 +165,8 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     override val models: StateFlow<List<Model>> = mutableModels
     private val mutableSelected = MutableStateFlow(preferences.getString("speechModel", "").orEmpty())
     override val selectedModel: StateFlow<String> = mutableSelected
+    private val mutableMoved = MutableStateFlow<String?>(null)
+    override val modelNotice: StateFlow<String?> = mutableMoved
     private val mutableSelectedCleanup = MutableStateFlow(preferences.getString("cleanupModel", "s1-mini").orEmpty())
     override val selectedCleanupModel: StateFlow<String> = mutableSelectedCleanup
     private val mutableCleanup = MutableStateFlow(preferences.getBoolean("cleanup", false))
@@ -219,6 +221,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             mutablePresets.value = presetStore.list()
             if (mutableRemote.value.enabled) mutableDesktops.value = remoteClient.desktops()
             mutableModels.value = catalog.models()
+            leaveRetiredModel()
             if (mutableSelected.value.isEmpty()) {
                 mutableSelected.value = mutableModels.value.firstOrNull { it.kind == ModelKind.SPEECH && it.recommended }?.id.orEmpty()
             }
@@ -229,6 +232,25 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             nativeSystem.foreground = activityVisible
             editNative.foreground = activityVisible
         }
+    }
+
+    /** An update can stop offering the chosen speech model. Another downloaded one takes its place, and the pages say so until the person has seen it. */
+    private fun leaveRetiredModel() {
+        val before = mutableSelected.value
+        val usable = catalog.usableSpeech(before)
+        if (usable != before) {
+            mutableSelected.value = usable
+            preferences.edit().putString("speechModel", usable).putBoolean(SPEECH_MOVED, true).commit()
+        }
+        if (!preferences.getBoolean(SPEECH_MOVED, false)) return
+        val name = mutableModels.value.firstOrNull { it.id == usable }?.name
+        mutableMoved.value = movedNotice(name, catalog.stored().any { it.retired })
+    }
+
+    override fun seenModelNotice() {
+        if (mutableMoved.value == null) return
+        mutableMoved.value = null
+        preferences.edit().remove(SPEECH_MOVED).apply()
     }
 
     override suspend fun refresh() = withContext(Dispatchers.IO) {
@@ -880,7 +902,8 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     suspend fun storageItems(): List<StorageItem> = withContext(Dispatchers.IO) {
         initialize()
-        scanner.items(catalog.stored().map { StorageItem("${StorageScanner.ModelPrefix}${it.id}", "model", it.name, it.bytes.toLong(), it.modifiedMs) })
+        val models = catalog.stored().map { StorageItem("${StorageScanner.ModelPrefix}${it.id}", "model", it.name, it.bytes.toLong(), it.modifiedMs, it.retired) }
+        scanner.items(models, speaker.models().associate { it.id to it.name })
     }
 
     suspend fun storage(): StorageUsage = scanner.usage(storageItems())
@@ -913,6 +936,9 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             }
         }
         mutableModels.value = catalog.models()
+        readVoices()
+        // The notice says whether the old file is still there.
+        if (mutableMoved.value != null) leaveRetiredModel()
     }
 
     override suspend fun delete(id: String) = deleteStorage(listOf(StorageScanner.ModelPrefix + id))
@@ -1055,6 +1081,12 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         const val Used = "used"
     }
 }
+
+/** Says that the chosen speech model left the app. [name] is the one in use now, if any is downloaded. */
+internal fun movedNotice(name: String?, fileLeft: Boolean): String =
+    "Your speech model was too slow to load on phones, so Hushpen no longer offers it. " +
+        (if (name != null) "Hushpen now uses $name." else "Choose another one in Models.") +
+        if (fileLeft) " The old file is still in Storage, where you can delete it." else ""
 
 /** The name under which the speaker model downloads, beside the ids of the catalog. */
 const val SPEAKER_LABELS = "speaker-labels"
