@@ -26,7 +26,7 @@ pub use history::{
     History, HistoryActivity, HistoryCursor, HistoryEntry, HistoryPage, HistoryTotals,
     NewHistoryEntry, SyncCursor, SyncNote, SyncReport,
 };
-pub use local_cleanup::LocalCleanup;
+pub use local_cleanup::{CleanupTiming, LocalCleanup};
 pub use models::{
     DownloadProgress, Model, ModelDetails, ModelFacts, ModelKind, ModelRepository, ModelStatus,
     SpeechLanguage, StoredModel,

@@ -12,10 +12,28 @@ use hushpen_llm::{backend::Backend, server::ServerConfig};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const LOAD_TIMEOUT: Duration = Duration::from_secs(120);
 const JOB_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The most timings that wait for [`LocalCleanup::timings`].
+const TIMINGS: usize = 64;
+
+/// How long the model worked on one piece. Numbers only, never the text.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CleanupTiming {
+    /// Until the model was in memory. Zero when it was there already.
+    pub load_ms: u64,
+    /// From the piece to its answer.
+    pub ms: u64,
+    pub characters: u32,
+    /// How many tokens the model read and wrote. Zero when it did not finish.
+    pub read: u32,
+    pub written: u32,
+    pub threads: u32,
+    pub outcome: String,
+}
 
 #[derive(uniffi::Object)]
 pub struct LocalCleanup {
@@ -27,6 +45,7 @@ pub struct LocalCleanup {
     operation: Mutex<()>,
     holders: AtomicUsize,
     cancels: Cancels,
+    timings: Mutex<Vec<CleanupTiming>>,
 }
 
 #[uniffi::export]
@@ -97,6 +116,11 @@ impl LocalCleanup {
         self.cancels.cancel();
     }
 
+    /// The timings of the pieces since the last call, for the log of the app.
+    pub fn timings(&self) -> Vec<CleanupTiming> {
+        std::mem::take(&mut *lock(&self.timings))
+    }
+
     pub fn unload(&self) {
         self.client.unload();
         self.client
@@ -148,6 +172,7 @@ impl LocalCleanup {
             operation: Mutex::new(()),
             holders: AtomicUsize::new(0),
             cancels: Cancels::new(),
+            timings: Mutex::new(Vec::new()),
         }))
     }
 
@@ -263,35 +288,55 @@ impl LocalCleanup {
             return Ok(result(rule, Outcome::Unavailable));
         };
         let command = matches!(work, LlmWork::Command { .. });
+        let threads = crate::threads::cleanup_threads();
+        let mut timing = CleanupTiming {
+            load_ms: 0,
+            ms: 0,
+            characters: u32::try_from(rule.chars().count()).unwrap_or(u32::MAX),
+            read: 0,
+            written: 0,
+            threads: u32::try_from(threads).unwrap_or(u32::MAX),
+            outcome: String::new(),
+        };
+        let began = Instant::now();
+        let warm = self.in_memory(entry);
         let spec = LlmSpec {
             family: Some(family.as_str().into()),
             gpu: hushpen_engine::gpu_for_load(),
-            threads: crate::threads::auto_threads(),
+            threads,
             idle: Idle::KEEP,
             ..LlmSpec::new(self.path(entry))
         };
         let load = self.client.load_model(spec);
         let loaded = watch.wait(LOAD_TIMEOUT, |time| load.wait_timeout(time));
+        if !warm {
+            timing.load_ms = millis(began);
+        }
         if !matches!(loaded, Some(Ok(_))) {
             self.unload();
-            return Ok(result(
-                rule,
-                if loaded.is_none() {
-                    Outcome::Timeout
-                } else {
-                    Outcome::Error
-                },
-            ));
+            let outcome = if loaded.is_none() {
+                Outcome::Timeout
+            } else {
+                Outcome::Error
+            };
+            self.note(timing, outcome.key());
+            return Ok(result(rule, outcome));
         }
+        let began = Instant::now();
         let job = self.client.run(work);
         let outcome = watch.wait(JOB_TIMEOUT, |time| job.wait_timeout(time));
+        timing.ms = millis(began);
+        if let Some(LlmOutcome::Done(done)) = &outcome {
+            timing.read = done.stats.new_tokens;
+            timing.written = done.stats.gen_tokens;
+        }
         if outcome.is_none() {
             job.cancel();
         }
         if self.holders.load(Ordering::Acquire) == 0 {
             self.unload();
         }
-        Ok(match outcome {
+        let done = match outcome {
             Some(LlmOutcome::Done(done)) if command => edited(rule, &done.text),
             Some(LlmOutcome::Done(done)) => match guard::check(&rule, &done.text) {
                 Ok(text) => result(text, Outcome::Used),
@@ -303,8 +348,25 @@ impl LocalCleanup {
             Some(LlmOutcome::Failed(failure)) => result(rule, piece_failure(&failure.code)),
             Some(LlmOutcome::Cancelled) => result(rule, Outcome::Unavailable),
             None => result(rule, Outcome::Timeout),
-        })
+        };
+        self.note(timing, &done.outcome);
+        Ok(done)
     }
+
+    fn note(&self, timing: CleanupTiming, outcome: &str) {
+        let mut timings = lock(&self.timings);
+        if timings.len() == TIMINGS {
+            timings.remove(0);
+        }
+        timings.push(CleanupTiming {
+            outcome: outcome.into(),
+            ..timing
+        });
+    }
+}
+
+fn millis(since: Instant) -> u64 {
+    u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 /// How a cleanup of one piece failed. Text that repeats itself can make a small model repeat it
@@ -329,7 +391,6 @@ mod tests {
         SessionBody, SessionEnd,
     };
     use hushpen_store::model_files::write_stamp;
-    use std::time::Instant;
 
     /// Gives each text back in capital letters. A text with "again" is too long for it.
     struct Fake {
@@ -445,6 +506,25 @@ mod tests {
         assert!(done.text.starts_with("WE MEET AT TEN.") && done.text.ends_with("We meet at ten."));
         let next = local.clean_with("hello there".into(), options()).unwrap();
         assert_eq!(next.outcome, "used");
+        local.shutdown();
+    }
+
+    #[test]
+    fn timings_say_how_long_each_piece_took_and_are_given_once() {
+        let (_folder, local, _) = phone(Duration::from_millis(80));
+        let loaded = local.stay_loaded();
+        local.clean_with("hello there".into(), options()).unwrap();
+        local
+            .clean_with("again and again".into(), options())
+            .unwrap();
+        let timings = local.timings();
+        let outcomes: Vec<&str> = timings.iter().map(|one| one.outcome.as_str()).collect();
+        assert_eq!(outcomes, ["used", "guard_rejected"]);
+        assert!(timings[0].load_ms >= 80 && timings[1].load_ms == 0);
+        assert_eq!(timings[0].characters, 12, "the rules add a period");
+        assert!(timings[0].threads > 0);
+        assert!(local.timings().is_empty());
+        drop(loaded);
         local.shutdown();
     }
 
