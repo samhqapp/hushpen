@@ -258,7 +258,7 @@ jobs:
           umask 077
           trap 'rm -f "$HUSHPEN_ANDROID_KEYSTORE"' EXIT
           printf '%s' "$ANDROID_KEYSTORE_B64" | base64 --decode > "$HUSHPEN_ANDROID_KEYSTORE"
-          ./gradlew --no-daemon testDebugUnitTest assembleRelease lintRelease writeVersionCode
+          ./gradlew --no-daemon testDebugUnitTest assembleRelease bundleRelease lintRelease writeVersionCode
           apk="$HUSHPEN_ANDROID_BUILD_DIR/app/outputs/apk/release/app-release.apk"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
@@ -275,11 +275,21 @@ jobs:
           unzip -l "$apk" lib/arm64-v8a/libtranscribe_arm82.so | grep -F libtranscribe_arm82.so
           mkdir -p "$GITHUB_WORKSPACE/target/dist/android"
           cp "$apk" "$GITHUB_WORKSPACE/target/dist/android/Hushpen-$HUSHPEN_BUILD_VERSION-android.apk"
+          # Google Play takes a bundle, not an APK. It is not part of the public release.
+          mkdir -p "$GITHUB_WORKSPACE/target/dist/play"
+          cp "$HUSHPEN_ANDROID_BUILD_DIR/app/outputs/bundle/release/app-release.aab" "$GITHUB_WORKSPACE/target/dist/play/Hushpen-$HUSHPEN_BUILD_VERSION-play.aab"
       - name: Keep the APK
         uses: actions/upload-artifact@v4
         with:
           name: package-android
           path: target/dist/android/Hushpen-*.apk
+          if-no-files-found: error
+          retention-days: 7
+      - name: Keep the bundle for Google Play
+        uses: actions/upload-artifact@v4
+        with:
+          name: play-bundle
+          path: target/dist/play/Hushpen-*.aab
           if-no-files-found: error
           retention-days: 7
 
