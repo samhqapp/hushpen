@@ -302,17 +302,15 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         }
         val connection = currentInputConnection ?: return
         val since = around.change
-        val checkSelection = around.needsSelectionCheck
         question = lifecycleScope.launch {
-            val (before, selectionLength) = withContext(asking) {
-                val left = connection.getTextBeforeCursor(TextAround.ASK, 0)
-                val length = if (checkSelection && left != null && left.length < TextAround.ASK)
-                    connection.getSelectedText(0)?.length else null
-                left to length
+            val old = around.old
+            // Up to Android 12 a field that starts again can name an old cursor for a selection made just before.
+            val (before, chosen) = withContext(asking) {
+                val text = connection.getTextBeforeCursor(TextAround.ASK, 0)
+                text to (if (old) connection.getSelectedText(0)?.length ?: 0 else 0)
             }
-            if (since != around.change) return@launch
-            around.learnBefore(before, since, selectionLength ?: 0)
-            if (checkSelection) model.setSelection(around.selected)
+            around.learnBefore(before, since, chosen)
+            model.setSelection(around.selected)
             if (since == around.change) suggest(before?.toString())
             model.autoShift(before != null && info.capitalAfter(before))
         }

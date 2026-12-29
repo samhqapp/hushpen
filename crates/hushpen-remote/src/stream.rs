@@ -152,6 +152,10 @@ impl RemoteControl {
         Arc::ptr_eq(&self.socket, &other.socket)
     }
 
+    pub(crate) fn finish_writing(&self) -> io::Result<()> {
+        self.socket.shutdown(Shutdown::Write)
+    }
+
     pub fn shutdown(&self) -> io::Result<()> {
         self.cancelled.store(true, Ordering::Release);
         self.socket.shutdown(Shutdown::Both)

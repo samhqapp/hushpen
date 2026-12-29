@@ -11,13 +11,13 @@ class TextAroundTest {
         val text = TextAround()
         text.reported(7, 61)
         text.open(0, 0, old = true)
-        assertTrue(text.needsSelectionCheck)
+        assertTrue(text.old)
         val before = text.change
-        text.learnBefore("Hello. ", before, selectionLength = 54)
+        text.learnBefore("Hello. ", before, chosen = 54)
         assertEquals(7 to 61, text.start to text.end)
-        assertFalse(text.needsSelectionCheck)
+        assertFalse(text.old)
         text.reported(12, 12)
-        text.learnBefore("Hello. ", before, selectionLength = 54)
+        text.learnBefore("Hello. ", before, chosen = 54)
         assertEquals(12 to 12, text.start to text.end)
     }
 
@@ -143,6 +143,20 @@ class TextAroundTest {
         val selected = TextAround().apply { open(3, 8, old = true) }
         selected.learnBefore("abc", selected.change)
         assertTrue(selected.selected)
+        // The app selected text right after it set it: the selection comes first, the old cursor after it (#336).
+        for ((now, chosen) in listOf("Hello. " to 5, "" to 12)) {
+            val restarted = TextAround().apply { reported(now.length, now.length + chosen); open(0, 0, old = true) }
+            assertFalse(restarted.selected)
+            restarted.learnBefore(now, restarted.change, chosen)
+            assertTrue("The selection is back: $now", restarted.selected)
+            assertEquals(now.length, restarted.start)
+            assertEquals(now.length + chosen, restarted.end)
+            assertFalse(restarted.old)
+        }
+        val cursor = TextAround().apply { open(0, 0, old = true) }
+        cursor.learnBefore("Hello. ", cursor.change, chosen = 0)
+        assertFalse("Without selected text the place stays a cursor.", cursor.selected)
+        assertEquals(7, cursor.start)
         val silent = TextAround().apply { open(-1, -1, old = true) }
         silent.learnBefore("abc", silent.change)
         assertEquals("An app without a cursor gets none.", -1, silent.start)

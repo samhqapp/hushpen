@@ -6,6 +6,8 @@
 .pg-nav .dl { height: 36px; padding: 0 15px; border-radius: 10px; background: #000; color: #fff; font-size: 14px; }
 .pg-nav .dl:hover { background: #2C2C2E; }
 .pg-nav .nav-gh { margin: 0 10px 0 auto; }
+.pg-nav a:first-child { min-height: 44px; }
+.pg-nav :is(.dl, .nav-gh) { position: relative; } .pg-nav :is(.dl, .nav-gh)::after { content: ""; position: absolute; inset: -4px; } /* easy to tap */
 .pg h1 { margin: 72px 0 20px; font: 700 clamp(40px, 7vw, 60px)/1.04 var(--sans); letter-spacing: -.045em; }
 .pg h1 span { color: #86868B; }
 .pg p { margin: 0 0 18px; font: 400 19px/1.5 var(--text); color: #424245; }
