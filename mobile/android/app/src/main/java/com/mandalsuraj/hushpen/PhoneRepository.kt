@@ -1116,12 +1116,13 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         // The chosen voice model can be gone, such as after a clean-up in Storage.
         val with = prefs.among(speaker.models().filter { it.ready }.map { it.id })
         val output = PcmPlayer({ mutableHeard.value = true }) { scope.isActive }
+        val generation = speaker.stopGeneration()
         playback.play(stop = {
             output.stop()
             if (speakerHolder.isInitialized()) speaker.stop()
         }) {
             try {
-                speaker.speak(with.model, text, with.voice.ifEmpty { null }, with.speed, output)
+                speaker.speakSince(generation, with.model, text, with.voice.ifEmpty { null }, with.speed, output)
                 output.finish()
             } finally {
                 output.release()
@@ -1160,7 +1161,10 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         if (stopped()) return@withContext
         endSpeaking(stopped)
         if (stopped()) return@withContext
-        playback.play(stop = speaker::stop) { if (!stopped()) speaker.speak(voice.model, text, voice.id, speed, sink) }
+        val generation = speaker.stopGeneration()
+        playback.play(stop = speaker::stop) {
+            if (!stopped()) speaker.speakSince(generation, voice.model, text, voice.id, speed, sink)
+        }
     }
 
     private companion object {
