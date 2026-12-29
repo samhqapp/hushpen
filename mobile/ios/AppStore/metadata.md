@@ -64,7 +64,7 @@ SPEECH MODELS
 Hushpen lists only the models that fit the memory of your device. Each model is checked against a fixed checksum after it downloads. You can delete a model at any time.
 
 TEXT CLEANUP
-Rules on the device remove filler words, fix capitals and spacing, and turn spoken punctuation into punctuation marks. You can also turn on cleanup with a model: Apple's on-device AI model where the device has it, or a downloaded cleanup model (484 MB, on devices with 4 GB of memory or more). Cleanup with a model is off until you turn it on.
+Rules on the device remove filler words, fix capitals and spacing, and turn spoken punctuation into punctuation marks. You can also turn on cleanup with a model: Apple's on-device AI model where the device has it, or a downloaded cleanup model (484 MB, on devices with 4 GB of memory or more). Cleanup with a model is off until you turn it on. You can also select text you already wrote and tap the cleanup button on the keyboard.
 
 READ ALOUD
 - 30 English voices, American and British, that run on your device. The download is 73 MB.

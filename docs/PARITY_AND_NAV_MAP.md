@@ -678,7 +678,8 @@ It added these pages and controls:
 | Paired Computer | Settings > Advanced > Paired Computer | Encrypted Sync (start, join, Sync Now, Retry, show or hide code, stop), Speech, Cleanup, Address, Forget, Scan QR Code where supported, code, address and Pair. |
 | Your Server | Settings > Advanced > Your Server | Address, API key, speech and cleanup model, one switch for each, Save |
 | Export | History, the button at the top | Text, CSV, JSON |
-| Edit by voice | Keyboard, with text selected: the wand button | Say how to change the text. The result takes the place of the selection, or is copied if the selection is gone. |
+| Clean up selected text | Keyboard, with text selected: the wand button | A cleanup model cleans up the text, also while Text Cleanup is off. The result takes the place of the selection. The microphone stays off. |
+| Edit by voice | Keyboard, with text selected: the microphone button with waves | Say how to change the text. The result takes the place of the selection, or is copied if the selection is gone. |
 
 ### 8a. Screens
 
