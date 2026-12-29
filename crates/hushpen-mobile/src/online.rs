@@ -256,14 +256,24 @@ pub fn online_rewrite(
     text: String,
     instruction: String,
 ) -> Result<CleanupResult, MobileError> {
+    rewrite(endpoint, text, instruction, CANCELS.watch())
+}
+
+fn rewrite(
+    endpoint: OnlineEndpoint,
+    text: String,
+    instruction: String,
+    watch: Watch<'_>,
+) -> Result<CleanupResult, MobileError> {
     check_edit(&text, &instruction)?;
-    let output = open(&endpoint, CHAT_TIMEOUT)?.chat(
-        &endpoint.model,
-        COMMAND_SYSTEM,
-        &llm_prompt::command_user(&instruction, &text),
-        edit_max_tokens(&text),
-    )?;
-    Ok(edited(text, &output))
+    let user = llm_prompt::command_user(&instruction, &text);
+    let tokens = edit_max_tokens(&text);
+    match cancellable(watch, move || {
+        open(&endpoint, CHAT_TIMEOUT)?.chat(&endpoint.model, COMMAND_SYSTEM, &user, tokens)
+    }) {
+        Some(output) => Ok(edited(text, &output?)),
+        None => Ok(result(text, Outcome::Timeout)),
+    }
 }
 
 fn field(body: &mut Vec<u8>, name: &str, value: &str) {
@@ -618,6 +628,27 @@ mod tests {
         });
         assert!(began.elapsed() < Duration::from_secs(3));
         assert_eq!(slow.seen().len(), 1);
+    }
+
+    #[test]
+    fn a_stop_ends_the_wait_for_an_online_edit() {
+        let cancels = Arc::new(Cancels::new());
+        let stop = Arc::clone(&cancels);
+        let server = TestServer::start(move |_, _| {
+            stop.cancel();
+            std::thread::sleep(Duration::from_secs(2));
+        });
+        let began = std::time::Instant::now();
+        let done = rewrite(
+            at(&server, "gpt-a"),
+            "hello".into(),
+            "shorter".into(),
+            cancels.watch(),
+        )
+        .unwrap();
+        assert_eq!(done.outcome, "timeout");
+        assert_eq!(done.text, "hello");
+        assert!(began.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

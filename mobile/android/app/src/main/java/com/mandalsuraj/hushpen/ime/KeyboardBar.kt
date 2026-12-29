@@ -181,7 +181,7 @@ internal fun BoardBar(
                             if (state.canUndo) RoundAction(board, "Undo", R.drawable.f7_arrow_uturn_left, Modifier.rise(1), board.actions.undo)
                         } else if (pageFor(state.notice) != null) {
                             RoundAction(board, "Open Hushpen", R.drawable.f7_arrow_up_right, Modifier.rise(1), board.actions.openApp)
-                        } else if (state.canDictate && state.retrySession != null) {
+                        } else if (state.offersRetry && state.retrySession != null) {
                             RoundAction(board, "Retry transcription", R.drawable.f7_arrow_counterclockwise, Modifier.rise(1)) {
                                 model.retry(state.retrySession)
                             }
