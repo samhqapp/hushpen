@@ -343,7 +343,7 @@ mod tests {
 
     #[test]
     fn a_probe_is_never_cancelled_by_a_setup_or_a_lookup() {
-        // A probe on the job token was dropped by every sheet close, so lin1 stayed on
+        // A probe on the job token was dropped by every sheet close, so the server stayed on
         // "Checking". Give Probe its own lane; never put it back on Lane::Job.
         assert_eq!(lane(&Request::Probe), Lane::Own);
         assert_eq!(lane(&Request::Hosts), Lane::Lookup);

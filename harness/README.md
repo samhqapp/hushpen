@@ -3,7 +3,7 @@
 Each slot is a Docker container (`hushpen-val-1` to `hushpen-val-6`, linux/arm64) with its own
 Xvfb desktop, D-Bus, PulseAudio, and the debug app. Scripts here start slots, drive the app, and
 check the result. Everything the harness writes lives under
-`/Volumes/External1TB/data/_custom/droid/hushpen/` (`$HUSHPEN_ROOT`), never in the repo.
+`$HUSHPEN_ROOT`, never in the repo.
 `library/user-testing.md` in the mission folder points here.
 
 ## The image
@@ -11,7 +11,7 @@ check the result. Everything the harness writes lives under
 `harness/Dockerfile` builds `hushpen-val:noble` from `ubuntu:24.04`:
 
 ```
-. /Volumes/External1TB/data/_custom/droid/hushpen/env.sh
+. "$HUSHPEN_ROOT/env.sh"
 docker build --platform linux/arm64 -t hushpen-val:noble -f harness/Dockerfile harness   # services.yaml: harness-image
 ```
 
@@ -73,7 +73,7 @@ identity, so its privacy grants survive rebuilds.
 ## Mac live typing
 
 Run `zsh harness/mac-test-app.sh --live` to rebuild `Hushpen Live Test.app` in
-`/Volumes/External1TB/data/_custom/orca/workspaces/hushpen/livetest`. The bundle keeps the
+`$HUSHPEN_LIVE_TEST_DIR` (under the local workspace data folder). The bundle keeps the
 `app.hushpen.livetest` ID and uses Hushpen's file-backed Developer ID signing identity. It puts
 its settings, models, and hook socket in `livetest/data`.
 
@@ -82,7 +82,7 @@ from the signed bundle with the focus guard:
 
 ```sh
 zsh harness/mac-live-focus.zsh app.hushpen.livetest \
-  open -gj -n -W -a '/Volumes/External1TB/data/_custom/orca/workspaces/hushpen/livetest/Hushpen Live Test.app' \
+  open -gj -n -W -a "$HUSHPEN_LIVE_TEST_DIR/Hushpen Live Test.app" \
   --args --live-test-check-accessibility
 /usr/bin/log show --last 1m --style compact --predicate 'eventMessage BEGINSWITH "HUSHPEN_LIVE_TEST "'
 ```

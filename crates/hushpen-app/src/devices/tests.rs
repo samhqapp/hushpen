@@ -146,7 +146,7 @@ fn re_adding_an_ssh_host_replaces_its_old_key(cx: &mut TestAppContext) {
         let mut device = host(id, Os::Linux);
         device.static_public_key = [key; 32];
         device.transport = Transport::Ssh {
-            host: "lin1".into(),
+            host: "box1".into(),
             tunnel: false,
         };
         device
@@ -1105,7 +1105,7 @@ fn remove_device_asks_in_a_row_before_it_forgets(cx: &mut TestAppContext) {
 
 #[test]
 fn the_machine_search_matches_every_word_in_any_case() {
-    let ssh = "Host lin1\n  HostName 100.64.0.7\n";
+    let ssh = "Host box1\n  HostName 100.64.0.7\n";
     let tailscale = r#"{"Peer":{"b":{"HostName":"home-nas","DNSName":"home-nas.tail1234.ts.net.","TailscaleIPs":["100.88.3.17"]}}}"#;
     let hosts = hushpen_core::remote::remote_hosts(ssh, tailscale).expect("a Tailscale status");
     let names = |query: &str| -> Vec<String> {
@@ -1117,13 +1117,13 @@ fn the_machine_search_matches_every_word_in_any_case() {
     };
     assert_eq!(names("").len(), 2, "an empty search keeps every machine");
     assert_eq!(names("NAS"), ["home-nas"]);
-    assert_eq!(names("100.64"), ["lin1"], "the address counts");
+    assert_eq!(names("100.64"), ["box1"], "the address counts");
     assert_eq!(
         names("tailscale nas"),
         ["home-nas"],
         "where it was found counts"
     );
-    assert!(names("lin1 nas").is_empty(), "every word must match");
+    assert!(names("box1 nas").is_empty(), "every word must match");
 }
 
 /// Every focusable node of every Devices sheet is painted, so `focused()` answers. A machine the
