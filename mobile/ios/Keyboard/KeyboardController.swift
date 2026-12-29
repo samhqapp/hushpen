@@ -22,6 +22,8 @@ final class KeyboardController: UIInputViewController {
     private var heartbeat: KeyboardHeartbeat?
     /// Counts the host's text and cursor notices, so a cursor move shows whether the host answered.
     private var contextEvents = 0
+    /// After an Undo or a Redo the tools stay up instead of the words, so the next one can follow. Typing ends it.
+    private var toolsStay = false
     private var height: NSLayoutConstraint?
     /// The size of the window that iOS keeps until the screen has turned.
     private var turning: CGSize?
@@ -722,7 +724,7 @@ final class KeyboardController: UIInputViewController {
         model.keys.next = [:]
         suggesting?.cancel()
         let word = TypingRules.word(before: before)
-        guard model.suggests, checksWords, !word.isEmpty else {
+        guard model.suggests, checksWords, !word.isEmpty, !toolsStay else {
             if model.words != .none { model.words = .none }
             return
         }
@@ -749,6 +751,7 @@ final class KeyboardController: UIInputViewController {
     private func dropStaleHistory() {
         history.bind(to: document)
         publishHistory()
+        if !model.canUndoEdit, !model.canRedoEdit { toolsStay = false }
     }
 
     private var historyValid: Bool { history.allows(document: document) }
@@ -770,6 +773,7 @@ final class KeyboardController: UIInputViewController {
             return
         }
         take()
+        toolsStay = true
         if insertion?.text == removing || removing.unicodeScalars.count > removing.count {
             exchange(removing, for: inserting)
         } else {
@@ -782,9 +786,6 @@ final class KeyboardController: UIInputViewController {
         publishHistory()
         refresh()
         followText()
-        // The tools stay up, so Undo can go on.
-        suggesting?.cancel()
-        model.words = .none
     }
 
     func undoEdit() {
@@ -799,6 +800,7 @@ final class KeyboardController: UIInputViewController {
 
     private func typed() {
         insertion = nil
+        toolsStay = false
         if model.pill == .inserted { model.pill = .idle }
         touch()
     }
