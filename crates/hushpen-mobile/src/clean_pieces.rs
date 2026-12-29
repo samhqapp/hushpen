@@ -167,6 +167,8 @@ struct Run<M> {
     failed: Option<String>,
     /// After a timeout or a crash the next piece would only fail the same way.
     stopped: bool,
+    /// The model gave words that could not take the place of a line.
+    rejected: bool,
 }
 
 impl<M: FnMut(&str) -> Result<CleanupResult, MobileError>> Run<M> {
@@ -176,6 +178,7 @@ impl<M: FnMut(&str) -> Result<CleanupResult, MobileError>> Run<M> {
             whole,
             failed: None,
             stopped: false,
+            rejected: false,
         }
     }
 
@@ -187,6 +190,7 @@ impl<M: FnMut(&str) -> Result<CleanupResult, MobileError>> Run<M> {
             outcome: match self.failed {
                 _ if used => Outcome::Used.key().into(),
                 Some(outcome) => outcome,
+                None if self.rejected => Outcome::GuardRejected.key().into(),
                 None => Outcome::Off.key().into(),
             },
         }
@@ -267,6 +271,7 @@ impl<M: FnMut(&str) -> Result<CleanupResult, MobileError>> Run<M> {
                     out.push(cleaned);
                     continue;
                 }
+                self.rejected |= used;
             }
             out.push(line.to_owned());
         }
@@ -371,7 +376,16 @@ mod tests {
         assert_eq!(text, "CAN WE MEET ON THURSDAY\nthanks\nRavi");
         let list = "  - call the dentist on monday\n  - milk";
         let bare = |piece: &str| (piece.replace("- ", ""), Outcome::Used);
-        assert_eq!(clean(list, true, bare).0, list);
+        assert_eq!(
+            clean(list, true, bare),
+            (list.into(), "guard_rejected".into())
+        );
+        let broken = |piece: &str| (piece.replace("the ", "the\n"), Outcome::Used);
+        let (text, outcome) = clean("call the dentist", true, broken);
+        assert_eq!(
+            (text.as_str(), outcome.as_str()),
+            ("call the dentist", "guard_rejected")
+        );
     }
 
     #[test]
@@ -584,7 +598,10 @@ mod tests {
         );
         for item in ["1. call the dentist today", "(2) call the dentist today"] {
             let bare = |_: &str| ("Call the dentist today.".to_owned(), Outcome::Used);
-            assert_eq!(clean(item, true, bare), (item.to_owned(), "off".into()));
+            assert_eq!(
+                clean(item, true, bare),
+                (item.to_owned(), "guard_rejected".into())
+            );
         }
         // Also when the items are cleaned together.
         let list = "- milk\n- eggs";

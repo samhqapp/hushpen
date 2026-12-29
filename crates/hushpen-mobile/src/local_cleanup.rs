@@ -11,9 +11,11 @@ use hushpen_engine::{EngineLog, InProcess, Link, LlmClient, LlmOutcome, LlmSpec,
 use hushpen_llm::{backend::Backend, server::ServerConfig};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
 
+/// How long a cleanup waits for the one before it.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(3);
 const LOAD_TIMEOUT: Duration = Duration::from_secs(120);
 const JOB_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -266,8 +268,24 @@ impl LocalCleanup {
         watch: Watch<'_>,
         job: impl FnOnce(PromptFamily, &str) -> Option<LlmWork>,
     ) -> Result<CleanupResult, MobileError> {
-        let Ok(_operation) = self.operation.try_lock() else {
-            return Ok(result(rule, Outcome::Unavailable));
+        // A cancelled cleanup can still hold the model for a moment.
+        let operation = watch.wait(BUSY_TIMEOUT, |time| match self.operation.try_lock() {
+            Ok(operation) => Some(operation),
+            Err(TryLockError::Poisoned(error)) => Some(error.into_inner()),
+            Err(TryLockError::WouldBlock) => {
+                std::thread::sleep(time.min(Duration::from_millis(20)));
+                None
+            }
+        });
+        let Some(_operation) = operation else {
+            return Ok(result(
+                rule,
+                if watch.cancelled() {
+                    Outcome::Timeout
+                } else {
+                    Outcome::Unavailable
+                },
+            ));
         };
         let Some(id) = lock(&self.model).clone() else {
             return Ok(result(rule, Outcome::Unavailable));
@@ -434,12 +452,21 @@ mod tests {
 
     /// A phone with S1-mini whose weights are empty, and the count of the jobs that its model got.
     fn phone(load: Duration) -> (tempfile::TempDir, Arc<LocalCleanup>, Arc<AtomicUsize>) {
+        slow_phone(Duration::ZERO, load)
+    }
+
+    /// The worker needs `start` until it takes its first load.
+    fn slow_phone(
+        start: Duration,
+        load: Duration,
+    ) -> (tempfile::TempDir, Arc<LocalCleanup>, Arc<AtomicUsize>) {
         let folder = tempfile::tempdir().unwrap();
         let jobs = Arc::new(AtomicUsize::new(0));
         let seen = Arc::clone(&jobs);
         let data = folder.path().to_string_lossy().into_owned();
         let local = LocalCleanup::with_backend(data, 16_000_000_000, move || {
             let jobs = Arc::clone(&seen);
+            std::thread::sleep(start);
             Some(Arc::new(Fake { load, jobs }) as Arc<dyn Backend>)
         })
         .unwrap();
@@ -487,6 +514,35 @@ mod tests {
         assert_eq!(outcome, "timeout");
         assert!(took < Duration::from_secs(2), "{took:?}");
         assert_eq!(jobs.load(Ordering::Acquire), 0);
+        local.shutdown();
+    }
+
+    #[test]
+    fn a_cancel_before_the_worker_is_ready_leaves_no_model_in_memory() {
+        let (_folder, local, jobs) = slow_phone(Duration::from_secs(1), Duration::ZERO);
+        let (outcome, took) = cancelled(&local);
+        assert_eq!(outcome, "timeout");
+        assert!(took < Duration::from_millis(700), "{took:?}");
+        let loaded = local
+            .client
+            .wait_for(Duration::from_secs(2), |status| status.model.is_some());
+        assert!(!loaded, "nobody would unload it");
+        let next = local.clean_with("hello there".into(), options()).unwrap();
+        assert_eq!(next.outcome, "used");
+        assert_eq!(jobs.load(Ordering::Acquire), 1);
+        local.shutdown();
+    }
+
+    #[test]
+    fn a_cleanup_waits_for_the_one_that_was_just_cancelled() {
+        let (_folder, local, _) = phone(Duration::ZERO);
+        let running = lock(&local.operation);
+        let waiting = Arc::clone(&local);
+        let next = std::thread::spawn(move || waiting.clean_with("hello there".into(), options()));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!next.is_finished());
+        drop(running);
+        assert_eq!(next.join().unwrap().unwrap().outcome, "used");
         local.shutdown();
     }
 
