@@ -76,6 +76,14 @@ final class SelectedTextTests: XCTestCase {
         XCTAssertEqual(SelectedText.left(of: "नमस्ते", in: "keep नमस", after: "keep "), 3)
     }
 
+    /// An Undo at the start of the field must still find the signs that one delete left of a letter.
+    func testTheTextBeforeAnInsertionIsKnownAlsoAtTheStart() {
+        XCTAssertEqual(SelectedText.before("नमस्ते", in: "नमस्ते"), "")
+        XCTAssertEqual(SelectedText.before("नमस्ते", in: "keep नमस्ते"), "keep ")
+        XCTAssertNil(SelectedText.before("नमस्ते", in: "keep"))
+        XCTAssertEqual(SelectedText.left(of: "नमस्ते", in: "न", after: SelectedText.before("नमस्ते", in: "नमस्ते")), 1)
+    }
+
     func testTwoReadingsOfOnePlaceAgree() {
         XCTAssertTrue(SelectedText.agree("one two three", "two three"))
         XCTAssertTrue(SelectedText.agree(nil, ""))
