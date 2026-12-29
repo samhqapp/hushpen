@@ -399,7 +399,7 @@ final class DictationModel {
         do {
             let time = now()
             if case .recover = event, machine.snapshot(nowMs: time).recoverableSession != nil, let flow {
-                try store.resume(id: flow.id)
+                try store.resume(id: flow.id, edit: flow)
             }
             for effect in try machine.handle(event: event, nowMs: time) { try execute(effect) }
             let snapshot = machine.snapshot(nowMs: now())
