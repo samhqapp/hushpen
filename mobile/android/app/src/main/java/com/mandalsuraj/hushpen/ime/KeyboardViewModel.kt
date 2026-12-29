@@ -38,7 +38,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.takeWhile
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -428,7 +428,7 @@ class KeyboardViewModel(
         val whole = StringBuilder()
         var place = PartPlace.Done
         var problem: String? = null
-        repository.cleanSelection(text).takeWhile { place != PartPlace.Changed }.collect { step ->
+        repository.cleanSelection(text).firstOrNull { step ->
             when (step) {
                 is CleanStep.Parts -> mutableState.value = state.value.copy(part = 1, parts = step.count)
                 is CleanStep.Part -> {
@@ -436,12 +436,13 @@ class KeyboardViewModel(
                     // A field that closed for a turn of the screen may be back in a moment.
                     closing?.join()
                     if (place == PartPlace.Done) place = target.placePart(step.original, step.text)
-                    if (place == PartPlace.Changed) return@collect repository.cancelSelection()
+                    if (place == PartPlace.Changed) return@firstOrNull true
                     if (!step.kept) cleaned++
                     mutableState.value = state.value.run { copy(part = (part + 1).coerceAtMost(parts)) }
                 }
                 is CleanStep.End -> problem = step.problem
             }
+            false
         }
         closing?.join()
         val parts = state.value.parts
@@ -458,8 +459,16 @@ class KeyboardViewModel(
 
     /** The finished parts stay, and Undo still brings back the whole text. */
     fun cancelCleaning() {
-        if (!stopCleaning()) return
-        tidied(if (editor?.endParts() == true) cleanedNotice(state.value.parts - cleaned, state.value.parts) else "")
+        val running = tidy?.takeIf { it.isActive } ?: return
+        running.cancel()
+        val result = if (editor?.endParts() == true) cleanedNotice(state.value.parts - cleaned, state.value.parts) else ""
+        viewModelScope.launch {
+            running.join()
+            if (tidy !== running) return@launch
+            tidy = null
+            mutableState.value = state.value.copy(cleaning = false)
+            tidied(result)
+        }
     }
 
     /** False when nothing was being cleaned up. */
