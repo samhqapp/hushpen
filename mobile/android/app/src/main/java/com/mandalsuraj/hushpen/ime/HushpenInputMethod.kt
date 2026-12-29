@@ -191,6 +191,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
     override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         receipt = null
+        // After a turn of the screen the same text goes on.
         if (!restarting && !returns(attribute)) parts = null
         suggest(null)
         // Up to Android 12 a field that starts again can describe itself as it was before the app changed its text.
@@ -529,14 +530,14 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
     override fun selectedText(): String =
         if (readable(currentInputEditorInfo) && selecting()) currentInputConnection?.getSelectedText(0)?.toString().orEmpty() else ""
 
-    override fun selectionOffsets() = minOf(around.start, around.end) to maxOf(around.start, around.end)
+    override fun selectionStart() = minOf(around.start, around.end)
 
-    override fun replaceSelection(original: String, offsets: Pair<Int, Int>?, text: String): Boolean =
-        sameSelection(offsets, selectionOffsets()) && selectedText() == original && insert(text, joined = false)
+    override fun replaceSelection(original: String, start: Int, text: String): Boolean =
+        start >= 0 && selectionStart() == start && selectedText() == original && insert(text, joined = false)
 
     override fun beginParts(original: String) {
         passing = null
-        val start = minOf(around.start, around.end)
+        val start = selectionStart()
         parts = if (start < 0) null else PartsInPlace(start, original, textBefore(RECEIPT)?.takeLast(RECEIPT).orEmpty())
     }
 
@@ -550,7 +551,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         val run = parts ?: return PartPlace.OnlyWhole
         val connection = currentInputConnection ?: return PartPlace.Changed
         val known = run.selection
-        if (!sameSelection(known, selectionOffsets())) return PartPlace.Changed
+        if (selectionStart() != known.first || maxOf(around.start, around.end) != known.second) return PartPlace.Changed
         receipt = null
         connection.beginBatchEdit()
         val place = try {

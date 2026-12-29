@@ -89,9 +89,6 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.async
-import kotlinx.coroutines.supervisorScope
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -534,11 +531,13 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         val rules = { cleanTextPrompted(raw, null, options, "") }
         val desktop = mutableRemote.value.cleanupDesktop()
         val endpoint = mutableOnline.value.cleanupEndpoint()
-        val cleaned = when {
-            !mutableCleanup.value -> rules()
-            desktop != null -> orRules(rules) { nativeCleanup(remoteClient::cancelCleanup) { remoteClient.cleanup(desktop, raw, options, plan.prompt) } }
-            endpoint != null -> orRules(rules) { nativeCleanup(::cancelOnlineCleanup) { onlineCleanup(endpoint, raw, options, plan.prompt, dictionary.cleanupWords()) } }
-            else -> onDevice { cleanTextPrompted(raw, system, options, plan.prompt) }
+        val cleaned = stoppable({ endCleanup(system) }) {
+            when {
+                !mutableCleanup.value -> rules()
+                desktop != null -> orRules(rules) { remoteClient.cleanup(desktop, raw, options, plan.prompt) }
+                endpoint != null -> orRules(rules) { onlineCleanup(endpoint, raw, options, plan.prompt, dictionary.cleanupWords()) }
+                else -> onDevice { cleanTextPrompted(raw, system, options, plan.prompt) }
+            }
         }
         lastOutcome = cleaned.outcome
         dictionary.apply(cleaned.text)
@@ -546,8 +545,6 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     private inline fun orRules(rules: () -> CleanupResult, work: () -> CleanupResult): CleanupResult = try {
         work()
-    } catch (cancelled: CancellationException) {
-        throw cancelled
     } catch (problem: Exception) {
         rules().copy(outcome = "error")
     }
@@ -557,8 +554,9 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     }
 
     /** No recording brings the speech model back into the memory while the cleanup model is there. */
-    private suspend fun <T> beside(needed: Boolean, work: suspend () -> T): T = turns.first {
+    private suspend fun <T> beside(needed: Boolean, work: () -> T): T = turns.first {
         if (needed) releaseSpeech()
+        currentCoroutineContext().ensureActive()
         cleaning.incrementAndGet()
         try {
             work()
@@ -570,9 +568,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     private suspend fun onDevice(work: () -> CleanupResult): CleanupResult {
         system.setLocal(local)
-        return beside(!nativeSystem.available() && local.ready()) {
-            nativeCleanup({ system.cancel(); nativeSystem.cancel() }, work)
-        }
+        return beside(!nativeSystem.available() && local.ready(), work)
     }
 
     /**
@@ -603,55 +599,53 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         }
         // A cancelled cleanup still has the model until its work ends.
         selections.withLock {
-            currentCoroutineContext().ensureActive()
             val plan = presetStore.plan(mutableDictation.value.profile)
             val options = CleanupOptions(rules = true, spokenPunctuation = false, profile = plan.profile, selectedText = true)
             val desktop = mutableRemote.value.cleanupDesktop()
             val endpoint = mutableOnline.value.cleanupEndpoint()
-            val done = when {
-                desktop != null -> nativeCleanup(remoteClient::cancelCleanup) {
-                    remoteClient.cleanupParts(desktop, text, options, plan.prompt, follow)
-                }
-                endpoint != null -> {
-                    val words = dictionary.cleanupWords()
-                    nativeCleanup(::cancelOnlineCleanup) { onlineCleanupParts(endpoint, text, options, plan.prompt, words, follow) }
-                }
-                else -> {
-                    val here = local.ready()
-                    currentCoroutineContext().ensureActive()
-                    val native = editNative.available()
-                    currentCoroutineContext().ensureActive()
-                    if (!here && !native) error(NO_CLEANUP_MODEL)
-                    editSystem.setLocal(if (here) local else null)
-                    beside(here && !native) {
-                        nativeCleanup(::stopEdit) { editSystem.cleanParts(text, options, plan.prompt, follow) }
+            val done = stoppable(::cancelSelection) {
+                when {
+                    desktop != null -> remoteClient.cleanupParts(desktop, text, options, plan.prompt, follow)
+                    endpoint != null -> onlineCleanupParts(endpoint, text, options, plan.prompt, dictionary.cleanupWords(), follow)
+                    else -> {
+                        val here = local.ready()
+                        editSystem.setLocal(if (here) local else null)
+                        beside(here && !editNative.available()) { editSystem.cleanParts(text, options, plan.prompt, follow) }
                     }
                 }
             }
-            send(CleanStep.End(selectionProblem(done.outcome, here = false)))
+            val here = desktop == null && endpoint == null
+            send(CleanStep.End(selectionProblem(done.outcome, here, installed = !here || local.ready() || editNative.available())))
         }
     }.buffer(Channel.UNLIMITED).flowOn(Dispatchers.IO)
 
-    private fun stopEdit() {
-        editSystem.cancel()
-        editNative.cancel()
+    /** Ends the cleanup of the selected text on this device, on a paired computer or online. */
+    fun cancelSelection() {
+        if (ready) endCleanup(editSystem)
+    }
+
+    private fun endCleanup(here: SystemCleanup) {
+        here.cancel()
+        if (here === editSystem) editNative.cancel() else nativeSystem.cancel()
+        if (localHolder.isInitialized()) local.cancel()
+        if (remoteHolder.isInitialized()) remoteClient.cancelCleanup()
+        cancelOnlineCleanup()
     }
 
     suspend fun rewrite(text: String, instruction: String): String = withContext(Dispatchers.IO) {
         initialize()
         val edits = mutableSelectedCleanup.value != "s1-mini" && local.ready()
         editSystem.setLocal(if (edits) local else null)
-        var done = beside(edits && !editNative.available()) {
-            nativeCleanup(::stopEdit) { editSystem.rewrite(text, instruction) }
+        var done = stoppable({ endCleanup(editSystem) }) {
+            beside(edits && !editNative.available()) { editSystem.rewrite(text, instruction) }
         }
         val desktop = mutableRemote.value.cleanupDesktop()
         if (done.outcome != Used && desktop != null) {
-            done = runCatching { nativeCleanup(remoteClient::cancelCleanup) { remoteClient.rewrite(desktop, text, instruction) } }.getOrDefault(done)
-            currentCoroutineContext().ensureActive()
+            done = runCatching { remoteClient.rewrite(desktop, text, instruction) }.getOrDefault(done)
         }
         val online = mutableOnline.value
         if (done.outcome != Used && online.enabled && online.baseUrl.isNotBlank() && online.cleanupModel.isNotBlank()) {
-            done = nativeCleanup(::cancelOnlineCleanup) { onlineRewrite(online.endpoint(online.cleanupModel), text, instruction) }
+            done = onlineRewrite(online.endpoint(online.cleanupModel), text, instruction)
         }
         when (done.outcome) {
             Used -> dictionary.apply(done.text)
@@ -1085,11 +1079,9 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     /** The voices cannot change while one of them speaks, and a stop takes a moment. */
     private suspend fun endSpeaking(stopped: () -> Boolean = { false }) {
-        if (stopped()) return
         stopSpeaking()
-        withTimeoutOrNull(5_000) { while (!stopped() && playback.busy) delay(50) }
-        if (stopped()) return
-        check(!playback.busy) { "Read aloud is still stopping. Try again in a moment." }
+        withTimeoutOrNull(5_000) { while (playback.busy && !stopped()) delay(50) }
+        check(!playback.busy || stopped()) { "Read aloud is still stopping. Try again in a moment." }
     }
 
     suspend fun voiceChoices(modelId: String): List<VoiceChoice> = withContext(Dispatchers.IO) { speaker.voices(modelId) }
@@ -1125,7 +1117,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         // The chosen voice model can be gone, such as after a clean-up in Storage.
         val with = prefs.among(speaker.models().filter { it.ready }.map { it.id })
         val output = PcmPlayer({ mutableHeard.value = true }) { scope.isActive }
-        playback.play(prepare = speaker::preparePlayback, stop = {
+        playback.play(stop = {
             output.stop()
             if (speakerHolder.isInitialized()) speaker.stop()
         }) {
@@ -1169,9 +1161,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         if (stopped()) return@withContext
         endSpeaking(stopped)
         if (stopped()) return@withContext
-        playback.play(stop = speaker::stop, prepare = speaker::preparePlayback) {
-            if (!stopped()) speaker.speak(voice.model, text, voice.id, speed, sink)
-        }
+        playback.play(stop = speaker::stop) { if (!stopped()) speaker.speak(voice.model, text, voice.id, speed, sink) }
     }
 
     private companion object {
@@ -1195,34 +1185,17 @@ internal const val WELCOMED = "app.welcomed"
 internal const val NO_SPEECH_MODEL = "ENGINE_NO_MODEL"
 internal const val NO_EDIT_MODEL = "EDIT_NO_MODEL"
 
-/** A stop can arrive between ensureActive and Rust taking its cancellation snapshot.
- * Keep signalling until this call releases the model, before another selection can use it. */
-internal suspend fun <T> nativeCleanup(stop: () -> Unit, work: () -> T): T = supervisorScope {
-    val task = async(Dispatchers.IO) {
-        ensureActive()
-        work()
-    }
-    try {
-        task.await()
-    } catch (cancelled: CancellationException) {
-        task.cancel()
-        withContext(NonCancellable + Dispatchers.IO) {
-            while (!task.isCompleted) {
-                stop()
-                withTimeoutOrNull(50) { task.join() }
-            }
-        }
-        throw cancelled
-    }
-}
-
 /** What fails when nothing can clean up selected text. */
 internal const val NO_CLEANUP_MODEL = "CLEANUP_NO_MODEL"
 
-/** Why a cleanup may not replace the selected text, or null for a finished one. [here] is false for a paired computer or an online model. */
-internal fun selectionProblem(outcome: String, here: Boolean): String? = when (outcome) {
+/**
+ * Why a cleanup may not replace the selected text, or null for a finished one. [here] is false for a paired computer or
+ * an online model, and [installed] is false when this device has no model for it.
+ */
+internal fun selectionProblem(outcome: String, here: Boolean, installed: Boolean): String? = when (outcome) {
     "used" -> null
-    "unavailable" -> if (here) NO_CLEANUP_MODEL else "The cleanup model did not answer, so the text was kept."
+    in setOf("unavailable", "off") if here && !installed -> NO_CLEANUP_MODEL
+    "unavailable" -> if (here) "The cleanup model is busy or needs more free memory, so the text was kept." else "The cleanup model did not answer, so the text was kept."
     "guard_rejected" -> "The cleanup changed too much, so the text was kept."
     "off" -> "There was nothing to clean up."
     "timeout" -> "The cleanup took too long, so the text was kept."

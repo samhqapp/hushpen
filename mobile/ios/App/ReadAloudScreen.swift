@@ -292,7 +292,6 @@ final class ReadAloudModel {
         let output = SpeechOutput { [weak self] in Task { @MainActor in self?.heard = true } }
         self.output = output
         let before = reading
-        speaker.preparePlayback()
         reading = Task {
             await before?.value
             do {

@@ -1,3 +1,4 @@
+use crate::cancels::{Cancels, Watch};
 use crate::downloads::{self, Downloads};
 use crate::{DownloadProgress, MobileError, lock};
 use hushpen_audio::voice_clip::Clip;
@@ -17,7 +18,6 @@ use hushpen_tts::backend::Backend;
 use hushpen_tts::server::ServerConfig;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -95,7 +95,7 @@ pub struct Speaker {
     client: TtsClient,
     loaded: Mutex<Option<String>>,
     speaking: Mutex<()>,
-    stop: AtomicBool,
+    stops: Cancels,
     downloads: Downloads,
 }
 
@@ -397,6 +397,8 @@ impl Speaker {
         speed: f32,
         sink: Arc<dyn SpeechSink>,
     ) -> Result<(), MobileError> {
+        // A stop counts from here on, also while the voice loads.
+        let stops = self.stops.watch();
         let text = text.trim();
         if text.is_empty() || text.len() > TEXT_MAX {
             return Err(MobileError::invalid(
@@ -411,16 +413,10 @@ impl Speaker {
             .speaking
             .try_lock()
             .map_err(|_| MobileError::failed("Read aloud is already speaking."))?;
-        if self.stop.load(Ordering::Acquire) {
-            return Ok(());
-        }
         if !self.ready(entry) {
             return Err(MobileError::failed("Download this voice first."));
         }
         self.load(entry)?;
-        if self.stop.load(Ordering::Acquire) {
-            return Ok(());
-        }
         // A voice kept from another model falls back to the default voice of this one.
         let voices = self.voices(model_id);
         let voice = voice
@@ -432,16 +428,12 @@ impl Speaker {
                     .map_or(id, |folder| folder.to_string_lossy().into_owned()),
                 _ => id,
             });
-        self.play(text, voice.as_deref(), speed.clamp(0.5, 2.0), &*sink)
-    }
-
-    /// Reset only while the caller owns playback, before publishing its stop callback.
-    pub fn prepare_playback(&self) {
-        self.stop.store(false, Ordering::Release);
+        let speed = speed.clamp(0.5, 2.0);
+        self.play(text, voice.as_deref(), speed, stops, &*sink)
     }
 
     pub fn stop(&self) {
-        self.stop.store(true, Ordering::Release);
+        self.stops.cancel();
     }
 
     pub fn unload(&self) {
@@ -476,7 +468,7 @@ impl Speaker {
             client,
             loaded: Mutex::new(None),
             speaking: Mutex::new(()),
-            stop: AtomicBool::new(false),
+            stops: Cancels::new(),
             downloads: Downloads::default(),
         })
     }
@@ -487,8 +479,12 @@ impl Speaker {
         text: &str,
         voice: Option<&str>,
         speed: f32,
+        stops: Watch<'_>,
         sink: &dyn SpeechSink,
     ) -> Result<(), MobileError> {
+        if stops.cancelled() {
+            return Ok(());
+        }
         let make = |piece: &str| {
             self.client.run(TtsWork {
                 text: piece.to_owned(),
@@ -499,7 +495,7 @@ impl Speaker {
         let mut pieces = hushpen_speech::text::chunks_within(text, PIECE_BYTES).into_iter();
         let mut jobs: VecDeque<_> = pieces.by_ref().take(PIECES_AHEAD).map(make).collect();
         while let Some(job) = jobs.front() {
-            let played = self.play_piece(job, sink);
+            let played = self.play_piece(job, stops, sink);
             if !matches!(played, Ok(true)) {
                 jobs.iter().for_each(TtsJobHandle::cancel);
                 jobs.iter().for_each(drain);
@@ -512,9 +508,14 @@ impl Speaker {
     }
 
     /// Hands the audio of one piece to `sink`. False when the person stopped it.
-    fn play_piece(&self, job: &TtsJobHandle, sink: &dyn SpeechSink) -> Result<bool, MobileError> {
+    fn play_piece(
+        &self,
+        job: &TtsJobHandle,
+        stops: Watch<'_>,
+        sink: &dyn SpeechSink,
+    ) -> Result<bool, MobileError> {
         let mut deadline = Instant::now() + PIECE_TIMEOUT;
-        while !self.stop.load(Ordering::Acquire) {
+        while !stops.cancelled() {
             match job.next(STOP_CHECK) {
                 Some(TtsReply::Progress(audio)) => {
                     let pcm = audio
@@ -723,7 +724,9 @@ mod tests {
             pieces: pieces.len(),
             heard: Mutex::default(),
         };
-        speaker.play(text.trim(), None, 1.0, &player).unwrap();
+        speaker
+            .play(text.trim(), None, 1.0, speaker.stops.watch(), &player)
+            .unwrap();
         assert!(pieces.len() > PIECES_AHEAD);
         assert_eq!(*lock(&said), pieces);
         let lengths: Vec<_> = pieces.iter().map(|piece| piece.len()).collect();
@@ -737,7 +740,8 @@ mod tests {
         let (speaker, said) = fake_speaker(folder.path());
         let text = "forever ".repeat(60);
         thread::scope(|scope| {
-            let playing = scope.spawn(|| speaker.play(text.trim(), None, 1.0, &Silent));
+            let playing = scope
+                .spawn(|| speaker.play(text.trim(), None, 1.0, speaker.stops.watch(), &Silent));
             while lock(&said).is_empty() {
                 thread::sleep(Duration::from_millis(2));
             }
@@ -749,19 +753,32 @@ mod tests {
     }
 
     #[test]
+    fn a_stop_before_the_first_word_is_not_forgotten() {
+        let folder = tempfile::tempdir().unwrap();
+        let (speaker, said) = fake_speaker(folder.path());
+        let stops = speaker.stops.watch();
+        speaker.stop();
+        speaker.play("Hello.", None, 1.0, stops, &Silent).unwrap();
+        assert!(lock(&said).is_empty());
+        speaker.shutdown();
+    }
+
+    #[test]
     fn the_next_text_needs_no_new_worker_after_a_stop_that_was_heard_late() {
         let folder = tempfile::tempdir().unwrap();
         let (speaker, said) = fake_speaker(folder.path());
         thread::scope(|scope| {
-            let playing = scope.spawn(|| speaker.play("deaf", None, 1.0, &Silent));
+            let playing =
+                scope.spawn(|| speaker.play("deaf", None, 1.0, speaker.stops.watch(), &Silent));
             while lock(&said).is_empty() {
                 thread::sleep(Duration::from_millis(2));
             }
             speaker.stop();
             playing.join().unwrap().unwrap();
         });
-        speaker.prepare_playback();
-        speaker.play("Hello.", None, 1.0, &Silent).unwrap();
+        speaker
+            .play("Hello.", None, 1.0, speaker.stops.watch(), &Silent)
+            .unwrap();
         assert_eq!(*lock(&said), ["deaf", "Hello."]);
         assert_eq!(speaker.client.status().restarts, 0);
         speaker.shutdown();
@@ -857,18 +874,6 @@ mod tests {
             speaker.voices(kokoro::MODEL_ID.into()).len(),
             kokoro::VOICES.len()
         );
-        speaker.stop();
-        speaker
-            .speak(
-                kokoro::MODEL_ID.into(),
-                "Stopped.".into(),
-                None,
-                1.0,
-                Arc::new(Silent),
-            )
-            .unwrap();
-        assert!(speaker.stop.load(Ordering::Acquire));
-        speaker.prepare_playback();
         let refused = speaker
             .speak(
                 kokoro::MODEL_ID.into(),

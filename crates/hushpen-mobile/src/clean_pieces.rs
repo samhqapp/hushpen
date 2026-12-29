@@ -167,6 +167,8 @@ struct Run<M> {
     failed: Option<String>,
     /// After a timeout or a crash the next piece would only fail the same way.
     stopped: bool,
+    /// The model gave words that could not take the place of a line.
+    rejected: bool,
 }
 
 impl<M: FnMut(&str) -> Result<CleanupResult, MobileError>> Run<M> {
@@ -176,6 +178,7 @@ impl<M: FnMut(&str) -> Result<CleanupResult, MobileError>> Run<M> {
             whole,
             failed: None,
             stopped: false,
+            rejected: false,
         }
     }
 
@@ -187,6 +190,7 @@ impl<M: FnMut(&str) -> Result<CleanupResult, MobileError>> Run<M> {
             outcome: match self.failed {
                 _ if used => Outcome::Used.key().into(),
                 Some(outcome) => outcome,
+                None if self.rejected => Outcome::GuardRejected.key().into(),
                 None => Outcome::Off.key().into(),
             },
         }
@@ -259,7 +263,6 @@ impl<M: FnMut(&str) -> Result<CleanupResult, MobileError>> Run<M> {
             }
         }
         let mut kept = false;
-        let rejected = !nested && lines.len() > 1;
         for &line in lines {
             if lines.len() == 1 || line.split_whitespace().count() >= LINE_WORDS {
                 let (cleaned, used) = self.part(line)?;
@@ -268,15 +271,9 @@ impl<M: FnMut(&str) -> Result<CleanupResult, MobileError>> Run<M> {
                     out.push(cleaned);
                     continue;
                 }
-                self.failed = Some(Outcome::GuardRejected.key().into());
-                self.stopped = true;
-                return Ok(false);
+                self.rejected |= used;
             }
             out.push(line.to_owned());
-        }
-        if rejected && !kept && !self.stopped {
-            self.failed = Some(Outcome::GuardRejected.key().into());
-            self.stopped = true;
         }
         Ok(kept)
     }
@@ -379,7 +376,16 @@ mod tests {
         assert_eq!(text, "CAN WE MEET ON THURSDAY\nthanks\nRavi");
         let list = "  - call the dentist on monday\n  - milk";
         let bare = |piece: &str| (piece.replace("- ", ""), Outcome::Used);
-        assert_eq!(clean(list, true, bare).0, list);
+        assert_eq!(
+            clean(list, true, bare),
+            (list.into(), "guard_rejected".into())
+        );
+        let broken = |piece: &str| (piece.replace("the ", "the\n"), Outcome::Used);
+        let (text, outcome) = clean("call the dentist", true, broken);
+        assert_eq!(
+            (text.as_str(), outcome.as_str()),
+            ("call the dentist", "guard_rejected")
+        );
     }
 
     #[test]
@@ -432,19 +438,7 @@ mod tests {
         // The model joins the lines, and each of them is too short alone.
         let joined = |piece: &str| (piece.replace('\n', " "), Outcome::Used);
         let (text, outcome) = clean("thanks\nRavi", true, joined);
-        assert_eq!(
-            (text.as_str(), outcome.as_str()),
-            ("thanks\nRavi", "guard_rejected")
-        );
-        for replacement in ["Hello\nthere", "Hello there"] {
-            let (text, outcome) = clean("- Hello there", true, |_| {
-                (replacement.into(), Outcome::Used)
-            });
-            assert_eq!(
-                (text.as_str(), outcome.as_str()),
-                ("- Hello there", "guard_rejected")
-            );
-        }
+        assert_eq!((text.as_str(), outcome.as_str()), ("thanks\nRavi", "off"));
     }
 
     #[derive(Default)]

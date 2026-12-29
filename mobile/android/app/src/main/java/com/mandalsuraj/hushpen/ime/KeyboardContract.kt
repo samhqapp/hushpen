@@ -177,13 +177,13 @@ data class KeyboardPrefs(
     }
 }
 
-internal fun sameSelection(expected: Pair<Int, Int>?, current: Pair<Int, Int>) =
-    expected != null && expected.first >= 0 && expected.second >= 0 && expected == current
-
 interface KeyboardEditor {
     fun selectedText(): String
-    fun selectionOffsets(): Pair<Int, Int>
-    fun replaceSelection(original: String, offsets: Pair<Int, Int>?, text: String): Boolean
+    /** Where the selection starts, or -1 when the app did not say. */
+    fun selectionStart(): Int
+
+    /** Only when [original] is still selected, and at [start]: the same words can stand in a text twice. */
+    fun replaceSelection(original: String, start: Int, text: String): Boolean
 
     /** The selected text [original] gets new words part by part, with [placePart] for each one and [endParts] at the end. */
     fun beginParts(original: String)

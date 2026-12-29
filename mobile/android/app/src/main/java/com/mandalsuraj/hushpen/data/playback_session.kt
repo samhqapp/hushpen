@@ -6,10 +6,9 @@ internal class PlaybackSession {
 
     val busy get() = synchronized(this) { stopCurrent != null }
 
-    fun play(stop: () -> Unit, prepare: () -> Unit = {}, work: () -> Unit) {
+    fun play(stop: () -> Unit, work: () -> Unit) {
         synchronized(this) {
             check(stopCurrent == null) { "Read aloud is already speaking." }
-            prepare()
             stopCurrent = stop
         }
         try {

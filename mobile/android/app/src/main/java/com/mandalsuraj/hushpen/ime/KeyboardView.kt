@@ -138,7 +138,7 @@ private fun Keyboard(
         when (item) {
             ToolbarItem.Clipboard -> show(Panel.Clipboard)
             ToolbarItem.Presets -> if (cleansSelection(state, panel)) {
-                if (panel == Panel.Quick) show(Panel.None)
+                if (panel == Panel.Quick) panel = Panel.None
                 model.cleanSelection()
             } else show(Panel.Presets)
             ToolbarItem.Language -> show(Panel.Language)

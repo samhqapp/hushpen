@@ -28,16 +28,9 @@ static CONFIG_WRITE: Mutex<()> = Mutex::new(());
 const DEFAULT_PORT: u16 = 47321;
 const PAIR_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
-const LOAD_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const LOAD_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 5 * 60 });
 const SPEECH_TIMEOUT: Duration = Duration::from_secs(180);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(30);
-
-fn remote_timeout(detail: &str) -> LlmOutcome {
-    LlmOutcome::Failed(hushpen_engine::Failure::new(
-        hushpen_core::error::LLM_TIMEOUT,
-        detail,
-    ))
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct RemoteDesktop {
@@ -427,7 +420,10 @@ impl RemoteClient {
             max_tokens: edit_max_tokens(&text),
             selection: text.clone(),
         };
-        match self.llm(&id, file, family, work, self.cleanups.watch())? {
+        let done = self
+            .llm(&id, file, family, work, self.cleanups.watch())
+            .map_err(|(_, problem)| problem)?;
+        match done {
             LlmOutcome::Done(done) => Ok(edited(text, &done.text)),
             LlmOutcome::Failed(failure) => Err(MobileError::failed(failure.detail)),
             LlmOutcome::Cancelled => Err(MobileError::failed("The edit was cancelled.")),
@@ -462,8 +458,8 @@ impl RemoteClient {
                 Err(_) => result(rule, Outcome::GuardRejected),
             },
             Ok(LlmOutcome::Failed(failure)) => result(rule, piece_failure(&failure.code)),
-            Ok(LlmOutcome::Cancelled) => result(rule, Outcome::Timeout),
-            Err(_) => result(rule, Outcome::Unavailable),
+            Ok(LlmOutcome::Cancelled) => result(rule, Outcome::Unavailable),
+            Err((outcome, _)) => result(rule, outcome),
         }
     }
 
@@ -564,6 +560,7 @@ impl RemoteClient {
         .map_err(|_| MobileError::failed(format!("{} could not be reached.", entry.name)))
     }
 
+    /// Fails with the outcome for a cleanup, and with words for a person.
     fn llm(
         &self,
         id: &str,
@@ -571,12 +568,15 @@ impl RemoteClient {
         family: PromptFamily,
         work: LlmWork,
         watch: Watch<'_>,
-    ) -> Result<LlmOutcome, MobileError> {
+    ) -> Result<LlmOutcome, (Outcome, MobileError)> {
         if watch.cancelled() {
             return Ok(LlmOutcome::Cancelled);
         }
+        let stream = self
+            .connect(id)
+            .map_err(|problem| (Outcome::Unavailable, problem))?;
         let client = LlmClient::start_link(
-            Link::Remote(RemoteSpec::new(self.connect(id)?, WorkerKind::Cleanup)),
+            Link::Remote(RemoteSpec::new(stream, WorkerKind::Cleanup)),
             Timing::llm(),
             EngineLog::discard(),
         );
@@ -589,25 +589,25 @@ impl RemoteClient {
         let outcome = match watch.wait(LOAD_TIMEOUT, |time| load.wait_timeout(time)) {
             Some(Ok(_)) => {
                 let job = client.run(work);
-                Ok(watch
+                watch
                     .wait(CLEANUP_TIMEOUT, |time| job.wait_timeout(time))
-                    .unwrap_or_else(|| {
+                    .ok_or_else(|| {
                         job.cancel();
-                        remote_timeout("The computer took too long.")
-                    }))
+                        let problem = MobileError::failed("The computer took too long.");
+                        (Outcome::Timeout, problem)
+                    })
             }
-            Some(Err(failure)) if failure.code == hushpen_core::error::LLM_TIMEOUT => {
-                Ok(LlmOutcome::Failed(failure))
+            Some(Err(failure)) => {
+                let problem = MobileError::failed(format!(
+                    "The computer could not load the AI model: {}",
+                    failure.detail
+                ));
+                Err((Outcome::Unavailable, problem))
             }
-            Some(Err(failure)) => Err(MobileError::failed(format!(
-                "The computer could not load the AI model: {}",
-                failure.detail
-            ))),
             None => {
-                client.abort_load();
-                Ok(remote_timeout(
-                    "The computer did not load the AI model in time.",
-                ))
+                let problem =
+                    MobileError::failed("The computer did not load the AI model in time.");
+                Err((Outcome::Timeout, problem))
             }
         };
         client.shutdown();
@@ -679,18 +679,11 @@ mod tests {
         drop(peer);
     }
 
-    #[test]
-    fn remote_deadlines_reach_the_keyboard_as_timeouts() {
-        let LlmOutcome::Failed(failure) = remote_timeout("deadline") else {
-            panic!("missing deadline")
-        };
-        assert_eq!(piece_failure(&failure.code), Outcome::Timeout);
-    }
+    /// Ends the connection of the computer when it is dropped.
+    type Silent = (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<()>);
 
-    #[test]
-    fn a_cancelled_cleanup_does_not_wait_for_the_model_of_the_computer() {
-        let folder = tempfile::tempdir().unwrap();
-        let client = RemoteClient::new(folder.path().to_string_lossy().into_owned()).unwrap();
+    /// Saves a computer that lets the phone in and never answers the load.
+    fn silent_computer(client: &RemoteClient) -> (String, Silent) {
         let computer = TestComputer::open();
         lock(&client.saved).push(Saved {
             name: "Desk".into(),
@@ -698,7 +691,6 @@ mod tests {
             key: computer.identity.public(),
         });
         let id = client.desktops()[0].id.clone();
-        // It lets the phone in and never answers the load.
         let listener = computer.listener();
         let identity = Identity::from_private(computer.identity.private()).unwrap();
         let pins = vec![client.identity.public()];
@@ -710,15 +702,37 @@ mod tests {
             let _ = wait.recv();
             drop(session);
         });
-        let options = CleanupOptions {
+        (id, (release, peer))
+    }
+
+    fn options() -> CleanupOptions {
+        CleanupOptions {
             rules: true,
             spoken_punctuation: false,
             profile: "general".into(),
             selected_text: false,
-        };
+        }
+    }
+
+    #[test]
+    fn a_computer_that_never_answers_is_a_timeout_and_not_a_missing_model() {
+        let folder = tempfile::tempdir().unwrap();
+        let client = RemoteClient::new(folder.path().to_string_lossy().into_owned()).unwrap();
+        let (id, (release, peer)) = silent_computer(&client);
+        let done = client.cleanup(id, "hello there".into(), options(), String::new());
+        assert_eq!(done.unwrap().outcome, "timeout");
+        drop(release);
+        peer.join().unwrap();
+    }
+
+    #[test]
+    fn a_cancelled_cleanup_does_not_wait_for_the_model_of_the_computer() {
+        let folder = tempfile::tempdir().unwrap();
+        let client = RemoteClient::new(folder.path().to_string_lossy().into_owned()).unwrap();
+        let (id, (release, peer)) = silent_computer(&client);
         let running = Arc::clone(&client);
         let cleanup = std::thread::spawn(move || {
-            running.cleanup(id, "hello there".into(), options, String::new())
+            running.cleanup(id, "hello there".into(), options(), String::new())
         });
         std::thread::sleep(Duration::from_secs(1));
         assert!(!cleanup.is_finished(), "it waits for the model");

@@ -48,7 +48,7 @@ impl Watch<'_> {
     ) -> Option<T> {
         let began = Instant::now();
         while !self.cancelled() && began.elapsed() < limit {
-            let answer = poll(POLL);
+            let answer = poll(POLL.min(limit.saturating_sub(began.elapsed())));
             if answer.is_some() {
                 return answer;
             }

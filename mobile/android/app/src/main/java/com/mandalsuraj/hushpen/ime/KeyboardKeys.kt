@@ -410,8 +410,7 @@ internal fun RowScope.KeyCell(
                     }
                 }
             }
-            .pointerInput(board, enabled) {
-                if (!enabled) return@pointerInput
+            .pointerInput(board) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()

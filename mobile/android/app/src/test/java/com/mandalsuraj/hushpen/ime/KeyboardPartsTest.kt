@@ -18,13 +18,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KeyboardPartsTest {
-    @Test fun identicalWordsAtAnotherPositionMustNotBeReplaced() {
-        assertTrue(sameSelection(2 to 7, 2 to 7))
-        assertFalse(sameSelection(2 to 7, 12 to 17))
-        assertFalse(sameSelection(-1 to -1, -1 to -1))
-        assertFalse(sameSelection(null, 2 to 7))
-    }
-
     @Test fun menuMarginsCannotMakeNegativeBounds() {
         val narrow = menuConstraints(Constraints(maxWidth = 9, maxHeight = 4), 8)
         assertEquals(0, narrow.maxWidth)
@@ -85,9 +78,6 @@ class KeyboardPartsTest {
     @Test fun theRetryStaysWhileTheRecordingCanBeUsed() {
         val failed = KeyboardState(phase = "failed", retrySession = 7uL)
         assertEquals(Strip.Notice, strip(failed, passing = false, search = false))
-        val cleaned = failed.copy(notice = CLEANED)
-        assertEquals(Strip.Notice, strip(cleaned, passing = true, search = false))
-        assertEquals(Strip.Tools, strip(cleaned, passing = false, search = false))
         assertEquals(Strip.Tools, strip(failed.copy(retrySession = null), passing = false, search = false))
         assertEquals(Strip.Tools, strip(failed.copy(canDictate = false), passing = false, search = false))
     }
@@ -138,6 +128,8 @@ class KeyboardPartsTest {
 
     @Test fun aCleanupOfSelectedTextShowsItsStepsAndItsResult() {
         val works = KeyboardState(hasSelection = true, cleaning = true)
+        assertFalse("The voice keys wait.", canStart(works.voicePhase))
+        assertTrue(canStart(KeyboardState().voicePhase))
         for (phase in listOf("idle", "done", "cancelled", "failed")) assertEquals(Strip.Working, strip(works.copy(phase = phase), passing = false, search = false))
         assertEquals("Cleaning up", voiceState(works))
         assertEquals("The microphone cannot start meanwhile.", VoiceGlyph.Busy, voiceLook(works, KeyboardStyle.Light).glyph)
@@ -151,12 +143,12 @@ class KeyboardPartsTest {
     }
 
     @Test fun onlyAFinishedCleanupReplacesTheSelectedText() {
-        assertNull(selectionProblem("used", here = true))
-        val missing = selectionProblem("unavailable", here = true)!!
+        assertNull(selectionProblem("used", here = true, installed = true))
+        val missing = selectionProblem("unavailable", here = true, installed = false)!!
         assertEquals("Download a cleanup model in Hushpen", barNotice(missing))
         assertEquals("The notice has a button to the models.", DownloadService.OPEN_MODELS, pageFor(missing))
-        assertNull("Another computer has its own models.", pageFor(selectionProblem("unavailable", here = false)!!))
-        for (outcome in listOf("guard_rejected", "timeout", "error")) assertTrue(outcome, selectionProblem(outcome, here = true)!!.endsWith("so the text was kept."))
+        assertNull("Another computer has its own models.", pageFor(selectionProblem("unavailable", here = false, installed = true)!!))
+        for (outcome in listOf("unavailable", "guard_rejected", "timeout", "error")) assertTrue(outcome, selectionProblem(outcome, here = true, installed = true)!!.endsWith("so the text was kept."))
     }
 
     @Test fun theSearchTypesIntoItsFieldAndNeverIntoTheApp() {
