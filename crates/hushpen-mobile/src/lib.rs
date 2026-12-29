@@ -38,8 +38,9 @@ pub use online::{
 pub use remote_client::{RemoteClient, RemoteDesktop, SyncPhase, SyncStatus};
 pub use speakers::{SpeakerLabels, SpeakerTurn, StepProgress};
 pub use system_llm::{
-    CleanupOptions, CleanupProfile, CleanupResult, SystemCleanup, SystemLlm, clean_text,
-    clean_text_prompted, clean_text_with, cleanup_profiles, valid_cleanup_prompt,
+    CleanupOptions, CleanupPart, CleanupParts, CleanupProfile, CleanupResult, SystemCleanup,
+    SystemLlm, clean_text, clean_text_prompted, clean_text_with, cleanup_profiles,
+    valid_cleanup_prompt,
 };
 pub use voice::{ClonedVoice, NewVoice, Speaker, SpeechSink, VoiceChoice, VoiceClip, VoiceModel};
 
