@@ -87,7 +87,7 @@ fun ModelsScreen(model: ModelsViewModel, settings: SettingsViewModel, beforeDown
             Header("Speech to text")
             if (speech.isEmpty()) IosSpinner(LocalIos.current.secondary, Modifier.padding(24.dp).size(20.dp).align(Alignment.CenterHorizontally))
             speech.sortedBy { order.indexOf(it.id) }.forEach { ModelCard(it, selected, download, status, model, beforeDownload) }
-            Note("Tap a downloaded model to use it for the keyboard.")
+            Note(if (status.busy) DOWNLOAD_NOTE else "Tap a downloaded model to use it for the keyboard.")
             if (others.isNotEmpty()) {
                 Header("Text cleanup", Modifier.padding(top = 14.dp))
                 CleanupSwitch(cleanup) { settings.setCleanup(it) }
@@ -169,7 +169,7 @@ private fun ModelCard(entry: Model, selected: String, download: DownloadState, s
         when {
             active && status.waitingForNetwork -> Fact("Waiting for a network connection")
             active && status.retryInMs > 0 -> Fact("Connection lost. Trying again")
-            active && download.verifying -> Fact("Checking the file")
+            active && download.verifying -> Fact(CHECKING_FILE)
             active && download.total > 0u -> Fact("Downloading ${sizeLabel(download.done)} of ${sizeLabel(download.total)}")
             active -> Fact("Starting the download")
             queued -> Fact("Queued")

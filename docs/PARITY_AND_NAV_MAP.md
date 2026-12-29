@@ -43,7 +43,7 @@ marked as available were already present on master.
 | Read aloud, Kokoro voices | Yes | Yes | No, see section 2 | Yes |
 | Read aloud, Phonon 31M Q8 | Yes | Yes | Yes | Yes |
 | Read aloud, NeuTTS voices in 9 languages (#213) | Yes | Yes | Yes | Yes |
-| Read aloud in a voice made from a recording (#213) | Yes | Yes | Yes | Yes |
+| Read aloud in a voice made from a recording (#213) | Yes | Yes | No, only voices made with an earlier version | No, only voices made with an earlier version |
 | Notes | Yes | Yes | Yes | Yes |
 | Meetings | Yes, with the computer sound from macOS 14.6 | Yes, microphone and computer sound | Yes, microphone only | Yes, microphone only |
 | Speaker labels | Yes | Yes | Yes | Yes |

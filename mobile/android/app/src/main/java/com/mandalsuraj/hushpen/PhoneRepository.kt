@@ -19,8 +19,6 @@ import com.mandalsuraj.hushpen.core.Model
 import com.mandalsuraj.hushpen.core.ModelKind
 import com.mandalsuraj.hushpen.core.ModelStatus
 import com.mandalsuraj.hushpen.core.ModelRepository
-import com.mandalsuraj.hushpen.core.MobileException
-import com.mandalsuraj.hushpen.core.NewVoice
 import com.mandalsuraj.hushpen.core.LocalCleanup
 import com.mandalsuraj.hushpen.core.SpeechLanguage
 import com.mandalsuraj.hushpen.core.SystemCleanup
@@ -37,7 +35,6 @@ import com.mandalsuraj.hushpen.core.SyncNote
 import com.mandalsuraj.hushpen.core.SyncPhase
 import com.mandalsuraj.hushpen.core.SyncStatus
 import com.mandalsuraj.hushpen.core.VoiceChoice
-import com.mandalsuraj.hushpen.core.VoiceClip
 import com.mandalsuraj.hushpen.core.VoiceModel
 import com.mandalsuraj.hushpen.core.cleanTextPrompted
 import com.mandalsuraj.hushpen.core.cleanupProfiles
@@ -113,9 +110,9 @@ data class SpeakerModel(val ready: Boolean = false, val bytes: Long = 0) {
     val missing get() = !ready && bytes > 0
 }
 
-/** What NeuTTS has besides its own voices: the [extras] to download, the [voices] the person made, and what is [missing] to make one. */
+/** What NeuTTS has besides its own voices: the [extras] to download, and the voices the person made with an earlier version. */
 @Immutable
-data class Cloning(val extras: List<VoiceModel>, val voices: List<ClonedVoice>, val missing: List<VoiceModel>)
+data class NeuttsParts(val extras: List<VoiceModel>, val ownVoices: List<ClonedVoice>)
 
 class PhoneRepository(private val context: Context) : ModelsData, SettingsData, DictionaryData, NoteSync {
     private val preferences = context.getSharedPreferences("phone", Context.MODE_PRIVATE)
@@ -964,9 +961,9 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     private val mutableReadAloud = MutableStateFlow(ReadAloudPrefs.read(preferences))
     val readAloud: StateFlow<ReadAloudPrefs> = mutableReadAloud
 
-    private val mutableCloning = MutableStateFlow<Cloning?>(null)
+    private val mutableParts = MutableStateFlow<NeuttsParts?>(null)
     /** Null until [loadVoices] has looked. */
-    val cloning: StateFlow<Cloning?> = mutableCloning
+    val neuttsParts: StateFlow<NeuttsParts?> = mutableParts
     private val mutableToken = MutableStateFlow(onlineStore.hasModelToken())
     /** A Hugging Face token is saved. The token itself stays in here. */
     val hasModelToken: StateFlow<Boolean> = mutableToken
@@ -979,44 +976,11 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     /** The models come last: the page waits for them, and then has everything. */
     private fun readVoices() {
-        mutableCloning.value = Cloning(speaker.extras(ReadAloudPrefs.CloningModel), speaker.clonedVoices(), speaker.missingForCloning())
+        mutableParts.value = NeuttsParts(speaker.extras(ReadAloudPrefs.OwnVoicesModel), speaker.clonedVoices())
         mutableVoices.value = speaker.models()
     }
 
     suspend fun loadVoices() = withContext(Dispatchers.IO) { readVoices() }
-
-    /** The languages a cloned voice can have. */
-    suspend fun voiceLanguages(): List<VoiceChoice> = withContext(Dispatchers.IO) { speaker.voiceLanguages() }
-
-    /** Makes [clip] for [makeVoice] out of the audio at [uri], in any format that this phone plays. */
-    suspend fun makeClip(uri: Uri, clip: File): VoiceClip = withContext(Dispatchers.IO) {
-        val folder = clip.parentFile!!
-        val source = copyIn(uri, folder) ?: error("This file could not be opened.")
-        val wav = File(folder, "${source.nameWithoutExtension}-16k.wav")
-        try {
-            try {
-                speaker.makeClip(source.absolutePath, clip.absolutePath)
-            } catch (problem: MobileException) {
-                val scope = this@withContext
-                runCatching { AudioDecoder.toWav(source, wav) { !scope.isActive } }.getOrElse { throw problem }
-                speaker.makeClip(wav.absolutePath, clip.absolutePath)
-            }
-        } finally {
-            source.delete()
-            wav.delete()
-        }
-    }
-
-    /** Makes a voice from a [makeClip] clip and chooses it. It ends even when the page is left meanwhile. */
-    suspend fun makeVoice(name: String, words: String, language: String, clip: File): NewVoice = withContext(NonCancellable + Dispatchers.IO) {
-        endSpeaking()
-        // Not every phone has room for the speech model beside the one that makes the voice.
-        releaseSpeech()
-        val made = speaker.makeVoice(name.trim(), words, language, clip.absolutePath)
-        readVoices()
-        setReadAloud(mutableReadAloud.value.copy(model = ReadAloudPrefs.CloningModel, voice = made.voice.id))
-        made
-    }
 
     suspend fun renameClonedVoice(id: String, name: String) = withContext(Dispatchers.IO) {
         speaker.renameVoice(id, name.trim())
@@ -1045,7 +1009,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     }
 
     /** A voice model or an extra of one. Only the pages for reading aloud start such a download, and they have the lists by then. */
-    fun voiceModel(id: String) = (mutableVoices.value + mutableCloning.value?.extras.orEmpty()).firstOrNull { it.id == id }
+    fun voiceModel(id: String) = (mutableVoices.value + mutableParts.value?.extras.orEmpty()).firstOrNull { it.id == id }
 
     fun isVoice(id: String) = voiceModel(id) != null
 
@@ -1093,7 +1057,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         }
         val prefs = mutableReadAloud.value.among(voices.map { it.model }.distinct())
         val own = voices.filter { it.model == prefs.model }
-        val languages = voices.map { it.language } + listOf("en-US") + if (speaker.models().any { it.id == ReadAloudPrefs.CloningModel }) speaker.voiceLanguages().map { it.language } else emptyList()
+        val languages = voices.map { it.language } + listOf("en-US") + if (speaker.models().any { it.id == ReadAloudPrefs.OwnVoicesModel }) speaker.voiceLanguages().map { it.language } else emptyList()
         SystemVoices(voices, own.firstOrNull { it.id == prefs.voice } ?: own.firstOrNull(), languages.toSet())
     }
 

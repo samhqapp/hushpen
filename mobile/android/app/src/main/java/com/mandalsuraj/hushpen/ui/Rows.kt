@@ -205,8 +205,8 @@ class GroupScope internal constructor() {
 
     fun field(
         label: String, value: String, onValue: (String) -> Unit, hint: String = "", secret: Boolean = false, lines: Int = 1,
-        keyboard: KeyboardOptions = Sentences, showLabel: Boolean = true, modifier: Modifier = Modifier,
-    ) = row(label) { FieldRow(label, value, onValue, hint, secret, lines, keyboard, showLabel, modifier) }
+        keyboard: KeyboardOptions = Sentences, showLabel: Boolean = true, grows: Boolean = lines > 1, modifier: Modifier = Modifier,
+    ) = row(label) { FieldRow(label, value, onValue, hint, secret, lines, keyboard, showLabel, grows, modifier) }
 }
 
 /** As on an iPhone, a text field begins with a capital letter unless it asks for something else. */
@@ -381,9 +381,9 @@ fun ChoiceRow(title: String, chosen: Boolean, detail: String? = null, onClick: (
     }
 }
 
-/** A text field that is a row: its name at the left and the text after it, or only the text. */
+/** A text field that is a row: its name at the left and the text after it, or only the text. One that [grows] gets higher with a longer text. */
 @Composable
-private fun FieldRow(label: String, value: String, onValue: (String) -> Unit, hint: String, secret: Boolean, lines: Int, keyboard: KeyboardOptions, showLabel: Boolean, modifier: Modifier) {
+private fun FieldRow(label: String, value: String, onValue: (String) -> Unit, hint: String, secret: Boolean, lines: Int, keyboard: KeyboardOptions, showLabel: Boolean, grows: Boolean, modifier: Modifier) {
     val focus = remember { FocusRequester() }
     Row(
         Modifier
@@ -391,17 +391,17 @@ private fun FieldRow(label: String, value: String, onValue: (String) -> Unit, hi
             .pointerInput(Unit) { detectTapGestures { focus.requestFocus() } }
             .heightIn(min = 52.dp)
             .padding(horizontal = LocalPageFrame.current.inset, vertical = 14.dp),
-        verticalAlignment = if (lines > 1) Alignment.Top else Alignment.CenterVertically,
+        verticalAlignment = if (grows) Alignment.Top else Alignment.CenterVertically,
     ) {
         if (showLabel) Text(label, modifier = Modifier.widthIn(min = 108.dp).padding(end = 12.dp))
-        PlainField(value, onValue, hint, label, modifier.weight(1f).focusRequester(focus), secret, lines, keyboard)
+        PlainField(value, onValue, hint, label, modifier.weight(1f).focusRequester(focus), secret, lines, keyboard, grows = grows)
     }
 }
 
 @Composable
 internal fun PlainField(
     value: String, onValue: (String) -> Unit, hint: String, label: String, modifier: Modifier, secret: Boolean, lines: Int, keyboard: KeyboardOptions,
-    actions: KeyboardActions = KeyboardActions.Default, hintColor: Color = LocalIos.current.tertiary, enabled: Boolean = true,
+    actions: KeyboardActions = KeyboardActions.Default, hintColor: Color = LocalIos.current.tertiary, enabled: Boolean = true, grows: Boolean = lines > 1,
 ) {
     val ios = LocalIos.current
     // The cursor of a field that opens by itself stands behind the words, as on an iPhone. Given only the text, Compose puts it before them.
@@ -422,7 +422,7 @@ internal fun PlainField(
         enabled,
         textStyle = LocalTextStyle.current.copy(color = ios.label),
         cursorBrush = SolidColor(ios.tint),
-        singleLine = lines == 1, minLines = lines, maxLines = if (lines == 1) 1 else 12,
+        singleLine = !grows, minLines = lines, maxLines = if (grows) 12 else 1,
         keyboardOptions = keyboard, keyboardActions = actions,
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
     ) { text ->

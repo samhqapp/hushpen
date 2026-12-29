@@ -205,7 +205,7 @@ internal fun GetLabels(labels: SpeakerModel, models: ModelsViewModel, explained:
     val busy = mine || status.modelId == SPEAKER_LABELS || SPEAKER_LABELS in status.queued
     val size = sizeLabel(labels.bytes.toULong())
     val failure = status.failureFor(SPEAKER_LABELS)?.let { "Download failed. ${readable(it.message)}" }
-    ListGroup(footer = failure ?: "This model labels up to 8 speakers in a meeting. It runs on this ${deviceKind()}.".takeIf { explained }) {
+    ListGroup(footer = failure ?: DOWNLOAD_NOTE.takeIf { busy } ?: "This model labels up to 8 speakers in a meeting. It runs on this ${deviceKind()}.".takeIf { explained }) {
         button("Download Speaker Labels", enabled = !labels.ready, busy = busy, detail = if (labels.ready) "Downloaded" else if (mine && download.done > 0u) "${sizeLabel(download.done)} of $size" else size) {
             beforeDownload()
             models.download(SPEAKER_LABELS)

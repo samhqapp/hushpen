@@ -74,6 +74,55 @@ Sources: [Wispr Flow](https://wisprflow.ai/pricing), [Aqua Voice](https://aquavo
 
 </details>
 
+### Features on each platform
+
+<details>
+<summary><b>What works on macOS, Windows, Linux, Android, iPhone and iPad</b></summary>
+
+<br>
+
+✅ yes · 🟠 partly, with the limit beside it · ❌ no
+
+| | macOS | Windows | Linux | Android | iPhone and iPad |
+| --- | --- | --- | --- | --- | --- |
+| **Dictation** | | | | | |
+| Dictate into other apps | ✅ | ✅ | 🟠 X11 only | ✅ Hushpen keyboard | 🟠 Hushpen keyboard, the app opens to record |
+| Speech models on the device, offline | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Words show while you talk ¹ | ✅ typed into the app | 🟠 in the dictation bar | 🟠 in the dictation bar | 🟠 in the keyboard bar | ❌ |
+| Edit selected text by voice | ✅ | ✅ | 🟠 X11 only | ✅ | ✅ |
+| Own words and spoken snippets | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Transcribe audio files | ✅ | ✅ | ✅ | 🟠 shared from another app | ❌ |
+| **Text cleanup** | | | | | |
+| Rules: fillers, capitals, spoken punctuation | ✅ | ✅ | ✅ | ✅ | ✅ |
+| AI cleanup on the device ² | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Read aloud** | | | | | |
+| Phonon 31M voices, English | ✅ | ✅ | ✅ | ✅ | ✅ |
+| NeuTTS Mini 1 voices, 9 languages ³ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Kokoro 82M voices, English | ✅ | ✅ | ✅ | ✅ | ❌ |
+| Read text you select in another app | ✅ | ✅ | 🟠 X11 only | ✅ | ❌ |
+| Voice for the whole system | ❌ | ❌ | ❌ | ✅ | ❌ |
+| Make a voice from a recording | ✅ | ✅ | ✅ | ❌ | ❌ |
+| **Notes, meetings, history** | | | | | |
+| Voice notes and meetings | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Record the other side of a call | 🟠 macOS 14.6 or later | ✅ | 🟠 PipeWire or PulseAudio | ❌ | ❌ |
+| Labels for each speaker | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Search and export history | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Encrypted sync of notes and history ⁴ | ✅ | ✅ | ✅ | 🟠 when you tap Sync | 🟠 when you tap Sync |
+| **Devices** | | | | | |
+| Use the models of a paired Linux computer | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Lend its models to other devices | ❌ | ❌ | ✅ separate host program | ❌ | ❌ |
+| Run speech models on the GPU | ✅ Metal | ❌ | 🟠 x64 only, with Vulkan | ❌ | ✅ Metal |
+| Update inside the app | ✅ | 🟠 setup version only | 🟠 AppImage only | ❌ | ❌ |
+
+1. On a computer, only with the Nemotron Labs Unified ASR speech model.
+2. A phone needs enough memory for a cleanup model. A paired computer can do it instead.
+3. The maker asks you to accept its terms on Hugging Face before you download it.
+4. It needs a paired Linux computer to pass the notes along. That device cannot read them.
+
+Windows is an x64 preview. The iPhone and iPad app is not in the App Store yet. You can [build it](mobile/README.md).
+
+</details>
+
 ## Get started
 
 <details open>
