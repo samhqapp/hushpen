@@ -47,6 +47,7 @@ import com.mandalsuraj.hushpen.ime.clipboard.ClipboardProvider
 import com.mandalsuraj.hushpen.ime.clipboard.ClipboardStore
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -475,6 +476,81 @@ class KeyboardSmokeTest {
         }
     }
 
+    /** Downloads the cleanup model when it is missing. */
+    @Test fun aTurnKeepsTheCleanupOfSelectedText() = withPrefs({ it.copy(pins = listOf(ToolbarItem.Presets, ToolbarItem.Undo)) }) {
+        enableKeyboard()
+        useCleanupModel()
+        val written = List(4) { "i has went to the store yesterday and buyed three apple" }.joinToString("\n\n")
+        openEditor().use { scenario ->
+            fun page(): ImeTestActivity {
+                lateinit var page: ImeTestActivity
+                scenario.onActivity { page = it }
+                return page
+            }
+            try {
+                scenario.onActivity { it.editor.setText(written); it.editor.selectAll() }
+                click("Keyboard settings")
+                click("Clean Up Selected Text")
+                waitFor("the first part") { pill("Cleaning up, 1 of 4") }
+                assertTrue("Quick Settings closed.", find("All Keyboard Settings") == null)
+                assertFalse("No dictation can start.", reveal("Voice key", enabled = false).isEnabled)
+                val before = page()
+                assertTrue(instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_90))
+                waitFor("the page built again", 60_000) { page().let { it !== before && it.keyboardUp } }
+                waitFor("the end", 180_000) { !pill("Cleaning up") && (1..4).none { pill("Cleaning up, $it of 4") } }
+                val cleaned = page().editor.text.toString()
+                assertFalse("All parts are cleaned: $cleaned", cleaned.contains("buyed"))
+                assertEquals(written.count { it == '\n' }, cleaned.count { it == '\n' })
+                click("Undo")
+                expectText(scenario, written)
+            } finally {
+                straighten()
+            }
+        }
+    }
+
+    /** Downloads the cleanup model when it is missing. */
+    @Test fun aCleanupLeavesTheSameWordsInAnotherPlaceAlone() = withPrefs({ it.copy(pins = listOf(ToolbarItem.Presets)) }) {
+        enableKeyboard()
+        useCleanupModel()
+        val words = "i has went to the store yesterday and buyed three apple"
+        val written = "$words\n\n$words"
+        openEditor().use { scenario ->
+            scenario.onActivity { it.editor.setText(written); it.editor.setSelection(0, words.length) }
+            click("Clean Up Selected Text")
+            waitFor("the cleanup") { pill("Cleaning up") }
+            scenario.onActivity { it.editor.setSelection(words.length + 2, written.length) }
+            waitFor("the end", 120_000) { !pill("Cleaning up") }
+            expectText(scenario, written)
+        }
+    }
+
+    /** Downloads the cleanup model when it is missing. */
+    @Test fun aCancelAtAnyMomentEndsTheWorkOfTheModel() {
+        useCleanupModel()
+        val repository = app.repository
+        val written = List(12) { "i has went to the store yesterday and buyed three apple" }.joinToString("\n\n")
+        val before = repository.cleanupEnabled.value
+        fun ends(name: String, waitMs: Long, work: suspend () -> Unit) = runBlocking {
+            val job = launch(Dispatchers.Default) { work() }
+            delay(waitMs)
+            job.cancel()
+            val asked = SystemClock.elapsedRealtime()
+            job.join()
+            val took = SystemClock.elapsedRealtime() - asked
+            assertTrue("$name, cancelled after $waitMs ms, worked on for $took ms.", took < 10_000)
+        }
+        try {
+            runBlocking { repository.setCleanup(true) }
+            for (waitMs in listOf(0L, 5L, 50L, 3_000L)) {
+                ends("Selected text", waitMs) { repository.cleanSelection(written).collect {} }
+                ends("A dictation", waitMs) { repository.cleanup(written) }
+            }
+        } finally {
+            runBlocking { repository.setCleanup(before) }
+        }
+    }
+
     /** A turn gives the field a moment to come back. The microphone must not wait for it any longer. */
     @Test fun aFieldThatDoesNotComeBackClosesTheKeyboardForGood() {
         lateinit var keyboard: KeyboardViewModel
@@ -689,6 +765,12 @@ class KeyboardSmokeTest {
             GifSource.open = source
             instrumentation.runOnMainSync { manager.clearPrimaryClip() }
         }
+    }
+
+    private fun useCleanupModel() = runBlocking {
+        app.repository.initialize()
+        val chosen = app.repository.selectedCleanupModel.value
+        if (app.repository.models.value.none { it.id == chosen && it.status == ModelStatus.READY }) app.repository.download(chosen)
     }
 
     private fun useSpeechModel() = runBlocking {
@@ -945,12 +1027,8 @@ class KeyboardSmokeTest {
             scenario.onActivity { value = it.editor.text.toString() }
             return value
         }
-        runBlocking {
-            app.repository.initialize()
-            app.repository.setCleanup(false)
-            val chosen = app.repository.selectedCleanupModel.value
-            if (app.repository.models.value.none { it.id == chosen && it.status == ModelStatus.READY }) app.repository.download(chosen)
-        }
+        useCleanupModel()
+        runBlocking { app.repository.setCleanup(false) }
         try {
             openEditor().use { scenario ->
                 scenario.onActivity { it.editor.setText("Hello. $written"); it.editor.setSelection(7, 7 + written.length) }
@@ -971,7 +1049,7 @@ class KeyboardSmokeTest {
                 waitFor("the second part", 180_000) { pill("Cleaning up, 2 of 6") }
                 assertTrue("The first part is in its place already: ${text(scenario)}", text(scenario).let { !it.contains(first) && it.endsWith("\n\n$written") })
                 click("Cancel")
-                waitFor("how many parts stayed") { (2..5).any { find("Cleaned up. $it of 6 parts stayed as they were") != null } }
+                waitFor("how many parts stayed") { (1..5).any { find(barNotice(cleanedNotice(it, 6))!!) != null } }
                 assertTrue("Finished parts stay, and the others keep their words: ${text(scenario)}", text(scenario).let { !it.contains(first) && it.endsWith("\n\n$written") })
                 click("Undo")
                 expectText(scenario, all)
@@ -1119,12 +1197,12 @@ class KeyboardSmokeTest {
         return found
     }
 
-    private fun reveal(label: String): AccessibilityNodeInfo {
+    private fun reveal(label: String, enabled: Boolean = true): AccessibilityNodeInfo {
         var result: AccessibilityNodeInfo? = null
         var attempts = 0
         waitFor("visible keyboard action $label") {
             val node = find(label)
-            if (node != null && node.isVisibleToUser && node.isEnabled) {
+            if (node != null && node.isVisibleToUser && node.isEnabled == enabled) {
                 result = node
                 true
             } else {

@@ -22,8 +22,26 @@ class Utterance(val text: String, val voice: String?, val language: String, val 
 
 /** What [HushpenSpeechService] answers and does. Android asks on several threads at once. */
 class SpeechEngine(private val data: SpeechEngineData) {
-    @Volatile var language = arrayOf("eng", "", "")
-        private set
+    @Volatile private var chosen = arrayOf("eng", "", "")
+
+    /** What an app asked for before the voices were known. */
+    @Volatile private var early: Array<String>? = null
+
+    /** An early language counts until the voices are known, and after that only when there is a voice for it. */
+    val language: Array<String>
+        get() {
+            val asked = early ?: return chosen
+            val voices = data.knownVoices ?: return asked
+            choose(asked[0], asked[1], voices)
+            return chosen
+        }
+
+    private fun choose(lang: String, country: String, voices: SystemVoices): Int {
+        early = null
+        val support = voices.support(lang, country)
+        if (support >= TextToSpeech.LANG_AVAILABLE) chosen = arrayOf(lang, if (support == TextToSpeech.LANG_AVAILABLE) "" else country, "")
+        return support
+    }
 
     /** True while [speak] works, so a late stop never ends what the app itself reads. */
     @Volatile private var working = false
@@ -43,10 +61,10 @@ class SpeechEngine(private val data: SpeechEngineData) {
     /** One of the answers of [TextToSpeech.isLanguageAvailable]. [mayWait] is false on the main thread. */
     fun load(lang: String, country: String, mayWait: Boolean): Int {
         val voices = data.knownVoices ?: if (mayWait) voices() else null
-        val support = voices?.support(lang, country)
+        if (voices != null) return choose(lang, country, voices)
         // While Android creates the service nothing is known yet. It keeps the language and does not look at the answer.
-        if (support == null || support >= TextToSpeech.LANG_AVAILABLE) language = arrayOf(lang, if (support == TextToSpeech.LANG_AVAILABLE) "" else country, "")
-        return support ?: TextToSpeech.LANG_MISSING_DATA
+        early = arrayOf(lang, country, "")
+        return TextToSpeech.LANG_MISSING_DATA
     }
 
     fun stop() {

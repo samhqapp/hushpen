@@ -163,8 +163,9 @@ impl SystemCleanup {
         let local = lock(&self.local).clone();
         let _loaded = local.as_deref().map(LocalCleanup::stay_loaded);
         let local = local.as_deref().map(|local| (local, local.watch()));
+        let watch = self.cancels.watch();
         clean_pieces(&raw, &options, |piece| {
-            self.run(piece.to_owned(), CLEANUP_TIMEOUT, &tuned, local)
+            self.run(piece.to_owned(), CLEANUP_TIMEOUT, &tuned, watch, local)
         })
     }
 
@@ -185,14 +186,14 @@ impl SystemCleanup {
         let watch = self.cancels.watch();
         clean_parts(
             &raw,
-            |piece| self.run(piece.to_owned(), CLEANUP_TIMEOUT, &tuned, local),
+            |piece| self.run(piece.to_owned(), CLEANUP_TIMEOUT, &tuned, watch, local),
             || watch.cancelled() || local.is_some_and(|(_, watch)| watch.cancelled()),
             parts.as_ref(),
         )
     }
 
-    /// Ends [`SystemCleanup::clean_parts`] after the part that runs now, and in the middle of it when
-    /// the model of the app does the work.
+    /// Ends the cleanup or edit that runs now, with the outcome `timeout`. Nothing can stop the model
+    /// of the system itself: its answer is then dropped.
     pub fn cancel(&self) {
         self.cancels.cancel();
         if let Some(local) = lock(&self.local).as_ref() {
@@ -203,7 +204,7 @@ impl SystemCleanup {
     pub fn rewrite(&self, text: String, instruction: String) -> Result<CleanupResult, MobileError> {
         check_edit(&text, &instruction)?;
         let user = llm_prompt::command_user(&instruction, &text);
-        let answer = self.invoke(CLEANUP_TIMEOUT, move |system| {
+        let answer = self.invoke(CLEANUP_TIMEOUT, self.cancels.watch(), move |system| {
             system
                 .available()
                 .then(|| system.cleanup(user, COMMAND_SYSTEM.to_owned()))
@@ -224,8 +225,11 @@ impl SystemCleanup {
     }
 
     pub fn available(&self) -> bool {
-        self.invoke(Duration::from_secs(2), |system| system.available())
-            .unwrap_or(false)
+        // No cancel counts here: this only asks.
+        self.invoke(Duration::from_secs(2), Cancels::new().watch(), |system| {
+            system.available()
+        })
+        .unwrap_or(false)
     }
 }
 
@@ -236,6 +240,7 @@ impl SystemCleanup {
             rule_text(&raw)?,
             timeout,
             &Tuned::built_in(Profile::General),
+            self.cancels.watch(),
             local.as_deref().map(|local| (local, local.watch())),
         )
     }
@@ -245,6 +250,7 @@ impl SystemCleanup {
         rule: String,
         timeout: Duration,
         tuned: &Tuned,
+        watch: Watch<'_>,
         local: Option<(&LocalCleanup, Watch<'_>)>,
     ) -> Result<CleanupResult, MobileError> {
         if rule.len() > 1024 * 1024 {
@@ -253,7 +259,7 @@ impl SystemCleanup {
         let instructions = tuned.prompt.clone();
         let input = rule.clone();
         Ok(
-            match self.invoke(timeout, move |system| {
+            match self.invoke(timeout, watch, move |system| {
                 system
                     .available()
                     .then(|| system.cleanup(input, instructions))
@@ -275,6 +281,7 @@ impl SystemCleanup {
     fn invoke<T: Send + 'static>(
         &self,
         timeout: Duration,
+        watch: Watch<'_>,
         call: impl FnOnce(Arc<dyn SystemLlm>) -> T + Send + 'static,
     ) -> Result<T, Outcome> {
         if self
@@ -299,10 +306,13 @@ impl SystemCleanup {
         {
             return Err(Outcome::Error);
         }
-        receiver.recv_timeout(timeout).map_err(|error| match error {
-            RecvTimeoutError::Disconnected => Outcome::Error,
-            RecvTimeoutError::Timeout => Outcome::Timeout,
-        })
+        watch
+            .wait(timeout, |time| match receiver.recv_timeout(time) {
+                Ok(output) => Some(Ok(output)),
+                Err(RecvTimeoutError::Disconnected) => Some(Err(Outcome::Error)),
+                Err(RecvTimeoutError::Timeout) => None,
+            })
+            .unwrap_or(Err(Outcome::Timeout))
     }
 }
 
@@ -583,6 +593,34 @@ mod tests {
         }
         assert!(!cleanup.busy.load(Ordering::Acquire));
         assert_eq!(cleanup.clean("hello there".into()).unwrap().outcome, "used");
+    }
+
+    #[test]
+    fn a_cancel_does_not_wait_for_the_answer_of_the_system_model() {
+        struct Slow;
+        impl SystemLlm for Slow {
+            fn available(&self) -> bool {
+                true
+            }
+            fn cleanup(&self, text: String, _: String) -> Result<String, MobileError> {
+                std::thread::sleep(Duration::from_secs(3));
+                Ok(text)
+            }
+        }
+        let cleanup = SystemCleanup::new(Arc::new(Slow));
+        let options = CleanupOptions {
+            rules: true,
+            spoken_punctuation: false,
+            profile: "general".into(),
+            selected_text: false,
+        };
+        let running = Arc::clone(&cleanup);
+        let job = std::thread::spawn(move || running.clean_with("hello there".into(), options));
+        std::thread::sleep(Duration::from_millis(200));
+        let asked = std::time::Instant::now();
+        cleanup.cancel();
+        assert_eq!(job.join().unwrap().unwrap().outcome, "timeout");
+        assert!(asked.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

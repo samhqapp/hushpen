@@ -177,6 +177,16 @@
   up to 5 seconds of sound until the phone has time for it.
 - On phones, the next dictation, cleanup, or read aloud starts right after you
   stop the one before. It could wait up to **30 seconds**.
+- Cancel really stops a text cleanup on phones, also in its first moment, while
+  the model loads, and with the phone's own model. Before, the model could work on
+  or stay in memory.
+- The Android keyboard asks you to download a cleanup model only when there is
+  none. When the model is busy or needs more free memory, it says that.
+- When an online model cannot clean up the text you selected, the Android keyboard
+  says why, such as a refused API key or a wrong address.
+- Turning the phone while the Android keyboard cleans up selected text no longer
+  ends the cleanup, and the same words in another place are never changed.
+- Stop works at once when Read Aloud has just started on a phone.
 - On phones, speech that is being turned into text is no longer lost when the
   phone pauses Hushpen in the background.
 - A failed download on a phone says why in plain words, such as too little free
