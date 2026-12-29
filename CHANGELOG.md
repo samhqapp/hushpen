@@ -146,6 +146,8 @@
 
 ### Fixed
 
+- AI cleanup works on long dictations on phones. A text over about 1500
+  characters did not fit the cleanup model and got only the basic rules.
 - Every key vibrates on Android phones. On Android 13 and later that includes
   phones with touch vibration off in Android Settings.
 - Fast typing on Android no longer writes a second capital, as in "THe".

@@ -1,3 +1,4 @@
+use crate::clean_pieces::clean_pieces;
 use crate::system_llm::{check_edit, edit_max_tokens, edited, result, tuned};
 use crate::{CleanupOptions, CleanupResult, MobileError, Transcript};
 use hushpen_core::cleanup::{guard, outcome::Outcome};
@@ -136,31 +137,31 @@ pub fn online_cleanup(
     keep: Vec<String>,
 ) -> Result<CleanupResult, MobileError> {
     let tuned = tuned(&options, prompt)?;
-    let rule = options.rule_text(&raw)?;
-    if rule.is_empty() {
-        return Ok(result(rule, Outcome::Off));
-    }
-    let Ok(call) = open(&endpoint, CHAT_TIMEOUT) else {
-        return Ok(result(rule, Outcome::Unavailable));
-    };
     let system = cleanup_prompt(llm_prompt::Target::Endpoint, &tuned, &keep).system();
-    let tokens =
-        u32::try_from((rule.chars().count() * 3 / 2 + 40).clamp(64, 2048) / 2).unwrap_or(1024);
-    let reply = call.chat(
-        &endpoint.model,
-        &system,
-        &endpoint::transcript_user(&rule),
-        tokens.max(32),
-    );
-    Ok(match reply {
-        Ok(output) => match guard::check_keeping(&rule, &output, &keep) {
-            Ok(text) => result(text, Outcome::Used),
-            Err(_) => result(rule, Outcome::GuardRejected),
-        },
-        Err(MobileError::Failed { detail }) if detail.contains("in time") => {
-            result(rule, Outcome::Timeout)
-        }
-        Err(_) => result(rule, Outcome::Error),
+    clean_pieces(&raw, &options, |piece| {
+        let rule = piece.to_owned();
+        let Ok(call) = open(&endpoint, CHAT_TIMEOUT) else {
+            return Ok(result(rule, Outcome::Unavailable));
+        };
+        let tokens =
+            u32::try_from((rule.chars().count() * 3 / 2 + 40).clamp(64, 2048) / 2).unwrap_or(1024);
+        let reply = call.chat(
+            &endpoint.model,
+            &system,
+            &endpoint::transcript_user(&rule),
+            tokens.max(32),
+        );
+        let keep = hushpen_core::dictionary::keep_in(&rule, &keep);
+        Ok(match reply {
+            Ok(output) => match guard::check_keeping(&rule, &output, &keep) {
+                Ok(text) => result(text, Outcome::Used),
+                Err(_) => result(rule, Outcome::GuardRejected),
+            },
+            Err(MobileError::Failed { detail }) if detail.contains("in time") => {
+                result(rule, Outcome::Timeout)
+            }
+            Err(_) => result(rule, Outcome::Error),
+        })
     })
 }
 
@@ -353,6 +354,7 @@ mod tests {
             rules: true,
             spoken_punctuation: true,
             profile: "general".into(),
+            selected_text: false,
         }
     }
 

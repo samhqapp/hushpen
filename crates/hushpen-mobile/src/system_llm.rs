@@ -1,3 +1,4 @@
+use crate::clean_pieces::clean_pieces;
 use crate::{LocalCleanup, MobileError, lock};
 use hushpen_core::cleanup::{self, guard, outcome::Outcome};
 use hushpen_core::llm_prompt::{self, COMMAND_SYSTEM, Profile, Tuned, valid_prompt};
@@ -26,6 +27,11 @@ pub struct CleanupOptions {
     pub rules: bool,
     pub spoken_punctuation: bool,
     pub profile: String,
+    /// A person selected this text to clean it. Only a model changes it, never the rules. Its line
+    /// breaks and the space around it stay, and it comes back unchanged with every outcome but
+    /// `used`. Without a model the outcome is `unavailable`.
+    #[uniffi(default = false)]
+    pub selected_text: bool,
 }
 
 impl CleanupOptions {
@@ -129,7 +135,11 @@ impl SystemCleanup {
         prompt: String,
     ) -> Result<CleanupResult, MobileError> {
         let tuned = tuned(&options, prompt)?;
-        self.run(options.rule_text(&raw)?, CLEANUP_TIMEOUT, &tuned)
+        let local = lock(&self.local).clone();
+        let _loaded = local.as_deref().map(LocalCleanup::stay_loaded);
+        clean_pieces(&raw, &options, |piece| {
+            self.run(piece.to_owned(), CLEANUP_TIMEOUT, &tuned)
+        })
     }
 
     pub fn rewrite(&self, text: String, instruction: String) -> Result<CleanupResult, MobileError> {
@@ -258,6 +268,9 @@ pub fn clean_text_with(
         Some(system) => system.clean_with(raw, options),
         None => {
             options.profile()?;
+            if options.selected_text {
+                return Ok(result(raw, Outcome::Unavailable));
+            }
             Ok(result(options.rule_text(&raw)?, Outcome::Off))
         }
     }
@@ -383,6 +396,7 @@ mod tests {
             rules,
             spoken_punctuation,
             profile: profile.into(),
+            selected_text: false,
         };
         let raw = " um hello comma there ";
         let text = |options| clean_text_with(raw.into(), None, options).unwrap().text;
@@ -479,6 +493,7 @@ mod tests {
             rules: true,
             spoken_punctuation: true,
             profile: "email".into(),
+            selected_text: false,
         };
         for prompt in [
             "Write like a pirate.".to_owned(),
