@@ -27,6 +27,7 @@ pub const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(50);
 const REPORT_EVERY: Duration = Duration::from_millis(100);
 const CHUNK: usize = 64 * 1024;
+const REDIRECT_TEXT: u64 = 64 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct Spec {
@@ -384,7 +385,18 @@ impl Downloader {
             std::thread::Builder::new()
                 .name("download-headers".into())
                 .spawn(move || {
-                    let _ = send.send(fetcher.get(&url, range));
+                    let mut reply = fetcher.get(&url, range);
+                    // Reading short redirects lets the next request reuse the connection.
+                    // Keep this in the cancellable wait in case the redirect itself stalls.
+                    if let Ok(response) = &mut reply
+                        && matches!(response.status, 301 | 302 | 303 | 307 | 308)
+                    {
+                        let _ = std::io::copy(
+                            &mut response.body.by_ref().take(REDIRECT_TEXT),
+                            &mut std::io::sink(),
+                        );
+                    }
+                    let _ = send.send(reply);
                 })
                 .map_err(|error| Failure::failed(error.to_string()))?;
             let response = loop {
@@ -421,7 +433,6 @@ impl Downloader {
                             format!("more than {MAX_REDIRECTS} redirects"),
                         )));
                     }
-                    // Do not wait on the redirect body. Only its location is needed.
                     let target = response
                         .location
                         .as_deref()
