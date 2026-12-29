@@ -31,8 +31,8 @@ struct HomeScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 // Without a speech model, a message about models says why. With one, it belongs to the Models page.
-                // That the settings were reset has to show in any case.
-                if !models.speechReady || runtime.repository.settingsDamaged { notice(models.notice) { models.notice = "" } }
+                // That the settings were reset or the speech model changed has to show in any case.
+                if !models.speechReady || runtime.repository.settingsDamaged || runtime.repository.speechMoved { notice(models.notice) { models.notice = "" } }
                 notice(history.notice) { history.notice = "" }
                 notice(runtime.notes.notice) { runtime.notes.notice = "" }
                 if !onboarding.setupDone || !models.speechReady { setup }

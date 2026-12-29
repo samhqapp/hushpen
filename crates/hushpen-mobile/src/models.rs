@@ -61,6 +61,8 @@ pub struct StoredModel {
     pub name: String,
     pub bytes: u64,
     pub modified_ms: i64,
+    /// The phone apps no longer offer this model. Its file only takes space.
+    pub retired: bool,
 }
 
 #[uniffi::export(with_foreign)]
@@ -271,9 +273,38 @@ impl ModelRepository {
         self.verify_entry(entry)
     }
 
+    /// The speech model to use for the saved choice `current`. A choice this phone no longer
+    /// offers moves to the recommended model or another downloaded one. Empty means that the
+    /// person has to choose a model.
+    pub fn usable_speech(&self, current: String) -> String {
+        let models = self.models();
+        let speech = models
+            .iter()
+            .filter(|model| model.kind == ModelKind::Speech);
+        if current.is_empty() || speech.clone().any(|model| model.id == current) {
+            return current;
+        }
+        let ready: Vec<_> = speech
+            .filter(|model| model.status == ModelStatus::Ready)
+            .collect();
+        ready
+            .iter()
+            .find(|model| model.recommended)
+            .or_else(|| {
+                ready
+                    .iter()
+                    .find(|model| model.id == catalog::PHONE_SPEECH_FALLBACK)
+            })
+            .or(ready.last())
+            .map(|model| model.id.clone())
+            .unwrap_or_default()
+    }
+
+    /// Every downloaded model, also one that the phone apps no longer offer.
     pub fn stored(&self) -> Vec<StoredModel> {
         catalog::phone_models(self.physical_memory_bytes)
             .into_iter()
+            .chain(retired())
             .filter_map(|entry| {
                 let file = std::fs::metadata(self.path(entry)).ok()?;
                 Some(StoredModel {
@@ -285,13 +316,16 @@ impl ModelRepository {
                         .ok()
                         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
                         .map_or(0, |age| i64::try_from(age.as_millis()).unwrap_or(i64::MAX)),
+                    retired: catalog::PHONE_RETIRED_SPEECH.contains(&entry.id.as_str()),
                 })
             })
             .collect()
     }
 
     pub fn delete(&self, id: String) -> Result<(), MobileError> {
-        let entry = self.model(&id)?;
+        let entry = retired()
+            .find(|entry| entry.id == id)
+            .map_or_else(|| self.model(&id), Ok)?;
         let _busy = self.begin()?;
         model_files::remove(&self.path(entry)).map_err(MobileError::failed)
     }
@@ -404,6 +438,12 @@ fn verify_file(
     }
 }
 
+fn retired() -> impl Iterator<Item = &'static ModelEntry> {
+    catalog::PHONE_RETIRED_SPEECH
+        .into_iter()
+        .filter_map(|id| catalog::embedded().whisper(id))
+}
+
 pub(crate) fn phone_model(id: &str) -> Result<&'static ModelEntry, MobileError> {
     catalog::phone_models(u64::MAX)
         .into_iter()
@@ -458,10 +498,11 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().to_string_lossy().into_owned();
         let repository = ModelRepository::with_memory(root.clone(), 6_000_000_000).unwrap();
+        assert!(repository.model(catalog::SPEECH_TURBO).is_err());
         assert!(
-            repository.models().iter().any(|model| {
-                model.id == catalog::SPEECH_TURBO && model.kind == ModelKind::Speech
-            })
+            repository
+                .download(catalog::SPEECH_TURBO.into(), None)
+                .is_err()
         );
         let cleanup = repository.model(catalog::LLM_CLEANUP).unwrap();
         assert_eq!(
@@ -495,7 +536,6 @@ mod tests {
                     "small-q5_1",
                     "parakeet-v3-q4_k",
                     "cohere-transcribe-2-nano-q8_0",
-                    "large-v3-turbo-q5_0",
                     "nemotron-labs-unified-asr-0.6b-q8_0",
                     "system",
                     "s1-mini"
@@ -631,6 +671,49 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_retired_model_moves_the_choice_and_stays_until_it_is_deleted() {
+        let directory = tempfile::tempdir().unwrap();
+        let repository =
+            ModelRepository::with_memory(directory.path().to_string_lossy().into(), 6_000_000_000)
+                .unwrap();
+        let turbo = || catalog::SPEECH_TURBO.to_owned();
+        // A sparse file of the right size with the stamp of a finished check.
+        let put = |id: &str| {
+            let entry = catalog::embedded().whisper(id).unwrap();
+            let path = repository.path(entry);
+            let file = std::fs::File::create(&path).unwrap();
+            file.set_len(entry.files[0].bytes).unwrap();
+            model_files::write_stamp(&path, &entry.files[0].sha256).unwrap();
+            path
+        };
+        let path = put(catalog::SPEECH_TURBO);
+        assert_eq!(repository.usable_speech(String::new()), "");
+        assert_eq!(repository.usable_speech(turbo()), "", "nothing is ready");
+        assert_eq!(repository.usable_speech("base-q5_1".into()), "base-q5_1");
+        put("base-q5_1");
+        assert_eq!(repository.usable_speech(turbo()), "base-q5_1");
+        put(catalog::PHONE_SPEECH_FALLBACK);
+        assert_eq!(
+            repository.usable_speech(turbo()),
+            catalog::PHONE_SPEECH_FALLBACK
+        );
+        put(catalog::PHONE_SPEECH_DEFAULT);
+        assert_eq!(
+            repository.usable_speech(turbo()),
+            catalog::PHONE_SPEECH_DEFAULT
+        );
+
+        let stored = repository.stored();
+        let retired: Vec<_> = stored.iter().filter(|model| model.retired).collect();
+        assert_eq!((stored.len(), retired.len()), (4, 1));
+        assert_eq!(retired[0].id, catalog::SPEECH_TURBO);
+        assert!(path.exists());
+        repository.delete(turbo()).unwrap();
+        assert!(!path.exists() && !model_files::stamp_path(&path).exists());
+        assert!(repository.stored().iter().all(|model| !model.retired));
     }
 
     #[test]

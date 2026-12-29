@@ -41,7 +41,7 @@ final class AppTests: XCTestCase {
     func testPhoneRepositoryUsesRustCatalog() async {
         let state = await repository.snapshot()
         XCTAssertTrue(state.models.contains { $0.id == "small-q5_1" && $0.kind == .speech })
-        XCTAssertEqual(state.models.contains { $0.id == "large-v3-turbo-q5_0" }, ProcessInfo.processInfo.physicalMemory >= 6_000_000_000)
+        XCTAssertFalse(state.models.contains { $0.id == "large-v3-turbo-q5_0" }, "too slow to load on a phone")
         XCTAssertEqual(state.models.filter { $0.kind == .systemCleanup }.count, 1)
         XCTAssertFalse(state.cleanupEnabled)
         XCTAssertFalse(state.systemAvailable)
@@ -397,6 +397,21 @@ final class AppTests: XCTestCase {
             XCTAssertEqual(phone.selectedModel, "")
             let kept = try FileManager.default.contentsOfDirectory(at: config, includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasPrefix("phone-damaged-") }
             XCTAssertEqual(try kept.map { try Data(contentsOf: $0) }, [damaged], "nothing is deleted")
+        }
+    }
+
+    func testARetiredSpeechModelMovesTheChoiceOnceAndSaysSo() async throws {
+        let root = folder.appendingPathComponent("retired-speech", isDirectory: true)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("config"), withIntermediateDirectories: true)
+        try Data("{\"speechModel\":\"large-v3-turbo-q5_0\",\"cleanup\":false,\"cleanupModel\":\"s1-mini\"}".utf8).write(to: root.appendingPathComponent("config/phone.json"))
+        for first in [true, false] {
+            let phone = try await Task.detached { try PhoneRepository(data: root) }.value
+            defer { phone.engine.shutdown(); phone.localCleanup.shutdown() }
+            XCTAssertEqual(phone.speechMoved, first, "the message shows once")
+            XCTAssertEqual(phone.selectedModel, "", "nothing else is downloaded")
+            let models = ModelsModel(repository: phone)
+            XCTAssertEqual(models.notice.contains("Choose another one in Models."), first)
+            XCTAssertFalse(models.notice.contains("Storage"), "there is no file to delete")
         }
     }
 

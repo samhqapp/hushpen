@@ -9,6 +9,8 @@ struct PhoneSnapshot: Sendable {
     let cleanupEnabled: Bool
     let systemAvailable: Bool
     let details: [String: ModelDetails]
+    /// Downloaded models that Hushpen no longer offers on a phone. They only take space.
+    let retired: [StoredModel]
 }
 
 final class PhoneRepository: @unchecked Sendable {
@@ -29,6 +31,8 @@ final class PhoneRepository: @unchecked Sendable {
     let data: URL
     /// The settings could not be read at this start. The file was kept under another name, and the defaults are in use.
     let settingsDamaged: Bool
+    /// The chosen speech model is no longer offered, and this start moved the choice.
+    let speechMoved: Bool
     private let settingsURL: URL
     private var settings: PhoneSettings
     private let lock = NSLock()
@@ -66,6 +70,9 @@ final class PhoneRepository: @unchecked Sendable {
         values.isExcludedFromBackup = true
         try privateData.setResourceValues(values)
         catalog = try ModelRepository.withMemory(data: data.path, physicalMemoryBytes: physicalMemory)
+        let speechModel = catalog.usableSpeech(current: settings.speechModel)
+        speechMoved = speechModel != settings.speechModel
+        settings.speechModel = speechModel
         let cleanupModels = catalog.models().filter { $0.kind == .cleanup }
         let savedCleanup = settings.cleanupModel
         settings.cleanupModel = cleanupModels.contains { $0.id == savedCleanup }
@@ -84,6 +91,8 @@ final class PhoneRepository: @unchecked Sendable {
         remote = try RemoteClient(dataDir: data.path)
         builtInPresets = cleanupProfiles().map { Preset(id: $0.key, name: $0.label, prompt: $0.prompt) }
         editSystem = SystemCleanup(system: editNative)
+        // A choice that could not be saved moves again at the next start.
+        if speechMoved { try? save(settings) }
     }
 
     /// Dictation text is private. A dictation can finish while the phone is locked (the app keeps recording in the
@@ -292,7 +301,8 @@ final class PhoneRepository: @unchecked Sendable {
                 cleanupEnabled: nativeSystem.enabled, systemAvailable: system.available(),
                 details: Swift.Dictionary(uniqueKeysWithValues: models.compactMap { model in // The core has a Dictionary too.
                     catalog.details(id: model.id).map { (model.id, $0) }
-                })
+                }),
+                retired: catalog.stored().filter(\.retired)
             )
         }.value
     }

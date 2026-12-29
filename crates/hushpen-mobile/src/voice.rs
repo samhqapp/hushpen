@@ -48,6 +48,10 @@ pub struct VoiceModel {
 pub struct VoiceChoice {
     pub id: String,
     pub name: String,
+    /// The BCP 47 code of the language it speaks, such as `en-GB`. The system's own voice lists
+    /// ask for it.
+    #[uniffi(default = "")]
+    pub language: String,
 }
 
 /// A recording that a voice can be made from. Its file is 24 kHz; the speech engine takes only
@@ -166,6 +170,7 @@ impl Speaker {
             .map(|code| VoiceChoice {
                 id: (*code).to_owned(),
                 name: language_name(code),
+                language: (*code).to_owned(),
             })
             .collect()
     }
@@ -272,6 +277,7 @@ impl Speaker {
                 .map(|voice| VoiceChoice {
                     id: voice.id.to_owned(),
                     name: voice.name(),
+                    language: voice.language().to_owned(),
                 })
                 .collect(),
             Some(TtsEngine::Phonon) => phonon::VOICES
@@ -279,14 +285,20 @@ impl Speaker {
                 .map(|voice| VoiceChoice {
                     id: voice.id.to_owned(),
                     name: format!("{} ({})", voice.name, voice.group),
+                    language: voice.language().to_owned(),
                 })
                 .collect(),
             // The person's own voices come first. Japanese needs its dictionary.
             Some(TtsEngine::NeuTts) => {
                 let japanese = entry(neutts::JAPANESE_ID).is_ok_and(|entry| self.ready(entry));
-                let own = self.cloned_voices().into_iter().map(|voice| VoiceChoice {
-                    name: format!("{} ({}, yours)", voice.name, voice.language),
+                let own = self.library().list().into_iter().map(|voice| VoiceChoice {
+                    name: format!(
+                        "{} ({}, yours)",
+                        voice.name,
+                        language_name(&voice.reference.language)
+                    ),
                     id: voice.id,
+                    language: voice.reference.language,
                 });
                 let others = neutts::VOICES
                     .iter()
@@ -294,6 +306,7 @@ impl Speaker {
                     .map(|voice| VoiceChoice {
                         id: voice.id.to_owned(),
                         name: format!("{} ({})", voice.name, voice.group),
+                        language: voice.language.to_owned(),
                     });
                 own.chain(others).collect()
             }
@@ -760,6 +773,8 @@ mod tests {
         let speaker = Speaker::new(data.clone()).unwrap();
         let voices = speaker.voices(phonon::MODEL_ID.into());
         assert_eq!(voices.len(), phonon::VOICES.len());
+        assert!(voices.iter().any(|voice| voice.language == "en-GB"));
+        assert!(voices.iter().all(|voice| voice.language.starts_with("en-")));
         speaker.shutdown();
     }
 
@@ -799,6 +814,8 @@ mod tests {
         let voices = speaker.voices(model());
         assert_eq!(voices[0].name, "Me (English, yours)");
         assert_eq!(voices[0].id, id);
+        assert_eq!(voices[0].language, "en");
+        assert!(voices.iter().all(|voice| !voice.language.is_empty()));
         assert!(
             voices.iter().all(|voice| voice.id != "haruka"),
             "no dictionary"
