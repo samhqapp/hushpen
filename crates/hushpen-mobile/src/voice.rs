@@ -411,11 +411,16 @@ impl Speaker {
             .speaking
             .try_lock()
             .map_err(|_| MobileError::failed("Read aloud is already speaking."))?;
-        self.stop.store(false, Ordering::Release);
+        if self.stop.load(Ordering::Acquire) {
+            return Ok(());
+        }
         if !self.ready(entry) {
             return Err(MobileError::failed("Download this voice first."));
         }
         self.load(entry)?;
+        if self.stop.load(Ordering::Acquire) {
+            return Ok(());
+        }
         // A voice kept from another model falls back to the default voice of this one.
         let voices = self.voices(model_id);
         let voice = voice
@@ -428,6 +433,11 @@ impl Speaker {
                 _ => id,
             });
         self.play(text, voice.as_deref(), speed.clamp(0.5, 2.0), &*sink)
+    }
+
+    /// Reset only while the caller owns playback, before publishing its stop callback.
+    pub fn prepare_playback(&self) {
+        self.stop.store(false, Ordering::Release);
     }
 
     pub fn stop(&self) {
@@ -750,7 +760,7 @@ mod tests {
             speaker.stop();
             playing.join().unwrap().unwrap();
         });
-        speaker.stop.store(false, Ordering::Release);
+        speaker.prepare_playback();
         speaker.play("Hello.", None, 1.0, &Silent).unwrap();
         assert_eq!(*lock(&said), ["deaf", "Hello."]);
         assert_eq!(speaker.client.status().restarts, 0);
@@ -847,6 +857,18 @@ mod tests {
             speaker.voices(kokoro::MODEL_ID.into()).len(),
             kokoro::VOICES.len()
         );
+        speaker.stop();
+        speaker
+            .speak(
+                kokoro::MODEL_ID.into(),
+                "Stopped.".into(),
+                None,
+                1.0,
+                Arc::new(Silent),
+            )
+            .unwrap();
+        assert!(speaker.stop.load(Ordering::Acquire));
+        speaker.prepare_playback();
         let refused = speaker
             .speak(
                 kokoro::MODEL_ID.into(),

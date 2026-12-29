@@ -141,6 +141,7 @@ impl<M: FnMut(&str) -> Result<CleanupResult, MobileError>> Run<M> {
             }
         }
         let mut kept = false;
+        let rejected = !nested && lines.len() > 1;
         for &line in lines {
             if lines.len() == 1 || line.split_whitespace().count() >= LINE_WORDS {
                 let (cleaned, used) = self.part(line)?;
@@ -149,8 +150,15 @@ impl<M: FnMut(&str) -> Result<CleanupResult, MobileError>> Run<M> {
                     out.push(cleaned);
                     continue;
                 }
+                self.failed = Some(Outcome::GuardRejected.key().into());
+                self.stopped = true;
+                return Ok(false);
             }
             out.push(line.to_owned());
+        }
+        if rejected && !kept && !self.stopped {
+            self.failed = Some(Outcome::GuardRejected.key().into());
+            self.stopped = true;
         }
         Ok(kept)
     }
@@ -306,7 +314,19 @@ mod tests {
         // The model joins the lines, and each of them is too short alone.
         let joined = |piece: &str| (piece.replace('\n', " "), Outcome::Used);
         let (text, outcome) = clean("thanks\nRavi", true, joined);
-        assert_eq!((text.as_str(), outcome.as_str()), ("thanks\nRavi", "off"));
+        assert_eq!(
+            (text.as_str(), outcome.as_str()),
+            ("thanks\nRavi", "guard_rejected")
+        );
+        for replacement in ["Hello\nthere", "Hello there"] {
+            let (text, outcome) = clean("- Hello there", true, |_| {
+                (replacement.into(), Outcome::Used)
+            });
+            assert_eq!(
+                (text.as_str(), outcome.as_str()),
+                ("- Hello there", "guard_rejected")
+            );
+        }
     }
 
     #[test]

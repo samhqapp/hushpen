@@ -66,6 +66,9 @@ class KeyboardPartsTest {
     @Test fun theRetryStaysWhileTheRecordingCanBeUsed() {
         val failed = KeyboardState(phase = "failed", retrySession = 7uL)
         assertEquals(Strip.Notice, strip(failed, passing = false, search = false))
+        val cleaned = failed.copy(notice = CLEANED)
+        assertEquals(Strip.Notice, strip(cleaned, passing = true, search = false))
+        assertEquals(Strip.Tools, strip(cleaned, passing = false, search = false))
         assertEquals(Strip.Tools, strip(failed.copy(retrySession = null), passing = false, search = false))
         assertEquals(Strip.Tools, strip(failed.copy(canDictate = false), passing = false, search = false))
     }

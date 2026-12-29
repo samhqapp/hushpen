@@ -32,6 +32,13 @@ const LOAD_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const SPEECH_TIMEOUT: Duration = Duration::from_secs(180);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(30);
 
+fn remote_timeout(detail: &str) -> LlmOutcome {
+    LlmOutcome::Failed(hushpen_engine::Failure::new(
+        hushpen_core::error::LLM_TIMEOUT,
+        detail,
+    ))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct RemoteDesktop {
     pub id: String,
@@ -395,7 +402,8 @@ impl RemoteClient {
                     Err(_) => result(rule, Outcome::GuardRejected),
                 },
                 Ok(LlmOutcome::Failed(failure)) => result(rule, piece_failure(&failure.code)),
-                Ok(LlmOutcome::Cancelled) | Err(_) => result(rule, Outcome::Unavailable),
+                Ok(LlmOutcome::Cancelled) => result(rule, Outcome::Timeout),
+                Err(_) => result(rule, Outcome::Unavailable),
             })
         })
     }
@@ -558,20 +566,26 @@ impl RemoteClient {
         let outcome = match watch.wait(LOAD_TIMEOUT, |time| load.wait_timeout(time)) {
             Some(Ok(_)) => {
                 let job = client.run(work);
-                watch
+                Ok(watch
                     .wait(CLEANUP_TIMEOUT, |time| job.wait_timeout(time))
-                    .ok_or_else(|| {
+                    .unwrap_or_else(|| {
                         job.cancel();
-                        MobileError::failed("The computer took too long.")
-                    })
+                        remote_timeout("The computer took too long.")
+                    }))
+            }
+            Some(Err(failure)) if failure.code == hushpen_core::error::LLM_TIMEOUT => {
+                Ok(LlmOutcome::Failed(failure))
             }
             Some(Err(failure)) => Err(MobileError::failed(format!(
                 "The computer could not load the AI model: {}",
                 failure.detail
             ))),
-            None => Err(MobileError::failed(
-                "The computer did not load the AI model in time.",
-            )),
+            None => {
+                client.abort_load();
+                Ok(remote_timeout(
+                    "The computer did not load the AI model in time.",
+                ))
+            }
         };
         client.shutdown();
         outcome
@@ -640,6 +654,14 @@ mod tests {
         assert!(problem.to_string().contains("cancelled"), "{problem}");
         assert!(lock(&client.speech).is_none());
         drop(peer);
+    }
+
+    #[test]
+    fn remote_deadlines_reach_the_keyboard_as_timeouts() {
+        let LlmOutcome::Failed(failure) = remote_timeout("deadline") else {
+            panic!("missing deadline")
+        };
+        assert_eq!(piece_failure(&failure.code), Outcome::Timeout);
     }
 
     #[test]

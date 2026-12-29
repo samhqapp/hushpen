@@ -84,6 +84,9 @@ impl LocalCleanup {
         options: CleanupOptions,
     ) -> Result<CleanupResult, MobileError> {
         let tuned = Tuned::built_in(options.profile()?);
+        if options.selected_text && !self.ready() {
+            return Ok(result(raw, Outcome::Unavailable));
+        }
         let _loaded = self.stay_loaded();
         let watch = self.watch();
         clean_pieces(&raw, &options, |piece| {
@@ -242,20 +245,22 @@ impl LocalCleanup {
         job: impl FnOnce(PromptFamily, &str) -> Option<LlmWork>,
     ) -> Result<CleanupResult, MobileError> {
         let Ok(_operation) = self.operation.try_lock() else {
-            return Ok(result(rule, Outcome::Unavailable));
+            return Ok(result(rule, Outcome::Error));
         };
         let Some(id) = lock(&self.model).clone() else {
             return Ok(result(rule, Outcome::Unavailable));
         };
         let entry = self.entry(&id)?;
         // A model that stayed loaded has its memory already.
-        let ready =
-            self.verified(entry) && (self.in_memory(entry) || self.wait_for_memory(&id, watch));
+        if !self.verified(entry) {
+            return Ok(result(rule, Outcome::Unavailable));
+        }
+        let ready = self.in_memory(entry) || self.wait_for_memory(&id, watch);
         if watch.cancelled() {
             return Ok(result(rule, Outcome::Timeout));
         }
         if !ready {
-            return Ok(result(rule, Outcome::Unavailable));
+            return Ok(result(rule, Outcome::Timeout));
         }
         let family = PromptFamily::from_model_name(&entry.files[0].file)
             .ok_or_else(|| MobileError::failed("unknown cleanup model family"))?;
@@ -272,11 +277,12 @@ impl LocalCleanup {
         };
         let load = self.client.load_model(spec);
         let loaded = watch.wait(LOAD_TIMEOUT, |time| load.wait_timeout(time));
-        if !matches!(loaded, Some(Ok(_))) {
+        if watch.cancelled() || !matches!(loaded, Some(Ok(_))) {
+            self.client.abort_load();
             self.unload();
             return Ok(result(
                 rule,
-                if loaded.is_none() {
+                if loaded.is_none() || watch.cancelled() {
                     Outcome::Timeout
                 } else {
                     Outcome::Error
@@ -426,6 +432,12 @@ mod tests {
         assert_eq!(outcome, "timeout");
         assert!(took < Duration::from_secs(2), "{took:?}");
         assert_eq!(jobs.load(Ordering::Acquire), 0);
+        assert!(
+            local
+                .client
+                .wait_for(Duration::from_secs(6), |status| status.model.is_none()
+                    && status.state.as_str() == "ready")
+        );
         local.shutdown();
     }
 

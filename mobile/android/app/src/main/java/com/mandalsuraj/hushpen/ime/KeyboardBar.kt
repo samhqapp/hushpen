@@ -98,7 +98,7 @@ internal fun strip(state: KeyboardState, passing: Boolean, search: Boolean): Str
     state.cleaning -> Strip.Working
     state.phase == "cancelled" -> Strip.Cancelled
     state.phase in FlowPhases -> Strip.Working
-    state.retrySession != null && state.canDictate -> Strip.Notice
+    state.retrySession != null && state.canDictate && state.notice != CLEANED -> Strip.Notice
     passing && (state.phase == "failed" || barNotice(state.notice) != null) -> Strip.Notice
     passing && state.phase == "done" -> Strip.Inserted
     search -> Strip.Search
@@ -181,7 +181,8 @@ internal fun BoardBar(
                             if (state.canUndo) RoundAction(board, "Undo", R.drawable.f7_arrow_uturn_left, Modifier.rise(1), board.actions.undo)
                         } else if (pageFor(state.notice) != null) {
                             RoundAction(board, "Open Hushpen", R.drawable.f7_arrow_up_right, Modifier.rise(1), board.actions.openApp)
-                        } else if (state.canDictate && state.retrySession != null) {
+                        }
+                        if (state.canDictate && state.retrySession != null) {
                             RoundAction(board, "Retry transcription", R.drawable.f7_arrow_counterclockwise, Modifier.rise(1)) {
                                 model.retry(state.retrySession)
                             }
@@ -405,13 +406,16 @@ private fun VoicePill(state: KeyboardState, micMode: MicMode, model: KeyModel, b
                 stateDescription = voiceState(state)
                 liveRegion = LiveRegionMode.Polite
                 role = Role.Button
-                if (state.phase == "listening") {
+                if (state.cleaning) {
+                    disabled()
+                } else if (state.phase == "listening") {
                     onClick(label = "Finish") { model.finish(); true }
                 } else if (canStart(state.phase)) {
                     onClick(label = "Talk") { model.toggle(); true }
                 }
             }
-            .pointerInput(model, board) {
+            .pointerInput(model, board, state.cleaning) {
+                if (state.cleaning) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
@@ -449,7 +453,7 @@ internal fun RowScope.VoiceKey(board: Board, model: KeyModel, state: KeyboardSta
         if (look.on) style.key else style.functionPressed,
         weight = weight,
         state = voiceState(state),
-        enabled = state.phase == "listening" || canStart(state.phase),
+        enabled = !state.cleaning && (state.phase == "listening" || canStart(state.phase)),
         onTap = if (state.phase == "listening") model::finish else model::toggle,
         track = { touch, id -> trackVoice(board, model, phase, mode, touch, id) },
     ) { pressed -> VoiceMark(look, pressed(), style, board.metrics.iconSize) }

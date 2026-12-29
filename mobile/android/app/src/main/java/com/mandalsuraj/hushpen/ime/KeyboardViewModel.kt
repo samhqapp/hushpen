@@ -143,7 +143,7 @@ class KeyboardViewModel(
     private var speech: Job? = null
     private var tidy: Job? = null
 
-    private class Take(val edit: String?) {
+    private class Take(val edit: String?, val offsets: Pair<Int, Int>?) {
         val started = SystemClock.elapsedRealtime()
         var stopped = 0L
         var raw = ""
@@ -228,9 +228,9 @@ class KeyboardViewModel(
             return
         }
         insert = null
+        wanted = false
         cancelCleaning()
         endGifs()
-        wanted = false
         warmer.clear()
         deadline?.cancel()
         deadline = null
@@ -266,7 +266,7 @@ class KeyboardViewModel(
         release?.cancel()
         release = null
         wanted = true
-        if (state.value.phase in BusyPhases) return
+        if (state.value.cleaning || state.value.phase in BusyPhases) return
         warmer.warm(repository.speechSource(), refusal())
     }
 
@@ -382,23 +382,27 @@ class KeyboardViewModel(
         val text = editor?.selectedText().orEmpty()
         if (text.isBlank()) return notice("Select text to clean up.")
         if (text.length > LONGEST_SELECTION) return notice("Select less text. The limit is 20,000 characters.")
+        val offsets = editor?.selectionOffsets()
+        warmer.clear()
         mutableState.value = state.value.copy(cleaning = true, notice = "")
         tidy = viewModelScope.launch {
             val result = try {
                 val cleaned = repository.cleanSelection(text)
+                closing?.join()
                 when {
                     cleaned == text -> "Nothing to clean up."
-                    editor?.replaceSelection(text, cleaned) == true -> CLEANED
+                    editor?.replaceSelection(text, offsets, cleaned) == true -> CLEANED
                     else -> SELECTION_CHANGED
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                error.message ?: "The cleanup failed, so the text was kept."
+                error.message?.removePrefix("detail=") ?: "The cleanup failed, so the text was kept."
             }
             tidy = null
             mutableState.value = state.value.copy(cleaning = false)
             notice(result)
+            if (inputOpen && wanted) warm()
         }
     }
 
@@ -407,8 +411,11 @@ class KeyboardViewModel(
         val running = tidy ?: return
         tidy = null
         running.cancel()
-        repository.cancelSelection()
         mutableState.value = state.value.copy(cleaning = false)
+        viewModelScope.launch {
+            running.join()
+            if (inputOpen && wanted && tidy == null) warm()
+        }
     }
 
     fun readAloud() {
@@ -576,7 +583,7 @@ class KeyboardViewModel(
                 if (owner !== machine) return
                 check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) { NO_MICROPHONE }
                 val selection = editor?.selectedText().orEmpty()
-                takes[effect.session] = Take(selection.ifEmpty { null })
+                takes[effect.session] = Take(selection.ifEmpty { null }, editor?.selectionOffsets())
                 mutablePartial.value = ""
                 mutableState.value = mutableState.value.copy(notice = "", canUndo = false, editing = selection.isNotEmpty())
                 folder.mkdirs()
@@ -662,7 +669,7 @@ class KeyboardViewModel(
                 val inserted = !effect.copy && when {
                     edit == null -> insert?.invoke(effect.text) == true
                     edit == effect.text -> true
-                    else -> editor?.replaceSelection(edit, effect.text) == true
+                    else -> editor?.replaceSelection(edit, takes[effect.session]?.offsets, effect.text) == true
                 }
                 if (!inserted && edit != null && owner === machine) notice(SELECTION_CHANGED)
                 events.send(owner to if (inserted) DictationEvent.Inserted(effect.session) else DictationEvent.InsertFailed(effect.session))

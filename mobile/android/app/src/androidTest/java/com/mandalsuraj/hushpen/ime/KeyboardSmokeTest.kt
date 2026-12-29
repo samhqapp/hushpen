@@ -957,6 +957,12 @@ class KeyboardSmokeTest {
                 click("Clean Up Selected Text")
                 waitFor("cleaned text", 180_000) {
                     assertFalse("The microphone must stay off.", pill("Listening"))
+                    for (node in nodes("Voice")) {
+                        if (AccessibilityNodeInfoCompat.wrap(node).stateDescription?.toString() == "Cleaning up") {
+                            assertFalse(node.isEnabled)
+                            assertFalse(node.isClickable)
+                        }
+                    }
                     text(scenario) != "Hello. $written"
                 }
                 assertTrue("Only the selected text changes: ${text(scenario)}", text(scenario).startsWith("Hello. ") && text(scenario).length > 30)

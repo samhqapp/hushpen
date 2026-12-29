@@ -161,12 +161,10 @@ fn cleanup(
     let tuned = tuned(&options, prompt)?;
     let system = cleanup_prompt(llm_prompt::Target::Endpoint, &tuned, &keep).system();
     // All pieces share one connection.
-    let call = open(&endpoint, CHAT_TIMEOUT).ok().map(Arc::new);
+    let call = Arc::new(open(&endpoint, CHAT_TIMEOUT)?);
     clean_pieces(&raw, &options, |piece| {
         let rule = piece.to_owned();
-        let Some(call) = call.clone() else {
-            return Ok(result(rule, Outcome::Unavailable));
-        };
+        let call = Arc::clone(&call);
         let tokens =
             u32::try_from((rule.chars().count() * 3 / 2 + 40).clamp(64, 2048) / 2).unwrap_or(1024);
         let (model, system) = (endpoint.model.clone(), system.clone());
@@ -186,7 +184,7 @@ fn cleanup(
             Err(MobileError::Failed { detail }) if detail.contains("in time") => {
                 result(rule, Outcome::Timeout)
             }
-            Err(_) => result(rule, Outcome::Error),
+            Err(error) => return Err(error),
         })
     })
 }
@@ -223,12 +221,16 @@ pub fn online_rewrite(
     instruction: String,
 ) -> Result<CleanupResult, MobileError> {
     check_edit(&text, &instruction)?;
-    let output = open(&endpoint, CHAT_TIMEOUT)?.chat(
-        &endpoint.model,
-        COMMAND_SYSTEM,
-        &llm_prompt::command_user(&instruction, &text),
-        edit_max_tokens(&text),
-    )?;
+    let watch = CANCELS.watch();
+    let call = open(&endpoint, CHAT_TIMEOUT)?;
+    let user = llm_prompt::command_user(&instruction, &text);
+    let limit = edit_max_tokens(&text);
+    let Some(output) = cancellable(watch, move || {
+        call.chat(&endpoint.model, COMMAND_SYSTEM, &user, limit)
+    }) else {
+        return Ok(result(text, Outcome::Timeout));
+    };
+    let output = output?;
     Ok(edited(text, &output))
 }
 
@@ -455,7 +457,7 @@ mod tests {
     }
 
     #[test]
-    fn cleanup_sends_the_prompt_and_keeps_rule_text_on_any_failure() {
+    fn cleanup_preserves_endpoint_errors_and_guards_the_answer() {
         let server = serve(200, chat("<transcript>Hello there, Zorvath!</transcript>"));
         let cleaned = online_cleanup(
             at(&server, "gpt-a"),
@@ -494,8 +496,20 @@ mod tests {
                 options(),
                 String::new(),
                 Vec::new(),
-            )
-            .unwrap();
+            );
+            if outcome == "error" {
+                let message = kept.unwrap_err().to_string();
+                assert!(
+                    message.contains(if code == 500 {
+                        "500"
+                    } else {
+                        "chat completion"
+                    }),
+                    "{message}"
+                );
+                continue;
+            }
+            let kept = kept.unwrap();
             assert_eq!(
                 (kept.text.as_str(), kept.outcome.as_str()),
                 ("Hello there.", outcome)
@@ -508,7 +522,7 @@ mod tests {
             String::new(),
             Vec::new(),
         );
-        assert_eq!(off.unwrap().outcome, "unavailable");
+        assert!(matches!(off, Err(MobileError::InvalidInput { .. })));
     }
 
     #[test]

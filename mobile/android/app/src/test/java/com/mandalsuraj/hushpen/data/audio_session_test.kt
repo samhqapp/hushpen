@@ -10,6 +10,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AudioSessionTest {
+    @Test fun aStopBetweenPublishingAndSpeakingIsKept() {
+        val session = PlaybackSession()
+        var stopped = true
+        session.play(stop = { stopped = true }, prepare = { stopped = false }) {
+            assertFalse(stopped)
+            session.stop()
+            assertTrue(stopped)
+        }
+    }
+
     @Test fun aSecondRequestCannotReplaceTheFirstStopAction() {
         val session = PlaybackSession()
         val started = CountDownLatch(1)

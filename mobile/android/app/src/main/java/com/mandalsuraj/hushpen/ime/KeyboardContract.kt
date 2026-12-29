@@ -179,7 +179,8 @@ data class KeyboardPrefs(
 
 interface KeyboardEditor {
     fun selectedText(): String
-    fun replaceSelection(original: String, text: String): Boolean
+    fun selectionOffsets(): Pair<Int, Int>
+    fun replaceSelection(original: String, offsets: Pair<Int, Int>?, text: String): Boolean
     fun paste(text: String): Boolean
     suspend fun pasteImage(file: File, mime: String): Boolean
 }
