@@ -53,6 +53,8 @@ ios_setup() {
 }
 
 bindings() {
+  # android_setup sets them for the NDK. The build for this computer fails with another CMake generator than before.
+  if windows; then unset CMAKE_GENERATOR C_INCLUDE_PATH; fi
   cargo build --locked -p hushpen-mobile --lib --features bindgen
   local library=$CARGO_TARGET_DIR/debug/libhushpen_mobile.so
   case "$(uname -s)" in
