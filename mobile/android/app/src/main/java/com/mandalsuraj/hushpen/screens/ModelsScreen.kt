@@ -17,6 +17,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -65,6 +66,9 @@ fun ModelsScreen(model: ModelsViewModel, settings: SettingsViewModel, beforeDown
     val download by model.download.collectAsStateWithLifecycle()
     val status by model.status.collectAsStateWithLifecycle()
     val notice by model.notice.collectAsStateWithLifecycle()
+    val moved by model.moved.collectAsStateWithLifecycle()
+    // It stays for this visit. Without a model it stays until one is there.
+    DisposableEffect(Unit) { onDispose { if (model.models.value.any { it.id == model.selectedModel.value && it.status == ModelStatus.READY }) model.seenMoved() } }
     val cleanup by settings.cleanupEnabled.collectAsStateWithLifecycle()
     val available by settings.systemAvailable.collectAsStateWithLifecycle()
     val failed by settings.notice.collectAsStateWithLifecycle()
@@ -77,7 +81,7 @@ fun ModelsScreen(model: ModelsViewModel, settings: SettingsViewModel, beforeDown
     val stored = catalog.filter { it.kind != ModelKind.SYSTEM_CLEANUP && it.status != ModelStatus.MISSING && it.id != download.modelId }
 
     ListScreen("Models", onBack, actions = { GlassButton(R.drawable.f7_arrow_clockwise, "Refresh") { model.refresh() } }) {
-        Notices(listOfNotNull(notice, failed))
+        Notices(listOfNotNull(moved, notice, failed))
         val side = LocalPageFrame.current.side
         Column(Modifier.padding(start = side, end = side, bottom = GroupGap), Arrangement.spacedBy(8.dp)) {
             Header("Speech to text")

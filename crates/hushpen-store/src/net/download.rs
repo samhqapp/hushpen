@@ -16,7 +16,7 @@ use hushpen_core::error::{
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, sync_channel};
 use std::time::{Duration, Instant};
@@ -27,6 +27,9 @@ pub const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(50);
 const REPORT_EVERY: Duration = Duration::from_millis(100);
 const CHUNK: usize = 64 * 1024;
+/// The most of a redirect's own text that is read. Read to its end, its connection serves the
+/// next request too.
+const REDIRECT_TEXT: u64 = 64 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct Spec {
@@ -197,7 +200,7 @@ impl Downloader {
         }
         if existing == spec.bytes {
             let mut hasher = Sha256::new();
-            if !hash_prefix(&spec.partial, existing, &mut hasher, cancel)? {
+            if !hash_prefix(spec, existing, &mut hasher, cancel, progress)? {
                 return Ok(Outcome::Cancelled);
             }
             return finish(spec, hasher, progress, self.stamps()).map(|()| Outcome::Done);
@@ -239,7 +242,7 @@ impl Downloader {
 
         let mut hasher = Sha256::new();
         let mut file = if resume_from > 0 {
-            if !hash_prefix(&spec.partial, resume_from, &mut hasher, cancel)? {
+            if !hash_prefix(spec, resume_from, &mut hasher, cancel, progress)? {
                 return Ok(Outcome::Cancelled);
             }
             let mut file = OpenOptions::new()
@@ -376,7 +379,7 @@ impl Downloader {
             if cancel.load(Ordering::Relaxed) {
                 return Ok(None);
             }
-            let response = match self.fetcher.get(&current.url, range) {
+            let mut response = match self.fetcher.get(&current.url, range) {
                 Ok(response) => response,
                 Err(FetchError(error)) => {
                     self.record(&current.host, "error");
@@ -398,6 +401,10 @@ impl Downloader {
                             format!("more than {MAX_REDIRECTS} redirects"),
                         )));
                     }
+                    let _ = std::io::copy(
+                        &mut response.body.by_ref().take(REDIRECT_TEXT),
+                        &mut std::io::sink(),
+                    );
                     let target = response
                         .location
                         .as_deref()
@@ -425,17 +432,20 @@ impl Downloader {
     }
 }
 
-/// Feeds the first `len` bytes of the partial file into `hasher`. `false` means cancelled.
+/// Feeds the first `len` bytes of the partial file into `hasher` and reports them, because a slow
+/// phone needs seconds for it. `false` means cancelled.
 fn hash_prefix(
-    path: &Path,
+    spec: &Spec,
     len: u64,
     hasher: &mut Sha256,
     cancel: &AtomicBool,
+    progress: &mut dyn FnMut(Progress),
 ) -> Result<bool, Failure> {
-    let mut file = File::open(path)
+    let mut file = File::open(&spec.partial)
         .map_err(|error| Failure::failed(format!("cannot read the partial file: {error}")))?;
     let mut buffer = vec![0u8; 1 << 20];
     let mut left = len;
+    let mut last_report = None::<Instant>;
     while left > 0 {
         if cancel.load(Ordering::Relaxed) {
             return Ok(false);
@@ -451,6 +461,13 @@ fn hash_prefix(
         }
         hasher.update(&buffer[..read]);
         left -= read as u64;
+        if last_report.is_none_or(|at| at.elapsed() >= REPORT_EVERY) {
+            last_report = Some(Instant::now());
+            progress(Progress::Bytes {
+                done: len - left,
+                total: spec.bytes,
+            });
+        }
     }
     Ok(true)
 }

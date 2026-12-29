@@ -140,6 +140,16 @@ it stays off until the user turns it on. KLIPY does not allow keeping its
 pictures: they stay in memory and go when the keyboard closes. Only a GIF that
 is sent becomes a file, for ten minutes, because the other app reads it there.
 
+Other apps reach the voices in two ways (`speak/`). "Speak with Hushpen" is in the
+menu that Android shows over selected text (`ACTION_PROCESS_TEXT`). An app with a
+menu of its own may not show it. `HushpenSpeechService` is a text-to-speech engine
+that the person can choose in Android's settings. It uses the voice of Read Aloud
+when that speaks the asked language, and works without a network. Without a
+downloaded voice the other app gets `ERROR_NOT_INSTALLED_YET` (on Android 10 and
+11 an error without a code). The engine cannot
+speak before the first unlock after a restart, because the voices are in storage
+that Android keeps locked until then.
+
 `mobile/android/device_tests.sh <ggml-base-q5_1.bin>` runs every device test on
 the running emulator. It installs the debug app new and adds the pinned Whisper
 Base Q5 model and the spoken clip from the engine's fixtures. Tests verify the
@@ -149,7 +159,7 @@ clip in place of the microphone, only in debug builds. To run the tests on
 GitHub on Android 10 and Android 17, dispatch `ci.yml` with `suite=android`.
 
 `PhoneModelsTest` checks the physical-RAM catalog without extra model fixtures.
-Its cleanup, Turbo load, and selection-restart tests require
+Its cleanup and selection-restart tests require
 `-Pandroid.testInstrumentationRunnerArguments.phoneModelFixtures=true` and the
 pinned files under `files/hushpen/models/llm` or `files/hushpen/models/whisper`.
 Run each measurement separately to keep the process memory peak independent.

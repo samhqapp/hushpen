@@ -26,7 +26,7 @@ data class OnlinePrefs(
     val useForCleanup: Boolean = false,
 )
 
-data class StorageItem(val id: String, val kind: String, val name: String, val bytes: Long, val lastUsedMs: Long)
+data class StorageItem(val id: String, val kind: String, val name: String, val bytes: Long, val lastUsedMs: Long, val retired: Boolean = false)
 
 data class StorageUsage(val models: Long, val history: Long, val audio: Long, val cache: Long, val clipboard: Long) {
     val total get() = models + history + audio + cache + clipboard

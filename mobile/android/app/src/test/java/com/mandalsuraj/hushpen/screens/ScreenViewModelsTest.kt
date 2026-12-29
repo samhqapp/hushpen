@@ -211,6 +211,8 @@ class ScreenViewModelsTest {
         override val selectedModel = MutableStateFlow("base-q5_1")
         override val selectedCleanupModel = MutableStateFlow("s1-mini")
         override val download = MutableStateFlow(DownloadState())
+        override val modelNotice = MutableStateFlow<String?>(null)
+        override fun seenModelNotice() { modelNotice.value = null }
         val actions = mutableListOf<String>()
         var fail = false
         override suspend fun initialize() = Unit

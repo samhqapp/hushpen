@@ -89,11 +89,11 @@ fun StorageScreen(model: StorageViewModel, onBack: (() -> Unit)?) {
                     item.name,
                     Modifier.toggleable(chosen, role = Role.Checkbox) { model.toggle(item.id) }.testTag("storage.${item.id}"),
                     icon = if (chosen) R.drawable.f7_checkmark_circle_fill else R.drawable.f7_circle, iconColor = if (chosen) LocalIos.current.tint else LocalIos.current.tertiary,
-                    detail = listOfNotNull(kindLabel(item.kind).takeIf { it != item.name }, used).joinToString(" \u00B7 "), value = sizeLabel(item.bytes.toULong()),
+                    detail = listOfNotNull(kindLabel(item.kind).takeIf { it != item.name }, if (item.retired) "No longer offered" else used).joinToString(" \u00B7 "), value = sizeLabel(item.bytes.toULong()),
                 )
             }
             if (visible.isNotEmpty()) item(key = "note") {
-                GroupFooter("You can download models again. Deleted history, audio and clipboard items cannot be restored.", Modifier.padding(horizontal = LocalPageFrame.current.side))
+                GroupFooter((if (visible.any { it.retired }) "You can download models again, except one that is no longer offered." else "You can download models again.") + " Deleted history, audio and clipboard items cannot be restored.", Modifier.padding(horizontal = LocalPageFrame.current.side))
             }
         }
     }

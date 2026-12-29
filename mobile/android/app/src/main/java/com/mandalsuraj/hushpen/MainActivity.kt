@@ -387,6 +387,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handle(intent: Intent?) {
+        // Android's text-to-speech settings open the voices by this name, some without an action.
+        if (intent?.component?.className == VOICE_SETTINGS) {
+            pending = Screen.ReadAloud
+            return
+        }
         when (intent?.action) {
             DownloadService.OPEN_MODELS -> pending = Screen.Models
             OPEN_KEYBOARD_SETTINGS -> pending = Screen.Keyboard
@@ -436,6 +441,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val WELCOME = "welcome"
         const val OPEN_KEYBOARD_SETTINGS = "com.mandalsuraj.hushpen.OPEN_KEYBOARD_SETTINGS"
+        private const val VOICE_SETTINGS = "com.mandalsuraj.hushpen.speak.VoiceSettings"
         const val OPEN_READ_ALOUD = "com.mandalsuraj.hushpen.OPEN_READ_ALOUD"
     }
 }

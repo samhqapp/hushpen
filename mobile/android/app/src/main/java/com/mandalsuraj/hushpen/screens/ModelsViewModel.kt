@@ -18,6 +18,10 @@ interface ModelsData {
     val selectedModel: StateFlow<String>
     val selectedCleanupModel: StateFlow<String>
     val download: StateFlow<DownloadState>
+
+    /** Says that an update changed the speech model, until [seenModelNotice]. */
+    val modelNotice: StateFlow<String?>
+    fun seenModelNotice()
     suspend fun initialize()
     suspend fun refresh()
     suspend fun download(id: String)
@@ -40,6 +44,8 @@ class ModelsViewModel(private val repository: ModelsData, private val downloads:
     val status = downloads.status
     private val mutableNotice = MutableStateFlow<String?>(null)
     val notice: StateFlow<String?> = mutableNotice
+    val moved = repository.modelNotice
+    fun seenMoved() = repository.seenModelNotice()
 
     fun details(id: String) = repository.details(id)
     fun refresh() = run { repository.refresh() }
