@@ -128,7 +128,7 @@ One [form](https://support.google.com/googleplay/android-developer/answer/107874
 | `microphone` | Records a voice note or a meeting that the person starts, also while another app is in front. A notice shows it, with Pause and Stop. | Home > Voice Note, go to another app, open the notice, Stop |
 | `dataSync` | Downloads a model that the person chose, and turns a finished recording into text. A notice shows the progress, with Cancel. | Models > Download, go to another app, open the notice |
 
-**AI-generated content:** Hushpen can make a voice from a recording (Read Aloud > Clone a Voice). The [policy](https://support.google.com/googleplay/android-developer/answer/13985936) names apps that create voice recordings of real people with AI, and asks them for a way to report offensive content inside the app. The result stays on the device, and the page says to use only a voice the person has the right to use. The app has no report form inside it today. Decide before the first upload.
+**AI-generated content:** Hushpen reads text aloud in the voices that come with its voice models. It cannot make a voice from a recording on Android. A voice that a person made with an earlier test version stays on that device until they delete it.
 
 **Government, financial, health, news:** No.
 

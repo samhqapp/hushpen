@@ -16,15 +16,17 @@ XCFramework in `ios/HushpenCore.xcframework`. iOS devices use Metal; the iOS
 simulator uses CPU. Android uses CPU. QNN and Core ML acceleration of the speech
 models remain a later decision.
 
-NeuTTS, the voice model that can read in a cloned voice, is a library of its own.
+NeuTTS, a voice model for 9 languages, is a library of its own.
 `build-core.sh` builds it from a pinned commit with the scripts of its source:
 `libneutts.so` for Android, which also needs JDK 17, make, curl, unzip, zip, and
 Python 3, plus clang on Linux, and the dynamic `ios/NeuTTS.xcframework`, which
 only the app embeds. Its usage reports are compiled out. The core opens it when
 it is needed (`crates/hushpen-tts/src/neutts.rs`). On an iPhone with an A15 or
-later the optional Core ML files run parts of it on the Neural Engine. A cloned
-voice is a folder in the app's own storage, with the recording, its words, and
-the voice. It is never uploaded.
+later the optional Core ML files run parts of it on the Neural Engine. Only the
+computer app makes a voice from a recording. A voice that an earlier version made
+on the phone stays a folder in the app's own storage, with the recording, its
+words, and the voice. The person can use, rename, or delete it. Voices do not
+sync between devices and are never uploaded.
 
 Android gets two arm64 libraries. `libhushpen_mobile.so` runs on every chip.
 `libhushpen_mobile_arm82.so` needs the dot product and half precision
