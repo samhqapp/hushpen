@@ -72,7 +72,7 @@ class HushpenSpeechService : TextToSpeechService() {
             speak(request, callback)
         } catch (problem: Exception) {
             if (!stopped) Log.e(TAG, "Could not speak.", problem)
-            callback.error(TextToSpeech.ERROR_SYNTHESIS)
+            fail(callback, TextToSpeech.ERROR_SYNTHESIS)
         } finally {
             working = false
         }
@@ -81,7 +81,7 @@ class HushpenSpeechService : TextToSpeechService() {
     private fun speak(request: SynthesisRequest, callback: SynthesisCallback) {
         val voices = voices()
         val voice = voices.named(request.voiceName) ?: voices.forLanguage(request.language.orEmpty(), request.country.orEmpty())
-        if (voice == null) return callback.error(TextToSpeech.ERROR_NOT_INSTALLED_YET)
+        if (voice == null) return fail(callback, TextToSpeech.ERROR_NOT_INSTALLED_YET)
         val pace = Pace.of(request.speechRate, request.pitch, SampleRate)
         // Android waits for a start and an end even when there is nothing to say.
         if (callback.start(pace.rate, AudioFormat.ENCODING_PCM_16BIT, 1) != TextToSpeech.SUCCESS) return
@@ -94,6 +94,12 @@ class HushpenSpeechService : TextToSpeechService() {
                 }
             })
         }
+        callback.done()
+    }
+
+    /** Before the first sound Android tells the other app about an error only once the engine also says that it is done. */
+    private fun fail(callback: SynthesisCallback, code: Int) {
+        callback.error(code)
         callback.done()
     }
 
