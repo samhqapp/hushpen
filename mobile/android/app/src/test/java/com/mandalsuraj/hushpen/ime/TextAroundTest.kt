@@ -7,6 +7,32 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TextAroundTest {
+    @Test fun latePartsCannotRewindTheNextPartOrInvalidateUndo() {
+        val text = TextAround()
+        text.open(0, 30)
+        text.placed(10, 30)
+        text.placed(20, 30)
+        text.reported(30, 10)
+        assertEquals(20, text.start)
+        text.placed(31, 31)
+        text.reported(20, 30)
+        assertEquals(31, text.start)
+        assertFalse(text.selected)
+        text.reported(31, 31)
+        text.reported(10, 30)
+        assertTrue(text.selected)
+    }
+
+    @Test fun aCoalescedReportRetiresAllEarlierParts() {
+        val text = TextAround()
+        text.placed(10, 30)
+        text.placed(20, 30)
+        text.placed(30, 30)
+        text.reported(30, 30)
+        text.reported(10, 30)
+        assertEquals(10, text.start)
+    }
+
     private fun around(before: String, after: String = "", at: Int = before.length) = TextAround().apply {
         open(at, at)
         learnBefore(before, change)

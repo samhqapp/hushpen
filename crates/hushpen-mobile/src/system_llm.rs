@@ -284,6 +284,9 @@ impl SystemCleanup {
         watch: Watch<'_>,
         call: impl FnOnce(Arc<dyn SystemLlm>) -> T + Send + 'static,
     ) -> Result<T, Outcome> {
+        if watch.cancelled() {
+            return Err(Outcome::Timeout);
+        }
         if self
             .busy
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -448,6 +451,18 @@ mod tests {
                 (text, outcome)
             );
         }
+    }
+
+    #[test]
+    fn pre_cancelled_call_never_starts_the_system_model() {
+        let cleanup = SystemCleanup::new(Arc::new(System(true, Ok("unused".into()))));
+        let watch = cleanup.cancels.watch();
+        cleanup.cancel();
+        let (send, receive) = std::sync::mpsc::channel();
+        let answer = cleanup.invoke(CLEANUP_TIMEOUT, watch, move |_| send.send(()));
+        assert!(matches!(answer, Err(Outcome::Timeout)));
+        assert!(!cleanup.busy.load(Ordering::Acquire));
+        assert!(receive.recv().is_err());
     }
 
     #[test]

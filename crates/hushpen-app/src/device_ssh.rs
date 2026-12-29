@@ -842,9 +842,9 @@ mod tests {
     fn ssh_hosts_exclude_patterns_options_and_duplicate_aliases() {
         assert_eq!(
             hosts(
-                "Host lin1 win1\nhost=another\nHost *.local !private ?box -oBad\nHOST lin1 oci1 # comment\n Host valid_name\n"
+                "Host box1 box2\nhost=another\nHost *.local !private ?box -oBad\nHOST box1 srv1 # comment\n Host valid_name\n"
             ),
-            ["lin1", "win1", "another", "oci1", "valid_name"]
+            ["box1", "box2", "another", "srv1", "valid_name"]
         );
         assert!(!valid_host("host;touch /tmp/file"));
         assert!(!valid_host("host\n"));
@@ -943,7 +943,7 @@ mod tests {
     #[test]
     fn cancelled_setup_does_not_start_ssh() {
         let problem = setup(
-            "lin1",
+            "box1",
             &Source::Release {
                 version: "2.3.0".into(),
             },

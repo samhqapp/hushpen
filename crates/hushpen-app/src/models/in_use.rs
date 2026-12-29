@@ -819,14 +819,14 @@ mod tests {
     fn one_missed_probe_keeps_the_server_and_two_drop_it() {
         let mut grace = Grace::default();
         assert_eq!(grace.held(), None);
-        grace.found(Some("lin1"));
-        assert_eq!(grace.held(), Some(("lin1", true)));
+        grace.found(Some("box1"));
+        assert_eq!(grace.held(), Some(("box1", true)));
         grace.missed();
-        assert_eq!(grace.held(), Some(("lin1", false)), "one miss: still named");
-        grace.found(Some("lin1"));
+        assert_eq!(grace.held(), Some(("box1", false)), "one miss: still named");
+        grace.found(Some("box1"));
         assert_eq!(
             grace.held(),
-            Some(("lin1", true)),
+            Some(("box1", true)),
             "an answer clears the miss"
         );
         grace.missed();

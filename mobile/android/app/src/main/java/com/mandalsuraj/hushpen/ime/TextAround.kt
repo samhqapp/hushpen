@@ -22,6 +22,7 @@ internal class TextAround {
 
     /** Where each key put the cursor, until the app confirms it. */
     private val passed = ArrayDeque<Int>()
+    private val replacements = ArrayDeque<Pair<Int, Int>>()
 
     /** False while the app may still refuse what the last keys did, such as an emoji too many for a full field. */
     val settled get() = passed.isEmpty()
@@ -58,6 +59,18 @@ internal class TextAround {
     private fun side(answer: CharSequence?) = if (start < 0 || answer == null) null else Side(answer.toString(), answer.length < ASK)
 
     fun open(start: Int, end: Int, old: Boolean = false) {
+        replacements.clear()
+        reset(start, end, old)
+    }
+
+    /** A batch can be acknowledged after several more parts have already been placed. */
+    fun placed(from: Int, to: Int) {
+        val range = minOf(from, to) to maxOf(from, to)
+        if (replacements.lastOrNull() != range) replacements.addLast(range)
+        reset(from, to, false)
+    }
+
+    private fun reset(start: Int, end: Int, old: Boolean) {
         this.start = start
         this.end = end
         this.old = old
@@ -120,6 +133,14 @@ internal class TextAround {
      * only a part of the text.
      */
     fun reported(newStart: Int, newEnd: Int) {
+        if (replacements.isNotEmpty()) {
+            val index = replacements.indexOf(minOf(newStart, newEnd) to maxOf(newStart, newEnd))
+            if (index >= 0) {
+                repeat(index + 1) { replacements.removeFirst() }
+                return
+            }
+            replacements.clear()
+        }
         val place = if (newStart == newEnd) passed.indexOf(newStart) else -1
         if (place >= 0) {
             repeat(place + 1) { passed.removeFirst() }

@@ -9,6 +9,8 @@ import com.mandalsuraj.hushpen.NO_EDIT_MODEL
 import com.mandalsuraj.hushpen.NO_SPEECH_MODEL
 import com.mandalsuraj.hushpen.download.DownloadService
 import com.mandalsuraj.hushpen.selectionProblem
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -16,6 +18,30 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KeyboardPartsTest {
+    @Test fun aPasteNoticeExpiresBackToRetryTranscription() = runTest {
+        val state = MutableStateFlow(KeyboardState())
+        assertNull(state.postNotice(this, "Speech recognition failed."))
+        state.value = state.value.copy(retrySession = 7uL, retryNotice = state.value.noticed)
+        assertTrue(state.value.offersRetry)
+        val expiry = requireNotNull(state.postNotice(this, "Nothing to paste yet."))
+        assertFalse(state.value.offersRetry)
+        expiry.join()
+        assertTrue(state.value.offersRetry)
+        assertEquals("", state.value.notice)
+    }
+
+    @Test fun onlyTheLatestNoticeCanRestoreTheFailedDictation() {
+        val failed = KeyboardState(retrySession = 7uL, noticed = 1, retryNotice = 1, notice = "Speech recognition failed.")
+        assertTrue(failed.offersRetry)
+        val first = failed.copy(noticed = 2, notice = "Cleaned up.", canUndo = true)
+        val next = first.copy(noticed = 3)
+        assertEquals(next, next.expireNotice(first.noticed))
+        assertFalse(next.offersRetry)
+        assertFalse(next.copy(notice = "The cleanup took too long, so the text was kept.").offersRetry)
+        assertTrue(next.expireNotice(next.noticed).offersRetry)
+        assertEquals(4_000L, noticeMs(next.notice))
+    }
+
     @Test fun aHeldKeyOffersItsAccentsWithTheLetterInItsPlace() {
         for (key in listOf("e", "E", "a", "$", ".")) {
             val choices = KeyboardLayout.choices(key)!!
