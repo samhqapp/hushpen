@@ -241,8 +241,8 @@ impl<M: FnMut(&str) -> Result<CleanupResult, MobileError>> Run<M> {
     }
 
     /// Lines without a blank one between them. They are cleaned together, because a model reads a
-    /// list better than its items, and one by one when the lines do not come back. True when words
-    /// of the model are in `out`.
+    /// list better than its items, and one by one when the lines do not come back or the model changes
+    /// too much, as S1-mini does with lines in two languages. True when words of the model are in `out`.
     fn block(&mut self, lines: &[&str], out: &mut Vec<String>) -> Result<bool, MobileError> {
         if lines[0].trim().is_empty() {
             out.extend(lines.iter().map(|&line| line.to_owned()));
@@ -250,9 +250,19 @@ impl<M: FnMut(&str) -> Result<CleanupResult, MobileError>> Run<M> {
         }
         let nested = lines[1..].iter().any(|line| line.starts_with([' ', '\t']));
         if lines.len() > 1 && !nested {
+            let before = self.failed.take();
             let (cleaned, used) = self.part(&lines.join("\n"))?;
+            let refused = self.failed.as_deref() == Some(Outcome::GuardRejected.key())
+                && (self.whole || !self.stopped);
+            if refused {
+                self.failed = None;
+                self.stopped = false;
+                self.rejected = true;
+            }
+            self.failed = before.or(self.failed.take());
             let cleaned: Vec<&str> = cleaned.split('\n').collect();
-            let back = cleaned.len() == lines.len()
+            let back = !refused
+                && cleaned.len() == lines.len()
                 && lines
                     .iter()
                     .zip(&cleaned)
@@ -386,6 +396,41 @@ mod tests {
             (text.as_str(), outcome.as_str()),
             ("call the dentist", "guard_rejected")
         );
+    }
+
+    #[test]
+    fn lines_that_are_refused_together_are_cleaned_one_by_one() {
+        let raw = "we meet at the station\nनमस्ते दुनिया हम कल मिलते हैं\nthanks";
+        let cleaned = "WE MEET AT THE STATION\nनमस्ते दुनिया हम कल मिलते हैं\nthanks";
+        // The outcome of the lines together, and of the first line alone.
+        let model = |together: Outcome, alone: Outcome| {
+            move |piece: &str| match (piece.contains('\n'), piece.starts_with("we")) {
+                (true, _) => (piece.to_owned(), together),
+                (_, true) if alone != Outcome::Used => (piece.to_owned(), alone),
+                _ => loud(piece),
+            }
+        };
+        let refused = Outcome::GuardRejected;
+        let (text, outcome) = clean(raw, true, model(refused, Outcome::Used));
+        assert_eq!((text.as_str(), outcome.as_str()), (cleaned, "used"));
+        let (text, outcome, parts) = in_parts(raw, model(refused, Outcome::Used));
+        assert_eq!((text.as_str(), outcome.as_str()), (cleaned, "used"));
+        assert_eq!(parts[0].2, "used");
+        // Selected text is still cleaned whole or not at all, and other failures end the work.
+        let (text, outcome) = clean(raw, true, model(refused, refused));
+        assert_eq!((text.as_str(), outcome.as_str()), (raw, "guard_rejected"));
+        for failure in [Outcome::Timeout, Outcome::Error, Outcome::Unavailable] {
+            let mut calls = 0;
+            let (text, outcome) = clean(raw, true, |piece| {
+                calls += 1;
+                (piece.to_owned(), failure)
+            });
+            assert_eq!((text.as_str(), outcome.as_str()), (raw, failure.key()));
+            assert_eq!(calls, 1);
+        }
+        // No line is long enough to go alone.
+        let short = clean("thanks\nRavi", true, model(refused, Outcome::Used));
+        assert_eq!(short, ("thanks\nRavi".into(), "guard_rejected".into()));
     }
 
     #[test]
