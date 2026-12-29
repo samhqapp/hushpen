@@ -1,3 +1,4 @@
+use crate::clean_pieces::clean_pieces;
 use crate::system_llm::{edit_max_tokens, edited, result, rule_text};
 use crate::{CleanupOptions, CleanupResult, MobileError, lock};
 use hushpen_core::catalog::{self, ModelKind};
@@ -6,9 +7,9 @@ use hushpen_core::idle::Idle;
 use hushpen_core::llm_prompt::{Profile, PromptFamily, Target, Tuned, cleanup_prompt};
 use hushpen_engine::{EngineLog, InProcess, Link, LlmClient, LlmOutcome, LlmSpec, LlmWork, Timing};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(uniffi::Object)]
 pub struct LocalCleanup {
@@ -18,6 +19,8 @@ pub struct LocalCleanup {
     model: Mutex<Option<String>>,
     client: LlmClient,
     operation: Mutex<()>,
+    holders: AtomicUsize,
+    cancels: AtomicUsize,
 }
 
 #[uniffi::export]
@@ -56,6 +59,8 @@ impl LocalCleanup {
                 log,
             ),
             operation: Mutex::new(()),
+            holders: AtomicUsize::new(0),
+            cancels: AtomicUsize::new(0),
         }))
     }
 
@@ -101,8 +106,14 @@ impl LocalCleanup {
         raw: String,
         options: CleanupOptions,
     ) -> Result<CleanupResult, MobileError> {
-        let profile = options.profile()?;
-        self.run(options.rule_text(&raw)?, &Tuned::built_in(profile))
+        let tuned = Tuned::built_in(options.profile()?);
+        let _loaded = self.stay_loaded();
+        clean_pieces(&raw, &options, |piece| self.run(piece.to_owned(), &tuned))
+    }
+
+    /// Ends the cleanup that runs now, with the outcome `timeout`.
+    pub fn cancel(&self) {
+        self.cancels.fetch_add(1, Ordering::AcqRel);
     }
 
     pub fn unload(&self) {
@@ -116,7 +127,27 @@ impl LocalCleanup {
     }
 }
 
+/// Keeps the model in memory between the pieces of one text. It is unloaded when the last one ends.
+pub(crate) struct Loaded<'a>(&'a LocalCleanup);
+
+impl Drop for Loaded<'_> {
+    fn drop(&mut self) {
+        if self.0.holders.fetch_sub(1, Ordering::AcqRel) == 1 && self.0.in_memory() {
+            self.0.unload();
+        }
+    }
+}
+
 impl LocalCleanup {
+    pub(crate) fn stay_loaded(&self) -> Loaded<'_> {
+        self.holders.fetch_add(1, Ordering::AcqRel);
+        Loaded(self)
+    }
+
+    fn in_memory(&self) -> bool {
+        self.client.status().model.is_some()
+    }
+
     fn has_memory(&self, id: &str) -> bool {
         let configured = self.budget.load(Ordering::Acquire);
         let budget = crate::memory::available().map_or(configured, |live| live.min(configured));
@@ -191,7 +222,8 @@ impl LocalCleanup {
             return Ok(result(rule, Outcome::Unavailable));
         };
         let entry = self.entry(&id)?;
-        if !self.verified(entry) || !self.wait_for_memory(&id) {
+        // A model that stayed loaded has its memory already.
+        if !self.verified(entry) || !(self.in_memory() || self.wait_for_memory(&id)) {
             return Ok(result(rule, Outcome::Unavailable));
         }
         let family = PromptFamily::from_model_name(&entry.files[0].file)
@@ -223,11 +255,22 @@ impl LocalCleanup {
             ));
         }
         let job = self.client.run(work);
-        let outcome = job.wait_timeout(Duration::from_secs(30));
+        let (cancels, began) = (self.cancels.load(Ordering::Acquire), Instant::now());
+        let outcome = loop {
+            let done = job.wait_timeout(Duration::from_millis(100));
+            if done.is_some()
+                || began.elapsed() > Duration::from_secs(30)
+                || self.cancels.load(Ordering::Acquire) != cancels
+            {
+                break done;
+            }
+        };
         if outcome.is_none() {
             job.cancel();
         }
-        self.unload();
+        if self.holders.load(Ordering::Acquire) == 0 {
+            self.unload();
+        }
         Ok(match outcome {
             Some(LlmOutcome::Done(done)) if command => edited(rule, &done.text),
             Some(LlmOutcome::Done(done)) => match guard::check(&rule, &done.text) {
@@ -310,6 +353,7 @@ mod tests {
                     rules: true,
                     spoken_punctuation: false,
                     profile: "email".into(),
+                    selected_text: false,
                 },
             )
             .unwrap();

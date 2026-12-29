@@ -1,3 +1,4 @@
+use crate::clean_pieces::clean_pieces;
 use crate::system_llm::{check_edit, edit_max_tokens, edited, result, tuned};
 use crate::{CleanupOptions, CleanupResult, MobileError, Transcript, lock};
 use hushpen_core::catalog;
@@ -371,25 +372,24 @@ impl RemoteClient {
         prompt: String,
     ) -> Result<CleanupResult, MobileError> {
         let tuned = tuned(&options, prompt)?;
-        let rule = options.rule_text(&raw)?;
-        if rule.is_empty() {
-            return Ok(result(rule, Outcome::Off));
-        }
-        let Some((file, family)) = model(false) else {
-            return Ok(result(rule, Outcome::Unavailable));
-        };
-        let work = LlmWork::Cleanup {
-            system: cleanup_prompt(Target::Local(family), &tuned, &[]).job_system(),
-            user: rule.clone(),
-            max_tokens: 512,
-        };
-        Ok(match self.llm(&id, file, family, work) {
-            Ok(LlmOutcome::Done(done)) => match guard::check(&rule, &done.text) {
-                Ok(text) => result(text, Outcome::Used),
-                Err(_) => result(rule, Outcome::GuardRejected),
-            },
-            Ok(LlmOutcome::Failed(failure)) => result(rule, Outcome::of_failure(&failure.code)),
-            Ok(LlmOutcome::Cancelled) | Err(_) => result(rule, Outcome::Unavailable),
+        clean_pieces(&raw, &options, |piece| {
+            let rule = piece.to_owned();
+            let Some((file, family)) = model(false) else {
+                return Ok(result(rule, Outcome::Unavailable));
+            };
+            let work = LlmWork::Cleanup {
+                system: cleanup_prompt(Target::Local(family), &tuned, &[]).job_system(),
+                user: rule.clone(),
+                max_tokens: 512,
+            };
+            Ok(match self.llm(&id, file, family, work) {
+                Ok(LlmOutcome::Done(done)) => match guard::check(&rule, &done.text) {
+                    Ok(text) => result(text, Outcome::Used),
+                    Err(_) => result(rule, Outcome::GuardRejected),
+                },
+                Ok(LlmOutcome::Failed(failure)) => result(rule, Outcome::of_failure(&failure.code)),
+                Ok(LlmOutcome::Cancelled) | Err(_) => result(rule, Outcome::Unavailable),
+            })
         })
     }
 
