@@ -76,8 +76,6 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
     private var receipt: InsertReceipt? = null
     private var parts: PartsInPlace? = null
 
-    /** A selection that [endParts] took back. The app can still report it afterwards. */
-    private var passing: Pair<Int, Int>? = null
     private val around = TextAround()
     private val asking = Dispatchers.IO.limitedParallelism(1)
     private var question: Job? = null
@@ -284,9 +282,6 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
 
     override fun onUpdateSelection(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int, candidatesStart: Int, candidatesEnd: Int) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        val passed = passing
-        passing = null
-        if (passed == minOf(newSelStart, newSelEnd) to maxOf(newSelStart, newSelEnd)) return
         val known = around.change
         around.reported(newSelStart, newSelEnd)
         if (receipt?.let { around.start != it.end || around.selected } == true) receipt = null
@@ -534,7 +529,6 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         selectionStart() == start && selectedText() == original && insert(text, joined = false)
 
     override fun beginParts(original: String) {
-        passing = null
         val start = selectionStart()
         parts = if (start < 0) null else PartsInPlace(start, original, textBefore(RECEIPT)?.takeLast(RECEIPT).orEmpty())
     }
@@ -555,7 +549,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         val place = try {
             run.place(part, text, field(connection)).also {
                 val (from, to) = run.selection
-                if (known != run.selection) around.open(from, to)
+                if (known != run.selection) around.placed(from, to)
             }
         } finally {
             connection.endBatchEdit()
@@ -572,15 +566,13 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         parts = null
         if (!run.changed) return false
         val connection = currentInputConnection ?: return true
-        val last = run.selection
         connection.beginBatchEdit()
         val there = try {
-            run.finish(around.start to around.end, field(connection)).also { if (it) around.open(run.end, run.end) }
+            run.finish(around.start to around.end, field(connection)).also { if (it) around.placed(run.end, run.end) }
         } finally {
             connection.endBatchEdit()
         }
         if (there) {
-            passing = last.takeIf { it != run.end to run.end }
             receipt = InsertReceipt(run.now, run.end, run.before, run.original)
         }
         model.setUndo(there)

@@ -211,15 +211,14 @@ workspace tests, dependency checks, and all four program version checks.
 
 ## Linux checks and release test install
 
-Use the closer of `ssh oci1` and `ssh oci2`. Oci2 is selected: 0.46 s versus
-3.25 s. Run Linux clippy and changed-crate tests in `hushpen-val:noble` there.
-The permanent checkout is `/mnt/sdb/data/hushpen/repo`; reuse
+Run Linux clippy and changed-crate tests in `hushpen-val:noble` on a Linux test
+host. Set `HUSHPEN_TEST_HOST` to its SSH alias. Keep a reusable checkout under `<data-root>/repo` and reuse
 `target/linux-arm64` and `cache/{cargo,rustup,tmp}` under the same data root.
 
-Before a major or minor release is complete, run:
+Before a major or minor release is complete, substitute the remote checkout path and run:
 
 ```sh
-ssh oci2 'cd /mnt/sdb/data/hushpen/repo && bash packaging/linux/install-on-test-host.sh'
+ssh "$HUSHPEN_TEST_HOST" 'cd /path/to/data/repo && bash packaging/linux/install-on-test-host.sh'
 ```
 
 The host needs the read-only key `~/.ssh/samhq-telemetry-rs_deploy` and GitHub's
@@ -233,7 +232,7 @@ First installation is required. Patch-only changes skip the build; use
 `--force` for a requested patch install. `--skip-build` installs already built
 packages from that version's download folder after verification.
 
-Oci2 has no desktop. The installer checks package contents, checksums,
+A headless Linux test host has no desktop. The installer checks package contents, checksums,
 versions, and the desktop entry. It skips desktop startup, tray, global
 keys, microphone, and paste checks. Run UI-only checks in the Xvfb container
 with the existing harness. The native `hushpen-host` user service is the
@@ -246,12 +245,13 @@ and connects through `ssh -L` to that port instead, so the server needs only
 SSH open. The device row then says "Through SSH".
 
 The real-host test covers add, re-add, a health probe, a restart after the
-ssh child is killed, and one speech job through the tunnel:
+ssh child is killed, and one speech job through the tunnel. Set `HUSHPEN_TEST_KEY`
+to the path of the scratch key for this test.
 
 ```sh
-HUSHPEN_SSH_TEST_HOST=oci2 \
+HUSHPEN_SSH_TEST_HOST="$HUSHPEN_TEST_HOST" \
 HUSHPEN_SSH_TEST_BUNDLES=/Applications/Hushpen.app/Contents/Resources/host \
-HUSHPEN_SSH_TEST_KEY=<scratch key file> HUSHPEN_SSH_TEST_MODEL=ggml-base-q5_1.bin \
+HUSHPEN_SSH_TEST_KEY="$HUSHPEN_TEST_KEY" HUSHPEN_SSH_TEST_MODEL=ggml-base-q5_1.bin \
 cargo test -p hushpen-app --lib ssh_setup_pairs_a_real_host -- --ignored --nocapture
 ```
 `specs/decisions.md` D-02 names the retained setup.
@@ -292,9 +292,9 @@ cargo xtask package-host --target linux-x64
 
 Use `linux-arm64` on arm64. `--out <folder>` changes the destination;
 `--skip-build` packages existing Release binaries. `--native` builds for the
-build machine's own CPU into `dist/host-<target>-native`, for our own fixed
-servers (lin1, oci2). On oci2 (arm64) AI cleanup runs about 2x faster, because
-the portable llama.cpp build has no dot product there. On lin1 (x86) the
+build machine's own CPU into `dist/host-<target>-native`, for fixed
+servers. On an arm64 server AI cleanup runs about 2x faster, because
+the portable llama.cpp build has no dot product there. On an x86 server the
 median stayed the same and only the slowest jobs got faster. A
 native archive can crash on another CPU, so it never ships. The archive includes
 `hushpen-host`, `hushpen-asr`, `hushpen-llm`, the speech detector, the user

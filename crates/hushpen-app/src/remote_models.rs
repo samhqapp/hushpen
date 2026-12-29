@@ -197,8 +197,8 @@ mod tests {
     fn server(rule: UnloadRule, speech_model: Option<&str>) -> RemoteDevice {
         RemoteDevice {
             device: Device {
-                id: "lin1-id".into(),
-                name: "lin1".into(),
+                id: "box1-id".into(),
+                name: "box1".into(),
                 os: Os::Linux,
                 serves: Serves {
                     speech: true,
@@ -250,7 +250,7 @@ mod tests {
             sync.due(wanted(&on), start).is_empty(),
             "no second send while it runs"
         );
-        sync.done("lin1-id", &due[0].1, true, start);
+        sync.done("box1-id", &due[0].1, true, start);
         assert!(
             sync.due(wanted(&on), start).is_empty(),
             "no send without a change"
@@ -260,7 +260,7 @@ mod tests {
         let off = values(&server(UnloadRule::AfterIdle(15), None));
         let due = sync.due(wanted(&off), start);
         assert_eq!(due[0].1, keep(false, &nano));
-        sync.done("lin1-id", &due[0].1, true, start);
+        sync.done("box1-id", &due[0].1, true, start);
 
         // Models picks another speech model for the server.
         let picked = values(&server(UnloadRule::AfterIdle(15), Some("parakeet-v3-q4_k")));
@@ -271,7 +271,7 @@ mod tests {
         assert_ne!(speech.as_deref(), Some(nano.as_str()));
 
         // A server that did not answer gets it again once it may be back.
-        sync.done("lin1-id", &due[0].1, false, start);
+        sync.done("box1-id", &due[0].1, false, start);
         assert!(sync.due(wanted(&picked), start).is_empty());
         assert_eq!(sync.due(wanted(&picked), start + RETRY).len(), 1);
 

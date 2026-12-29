@@ -70,12 +70,13 @@ to the executable. It checks catalog, dictation, callbacks, and detector setup.
 ## Android app
 
 `mobile/android` builds the Android app and input method. Install JDK 17 and
-Android SDK 36. The minimum is Android 10 (API 29). Build the core first, then:
+Android SDK 36. The minimum is Android 10 (API 29). Set `HUSHPEN_ROOT` to the
+directory for build output, then build the core and run these commands.
 
 ```sh
-export ANDROID_HOME=/Volumes/External1TB/Data/Library/Android/sdk
-export HUSHPEN_MOBILE_CORE=/Volumes/External1TB/data/_custom/droid/hushpen/target/macos-arm64/mobile
-export HUSHPEN_ANDROID_BUILD_DIR="${AGENT_DATA_DIR:-/Volumes/External1TB/data/_custom/droid}/hushpen/android-build"
+export ANDROID_HOME=/path/to/Android/sdk
+export HUSHPEN_MOBILE_CORE="$HUSHPEN_ROOT/target/macos-arm64/mobile"
+export HUSHPEN_ANDROID_BUILD_DIR="$HUSHPEN_ROOT/android-build"
 cd mobile/android
 ./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest
 ```
@@ -213,7 +214,7 @@ xcodebuild build-for-testing -project mobile/ios/Hushpen.xcodeproj \
 On this Mac, Askama's binding generator cannot resolve its templates through
 the symlinked default Cargo registry. For core generation, use the existing
 real-path Cargo home with
-`CARGO_HOME=/Volumes/External1TB/data/_custom/droid/hushpen/cargo-home`.
+`CARGO_HOME="$HUSHPEN_ROOT/cargo-home"`.
 Do not change the shared cache configuration.
 
 Keep simulator data on the data drive, on an APFS volume with ownership enabled.

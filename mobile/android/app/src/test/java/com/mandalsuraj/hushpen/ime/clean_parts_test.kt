@@ -47,6 +47,30 @@ class CleanPartsTest {
     private fun field() = Field("Hi. $original Bye.", 4, 4 + original.length)
     private fun run() = PartsInPlace(4, original, "Hi. ")
 
+    @Test fun aLateFirstReportKeepsTheThirdPartAndUndo() {
+        for (beforeThird in listOf(true, false)) {
+            val field = field()
+            val run = run()
+            val around = TextAround().apply { open(field.from, field.to) }
+            fun place(part: String, replacement: String) {
+                assertEquals(run.selection.first, around.start)
+                assertEquals(PartPlace.Done, run.place(part, replacement, field))
+                around.placed(field.from, field.to)
+            }
+            place(one, "The first.\n\n")
+            val first = run.selection
+            place(two, "The second.\n\n")
+            if (beforeThird) around.reported(first.second, first.first)
+            place(three, "The third.")
+            assertTrue(run.finish(around.start to around.end, field))
+            around.placed(run.end, run.end)
+            if (!beforeThird) around.reported(first.second, first.first)
+            assertEquals(run.end, around.start)
+            assertFalse(around.selected)
+            assertTrue(undone(run, field))
+        }
+    }
+
     @Test fun eachPartTakesItsPlaceAndTheRestStaysSelected() {
         val field = field()
         val run = run()

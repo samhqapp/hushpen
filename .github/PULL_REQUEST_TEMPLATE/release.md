@@ -13,7 +13,7 @@ Major: breaking change or new paid tier. Minor: features. Patch: fixes only.
 - [ ] Run the Release workflow with that tag: build, sign, and draft for macOS, Windows, Linux, Android
 - [ ] Draft checked and published
 - [ ] Homebrew cask `hushpen`: version and sha256 in `samhqapp/homebrew-tap`
-- [ ] `samhq_backend/releases.json`: `hushpen.macos` version, build, and `known_versions`
+- [ ] Release manifest (`releases.json`): `hushpen.macos` version, build, and `known_versions`
 - [ ] Download links and version on hushpen.samhq.app
-- [ ] Linux test install on oci1 or oci2 (major or minor), per `docs/building.md`
+- [ ] Linux test install on a remote Linux host (major or minor), per `docs/building.md`
 - [ ] Installed copy updated

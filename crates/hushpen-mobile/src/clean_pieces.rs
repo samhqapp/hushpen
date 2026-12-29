@@ -54,7 +54,7 @@ pub(crate) fn clean_parts(
     let mut left = FAILURES;
     let mut last = String::new();
     for (index, &original) in split.iter().enumerate() {
-        let done = if left > 0 {
+        let done = if left > 0 && !cancelled() {
             Run::new(&mut model, false).part_of_text(original)?
         } else {
             CleanupResult {
@@ -565,6 +565,15 @@ mod tests {
         assert_eq!(parts[0].0, parts[0].1);
         assert_eq!(parts[0].2, "timeout");
         assert_eq!(parts[1].1, "THE SECOND PART");
+    }
+
+    #[test]
+    fn pre_cancelled_selection_skips_the_first_part() {
+        let seen = Seen::default();
+        let done = clean_parts("hello", |_| unreachable!(), || true, &seen).unwrap();
+        assert_eq!(done.outcome, "timeout");
+        assert_eq!(done.text, "hello");
+        assert!(seen.0.into_inner().unwrap().1.is_empty());
     }
 
     #[test]

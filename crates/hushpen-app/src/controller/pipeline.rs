@@ -42,7 +42,7 @@ const AI_ENDPOINT_TIMEOUT_SETTING: &str = "cleanup.llm.endpointTimeoutMs";
 
 /// Extra time per dictated word for a local or server model. The model writes about as many
 /// words as it reads, and a CPU server writes about 30 words a second: a 100-word paragraph took
-/// up to 5 s on oci2 and always hit the flat 3 s limit.
+/// up to 5 s on a CPU server and always hit the flat 3 s limit.
 const AI_TIME_PER_WORD: Duration = Duration::from_millis(40);
 
 /// The model step's limit: the setting covers a short dictation, and longer text gets more.
@@ -1021,7 +1021,7 @@ mod tests {
             model_timeout(base, "one two three"),
             Duration::from_millis(3_120)
         );
-        // A 100-word paragraph gets 7 s: oci2 needed up to 5.1 s for one.
+        // A 100-word paragraph gets 7 s: a CPU server needed up to 5.1 s for one.
         assert_eq!(
             model_timeout(base, &"word ".repeat(100)),
             Duration::from_secs(7)

@@ -125,8 +125,7 @@ impl LocalCleanup {
 
     pub fn unload(&self) {
         self.client.unload();
-        self.client
-            .wait_for(Duration::from_secs(5), |status| status.model.is_none());
+        self.wait_for_unload();
     }
 
     pub fn shutdown(&self) {
@@ -147,6 +146,12 @@ impl Drop for Loaded<'_> {
 }
 
 impl LocalCleanup {
+    fn wait_for_unload(&self) {
+        self.client.wait_for(LOAD_TIMEOUT, |status| {
+            status.model.is_none() && status.state != hushpen_engine::LlmState::Loading
+        });
+    }
+
     fn with_backend(
         data_dir: String,
         memory: u64,
@@ -331,7 +336,12 @@ impl LocalCleanup {
             timing.load_ms = millis(began);
         }
         if !matches!(loaded, Some(Ok(_))) {
-            self.unload();
+            self.client.unload();
+            // The load may still be queued, before the worker publishes Loading.
+            if loaded.is_none() && watch.cancelled() {
+                let _ = load.wait_timeout(LOAD_TIMEOUT);
+            }
+            self.wait_for_unload();
             let outcome = if loaded.is_none() {
                 Outcome::Timeout
             } else {
@@ -503,16 +513,34 @@ mod tests {
     }
 
     #[test]
-    fn a_cancel_ends_the_wait_for_memory_and_for_the_model() {
+    fn cancelling_an_active_load_waits_for_unload() {
+        let (_folder, local, jobs) = phone(Duration::from_millis(600));
+        let running = Arc::clone(&local);
+        let job = std::thread::spawn(move || running.clean_with("hello there".into(), options()));
+        assert!(local.client.wait_for(Duration::from_secs(3), |s| s.state
+            == hushpen_engine::LlmState::Loading));
+        local.cancel();
+        assert_eq!(job.join().unwrap().unwrap().outcome, "timeout");
+        let status = local.client.status();
+        assert_ne!(status.state, hushpen_engine::LlmState::Loading);
+        assert!(status.model.is_none());
+        assert_eq!(jobs.load(Ordering::Acquire), 0);
+        local.shutdown();
+    }
+
+    #[test]
+    fn a_cancel_ends_the_wait_for_memory_but_drains_an_active_load() {
         let (_folder, local, jobs) = phone(Duration::from_secs(4));
         local.set_memory_budget(0);
-        let (outcome, _) = cancelled(&local);
+        let (outcome, took) = cancelled(&local);
         assert_eq!(outcome, "timeout", "not \"unavailable\", as without memory");
+        assert!(took < Duration::from_secs(2), "{took:?}");
 
         local.set_memory_budget(u64::MAX);
         let (outcome, took) = cancelled(&local);
         assert_eq!(outcome, "timeout");
-        assert!(took < Duration::from_secs(2), "{took:?}");
+        assert!(took >= Duration::from_secs(3), "{took:?}");
+        assert!(local.client.status().model.is_none());
         assert_eq!(jobs.load(Ordering::Acquire), 0);
         local.shutdown();
     }

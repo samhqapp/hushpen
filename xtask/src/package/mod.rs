@@ -267,7 +267,7 @@ pub fn first_file_with_extension(dir: &Path, extension: &str) -> Result<PathBuf,
 
 /// The GPU backend the model workers are built with (D-65): Vulkan on Linux x64, which opens
 /// libvulkan at run time and falls back to the CPU; CUDA for an NVIDIA Jetson host archive
-/// (`package-host --cuda`). Linux arm64 servers (oci2) have no GPU and stay CPU only.
+/// (`package-host --cuda`). Linux arm64 servers without a GPU stay CPU only.
 fn gpu_features(target: Target, cuda: bool) -> Option<&'static str> {
     match (target, cuda) {
         (Target::LinuxArm64, true) => Some("hushpen-engine/cuda,hushpen-llm/cuda"),

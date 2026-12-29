@@ -36,6 +36,10 @@ pub(crate) struct Watch<'a> {
 }
 
 impl Watch<'_> {
+    pub(crate) fn generation(&self) -> u64 {
+        self.start as u64
+    }
+
     pub(crate) fn cancelled(&self) -> bool {
         self.count.load(Ordering::Acquire) != self.start
     }
