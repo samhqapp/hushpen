@@ -177,6 +177,9 @@ data class KeyboardPrefs(
     }
 }
 
+internal fun sameSelection(expected: Pair<Int, Int>?, current: Pair<Int, Int>) =
+    expected != null && expected.first >= 0 && expected.second >= 0 && expected == current
+
 interface KeyboardEditor {
     fun selectedText(): String
     fun selectionOffsets(): Pair<Int, Int>

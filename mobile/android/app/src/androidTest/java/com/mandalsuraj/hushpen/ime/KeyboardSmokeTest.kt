@@ -973,8 +973,13 @@ class KeyboardSmokeTest {
                 val rest = List(5) { written }.joinToString("\n\n")
                 val all = "Hello. $first\n\n$rest"
                 scenario.onActivity { it.editor.setText(all); it.editor.setSelection(7, all.length) }
+                click("Keyboard settings")
+                reveal("All Keyboard Settings")
                 click("Clean Up Selected Text")
                 waitFor("the second part", 180_000) { pill("Cleaning up, 2 of 6") }
+                assertTrue(nodes("All Keyboard Settings").isEmpty())
+                assertFalse(reveal("Voice").isEnabled)
+                assertFalse(reveal("Voice key").isEnabled)
                 assertTrue("The first part is in its place already: ${text(scenario)}", text(scenario).let { !it.contains(first) && it.endsWith("\n\n$written") })
                 click("Cancel")
                 waitFor("how many parts stayed") { (2..5).any { find("Cleaned up. $it of 6 parts stayed as they were") != null } }

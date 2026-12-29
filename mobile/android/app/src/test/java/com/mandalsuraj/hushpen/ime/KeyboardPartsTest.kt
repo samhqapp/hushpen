@@ -3,12 +3,14 @@ package com.mandalsuraj.hushpen.ime
 import android.content.Intent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import com.mandalsuraj.hushpen.MainActivity
 import com.mandalsuraj.hushpen.NO_EDIT_MODEL
 import com.mandalsuraj.hushpen.NO_SPEECH_MODEL
 import com.mandalsuraj.hushpen.download.DownloadService
 import com.mandalsuraj.hushpen.selectionProblem
+import com.mandalsuraj.hushpen.ui.menuConstraints
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -16,6 +18,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KeyboardPartsTest {
+    @Test fun identicalWordsAtAnotherPositionMustNotBeReplaced() {
+        assertTrue(sameSelection(2 to 7, 2 to 7))
+        assertFalse(sameSelection(2 to 7, 12 to 17))
+        assertFalse(sameSelection(-1 to -1, -1 to -1))
+        assertFalse(sameSelection(null, 2 to 7))
+    }
+
+    @Test fun menuMarginsCannotMakeNegativeBounds() {
+        val narrow = menuConstraints(Constraints(maxWidth = 9, maxHeight = 4), 8)
+        assertEquals(0, narrow.maxWidth)
+        assertEquals(0, narrow.maxHeight)
+        assertEquals(304, menuConstraints(Constraints(maxWidth = 320), 8).maxWidth)
+    }
+
     @Test fun aHeldKeyOffersItsAccentsWithTheLetterInItsPlace() {
         for (key in listOf("e", "E", "a", "$", ".")) {
             val choices = KeyboardLayout.choices(key)!!

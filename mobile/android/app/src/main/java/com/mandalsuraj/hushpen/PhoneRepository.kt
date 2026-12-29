@@ -1195,7 +1195,6 @@ internal const val WELCOMED = "app.welcomed"
 internal const val NO_SPEECH_MODEL = "ENGINE_NO_MODEL"
 internal const val NO_EDIT_MODEL = "EDIT_NO_MODEL"
 
-/** What fails when nothing can clean up selected text. */
 /** A stop can arrive between ensureActive and Rust taking its cancellation snapshot.
  * Keep signalling until this call releases the model, before another selection can use it. */
 internal suspend fun <T> nativeCleanup(stop: () -> Unit, work: () -> T): T = supervisorScope {
@@ -1217,6 +1216,7 @@ internal suspend fun <T> nativeCleanup(stop: () -> Unit, work: () -> T): T = sup
     }
 }
 
+/** What fails when nothing can clean up selected text. */
 internal const val NO_CLEANUP_MODEL = "CLEANUP_NO_MODEL"
 
 /** Why a cleanup may not replace the selected text, or null for a finished one. [here] is false for a paired computer or an online model. */

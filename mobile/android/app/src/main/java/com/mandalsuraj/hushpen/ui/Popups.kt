@@ -183,6 +183,11 @@ private fun Modifier.card(shape: Shape, fill: Color, edge: Color) = this
 
 class MenuItem(val label: String, val icon: Int? = null, val checked: Boolean = false, val destructive: Boolean = false, val onPick: () -> Unit)
 
+internal fun menuConstraints(bounds: Constraints, margin: Int) = Constraints(
+    maxWidth = (bounds.maxWidth - margin * 2).coerceAtLeast(0),
+    maxHeight = (bounds.maxHeight - margin * 2).coerceAtLeast(0),
+)
+
 /** Apple's menu: it grows out of the control that opened it and lies over it. */
 @Composable
 fun IosMenu(open: Boolean, anchor: Anchor, items: List<MenuItem>, onClose: () -> Unit) = Overlay(open, asks = false, dimmed = false, onOutside = onClose, onBack = onClose) { shown, origin ->
@@ -199,10 +204,7 @@ fun IosMenu(open: Boolean, anchor: Anchor, items: List<MenuItem>, onClose: () ->
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .layout { measurable, constraints ->
                 val margin = 8.dp.roundToPx()
-                val body = measurable.measure(Constraints(
-                    maxWidth = (constraints.maxWidth - margin * 2).coerceAtLeast(0),
-                    maxHeight = (constraints.maxHeight - margin * 2).coerceAtLeast(0),
-                ))
+                val body = measurable.measure(menuConstraints(constraints, margin))
                 layout(constraints.maxWidth, constraints.maxHeight) {
                     val inset = coordinates?.positionOnScreen() ?: origin
                     val at = from.translate(-inset)
