@@ -138,7 +138,8 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     /** One user of the speech engine at a time. A device test holds it to keep the model from loading. */
     internal val speech get() = turns.engine
     private val cleanupSelection = Mutex()
-    private val selections = Mutex()
+    // All three paths share native cancellation counters, including the last stop retry.
+    private val cleanups = Mutex()
     private val settings = Mutex()
     @Volatile private var ready = false
     @Volatile private var activityVisible = false
@@ -531,7 +532,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         val rules = { cleanTextPrompted(raw, null, options, "") }
         val desktop = mutableRemote.value.cleanupDesktop()
         val endpoint = mutableOnline.value.cleanupEndpoint()
-        val cleaned = stoppable({ endCleanup(system) }) {
+        val cleaned = cleanups.runCleanup({ endCleanup(system) }) {
             when {
                 !mutableCleanup.value -> rules()
                 desktop != null -> orRules(rules) { remoteClient.cleanup(desktop, raw, options, plan.prompt) }
@@ -555,10 +556,16 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     /** No recording brings the speech model back into the memory while the cleanup model is there. */
     private suspend fun <T> beside(needed: Boolean, work: () -> T): T = turns.first {
-        if (needed) releaseSpeech()
+        if (needed) speech.withLock {
+            if (engineHolder.isInitialized()) unloadSpeech()
+            runModel(work)
+        } else runModel(work)
+    }
+
+    private suspend fun <T> runModel(work: () -> T): T {
         currentCoroutineContext().ensureActive()
         cleaning.incrementAndGet()
-        try {
+        return try {
             work()
         } finally {
             cleaning.decrementAndGet()
@@ -598,31 +605,24 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             }
         }
         // A cancelled cleanup still has the model until its work ends.
-        selections.withLock {
+        cleanups.runCleanup({ endCleanup(editSystem) }) {
             val plan = presetStore.plan(mutableDictation.value.profile)
             val options = CleanupOptions(rules = true, spokenPunctuation = false, profile = plan.profile, selectedText = true)
             val desktop = mutableRemote.value.cleanupDesktop()
             val endpoint = mutableOnline.value.cleanupEndpoint()
-            val done = stoppable(::cancelSelection) {
-                when {
-                    desktop != null -> remoteClient.cleanupParts(desktop, text, options, plan.prompt, follow)
-                    endpoint != null -> onlineCleanupParts(endpoint, text, options, plan.prompt, dictionary.cleanupWords(), follow)
-                    else -> {
-                        val here = local.ready()
-                        editSystem.setLocal(if (here) local else null)
-                        beside(here && !editNative.available()) { editSystem.cleanParts(text, options, plan.prompt, follow) }
-                    }
+            val done = when {
+                desktop != null -> remoteClient.cleanupParts(desktop, text, options, plan.prompt, follow)
+                endpoint != null -> onlineCleanupParts(endpoint, text, options, plan.prompt, dictionary.cleanupWords(), follow)
+                else -> {
+                    val here = local.ready()
+                    editSystem.setLocal(if (here) local else null)
+                    beside(here && !editNative.available()) { editSystem.cleanParts(text, options, plan.prompt, follow) }
                 }
             }
             val here = desktop == null && endpoint == null
             send(CleanStep.End(selectionProblem(done.outcome, here, installed = !here || local.ready() || editNative.available())))
         }
     }.buffer(Channel.UNLIMITED).flowOn(Dispatchers.IO)
-
-    /** Ends the cleanup of the selected text on this device, on a paired computer or online. */
-    fun cancelSelection() {
-        if (ready) endCleanup(editSystem)
-    }
 
     private fun endCleanup(here: SystemCleanup) {
         here.cancel()
@@ -634,18 +634,18 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     suspend fun rewrite(text: String, instruction: String): String = withContext(Dispatchers.IO) {
         initialize()
-        val edits = mutableSelectedCleanup.value != "s1-mini" && local.ready()
-        editSystem.setLocal(if (edits) local else null)
-        var done = stoppable({ endCleanup(editSystem) }) {
-            beside(edits && !editNative.available()) { editSystem.rewrite(text, instruction) }
-        }
-        val desktop = mutableRemote.value.cleanupDesktop()
-        if (done.outcome != Used && desktop != null) {
-            done = runCatching { remoteClient.rewrite(desktop, text, instruction) }.getOrDefault(done)
-        }
-        val online = mutableOnline.value
-        if (done.outcome != Used && online.enabled && online.baseUrl.isNotBlank() && online.cleanupModel.isNotBlank()) {
-            done = onlineRewrite(online.endpoint(online.cleanupModel), text, instruction)
+        val done = cleanups.runCleanup({ endCleanup(editSystem) }) {
+            val edits = mutableSelectedCleanup.value != "s1-mini" && local.ready()
+            editSystem.setLocal(if (edits) local else null)
+            val result = beside(edits && !editNative.available()) { editSystem.rewrite(text, instruction) }
+            val desktop = mutableRemote.value.cleanupDesktop()
+            val online = mutableOnline.value
+            val enabled = online.enabled && online.baseUrl.isNotBlank() && online.cleanupModel.isNotBlank()
+            finishRewrite(
+                result,
+                desktop = desktop?.let { id -> { remoteClient.rewrite(id, text, instruction) } },
+                online = if (enabled) ({ onlineRewrite(online.endpoint(online.cleanupModel), text, instruction) }) else null,
+            )
         }
         when (done.outcome) {
             Used -> dictionary.apply(done.text)
@@ -1117,12 +1117,13 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         // The chosen voice model can be gone, such as after a clean-up in Storage.
         val with = prefs.among(speaker.models().filter { it.ready }.map { it.id })
         val output = PcmPlayer({ mutableHeard.value = true }) { scope.isActive }
+        val generation = speaker.stopGeneration()
         playback.play(stop = {
             output.stop()
             if (speakerHolder.isInitialized()) speaker.stop()
         }) {
             try {
-                speaker.speak(with.model, text, with.voice.ifEmpty { null }, with.speed, output)
+                speaker.speakSince(generation, with.model, text, with.voice.ifEmpty { null }, with.speed, output)
                 output.finish()
             } finally {
                 output.release()
@@ -1161,7 +1162,10 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         if (stopped()) return@withContext
         endSpeaking(stopped)
         if (stopped()) return@withContext
-        playback.play(stop = speaker::stop) { if (!stopped()) speaker.speak(voice.model, text, voice.id, speed, sink) }
+        val generation = speaker.stopGeneration()
+        playback.play(stop = speaker::stop) {
+            if (!stopped()) speaker.speakSince(generation, voice.model, text, voice.id, speed, sink)
+        }
     }
 
     private companion object {

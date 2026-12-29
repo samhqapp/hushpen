@@ -6,7 +6,7 @@
 //!
 //! The last 5% of the sentences are held out and only scored. The bundled `model.bin` is
 //! `model-512.bin`: 98.39% agreement with spaCy on the held-out 480 k tokens, 8.8 MB (floor 1
-//! was 98.40% at 15 MB, floor 1024 98.28% at 3.3 MB). About 8 minutes on lin1.
+//! was 98.40% at 15 MB, floor 1024 98.28% at 3.3 MB). About 8 minutes on a Linux server.
 
 use super::{Context, FEATURES, Perceptron, START, TAGS, argmax};
 use std::collections::HashMap;

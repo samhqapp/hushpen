@@ -768,7 +768,7 @@ mod tests {
     #[test]
     fn ssh_devices_try_the_route_that_last_worked_then_the_other() {
         let ssh = |tunnel| Transport::Ssh {
-            host: "oci2".into(),
+            host: "srv2".into(),
             tunnel,
         };
         assert_eq!(ways(&ssh(false), None), [false, true]);

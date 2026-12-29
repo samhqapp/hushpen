@@ -140,7 +140,7 @@ fn label(cx: &mut TestAppContext, page: &Page, id: &'static str) -> String {
 /// What another device does: one sync of its database with the server of the page.
 fn sync_other(page: &Page, db: &Database, key: &GroupKey) -> Report {
     let mut relay = page.relay.borrow_mut();
-    sync_with(db, key, [("lin1".to_owned(), Ok(&mut *relay))])
+    sync_with(db, key, [("box1".to_owned(), Ok(&mut *relay))])
 }
 
 fn type_key(cx: &mut TestAppContext, page: &Page, text: &str) {
@@ -170,7 +170,7 @@ fn wait(cx: &mut TestAppContext, page: &Page, time: Duration) {
 
 #[gpui_kit::test]
 fn start_sync_makes_a_key_that_stays_in_the_secrets_and_sends_the_notes(cx: &mut TestAppContext) {
-    let page = open(cx, &["lin1"], None);
+    let page = open(cx, &["box1"], None);
     assert!(present(cx, &page, "sync.start") && present(cx, &page, "sync.enter"));
     assert!(!present(cx, &page, "sync.now") && !present(cx, &page, "sync.key"));
     assert_eq!(page.sync.read_with(cx, |sync, _| sync.shown_key()), None);
@@ -225,7 +225,7 @@ fn start_sync_makes_a_key_that_stays_in_the_secrets_and_sends_the_notes(cx: &mut
 
 #[gpui_kit::test]
 fn a_second_computer_enters_the_key_and_gets_the_notes(cx: &mut TestAppContext) {
-    let page = open(cx, &["lin1"], None);
+    let page = open(cx, &["box1"], None);
     let key = GroupKey::generate().unwrap();
     let folder = tempfile::tempdir().unwrap();
     let first = Database::open(&folder.path().join("first")).unwrap();
@@ -280,7 +280,7 @@ fn a_second_computer_enters_the_key_and_gets_the_notes(cx: &mut TestAppContext) 
 
 #[gpui_kit::test]
 fn cancel_closes_the_key_field_and_keeps_sync_off(cx: &mut TestAppContext) {
-    let page = open(cx, &["lin1"], None);
+    let page = open(cx, &["box1"], None);
     click(cx, &page, "sync.enter");
     type_key(cx, &page, &GroupKey::generate().unwrap().code());
     click(cx, &page, "sync.cancel");
@@ -297,7 +297,7 @@ fn a_change_here_goes_out_after_a_short_wait_and_the_timer_fetches_the_rest(
     cx: &mut TestAppContext,
 ) {
     let key = GroupKey::generate().unwrap();
-    let page = open(cx, &["lin1"], Some(&key));
+    let page = open(cx, &["box1"], Some(&key));
     assert_eq!(
         page.runs.get(),
         0,
@@ -337,7 +337,7 @@ fn a_change_here_goes_out_after_a_short_wait_and_the_timer_fetches_the_rest(
 #[gpui_kit::test]
 fn the_status_names_what_stops_a_sync(cx: &mut TestAppContext) {
     let key = GroupKey::generate().unwrap();
-    let page = open(cx, &["lin1"], Some(&key));
+    let page = open(cx, &["box1"], Some(&key));
     assert_eq!(status(cx, &page).text, "Not synced yet.");
     let after = |cx: &mut TestAppContext, problem: Option<Problem>| {
         *page.fault.borrow_mut() = problem;
@@ -349,7 +349,7 @@ fn the_status_names_what_stops_a_sync(cx: &mut TestAppContext) {
     let off = after(cx, Some(Problem::Unreachable));
     assert_eq!(
         off.text,
-        "lin1 is not reachable. Sync runs again when it is."
+        "box1 is not reachable. Sync runs again when it is."
     );
     assert!(!off.failed && !present(cx, &page, "sync.problem"));
     assert_eq!(label(cx, &page, "sync.row.detail"), off.text);
@@ -357,7 +357,7 @@ fn the_status_names_what_stops_a_sync(cx: &mut TestAppContext) {
     let old = after(cx, Some(Problem::Outdated));
     assert_eq!(
         old.text,
-        "Update Hushpen on lin1 to sync: add the server again."
+        "Update Hushpen on box1 to sync: add the server again."
     );
     assert!(old.failed);
     assert_eq!(label(cx, &page, "sync.problem"), old.text);
@@ -367,12 +367,12 @@ fn the_status_names_what_stops_a_sync(cx: &mut TestAppContext) {
     );
 
     let full = after(cx, Some(Problem::Full));
-    assert_eq!(full.text, "lin1 has no room left for sync data.");
+    assert_eq!(full.text, "box1 has no room left for sync data.");
     let other = after(
         cx,
         Some(Problem::Other("The server closed the sync session.".into())),
     );
-    assert_eq!(other.text, "lin1: The server closed the sync session.");
+    assert_eq!(other.text, "box1: The server closed the sync session.");
     assert!(full.failed && other.failed);
 
     let fine = after(cx, None);
@@ -398,7 +398,7 @@ fn with_no_server_sync_waits_and_says_what_to_add(cx: &mut TestAppContext) {
     let mut remote = page.kit.storage.settings.remote();
     remote
         .devices
-        .push(crate::devices::tests::host("lin1", Os::Linux));
+        .push(crate::devices::tests::host("box1", Os::Linux));
     page.kit.storage.settings.set_remote(&remote).unwrap();
     wait(cx, &page, EVERY + Duration::from_secs(1));
     assert_eq!(page.runs.get(), 1);
@@ -407,7 +407,7 @@ fn with_no_server_sync_waits_and_says_what_to_add(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn stop_syncing_asks_once_and_then_only_removes_the_key(cx: &mut TestAppContext) {
     let key = GroupKey::generate().unwrap();
-    let page = open(cx, &["lin1"], Some(&key));
+    let page = open(cx, &["box1"], Some(&key));
     save_note(&page.kit.storage.database, "one", "Buy oat milk.");
     click(cx, &page, "sync.now");
     assert_eq!(page.runs.get(), 1);
