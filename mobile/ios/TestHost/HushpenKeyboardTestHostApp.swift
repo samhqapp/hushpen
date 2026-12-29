@@ -4,7 +4,25 @@ import UIKit
 @main
 struct HushpenKeyboardTestHostApp: App {
     var body: some Scene {
-        WindowGroup { PlaceholderEditor() }
+        WindowGroup {
+            if ProcessInfo.processInfo.arguments.contains("selection") { SelectionPage() } else { PlaceholderEditor() }
+        }
+    }
+}
+
+/// Two texts to select words in: one that stays where it is when the keyboard opens, and one that has to move up for it.
+struct SelectionPage: View {
+    @State private var selection = ""
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            LongEditor(name: "editor.long", selection: $selection).frame(height: 120)
+            Text(selection).font(.caption).lineLimit(1).accessibilityIdentifier("editor.selection")
+            Button("Close keyboard") { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+            Spacer()
+            LongEditor(name: "editor.low", selection: $selection).frame(height: 120)
+        }
+        .padding()
     }
 }
 
@@ -13,13 +31,9 @@ struct PlaceholderEditor: View {
     @State private var second = ""
     @State private var keyboard = ""
     @State private var searched = ""
-    @State private var selection = ""
 
     var body: some View {
         Form {
-            LongEditor(selection: $selection)
-                .frame(height: 120)
-            Text(selection).font(.caption).lineLimit(1).accessibilityIdentifier("editor.long.selection")
             TextField("First field", text: $first)
                 .accessibilityIdentifier("editor.first")
             TextField("Second field", text: $second)
@@ -44,13 +58,14 @@ struct PlaceholderEditor: View {
 
 /// A text with words to select. It says what is selected now, and every change since the last cursor.
 private struct LongEditor: UIViewRepresentable {
+    let name: String
     @Binding var selection: String
 
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
         view.font = .preferredFont(forTextStyle: .body)
         view.text = "Yesterday afternoon seven friendly neighbours planted several beautiful flowers beside the railway station. Another gardener brought plenty of water."
-        view.accessibilityIdentifier = "editor.long"
+        view.accessibilityIdentifier = name
         view.delegate = context.coordinator
         return view
     }

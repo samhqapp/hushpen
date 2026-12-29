@@ -499,15 +499,20 @@ final class KeyboardController: UIInputViewController {
 
     /// Messages edits the field without telling the keyboard, so the proxy keeps the old text until the
     /// cursor moves. Moving it one character left and back makes the host send its real text.
+    /// A word the person selected meanwhile stays selected: a move would take the selection away, and the selection already
+    /// made the host send its real text.
     private func refreshReading() async {
+        guard !hasSelectedText else { return }
         let events = contextEvents
         textDocumentProxy.adjustTextPosition(byCharacterOffset: -1)
         try? await Task.sleep(for: .milliseconds(300))
         // No notice means the cursor could not move, so there is nothing to put back.
-        guard contextEvents != events else { return }
+        guard contextEvents != events, !hasSelectedText else { return }
         textDocumentProxy.adjustTextPosition(byCharacterOffset: 1)
         try? await Task.sleep(for: .milliseconds(300))
     }
+
+    private var hasSelectedText: Bool { textDocumentProxy.selectedText?.isEmpty == false }
 
     private func copyToPasteboard(_ text: String) -> Bool {
         let board = UIPasteboard.general
