@@ -32,6 +32,34 @@
                 <data android:mimeType="audio/*" />
             </intent-filter>
         </activity>
+        <activity android:name=".speak.SpeakActivity" android:exported="true" android:label="Speak with Hushpen" android:theme="@style/Theme.Hushpen.Sheet" android:launchMode="singleTop" android:excludeFromRecents="true" android:taskAffinity="">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+        <service android:name=".speak.HushpenSpeechService" android:exported="true" android:label="Hushpen">
+            <intent-filter>
+                <action android:name="android.intent.action.TTS_SERVICE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data android:name="android.speech.tts" android:resource="@xml/speech_engine" />
+        </service>
+        <activity android:name=".speak.VoiceDataActivity" android:exported="true" android:theme="@style/Theme.Hushpen.Sheet" android:excludeFromRecents="true" android:taskAffinity="">
+            <intent-filter>
+                <action android:name="android.speech.tts.engine.CHECK_TTS_DATA" />
+                <action android:name="android.speech.tts.engine.GET_SAMPLE_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <!-- The settings of the voice engine, and the place where Android sends a person who has no voice yet. -->
+        <activity-alias android:name=".speak.VoiceSettings" android:targetActivity=".MainActivity" android:exported="true" android:label="Hushpen Voices">
+            <intent-filter>
+                <action android:name="android.speech.tts.engine.INSTALL_TTS_DATA" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
         <activity android:name=".ime.StickerPickerActivity" android:exported="false" android:theme="@style/Theme.Hushpen.Sheet" android:excludeFromRecents="true" android:taskAffinity="" />
         <activity android:name=".LicensesActivity" android:exported="false" android:launchMode="singleTop" android:label="Open-Source Licenses" />
         <service android:name=".ime.HushpenInputMethod" android:label="Hushpen" android:permission="android.permission.BIND_INPUT_METHOD" android:exported="true">

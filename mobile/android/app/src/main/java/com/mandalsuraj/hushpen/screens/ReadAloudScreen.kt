@@ -1,5 +1,8 @@
 package com.mandalsuraj.hushpen.screens
 
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -9,7 +12,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mandalsuraj.hushpen.PhoneRepository
 import com.mandalsuraj.hushpen.core.ClonedVoice
@@ -33,6 +38,13 @@ fun ReadAloudScreen(repository: PhoneRepository, downloads: DownloadControl, bef
     val loads = rememberVoiceDownloads(repository, downloads, beforeDownload)
     val work = rememberWork("Read aloud failed.")
     val device = deviceKind()
+    val context = LocalContext.current
+    var systemVoice by remember { mutableStateOf(isSystemVoice(context)) }
+    // The choice is made in Android's settings, so it is read again on the way back.
+    LifecycleResumeEffect(Unit) {
+        systemVoice = isSystemVoice(context)
+        onPauseOrDispose { }
+    }
     var voices by remember { mutableStateOf<List<VoiceChoice>>(emptyList()) }
     var speaking by remember { mutableStateOf(false) }
     var sample by rememberSaveable { mutableStateOf(SAMPLE) }
@@ -80,6 +92,9 @@ fun ReadAloudScreen(repository: PhoneRepository, downloads: DownloadControl, bef
             menu("Voice", choices, choices.firstOrNull { it.id == prefs.voice } ?: choices.first(), VoiceChoice::name, enabled = ready) { save(prefs.copy(voice = it.id)) }
             menu("Speed", ReadAloudPrefs.Speeds, prefs.speed, { "${"%.2f".format(it).trimEnd('0').trimEnd('.', ',')}\u00D7" }) { save(prefs.copy(speed = it)) }
         }
+        ListGroup("Other Apps", "Select text in any app and tap Speak with Hushpen. With Hushpen as the preferred engine, apps that read with the system voice use these voices too, at the speed set there.") {
+            link("System Voice", if (systemVoice) "Hushpen" else "Not Hushpen", onClick = { openVoiceSettings(context) })
+        }
         if (ready && prefs.model == ReadAloudPrefs.CloningModel) {
             ListGroup("Your Voices", "Make a voice from a short recording. It stays on this $device.") {
                 link("Clone a Voice", onClick = onClone)
@@ -114,6 +129,15 @@ fun ReadAloudScreen(repository: PhoneRepository, downloads: DownloadControl, bef
             onRename = { repository.renameClonedVoice(own.id, it) },
             onDelete = { repository.deleteClonedVoice(own.id) },
         ) { opened = null }
+    }
+}
+
+private fun isSystemVoice(context: Context) = Settings.Secure.getString(context.contentResolver, Settings.Secure.TTS_DEFAULT_SYNTH) == context.packageName
+
+/** Android has no public name for its page of text-to-speech engines. Where the usual one is missing, the page is a part of Accessibility. */
+private fun openVoiceSettings(context: Context) {
+    listOf("com.android.settings.TTS_SETTINGS", Settings.ACTION_ACCESSIBILITY_SETTINGS, Settings.ACTION_SETTINGS).firstOrNull { page ->
+        runCatching { context.startActivity(Intent(page)) }.isSuccess
     }
 }
 

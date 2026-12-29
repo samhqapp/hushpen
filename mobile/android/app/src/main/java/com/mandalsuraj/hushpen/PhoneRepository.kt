@@ -28,6 +28,9 @@ import com.mandalsuraj.hushpen.core.CleanupResult
 import com.mandalsuraj.hushpen.core.RemoteClient
 import com.mandalsuraj.hushpen.core.RemoteDesktop
 import com.mandalsuraj.hushpen.core.Speaker
+import com.mandalsuraj.hushpen.core.SpeechSink
+import com.mandalsuraj.hushpen.speak.SystemVoice
+import com.mandalsuraj.hushpen.speak.SystemVoices
 import com.mandalsuraj.hushpen.core.SpeakerLabels
 import com.mandalsuraj.hushpen.core.StepProgress
 import com.mandalsuraj.hushpen.core.SyncNote
@@ -1059,13 +1062,17 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     suspend fun speak(text: String, prefs: ReadAloudPrefs = mutableReadAloud.value): Unit = withContext(Dispatchers.IO) {
         val scope = this
+        // Only one voice speaks. The newest request wins, also over another app that reads with the system voice.
+        endSpeaking()
+        // The chosen voice model can be gone, such as after a clean-up in Storage.
+        val with = prefs.among(speaker.models().filter { it.ready }.map { it.id })
         val output = PcmPlayer({ mutableHeard.value = true }) { scope.isActive }
         playback.play(stop = {
             output.stop()
             if (speakerHolder.isInitialized()) speaker.stop()
         }) {
             try {
-                speaker.speak(prefs.model, text, prefs.voice.ifEmpty { null }, prefs.speed, output)
+                speaker.speak(with.model, text, with.voice.ifEmpty { null }, with.speed, output)
                 output.finish()
             } finally {
                 output.release()
@@ -1076,8 +1083,27 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     fun stopSpeaking() = playback.stop()
 
+    /** The voices of every downloaded voice model, for the system voice engine. */
+    suspend fun systemVoices(): SystemVoices = withContext(Dispatchers.IO) {
+        initialize()
+        val voices = speaker.models().filter { it.ready }.flatMap { model ->
+            speaker.voices(model.id).filter { it.language.isNotEmpty() }.map { SystemVoice(model.id, it.id, it.name, it.language) }
+        }
+        val prefs = mutableReadAloud.value.among(voices.map { it.model }.distinct())
+        val own = voices.filter { it.model == prefs.model }
+        val languages = voices.map { it.language } + listOf("en-US") + if (speaker.models().any { it.id == ReadAloudPrefs.CloningModel }) speaker.voiceLanguages().map { it.language } else emptyList()
+        SystemVoices(voices, own.firstOrNull { it.id == prefs.voice } ?: own.firstOrNull(), languages.toSet())
+    }
+
+    /** Gives the audio of [text] to [sink] for the system voice engine, which plays it. It ends what the app itself reads. */
+    suspend fun synthesize(text: String, voice: SystemVoice, speed: Float, sink: SpeechSink): Unit = withContext(Dispatchers.IO) {
+        endSpeaking()
+        playback.play(stop = speaker::stop) { speaker.speak(voice.model, text, voice.id, speed, sink) }
+    }
+
     private companion object {
         const val NO_MODEL = "Download a speech model first."
+        const val SPEECH_MOVED = "speechMoved"
         const val Used = "used"
     }
 }
