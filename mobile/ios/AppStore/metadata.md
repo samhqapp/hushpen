@@ -59,8 +59,7 @@ SPEECH MODELS
 - Parakeet v3 Q4 (416 MB): English and 24 other European languages.
 - Nemotron Labs Unified ASR 0.6B Q8 (939 MB): 25 European languages.
 - Parakeet TDT-CTC 110M (178 MB): English only.
-- Whisper Large v3 Turbo Q5 (574 MB): other languages, such as Hindi.
-- Whisper Small Q5 (190 MB): many languages.
+- Whisper Small Q5 (190 MB): many other languages, such as Hindi.
 - Whisper Base Q5 (60 MB): the smallest, for older or slower devices.
 Hushpen lists only the models that fit the memory of your device. Each model is checked against a fixed checksum after it downloads. You can delete a model at any time.
 
