@@ -120,6 +120,11 @@ class KeyboardPartsTest {
         assertEquals("Cleaning up", voiceState(works))
         assertEquals("The microphone cannot start meanwhile.", VoiceGlyph.Busy, voiceLook(works, KeyboardStyle.Light).glyph)
         assertEquals("Cleaned up", barNotice(CLEANED))
+        assertEquals("Cleaning up", voiceState(works.copy(part = 1, parts = 1)))
+        assertEquals("Cleaning up, 2 of 5", voiceState(works.copy(part = 2, parts = 5)))
+        assertEquals(CLEANED, cleanedNotice(kept = 0, parts = 5))
+        assertEquals("Cleaned up. 1 of 5 parts stayed as it was", barNotice(cleanedNotice(kept = 1, parts = 5)))
+        assertEquals("Cleaned up. 2 of 5 parts stayed as they were", barNotice(cleanedNotice(kept = 2, parts = 5)))
         assertEquals(Strip.Notice, strip(KeyboardState(notice = CLEANED), passing = true, search = false))
     }
 
