@@ -1,0 +1,105 @@
+package com.mandalsuraj.hushpen.speak
+
+import android.speech.tts.SynthesisCallback
+import android.speech.tts.TextToSpeech
+import com.mandalsuraj.hushpen.core.SpeechSink
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class SpeechEngineTest {
+    private val heart = SystemVoice("kokoro-82m-int8", "af_heart", "Heart", "en-US")
+    private val installed = SystemVoices(listOf(heart), heart, setOf("en-US", "de"))
+    private val hello = Utterance("Hello there.", null, "eng", "USA")
+
+    /** Writes down what Android would hear from the engine. */
+    private class Heard : SynthesisCallback {
+        val calls = mutableListOf<String>()
+        override fun getMaxBufferSize() = 4
+        override fun start(sampleRateInHz: Int, audioFormat: Int, channelCount: Int) = note("start")
+        override fun audioAvailable(buffer: ByteArray, offset: Int, length: Int) = note("audio $length")
+        override fun done() = note("done")
+        override fun error() { note("error") }
+        override fun error(errorCode: Int) { note("error $errorCode") }
+        override fun hasStarted() = "start" in calls
+        override fun hasFinished() = "done" in calls
+        private fun note(call: String): Int {
+            calls += call
+            return TextToSpeech.SUCCESS
+        }
+    }
+
+    private inner class Fake(override var knownVoices: SystemVoices? = null, val read: () -> SystemVoices = { installed }) : SpeechEngineData {
+        var reads = 0
+        var stops = 0
+        var whileSpeaking: () -> Unit = {}
+        override suspend fun readVoices(): SystemVoices {
+            reads++
+            return read().also { knownVoices = it }
+        }
+        override suspend fun synthesize(text: String, voice: SystemVoice, speed: Float, stopped: () -> Boolean, sink: SpeechSink) {
+            sink.audio(24_000u, ByteArray(6))
+            whileSpeaking()
+            sink.audio(24_000u, ByteArray(6))
+        }
+        override fun stop() { stops++ }
+    }
+
+    @Test fun anUtteranceStartsGivesItsSoundAndEnds() {
+        val heard = Heard()
+        SpeechEngine(Fake()).speak(hello, heard)
+        assertEquals(listOf("start", "audio 4", "audio 2", "audio 4", "audio 2", "done"), heard.calls)
+    }
+
+    @Test fun aStopWhileTheVoicesAreReadMakesNoSoundAndNoEnd() {
+        lateinit var engine: SpeechEngine
+        engine = SpeechEngine(Fake { engine.stop(); installed })
+        val heard = Heard()
+        engine.speak(hello, heard)
+        assertEquals(emptyList<String>(), heard.calls)
+    }
+
+    @Test fun afterAStopNeitherAnEndNorAnErrorFollows() {
+        val data = Fake(installed)
+        val engine = SpeechEngine(data)
+        for (ends in listOf({ engine.stop() }, { engine.stop(); error("The voice was stopped.") })) {
+            data.whileSpeaking = ends
+            val heard = Heard()
+            engine.speak(hello, heard)
+            assertEquals(listOf("start", "audio 4", "audio 2"), heard.calls)
+        }
+        assertEquals(2, data.stops)
+        engine.stop()
+        assertEquals("A late stop must not end what the app reads.", 2, data.stops)
+    }
+
+    @Test fun onlyTheFirstQuestionReadsTheVoices() {
+        val data = Fake()
+        val engine = SpeechEngine(data)
+        repeat(3) { assertEquals(installed, engine.voices()) }
+        assertEquals(1, data.reads)
+        // A deleted voice model shows at once, without another reading.
+        data.knownVoices = SystemVoices(emptyList(), null, setOf("en-US"))
+        assertEquals(TextToSpeech.LANG_MISSING_DATA, engine.load("eng", "USA", mayWait = true))
+        assertEquals(1, data.reads)
+    }
+
+    @Test fun loadingALanguageLooksAtTheInstalledVoicesAndKeepsIt() {
+        val data = Fake()
+        val engine = SpeechEngine(data)
+        assertEquals("Nothing is known on the main thread.", TextToSpeech.LANG_MISSING_DATA, engine.load("deu", "DEU", mayWait = false))
+        assertArrayEquals(arrayOf("deu", "DEU", ""), engine.language)
+        assertEquals(0, data.reads)
+        assertEquals(TextToSpeech.LANG_COUNTRY_AVAILABLE, engine.load("eng", "USA", mayWait = true))
+        assertArrayEquals(arrayOf("eng", "USA", ""), engine.language)
+        assertEquals(TextToSpeech.LANG_MISSING_DATA, engine.load("deu", "DEU", mayWait = true))
+        assertEquals(TextToSpeech.LANG_NOT_SUPPORTED, engine.load("hin", "IND", mayWait = true))
+        assertArrayEquals(arrayOf("eng", "USA", ""), engine.language)
+    }
+
+    @Test fun withoutAVoiceTheOtherAppGetsTheReason() {
+        val heard = Heard()
+        SpeechEngine(Fake(SystemVoices(emptyList(), null, setOf("en-US")))).speak(hello, heard)
+        assertEquals(listOf("error ${TextToSpeech.ERROR_NOT_INSTALLED_YET}", "done"), heard.calls)
+    }
+}

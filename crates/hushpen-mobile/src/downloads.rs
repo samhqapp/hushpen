@@ -8,7 +8,11 @@ use hushpen_store::net::{fetch::UreqFetcher, policy::Policy};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
+use std::time::Duration;
 
+/// How soon a cancel reaches the running files.
+const POLL: Duration = Duration::from_millis(50);
 /// A voice of Phonon has 0.26 MB, and there are 30 of them.
 const SMALL_FILE: u64 = 2_000_000;
 /// How many small files download at the same time.
@@ -183,23 +187,22 @@ fn fetch_all(
     for (files, workers) in [(large, 1), (small, AT_ONCE)] {
         let workers = workers.min(files.len());
         let next = AtomicUsize::new(0);
-        let ended = AtomicBool::new(false);
+        // Ends every running file, because the person cancelled or another file failed.
+        let ended = AtomicBool::new(cancel.load(Ordering::Acquire));
         let work = |send: &dyn Fn(usize, Progress)| {
             let downloader = downloader();
             while !ended.load(Ordering::Acquire) {
                 let Some(&index) = files.get(next.fetch_add(1, Ordering::Relaxed)) else {
-                    break;
+                    return Ok(true);
                 };
-                let done = !cancel.load(Ordering::Acquire)
-                    && downloader
-                        .run(&specs[index], cancel, &mut |step| send(index, step))
-                        .inspect_err(|_| ended.store(true, Ordering::Release))?
-                        == Outcome::Done;
-                if !done {
-                    return Ok(false);
+                let done = downloader
+                    .run(&specs[index], &ended, &mut |step| send(index, step))
+                    .inspect_err(|_| ended.store(true, Ordering::Release))?;
+                if done != Outcome::Done {
+                    break;
                 }
             }
-            Ok(true)
+            Ok(false)
         };
         // The app hears of the progress on the thread that asked for the download.
         let results: Vec<Result<bool, Failure>> = std::thread::scope(|scope| {
@@ -215,8 +218,15 @@ fn fetch_all(
                 })
                 .collect();
             drop(sender);
-            for (index, progress) in receiver {
-                step(index, progress);
+            loop {
+                match receiver.recv_timeout(POLL) {
+                    Ok((index, progress)) => step(index, progress),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+                if cancel.load(Ordering::Acquire) {
+                    ended.store(true, Ordering::Release);
+                }
             }
             running
                 .into_iter()
@@ -227,10 +237,13 @@ fn fetch_all(
                 })
                 .collect()
         });
-        for result in results {
-            if !result.map_err(|failure| MobileError::coded(failure.code, &failure.detail))? {
-                return Ok(false);
-            }
+        // The failure comes before the files that ended because of it.
+        let done: Vec<bool> = results
+            .into_iter()
+            .collect::<Result<_, _>>()
+            .map_err(|failure| MobileError::coded(failure.code, &failure.detail))?;
+        if done.contains(&false) {
+            return Ok(false);
         }
     }
     Ok(true)
@@ -318,6 +331,42 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_file_ends_the_others_at_once_and_so_does_a_cancel() {
+        // All files but one send a part and then nothing more.
+        let server = TestServer::start(|request, stream| {
+            if request.path == "/gone" {
+                std::thread::sleep(Duration::from_millis(300));
+                respond_open(stream, "404 Not Found", &[], b"");
+            } else {
+                let part = b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc";
+                let _ = std::io::Write::write_all(stream, part);
+                std::thread::sleep(Duration::from_secs(15));
+            }
+        });
+        let folder = tempfile::tempdir().unwrap();
+        let mut specs: Vec<_> = ["one", "two", "three", "gone"]
+            .map(|name| spec(&server, folder.path(), name, &[7; 100]))
+            .into();
+        let began = std::time::Instant::now();
+        let failed = fetch_all(&specs, &local, &AtomicBool::new(false), &mut |_| {});
+        let reason = failed.unwrap_err().to_string();
+        assert!(reason.contains("404"), "{reason}");
+        assert!(began.elapsed() < Duration::from_secs(5));
+
+        specs.pop();
+        let cancel = AtomicBool::new(false);
+        let began = std::time::Instant::now();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(300));
+                cancel.store(true, Ordering::Release);
+            });
+            assert!(!fetch_all(&specs, &local, &cancel, &mut |_| {}).unwrap());
+        });
+        assert!(began.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
     fn only_resumable_bytes_reduce_disk_demand() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("part");
@@ -345,6 +394,12 @@ mod tests {
         let run = || downloads.run(tmp.path(), "voice", &dir, &files, None);
         std::fs::write(cache.join("voice-one.download"), b"abc").unwrap();
         let second = cache.join("voice-sub_two.download");
+        // A failed file ends the others, so the good one comes first.
+        assert!(
+            downloads
+                .run(tmp.path(), "voice", &dir, &files[..1], None)
+                .unwrap()
+        );
         std::fs::write(&second, b"bad").unwrap();
         assert!(run().is_err());
         assert!(dir.join("one").exists());

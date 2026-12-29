@@ -1,5 +1,6 @@
 //! The phone API shared by the native Android and iOS apps.
 
+mod cancels;
 mod clean_pieces;
 mod dictation;
 mod dictionary;
@@ -31,7 +32,8 @@ pub use models::{
     SpeechLanguage, StoredModel,
 };
 pub use online::{
-    OnlineEndpoint, online_cleanup, online_models, online_rewrite, online_transcribe,
+    OnlineEndpoint, cancel_online_cleanup, online_cleanup, online_models, online_rewrite,
+    online_transcribe,
 };
 pub use remote_client::{RemoteClient, RemoteDesktop, SyncPhase, SyncStatus};
 pub use speakers::{SpeakerLabels, SpeakerTurn, StepProgress};

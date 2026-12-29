@@ -38,6 +38,7 @@ import com.mandalsuraj.hushpen.core.VoiceChoice
 import com.mandalsuraj.hushpen.core.VoiceModel
 import com.mandalsuraj.hushpen.core.cleanTextPrompted
 import com.mandalsuraj.hushpen.core.cleanupProfiles
+import com.mandalsuraj.hushpen.core.cancelOnlineCleanup
 import com.mandalsuraj.hushpen.core.onlineCleanup
 import com.mandalsuraj.hushpen.core.onlineModels
 import com.mandalsuraj.hushpen.core.onlineRewrite
@@ -579,9 +580,11 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         }
     }
 
-    /** Ends the cleanup of the selected text on this device. Another computer finishes its piece, and nobody takes it. */
+    /** Ends the cleanup of the selected text on this device, on a paired computer or online. */
     fun cancelSelection() {
         if (localHolder.isInitialized()) local.cancel()
+        if (remoteHolder.isInitialized()) remoteClient.cancelCleanup()
+        cancelOnlineCleanup()
     }
 
     suspend fun rewrite(text: String, instruction: String): String = withContext(Dispatchers.IO) {
@@ -1010,6 +1013,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     private fun readVoices() {
         mutableParts.value = NeuttsParts(speaker.extras(ReadAloudPrefs.OwnVoicesModel), speaker.clonedVoices())
         mutableVoices.value = speaker.models()
+        if (knownVoices != null) readSystemVoices()
     }
 
     suspend fun loadVoices() = withContext(Dispatchers.IO) { readVoices() }
@@ -1038,6 +1042,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     suspend fun setReadAloud(prefs: ReadAloudPrefs) = withContext(Dispatchers.IO) {
         check(prefs.write(preferences.edit()).commit()) { "Could not save the read aloud settings." }
         mutableReadAloud.value = prefs
+        if (knownVoices != null) readSystemVoices()
     }
 
     /** A voice model or an extra of one. Only the pages for reading aloud start such a download, and they have the lists by then. */
@@ -1081,22 +1086,34 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     fun stopSpeaking() = playback.stop()
 
+    /** The last [systemVoices], without a wait. Null before the first call. */
+    @Volatile var knownVoices: SystemVoices? = null
+        private set
+
     /** The voices of every downloaded voice model, for the system voice engine. */
     suspend fun systemVoices(): SystemVoices = withContext(Dispatchers.IO) {
         initialize()
+        readSystemVoices()
+    }
+
+    private fun readSystemVoices(): SystemVoices {
         val voices = speaker.models().filter { it.ready }.flatMap { model ->
             speaker.voices(model.id).filter { it.language.isNotEmpty() }.map { SystemVoice(model.id, it.id, it.name, it.language) }
         }
         val prefs = mutableReadAloud.value.among(voices.map { it.model }.distinct())
         val own = voices.filter { it.model == prefs.model }
         val languages = voices.map { it.language } + listOf("en-US") + if (speaker.models().any { it.id == ReadAloudPrefs.OwnVoicesModel }) speaker.voiceLanguages().map { it.language } else emptyList()
-        SystemVoices(voices, own.firstOrNull { it.id == prefs.voice } ?: own.firstOrNull(), languages.toSet())
+        return SystemVoices(voices, own.firstOrNull { it.id == prefs.voice } ?: own.firstOrNull(), languages.toSet()).also { knownVoices = it }
     }
 
-    /** Gives the audio of [text] to [sink] for the system voice engine, which plays it. It ends what the app itself reads. */
-    suspend fun synthesize(text: String, voice: SystemVoice, speed: Float, sink: SpeechSink): Unit = withContext(Dispatchers.IO) {
+    /**
+     * Gives the audio of [text] to [sink] for the system voice engine, which plays it. It ends what the app itself reads.
+     * That takes a moment, so [stopped] is asked again before the voice starts.
+     */
+    suspend fun synthesize(text: String, voice: SystemVoice, speed: Float, stopped: () -> Boolean, sink: SpeechSink): Unit = withContext(Dispatchers.IO) {
+        if (stopped()) return@withContext
         endSpeaking()
-        playback.play(stop = speaker::stop) { speaker.speak(voice.model, text, voice.id, speed, sink) }
+        playback.play(stop = speaker::stop) { if (!stopped()) speaker.speak(voice.model, text, voice.id, speed, sink) }
     }
 
     private companion object {
@@ -1128,6 +1145,7 @@ internal fun selectionProblem(outcome: String, here: Boolean): String? = when (o
     "used" -> null
     "unavailable" -> if (here) NO_CLEANUP_MODEL else "The cleanup model did not answer, so the text was kept."
     "guard_rejected" -> "The cleanup changed too much, so the text was kept."
+    "off" -> "There was nothing to clean up."
     "timeout" -> "The cleanup took too long, so the text was kept."
     else -> "The cleanup failed, so the text was kept."
 }

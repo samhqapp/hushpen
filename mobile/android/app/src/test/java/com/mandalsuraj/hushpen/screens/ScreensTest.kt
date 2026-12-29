@@ -25,6 +25,7 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -47,6 +48,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mandalsuraj.hushpen.DownloadState
 import com.mandalsuraj.hushpen.NO_SPEECH_MODEL
@@ -608,6 +610,17 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         listOf("Juniper (American, female)", "Elodie-Rose (British, female)").forEach(::check)
     }
 
+    @Test fun aMenuWithAVeryLongLineStaysOnTheScreen() {
+        val long = "A model from a computer with a name that is far too long for one line of a menu, on any phone and on any tablet that there is, in every direction"
+        show { ListScreen("Models", {}) { ListGroup { menu("Model", listOf("Short", long), "Short", { it }) { } } } }
+        compose.onNode(hasText("Model") and hasClickAction()).performScrollTo().performClick()
+        compose.waitForIdle()
+        val screen = compose.onAllNodes(isRoot()).onLast().getBoundsInRoot()
+        val line = compose.onNode(hasText(long) and hasClickAction()).getBoundsInRoot()
+        assertTrue("$line in $screen", line.left >= 7.5.dp && line.right <= screen.right - 7.5.dp)
+        picture("long-menu", compose.onAllNodes(isRoot()).onLast())
+    }
+
     companion object {
         private const val MIN_TOUCH = 44f
 
@@ -617,6 +630,7 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
             arrayOf("phone-light", "w411dp-h923dp-port-420dpi", false, 1f),
             arrayOf("phone-dark", "w411dp-h923dp-port-night-420dpi", true, 1f),
             arrayOf("phone-small-large-text", "w360dp-h640dp-port-320dpi", false, 2f),
+            arrayOf("phone-narrow", "w320dp-h640dp-port-320dpi", false, 1f),
             arrayOf("tablet-light", "sw800dp-w1316dp-h823dp-land-240dpi", false, 1f),
             arrayOf("tablet-dark", "sw800dp-w823dp-h1316dp-port-night-240dpi", true, 1f),
         )

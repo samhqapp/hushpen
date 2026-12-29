@@ -1,15 +1,21 @@
+use crate::cancels::{Cancels, Watch};
 use crate::clean_pieces::clean_pieces;
 use crate::system_llm::{edit_max_tokens, edited, result, rule_text};
 use crate::{CleanupOptions, CleanupResult, MobileError, lock};
 use hushpen_core::catalog::{self, ModelKind};
 use hushpen_core::cleanup::{guard, outcome::Outcome};
+use hushpen_core::error::LLM_PROMPT_TOO_LONG;
 use hushpen_core::idle::Idle;
 use hushpen_core::llm_prompt::{Profile, PromptFamily, Target, Tuned, cleanup_prompt};
 use hushpen_engine::{EngineLog, InProcess, Link, LlmClient, LlmOutcome, LlmSpec, LlmWork, Timing};
+use hushpen_llm::{backend::Backend, server::ServerConfig};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+const LOAD_TIMEOUT: Duration = Duration::from_secs(120);
+const JOB_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(uniffi::Object)]
 pub struct LocalCleanup {
@@ -20,48 +26,19 @@ pub struct LocalCleanup {
     client: LlmClient,
     operation: Mutex<()>,
     holders: AtomicUsize,
-    cancels: AtomicUsize,
+    cancels: Cancels,
 }
 
 #[uniffi::export]
 impl LocalCleanup {
     #[uniffi::constructor]
     pub fn new(data_dir: String, physical_memory_bytes: u64) -> Result<Arc<Self>, MobileError> {
-        let data = PathBuf::from(data_dir);
-        if !data.is_absolute() {
-            return Err(MobileError::invalid("data folder must be absolute"));
-        }
-        std::fs::create_dir_all(&data).map_err(MobileError::failed)?;
-        let log = EngineLog::open_scoped(&data.join("logs/local-cleanup.log"), "llm")
-            .map_err(MobileError::failed)?;
-        Ok(Arc::new(Self {
-            data,
-            memory: physical_memory_bytes,
-            budget: AtomicU64::new(0),
-            model: Mutex::new(None),
-            client: LlmClient::start_link(
-                Link::InProcess(InProcess::new(|input, output| {
-                    match hushpen_llm::llama::LlamaRuntime::init() {
-                        Ok(runtime) => {
-                            hushpen_llm::server::serve(
-                                input,
-                                output,
-                                hushpen_llm::server::ServerConfig {
-                                    version: hushpen_core::BUILD_VERSION.into(),
-                                    backend: Arc::new(runtime),
-                                },
-                            );
-                        }
-                        Err(problem) => log::error!("LOCAL_CLEANUP_INIT_FAILED {problem}"),
-                    }
-                })),
-                Timing::llm(),
-                log,
-            ),
-            operation: Mutex::new(()),
-            holders: AtomicUsize::new(0),
-            cancels: AtomicUsize::new(0),
-        }))
+        Self::with_backend(data_dir, physical_memory_bytes, || {
+            hushpen_llm::llama::LlamaRuntime::init()
+                .map(|runtime| Arc::new(runtime) as Arc<dyn Backend>)
+                .inspect_err(|problem| log::error!("LOCAL_CLEANUP_INIT_FAILED {problem}"))
+                .ok()
+        })
     }
 
     /// Selects a model without loading its weights.
@@ -98,7 +75,7 @@ impl LocalCleanup {
         let rule = rule_text(&raw)?;
         let profile = Profile::parse(&profile)
             .ok_or_else(|| MobileError::invalid("unknown cleanup profile"))?;
-        self.run(rule, &Tuned::built_in(profile))
+        self.run(rule, &Tuned::built_in(profile), self.watch())
     }
 
     pub fn clean_with(
@@ -108,12 +85,16 @@ impl LocalCleanup {
     ) -> Result<CleanupResult, MobileError> {
         let tuned = Tuned::built_in(options.profile()?);
         let _loaded = self.stay_loaded();
-        clean_pieces(&raw, &options, |piece| self.run(piece.to_owned(), &tuned))
+        let watch = self.watch();
+        clean_pieces(&raw, &options, |piece| {
+            self.run(piece.to_owned(), &tuned, watch)
+        })
     }
 
-    /// Ends the cleanup that runs now, with the outcome `timeout`.
+    /// Ends the cleanup that runs now, with the outcome `timeout`. It also ends one that still
+    /// waits for memory or for its model.
     pub fn cancel(&self) {
-        self.cancels.fetch_add(1, Ordering::AcqRel);
+        self.cancels.cancel();
     }
 
     pub fn unload(&self) {
@@ -132,20 +113,53 @@ pub(crate) struct Loaded<'a>(&'a LocalCleanup);
 
 impl Drop for Loaded<'_> {
     fn drop(&mut self) {
-        if self.0.holders.fetch_sub(1, Ordering::AcqRel) == 1 && self.0.in_memory() {
+        let last = self.0.holders.fetch_sub(1, Ordering::AcqRel) == 1;
+        if last && self.0.client.status().model.is_some() {
             self.0.unload();
         }
     }
 }
 
 impl LocalCleanup {
+    fn with_backend(
+        data_dir: String,
+        memory: u64,
+        backend: impl Fn() -> Option<Arc<dyn Backend>> + Send + Sync + 'static,
+    ) -> Result<Arc<Self>, MobileError> {
+        let data = PathBuf::from(data_dir);
+        if !data.is_absolute() {
+            return Err(MobileError::invalid("data folder must be absolute"));
+        }
+        std::fs::create_dir_all(&data).map_err(MobileError::failed)?;
+        let log = EngineLog::open_scoped(&data.join("logs/local-cleanup.log"), "llm")
+            .map_err(MobileError::failed)?;
+        let server = InProcess::new(move |input, output| {
+            if let Some(backend) = backend() {
+                let version = hushpen_core::BUILD_VERSION.into();
+                hushpen_llm::server::serve(input, output, ServerConfig { version, backend });
+            }
+        });
+        Ok(Arc::new(Self {
+            data,
+            memory,
+            budget: AtomicU64::new(0),
+            model: Mutex::new(None),
+            client: LlmClient::start_link(Link::InProcess(server), Timing::llm(), log),
+            operation: Mutex::new(()),
+            holders: AtomicUsize::new(0),
+            cancels: Cancels::new(),
+        }))
+    }
+
     pub(crate) fn stay_loaded(&self) -> Loaded<'_> {
         self.holders.fetch_add(1, Ordering::AcqRel);
         Loaded(self)
     }
 
-    fn in_memory(&self) -> bool {
-        self.client.status().model.is_some()
+    /// Another model can still be there for a moment after [`LocalCleanup::set_model`].
+    fn in_memory(&self, entry: &catalog::ModelEntry) -> bool {
+        let name = hushpen_llm::backend::model_name(&self.path(entry));
+        self.client.status().model == Some(name)
     }
 
     fn has_memory(&self, id: &str) -> bool {
@@ -154,14 +168,15 @@ impl LocalCleanup {
         catalog::phone_cleanup_memory(id).is_some_and(|needed| needed <= budget)
     }
 
-    fn wait_for_memory(&self, id: &str) -> bool {
-        for _ in 0..10 {
-            if self.has_memory(id) {
-                return true;
+    fn wait_for_memory(&self, id: &str, watch: Watch<'_>) -> bool {
+        let found = watch.wait(Duration::from_millis(500), |_| {
+            let found = self.has_memory(id);
+            if !found {
+                std::thread::sleep(Duration::from_millis(50));
             }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        self.has_memory(id)
+            found.then_some(())
+        });
+        found.is_some() || self.has_memory(id)
     }
 
     fn entry(&self, id: &str) -> Result<&'static catalog::ModelEntry, MobileError> {
@@ -188,7 +203,7 @@ impl LocalCleanup {
         text: String,
         instruction: String,
     ) -> Result<CleanupResult, MobileError> {
-        self.work(text, |family, text| {
+        self.work(text, self.watch(), |family, text| {
             family.follows_instructions().then(|| LlmWork::Command {
                 instruction,
                 selection: text.to_owned(),
@@ -197,11 +212,21 @@ impl LocalCleanup {
         })
     }
 
-    pub(crate) fn run(&self, rule: String, tuned: &Tuned) -> Result<CleanupResult, MobileError> {
+    /// Sees a [`LocalCleanup::cancel`] from now on. All pieces of a text share one.
+    pub(crate) fn watch(&self) -> Watch<'_> {
+        self.cancels.watch()
+    }
+
+    pub(crate) fn run(
+        &self,
+        rule: String,
+        tuned: &Tuned,
+        watch: Watch<'_>,
+    ) -> Result<CleanupResult, MobileError> {
         if rule.len() > 1024 * 1024 {
             return Err(MobileError::invalid("cleanup text exceeds 1 MiB"));
         }
-        self.work(rule, |family, rule| {
+        self.work(rule, watch, |family, rule| {
             Some(LlmWork::Cleanup {
                 system: job_instructions(family, tuned),
                 user: rule.to_owned(),
@@ -213,6 +238,7 @@ impl LocalCleanup {
     fn work(
         &self,
         rule: String,
+        watch: Watch<'_>,
         job: impl FnOnce(PromptFamily, &str) -> Option<LlmWork>,
     ) -> Result<CleanupResult, MobileError> {
         let Ok(_operation) = self.operation.try_lock() else {
@@ -223,7 +249,12 @@ impl LocalCleanup {
         };
         let entry = self.entry(&id)?;
         // A model that stayed loaded has its memory already.
-        if !self.verified(entry) || !(self.in_memory() || self.wait_for_memory(&id)) {
+        let ready =
+            self.verified(entry) && (self.in_memory(entry) || self.wait_for_memory(&id, watch));
+        if watch.cancelled() {
+            return Ok(result(rule, Outcome::Timeout));
+        }
+        if !ready {
             return Ok(result(rule, Outcome::Unavailable));
         }
         let family = PromptFamily::from_model_name(&entry.files[0].file)
@@ -239,10 +270,8 @@ impl LocalCleanup {
             idle: Idle::KEEP,
             ..LlmSpec::new(self.path(entry))
         };
-        let loaded = self
-            .client
-            .load_model(spec)
-            .wait_timeout(Duration::from_secs(120));
+        let load = self.client.load_model(spec);
+        let loaded = watch.wait(LOAD_TIMEOUT, |time| load.wait_timeout(time));
         if !matches!(loaded, Some(Ok(_))) {
             self.unload();
             return Ok(result(
@@ -255,16 +284,7 @@ impl LocalCleanup {
             ));
         }
         let job = self.client.run(work);
-        let (cancels, began) = (self.cancels.load(Ordering::Acquire), Instant::now());
-        let outcome = loop {
-            let done = job.wait_timeout(Duration::from_millis(100));
-            if done.is_some()
-                || began.elapsed() > Duration::from_secs(30)
-                || self.cancels.load(Ordering::Acquire) != cancels
-            {
-                break done;
-            }
-        };
+        let outcome = watch.wait(JOB_TIMEOUT, |time| job.wait_timeout(time));
         if outcome.is_none() {
             job.cancel();
         }
@@ -277,10 +297,22 @@ impl LocalCleanup {
                 Ok(text) => result(text, Outcome::Used),
                 Err(_) => result(rule, Outcome::GuardRejected),
             },
-            Some(LlmOutcome::Failed(failure)) => result(rule, Outcome::of_failure(&failure.code)),
+            Some(LlmOutcome::Failed(failure)) if command => {
+                result(rule, Outcome::of_failure(&failure.code))
+            }
+            Some(LlmOutcome::Failed(failure)) => result(rule, piece_failure(&failure.code)),
             Some(LlmOutcome::Cancelled) => result(rule, Outcome::Unavailable),
             None => result(rule, Outcome::Timeout),
         })
+    }
+}
+
+/// How a cleanup of one piece failed. Text that repeats itself can make a small model repeat it
+/// until its answer is too long. That is the fault of this piece: the model is fine for the next.
+pub(crate) fn piece_failure(code: &str) -> Outcome {
+    match code {
+        LLM_PROMPT_TOO_LONG => Outcome::GuardRejected,
+        _ => Outcome::of_failure(code),
     }
 }
 
@@ -291,6 +323,160 @@ fn job_instructions(family: PromptFamily, tuned: &Tuned) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hushpen_core::llm_protocol::JobStats;
+    use hushpen_llm::backend::{
+        CancelFlag, JobError, JobOutput, JobSpec, LoadError, LoadInfo, LoadSpec, Session,
+        SessionBody, SessionEnd,
+    };
+    use hushpen_store::model_files::write_stamp;
+    use std::time::Instant;
+
+    /// Gives each text back in capital letters. A text with "again" is too long for it.
+    struct Fake {
+        load: Duration,
+        jobs: Arc<AtomicUsize>,
+    }
+
+    struct FakeSession(Arc<AtomicUsize>);
+
+    impl Session for FakeSession {
+        fn run(&mut self, job: &JobSpec, _: &CancelFlag) -> Result<JobOutput, JobError> {
+            self.0.fetch_add(1, Ordering::AcqRel);
+            if job.user.contains("again") {
+                return Err(JobError::failed(
+                    LLM_PROMPT_TOO_LONG,
+                    "the answer is too long",
+                ));
+            }
+            Ok(JobOutput {
+                text: job.user.to_uppercase(),
+                stats: JobStats::default(),
+            })
+        }
+    }
+
+    impl Backend for Fake {
+        fn backend_name(&self) -> &'static str {
+            "cpu"
+        }
+
+        fn with_session(
+            &self,
+            _: &LoadSpec,
+            body: &mut SessionBody<'_>,
+        ) -> Result<SessionEnd, LoadError> {
+            std::thread::sleep(self.load);
+            let mut session = FakeSession(Arc::clone(&self.jobs));
+            Ok(body(&mut session, LoadInfo { ms: 1, gpu: false }))
+        }
+    }
+
+    /// A phone with S1-mini whose weights are empty, and the count of the jobs that its model got.
+    fn phone(load: Duration) -> (tempfile::TempDir, Arc<LocalCleanup>, Arc<AtomicUsize>) {
+        let folder = tempfile::tempdir().unwrap();
+        let jobs = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&jobs);
+        let data = folder.path().to_string_lossy().into_owned();
+        let local = LocalCleanup::with_backend(data, 16_000_000_000, move || {
+            let jobs = Arc::clone(&seen);
+            Some(Arc::new(Fake { load, jobs }) as Arc<dyn Backend>)
+        })
+        .unwrap();
+        let entry = local.entry("s1-mini").unwrap();
+        let path = local.path(entry);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let weights = std::fs::File::create(&path).unwrap();
+        weights.set_len(entry.files[0].bytes).unwrap();
+        drop(weights);
+        write_stamp(&path, &entry.files[0].sha256).unwrap();
+        local.set_model("s1-mini".into()).unwrap();
+        local.set_memory_budget(u64::MAX);
+        (folder, local, jobs)
+    }
+
+    fn options() -> CleanupOptions {
+        CleanupOptions {
+            rules: true,
+            spoken_punctuation: false,
+            profile: "general".into(),
+            selected_text: false,
+        }
+    }
+
+    /// Cancels a cleanup after 200 ms and gives its outcome and how long it took after that.
+    fn cancelled(local: &Arc<LocalCleanup>) -> (String, Duration) {
+        let running = Arc::clone(local);
+        let job = std::thread::spawn(move || running.clean_with("hello there".into(), options()));
+        std::thread::sleep(Duration::from_millis(200));
+        let asked = Instant::now();
+        local.cancel();
+        let outcome = job.join().unwrap().unwrap().outcome;
+        (outcome, asked.elapsed())
+    }
+
+    #[test]
+    fn a_cancel_ends_the_wait_for_memory_and_for_the_model() {
+        let (_folder, local, jobs) = phone(Duration::from_secs(4));
+        local.set_memory_budget(0);
+        let (outcome, _) = cancelled(&local);
+        assert_eq!(outcome, "timeout", "not \"unavailable\", as without memory");
+
+        local.set_memory_budget(u64::MAX);
+        let (outcome, took) = cancelled(&local);
+        assert_eq!(outcome, "timeout");
+        assert!(took < Duration::from_secs(2), "{took:?}");
+        assert_eq!(jobs.load(Ordering::Acquire), 0);
+        local.shutdown();
+    }
+
+    #[test]
+    fn a_cancel_between_two_pieces_ends_the_text_but_not_the_next_one() {
+        let (_folder, local, jobs) = phone(Duration::ZERO);
+        let tuned = Tuned::built_in(Profile::General);
+        let text = "We meet at ten. ".repeat(300);
+        let watch = local.watch();
+        let done = clean_pieces(&text, &options(), |piece| {
+            let done = local.run(piece.to_owned(), &tuned, watch);
+            local.cancel();
+            done
+        })
+        .unwrap();
+        assert_eq!(jobs.load(Ordering::Acquire), 1);
+        assert!(done.text.starts_with("WE MEET AT TEN.") && done.text.ends_with("We meet at ten."));
+        let next = local.clean_with("hello there".into(), options()).unwrap();
+        assert_eq!(next.outcome, "used");
+        local.shutdown();
+    }
+
+    #[test]
+    fn a_loaded_model_counts_only_for_its_own_cleanup() {
+        let (_folder, local, _) = phone(Duration::ZERO);
+        let _loaded = local.stay_loaded();
+        local.clean_with("hello there".into(), options()).unwrap();
+        assert!(local.in_memory(local.entry("s1-mini").unwrap()));
+        let other = catalog::embedded().llm("qwen3.5-2b").unwrap();
+        assert!(!local.in_memory(other));
+        local.shutdown();
+    }
+
+    #[test]
+    fn an_answer_that_never_ends_costs_only_its_own_piece() {
+        let (_folder, local, jobs) = phone(Duration::ZERO);
+        let alone = local
+            .clean_with("again and again".into(), options())
+            .unwrap();
+        assert_eq!(alone.outcome, "guard_rejected");
+        let text = format!(
+            "{}{}",
+            "Now again. ".repeat(130),
+            "We meet at ten. ".repeat(60)
+        );
+        let done = local.clean_with(text, options()).unwrap();
+        assert_eq!(done.outcome, "used");
+        assert!(done.text.ends_with("WE MEET AT TEN."), "{}", done.text);
+        assert!(jobs.load(Ordering::Acquire) > 2);
+        local.shutdown();
+    }
 
     #[test]
     fn local_profiles_use_desktop_prompts() {
@@ -333,7 +519,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
             released.set_memory_budget(needed);
         });
-        assert!(local.wait_for_memory("s1-mini"));
+        assert!(local.wait_for_memory("s1-mini", local.watch()));
         release.join().unwrap();
         assert!(local.has_memory("s1-mini"));
         assert!(!local.ready());

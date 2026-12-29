@@ -19,7 +19,7 @@ pub(crate) fn clean_pieces(
 ) -> Result<CleanupResult, MobileError> {
     let mut run = Run {
         model,
-        used: false,
+        whole: options.selected_text,
         failed: None,
         stopped: false,
     };
@@ -30,48 +30,71 @@ pub(crate) fn clean_pieces(
     if rule.is_empty() {
         return Ok(result(rule, Outcome::Off));
     }
-    let text = run.text(&rule)?;
-    Ok(CleanupResult {
-        text,
-        outcome: run.outcome(),
-    })
+    let (text, used) = run.text(&rule)?;
+    Ok(run.done(text, used))
+}
+
+/// What starts an item of a list: a dash, a bullet or a number such as `2.` or `(3)`.
+fn list_mark(line: &str) -> Option<&str> {
+    let mark = line.split_whitespace().next()?;
+    let number = mark
+        .trim_start_matches('(')
+        .strip_suffix(['.', ')', ':'])
+        .is_some_and(|digits| {
+            (1..=3).contains(&digits.len()) && digits.bytes().all(|byte| byte.is_ascii_digit())
+        });
+    (number || !mark.contains(char::is_alphanumeric)).then_some(mark)
+}
+
+/// A model can drop the dash or the number of a list item.
+fn lost_mark(line: &str, cleaned: &str) -> bool {
+    list_mark(line).is_some_and(|mark| !cleaned.trim_start().starts_with(mark))
 }
 
 struct Run<M> {
     model: M,
-    used: bool,
+    /// One failed piece fails the whole text.
+    whole: bool,
     failed: Option<String>,
     /// After a timeout or a crash the next piece would only fail the same way.
     stopped: bool,
 }
 
 impl<M: FnMut(&str) -> Result<CleanupResult, MobileError>> Run<M> {
-    fn outcome(self) -> String {
-        match self.failed {
-            Some(outcome) if !self.used => outcome,
-            _ => Outcome::Used.key().into(),
+    /// `used` says whether `text` has words of the model. Without them and without a failure
+    /// there was nothing to clean.
+    fn done(self, text: String, used: bool) -> CleanupResult {
+        CleanupResult {
+            text,
+            outcome: match self.failed {
+                _ if used => Outcome::Used.key().into(),
+                Some(outcome) => outcome,
+                None => Outcome::Off.key().into(),
+            },
         }
     }
 
-    /// `rule` after the model. A piece that the model fails stays as it is.
-    fn text(&mut self, rule: &str) -> Result<String, MobileError> {
+    /// `rule` after the model, and whether the model changed a piece of it. A piece that the model
+    /// fails stays as it is.
+    fn text(&mut self, rule: &str) -> Result<(String, bool), MobileError> {
         let mut text = String::with_capacity(rule.len());
+        let mut used = false;
         for (piece, gap) in pieces(rule, PIECE_CHARS) {
             if self.stopped {
                 text.push_str(piece);
             } else {
                 let done = (self.model)(piece)?;
                 if done.outcome == Outcome::Used.key() {
-                    self.used = true;
+                    used = true;
                 } else {
-                    self.stopped = done.outcome != Outcome::GuardRejected.key();
+                    self.stopped = self.whole || done.outcome != Outcome::GuardRejected.key();
                     self.failed.get_or_insert(done.outcome);
                 }
                 text.push_str(&done.text);
             }
             text.push_str(gap);
         }
-        Ok(text)
+        Ok((text, used))
     }
 
     /// Text that a person selected goes back over the same place, so its line breaks and the space
@@ -85,65 +108,61 @@ impl<M: FnMut(&str) -> Result<CleanupResult, MobileError>> Run<M> {
         }
         let lines: Vec<&str> = raw.split('\n').collect();
         let mut out: Vec<String> = Vec::with_capacity(lines.len());
+        let mut used = false;
         for block in lines.chunk_by(|a, b| a.trim().is_empty() == b.trim().is_empty()) {
-            self.block(block, &mut out)?;
+            used |= self.block(block, &mut out)?;
+            if self.stopped {
+                return Ok(self.done(raw.to_owned(), false));
+            }
         }
-        if self.stopped {
-            return Ok(CleanupResult {
-                text: raw.to_owned(),
-                outcome: self
-                    .failed
-                    .unwrap_or_else(|| Outcome::Error.key().to_owned()),
-            });
-        }
-        Ok(CleanupResult {
-            text: out.join("\n"),
-            outcome: self.outcome(),
-        })
+        Ok(self.done(out.join("\n"), used))
     }
 
     /// Lines without a blank one between them. They are cleaned together, because a model reads a
-    /// list better than its items, and one by one when the lines do not come back.
-    fn block(&mut self, lines: &[&str], out: &mut Vec<String>) -> Result<(), MobileError> {
+    /// list better than its items, and one by one when the lines do not come back. True when words
+    /// of the model are in `out`.
+    fn block(&mut self, lines: &[&str], out: &mut Vec<String>) -> Result<bool, MobileError> {
         if lines[0].trim().is_empty() {
             out.extend(lines.iter().map(|&line| line.to_owned()));
-            return Ok(());
+            return Ok(false);
         }
         let nested = lines[1..].iter().any(|line| line.starts_with([' ', '\t']));
         if lines.len() > 1 && !nested {
-            let cleaned = self.part(&lines.join("\n"))?;
+            let (cleaned, used) = self.part(&lines.join("\n"))?;
             let cleaned: Vec<&str> = cleaned.split('\n').collect();
-            if cleaned.len() == lines.len() && cleaned.iter().all(|line| !line.trim().is_empty()) {
+            let back = cleaned.len() == lines.len()
+                && lines
+                    .iter()
+                    .zip(&cleaned)
+                    .all(|(line, cleaned)| !cleaned.trim().is_empty() && !lost_mark(line, cleaned));
+            if back || self.stopped {
                 out.extend(cleaned.into_iter().map(str::to_owned));
-                return Ok(());
+                return Ok(used);
             }
         }
+        let mut kept = false;
         for &line in lines {
-            let few = lines.len() > 1 && line.split_whitespace().count() < LINE_WORDS;
-            let cleaned = if few {
-                line.to_owned()
-            } else {
-                self.part(line)?
-            };
-            // A model can also drop the dash or the number of a list item.
-            let mark = line.split_whitespace().next().unwrap_or_default();
-            let lost = !mark.contains(char::is_alphabetic) && !cleaned.trim().starts_with(mark);
-            out.push(if lost || cleaned.contains('\n') {
-                line.to_owned()
-            } else {
-                cleaned
-            });
+            if lines.len() == 1 || line.split_whitespace().count() >= LINE_WORDS {
+                let (cleaned, used) = self.part(line)?;
+                if !cleaned.contains('\n') && !lost_mark(line, &cleaned) {
+                    kept |= used;
+                    out.push(cleaned);
+                    continue;
+                }
+            }
+            out.push(line.to_owned());
         }
-        Ok(())
+        Ok(kept)
     }
 
     /// `text` after the model, with the space around it. The rules are for speech: they would put
     /// all lines into one, and a period behind each item of a list.
-    fn part(&mut self, text: &str) -> Result<String, MobileError> {
-        let cleaned = self.text(text.trim())?;
+    fn part(&mut self, text: &str) -> Result<(String, bool), MobileError> {
+        let (cleaned, used) = self.text(text.trim())?;
         let start = text.len() - text.trim_start().len();
         let end = text.trim_end().len();
-        Ok(format!("{}{cleaned}{}", &text[..start], &text[end..]))
+        let cleaned = format!("{}{cleaned}{}", &text[..start], &text[end..]);
+        Ok((cleaned, used))
     }
 }
 
@@ -260,5 +279,51 @@ mod tests {
         });
         assert_eq!((text.as_str(), outcome.as_str()), (raw, "timeout"));
         assert!(clean_pieces(" \n", &options(true), |_| unreachable!()).is_err());
+    }
+
+    #[test]
+    fn one_rejected_piece_keeps_the_whole_selected_text() {
+        let raw = "the first part is here\n\nthe second part is here\n\nthe third part is here";
+        let mut calls = 0;
+        let (text, outcome) = clean(raw, true, |piece| {
+            calls += 1;
+            if calls == 2 {
+                (piece.to_owned(), Outcome::GuardRejected)
+            } else {
+                loud(piece)
+            }
+        });
+        assert_eq!((text.as_str(), outcome.as_str()), (raw, "guard_rejected"));
+        assert_eq!(calls, 2, "the third part would be cleaned for nothing");
+    }
+
+    #[test]
+    fn selected_text_is_used_only_when_it_has_words_of_the_model() {
+        // No line is long enough for the model.
+        let short = "shopping\n  milk\n  eggs";
+        let seen = clean_pieces(short, &options(true), |_| unreachable!()).unwrap();
+        assert_eq!((seen.text.as_str(), seen.outcome.as_str()), (short, "off"));
+        // The model joins the lines, and each of them is too short alone.
+        let joined = |piece: &str| (piece.replace('\n', " "), Outcome::Used);
+        let (text, outcome) = clean("thanks\nRavi", true, joined);
+        assert_eq!((text.as_str(), outcome.as_str()), ("thanks\nRavi", "off"));
+    }
+
+    #[test]
+    fn a_number_in_a_sentence_is_no_list_mark() {
+        let dollars = |_: &str| ("$100 is what I paid.".to_owned(), Outcome::Used);
+        let (text, outcome) = clean("100 dollars is what i paid", true, dollars);
+        assert_eq!(
+            (text.as_str(), outcome.as_str()),
+            ("$100 is what I paid.", "used")
+        );
+        for item in ["1. call the dentist today", "(2) call the dentist today"] {
+            let bare = |_: &str| ("Call the dentist today.".to_owned(), Outcome::Used);
+            assert_eq!(clean(item, true, bare), (item.to_owned(), "off".into()));
+        }
+        // Also when the items are cleaned together.
+        let list = "- milk\n- eggs";
+        let bare = |piece: &str| (piece.replace("- ", ""), Outcome::Used);
+        assert_eq!(clean(list, true, bare).0, list);
     }
 }
