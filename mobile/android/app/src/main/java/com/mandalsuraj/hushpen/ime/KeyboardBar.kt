@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mandalsuraj.hushpen.MainActivity
+import com.mandalsuraj.hushpen.NO_CLEANUP_MODEL
 import com.mandalsuraj.hushpen.NO_EDIT_MODEL
 import com.mandalsuraj.hushpen.NO_SPEECH_MODEL
 import com.mandalsuraj.hushpen.R
@@ -94,6 +95,7 @@ internal enum class Strip { Tools, Words, Search, Listening, Working, Cancelled,
 /** What the bar shows left of the voice pill. [passing] is true for a few seconds after a result or notice. */
 internal fun strip(state: KeyboardState, passing: Boolean, search: Boolean): Strip = when {
     state.phase == "listening" -> Strip.Listening
+    state.cleaning -> Strip.Working
     state.phase == "cancelled" -> Strip.Cancelled
     state.phase in FlowPhases -> Strip.Working
     state.retrySession != null && state.canDictate -> Strip.Notice
@@ -161,6 +163,8 @@ internal fun BoardBar(
                     Strip.Working -> Centered {
                         Wave(null, style.tint, Modifier.rise(0))
                         BarText(workingName(state), style.hint, Modifier.rise(1))
+                        // A long text can take minutes.
+                        if (state.cleaning) RoundAction(board, "Cancel", R.drawable.f7_xmark, Modifier.rise(2), model::cancelCleaning)
                     }
                     Strip.Cancelled -> Centered {
                         BarText("Cancelled", style.hint, Modifier.rise(0))
@@ -173,7 +177,9 @@ internal fun BoardBar(
                     }
                     Strip.Notice -> Centered {
                         BarText(barNotice(state.notice) ?: "Dictation failed", style.label, Modifier.rise(0).weight(1f, fill = false))
-                        if (pageFor(state.notice) != null) {
+                        if (state.notice == CLEANED) {
+                            if (state.canUndo) RoundAction(board, "Undo", R.drawable.f7_arrow_uturn_left, Modifier.rise(1), board.actions.undo)
+                        } else if (pageFor(state.notice) != null) {
                             RoundAction(board, "Open Hushpen", R.drawable.f7_arrow_up_right, Modifier.rise(1), board.actions.openApp)
                         } else if (state.canDictate && state.retrySession != null) {
                             RoundAction(board, "Retry transcription", R.drawable.f7_arrow_counterclockwise, Modifier.rise(1)) {
@@ -359,7 +365,7 @@ internal class VoiceLook(val glyph: VoiceGlyph, val ink: Color, val loading: Boo
 
 internal fun voiceLook(state: KeyboardState, style: KeyboardStyle) = when {
     state.phase == "listening" -> VoiceLook(VoiceGlyph.Check, style.onAction)
-    !canStart(state.phase) -> VoiceLook(VoiceGlyph.Busy, style.waiting)
+    state.cleaning || !canStart(state.phase) -> VoiceLook(VoiceGlyph.Busy, style.waiting)
     !state.canDictate -> VoiceLook(VoiceGlyph.Mic, style.waiting.copy(alpha = .5f))
     state.voice == Voice.Ready -> VoiceLook(VoiceGlyph.Mic, style.tint)
     else -> VoiceLook(VoiceGlyph.Mic, style.waiting, state.voice == Voice.Loading || state.voice == Voice.Downloading)
@@ -480,6 +486,7 @@ private suspend fun AwaitPointerEventScope.trackVoice(board: Board, model: KeyMo
 }
 
 private fun workingName(state: KeyboardState) = when {
+    state.cleaning -> "Cleaning up"
     state.phase == "transcribing" && state.voice == Voice.Loading -> "Loading the speech model"
     state.phase == "transcribing" -> "Transcribing"
     state.phase == "cleaning" && state.editing -> "Rewriting"
@@ -492,6 +499,7 @@ internal fun voiceState(state: KeyboardState): String = when (state.phase) {
     "transcribing", "cleaning", "inserting" -> workingName(state)
     "cancelled" -> "Cancelled"
     else -> when {
+        state.cleaning -> workingName(state)
         !state.canDictate -> "Off in password fields"
         state.voice == Voice.Ready -> "Ready"
         state.voice == Voice.Remote -> "Remote dictation"
@@ -508,6 +516,7 @@ internal fun barNotice(raw: String): String? = when {
     raw == "ENGINE_NO_SPEECH" -> "No speech heard"
     raw == NO_SPEECH_MODEL -> "Download a speech model in Hushpen"
     raw == NO_EDIT_MODEL -> "Edit by Voice needs a cleanup model other than S1-mini"
+    raw == NO_CLEANUP_MODEL -> "Download a cleanup model in Hushpen"
     readable(raw) == NO_VOICE -> "Download a voice model in Hushpen"
     raw.startsWith("MIC_") || raw.startsWith("CAPTURE_") -> "The microphone stopped"
     raw.startsWith("INSERT_") -> "The text could not be inserted"
@@ -517,7 +526,7 @@ internal fun barNotice(raw: String): String? = when {
 
 /** The page for a notice that only the app can fix, as the action that opens it. Such a notice gets a button. */
 internal fun pageFor(raw: String): String? = when {
-    raw == NO_SPEECH_MODEL || raw == NO_EDIT_MODEL -> DownloadService.OPEN_MODELS
+    raw == NO_SPEECH_MODEL || raw == NO_EDIT_MODEL || raw == NO_CLEANUP_MODEL -> DownloadService.OPEN_MODELS
     raw == NO_MICROPHONE -> Intent.ACTION_MAIN
     readable(raw) == NO_VOICE -> MainActivity.OPEN_READ_ALOUD
     else -> null
@@ -525,6 +534,9 @@ internal fun pageFor(raw: String): String? = when {
 
 /** A notice with a button needs time for the way to it. */
 internal fun noticeMs(raw: String) = if (pageFor(raw) != null) 12_000L else PASSING_MS
+
+/** Selected text was cleaned up. The bar offers Undo beside it. */
+internal const val CLEANED = "Cleaned up."
 
 internal const val NO_MICROPHONE = "Allow the microphone in Hushpen first."
 

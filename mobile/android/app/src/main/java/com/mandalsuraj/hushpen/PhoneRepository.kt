@@ -128,6 +128,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     /** One user of the speech engine at a time. A device test holds it to keep the model from loading. */
     internal val speech get() = turns.engine
     private val cleanupSelection = Mutex()
+    private val selections = Mutex()
     private val settings = Mutex()
     @Volatile private var ready = false
     @Volatile private var activityVisible = false
@@ -550,6 +551,37 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     private suspend fun onDevice(work: () -> CleanupResult): CleanupResult {
         system.setLocal(local)
         return beside(!nativeSystem.available() && local.ready(), work)
+    }
+
+    /**
+     * Cleans written text that the person selected, also while cleanup after dictation is off.
+     * It takes the same way as a dictation, and it fails instead of giving half a result.
+     */
+    suspend fun cleanSelection(text: String): String = withContext(Dispatchers.IO) {
+        initialize()
+        // A cancelled cleanup still has the model until its work ends.
+        selections.withLock {
+            val plan = presetStore.plan(mutableDictation.value.profile)
+            val options = CleanupOptions(rules = true, spokenPunctuation = false, profile = plan.profile, selectedText = true)
+            val desktop = mutableRemote.value.cleanupDesktop()
+            val endpoint = mutableOnline.value.cleanupEndpoint()
+            val done = when {
+                desktop != null -> remoteClient.cleanup(desktop, text, options, plan.prompt)
+                endpoint != null -> onlineCleanup(endpoint, text, options, plan.prompt, dictionary.cleanupWords())
+                else -> {
+                    val here = local.ready()
+                    editSystem.setLocal(if (here) local else null)
+                    beside(here && !editNative.available()) { cleanTextPrompted(text, editSystem, options, plan.prompt) }
+                }
+            }
+            selectionProblem(done.outcome, here = desktop == null && endpoint == null)?.let { error(it) }
+            dictionary.apply(done.text)
+        }
+    }
+
+    /** Ends the cleanup of the selected text on this device. Another computer finishes its piece, and nobody takes it. */
+    fun cancelSelection() {
+        if (localHolder.isInitialized()) local.cancel()
     }
 
     suspend fun rewrite(text: String, instruction: String): String = withContext(Dispatchers.IO) {
@@ -1087,3 +1119,15 @@ internal const val WELCOMED = "app.welcomed"
 /** What fails when no speech model is downloaded, and when nothing can do Edit by Voice. */
 internal const val NO_SPEECH_MODEL = "ENGINE_NO_MODEL"
 internal const val NO_EDIT_MODEL = "EDIT_NO_MODEL"
+
+/** What fails when nothing can clean up selected text. */
+internal const val NO_CLEANUP_MODEL = "CLEANUP_NO_MODEL"
+
+/** Why a cleanup may not replace the selected text, or null for a finished one. [here] is false for a paired computer or an online model. */
+internal fun selectionProblem(outcome: String, here: Boolean): String? = when (outcome) {
+    "used" -> null
+    "unavailable" -> if (here) NO_CLEANUP_MODEL else "The cleanup model did not answer, so the text was kept."
+    "guard_rejected" -> "The cleanup changed too much, so the text was kept."
+    "timeout" -> "The cleanup took too long, so the text was kept."
+    else -> "The cleanup failed, so the text was kept."
+}

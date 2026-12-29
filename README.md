@@ -95,6 +95,7 @@ Sources: [Wispr Flow](https://wisprflow.ai/pricing), [Aqua Voice](https://aquavo
 | **Text cleanup** | | | | | |
 | Rules: fillers, capitals, spoken punctuation | ✅ | ✅ | ✅ | ✅ | ✅ |
 | AI cleanup on the device ² | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Clean up text you select in another app | ✅ | ✅ | 🟠 X11 only | ✅ | ❌ |
 | **Read aloud** | | | | | |
 | Phonon 31M voices, English | ✅ | ✅ | ✅ | ✅ | ✅ |
 | NeuTTS Mini 1 voices, 9 languages ³ | ✅ | ✅ | ✅ | ✅ | ✅ |

@@ -60,6 +60,10 @@
 - **More with your voice on Android.** Share an audio file to Hushpen to
   transcribe it, change text by voice, and use the models of a paired computer or
   an online service.
+- **Clean up text you select on Android.** Select text and tap the cleanup tool in
+  the Hushpen keyboard. The cleaned text takes its place, and Undo brings yours
+  back. It also works while cleanup after dictation is off, and it needs a
+  cleanup model, a paired computer, or an online model.
 - **A new iPhone and iPad keyboard.** It has the keys of Apple's keyboard on every
   screen size, and a touch between two keys always types one of them. The bar
   offers up to three words, and a space corrects a slip of one letter in English.
