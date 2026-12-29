@@ -55,6 +55,8 @@ final class SpeechFeed: @unchecked Sendable {
         for index in 0..<count { buffer[index] = samples[read + index] }
         for index in count..<buffer.count { buffer[index] = 0 }
         read += count
+        // After a pause the core waits for room, so it has to hear that there is some again.
+        state.broadcast()
         return over && read == samples.count
     } }
 }

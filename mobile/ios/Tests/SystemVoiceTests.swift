@@ -46,6 +46,26 @@ final class SystemVoiceTests: XCTestCase {
         XCTAssertTrue(last.1)
     }
 
+    func testSpeechGoesOnAfterAPause() async {
+        let feed = SpeechFeed()
+        let job = feed.begin()
+        // 16 s of sound in blocks of 2 s. Nobody reads at first, as while the speech is paused.
+        DispatchQueue.global().async {
+            for _ in 0..<8 { _ = feed.add([Float](repeating: 1, count: 48_000), to: job) }
+            feed.end(job)
+        }
+        try? await Task.sleep(for: .milliseconds(300))
+        let ended = expectation(description: "the reader hears the end")
+        DispatchQueue.global().async {
+            var block = [Float](repeating: 0, count: 4_800), heard = 0
+            while !block.withUnsafeMutableBufferPointer({ feed.fill($0) }) { heard += block.count }
+            XCTAssertEqual(heard + block.count, 384_000, "no sound is lost")
+            ended.fulfill()
+        }
+        await fulfillment(of: [ended], timeout: 10)
+        feed.cancel()
+    }
+
     func testACanceledRequestEndsAtOnceAndTakesNoMoreSound() {
         let feed = SpeechFeed()
         let job = feed.begin()
