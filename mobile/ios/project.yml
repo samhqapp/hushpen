@@ -161,7 +161,7 @@ targets:
               - type: ausp
                 subtype: hush
                 manufacturer: Smhq
-                name: 'SamHQ: Hushpen'
+                name: 'Hushpen: Hushpen'
                 description: Hushpen
                 version: 1
                 sandboxSafe: true

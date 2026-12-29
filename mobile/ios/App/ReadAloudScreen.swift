@@ -666,7 +666,7 @@ struct ReadAloudScreen: View {
         Section {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Selected text")
-                Text("Open the Settings app, then Accessibility > Read & Speak. Turn on Speak Selection, and choose a Hushpen voice under Voices > English. After that, select text in any app and tap Speak.")
+                Text("Open the Settings app, then Accessibility > Read & Speak. Turn on Speak Selection, and choose a voice under Voices > English > Voice > Hushpen. After that, select text in any app and tap Speak.")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             VStack(alignment: .leading, spacing: 4) {

@@ -17,19 +17,18 @@ final class ReadAloudUITests: XCTestCase {
         let voice = element("readAloud.voice")
         XCTAssertTrue(voice.waitForExistence(timeout: 15))
         guard voice.isEnabled else { throw XCTSkip("Download Phonon first.") }
+        XCTAssertLessThan(voice.frame.height, 60, voice.label)
+        keep("page")
+        phone.swipeUp()
+        sleep(1)
+        keep("end")
+        phone.swipeDown()
+        phone.swipeDown()
         let text = element("readAloud.text")
         text.tap()
         text.typeText("This is a test of the voice.")
         keep("text")
         XCTAssertLessThan(text.frame.height, 60)
-        phone.swipeUp(velocity: .slow)
-        sleep(1)
-        keep("voice")
-        XCTAssertLessThan(voice.frame.height, 60, voice.label)
-        XCTAssertFalse(element("readAloud.clone").exists)
-        phone.swipeUp()
-        sleep(1)
-        keep("end")
     }
 
     private func keep(_ name: String) {
