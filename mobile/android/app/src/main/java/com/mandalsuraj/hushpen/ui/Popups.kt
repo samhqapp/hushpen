@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -219,7 +220,9 @@ fun IosMenu(open: Boolean, anchor: Anchor, items: List<MenuItem>, onClose: () ->
                 scaleY = .35f + .65f * part
                 alpha = (part * 1.6f).coerceIn(0f, 1f)
             }
-            .width(if (small) 224.dp else 250.dp)
+            // Wider only for a longer line, such as a voice with its accent, so that each choice stays on one.
+            .widthIn(min = if (small) 224.dp else 250.dp)
+            .width(IntrinsicSize.Max)
             .card(RoundedCornerShape(30.dp), ios.card, ios.separator)
             .edgeFade(scroll)
             .verticalScroll(scroll, flingBehavior = appleFling())

@@ -107,7 +107,7 @@ internal fun GroupScope.voiceModel(model: VoiceModel, loads: VoiceDownloads, inU
         detail = when {
             loading && status.waitingForNetwork -> "Waiting for a network connection"
             loading && status.retryInMs > 0 -> "Connection lost. Trying again"
-            loading && download.verifying -> "Checking the file"
+            loading && download.verifying -> CHECKING_FILE
             part != null -> "Downloading ${sizeLabel(download.done)} of ${sizeLabel(download.total)}"
             loading -> "Starting the download"
             queued -> "Queued"

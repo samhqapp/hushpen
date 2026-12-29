@@ -4,9 +4,9 @@
 
 ### New
 
-- **Read aloud in your own voice.** Record one or two sentences or choose an
-  audio file, and NeuTTS Mini 1 reads in that voice. The recording and the voice
-  stay on your device. It needs one more download of 49 MB.
+- **Read aloud in your own voice, on a computer.** Record one or two sentences or
+  choose an audio file, and NeuTTS Mini 1 reads in that voice. The recording and
+  the voice stay on your computer. It needs one more download of 49 MB.
 - **Read aloud in 9 languages.** NeuTTS Mini 1 has 22 voices in English, French,
   German, Spanish, Portuguese, Italian, Korean, Chinese, and Japanese, in 79 MB.
   Japanese needs one more download. Its maker asks you to accept its terms on

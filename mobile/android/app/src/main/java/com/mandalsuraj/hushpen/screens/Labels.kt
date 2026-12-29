@@ -33,7 +33,6 @@ enum class Screen(val title: String, val parent: Screen? = null) {
     Dictation("Dictation", Settings),
     Language("Language", Dictation),
     ReadAloud("Read Aloud", Settings),
-    CloneVoice("Clone a Voice", ReadAloud),
     Online("Online Models", Settings),
     Remote("Remote Devices", Settings),
     Presets("Cleanup Preset", Settings),
@@ -64,6 +63,12 @@ class SetupActions(
 
 @Composable
 internal fun deviceKind() = if (LocalConfiguration.current.smallestScreenWidthDp >= 600) "tablet" else "phone"
+
+/** Everything has arrived. The check itself takes a moment. */
+internal const val CHECKING_FILE = "Almost done. Checking the file"
+
+/** Under the models while one downloads. Without it a slow download looks broken. */
+internal const val DOWNLOAD_NOTE = "A large model can take a few minutes. The download goes on when you leave this page or open another app."
 
 internal fun sizeLabel(bytes: ULong): String {
     val value = bytes.toDouble()
