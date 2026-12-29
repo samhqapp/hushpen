@@ -1,3 +1,4 @@
+use crate::cancels::{Cancels, Watch};
 use crate::clean_pieces::clean_pieces;
 use crate::system_llm::{check_edit, edit_max_tokens, edited, result, tuned};
 use crate::{CleanupOptions, CleanupResult, MobileError, Transcript};
@@ -7,7 +8,11 @@ use hushpen_core::llm_prompt::{self, COMMAND_SYSTEM, cleanup_prompt};
 use hushpen_store::net::client::{Answer, Client, Failure};
 use serde_json::Value;
 use std::io::Read;
+use std::sync::Arc;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
+
+static CANCELS: Cancels = Cancels::new();
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(10);
 const CHAT_TIMEOUT: Duration = Duration::from_secs(20);
@@ -136,21 +141,42 @@ pub fn online_cleanup(
     prompt: String,
     keep: Vec<String>,
 ) -> Result<CleanupResult, MobileError> {
+    cleanup(endpoint, raw, options, prompt, keep, CANCELS.watch())
+}
+
+/// Ends the online cleanup that runs now, with the outcome `timeout`.
+#[uniffi::export]
+pub fn cancel_online_cleanup() {
+    CANCELS.cancel();
+}
+
+fn cleanup(
+    endpoint: OnlineEndpoint,
+    raw: String,
+    options: CleanupOptions,
+    prompt: String,
+    keep: Vec<String>,
+    watch: Watch<'_>,
+) -> Result<CleanupResult, MobileError> {
     let tuned = tuned(&options, prompt)?;
     let system = cleanup_prompt(llm_prompt::Target::Endpoint, &tuned, &keep).system();
+    // All pieces share one connection.
+    let call = open(&endpoint, CHAT_TIMEOUT).ok().map(Arc::new);
     clean_pieces(&raw, &options, |piece| {
         let rule = piece.to_owned();
-        let Ok(call) = open(&endpoint, CHAT_TIMEOUT) else {
+        let Some(call) = call.clone() else {
             return Ok(result(rule, Outcome::Unavailable));
         };
         let tokens =
             u32::try_from((rule.chars().count() * 3 / 2 + 40).clamp(64, 2048) / 2).unwrap_or(1024);
-        let reply = call.chat(
-            &endpoint.model,
-            &system,
-            &endpoint::transcript_user(&rule),
-            tokens.max(32),
-        );
+        let (model, system) = (endpoint.model.clone(), system.clone());
+        let user = endpoint::transcript_user(&rule);
+        let reply = cancellable(watch, move || {
+            call.chat(&model, &system, &user, tokens.max(32))
+        });
+        let Some(reply) = reply else {
+            return Ok(result(rule, Outcome::Timeout));
+        };
         let keep = hushpen_core::dictionary::keep_in(&rule, &keep);
         Ok(match reply {
             Ok(output) => match guard::check_keeping(&rule, &output, &keep) {
@@ -162,6 +188,31 @@ pub fn online_cleanup(
             }
             Err(_) => result(rule, Outcome::Error),
         })
+    })
+}
+
+/// Runs `call` on a thread of its own, because nothing can stop a request that waits for its
+/// answer. `None` after a cancel; the request then ends by itself at its time limit.
+fn cancellable(
+    watch: Watch<'_>,
+    call: impl FnOnce() -> Result<String, MobileError> + Send + 'static,
+) -> Option<Result<String, MobileError>> {
+    if watch.cancelled() {
+        return None;
+    }
+    let (sender, receiver) = mpsc::channel();
+    let started = std::thread::Builder::new()
+        .name("hushpen-online-cleanup".into())
+        .spawn(move || sender.send(call()));
+    if let Err(problem) = started {
+        return Some(Err(MobileError::failed(problem)));
+    }
+    watch.wait(CHAT_TIMEOUT * 2, |time| match receiver.recv_timeout(time) {
+        Ok(reply) => Some(reply),
+        Err(RecvTimeoutError::Timeout) => None,
+        Err(RecvTimeoutError::Disconnected) => {
+            Some(Err(MobileError::failed("The request ended early.")))
+        }
     })
 }
 
@@ -316,7 +367,7 @@ pub fn online_transcribe(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hushpen_store::net::test_server::{Req, TestServer, respond};
+    use hushpen_store::net::test_server::{Req, TestServer, respond, respond_open};
 
     const OUTSIDE: &str = "example.com";
 
@@ -458,6 +509,53 @@ mod tests {
             Vec::new(),
         );
         assert_eq!(off.unwrap().outcome, "unavailable");
+    }
+
+    #[test]
+    fn the_pieces_of_a_text_share_one_connection_and_a_cancel_ends_them() {
+        // Each sentence differs, so the guard takes the same text back.
+        let raw: String = (100..350)
+            .map(|room| format!("We meet in room {room}. "))
+            .collect();
+        let selected = || CleanupOptions {
+            selected_text: true,
+            ..options()
+        };
+        let server = TestServer::keep_alive(|request, stream| {
+            let sent = request.body.split("<transcript>").last().unwrap();
+            let text = sent.split("</transcript>").next().unwrap();
+            respond_open(stream, "200 OK", &[], chat(text).as_bytes());
+        });
+        let cancels = Cancels::new();
+        let run = |server: &TestServer, watch| {
+            let endpoint = at(server, "gpt-a");
+            cleanup(
+                endpoint,
+                raw.clone(),
+                selected(),
+                String::new(),
+                Vec::new(),
+                watch,
+            )
+            .unwrap()
+        };
+        assert_eq!(run(&server, cancels.watch()).outcome, "used");
+        assert!(server.seen().len() > 2);
+        assert_eq!(server.connections(), 1);
+
+        let slow = TestServer::start(|_, _| std::thread::sleep(Duration::from_secs(5)));
+        let watch = cancels.watch();
+        let began = std::time::Instant::now();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(300));
+                cancels.cancel();
+            });
+            let done = run(&slow, watch);
+            assert_eq!((done.text, done.outcome), (raw.clone(), "timeout".into()));
+        });
+        assert!(began.elapsed() < Duration::from_secs(3));
+        assert_eq!(slow.seen().len(), 1);
     }
 
     #[test]

@@ -38,6 +38,7 @@ import com.mandalsuraj.hushpen.core.VoiceChoice
 import com.mandalsuraj.hushpen.core.VoiceModel
 import com.mandalsuraj.hushpen.core.cleanTextPrompted
 import com.mandalsuraj.hushpen.core.cleanupProfiles
+import com.mandalsuraj.hushpen.core.cancelOnlineCleanup
 import com.mandalsuraj.hushpen.core.onlineCleanup
 import com.mandalsuraj.hushpen.core.onlineModels
 import com.mandalsuraj.hushpen.core.onlineRewrite
@@ -579,9 +580,11 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         }
     }
 
-    /** Ends the cleanup of the selected text on this device. Another computer finishes its piece, and nobody takes it. */
+    /** Ends the cleanup of the selected text on this device, on a paired computer or online. */
     fun cancelSelection() {
         if (localHolder.isInitialized()) local.cancel()
+        if (remoteHolder.isInitialized()) remoteClient.cancelCleanup()
+        cancelOnlineCleanup()
     }
 
     suspend fun rewrite(text: String, instruction: String): String = withContext(Dispatchers.IO) {
@@ -1128,6 +1131,7 @@ internal fun selectionProblem(outcome: String, here: Boolean): String? = when (o
     "used" -> null
     "unavailable" -> if (here) NO_CLEANUP_MODEL else "The cleanup model did not answer, so the text was kept."
     "guard_rejected" -> "The cleanup changed too much, so the text was kept."
+    "off" -> "There was nothing to clean up."
     "timeout" -> "The cleanup took too long, so the text was kept."
     else -> "The cleanup failed, so the text was kept."
 }

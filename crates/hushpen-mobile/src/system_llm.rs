@@ -1,3 +1,4 @@
+use crate::cancels::Watch;
 use crate::clean_pieces::clean_pieces;
 use crate::{LocalCleanup, MobileError, lock};
 use hushpen_core::cleanup::{self, guard, outcome::Outcome};
@@ -29,7 +30,8 @@ pub struct CleanupOptions {
     pub profile: String,
     /// A person selected this text to clean it. Only a model changes it, never the rules. Its line
     /// breaks and the space around it stay, and it comes back unchanged with every outcome but
-    /// `used`. Without a model the outcome is `unavailable`.
+    /// `used`. Without a model the outcome is `unavailable`. When one piece is rejected, the whole
+    /// text is `guard_rejected`. `off` means that no line needed a model, such as in a short list.
     #[uniffi(default = false)]
     pub selected_text: bool,
 }
@@ -137,8 +139,9 @@ impl SystemCleanup {
         let tuned = tuned(&options, prompt)?;
         let local = lock(&self.local).clone();
         let _loaded = local.as_deref().map(LocalCleanup::stay_loaded);
+        let local = local.as_deref().map(|local| (local, local.watch()));
         clean_pieces(&raw, &options, |piece| {
-            self.run(piece.to_owned(), CLEANUP_TIMEOUT, &tuned)
+            self.run(piece.to_owned(), CLEANUP_TIMEOUT, &tuned, local)
         })
     }
 
@@ -173,10 +176,12 @@ impl SystemCleanup {
 
 impl SystemCleanup {
     fn clean_for(&self, raw: String, timeout: Duration) -> Result<CleanupResult, MobileError> {
+        let local = lock(&self.local).clone();
         self.run(
             rule_text(&raw)?,
             timeout,
             &Tuned::built_in(Profile::General),
+            local.as_deref().map(|local| (local, local.watch())),
         )
     }
 
@@ -185,13 +190,13 @@ impl SystemCleanup {
         rule: String,
         timeout: Duration,
         tuned: &Tuned,
+        local: Option<(&LocalCleanup, Watch<'_>)>,
     ) -> Result<CleanupResult, MobileError> {
         if rule.len() > 1024 * 1024 {
             return Err(MobileError::invalid("cleanup text exceeds 1 MiB"));
         }
         let instructions = tuned.prompt.clone();
         let input = rule.clone();
-        let local = lock(&self.local).clone();
         Ok(
             match self.invoke(timeout, move |system| {
                 system
@@ -203,7 +208,7 @@ impl SystemCleanup {
                     Err(_) => result(rule, Outcome::GuardRejected),
                 },
                 Ok(None) => match local {
-                    Some(local) => local.run(rule, tuned)?,
+                    Some((local, watch)) => local.run(rule, tuned, watch)?,
                     None => result(rule, Outcome::Unavailable),
                 },
                 Ok(Some(Err(_))) => result(rule, Outcome::Error),

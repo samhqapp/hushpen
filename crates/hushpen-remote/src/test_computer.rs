@@ -21,6 +21,11 @@ impl TestComputer {
         }
     }
 
+    /// For a test that answers the phone itself.
+    pub fn listener(&self) -> TcpListener {
+        self.listener.try_clone().expect("the same listener")
+    }
+
     /// An open pairing window under the name "Studio Mac".
     pub fn offer(&self) -> PairOffer {
         let now = SystemTime::now()
@@ -43,7 +48,7 @@ impl TestComputer {
         pins: Vec<[u8; 32]>,
         mut offer: Option<PairOffer>,
     ) -> JoinHandle<Option<[u8; 32]>> {
-        let listener = self.listener.try_clone().expect("the same listener");
+        let listener = self.listener();
         let identity = Identity::from_private(self.identity.private()).expect("the same identity");
         std::thread::spawn(move || {
             let (socket, _) = listener.accept().expect("a connection");

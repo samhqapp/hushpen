@@ -1,4 +1,6 @@
+use crate::cancels::{Cancels, Watch};
 use crate::clean_pieces::clean_pieces;
+use crate::local_cleanup::piece_failure;
 use crate::system_llm::{check_edit, edit_max_tokens, edited, result, tuned};
 use crate::{CleanupOptions, CleanupResult, MobileError, Transcript, lock};
 use hushpen_core::catalog;
@@ -66,6 +68,7 @@ pub struct RemoteClient {
     resolver: Resolver,
     saved: Mutex<Vec<Saved>>,
     speech: Mutex<Option<Speech>>,
+    cleanups: Cancels,
     sync: Arc<Mutex<SyncStatus>>,
 }
 
@@ -170,6 +173,7 @@ impl RemoteClient {
             identity,
             resolver: Resolver::default(),
             speech: Mutex::new(None),
+            cleanups: Cancels::new(),
         }))
     }
 
@@ -372,6 +376,7 @@ impl RemoteClient {
         prompt: String,
     ) -> Result<CleanupResult, MobileError> {
         let tuned = tuned(&options, prompt)?;
+        let watch = self.cleanups.watch();
         clean_pieces(&raw, &options, |piece| {
             let rule = piece.to_owned();
             let Some((file, family)) = model(false) else {
@@ -382,15 +387,22 @@ impl RemoteClient {
                 user: rule.clone(),
                 max_tokens: 512,
             };
-            Ok(match self.llm(&id, file, family, work) {
+            let done = self.llm(&id, file, family, work, watch);
+            Ok(match done {
+                _ if watch.cancelled() => result(rule, Outcome::Timeout),
                 Ok(LlmOutcome::Done(done)) => match guard::check(&rule, &done.text) {
                     Ok(text) => result(text, Outcome::Used),
                     Err(_) => result(rule, Outcome::GuardRejected),
                 },
-                Ok(LlmOutcome::Failed(failure)) => result(rule, Outcome::of_failure(&failure.code)),
+                Ok(LlmOutcome::Failed(failure)) => result(rule, piece_failure(&failure.code)),
                 Ok(LlmOutcome::Cancelled) | Err(_) => result(rule, Outcome::Unavailable),
             })
         })
+    }
+
+    /// Ends the cleanup that runs now, with the outcome `timeout`.
+    pub fn cancel_cleanup(&self) {
+        self.cleanups.cancel();
     }
 
     pub fn rewrite(
@@ -407,7 +419,7 @@ impl RemoteClient {
             max_tokens: edit_max_tokens(&text),
             selection: text.clone(),
         };
-        match self.llm(&id, file, family, work)? {
+        match self.llm(&id, file, family, work, self.cleanups.watch())? {
             LlmOutcome::Done(done) => Ok(edited(text, &done.text)),
             LlmOutcome::Failed(failure) => Err(MobileError::failed(failure.detail)),
             LlmOutcome::Cancelled => Err(MobileError::failed("The edit was cancelled.")),
@@ -527,7 +539,11 @@ impl RemoteClient {
         file: String,
         family: PromptFamily,
         work: LlmWork,
+        watch: Watch<'_>,
     ) -> Result<LlmOutcome, MobileError> {
+        if watch.cancelled() {
+            return Ok(LlmOutcome::Cancelled);
+        }
         let client = LlmClient::start_link(
             Link::Remote(RemoteSpec::new(self.connect(id)?, WorkerKind::Cleanup)),
             Timing::llm(),
@@ -538,13 +554,16 @@ impl RemoteClient {
             gpu: true,
             ..LlmSpec::new(PathBuf::from(file))
         };
-        let outcome = match client.load_model(spec).wait_timeout(LOAD_TIMEOUT) {
+        let load = client.load_model(spec);
+        let outcome = match watch.wait(LOAD_TIMEOUT, |time| load.wait_timeout(time)) {
             Some(Ok(_)) => {
                 let job = client.run(work);
-                job.wait_timeout(CLEANUP_TIMEOUT).ok_or_else(|| {
-                    job.cancel();
-                    MobileError::failed("The computer took too long.")
-                })
+                watch
+                    .wait(CLEANUP_TIMEOUT, |time| job.wait_timeout(time))
+                    .ok_or_else(|| {
+                        job.cancel();
+                        MobileError::failed("The computer took too long.")
+                    })
             }
             Some(Err(failure)) => Err(MobileError::failed(format!(
                 "The computer could not load the AI model: {}",
@@ -621,6 +640,53 @@ mod tests {
         assert!(problem.to_string().contains("cancelled"), "{problem}");
         assert!(lock(&client.speech).is_none());
         drop(peer);
+    }
+
+    #[test]
+    fn a_cancelled_cleanup_does_not_wait_for_the_model_of_the_computer() {
+        let folder = tempfile::tempdir().unwrap();
+        let client = RemoteClient::new(folder.path().to_string_lossy().into_owned()).unwrap();
+        let computer = TestComputer::open();
+        lock(&client.saved).push(Saved {
+            name: "Desk".into(),
+            address: format!("127.0.0.1:{}", computer.port),
+            key: computer.identity.public(),
+        });
+        let id = client.desktops()[0].id.clone();
+        // It lets the phone in and never answers the load.
+        let listener = computer.listener();
+        let identity = Identity::from_private(computer.identity.private()).unwrap();
+        let pins = vec![client.identity.public()];
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let peer = std::thread::spawn(move || {
+            let (socket, _) = listener.accept().unwrap();
+            let limit = Duration::from_secs(3);
+            let session = RemoteStream::accept(socket, &identity, &pins, None, limit);
+            let _ = wait.recv();
+            drop(session);
+        });
+        let options = CleanupOptions {
+            rules: true,
+            spoken_punctuation: false,
+            profile: "general".into(),
+            selected_text: false,
+        };
+        let running = Arc::clone(&client);
+        let cleanup = std::thread::spawn(move || {
+            running.cleanup(id, "hello there".into(), options, String::new())
+        });
+        std::thread::sleep(Duration::from_secs(1));
+        assert!(!cleanup.is_finished(), "it waits for the model");
+        let asked = Instant::now();
+        client.cancel_cleanup();
+        assert_eq!(cleanup.join().unwrap().unwrap().outcome, "timeout");
+        assert!(
+            asked.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            asked.elapsed()
+        );
+        drop(release);
+        peer.join().unwrap();
     }
 
     #[test]
