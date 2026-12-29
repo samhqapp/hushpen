@@ -440,11 +440,19 @@ mod tests {
 
     /// A phone with S1-mini whose weights are empty, and the count of the jobs that its model got.
     fn phone(load: Duration) -> (tempfile::TempDir, Arc<LocalCleanup>, Arc<AtomicUsize>) {
+        phone_starting(load, || {})
+    }
+
+    fn phone_starting(
+        load: Duration,
+        start: impl Fn() + Send + Sync + 'static,
+    ) -> (tempfile::TempDir, Arc<LocalCleanup>, Arc<AtomicUsize>) {
         let folder = tempfile::tempdir().unwrap();
         let jobs = Arc::new(AtomicUsize::new(0));
         let seen = Arc::clone(&jobs);
         let data = folder.path().to_string_lossy().into_owned();
         let local = LocalCleanup::with_backend(data, 16_000_000_000, move || {
+            start();
             let jobs = Arc::clone(&seen);
             Some(Arc::new(Fake { load, jobs }) as Arc<dyn Backend>)
         })
@@ -482,6 +490,27 @@ mod tests {
     }
 
     #[test]
+    fn cancelling_before_ready_removes_the_queued_model() {
+        let (release, wait) = std::sync::mpsc::channel();
+        let wait = Mutex::new(wait);
+        let (_folder, local, jobs) = phone_starting(Duration::ZERO, move || {
+            let _ = lock(&wait).recv_timeout(Duration::from_secs(5));
+        });
+        let (outcome, _) = cancelled(&local);
+        assert_eq!(outcome, "timeout");
+        assert_eq!(local.client.status().state.as_str(), "starting");
+        release.send(()).unwrap();
+        assert!(
+            local
+                .client
+                .wait_for(Duration::from_secs(2), |s| s.state.as_str() == "ready")
+        );
+        assert!(local.client.status().model.is_none());
+        assert_eq!(jobs.load(Ordering::Acquire), 0);
+        local.shutdown();
+    }
+
+    #[test]
     fn a_cancel_ends_the_wait_for_memory_and_for_the_model() {
         let (_folder, local, jobs) = phone(Duration::from_secs(4));
         local.set_memory_budget(0);
@@ -497,7 +526,10 @@ mod tests {
             local
                 .client
                 .wait_for(Duration::from_secs(6), |status| status.model.is_none()
-                    && status.state.as_str() == "ready")
+                    && status.state.as_str() == "ready"),
+            "worker stayed {} after cancellation, model {:?}",
+            local.client.status().state.as_str(),
+            local.client.status().model
         );
         local.shutdown();
     }
