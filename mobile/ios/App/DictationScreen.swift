@@ -20,8 +20,10 @@ struct DictationScreen: View {
                             .font(.title2.weight(.semibold))
                             .accessibilityIdentifier("dictation.state")
                         subtitle
+                        // Above the text: a long one would push it off the screen.
+                        if model.cleansSelection { notice }
                         if !model.result.isEmpty { result.padding(.top, 6) }
-                        notice
+                        if !model.cleansSelection { notice }
                     }
                     .padding(.horizontal, 24)
                     .frame(maxWidth: 520)
@@ -82,9 +84,9 @@ struct DictationScreen: View {
             Text(model.cleansSelection ? "Download one to clean up text on this \(deviceKind)." : "Download one to turn your speech into text on this \(deviceKind).").subtitleStyle()
         case "transcribing": Text("Turning your speech into text on this \(deviceKind).").subtitleStyle()
         case "cleaning": Text(model.cleansSelection ? "Cleaning up the text you selected." : "Cleaning up the text.").subtitleStyle()
-        case "done": Text("Your text is ready.").subtitleStyle()
+        case "done": Text(model.cleansSelection && model.result.isEmpty ? "The text you selected is unchanged." : "Your text is ready.").subtitleStyle()
         case "cancelled": Text("Tap Recover to turn the cancelled recording into text.").subtitleStyle()
-        case _ where model.cleansSelection: Text("The text you selected is unchanged.").subtitleStyle()
+        case _ where model.cleansSelection: Text(model.notice.isEmpty ? "The text you selected is unchanged." : "Go back to your app and try again. A shorter text can help.").subtitleStyle()
         case _ where microphoneDenied: Text("After you allow the microphone, start again from the Hushpen keyboard.").subtitleStyle()
         default: Text("Start again from the Hushpen keyboard.").subtitleStyle()
         }

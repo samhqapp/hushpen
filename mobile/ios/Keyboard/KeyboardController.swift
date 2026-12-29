@@ -860,7 +860,7 @@ final class KeyboardController: UIInputViewController {
         Task { [weak self] in
             guard let self else { return }
             guard let selection = await readSelection() else {
-                return showFailure("The keyboard could not read all of the selected text. Select less.")
+                return showFailure("Could not read all of the text. Select a shorter part and try again.")
             }
             edit(selection, cleanup: cleanup, open: open)
         }
@@ -915,10 +915,8 @@ final class KeyboardController: UIInputViewController {
         }
         let found = SelectedText(excerpt: excerpt, before: proxy.documentContextBeforeInput)
         // A move takes the selection away and counts from its end. At the end of the document there is no step ahead.
-        await move(1, within: .milliseconds(200))
+        await move(1)
         for _ in 0..<2 {
-            // Taking the selection away and moving are two steps for the host, so the cursor can still be on its way.
-            try? await Task.sleep(for: .milliseconds(100))
             if !found.ends(proxy.documentContextBeforeInput) { await move(-1) }
             guard found.ends(proxy.documentContextBeforeInput) else { continue }
             if let selection = await walk(found) { return selection }
@@ -963,14 +961,20 @@ final class KeyboardController: UIInputViewController {
 
     /// Moves the cursor and waits until the host says where it is.
     @discardableResult
-    private func move(_ offset: Int, within limit: Duration = .milliseconds(600)) async -> Bool {
+    private func move(_ offset: Int) async -> Bool {
         guard offset != 0 else { return true }
-        let events = contextEvents, old = place, end = ContinuousClock.now + limit
+        var events = contextEvents
+        let end = ContinuousClock.now + .milliseconds(600)
         textDocumentProxy.adjustTextPosition(byCharacterOffset: offset)
-        // The host sends more than one notice for a move, so only another text around the cursor counts at once.
-        while place == old {
-            guard ContinuousClock.now < end else { return contextEvents != events }
+        // Until the host answers, iOS works the text around the cursor out from what it showed before, and that can lack
+        // whole lines. The answer is a notice, and a move that also takes a selection away brings two.
+        while contextEvents == events {
+            guard ContinuousClock.now < end else { return false }
             try? await Task.sleep(for: .milliseconds(10))
+        }
+        while contextEvents != events, ContinuousClock.now < end {
+            events = contextEvents
+            try? await Task.sleep(for: .milliseconds(50))
         }
         return true
     }

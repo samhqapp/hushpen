@@ -230,11 +230,14 @@ final class DictationModel {
                 guard let self, self.generation == token, !Task.isCancelled else { return }
                 guard cleaned != selection else {
                     self.notice = "There is nothing to clean up in this text."
-                    return self.abort(failure: self.notice)
+                    self.abort(failure: self.notice)
+                    // A good text is no failure.
+                    self.state = "done"
+                    return
                 }
                 try self.store.complete(id: request.id, text: cleaned)
                 self.result = cleaned
-                self.notice = "Return to your previous app. The text goes over the one you selected."
+                self.notice = "Swipe right along the bottom edge. The new text replaces the one you selected."
                 self.state = "done"
                 self.handedOver()
             } catch {

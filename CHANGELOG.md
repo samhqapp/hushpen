@@ -14,9 +14,10 @@
 - **Word suggestions on the Android keyboard.** Up to three words from the
   phone's spell checker show over the keys. Turn them off in Keyboard Settings.
 - **Clean up selected text on the iPhone.** Select text and tap the new cleanup
-  button on the Hushpen keyboard. The cleaned text goes over the old one, and
-  Undo brings the old one back. It needs a cleanup model, does not use the
-  microphone, and works while Text Cleanup is off.
+  button on the Hushpen keyboard. The cleaned text takes the place of the old
+  one, and Undo brings the old one back. It takes up to 20,000 characters, needs
+  a cleanup model, does not use the microphone, and works while Text Cleanup is
+  off.
 - **Hushpen voices in every iPhone and iPad app.** Turn on Speak Selection in iOS
   Settings, under Accessibility and Read & Speak, choose a Hushpen voice there,
   and tap Speak over any selected text. Hushpen is in the Share sheet, too.

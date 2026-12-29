@@ -736,7 +736,7 @@ struct ReadAloudScreen: View {
             Button {
                 closeMicrophone()
                 model.speak(text, voice: chosenVoice.wrappedValue, speed: speed)
-            } label: { Label("Play", systemImage: "play.fill") }
+            } label: { Label("Play", systemImage: "play.fill").foregroundStyle(hasText ? Color.accentColor : Color.secondary) }
                 .disabled(!hasText)
                 .accessibilityIdentifier("readAloud.play")
         } else if model.downloading != nil {
@@ -791,6 +791,7 @@ struct VoiceModelRow: View {
             } else {
                 GlyphButton(symbol: "arrow.down.circle", label: "Download \(entry.name)") { Task { await model.download([entry]) } }
                     .disabled(model.downloading != nil)
+                    .padding(.trailing, -8)
             }
         }
     }
