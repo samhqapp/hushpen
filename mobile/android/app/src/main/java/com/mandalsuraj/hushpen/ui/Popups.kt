@@ -199,7 +199,7 @@ fun IosMenu(open: Boolean, anchor: Anchor, items: List<MenuItem>, onClose: () ->
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .layout { measurable, constraints ->
                 val margin = 8.dp.roundToPx()
-                val body = measurable.measure(Constraints(maxWidth = constraints.maxWidth - margin * 2, maxHeight = constraints.maxHeight - margin * 2))
+                val body = measurable.measure(Constraints(maxWidth = (constraints.maxWidth - margin * 2).coerceAtLeast(0), maxHeight = (constraints.maxHeight - margin * 2).coerceAtLeast(0)))
                 layout(constraints.maxWidth, constraints.maxHeight) {
                     val inset = coordinates?.positionOnScreen() ?: origin
                     val at = from.translate(-inset)
