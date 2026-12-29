@@ -144,7 +144,8 @@ menu that Android shows over selected text (`ACTION_PROCESS_TEXT`). An app with 
 menu of its own may not show it. `HushpenSpeechService` is a text-to-speech engine
 that the person can choose in Android's settings. It uses the voice of Read Aloud
 when that speaks the asked language, and works without a network. Without a
-downloaded voice the other app gets `ERROR_NOT_INSTALLED_YET`. The engine cannot
+downloaded voice the other app gets `ERROR_NOT_INSTALLED_YET` (on Android 10 and
+11 an error without a code). The engine cannot
 speak before the first unlock after a restart, because the voices are in storage
 that Android keeps locked until then.
 

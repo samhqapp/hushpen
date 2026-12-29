@@ -1,6 +1,7 @@
 package com.mandalsuraj.hushpen.speak
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
@@ -71,7 +72,9 @@ class HushpenSpeechServiceTest {
     @Test fun withoutAVoiceTheOtherAppGetsAnErrorAtOnce() {
         assumeTrue(!hasVoice)
         speech.speak("Hello.", TextToSpeech.QUEUE_FLUSH, null, "none")
-        assertEquals("error none ${TextToSpeech.ERROR_NOT_INSTALLED_YET}", waitFor("error none", "done none", seconds = 20))
+        // Android 10 and 11 pass on the error without its code.
+        val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) " ${TextToSpeech.ERROR_NOT_INSTALLED_YET}" else ""
+        assertEquals("error none$code", waitFor("error none", "done none", seconds = 20))
     }
 
     @Test fun rateAndPitchChangeTheSoundAsAndroidAsks() {
