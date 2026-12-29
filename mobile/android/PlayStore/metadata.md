@@ -83,7 +83,17 @@ Release notes (500):
 | Feature graphic | 1024 by 500, no transparency | `feature.html` |
 | Phone screenshots | 2 to 8, the long side at most twice the short side | `caption.html`, 1080 by 1920 |
 
-`caption.html` puts a caption above a real capture. A capture of a modern phone alone is taller than Google allows.
+`caption.html` puts a caption above a real capture. A capture of a modern phone alone is taller than Google allows. The pictures, in order:
+
+| Capture | Caption |
+| --- | --- |
+| The Hushpen keyboard in Messages | Speak in any app. / Hushpen types it. |
+| Home with recent dictations | Everything you said, / ready to copy. |
+| The Speak sheet over a dictation | Select any text. / Hear it read aloud. |
+| Read Aloud | Voices that run / on your phone. |
+| Stats | See the time / you saved. |
+
+The captures come from a phone with the demo history (`DemoHistory`), so they hold no real dictations.
 
 ## App content
 
