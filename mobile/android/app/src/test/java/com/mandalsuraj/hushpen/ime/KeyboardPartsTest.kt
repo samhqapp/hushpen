@@ -29,7 +29,10 @@ class KeyboardPartsTest {
         val narrow = menuConstraints(Constraints(maxWidth = 9, maxHeight = 4), 8)
         assertEquals(0, narrow.maxWidth)
         assertEquals(0, narrow.maxHeight)
-        assertEquals(304, menuConstraints(Constraints(maxWidth = 320), 8).maxWidth)
+        val phone = menuConstraints(Constraints(maxWidth = 320), 8)
+        assertEquals(304, phone.maxWidth)
+        assertFalse(phone.hasBoundedHeight)
+        assertFalse(menuConstraints(Constraints(maxHeight = 320), 8).hasBoundedWidth)
     }
 
     @Test fun aHeldKeyOffersItsAccentsWithTheLetterInItsPlace() {

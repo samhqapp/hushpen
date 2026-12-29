@@ -184,8 +184,8 @@ private fun Modifier.card(shape: Shape, fill: Color, edge: Color) = this
 class MenuItem(val label: String, val icon: Int? = null, val checked: Boolean = false, val destructive: Boolean = false, val onPick: () -> Unit)
 
 internal fun menuConstraints(bounds: Constraints, margin: Int) = Constraints(
-    maxWidth = (bounds.maxWidth - margin * 2).coerceAtLeast(0),
-    maxHeight = (bounds.maxHeight - margin * 2).coerceAtLeast(0),
+    maxWidth = if (bounds.hasBoundedWidth) (bounds.maxWidth - margin * 2).coerceAtLeast(0) else Constraints.Infinity,
+    maxHeight = if (bounds.hasBoundedHeight) (bounds.maxHeight - margin * 2).coerceAtLeast(0) else Constraints.Infinity,
 )
 
 /** Apple's menu: it grows out of the control that opened it and lies over it. */
