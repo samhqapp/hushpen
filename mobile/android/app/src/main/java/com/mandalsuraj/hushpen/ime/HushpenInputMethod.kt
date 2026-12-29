@@ -191,7 +191,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
     override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         receipt = null
-        if (!restarting) parts = null
+        if (!restarting && !returns(attribute)) parts = null
         suggest(null)
         // Up to Android 12 a field that starts again can describe itself as it was before the app changed its text.
         val old = restarting && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
@@ -306,9 +306,17 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         }
         val connection = currentInputConnection ?: return
         val since = around.change
+        val checkSelection = around.needsSelectionCheck
         question = lifecycleScope.launch {
-            val before = withContext(asking) { connection.getTextBeforeCursor(TextAround.ASK, 0) }
-            around.learnBefore(before, since)
+            val (before, selectionLength) = withContext(asking) {
+                val left = connection.getTextBeforeCursor(TextAround.ASK, 0)
+                val length = if (checkSelection && left != null && left.length < TextAround.ASK)
+                    connection.getSelectedText(0)?.length else null
+                left to length
+            }
+            if (since != around.change) return@launch
+            around.learnBefore(before, since, selectionLength ?: 0)
+            if (checkSelection) model.setSelection(around.selected)
             if (since == around.change) suggest(before?.toString())
             model.autoShift(before != null && info.capitalAfter(before))
         }

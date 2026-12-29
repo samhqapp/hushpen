@@ -7,6 +7,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TextAroundTest {
+    @Test fun aRestartWithAnOldCursorRecoversTheSelectionWithoutOverwritingANewerReport() {
+        val text = TextAround()
+        text.reported(7, 61)
+        text.open(0, 0, old = true)
+        assertTrue(text.needsSelectionCheck)
+        val before = text.change
+        text.learnBefore("Hello. ", before, selectionLength = 54)
+        assertEquals(7 to 61, text.start to text.end)
+        assertFalse(text.needsSelectionCheck)
+        text.reported(12, 12)
+        text.learnBefore("Hello. ", before, selectionLength = 54)
+        assertEquals(12 to 12, text.start to text.end)
+    }
+
     private fun around(before: String, after: String = "", at: Int = before.length) = TextAround().apply {
         open(at, at)
         learnBefore(before, change)
