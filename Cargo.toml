@@ -60,7 +60,7 @@ serde = { version = "=1.0.229", features = ["derive"] }
 # The bundled misaki lexicons are gzipped JSON (version already locked by ureq).
 flate2 = "=1.1.10"
 # Free and resident memory on macOS (version already locked).
-libc = "=0.2.190"
+libc = "=0.2.192"
 raw-window-handle = "=0.6.2"
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
 # Read aloud text: Markdown syntax removal and sentence bounds (versions already locked by GPUI).
@@ -124,7 +124,7 @@ xkeysym = "=0.2.1"
 windows = "=0.62.2"
 windows-core = "=0.62.2"
 # The StatusNotifier watcher check and the appearance read. gpui-tray brings its own zbus 6.
-zbus = { version = "=5.19.0", default-features = false, features = ["async-io", "blocking-api"] }
+zbus = { version = "=5.19.2", default-features = false, features = ["async-io", "blocking-api"] }
 # Save dialog fallback on Linux: the portal through a libdbus loaded at run time, then zenity.
 rfd = { version = "=0.17.2", default-features = false, features = ["xdg-portal"] }
 
