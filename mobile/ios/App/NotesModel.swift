@@ -259,7 +259,7 @@ final class NotesModel {
             try? store.delete(note.id)
             return false
         }
-        // The file came with the stricter class of a dictation. That one stays when the phone is locked now.
+        // A file from an earlier version came with a stricter class. That one stays when the phone is locked now.
         try? FileManager.default.setAttributes([.protectionKey: PhoneRepository.historyProtection], ofItemAtPath: file.path)
         put(note)
         return true
