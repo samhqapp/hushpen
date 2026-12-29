@@ -268,15 +268,17 @@ pub const LLM_GENERAL: &str = "qwen3.5-2b";
 
 pub const PHONE_SPEECH_DEFAULT: &str = SPEECH_NANO;
 pub const PHONE_SPEECH_FALLBACK: &str = SPEECH_DEFAULT;
-pub const PHONE_SPEECH: [&str; 7] = [
+pub const PHONE_SPEECH: [&str; 6] = [
     "base-q5_1",
     "tdt_ctc-110m-q8_0",
     "small-q5_1",
     SPEECH_DEFAULT,
     SPEECH_NANO,
-    SPEECH_TURBO,
     SPEECH_UNIFIED,
 ];
+/// Speech models an earlier phone app offered. Turbo took too long to load on a phone. A
+/// downloaded file stays, and Storage lists it, until the person deletes it.
+pub const PHONE_RETIRED_SPEECH: [&str; 1] = [SPEECH_TURBO];
 pub const PHONE_MEMORY_FACTOR: u64 = 3;
 const PHONE_UNKNOWN_MEMORY: u64 = 2_100_000_000;
 const PHONE_CLEANUP_MEMORY: u64 = 4_000_000_000;

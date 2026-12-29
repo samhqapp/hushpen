@@ -33,17 +33,17 @@ fn phone_models_use_physical_memory_and_keep_the_desktop_catalog() {
     }
     assert_eq!(
         ids(3_465_000_000),
-        [small.as_slice(), &[SPEECH_NANO, SPEECH_TURBO]].concat()
+        [small.as_slice(), &[SPEECH_NANO]].concat()
     );
     let all = [PHONE_SPEECH.as_slice(), &[LLM_CLEANUP]].concat();
     assert_eq!(
         ids(3_999_999_999),
-        [
-            small.as_slice(),
-            &[SPEECH_NANO, SPEECH_TURBO, SPEECH_UNIFIED]
-        ]
-        .concat()
+        [small.as_slice(), &[SPEECH_NANO, SPEECH_UNIFIED]].concat()
     );
+    for id in PHONE_RETIRED_SPEECH {
+        assert!(!PHONE_SPEECH.contains(&id));
+        assert!(embedded().whisper(id).is_some(), "{id} has a known file");
+    }
     for memory in [4_000_000_000, 5_500_000_000, 8_000_000_000, u64::MAX] {
         assert_eq!(ids(memory), all);
     }
