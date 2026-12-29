@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Hushpen Google Play feature graphic</title>
+<!--
+  The feature graphic, 1024 by 500: the icon and the promise on the left, two real captures on the right.
+  Parameters: icon, a and b (paths). Render at 1x with
+  chrome-headless-shell --allow-file-access-from-files --screenshot --window-size=1024,500.
+-->
+<style>
+  @font-face { font-family: Inter; src: url(../app/src/main/res/font/inter.ttf); font-weight: 100 900; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 100vw; height: 100vh; overflow: hidden; background: #F5F5F7; }
+  body { font-family: Inter, sans-serif; -webkit-font-smoothing: antialiased; position: relative; color: #1D1D1F; }
+  .copy { position: absolute; left: 56px; top: 50%; transform: translateY(-50%); width: 480px; }
+  .mark { display: flex; align-items: center; gap: 14px; font-size: 27px; font-weight: 600; letter-spacing: -.02em; }
+  .mark img { width: 64px; height: 64px; border-radius: 15px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .08), 0 8px 20px rgba(0, 0, 0, .14); }
+  h1 { margin-top: 28px; font-size: 66px; font-weight: 700; letter-spacing: -.045em; line-height: 1.02; }
+  p { margin-top: 18px; font-size: 27px; font-weight: 600; line-height: 1.25; color: #6E6E73; letter-spacing: -.025em; }
+  .phone { position: absolute; width: 218px; height: 489px; overflow: hidden; background: #fff; border-radius: 20px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .1), 0 16px 44px rgba(0, 0, 0, .18); }
+  .phone img { display: block; width: 100%; }
+</style>
+<div class="copy">
+  <div class="mark"><img id="icon" alt="">Hushpen</div>
+  <h1>Private<br>dictation.</h1>
+  <p>Your voice becomes text on your device.</p>
+</div>
+<div class="phone" style="left: 586px; top: 132px"><img id="b" alt=""></div>
+<div class="phone" style="left: 782px; top: 56px"><img id="a" alt=""></div>
+<script>
+  const q = new URLSearchParams(location.search);
+  for (const id of ["icon", "a", "b"]) document.getElementById(id).src = q.get(id);
+</script>

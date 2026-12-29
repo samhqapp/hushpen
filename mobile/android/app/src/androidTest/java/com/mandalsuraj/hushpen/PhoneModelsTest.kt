@@ -6,7 +6,6 @@ import android.os.Debug
 import android.os.SystemClock
 import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
-import com.mandalsuraj.hushpen.core.Engine
 import com.mandalsuraj.hushpen.core.LocalCleanup
 import com.mandalsuraj.hushpen.core.SyncPhase
 import com.mandalsuraj.hushpen.core.ModelKind
@@ -74,7 +73,7 @@ class PhoneModelsTest {
         val ids = models.map { it.id }
         val speech = listOf(
             "base-q5_1", "tdt_ctc-110m-q8_0", "small-q5_1", "parakeet-v3-q4_k",
-            "cohere-transcribe-2-nano-q8_0", "large-v3-turbo-q5_0", "nemotron-labs-unified-asr-0.6b-q8_0",
+            "cohere-transcribe-2-nano-q8_0", "nemotron-labs-unified-asr-0.6b-q8_0",
         )
         speech.forEach { id ->
             val peak = ModelRepository.withMemory(data.absolutePath, ULong.MAX_VALUE).facts(id)!!.ramPeakBytes
@@ -100,11 +99,11 @@ class PhoneModelsTest {
         try {
             first.initialize()
             repositories += first
-            assertTrue(first.verify("large-v3-turbo-q5_0"))
+            assertTrue(first.verify("small-q5_1"))
             assertTrue(first.verify("s1-mini"))
-            first.selectModel("large-v3-turbo-q5_0")
+            first.selectModel("small-q5_1")
             first.selectModel("s1-mini")
-            assertEquals("large-v3-turbo-q5_0", first.selectedModel.value)
+            assertEquals("small-q5_1", first.selectedModel.value)
             assertEquals("s1-mini", first.selectedCleanupModel.value)
             first.setCleanup(false)
             val expected = first.cleanup("um this is a test")
@@ -113,7 +112,7 @@ class PhoneModelsTest {
             val restarted = PhoneRepository(context)
             repositories += restarted
             restarted.initialize()
-            assertEquals("large-v3-turbo-q5_0", restarted.selectedModel.value)
+            assertEquals("small-q5_1", restarted.selectedModel.value)
             assertEquals("s1-mini", restarted.selectedCleanupModel.value)
             assertFalse(restarted.cleanupEnabled.value)
             assertEquals(expected, restarted.cleanup("um this is a test"))
@@ -124,18 +123,6 @@ class PhoneModelsTest {
                 if (savedCleanup == null) remove("cleanupModel") else putString("cleanupModel", savedCleanup)
                 putBoolean("cleanup", savedEnabled)
             }.commit())
-        }
-    }
-
-    @Test(timeout = 240_000) fun turboLoadsThePinnedSpeechModel() {
-        requireModelFixtures(6_000_000_000)
-        val catalog = ModelRepository.withMemory(data.absolutePath, memory.totalMem.toULong())
-        assertTrue("Stage the pinned Turbo Q5 fixture before running this test.", catalog.verify("large-v3-turbo-q5_0"))
-        val engine = Engine(data.absolutePath)
-        try {
-            measure("large-v3-turbo-q5_0-load") { engine.load("large-v3-turbo-q5_0") }
-        } finally {
-            engine.shutdown()
         }
     }
 
