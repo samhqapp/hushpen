@@ -141,6 +141,16 @@ it stays off until the user turns it on. KLIPY does not allow keeping its
 pictures: they stay in memory and go when the keyboard closes. Only a GIF that
 is sent becomes a file, for ten minutes, because the other app reads it there.
 
+Selected text is cleaned in parts of up to 300 characters (`clean_parts` in
+`crates/hushpen-mobile/src/clean_pieces.rs`), and the keyboard puts each one in
+its place (`ime/clean_parts.kt`). To see how long the parts take on a phone:
+
+```sh
+adb logcat -s Hushpen:I
+```
+
+The lines have the times, lengths, tokens and threads, never the text.
+
 Other apps reach the voices in two ways (`speak/`). "Speak with Hushpen" is in the
 menu that Android shows over selected text (`ACTION_PROCESS_TEXT`). An app with a
 menu of its own may not show it. `HushpenSpeechService` is a text-to-speech engine

@@ -3,8 +3,12 @@ package com.mandalsuraj.hushpen
 import android.content.Context
 import android.app.ActivityManager
 import android.net.Uri
+import android.os.SystemClock
+import android.util.Log
 import androidx.compose.runtime.Immutable
 import com.mandalsuraj.hushpen.core.CleanupOptions
+import com.mandalsuraj.hushpen.core.CleanupPart
+import com.mandalsuraj.hushpen.core.CleanupParts
 import com.mandalsuraj.hushpen.core.ClonedVoice
 import com.mandalsuraj.hushpen.core.Dictionary
 import com.mandalsuraj.hushpen.core.DictionaryEntry
@@ -40,6 +44,7 @@ import com.mandalsuraj.hushpen.core.cleanTextPrompted
 import com.mandalsuraj.hushpen.core.cleanupProfiles
 import com.mandalsuraj.hushpen.core.cancelOnlineCleanup
 import com.mandalsuraj.hushpen.core.onlineCleanup
+import com.mandalsuraj.hushpen.core.onlineCleanupParts
 import com.mandalsuraj.hushpen.core.onlineModels
 import com.mandalsuraj.hushpen.core.onlineRewrite
 import com.mandalsuraj.hushpen.core.onlineTranscribe
@@ -90,12 +95,16 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -538,6 +547,10 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         rules().copy(outcome = "error")
     }
 
+    private fun logTimings() {
+        if (localHolder.isInitialized()) local.timings().forEach { Log.i("Hushpen", timingLine(it)) }
+    }
+
     /** No recording brings the speech model back into the memory while the cleanup model is there. */
     private suspend fun <T> beside(needed: Boolean, work: () -> T): T = turns.first {
         if (needed) releaseSpeech()
@@ -546,6 +559,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             work()
         } finally {
             cleaning.decrementAndGet()
+            logTimings()
         }
     }
 
@@ -556,10 +570,30 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     /**
      * Cleans written text that the person selected, also while cleanup after dictation is off.
-     * It takes the same way as a dictation, and it fails instead of giving half a result.
+     * It takes the same way as a dictation, part by part. A part that fails keeps its words.
      */
-    suspend fun cleanSelection(text: String): String = withContext(Dispatchers.IO) {
+    fun cleanSelection(text: String): Flow<CleanStep> = channelFlow {
         initialize()
+        val follow = object : CleanupParts {
+            private var count = 0
+            private var number = 0
+            private var since = SystemClock.elapsedRealtime()
+
+            override fun begin(count: UInt) {
+                this.count = count.toInt()
+                trySend(CleanStep.Parts(this.count))
+            }
+
+            override fun done(part: CleanupPart) {
+                val now = SystemClock.elapsedRealtime()
+                number++
+                logTimings()
+                Log.i("Hushpen", "Cleanup part $number of $count: ${now - since} ms, ${part.original.length} characters, ${part.outcome}")
+                since = now
+                val kept = part.outcome != Used && part.outcome != "off"
+                trySend(CleanStep.Part(part.original, if (kept) part.original else dictionary.apply(part.text), kept))
+            }
+        }
         // A cancelled cleanup still has the model until its work ends.
         selections.withLock {
             val plan = presetStore.plan(mutableDictation.value.profile)
@@ -567,21 +601,21 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             val desktop = mutableRemote.value.cleanupDesktop()
             val endpoint = mutableOnline.value.cleanupEndpoint()
             val done = when {
-                desktop != null -> remoteClient.cleanup(desktop, text, options, plan.prompt)
-                endpoint != null -> onlineCleanup(endpoint, text, options, plan.prompt, dictionary.cleanupWords())
+                desktop != null -> remoteClient.cleanupParts(desktop, text, options, plan.prompt, follow)
+                endpoint != null -> onlineCleanupParts(endpoint, text, options, plan.prompt, dictionary.cleanupWords(), follow)
                 else -> {
                     val here = local.ready()
                     editSystem.setLocal(if (here) local else null)
-                    beside(here && !editNative.available()) { cleanTextPrompted(text, editSystem, options, plan.prompt) }
+                    beside(here && !editNative.available()) { editSystem.cleanParts(text, options, plan.prompt, follow) }
                 }
             }
-            selectionProblem(done.outcome, here = desktop == null && endpoint == null)?.let { error(it) }
-            dictionary.apply(done.text)
+            send(CleanStep.End(selectionProblem(done.outcome, here = desktop == null && endpoint == null)))
         }
-    }
+    }.buffer(Channel.UNLIMITED).flowOn(Dispatchers.IO)
 
     /** Ends the cleanup of the selected text on this device, on a paired computer or online. */
     fun cancelSelection() {
+        if (ready) editSystem.cancel()
         if (localHolder.isInitialized()) local.cancel()
         if (remoteHolder.isInitialized()) remoteClient.cancelCleanup()
         cancelOnlineCleanup()

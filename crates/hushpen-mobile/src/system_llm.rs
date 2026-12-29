@@ -1,5 +1,5 @@
-use crate::cancels::Watch;
-use crate::clean_pieces::clean_pieces;
+use crate::cancels::{Cancels, Watch};
+use crate::clean_pieces::{clean_parts, clean_pieces};
 use crate::{LocalCleanup, MobileError, lock};
 use hushpen_core::cleanup::{self, guard, outcome::Outcome};
 use hushpen_core::llm_prompt::{self, COMMAND_SYSTEM, Profile, Tuned, valid_prompt};
@@ -21,6 +21,27 @@ pub trait SystemLlm: Send + Sync {
 pub struct CleanupResult {
     pub text: String,
     pub outcome: String,
+}
+
+/// One part of a selected text that is cleaned part by part.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CleanupPart {
+    /// This part as it was. All parts joined are the whole text, with every space and line break.
+    pub original: String,
+    /// What takes its place: the same words with every outcome but `used`.
+    pub text: String,
+    /// The outcomes of [`CleanupResult`]. With `off` there was nothing to clean in this part.
+    pub outcome: String,
+}
+
+/// Follows a text that is cleaned part by part. The calls come one after the other, on the thread
+/// that started the cleanup.
+#[uniffi::export(with_foreign)]
+pub trait CleanupParts: Send + Sync {
+    /// How many parts the text has. This comes first, before a model loads.
+    fn begin(&self, count: u32);
+    /// The next part is finished, in the order of the text. None comes after a cancel.
+    fn done(&self, part: CleanupPart);
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -97,6 +118,7 @@ pub struct SystemCleanup {
     system: Arc<dyn SystemLlm>,
     busy: Arc<AtomicBool>,
     local: Mutex<Option<Arc<LocalCleanup>>>,
+    cancels: Cancels,
 }
 
 struct Busy(Arc<AtomicBool>);
@@ -115,6 +137,7 @@ impl SystemCleanup {
             system,
             busy: Arc::new(AtomicBool::new(false)),
             local: Mutex::new(None),
+            cancels: Cancels::new(),
         })
     }
 
@@ -143,6 +166,38 @@ impl SystemCleanup {
         clean_pieces(&raw, &options, |piece| {
             self.run(piece.to_owned(), CLEANUP_TIMEOUT, &tuned, local)
         })
+    }
+
+    /// Cleans text that a person selected and gives each part to `parts` as soon as it is finished.
+    /// A part that fails keeps its words and the others go on. The result is the whole text, and
+    /// `used` when at least one part has words of the model. Only the profile of `options` counts.
+    pub fn clean_parts(
+        &self,
+        raw: String,
+        options: CleanupOptions,
+        prompt: String,
+        parts: Arc<dyn CleanupParts>,
+    ) -> Result<CleanupResult, MobileError> {
+        let tuned = tuned(&options, prompt)?;
+        let local = lock(&self.local).clone();
+        let _loaded = local.as_deref().map(LocalCleanup::stay_loaded);
+        let local = local.as_deref().map(|local| (local, local.watch()));
+        let watch = self.cancels.watch();
+        clean_parts(
+            &raw,
+            |piece| self.run(piece.to_owned(), CLEANUP_TIMEOUT, &tuned, local),
+            || watch.cancelled() || local.is_some_and(|(_, watch)| watch.cancelled()),
+            parts.as_ref(),
+        )
+    }
+
+    /// Ends [`SystemCleanup::clean_parts`] after the part that runs now, and in the middle of it when
+    /// the model of the app does the work.
+    pub fn cancel(&self) {
+        self.cancels.cancel();
+        if let Some(local) = lock(&self.local).as_ref() {
+            local.cancel();
+        }
     }
 
     pub fn rewrite(&self, text: String, instruction: String) -> Result<CleanupResult, MobileError> {
@@ -383,6 +438,56 @@ mod tests {
                 (text, outcome)
             );
         }
+    }
+
+    #[test]
+    fn a_cancel_ends_the_parts_of_the_system_model_too() {
+        struct Loud(Mutex<Option<Arc<SystemCleanup>>>);
+        impl SystemLlm for Loud {
+            fn available(&self) -> bool {
+                true
+            }
+            fn cleanup(&self, text: String, _: String) -> Result<String, MobileError> {
+                if text.contains("second")
+                    && let Some(cleanup) = lock(&self.0).as_ref()
+                {
+                    cleanup.cancel();
+                }
+                Ok(text.replace("part", "part!"))
+            }
+        }
+        #[derive(Default)]
+        struct Count(Mutex<Vec<String>>);
+        impl CleanupParts for Count {
+            fn begin(&self, count: u32) {
+                lock(&self.0).push(count.to_string());
+            }
+            fn done(&self, part: CleanupPart) {
+                lock(&self.0).push(part.text);
+            }
+        }
+        let options = CleanupOptions {
+            rules: true,
+            spoken_punctuation: false,
+            profile: "general".into(),
+            selected_text: true,
+        };
+        let model = Arc::new(Loud(Mutex::new(None)));
+        let system = SystemCleanup::new(Arc::clone(&model) as Arc<dyn SystemLlm>);
+        *lock(&model.0) = Some(Arc::clone(&system));
+        let seen = Arc::new(Count::default());
+        let raw = "the first part\n\nthe second part\n\nthe third part";
+        let parts = Arc::clone(&seen) as Arc<dyn CleanupParts>;
+        let done = system
+            .clean_parts(raw.into(), options, String::new(), parts)
+            .unwrap();
+        *lock(&model.0) = None;
+        assert_eq!(*lock(&seen.0), ["3", "the first part!\n\n"]);
+        assert_eq!(
+            done.text,
+            "the first part!\n\nthe second part\n\nthe third part"
+        );
+        assert_eq!(done.outcome, "used");
     }
 
     #[test]

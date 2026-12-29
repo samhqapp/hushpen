@@ -2,11 +2,18 @@
 //! tokens at once, so a long text goes to it in pieces, as on a computer.
 
 use crate::system_llm::result;
-use crate::{CleanupOptions, CleanupResult, MobileError};
+use crate::{CleanupOptions, CleanupPart, CleanupParts, CleanupResult, MobileError};
 use hushpen_core::cleanup::{outcome::Outcome, pieces::pieces};
 
 /// The longest text one job gets, as on a computer: near 350 tokens of English.
 const PIECE_CHARS: usize = 1500;
+/// The longest part of a selected text whose parts are shown one by one. On a slow phone (S1-mini, two
+/// threads) 200 characters took 11 s, 300 took 15 s and 600 took 29 s, and 900 never finished in the
+/// 30 s that a piece has. This is half of that time.
+const PART_CHARS: usize = 300;
+/// So many timeouts or errors one after the other end the work: at 30 s each, a long text would
+/// keep a person waiting for nothing.
+const FAILURES: usize = 2;
 /// A line with fewer words is a name, an item or a greeting. Alone, it only gains a period.
 const LINE_WORDS: usize = 4;
 
@@ -17,12 +24,7 @@ pub(crate) fn clean_pieces(
     options: &CleanupOptions,
     model: impl FnMut(&str) -> Result<CleanupResult, MobileError>,
 ) -> Result<CleanupResult, MobileError> {
-    let mut run = Run {
-        model,
-        whole: options.selected_text,
-        failed: None,
-        stopped: false,
-    };
+    let mut run = Run::new(model, options.selected_text);
     if options.selected_text {
         return run.selected(raw);
     }
@@ -32,6 +34,113 @@ pub(crate) fn clean_pieces(
     }
     let (text, used) = run.text(&rule)?;
     Ok(run.done(text, used))
+}
+
+/// Runs `model` over a selected text part by part and tells `parts` about each one. A part that fails
+/// keeps its words and the next one runs. After a cancel no part is reported any more.
+pub(crate) fn clean_parts(
+    raw: &str,
+    mut model: impl FnMut(&str) -> Result<CleanupResult, MobileError>,
+    cancelled: impl Fn() -> bool,
+    parts: &dyn CleanupParts,
+) -> Result<CleanupResult, MobileError> {
+    check_selected(raw)?;
+    let split = split(raw);
+    parts.begin(u32::try_from(split.len()).unwrap_or(u32::MAX));
+    let mut text = String::with_capacity(raw.len());
+    let mut used = false;
+    let mut failed = None;
+    // The failures in a row after which the rest would only fail the same way.
+    let mut left = FAILURES;
+    let mut last = String::new();
+    for (index, &original) in split.iter().enumerate() {
+        let done = if left > 0 {
+            Run::new(&mut model, false).part_of_text(original)?
+        } else {
+            CleanupResult {
+                text: original.to_owned(),
+                outcome: last.clone(),
+            }
+        };
+        if cancelled() {
+            text.extend(split[index..].iter().copied());
+            failed = Some(Outcome::Timeout.key().to_owned());
+            break;
+        }
+        let is = |outcome: Outcome| done.outcome == outcome.key();
+        used |= is(Outcome::Used);
+        left = if is(Outcome::Unavailable) {
+            0
+        } else if is(Outcome::Timeout) || is(Outcome::Error) {
+            left.saturating_sub(1)
+        } else {
+            FAILURES
+        };
+        if !is(Outcome::Used) && !is(Outcome::Off) {
+            failed.get_or_insert_with(|| done.outcome.clone());
+        }
+        last.clone_from(&done.outcome);
+        text.push_str(&done.text);
+        parts.done(CleanupPart {
+            original: original.to_owned(),
+            text: done.text,
+            outcome: done.outcome,
+        });
+    }
+    Ok(CleanupResult {
+        text,
+        outcome: match failed {
+            _ if used => Outcome::Used.key().into(),
+            Some(outcome) => outcome,
+            None => Outcome::Off.key().into(),
+        },
+    })
+}
+
+/// `raw` in parts that give it back when they are joined. A part ends at a blank line, and before a line
+/// that would make it longer than [`PART_CHARS`]. Only a longer line is cut, at the end of a sentence.
+/// The white space between two parts belongs to the first of them.
+fn split(raw: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let (mut start, mut at) = (0, 0);
+    let (mut words, mut closed) = (false, false);
+    for line in raw.split_inclusive('\n') {
+        let blank = line.trim().is_empty();
+        let long = raw[start..at].chars().count() + line.trim_end().chars().count() > PART_CHARS;
+        if words && !blank && (closed || long) {
+            parts.push(&raw[start..at]);
+            start = at;
+            closed = false;
+        }
+        at += line.len();
+        words |= !blank;
+        closed |= blank && words;
+        if !blank && line.trim().chars().count() > PART_CHARS {
+            let mut cuts = pieces(line, PART_CHARS);
+            // The rest of the line stays open for the white space behind it.
+            cuts.pop();
+            let mut cut = at - line.trim_start().len();
+            for (piece, gap) in cuts {
+                cut += piece.len() + gap.len();
+                parts.push(&raw[start..cut]);
+                start = cut;
+            }
+        }
+    }
+    if start < raw.len() {
+        parts.push(&raw[start..]);
+    }
+    parts
+}
+
+fn check_selected(raw: &str) -> Result<(), MobileError> {
+    if raw.trim().is_empty() {
+        return Err(MobileError::invalid("there is no text"));
+    }
+    if raw.len() > 1024 * 1024 {
+        return Err(MobileError::invalid("cleanup text exceeds 1 MiB"));
+    }
+    Ok(())
 }
 
 /// What starts an item of a list: a dash, a bullet or a number such as `2.` or `(3)`.
@@ -61,6 +170,15 @@ struct Run<M> {
 }
 
 impl<M: FnMut(&str) -> Result<CleanupResult, MobileError>> Run<M> {
+    fn new(model: M, whole: bool) -> Self {
+        Self {
+            model,
+            whole,
+            failed: None,
+            stopped: false,
+        }
+    }
+
     /// `used` says whether `text` has words of the model. Without them and without a failure
     /// there was nothing to clean.
     fn done(self, text: String, used: bool) -> CleanupResult {
@@ -99,13 +217,13 @@ impl<M: FnMut(&str) -> Result<CleanupResult, MobileError>> Run<M> {
 
     /// Text that a person selected goes back over the same place, so its line breaks and the space
     /// around it stay. It is cleaned whole or not at all: a half would look finished.
-    fn selected(mut self, raw: &str) -> Result<CleanupResult, MobileError> {
-        if raw.trim().is_empty() {
-            return Err(MobileError::invalid("there is no text"));
-        }
-        if raw.len() > 1024 * 1024 {
-            return Err(MobileError::invalid("cleanup text exceeds 1 MiB"));
-        }
+    fn selected(self, raw: &str) -> Result<CleanupResult, MobileError> {
+        check_selected(raw)?;
+        self.part_of_text(raw)
+    }
+
+    /// The same for one part. It comes back as it was when the model stopped inside it.
+    fn part_of_text(mut self, raw: &str) -> Result<CleanupResult, MobileError> {
         let lines: Vec<&str> = raw.split('\n').collect();
         let mut out: Vec<String> = Vec::with_capacity(lines.len());
         let mut used = false;
@@ -307,6 +425,153 @@ mod tests {
         let joined = |piece: &str| (piece.replace('\n', " "), Outcome::Used);
         let (text, outcome) = clean("thanks\nRavi", true, joined);
         assert_eq!((text.as_str(), outcome.as_str()), ("thanks\nRavi", "off"));
+    }
+
+    #[derive(Default)]
+    struct Seen(std::sync::Mutex<(u32, Vec<CleanupPart>)>);
+
+    impl CleanupParts for Seen {
+        fn begin(&self, count: u32) {
+            crate::lock(&self.0).0 = count;
+        }
+
+        fn done(&self, part: CleanupPart) {
+            crate::lock(&self.0).1.push(part);
+        }
+    }
+
+    /// The whole text, its outcome, and each part as it was, as it is now and its outcome.
+    type Parts = (String, String, Vec<(String, String, String)>);
+
+    fn in_parts(raw: &str, mut model: impl FnMut(&str) -> (String, Outcome)) -> Parts {
+        let seen = Seen::default();
+        let run = |piece: &str| {
+            let (text, outcome) = model(piece);
+            Ok(result(text, outcome))
+        };
+        let done = clean_parts(raw, run, || false, &seen).unwrap();
+        let (count, parts) = seen.0.into_inner().unwrap();
+        assert_eq!(count as usize, parts.len());
+        let joined = |of: fn(&CleanupPart) -> &str| parts.iter().map(of).collect::<String>();
+        assert_eq!(joined(|part| &part.original), raw, "no character is lost");
+        assert_eq!(joined(|part| &part.text), done.text);
+        let parts = parts
+            .into_iter()
+            .map(|part| (part.original, part.text, part.outcome))
+            .collect();
+        (done.text, done.outcome, parts)
+    }
+
+    #[test]
+    fn parts_end_at_blank_lines_lines_and_sentences_and_lose_nothing() {
+        assert_eq!(
+            split("\n  hi priya\n\n\nthings to buy:\n- milk\n\n"),
+            ["\n  hi priya\n\n\n", "things to buy:\n- milk\n\n"]
+        );
+        let item = format!("- {}\n", "word ".repeat(28));
+        let list = item.repeat(6);
+        assert_eq!(split(&list), [item.repeat(2).as_str(); 3]);
+        let long = format!("  {} \nthe next line\n", "We meet at ten. ".repeat(80));
+        let parts = split(&long);
+        assert_eq!(parts.concat(), long);
+        assert!(parts.len() > 3);
+        assert!(
+            parts
+                .iter()
+                .all(|part| part.trim().chars().count() <= PART_CHARS)
+        );
+        assert!(parts[1].starts_with("We meet") && parts[1].ends_with("ten. "));
+        for raw in [
+            "a",
+            " a ",
+            "\r\na\r\n\r\nb",
+            &"x".repeat(1000),
+            &"é ".repeat(700),
+        ] {
+            assert_eq!(split(raw).concat(), *raw);
+        }
+    }
+
+    #[test]
+    fn a_part_that_fails_keeps_its_words_and_the_others_go_on() {
+        let raw = "the first part\n\nthe second part\n\nthe third part\n\nthe fourth part";
+        for outcome in [Outcome::GuardRejected, Outcome::Timeout, Outcome::Error] {
+            let mut calls = 0;
+            let (text, whole, parts) = in_parts(raw, |piece| {
+                calls += 1;
+                if calls == 2 {
+                    (piece.to_owned(), outcome)
+                } else {
+                    loud(piece)
+                }
+            });
+            assert_eq!(whole, "used");
+            assert_eq!(
+                text,
+                "THE FIRST PART\n\nthe second part\n\nTHE THIRD PART\n\nTHE FOURTH PART"
+            );
+            let outcomes: Vec<&str> = parts.iter().map(|part| part.2.as_str()).collect();
+            assert_eq!(outcomes, ["used", outcome.key(), "used", "used"]);
+        }
+    }
+
+    #[test]
+    fn a_model_that_is_gone_or_fails_twice_in_a_row_gets_no_more_parts() {
+        let raw = "the first part\n\nthe second part\n\nthe third part\n\nthe fourth part";
+        for (outcome, most) in [
+            (Outcome::Unavailable, 1),
+            (Outcome::Timeout, 2),
+            (Outcome::Error, 2),
+            (Outcome::GuardRejected, 4),
+        ] {
+            let mut calls = 0;
+            let (text, whole, parts) = in_parts(raw, |piece| {
+                calls += 1;
+                (piece.to_owned(), outcome)
+            });
+            assert_eq!((text.as_str(), whole.as_str()), (raw, outcome.key()));
+            assert_eq!((calls, parts.len()), (most, 4));
+            assert!(parts.iter().all(|part| part.2 == outcome.key()));
+        }
+    }
+
+    #[test]
+    fn a_model_that_stops_inside_a_part_leaves_that_part_as_it_was() {
+        // Lines that start with a space are cleaned one by one.
+        let raw = "- call the dentist today\n  - ask about the bill too\n\nthe second part";
+        let mut calls = 0;
+        let (_, _, parts) = in_parts(raw, |piece| {
+            calls += 1;
+            if calls == 2 {
+                (piece.to_owned(), Outcome::Timeout)
+            } else {
+                loud(piece)
+            }
+        });
+        assert_eq!(parts[0].0, parts[0].1);
+        assert_eq!(parts[0].2, "timeout");
+        assert_eq!(parts[1].1, "THE SECOND PART");
+    }
+
+    #[test]
+    fn a_cancel_keeps_the_finished_parts_and_reports_no_more() {
+        let raw = "the first part\n\nthe second part\n\nthe third part";
+        let seen = Seen::default();
+        let calls = std::cell::Cell::new(0);
+        let model = |piece: &str| {
+            calls.set(calls.get() + 1);
+            Ok(result(piece.to_uppercase(), Outcome::Used))
+        };
+        let done = clean_parts(raw, model, || calls.get() == 2, &seen).unwrap();
+        assert_eq!(calls.get(), 2);
+        assert_eq!(
+            done.text,
+            "THE FIRST PART\n\nthe second part\n\nthe third part"
+        );
+        let (count, parts) = seen.0.into_inner().unwrap();
+        assert_eq!((count, parts.len()), (3, 1));
+        let nothing = clean_parts(" \n", |_| unreachable!(), || false, &Seen::default());
+        assert!(nothing.is_err());
     }
 
     #[test]

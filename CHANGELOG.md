@@ -68,8 +68,10 @@
   transcribe it, change text by voice, and use the models of a paired computer or
   an online service.
 - **Clean up text you select on Android.** Select text and tap the cleanup tool in
-  the Hushpen keyboard. The cleaned text takes its place, and Undo brings yours
-  back. It also works while cleanup after dictation is off, and it needs a
+  the Hushpen keyboard. A long text is cleaned part by part: each part takes its
+  place as soon as it is ready, and the bar counts them, such as "2 of 5". A part
+  that fails keeps your words, Cancel keeps the finished ones, and Undo brings
+  all of your text back. It also works while cleanup after dictation is off, and it needs a
   cleanup model, a paired computer, or an online model.
 - **A new iPhone and iPad keyboard.** It has the keys of Apple's keyboard on every
   screen size, and a touch between two keys always types one of them. The bar
@@ -110,6 +112,8 @@
   **1.6 s** for 5 seconds of speech on a Galaxy Tab S9 FE, down from **2.2 s**.
 - Speech and text cleanup are faster on Android phones with only two fast cores.
   The slow cores no longer hold up the fast ones.
+- Text cleanup on Android no longer waits for the keyboard's own animations, which
+  could stop it at its time limit.
 - Cohere Transcribe 2 Nano and Nemotron Labs Unified ASR take about 18% less time
   on an ARM Linux computer with 4 equal cores and no GPU.
 - The iPhone app loads the speech model while you talk, so the text comes sooner.
