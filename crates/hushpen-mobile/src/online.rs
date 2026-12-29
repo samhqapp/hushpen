@@ -144,7 +144,8 @@ pub fn online_cleanup(
     cleanup(endpoint, raw, options, prompt, keep, CANCELS.watch(), None)
 }
 
-/// Cleans selected text part by part, as [`crate::SystemCleanup::clean_parts`] does.
+/// Cleans selected text part by part, as [`crate::SystemCleanup::clean_parts`] does. It fails with
+/// what is wrong with the endpoint when that kept all parts as they were.
 #[uniffi::export]
 pub fn online_cleanup_parts(
     endpoint: OnlineEndpoint,
@@ -176,7 +177,14 @@ fn cleanup(
     let tuned = tuned(&options, prompt)?;
     let system = cleanup_prompt(llm_prompt::Target::Endpoint, &tuned, &keep).system();
     // All pieces share one connection.
-    let call = open(&endpoint, CHAT_TIMEOUT).ok().map(Arc::new);
+    let call = open(&endpoint, CHAT_TIMEOUT).map(Arc::new);
+    // A person who waits for selected text can read what is wrong. A dictation keeps its text.
+    let call = if parts.is_some() {
+        Some(call?)
+    } else {
+        call.ok()
+    };
+    let mut problem = None;
     let model = |piece: &str| {
         let rule = piece.to_owned();
         let Some(call) = call.clone() else {
@@ -201,12 +209,19 @@ fn cleanup(
             Err(MobileError::Failed { detail }) if detail.contains("in time") => {
                 result(rule, Outcome::Timeout)
             }
-            Err(_) => result(rule, Outcome::Error),
+            Err(error) => {
+                problem.get_or_insert(error);
+                result(rule, Outcome::Error)
+            }
         })
     };
-    match parts {
-        Some(parts) => clean_parts(&raw, model, || watch.cancelled(), parts.as_ref()),
-        None => clean_pieces(&raw, &options, model),
+    let Some(parts) = parts else {
+        return clean_pieces(&raw, &options, model);
+    };
+    let done = clean_parts(&raw, model, || watch.cancelled(), parts.as_ref())?;
+    match problem {
+        Some(problem) if done.outcome == Outcome::Error.key() => Err(problem),
+        _ => Ok(done),
     }
 }
 
@@ -528,6 +543,33 @@ mod tests {
             Vec::new(),
         );
         assert_eq!(off.unwrap().outcome, "unavailable");
+    }
+
+    #[test]
+    fn selected_text_says_what_is_wrong_with_the_endpoint() {
+        struct Quiet;
+        impl CleanupParts for Quiet {
+            fn begin(&self, _: u32) {}
+            fn done(&self, _: crate::CleanupPart) {}
+        }
+        let problem = |endpoint| {
+            online_cleanup_parts(
+                endpoint,
+                "um hello there".into(),
+                options(),
+                String::new(),
+                Vec::new(),
+                Arc::new(Quiet),
+            )
+            .unwrap_err()
+            .to_string()
+        };
+        let refused = serve(401, "{}".to_owned());
+        assert!(problem(at(&refused, "gpt-a")).contains("refused the API key"));
+        let wrong = serve(200, "not json".to_owned());
+        assert!(problem(at(&wrong, "gpt-a")).contains("chat completion"));
+        let nowhere = problem(endpoint("", "gpt-a"));
+        assert!(!nowhere.is_empty(), "{nowhere}");
     }
 
     #[test]
