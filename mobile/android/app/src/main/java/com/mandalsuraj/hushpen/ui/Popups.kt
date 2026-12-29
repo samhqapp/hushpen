@@ -100,6 +100,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.LayoutDirection
@@ -198,7 +199,7 @@ fun IosMenu(open: Boolean, anchor: Anchor, items: List<MenuItem>, onClose: () ->
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .layout { measurable, constraints ->
                 val margin = 8.dp.roundToPx()
-                val body = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0, maxHeight = constraints.maxHeight - margin * 2))
+                val body = measurable.measure(Constraints(maxWidth = constraints.maxWidth - margin * 2, maxHeight = constraints.maxHeight - margin * 2))
                 layout(constraints.maxWidth, constraints.maxHeight) {
                     val inset = coordinates?.positionOnScreen() ?: origin
                     val at = from.translate(-inset)
