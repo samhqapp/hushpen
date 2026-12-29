@@ -191,7 +191,8 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
     override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         receipt = null
-        if (!restarting) parts = null
+        // After a turn of the screen the same text goes on.
+        if (!restarting && !returns(attribute)) parts = null
         suggest(null)
         // Up to Android 12 a field that starts again can describe itself as it was before the app changed its text.
         val old = restarting && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
@@ -521,12 +522,14 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
     override fun selectedText(): String =
         if (readable(currentInputEditorInfo) && selecting()) currentInputConnection?.getSelectedText(0)?.toString().orEmpty() else ""
 
-    override fun replaceSelection(original: String, text: String): Boolean =
-        selectedText() == original && insert(text, joined = false)
+    override fun selectionStart() = minOf(around.start, around.end)
+
+    override fun replaceSelection(original: String, start: Int, text: String): Boolean =
+        selectionStart() == start && selectedText() == original && insert(text, joined = false)
 
     override fun beginParts(original: String) {
         passing = null
-        val start = minOf(around.start, around.end)
+        val start = selectionStart()
         parts = if (start < 0) null else PartsInPlace(start, original, textBefore(RECEIPT)?.takeLast(RECEIPT).orEmpty())
     }
 
@@ -540,6 +543,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         val run = parts ?: return PartPlace.OnlyWhole
         val connection = currentInputConnection ?: return PartPlace.Changed
         val known = run.selection
+        if (selectionStart() != known.first) return PartPlace.Changed
         receipt = null
         connection.beginBatchEdit()
         val place = try {

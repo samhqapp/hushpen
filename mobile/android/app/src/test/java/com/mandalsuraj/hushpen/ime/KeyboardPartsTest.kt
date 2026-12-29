@@ -116,6 +116,8 @@ class KeyboardPartsTest {
 
     @Test fun aCleanupOfSelectedTextShowsItsStepsAndItsResult() {
         val works = KeyboardState(hasSelection = true, cleaning = true)
+        assertFalse("The voice keys wait.", canStart(works.voicePhase))
+        assertTrue(canStart(KeyboardState().voicePhase))
         for (phase in listOf("idle", "done", "cancelled", "failed")) assertEquals(Strip.Working, strip(works.copy(phase = phase), passing = false, search = false))
         assertEquals("Cleaning up", voiceState(works))
         assertEquals("The microphone cannot start meanwhile.", VoiceGlyph.Busy, voiceLook(works, KeyboardStyle.Light).glyph)
@@ -129,12 +131,12 @@ class KeyboardPartsTest {
     }
 
     @Test fun onlyAFinishedCleanupReplacesTheSelectedText() {
-        assertNull(selectionProblem("used", here = true))
-        val missing = selectionProblem("unavailable", here = true)!!
+        assertNull(selectionProblem("used", here = true, installed = true))
+        val missing = selectionProblem("unavailable", here = true, installed = false)!!
         assertEquals("Download a cleanup model in Hushpen", barNotice(missing))
         assertEquals("The notice has a button to the models.", DownloadService.OPEN_MODELS, pageFor(missing))
-        assertNull("Another computer has its own models.", pageFor(selectionProblem("unavailable", here = false)!!))
-        for (outcome in listOf("guard_rejected", "timeout", "error")) assertTrue(outcome, selectionProblem(outcome, here = true)!!.endsWith("so the text was kept."))
+        assertNull("Another computer has its own models.", pageFor(selectionProblem("unavailable", here = false, installed = true)!!))
+        for (outcome in listOf("unavailable", "guard_rejected", "timeout", "error")) assertTrue(outcome, selectionProblem(outcome, here = true, installed = true)!!.endsWith("so the text was kept."))
     }
 
     @Test fun theSearchTypesIntoItsFieldAndNeverIntoTheApp() {
