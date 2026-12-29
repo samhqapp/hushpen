@@ -74,6 +74,10 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
     override val savedStateRegistry: SavedStateRegistry get() = saved.savedStateRegistry
     private lateinit var model: KeyboardViewModel
     private var receipt: InsertReceipt? = null
+    private var parts: PartsInPlace? = null
+
+    /** A selection that [endParts] took back. The app can still report it afterwards. */
+    private var passing: Pair<Int, Int>? = null
     private val around = TextAround()
     private val asking = Dispatchers.IO.limitedParallelism(1)
     private var question: Job? = null
@@ -187,6 +191,8 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
     override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         receipt = null
+        // After a turn of the screen the same text goes on.
+        if (!restarting && !returns(attribute)) parts = null
         suggest(null)
         // Up to Android 12 a field that starts again can describe itself as it was before the app changed its text.
         val old = restarting && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
@@ -278,6 +284,9 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
 
     override fun onUpdateSelection(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int, candidatesStart: Int, candidatesEnd: Int) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        val passed = passing
+        passing = null
+        if (passed == minOf(newSelStart, newSelEnd) to maxOf(newSelStart, newSelEnd)) return
         val known = around.change
         around.reported(newSelStart, newSelEnd)
         if (receipt?.let { around.start != it.end || around.selected } == true) receipt = null
@@ -513,8 +522,65 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
     override fun selectedText(): String =
         if (readable(currentInputEditorInfo) && selecting()) currentInputConnection?.getSelectedText(0)?.toString().orEmpty() else ""
 
-    override fun replaceSelection(original: String, text: String): Boolean =
-        selectedText() == original && insert(text, joined = false)
+    override fun selectionStart() = minOf(around.start, around.end)
+
+    override fun replaceSelection(original: String, start: Int, text: String): Boolean =
+        selectionStart() == start && selectedText() == original && insert(text, joined = false)
+
+    override fun beginParts(original: String) {
+        passing = null
+        val start = selectionStart()
+        parts = if (start < 0) null else PartsInPlace(start, original, textBefore(RECEIPT)?.takeLast(RECEIPT).orEmpty())
+    }
+
+    private fun field(connection: InputConnection) = object : PartsField {
+        override fun selected() = connection.getSelectedText(0)?.toString()
+        override fun select(start: Int, end: Int) = connection.setSelection(start, end)
+        override fun commit(text: String) = connection.commitText(text, 1)
+    }
+
+    override fun placePart(part: String, text: String): PartPlace {
+        val run = parts ?: return PartPlace.OnlyWhole
+        val connection = currentInputConnection ?: return PartPlace.Changed
+        val known = run.selection
+        if (selectionStart() != known.first) return PartPlace.Changed
+        receipt = null
+        connection.beginBatchEdit()
+        val place = try {
+            run.place(part, text, field(connection)).also {
+                val (from, to) = run.selection
+                if (known != run.selection) around.open(from, to)
+            }
+        } finally {
+            connection.endBatchEdit()
+        }
+        if (place == PartPlace.Done && part != text) {
+            model.changed()
+            model.setUndo(false)
+        }
+        return place
+    }
+
+    override fun endParts(): Boolean {
+        val run = parts ?: return false
+        parts = null
+        if (!run.changed) return false
+        val connection = currentInputConnection ?: return true
+        val last = run.selection
+        connection.beginBatchEdit()
+        val there = try {
+            run.finish(around.start to around.end, field(connection)).also { if (it) around.open(run.end, run.end) }
+        } finally {
+            connection.endBatchEdit()
+        }
+        if (there) {
+            passing = last.takeIf { it != run.end to run.end }
+            receipt = InsertReceipt(run.now, run.end, run.before, run.original)
+        }
+        model.setUndo(there)
+        follow()
+        return true
+    }
 
     override fun paste(text: String): Boolean = insert(text, joined = false)
 

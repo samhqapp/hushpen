@@ -61,8 +61,10 @@
   transcribe it, change text by voice, and use the models of a paired computer or
   an online service.
 - **Clean up text you select on Android.** Select text and tap the cleanup tool in
-  the Hushpen keyboard. The cleaned text takes its place, and Undo brings yours
-  back. It also works while cleanup after dictation is off, and it needs a
+  the Hushpen keyboard. A long text is cleaned part by part: each part takes its
+  place as soon as it is ready, and the bar counts them, such as "2 of 5". A part
+  that fails keeps your words, Cancel keeps the finished ones, and Undo brings
+  all of your text back. It also works while cleanup after dictation is off, and it needs a
   cleanup model, a paired computer, or an online model.
 - **A new iPhone and iPad keyboard.** It has the keys of Apple's keyboard on every
   screen size, and a touch between two keys always types one of them. The bar
@@ -104,6 +106,8 @@
   **1.6 s** for 5 seconds of speech on a Galaxy Tab S9 FE, down from **2.2 s**.
 - Speech and text cleanup are faster on Android phones with only two fast cores.
   The slow cores no longer hold up the fast ones.
+- Text cleanup on Android no longer waits for the keyboard's own animations, which
+  could stop it at its time limit.
 - Cohere Transcribe 2 Nano and Nemotron Labs Unified ASR take about 18% less time
   on an ARM Linux computer with 4 equal cores and no GPU.
 - The iPhone app loads the speech model while you talk, so the text comes sooner.
@@ -161,6 +165,16 @@
   up to 5 seconds of sound until the phone has time for it.
 - On phones, the next dictation, cleanup, or read aloud starts right after you
   stop the one before. It could wait up to **30 seconds**.
+- Cancel really stops a text cleanup on phones, also in its first moment, while
+  the model loads, and with the phone's own model. Before, the model could work on
+  or stay in memory.
+- The Android keyboard asks you to download a cleanup model only when there is
+  none. When the model is busy or needs more free memory, it says that.
+- When an online model cannot clean up the text you selected, the Android keyboard
+  says why, such as a refused API key or a wrong address.
+- Turning the phone while the Android keyboard cleans up selected text no longer
+  ends the cleanup, and the same words in another place are never changed.
+- Stop works at once when Read Aloud has just started on a phone.
 - On phones, speech that is being turned into text is no longer lost when the
   phone pauses Hushpen in the background.
 - A failed download on a phone says why in plain words, such as too little free

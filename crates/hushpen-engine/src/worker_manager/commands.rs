@@ -37,6 +37,17 @@ impl<P: Protocol> Manager<P> {
             Cmd::Unload => {
                 if self.is_ready() {
                     self.write(&P::unload());
+                } else if self.pending.is_empty() {
+                    // Without a job that waits, a load from before would start with the worker and
+                    // keep its model for nobody.
+                    self.warm = false;
+                    let failure = crate::Failure::new(P::UNAVAILABLE, "the model was unloaded");
+                    for entry in self.unsent_loads.drain(..) {
+                        if let Some(reply) = entry.reply {
+                            let _ = reply.send(Err(failure.clone()));
+                        }
+                    }
+                    self.publish();
                 }
             }
             Cmd::AbortLoad => {

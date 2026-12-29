@@ -1,10 +1,6 @@
 package com.mandalsuraj.hushpen.ui
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -28,9 +24,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -234,12 +233,15 @@ fun IosSlider(label: String, steps: List<Int>, value: Int, onValue: (Int) -> Uni
     }
 }
 
+/** How long each of the eight pictures of the spinner stays. */
+private const val SPOKE_MS = 100L
+
 /** Apple's eight turning spokes. */
 @Composable
 fun IosSpinner(color: Color, modifier: Modifier = Modifier.size(20.dp)) {
-    val turn = rememberInfiniteTransition(label = "spinner").animateFloat(0f, 8f, infiniteRepeatable(tween(800, easing = LinearEasing)), label = "turn")
+    var lead by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { everyStep(SPOKE_MS) { lead = (it / SPOKE_MS).mod(8) } }
     Canvas(modifier.semantics { contentDescription = "In progress" }) {
-        val lead = turn.value.toInt()
         val reach = size.minDimension / 2
         repeat(8) { spoke ->
             val age = (lead - spoke).mod(8)

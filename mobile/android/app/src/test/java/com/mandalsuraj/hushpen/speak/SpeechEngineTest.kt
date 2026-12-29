@@ -110,6 +110,18 @@ class SpeechEngineTest {
         assertArrayEquals(arrayOf("eng", "USA", ""), engine.language)
     }
 
+    @Test fun aLanguageFromBeforeTheVoicesWereKnownCountsOnlyWithAVoice() {
+        val data = Fake()
+        val engine = SpeechEngine(data)
+        engine.load("hin", "IND", mayWait = false)
+        engine.readVoices()
+        assertArrayEquals(arrayOf("eng", "", ""), engine.language)
+        val other = SpeechEngine(Fake().also { it.knownVoices = null })
+        other.load("eng", "USA", mayWait = false)
+        other.readVoices()
+        assertArrayEquals(arrayOf("eng", "USA", ""), other.language)
+    }
+
     @Test fun withoutAVoiceTheOtherAppGetsTheReason() {
         val heard = Heard()
         SpeechEngine(Fake(SystemVoices(emptyList(), null, setOf("en-US")))).speak(hello, heard)

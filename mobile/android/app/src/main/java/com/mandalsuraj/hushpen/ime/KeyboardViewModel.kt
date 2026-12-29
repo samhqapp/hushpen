@@ -11,6 +11,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mandalsuraj.hushpen.CleanStep
 import com.mandalsuraj.hushpen.BuildConfig
 import com.mandalsuraj.hushpen.PhoneRepository
 import com.mandalsuraj.hushpen.core.Dictation
@@ -37,6 +38,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -59,6 +61,9 @@ data class KeyboardState(
     val editing: Boolean = false,
     /** Selected text is being cleaned up. No dictation starts meanwhile. */
     val cleaning: Boolean = false,
+    /** The part that is being cleaned up, and how many there are. */
+    val part: Int = 0,
+    val parts: Int = 0,
     val speaking: Boolean = false,
     val canSpeak: Boolean = true,
     val voice: Voice = Voice.Cold,
@@ -143,7 +148,7 @@ class KeyboardViewModel(
     private var speech: Job? = null
     private var tidy: Job? = null
 
-    private class Take(val edit: String?) {
+    private class Take(val edit: String?, val start: Int) {
         val started = SystemClock.elapsedRealtime()
         var stopped = 0L
         var raw = ""
@@ -164,7 +169,7 @@ class KeyboardViewModel(
         viewModelScope.launch {
             repository.speechSources.collect {
                 if (wanted) {
-                    if (state.value.phase in BusyPhases) warmer.clear() else warm()
+                    if (state.value.phase in BusyPhases || state.value.cleaning) warmer.clear() else warm()
                 }
             }
         }
@@ -228,7 +233,7 @@ class KeyboardViewModel(
             return
         }
         insert = null
-        cancelCleaning()
+        stopCleaning()
         endGifs()
         wanted = false
         warmer.clear()
@@ -266,7 +271,8 @@ class KeyboardViewModel(
         release?.cancel()
         release = null
         wanted = true
-        if (state.value.phase in BusyPhases) return
+        // A cleanup of selected text needs the memory. The speech model comes back after it.
+        if (state.value.phase in BusyPhases || state.value.cleaning) return
         warmer.warm(repository.speechSource(), refusal())
     }
 
@@ -376,39 +382,93 @@ class KeyboardViewModel(
         if (editor?.selectedText().isNullOrEmpty()) notice("Select text to edit by voice.") else toggle()
     }
 
-    /** Cleans up the selected text and puts the result in its place. The microphone stays off. */
+    /** Cleans up the selected text and puts each part in its place as soon as it is finished. The microphone stays off. */
     fun cleanSelection() {
         if (!inputOpen || tidy != null || state.value.phase in BusyPhases) return
         val text = editor?.selectedText().orEmpty()
         if (text.isBlank()) return notice("Select text to clean up.")
         if (text.length > LONGEST_SELECTION) return notice("Select less text. The limit is 20,000 characters.")
-        mutableState.value = state.value.copy(cleaning = true, notice = "")
+        mutableState.value = state.value.copy(cleaning = true, part = 0, parts = 0, notice = "")
+        cleaned = 0
+        warmer.clear()
         tidy = viewModelScope.launch {
             val result = try {
-                val cleaned = repository.cleanSelection(text)
-                when {
-                    cleaned == text -> "Nothing to clean up."
-                    editor?.replaceSelection(text, cleaned) == true -> CLEANED
-                    else -> SELECTION_CHANGED
-                }
+                cleanParts(text)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                error.message ?: "The cleanup failed, so the text was kept."
+                val changed = editor?.endParts() == true
+                if (changed) cleanedNotice(state.value.parts - cleaned, state.value.parts) else error.message ?: "The cleanup failed, so the text was kept."
             }
             tidy = null
             mutableState.value = state.value.copy(cleaning = false)
-            notice(result)
+            tidied(result)
         }
     }
 
-    /** The text stays as it is. */
+    /** Says how a cleanup ended, and makes the keyboard ready for the next dictation. */
+    private fun tidied(result: String) {
+        if (result.isNotEmpty()) notice(result)
+        if (wanted) warm()
+        // A failed dictation can still be tried again. Its row comes back after the words about the cleanup.
+        if (state.value.retrySession != null) viewModelScope.launch {
+            delay(noticeMs(result))
+            if (state.value.notice == result) mutableState.value = state.value.copy(notice = "")
+        }
+    }
+
+    /** How many parts of the running cleanup are through, without those that kept their words after a failure. */
+    private var cleaned = 0
+
+    /** Returns what the bar says at the end. */
+    private suspend fun cleanParts(text: String): String {
+        val target = editor ?: return SELECTION_CHANGED
+        val start = target.selectionStart()
+        target.beginParts(text)
+        val whole = StringBuilder()
+        var place = PartPlace.Done
+        var problem: String? = null
+        repository.cleanSelection(text).takeWhile { place != PartPlace.Changed }.collect { step ->
+            when (step) {
+                is CleanStep.Parts -> mutableState.value = state.value.copy(part = 1, parts = step.count)
+                is CleanStep.Part -> {
+                    whole.append(step.text)
+                    // A field that closed for a turn of the screen may be back in a moment.
+                    closing?.join()
+                    if (place == PartPlace.Done) place = target.placePart(step.original, step.text)
+                    if (place == PartPlace.Changed) return@collect repository.cancelSelection()
+                    if (!step.kept) cleaned++
+                    mutableState.value = state.value.run { copy(part = (part + 1).coerceAtMost(parts)) }
+                }
+                is CleanStep.End -> problem = step.problem
+            }
+        }
+        closing?.join()
+        val parts = state.value.parts
+        val changed = target.endParts()
+        return when {
+            changed -> cleanedNotice(parts - cleaned, parts)
+            place == PartPlace.Changed -> SELECTION_CHANGED
+            whole.toString() == text -> problem ?: "Nothing to clean up."
+            // This field did not take the parts one by one.
+            target.replaceSelection(text, start, whole.toString()) -> cleanedNotice(parts - cleaned, parts)
+            else -> SELECTION_CHANGED
+        }
+    }
+
+    /** The finished parts stay, and Undo still brings back the whole text. */
     fun cancelCleaning() {
-        val running = tidy ?: return
+        if (!stopCleaning()) return
+        tidied(if (editor?.endParts() == true) cleanedNotice(state.value.parts - cleaned, state.value.parts) else "")
+    }
+
+    /** False when nothing was being cleaned up. */
+    private fun stopCleaning(): Boolean {
+        val running = tidy ?: return false
         tidy = null
         running.cancel()
-        repository.cancelSelection()
         mutableState.value = state.value.copy(cleaning = false)
+        return true
     }
 
     fun readAloud() {
@@ -576,7 +636,7 @@ class KeyboardViewModel(
                 if (owner !== machine) return
                 check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) { NO_MICROPHONE }
                 val selection = editor?.selectedText().orEmpty()
-                takes[effect.session] = Take(selection.ifEmpty { null })
+                takes[effect.session] = Take(selection.ifEmpty { null }, editor?.selectionStart() ?: -1)
                 mutablePartial.value = ""
                 mutableState.value = mutableState.value.copy(notice = "", canUndo = false, editing = selection.isNotEmpty())
                 folder.mkdirs()
@@ -658,11 +718,12 @@ class KeyboardViewModel(
                 // A field that closed for a turn of the screen may be back in a moment. Another one does not get the words.
                 closing?.join()
                 if (owner !== machine) return
-                val edit = takes[effect.session]?.edit
+                val take = takes[effect.session]
+                val edit = take?.edit
                 val inserted = !effect.copy && when {
                     edit == null -> insert?.invoke(effect.text) == true
                     edit == effect.text -> true
-                    else -> editor?.replaceSelection(edit, effect.text) == true
+                    else -> editor?.replaceSelection(edit, take.start, effect.text) == true
                 }
                 if (!inserted && edit != null && owner === machine) notice(SELECTION_CHANGED)
                 events.send(owner to if (inserted) DictationEvent.Inserted(effect.session) else DictationEvent.InsertFailed(effect.session))

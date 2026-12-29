@@ -1,7 +1,7 @@
 use crate::cancels::{Cancels, Watch};
-use crate::clean_pieces::clean_pieces;
+use crate::clean_pieces::{clean_parts, clean_pieces};
 use crate::system_llm::{check_edit, edit_max_tokens, edited, result, tuned};
-use crate::{CleanupOptions, CleanupResult, MobileError, Transcript};
+use crate::{CleanupOptions, CleanupParts, CleanupResult, MobileError, Transcript};
 use hushpen_core::cleanup::{guard, outcome::Outcome};
 use hushpen_core::endpoint::{self, Target};
 use hushpen_core::llm_prompt::{self, COMMAND_SYSTEM, cleanup_prompt};
@@ -141,7 +141,22 @@ pub fn online_cleanup(
     prompt: String,
     keep: Vec<String>,
 ) -> Result<CleanupResult, MobileError> {
-    cleanup(endpoint, raw, options, prompt, keep, CANCELS.watch())
+    cleanup(endpoint, raw, options, prompt, keep, CANCELS.watch(), None)
+}
+
+/// Cleans selected text part by part, as [`crate::SystemCleanup::clean_parts`] does. It fails with
+/// what is wrong with the endpoint when that kept all parts as they were.
+#[uniffi::export]
+pub fn online_cleanup_parts(
+    endpoint: OnlineEndpoint,
+    raw: String,
+    options: CleanupOptions,
+    prompt: String,
+    keep: Vec<String>,
+    parts: Arc<dyn CleanupParts>,
+) -> Result<CleanupResult, MobileError> {
+    let watch = CANCELS.watch();
+    cleanup(endpoint, raw, options, prompt, keep, watch, Some(parts))
 }
 
 /// Ends the online cleanup that runs now, with the outcome `timeout`.
@@ -157,12 +172,20 @@ fn cleanup(
     prompt: String,
     keep: Vec<String>,
     watch: Watch<'_>,
+    parts: Option<Arc<dyn CleanupParts>>,
 ) -> Result<CleanupResult, MobileError> {
     let tuned = tuned(&options, prompt)?;
     let system = cleanup_prompt(llm_prompt::Target::Endpoint, &tuned, &keep).system();
     // All pieces share one connection.
-    let call = open(&endpoint, CHAT_TIMEOUT).ok().map(Arc::new);
-    clean_pieces(&raw, &options, |piece| {
+    let call = open(&endpoint, CHAT_TIMEOUT).map(Arc::new);
+    // A person who waits for selected text can read what is wrong. A dictation keeps its text.
+    let call = if parts.is_some() {
+        Some(call?)
+    } else {
+        call.ok()
+    };
+    let mut problem = None;
+    let model = |piece: &str| {
         let rule = piece.to_owned();
         let Some(call) = call.clone() else {
             return Ok(result(rule, Outcome::Unavailable));
@@ -186,9 +209,20 @@ fn cleanup(
             Err(MobileError::Failed { detail }) if detail.contains("in time") => {
                 result(rule, Outcome::Timeout)
             }
-            Err(_) => result(rule, Outcome::Error),
+            Err(error) => {
+                problem.get_or_insert(error);
+                result(rule, Outcome::Error)
+            }
         })
-    })
+    };
+    let Some(parts) = parts else {
+        return clean_pieces(&raw, &options, model);
+    };
+    let done = clean_parts(&raw, model, || watch.cancelled(), parts.as_ref())?;
+    match problem {
+        Some(problem) if done.outcome == Outcome::Error.key() => Err(problem),
+        _ => Ok(done),
+    }
 }
 
 /// Runs `call` on a thread of its own, because nothing can stop a request that waits for its
@@ -512,6 +546,33 @@ mod tests {
     }
 
     #[test]
+    fn selected_text_says_what_is_wrong_with_the_endpoint() {
+        struct Quiet;
+        impl CleanupParts for Quiet {
+            fn begin(&self, _: u32) {}
+            fn done(&self, _: crate::CleanupPart) {}
+        }
+        let problem = |endpoint| {
+            online_cleanup_parts(
+                endpoint,
+                "um hello there".into(),
+                options(),
+                String::new(),
+                Vec::new(),
+                Arc::new(Quiet),
+            )
+            .unwrap_err()
+            .to_string()
+        };
+        let refused = serve(401, "{}".to_owned());
+        assert!(problem(at(&refused, "gpt-a")).contains("refused the API key"));
+        let wrong = serve(200, "not json".to_owned());
+        assert!(problem(at(&wrong, "gpt-a")).contains("chat completion"));
+        let nowhere = problem(endpoint("", "gpt-a"));
+        assert!(!nowhere.is_empty(), "{nowhere}");
+    }
+
+    #[test]
     fn the_pieces_of_a_text_share_one_connection_and_a_cancel_ends_them() {
         // Each sentence differs, so the guard takes the same text back.
         let raw: String = (100..350)
@@ -536,6 +597,7 @@ mod tests {
                 String::new(),
                 Vec::new(),
                 watch,
+                None,
             )
             .unwrap()
         };
