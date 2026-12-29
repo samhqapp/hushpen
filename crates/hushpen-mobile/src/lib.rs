@@ -1,5 +1,6 @@
 //! The phone API shared by the native Android and iOS apps.
 
+mod clean_pieces;
 mod dictation;
 mod dictionary;
 mod downloads;
