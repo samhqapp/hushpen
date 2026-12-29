@@ -1,7 +1,7 @@
 # Hushpen for iOS: App Store metadata
 
 Paste each field into App Store Connect as written. Limits are Apple's.
-Bundle IDs: `com.mandalsuraj.hushpen` (app), `.keyboard`, `.activity`.
+Bundle IDs: `com.mandalsuraj.hushpen` (app), `.keyboard`, `.activity`, `.voices`, `.speak`.
 Team `GF57JXJF5A`, SKU `hushpen-ios`, version 2.5.0, primary language English (U.S.).
 
 ## Rules applied
@@ -66,6 +66,12 @@ Hushpen lists only the models that fit the memory of your device. Each model is 
 TEXT CLEANUP
 Rules on the device remove filler words, fix capitals and spacing, and turn spoken punctuation into punctuation marks. You can also turn on cleanup with a model: Apple's on-device AI model where the device has it, or a downloaded cleanup model (484 MB, on devices with 4 GB of memory or more). Cleanup with a model is off until you turn it on.
 
+READ ALOUD
+- 30 English voices, American and British, that run on your device. The download is 73 MB.
+- Paste a text in Hushpen and listen to it at the speed you like.
+- Hear text in other apps: select it, tap Share, then Speak with Hushpen.
+- The voices also work with Speak Selection and Speak Screen in the Accessibility settings.
+
 ABOUT FULL ACCESS
 The keyboard asks for Full Access for one reason: to receive the text Hushpen makes and put it in the app you are typing in. Hushpen never sends what you type in an app anywhere. GIF search is off until you turn it on. Then it sends the words you type in the GIF search field to KLIPY, a GIF service.
 
@@ -84,7 +90,7 @@ The first App Store release of Hushpen for iPhone and iPad.
 
 - A dictation keyboard: tap the microphone, go back to your app, and speak. The text goes in where the cursor is.
 - Speech models that run on your device. You choose one on the Models page.
-- Read Aloud: English voices that read a text to you. They run on your device.
+- Read Aloud: English voices that read a text to you, in Hushpen and in other apps. They run on your device.
 - A Live Activity and Dynamic Island show that Hushpen is listening.
 - The new app icon, and a Settings page with the open-source licenses.
 ```
@@ -132,10 +138,11 @@ Answer: Data Not Collected. Tracking: No.
 
 Check this answer before the upload of a build with a GIF key. When a person turns GIF search on, KLIPY gets the search words, the network address and which GIFs the person looks at, and may use them for ads. That can mean another answer here, and in the age rating (Advertising, user-generated content).
 
-- No account, analytics, advertising, or crash-reporting SDK is in the app, the keyboard, or the widget.
+- No account, analytics, advertising, or crash-reporting SDK is in the app or in any of its extensions.
 - Audio, text, and settings stay on the device. The keyboard and the app share dictated text only through the App Group `group.com.mandalsuraj.hushpen`.
 - The app uses the internet only to download a speech, cleanup, speaker or voice model when the user taps Download. Hushpen sends no identifier or content in it. Like any file host, the server sees the request address.
 - The keyboard uses the internet only for GIF search, in a build with a GIF key and after the user turned it on.
+- The voices and the Share sheet action read text on the device. They do not use the internet and do not keep the text.
 - The privacy manifest `Shared/PrivacyInfo.xcprivacy` declares no tracking, no collected data types, and the required-reason APIs.
 - Export compliance: the app bundles the Noise protocol (ChaCha20-Poly1305, X25519, BLAKE2s) in its shared library, though no iOS feature uses it, so the Info.plist leaves out `ITSAppUsesNonExemptEncryption` and App Store Connect asks the export compliance questions for each build. The owner answers them.
 
@@ -157,6 +164,11 @@ To review the main feature (about 3 minutes):
 4. Open Notes or Messages and tap a text field. Hold the globe key and choose Hushpen.
 5. Tap the microphone button above the keys. The keyboard cannot record, so it opens Hushpen, which shows "Go back and keep talking" over a short swipe demo.
 6. Swipe right on the bar at the bottom of the screen (or tap the back-to-app link in the status bar) to return to Notes. Speak a sentence, then tap the check mark in the pill above the keys. The text appears at the cursor by itself. The undo button in the pill removes it.
+
+To review the voices for other apps:
+1. In Hushpen, open Settings > Read Aloud and download "Phonon" (73 MB).
+2. In Notes or Safari, select some text, tap Share, then Speak with Hushpen.
+3. Or open the Settings app > Accessibility > Read & Speak, turn on Speak Selection, and choose a Hushpen voice under Voices > English. Select text in any app and tap Speak. The voices come from a speech synthesizer extension that runs on the device and has no network access.
 
 Why Full Access: the keyboard extension can only read the text that the app made through the App Group container (group.com.mandalsuraj.hushpen) with Full Access. The keyboard has no microphone access and no analytics. It uses the network only for GIF search (KLIPY), which is off until the user turns it on.
 

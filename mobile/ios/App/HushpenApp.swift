@@ -19,6 +19,8 @@ final class PhoneAppModel {
         defer { loading = false }
         do { runtime = try PhoneRuntime(repository: await PhoneRepository.open()) }
         catch { notice = phoneError(error) }
+        // Not awaited: the app does not wait for it to show its first page.
+        Task { await ReadAloudModel.shared.shareVoicesOnce() }
     }
 }
 

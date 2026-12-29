@@ -13,9 +13,13 @@ struct PlaceholderEditor: View {
     @State private var second = ""
     @State private var keyboard = ""
     @State private var searched = ""
+    @State private var selection = ""
 
     var body: some View {
         Form {
+            LongEditor(selection: $selection)
+                .frame(height: 120)
+            Text(selection).font(.caption).lineLimit(1).accessibilityIdentifier("editor.long.selection")
             TextField("First field", text: $first)
                 .accessibilityIdentifier("editor.first")
             TextField("Second field", text: $second)
@@ -34,6 +38,38 @@ struct PlaceholderEditor: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidChangeFrameNotification)) { note in
             guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
             keyboard = "\(frame.height)"
+        }
+    }
+}
+
+/// A text with words to select. It says what is selected now, and every change since the last cursor.
+private struct LongEditor: UIViewRepresentable {
+    @Binding var selection: String
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.font = .preferredFont(forTextStyle: .body)
+        view.text = "Yesterday afternoon seven friendly neighbours planted several beautiful flowers beside the railway station. Another gardener brought plenty of water."
+        view.accessibilityIdentifier = "editor.long"
+        view.delegate = context.coordinator
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {}
+
+    func makeCoordinator() -> Reporter { Reporter { selection = $0 } }
+
+    final class Reporter: NSObject, UITextViewDelegate {
+        private let report: (String) -> Void
+        private var changes: [String] = []
+        init(report: @escaping (String) -> Void) { self.report = report }
+
+        func textViewDidChangeSelection(_ view: UITextView) {
+            let range = view.selectedRange
+            let words = range.length == 0 ? "" : (view.text as NSString).substring(with: range)
+            if range.length == 0, range.location >= (view.text as NSString).length - 3 { changes = [] }
+            changes.append(range.length == 0 ? "\(range.location)" : words)
+            report("[\(words)] " + changes.joined(separator: " > "))
         }
     }
 }

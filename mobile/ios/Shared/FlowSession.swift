@@ -45,7 +45,7 @@ enum FlowSessionError: LocalizedError {
 }
 
 final class FlowSessionStore: @unchecked Sendable {
-    static let groupIdentifier = "group.com.mandalsuraj.hushpen"
+    static let groupIdentifier = SystemVoices.group
     private let file: URL
 
     convenience init(groupIdentifier: String = FlowSessionStore.groupIdentifier) throws {

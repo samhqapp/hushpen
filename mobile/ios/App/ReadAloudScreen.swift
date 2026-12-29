@@ -75,13 +75,16 @@ final class ReadAloudModel {
 
     func open() async {
         onPage = true
+        await start()
+    }
+
+    private func start() async {
         hasToken = tokens.read() != nil
         do {
             if speaker == nil {
-                speaker = try await Task.detached { [data] in
-                    let folder = try data ?? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-                        .appendingPathComponent("hushpen", isDirectory: true)
-                    return try Speaker.withMemory(dataDir: folder.path, physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory)
+                let folder = try folder()
+                speaker = try await Task.detached {
+                    try Speaker.withMemory(dataDir: folder.path, physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory)
                 }.value
             }
             await refresh()
@@ -343,11 +346,57 @@ final class ReadAloudModel {
         missing = found.missing
         cloned = found.cloned
         languages = found.languages
+        await shareVoices()
+    }
+
+    // MARK: Voices for other apps
+
+    /// The model whose voices iOS can use. NeuTTS needs too much memory for the extension that speaks.
+    nonisolated static let systemModel = "phonon-31m-en-q8"
+    /// The voices that iOS has from Hushpen.
+    private(set) var systemVoices = 0
+
+    /// Someone who downloaded the voices before iOS could use them does not have to open Read Aloud first.
+    func shareVoicesOnce() async {
+        guard SystemVoices.read(SystemVoices.root) == nil,
+              let stored = try? folder().appendingPathComponent("models/tts/\(Self.systemModel)"), FileManager.default.fileExists(atPath: stored.path) else { return }
+        await start()
+    }
+
+    /// Keeps what iOS can use the same as what is downloaded and chosen here.
+    func shareVoices() async {
+        guard let speaker, let root = SystemVoices.root, let data = try? folder() else { return }
+        let chosen = settings.string(forKey: Self.voiceKey) ?? "", speed = settings.object(forKey: Self.speedKey) as? Double ?? 1
+        let entry = models.first { $0.id == Self.systemModel && $0.ready }
+        do {
+            systemVoices = try await Task.detached {
+                let value = entry.map { SystemVoices(model: $0.id, bytes: Int64($0.bytes), voices: speaker.voices(modelId: $0.id).map(SystemVoice.init), chosen: chosen, speed: speed) }
+                let source = value.map { data.appendingPathComponent("models/tts/\($0.model)", isDirectory: true) }
+                if try SystemVoices.update(value, source: source, root: root) { AVSpeechSynthesisProviderVoice.updateSpeechVoices() }
+                return value?.voices.count ?? 0
+            }.value
+        } catch {
+            systemVoices = 0
+            logger.error("The voices could not be shared with iOS: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func folder() throws -> URL {
+        try data ?? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            .appendingPathComponent("hushpen", isDirectory: true)
     }
 
     private func fail(_ message: String, _ error: Error) {
         notice = message
         logger.error("\(message, privacy: .public) \(phoneError(error), privacy: .public)")
+    }
+}
+
+extension SystemVoice {
+    /// The core names a voice `Alba (British, female)`. iOS shows the language itself.
+    init(_ voice: VoiceChoice) {
+        let parts = voice.name.split(separator: " (", maxSplits: 1)
+        self.init(id: voice.id, name: parts.first.map(String.init) ?? voice.name, language: voice.language, female: parts.last?.contains("female") == true)
     }
 }
 
@@ -546,6 +595,8 @@ struct ReadAloudScreen: View {
             Button("Save") { Task { notRenamed = await model.rename(voice.id, newName) ? nil : voice.id } }
         }
         .task { await model.open() }
+        .onChange(of: voice) { Task { await model.shareVoices() } }
+        .onChange(of: speed) { Task { await model.shareVoices() } }
         .onAppear { shown = true }
         .onDisappear {
             shown = false
@@ -589,6 +640,7 @@ struct ReadAloudScreen: View {
             }
             .disabled(!model.ready)
         }
+        if model.systemVoices > 0 { otherApps }
         if cloning { clonedVoices }
         Section {
             ForEach(model.models, id: \.id) { entry in
@@ -623,6 +675,27 @@ struct ReadAloudScreen: View {
                 Text("The token stays on this \(deviceKind) and is sent only to Hugging Face.")
             }
         }
+    }
+
+    /// iOS lets no app open these pages or add its own button to the menu of selected text, so the page says where to go.
+    private var otherApps: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Selected text")
+                Text("Open the Settings app, then Accessibility > Read & Speak. Turn on Speak Selection, and choose a Hushpen voice under Voices > English. After that, select text in any app and tap Speak.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Share sheet")
+                Text("Select text in any app, tap Share, then Speak with Hushpen. It uses the voice and speed chosen here.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("In Other Apps")
+        } footer: {
+            Text("The \(model.systemVoices) Phonon voices work in every app and stay on this \(deviceKind).")
+        }
+        .accessibilityIdentifier("readAloud.otherApps")
     }
 
     private var clonedVoices: some View {
