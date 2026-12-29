@@ -31,7 +31,8 @@ final class PhoneRepository: @unchecked Sendable {
     let data: URL
     /// The settings could not be read at this start. The file was kept under another name, and the defaults are in use.
     let settingsDamaged: Bool
-    /// The chosen speech model is no longer offered, and this start moved the choice.
+    /// The chosen speech model is no longer offered. True at the start that moved the choice, and at each later one
+    /// until a speech model is ready.
     let speechMoved: Bool
     private let settingsURL: URL
     private var settings: PhoneSettings
@@ -73,8 +74,14 @@ final class PhoneRepository: @unchecked Sendable {
         try privateData.setResourceValues(values)
         catalog = try ModelRepository.withMemory(data: data.path, physicalMemoryBytes: physicalMemory)
         let speechModel = catalog.usableSpeech(current: settings.speechModel)
-        speechMoved = speechModel != settings.speechModel
+        let speechReady = settings.computer?.speech != nil || settings.server?.speech != nil
+            || catalog.models().contains { $0.id == speechModel && $0.status == .ready }
+        let moved = speechModel != settings.speechModel
+        speechMoved = moved || settings.speechRetired == true && !speechReady
+        let retired: Bool? = speechMoved && !speechReady ? true : nil
+        let changed = moved || settings.speechRetired != retired
         settings.speechModel = speechModel
+        settings.speechRetired = retired
         let cleanupModels = catalog.models().filter { $0.kind == .cleanup }
         let savedCleanup = settings.cleanupModel
         settings.cleanupModel = cleanupModels.contains { $0.id == savedCleanup }
@@ -94,7 +101,7 @@ final class PhoneRepository: @unchecked Sendable {
         builtInPresets = cleanupProfiles().map { Preset(id: $0.key, name: $0.label, prompt: $0.prompt) }
         editSystem = SystemCleanup(system: editNative)
         // A choice that could not be saved moves again at the next start.
-        if speechMoved { try? save(settings) }
+        if changed { try? save(settings) }
     }
 
     /// Dictation text is private. A dictation can finish while the phone is locked (the app keeps recording in the
@@ -486,6 +493,58 @@ final class PhoneRepository: @unchecked Sendable {
             result.text = words.apply(text: result.text)
             return result
         }.value
+    }
+
+    /// The words of a dictation without a model.
+    func ruleText(_ text: String) -> String {
+        let options = CleanupOptions(rules: true, spokenPunctuation: true, profile: "general")
+        return words.apply(text: (try? cleanTextWith(raw: text, system: nil, options: options).text) ?? text)
+    }
+
+    /// Whether something here can clean up selected text: a model on the phone, the paired computer or the server.
+    var canClean: Bool {
+        choices.computer?.cleanup != nil || choices.server?.cleanup != nil || localCleanup.ready() || editNative.available()
+    }
+
+    /// Cleans up text the person selected, also while Text Cleanup is off. Typed words like "period" stay words. Text
+    /// that no model cleaned is an error, so the person never takes a small correction for the whole.
+    func clean(selection: String) async throws -> String {
+        try await withTaskCancellationHandler {
+            try await Task.detached { [self] in
+                var chosen = choices
+                if let id = KeyboardSetting.defaults?.string(forKey: KeyboardSetting.presetKey),
+                   chosen.presets(builtIns: builtInPresets).contains(where: { $0.id == id }) {
+                    chosen.preset = id
+                }
+                let plan = chosen.plan(builtIns: builtInPresets)
+                let options = CleanupOptions(rules: true, spokenPunctuation: false, profile: plan.profile, selectedText: true)
+                let done: CleanupResult
+                if let computer = chosen.computer?.cleanup {
+                    done = try remote.cleanup(id: computer, raw: selection, options: options, prompt: plan.prompt)
+                } else if let server = chosen.server, let name = server.cleanup {
+                    let endpoint = OnlineEndpoint(baseUrl: server.url, apiKey: server.key, model: name)
+                    done = try onlineCleanup(endpoint: endpoint, raw: selection, options: options, prompt: plan.prompt, keep: words.cleanupWords())
+                } else {
+                    editSystem.setLocal(local: localCleanup)
+                    done = try cleanTextPrompted(raw: selection, system: editSystem, options: options, prompt: plan.prompt)
+                }
+                switch done.outcome {
+                case "used": return words.apply(text: done.text)
+                // The same text back means that there was nothing to clean up.
+                case "off": return selection
+                case "guard_rejected": throw MobileError.Failed(detail: "The cleanup changed too much, so your text was kept.")
+                case "timeout": throw MobileError.Failed(detail: "The cleanup took too long, so your text was kept.")
+                case "unavailable" where chosen.computer?.cleanup != nil: throw MobileError.Failed(detail: "Your computer did not answer, so your text was kept.")
+                case "unavailable" where chosen.server?.cleanup != nil: throw MobileError.Failed(detail: "Your server did not answer, so your text was kept.")
+                case "unavailable": throw MobileError.Failed(detail: "The cleanup model had too little memory. Close other apps and try again.")
+                default: throw MobileError.Failed(detail: "The cleanup failed, so your text was kept.")
+                }
+            }.value
+        } onCancel: { [localCleanup, remote] in
+            localCleanup.cancel()
+            remote.cancelCleanup()
+            cancelOnlineCleanup()
+        }
     }
 
     func setCleanup(_ enabled: Bool) throws {

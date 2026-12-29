@@ -48,12 +48,13 @@ struct DictationScreen: View {
 
     private var title: String {
         switch model.state {
-        case _ where model.needsModel: "No Speech Model"
+        case _ where model.needsModel: model.cleansSelection ? "No Cleanup Model" : "No Speech Model"
         case "listening": "Listening"
         case "transcribing": "Transcribing"
         case "cleaning": "Cleaning up"
         case "done": "Done"
         case "cancelled": "Cancelled"
+        case _ where model.cleansSelection: model.notice.isEmpty ? "Cancelled" : "Not cleaned up"
         default: "Not listening"
         }
     }
@@ -68,7 +69,7 @@ struct DictationScreen: View {
         case "cancelled":
             Image(systemName: "xmark.circle").font(.system(size: 80)).foregroundStyle(.secondary).accessibilityHidden(true)
         default:
-            Image(systemName: model.notice.isEmpty ? "waveform" : "exclamationmark.triangle.fill")
+            Image(systemName: !model.notice.isEmpty ? "exclamationmark.triangle.fill" : model.cleansSelection ? "xmark.circle" : "waveform")
                 .font(.system(size: 80))
                 .foregroundStyle(model.notice.isEmpty ? Color.secondary : Color.orange)
                 .accessibilityHidden(true)
@@ -77,11 +78,13 @@ struct DictationScreen: View {
 
     @ViewBuilder private var subtitle: some View {
         switch model.state {
-        case _ where model.needsModel: Text("Download one to turn your speech into text on this \(deviceKind).").subtitleStyle()
+        case _ where model.needsModel:
+            Text(model.cleansSelection ? "Download one to clean up text on this \(deviceKind)." : "Download one to turn your speech into text on this \(deviceKind).").subtitleStyle()
         case "transcribing": Text("Turning your speech into text on this \(deviceKind).").subtitleStyle()
-        case "cleaning": Text("Cleaning up the text.").subtitleStyle()
+        case "cleaning": Text(model.cleansSelection ? "Cleaning up the text you selected." : "Cleaning up the text.").subtitleStyle()
         case "done": Text("Your text is ready.").subtitleStyle()
         case "cancelled": Text("Tap Recover to turn the cancelled recording into text.").subtitleStyle()
+        case _ where model.cleansSelection: Text("The text you selected is unchanged.").subtitleStyle()
         case _ where microphoneDenied: Text("After you allow the microphone, start again from the Hushpen keyboard.").subtitleStyle()
         default: Text("Start again from the Hushpen keyboard.").subtitleStyle()
         }
@@ -112,7 +115,7 @@ struct DictationScreen: View {
                 action("Close", symbol: "xmark", id: "dictation.close", prominent: true, action: close)
             } else {
                 action("Close", symbol: "xmark", id: "dictation.close", action: close)
-                if microphoneDenied { action("Open Settings", symbol: "gear", id: "dictation.settings", prominent: true, action: openSystemSettings) }
+                if microphoneDenied && !model.cleansSelection { action("Open Settings", symbol: "gear", id: "dictation.settings", prominent: true, action: openSystemSettings) }
             }
         }
     }

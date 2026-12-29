@@ -4,6 +4,8 @@ import Foundation
 /// a file without it must still be read, or it would be set aside as damaged.
 struct PhoneSettings: Codable, Equatable {
     var speechModel = ""
+    /// The speech model the person used is no longer offered, and no other one is ready yet.
+    var speechRetired: Bool?
     var cleanup = false
     var cleanupModel: String?
     /// The cleanup preset in use. Nil is General.

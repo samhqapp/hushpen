@@ -10,7 +10,11 @@ final class KeyboardController: UIInputViewController {
     private var visible = false
     private var hostActive = true
     private var delivering = false
-    private var insertion: (document: UUID?, text: String, context: String, replaced: String)?
+    /// The keyboard reads the selected text with the cursor, or swaps a text. Keys would get in between.
+    private var reading = false {
+        didSet { view.isUserInteractionEnabled = !reading }
+    }
+    private var insertion: (document: UUID?, text: String, context: String, replaced: String, before: String?)?
     private var rescued: String?
     private var expiry: Task<Void, Never>?
     /// The reason the last dictation failed, while its notice shows.
@@ -184,7 +188,7 @@ final class KeyboardController: UIInputViewController {
         hostActive = false
         watching.cancel()
         model.keys.cancelAll()
-        if model.pill == .listening || model.pill == .transcribing { model.pill = .idle }
+        if model.pill == .listening || model.pill == .transcribing || model.pill == .cleaning { model.pill = .idle }
         observation = nil
         levelObservation = nil
     }
@@ -226,9 +230,9 @@ final class KeyboardController: UIInputViewController {
 
     override func textDidChange(_ textInput: (any UITextInput)?) {
         super.textDidChange(textInput)
-        guard model.keys.trackpad == nil else { return }
-        model.hasSelection = textDocumentProxy.selectedText?.isEmpty == false
         contextEvents += 1
+        guard model.keys.trackpad == nil, !reading else { return }
+        model.hasSelection = textDocumentProxy.selectedText?.isEmpty == false
         dropStaleHistory()
         refreshSoon()
         readField()
@@ -237,9 +241,9 @@ final class KeyboardController: UIInputViewController {
 
     override func selectionDidChange(_ textInput: (any UITextInput)?) {
         super.selectionDidChange(textInput)
-        guard model.keys.trackpad == nil else { return }
-        model.hasSelection = textDocumentProxy.selectedText?.isEmpty == false
         contextEvents += 1
+        guard model.keys.trackpad == nil, !reading else { return }
+        model.hasSelection = textDocumentProxy.selectedText?.isEmpty == false
         dropStaleHistory()
         refreshSoon()
         followText()
@@ -294,7 +298,7 @@ final class KeyboardController: UIInputViewController {
             guard let self, hostActive, visible, viewIfLoaded?.window != nil else { return }
             refresh()
             guard !Task.isCancelled, watching.id == id, hasFullAccess,
-                  model.pill == .listening || model.pill == .transcribing else { return }
+                  model.pill == .listening || model.pill == .transcribing || model.pill == .cleaning else { return }
             if ProcessInfo.processInfo.systemUptime - heardAt > Self.silence { appIsGone(id) }
         }
     }
@@ -348,12 +352,12 @@ final class KeyboardController: UIInputViewController {
                     rescued = nil
                     model.url = nil
                     if model.listeningSince != current.createdAt { model.listeningSince = current.createdAt }
-                    model.pill = current.command == .stop ? .transcribing : .listening
+                    model.pill = current.cleansSelection ? .cleaning : current.command == .stop ? .transcribing : .listening
                     watch(current.id)
                     return
                 case .pending:
                     // An edit that never started must not take over the next dictation.
-                    if let selection = current.selection, model.pill != .starting, textDocumentProxy.selectedText != selection {
+                    if current.selection != nil, model.pill != .starting, !holds(current) {
                         guard let next = try store.begin(replacing: current) else { return refreshSoon() }
                         model.url = next.url
                         settle()
@@ -365,7 +369,7 @@ final class KeyboardController: UIInputViewController {
                     return
                 case .completed:
                     guard let text = try store.consume(id: current.id) else { return refreshSoon() }
-                    deliver(text, replacing: current.selection)
+                    deliver(text, for: current)
                     expected?.state = .consumed
                     expected?.text = nil
                 case .failed:
@@ -415,7 +419,7 @@ final class KeyboardController: UIInputViewController {
         switch model.pill {
         case .notice(let text) where text == failure: break
         case .starting, .listening, .notice: model.pill = .idle
-        case .transcribing where !delivering: model.pill = .idle
+        case .transcribing where !delivering, .cleaning where !delivering: model.pill = .idle
         case .inserted where !undoAvailable: model.pill = .idle
         default: break
         }
@@ -436,23 +440,30 @@ final class KeyboardController: UIInputViewController {
 
     /// Inserts finished text at the cursor the field has now. The session is consumed first so a
     /// second refresh cannot insert it again.
-    private func deliver(_ text: String, replacing selection: String?) {
+    private func deliver(_ text: String, for session: FlowSession) {
         let proxy = textDocumentProxy
         // An edit goes over the text it was made from, or it is only copied.
-        if let selection, proxy.selectedText != selection {
+        if session.selection != nil, !holds(session) {
             rescued = text
             model.pill = .pasteFailed(copied: copyToPasteboard(text))
             return
         }
         let check = InsertionCheck(start: proxyContext)
-        let replaced = proxy.selectedText ?? ""
+        let replaced = session.selection ?? proxy.selectedText ?? ""
+        let before = session.place == nil ? proxy.documentContextBeforeInput ?? "" : session.before
         delivering = true
-        model.pill = .transcribing
-        proxy.insertText(text)
-        Task { [weak self] in await self?.confirm(text, check: check, replaced: replaced) }
+        model.pill = session.cleansSelection ? .cleaning : .transcribing
+        if session.place == nil { proxy.insertText(text) }
+        Task { [weak self] in
+            guard let self else { return }
+            if session.place != nil { await swap(replaced, for: text, before: before) }
+            await confirm(text, check: check, replaced: replaced, before: before, known: session.selection != nil || !SelectedText.isCut(replaced))
+        }
     }
 
-    private func confirm(_ text: String, check: InsertionCheck, replaced: String) async {
+    /// `known` is false when iOS did not show all of the text that was replaced. Then there is no Undo: it would bring
+    /// back only a part.
+    private func confirm(_ text: String, check: InsertionCheck, replaced: String, before: String?, known: Bool) async {
         let landed = await didLand(check)
         delivering = false
         guard landed else {
@@ -460,15 +471,16 @@ final class KeyboardController: UIInputViewController {
             model.pill = .pasteFailed(copied: copyToPasteboard(text))
             return
         }
-        insertion = (document, text, context, replaced)
-        record(added: text, removed: replaced, joining: false)
-        model.pill = .inserted
+        insertion = known ? (document, text, context, replaced, before) : nil
+        followText()
+        record(added: text, removed: replaced, joining: false, known: known)
+        model.pill = known ? .inserted : .idle
         expiry?.cancel()
         expiry = Task { [weak self] in
             try? await Task.sleep(for: .seconds(4))
             guard !Task.isCancelled, let self, self.model.pill == .inserted else { return }
+            // The insertion stays known: Undo in the tools also takes back a text longer than iOS shows a keyboard.
             self.model.pill = .idle
-            self.insertion = nil
         }
     }
 
@@ -545,7 +557,7 @@ final class KeyboardController: UIInputViewController {
         corrected = nil
         guard replaced.isEmpty else {
             proxy.insertText(text)
-            record(added: text, removed: replaced)
+            record(added: text, removed: replaced, known: !SelectedText.isCut(replaced))
             return typed()
         }
         if text == " ", now - spaced < 0.8, model.field == .text, TypingRules.endsSentence(before: before) {
@@ -572,7 +584,7 @@ final class KeyboardController: UIInputViewController {
         guard visible, hostActive, hasFullAccess, !text.isEmpty, textDocumentProxy.isSecureTextEntry != true else { return }
         let replaced = textDocumentProxy.selectedText ?? ""
         textDocumentProxy.insertText(text)
-        record(added: text, removed: replaced, joining: false)
+        record(added: text, removed: replaced, joining: false, known: !SelectedText.isCut(replaced))
         spacedAt = 0
         ownSpace = false
         corrected = nil
@@ -592,7 +604,7 @@ final class KeyboardController: UIInputViewController {
             corrected = nil
             let removed = proxy.selectedText ?? proxy.documentContextBeforeInput?.last.map(String.init) ?? ""
             proxy.deleteBackward()
-            record(added: "", removed: removed)
+            record(added: "", removed: removed, known: !SelectedText.isCut(removed))
         }
         typed()
         followText()
@@ -724,10 +736,11 @@ final class KeyboardController: UIInputViewController {
         }
     }
 
-    /// Keeps the edit for the Undo and Redo buttons. Another field starts a new history.
-    private func record(added: String, removed: String, joining: Bool = true) {
+    /// Keeps the edit for the Undo and Redo buttons. Another field starts a new history, and so does an edit over a text
+    /// that iOS did not show in full: an Undo would bring back only a part of it.
+    private func record(added: String, removed: String, joining: Bool = true, known: Bool = true) {
         dropStaleHistory()
-        history.record(added: added, removed: removed, joining: joining)
+        if known { history.record(added: added, removed: removed, joining: joining) } else { history.clear() }
         publishHistory()
         readReturnKey()
     }
@@ -750,14 +763,19 @@ final class KeyboardController: UIInputViewController {
     private func apply(removing: String, inserting: String, take: () -> Void) {
         guard historyValid,
               textDocumentProxy.selectedText?.isEmpty != false,
-              removing.isEmpty || textDocumentProxy.documentContextBeforeInput?.hasSuffix(removing) == true else {
+              removing.isEmpty || textDocumentProxy.documentContextBeforeInput?.hasSuffix(removing) == true
+                || undoAvailable && insertion?.text == removing else {
             history.clear()
             publishHistory()
             return
         }
         take()
-        for _ in removing { textDocumentProxy.deleteBackward() }
-        if !inserting.isEmpty { textDocumentProxy.insertText(inserting) }
+        if insertion?.text == removing || removing.unicodeScalars.count > removing.count {
+            exchange(removing, for: inserting)
+        } else {
+            for _ in removing { textDocumentProxy.deleteBackward() }
+            if !inserting.isEmpty { textDocumentProxy.insertText(inserting) }
+        }
         readReturnKey()
         insertion = nil
         if model.pill == .inserted { model.pill = .idle }
@@ -787,8 +805,7 @@ final class KeyboardController: UIInputViewController {
 
     func undo() {
         guard undoAvailable, let insertion else { return }
-        for _ in insertion.text { textDocumentProxy.deleteBackward() }
-        if !insertion.replaced.isEmpty { textDocumentProxy.insertText(insertion.replaced) }
+        exchange(insertion.text, for: insertion.replaced)
         history.discardLast(added: insertion.text)
         publishHistory()
         readReturnKey()
@@ -832,18 +849,175 @@ final class KeyboardController: UIInputViewController {
     }
 
     /// Starts a dictation whose words say how to change the selected text.
-    func editByVoice(open: @escaping (URL) -> Void) {
-        guard let selection = textDocumentProxy.selectedText, !selection.isEmpty else { return }
+    func editByVoice(open: @escaping (URL) -> Void) { edit(cleanup: false, open: open) }
+
+    /// Cleans up the selected text, also while Text Cleanup is off. The app does it, because a keyboard has too little
+    /// memory for the model. An app that iOS keeps awake for the microphone does it in place; another one opens.
+    func cleanSelection(open: @escaping (URL) -> Void) { edit(cleanup: true, open: open) }
+
+    private func edit(cleanup: Bool, open: @escaping (URL) -> Void) {
+        guard hasSelectedText, !reading, model.pill != .starting else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            guard let selection = await readSelection() else {
+                return showFailure("The keyboard could not read all of the selected text. Select less.")
+            }
+            edit(selection, cleanup: cleanup, open: open)
+        }
+    }
+
+    private func edit(_ selection: Selection, cleanup: Bool, open: @escaping (URL) -> Void) {
         do {
             guard let store, model.pill != .starting else { return }
             let current = try store.current()
             guard current?.command != .record, let session = try store.begin(replacing: current) else { return refresh() }
-            try store.edit(id: session.id, selection: selection)
+            try store.edit(id: session.id, selection: selection.text, cleanup: cleanup, place: selection.place, before: selection.before)
             model.url = session.url
-            if model.speech?.startsInPlace() == true { startInPlace(orOpen: open) } else { open(session.url) }
+            // A cleanup needs no speech model.
+            let awake = cleanup ? model.speech?.readyUntil.map { $0 > Date() } == true : model.speech?.startsInPlace() == true
+            if awake { startInPlace(orOpen: open) } else { open(session.url) }
         } catch FlowSessionError.invalidText {
-            showFailure("The selected text is too long to edit.")
+            showFailure(cleanup ? "The selected text is too long to clean up. Select less." : "The selected text is too long to edit.")
         } catch { model.pill = .notice(error.localizedDescription) }
+    }
+
+    // MARK: Reading a selection
+
+    /// The selected text without a gap, and where it stands. Nil when the keyboard could not read all of it.
+    private struct Selection {
+        let text: String
+        /// Nil while the text is still selected.
+        var place: String?
+        var before: String?
+    }
+
+    /// The text around the cursor, as a hash. Nothing is selected.
+    private var place: String {
+        FlowSessionStore.context(before: textDocumentProxy.documentContextBeforeInput ?? "", after: textDocumentProxy.documentContextAfterInput ?? "", selection: nil)
+    }
+
+    /// Whether the text of an edit is where the edit found it.
+    private func holds(_ session: FlowSession) -> Bool {
+        if let place = session.place { return !hasSelectedText && place == self.place }
+        return textDocumentProxy.selectedText == session.selection
+    }
+
+    /// Reads the whole selection. iOS leaves the middle of a longer one out, so the cursor walks through it and ends
+    /// behind it. Nothing is selected then.
+    private func readSelection() async -> Selection? {
+        let proxy = textDocumentProxy
+        guard let excerpt = proxy.selectedText, !excerpt.isEmpty else { return nil }
+        if SelectedText.isWhole(excerpt) { return Selection(text: excerpt) }
+        reading = true
+        defer {
+            reading = false
+            model.hasSelection = hasSelectedText
+        }
+        let found = SelectedText(excerpt: excerpt, before: proxy.documentContextBeforeInput)
+        // A move takes the selection away and counts from its end. At the end of the document there is no step ahead.
+        await move(1, within: .milliseconds(200))
+        for _ in 0..<2 {
+            // Taking the selection away and moving are two steps for the host, so the cursor can still be on its way.
+            try? await Task.sleep(for: .milliseconds(100))
+            if !found.ends(proxy.documentContextBeforeInput) { await move(-1) }
+            guard found.ends(proxy.documentContextBeforeInput) else { continue }
+            if let selection = await walk(found) { return selection }
+        }
+        return nil
+    }
+
+    /// Reads back from the end of the selection to its start, and returns to the end.
+    private func walk(_ selection: SelectedText) async -> Selection? {
+        let proxy = textDocumentProxy
+        var found = selection, walked = 0, whole: String?
+        while whole == nil {
+            let piece = proxy.documentContextBeforeInput ?? ""
+            found.add(piece)
+            whole = found.whole(atStart: piece.isEmpty)
+            guard whole == nil else { break }
+            // The text before the selection has to be read too, to know where it starts.
+            let ends = piece.isEmpty || found.read.count > FlowSessionStore.cleanupLimit + 1000
+            let moved = ends ? false : await move(-piece.utf16.count)
+            if moved { walked += piece.utf16.count }
+            guard moved, follows(piece) else {
+                await move(walked)
+                return nil
+            }
+        }
+        guard let text = whole else { return nil }
+        await move(walked - text.utf16.count)
+        // As many steps back as the text is long must end at its start, or something was read twice or not at all.
+        let before = proxy.documentContextBeforeInput ?? ""
+        let starts = found.begins(after: before) && follows(text)
+        await move(text.utf16.count)
+        guard starts, found.ends(proxy.documentContextBeforeInput) else { return nil }
+        return Selection(text: text, place: place, before: before)
+    }
+
+    /// Whether the text after the cursor is `piece`, which was before it until the last move. After a line break iOS
+    /// shows nothing.
+    private func follows(_ piece: String) -> Bool {
+        guard let after = textDocumentProxy.documentContextAfterInput, !after.isEmpty, piece.first?.isNewline == false else { return true }
+        return zip(after, piece).allSatisfy { $0 == $1 }
+    }
+
+    /// Moves the cursor and waits until the host says where it is.
+    @discardableResult
+    private func move(_ offset: Int, within limit: Duration = .milliseconds(600)) async -> Bool {
+        guard offset != 0 else { return true }
+        let events = contextEvents, old = place, end = ContinuousClock.now + limit
+        textDocumentProxy.adjustTextPosition(byCharacterOffset: offset)
+        // The host sends more than one notice for a move, so only another text around the cursor counts at once.
+        while place == old {
+            guard ContinuousClock.now < end else { return contextEvents != events }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return true
+    }
+
+    /// Undo and Redo of an inserted text. It can be longer than what iOS shows, so where it stands stays known.
+    private func exchange(_ text: String, for other: String) {
+        let shown = textDocumentProxy.documentContextBeforeInput ?? ""
+        let before = insertion?.text == text ? insertion?.before
+            : shown.count > text.count && shown.hasSuffix(text) ? String(shown.dropLast(text.count)) : nil
+        Task { [weak self] in
+            guard let self else { return }
+            await swap(text, for: other, before: before)
+            await quiet()
+            insertion = other.isEmpty ? nil : (document, other, context, text, before)
+            followText()
+        }
+    }
+
+    /// Puts `new` in the place of `old`, which stands before the cursor.
+    private func swap(_ old: String, for new: String, before: String?) async {
+        reading = true
+        defer { reading = false }
+        await erase(old, until: before)
+        if !new.isEmpty { textDocumentProxy.insertText(new) }
+    }
+
+    /// Deletes `text`, which stands before the cursor, until the text before it is `before` again.
+    private func erase(_ text: String, until before: String?) async {
+        for _ in text { textDocumentProxy.deleteBackward() }
+        // One delete can take only a part of a letter with several signs, as in Hindi. Then something is left.
+        guard let before, text.unicodeScalars.count > text.count else { return }
+        for _ in 0..<8 {
+            await quiet()
+            let left = SelectedText.left(of: text, in: textDocumentProxy.documentContextBeforeInput, after: before)
+            guard left > 0 else { return }
+            for _ in 0..<left { textDocumentProxy.deleteBackward() }
+        }
+    }
+
+    /// Waits until the host has nothing more to say about the text.
+    private func quiet() async {
+        let end = ContinuousClock.now + .seconds(5)
+        var last: (Int, String?) = (-1, nil)
+        while last != (contextEvents, textDocumentProxy.documentContextBeforeInput), ContinuousClock.now < end {
+            last = (contextEvents, textDocumentProxy.documentContextBeforeInput)
+            try? await Task.sleep(for: .milliseconds(300))
+        }
     }
 
     /// The Finish button exists only while the strip listens, and it listens only while the host is
@@ -860,9 +1034,10 @@ final class KeyboardController: UIInputViewController {
     }
 
     private var undoAvailable: Bool {
-        guard let insertion else { return false }
+        guard let insertion, let before = textDocumentProxy.documentContextBeforeInput, !before.isEmpty else { return false }
+        // iOS shows a keyboard only the last part of a long text. Nothing around the cursor changed since it went in.
         return insertion.document == document && insertion.context == context
-            && textDocumentProxy.documentContextBeforeInput?.hasSuffix(insertion.text) == true
+            && (before.hasSuffix(insertion.text) || insertion.text.hasSuffix(before))
     }
 }
 

@@ -23,6 +23,15 @@ struct FlowSession: Codable, Equatable {
     var message: String?
     /// Edit by voice: the selected text that the spoken words change. Nil for a dictation.
     var selection: String? = nil
+    /// The selection only gets cleaned up. Nothing is recorded.
+    var cleanup: Bool? = nil
+    /// The keyboard had to read the selection with the cursor, so nothing is selected any more. The text stands before
+    /// the cursor at this place, a hash of the text around it. Nil while the text is still selected.
+    var place: String? = nil
+    /// The text before the selection, as far as iOS shows it, to see that all of the selection and nothing else is gone.
+    var before: String? = nil
+
+    var cleansSelection: Bool { cleanup == true && selection != nil }
 
     var url: URL {
         URL(string: "hushpen://dictate?session=\(id.uuidString)")!
@@ -106,15 +115,22 @@ final class FlowSessionStore: @unchecked Sendable {
     /// Longer selections would not fit the session file.
     static let selectionLimit = 100_000
 
-    /// Makes the pending session an edit of `selection`.
-    func edit(id: UUID, selection: String, now: Date = Date()) throws {
+    /// A cleanup of more characters would not end before its session does.
+    static let cleanupLimit = 20_000
+
+    /// Makes the pending session an edit of `selection` by voice, or its cleanup.
+    func edit(id: UUID, selection: String, cleanup: Bool = false, place: String? = nil, before: String? = nil, now: Date = Date()) throws {
         guard !selection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              selection.utf8.count <= Self.selectionLimit else { throw FlowSessionError.invalidText }
+              selection.utf8.count <= Self.selectionLimit,
+              !cleanup || selection.count <= Self.cleanupLimit else { throw FlowSessionError.invalidText }
         try transaction { stored in
             guard var session = stored, session.id == id, Self.isLive(session, now: now)
             else { throw FlowSessionError.stale }
             guard session.state == .pending else { throw FlowSessionError.wrongState }
             session.selection = selection
+            session.cleanup = cleanup ? true : nil
+            session.place = place
+            session.before = before
             stored = session
         }
     }
@@ -146,7 +162,7 @@ final class FlowSessionStore: @unchecked Sendable {
             // The 10 minutes count from the start of recording, not from when the keyboard opened.
             session = FlowSession(
                 id: session.id, createdAt: now, expiresAt: now.addingTimeInterval(Self.lifetime),
-                state: .recording, selection: session.selection
+                state: .recording, selection: session.selection, cleanup: session.cleanup, place: session.place, before: session.before
             )
             stored = session
             return session
