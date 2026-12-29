@@ -116,9 +116,9 @@ final class PhoneRepository: @unchecked Sendable {
     static func open() async throws -> PhoneRepository {
         try await Task.detached {
             let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-            // Recordings that are left when iOS ends the app.
-            for left in [FileManager.default.temporaryDirectory.appendingPathComponent("dictation", isDirectory: true), VoiceDraft.root] where FileManager.default.fileExists(atPath: left.path) {
-                try FileManager.default.removeItem(at: left)
+            // PhoneRuntime recovers unfinished dictations once the notes store is open.
+            if FileManager.default.fileExists(atPath: VoiceDraft.root.path) {
+                try FileManager.default.removeItem(at: VoiceDraft.root)
             }
             let repository = try PhoneRepository(data: base.appendingPathComponent("hushpen", isDirectory: true))
             #if DEBUG
