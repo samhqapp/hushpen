@@ -12,23 +12,22 @@ use hushpen_core::sync::relay::{Outcome, Reply, Request, round};
 use hushpen_host::{Workers, serve_session};
 use hushpen_mobile::{History, RemoteClient, SyncPhase, SyncReport};
 use hushpen_remote::sync::RelayClient;
-use hushpen_remote::{Identity, PairOffer, RemoteStream, Resolver};
+use hushpen_remote::test_computer::TestComputer;
+use hushpen_remote::{Identity, RemoteStream, Resolver};
 use hushpen_store::db::Database;
 use hushpen_store::note::{self, Note};
 use hushpen_store::sync::Device;
 use std::fs;
-use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 struct Host {
-    listener: TcpListener,
-    server: Identity,
+    computer: TestComputer,
     phone_pin: [u8; 32],
     desktop: Identity,
     workers: Arc<Workers>,
@@ -37,30 +36,11 @@ struct Host {
 
 impl Host {
     fn pair(data: &str, key: &GroupKey) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let server = Identity::generate().unwrap();
-        let address = listener.local_addr().unwrap();
-        let expires = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_secs()
-            + 90;
-        let mut offer = PairOffer::new(
-            address.ip().to_string(),
-            address.port(),
-            server.public(),
-            expires,
-        )
-        .unwrap();
-        offer.open_window("Relay").unwrap();
+        let computer = TestComputer::open();
+        let offer = computer.offer();
         let qr = offer.qr_payload();
-        let phone_pin = thread::scope(|scope| {
-            let peer = scope.spawn(|| {
-                let socket = listener.accept().unwrap().0;
-                RemoteStream::accept(socket, &server, &[], Some(&mut offer), TIMEOUT)
-                    .unwrap()
-                    .peer_key
-            });
+        let phone_pin = {
+            let peer = computer.accept(vec![], Some(offer));
             assert!(
                 child(data, "pair")
                     .env("QR", qr)
@@ -69,14 +49,13 @@ impl Host {
                     .unwrap()
                     .success()
             );
-            peer.join().unwrap()
-        });
+            peer.join().unwrap().expect("phone paired")
+        };
         let data = tempfile::tempdir().unwrap();
         let missing = data.path().join("missing");
         let workers = Workers::start(missing.clone(), missing, &data.path().join("logs")).unwrap();
         Self {
-            listener,
-            server,
+            computer,
             phone_pin,
             desktop: Identity::generate().unwrap(),
             workers,
@@ -86,8 +65,8 @@ impl Host {
 
     // One connection per round. Join the host before examining its files.
     fn serve(&self, pin: [u8; 32]) -> thread::JoinHandle<()> {
-        let listener = self.listener.try_clone().unwrap();
-        let server = Identity::from_private(self.server.private()).unwrap();
+        let listener = self.computer.listener();
+        let server = Identity::from_private(self.computer.identity.private()).unwrap();
         let root = self.data.path().to_owned();
         let workers = self.workers.clone();
         thread::spawn(move || {
@@ -106,9 +85,9 @@ impl Host {
 
     fn connect(&self) -> RemoteStream {
         RemoteStream::connect(
-            self.listener.local_addr().unwrap(),
+            self.computer.listener().local_addr().unwrap(),
             &self.desktop,
-            self.server.public(),
+            self.computer.identity.public(),
             None,
             TIMEOUT,
             &Resolver::default(),
@@ -128,11 +107,16 @@ impl Host {
 
     // Forward the real session up to the exact frame lost on the network.
     fn interrupt(&self) {
-        let socket = self.listener.accept().unwrap().0;
-        let mut phone =
-            RemoteStream::accept(socket, &self.server, &[self.phone_pin], None, TIMEOUT)
-                .unwrap()
-                .stream;
+        let socket = self.computer.listener().accept().unwrap().0;
+        let mut phone = RemoteStream::accept(
+            socket,
+            &self.computer.identity,
+            &[self.phone_pin],
+            None,
+            TIMEOUT,
+        )
+        .unwrap()
+        .stream;
         let server = self.serve(self.desktop.public());
         let mut host = self.connect();
         let forward = |from: &mut RemoteStream, to: &mut RemoteStream| {
@@ -158,7 +142,7 @@ impl Host {
             Reply::Stored
         );
         drop(phone);
-        drop(host);
+        host.shutdown().unwrap();
         server.join().unwrap();
     }
 }

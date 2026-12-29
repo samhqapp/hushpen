@@ -12,6 +12,17 @@ use std::io::{Read, Write};
 pub struct RelayClient<S> {
     stream: S,
     access: String,
+    control: Option<crate::RemoteControl>,
+}
+
+impl<S> Drop for RelayClient<S> {
+    fn drop(&mut self) {
+        // EOF ends a sync session. Closing the cloned sockets without a FIN can
+        // leave a Windows relay reading a reset after its last reply.
+        if let Some(control) = &self.control {
+            let _ = control.finish_writing();
+        }
+    }
 }
 
 impl RelayClient<RemoteStream> {
@@ -19,7 +30,9 @@ impl RelayClient<RemoteStream> {
     pub fn open(mut stream: RemoteStream, key: &GroupKey) -> Result<Self, Failure> {
         select_worker(&mut stream, WorkerKind::Sync)
             .map_err(|problem| Failure::Relay(problem.to_string()))?;
-        Self::greet(stream, key)
+        let mut client = Self::greet(stream, key)?;
+        client.control = Some(client.stream.control());
+        Ok(client)
     }
 }
 
@@ -32,6 +45,7 @@ impl<S: Read + Write> RelayClient<S> {
         };
         match serde_json::from_slice(&frame.payload) {
             Ok(Reply::Ready { version }) if version == VERSION => Ok(Self {
+                control: None,
                 stream,
                 access: key.access(),
             }),
