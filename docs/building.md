@@ -326,8 +326,11 @@ for native build and emulator checks.
 ## iOS archive and owner upload
 
 `mobile/ios/project.yml` owns the Release archive configuration for team
-`GF57JXJF5A`. The app embeds `HushpenKeyboard.appex`; the extension links no
-Rust engine. Both targets share `group.com.mandalsuraj.hushpen`.
+`GF57JXJF5A`. The app embeds four extensions: `HushpenKeyboard.appex`,
+`HushpenVoices.appex` (the voices for iOS), `HushpenSpeak.appex` (the Share sheet
+action) and `HushpenActivity.appex` (the Live Activity). Only the app and the
+voices link the Rust core. The app, the keyboard, the voices and the Share sheet
+action share `group.com.mandalsuraj.hushpen`.
 
 Build the core and generate the project, then check an unsigned device archive:
 
@@ -347,14 +350,14 @@ cannot be uploaded. No archive command here uploads a build or creates an app re
 The owner must complete these steps before App Store or TestFlight distribution:
 
 1. Sign in to [Apple Developer](https://developer.apple.com/account/) with team `GF57JXJF5A`.
-2. Register explicit App IDs `com.mandalsuraj.hushpen` and `com.mandalsuraj.hushpen.keyboard` if absent.
-3. Register `group.com.mandalsuraj.hushpen` and enable it for both App IDs.
+2. Register the explicit App ID `com.mandalsuraj.hushpen` and the same name with `.keyboard`, `.voices`, `.speak` and `.activity` if absent.
+3. Register `group.com.mandalsuraj.hushpen` and enable it for all of them except `.activity`.
 4. In [App Store Connect](https://appstoreconnect.apple.com/), accept any required agreements as the Account Holder.
 5. Open Apps, click `+`, and select New App.
 6. Select iOS, name `Hushpen`, primary language English (U.S.), and bundle ID `com.mandalsuraj.hushpen`.
 7. Set SKU `hushpen-ios`, choose the required User Access, and click Create.
-8. Set a new `CURRENT_PROJECT_VERSION` in `project.yml` for each upload, then regenerate the project.
-9. Confirm signing profiles for both targets include the App Group and use the selected team.
+8. Set a new `CURRENT_PROJECT_VERSION` in `project.yml` for each upload, then regenerate the project. The version itself comes from `Cargo.toml`.
+9. Confirm the signing profiles of the app and its extensions use the selected team, and include the App Group for all except `.activity`.
 10. Repeat the archive command without `CODE_SIGNING_ALLOWED=NO`, using authorized distribution signing.
 11. In Xcode's Archives organizer, select Hushpen, then Distribute App, App Store Connect, and Upload.
 12. Review signing, profiles, and entitlements before the final Upload action.

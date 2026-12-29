@@ -15,4 +15,11 @@ for framework in HushpenCore NeuTTS; do
 done
 # Empty hides the GIF search of the keyboard.
 export HUSHPEN_KLIPY_KEY=${HUSHPEN_KLIPY_KEY:-}
+# The App Store takes numbers only, so 2.8.0-rc.1 becomes 2.8.0.
+HUSHPEN_VERSION=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\([0-9.]*\).*"$/\1/p' ../../Cargo.toml)
+[[ $HUSHPEN_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+  echo "Cargo.toml has no version of the form 1.2.3 under [workspace.package]" >&2
+  exit 1
+}
+export HUSHPEN_VERSION
 xcodegen generate --spec project.yml

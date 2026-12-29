@@ -91,6 +91,7 @@ The first App Store release of Hushpen for iPhone and iPad.
 - A dictation keyboard: tap the microphone, go back to your app, and speak. The text goes in where the cursor is.
 - Speech models that run on your device. You choose one on the Models page.
 - Read Aloud: English voices that read a text to you, in Hushpen and in other apps. They run on your device.
+- Clean up selected text: select text, tap the cleanup button on the keyboard, and the cleaned text takes its place. Undo brings the old text back.
 - A Live Activity and Dynamic Island show that Hushpen is listening.
 - The new app icon, and a Settings page with the open-source licenses.
 ```
