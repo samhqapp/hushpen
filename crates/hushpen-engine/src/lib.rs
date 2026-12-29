@@ -21,6 +21,9 @@ mod manager;
 // Calls the Parakeet C API of the vendored whisper.cpp tree (see the module comment).
 #[allow(unsafe_code)]
 mod parakeet;
+// Hands a hook to the vendored whisper.cpp tree.
+#[allow(unsafe_code)]
+mod pace;
 // madvise on the model's own mappings (see the module comment).
 #[allow(unsafe_code)]
 mod pageout;

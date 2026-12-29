@@ -39,6 +39,8 @@ final class PhoneRepository: @unchecked Sendable {
     private let speech = NSLock()
     // Read on the main actor without waiting for a potentially long engine operation.
     private var preparedModel: String?
+    /// The recording that becomes text while the person still speaks, and the engine's job for it.
+    private var live: (wav: URL, job: UInt64?)?
     var speechPrepared: Bool {
         lock.withLock { preparedModel == settings.speechModel && settings.computer?.speech == nil && settings.server?.speech == nil }
     }
@@ -261,6 +263,7 @@ final class PhoneRepository: @unchecked Sendable {
                 }
             }
             try Task.checkCancellation()
+            if let text = try finishLive(wav) { return text }
             try engine.load(modelId: model)
             try Task.checkCancellation()
             return try engine.transcribeWith(wavPath: wav.path, language: nil, prompt: prompt)
@@ -370,19 +373,55 @@ final class PhoneRepository: @unchecked Sendable {
 
     /// Loads the speech model while the person still speaks, so the text comes sooner. `transcribe` waits for this and
     /// then loads again: free when it worked, and the place that reports the error when it did not.
-    func prepareSpeech() async {
+    /// It also starts on the text of `wav`, which is still being recorded, so little is left to do at the end.
+    func prepareSpeech(for wav: URL?) async {
         guard !speechElsewhere else { return }
+        // The app can go to the background more than once during a dictation.
+        lock.withLock { if live?.wav != wav { live = wav.map { ($0, nil) } } }
         await Task.detached { [self] in
             speech.withLock {
+                // The dictation ended before its turn came, or its text is on the way already.
+                if let wav, lock.withLock({ live?.wav != wav || live?.job != nil }) { return }
                 let id = selectedModel
                 lock.withLock { preparedModel = nil }
                 do {
                     try engine.load(modelId: id)
                     lock.withLock { preparedModel = id }
+                    guard let wav else { return }
+                    let prompt = words.prompt(modelId: id)
+                    try lock.withLock {
+                        guard live?.wav == wav else { return }
+                        live?.job = try engine.startLive(wavPath: wav.path, language: nil, prompt: prompt, partial: Unshown())
+                    }
                 }
                 catch { Logger(subsystem: "com.mandalsuraj.hushpen", category: "Dictation").error("Speech model did not load early: \(error.localizedDescription, privacy: .public)") }
             }
         }.value
+    }
+
+    /// The keyboard shows no text before the end.
+    private final class Unshown: LivePartial { func text(text: String) {} }
+
+    /// The rest of a text that was started while the person spoke. Nil when there is none, or when it failed early
+    /// enough to read the whole recording again.
+    private func finishLive(_ wav: URL) throws -> Transcript? {
+        guard let job = lock.withLock({ live?.wav == wav ? live?.job : nil }) else { return nil }
+        defer { lock.withLock { if live?.wav == wav { live = nil } } }
+        let start = ContinuousClock.now
+        do { return try engine.finishLive(job: job) } catch {
+            try Task.checkCancellation()
+            guard ContinuousClock.now - start < .seconds(20) else { throw error }
+            Logger(subsystem: "com.mandalsuraj.hushpen", category: "Dictation").error("The text starts again: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
+    /// Stops the work on a dictation that ended.
+    func cancelSpeech() {
+        lock.withLock {
+            live = nil
+            engine.cancel()
+        }
     }
 
     /// One part of a longer recording. The model stays loaded for the next one, until `releaseSpeech`.

@@ -77,6 +77,9 @@ extern "C" {
     // description goes into name, and integrated says whether it is built into the processor.
     PARAKEET_API double hushpen_device_probe(bool use_gpu, int n_threads, char * name, size_t name_cap, bool * integrated);
 
+    // Every speech model calls hook before each step of its work. The hook may sleep.
+    PARAKEET_API void hushpen_set_pace(void (*hook)(void));
+
     typedef int32_t parakeet_pos;
     typedef int32_t parakeet_token;
     typedef int32_t parakeet_seq_id;

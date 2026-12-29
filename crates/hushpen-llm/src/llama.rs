@@ -174,6 +174,7 @@ impl LlamaSession<'_> {
     ) -> Result<(), JobError> {
         let mut done = 0;
         while done < tokens.len() {
+            hushpen_core::pace::wait();
             if cancel.is_cancelled() {
                 return Err(JobError::Cancelled);
             }
@@ -236,6 +237,7 @@ impl LlamaSession<'_> {
         let mut position = prompt_len;
         let mut index = self.batch.n_tokens() - 1;
         while (written as usize) < max_tokens {
+            hushpen_core::pace::wait();
             if cancel.is_cancelled() {
                 return Err(JobError::Cancelled);
             }

@@ -246,6 +246,34 @@ final class NotesModel {
 
     func add(text: String) { put(Note(text: text)) }
 
+    /// Keeps the recording of a dictation that ended without text. The text comes while the app is in front.
+    @discardableResult func keep(recording: URL, createdAt: Date = Date()) -> Bool {
+        guard let seconds = try? Recording.seconds(recording), seconds >= 0.5 else { return false }
+        var note = Note(kind: .note, createdAt: createdAt, state: .waiting)
+        note.seconds = seconds
+        let file = store.recording(note.id)
+        do {
+            try store.save(note)
+            try FileManager.default.moveItem(at: recording, to: file)
+        } catch {
+            try? store.delete(note.id)
+            return false
+        }
+        // The file came with the stricter class of a dictation. That one stays when the phone is locked now.
+        try? FileManager.default.setAttributes([.protectionKey: PhoneRepository.historyProtection], ofItemAtPath: file.path)
+        put(note)
+        return true
+    }
+
+    /// Recordings that are left when iOS ends the app in the middle of a dictation.
+    func keepLeft(in folder: URL) {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.creationDateKey])) ?? []
+        for file in files {
+            keep(recording: file, createdAt: (try? file.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? Date())
+        }
+        try? FileManager.default.removeItem(at: folder)
+    }
+
     func rename(_ id: UUID, _ title: String) {
         guard note(id)?.title != title else { return }
         change(id) { $0.title = title.trimmingCharacters(in: .whitespacesAndNewlines) }

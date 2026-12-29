@@ -7,6 +7,7 @@
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
+#include "../hushpen-pace.h"
 
 #include <atomic>
 #include <cassert>
@@ -330,6 +331,7 @@ bool Backend::compute(const std::function<ggml_tensor*(ggml_context*)>& build,
     }
     impl_->pending.clear();
 
+    hushpen_pace();
     enum ggml_status status = need_sched
         ? ggml_backend_sched_graph_compute(impl_->sched, gf)
         : ggml_backend_graph_compute(impl_->backend, gf);

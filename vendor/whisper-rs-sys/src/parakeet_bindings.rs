@@ -176,6 +176,7 @@ unsafe extern "C" {
         name_cap: usize,
         integrated: *mut bool,
     ) -> f64;
+    pub fn hushpen_set_pace(hook: ::std::option::Option<unsafe extern "C" fn()>);
     pub fn hushpen_cohere_gpu(model: *const hushpen_cohere_model) -> bool;
     pub fn hushpen_cohere_supports(
         model: *mut hushpen_cohere_model,

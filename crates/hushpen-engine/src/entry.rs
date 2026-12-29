@@ -30,8 +30,10 @@ static BACKGROUND: AtomicBool = AtomicBool::new(false);
 
 /// iOS rejects GPU work from a background app. The phone app says so here, and every model
 /// loaded after that runs on the CPU. Speech and cleanup models load again for each dictation.
+/// iOS also limits the CPU time of such an app, so the models keep to that limit.
 pub fn set_background(background: bool) {
     BACKGROUND.store(background, Ordering::Relaxed);
+    crate::pace::set(background);
 }
 
 /// Whether a model loaded now may use the GPU.

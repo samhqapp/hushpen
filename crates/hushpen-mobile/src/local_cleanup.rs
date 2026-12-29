@@ -226,6 +226,7 @@ impl LocalCleanup {
         let outcome = job.wait_timeout(Duration::from_secs(30));
         if outcome.is_none() {
             job.cancel();
+            hushpen_core::pace::skip();
         }
         self.unload();
         Ok(match outcome {

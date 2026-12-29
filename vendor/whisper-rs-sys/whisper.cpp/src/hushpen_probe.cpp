@@ -9,6 +9,7 @@
 #endif
 
 #include "parakeet.h"
+#include "hushpen-pace.h"
 
 #include "ggml.h"
 #include "ggml-alloc.h"
@@ -101,6 +102,10 @@ double run(ggml_backend_t backend) {
 }
 
 }  // namespace
+
+extern "C" void hushpen_set_pace(void (*hook)(void)) {
+    hushpen_pace_hook().store(hook, std::memory_order_release);
+}
 
 extern "C" double hushpen_device_probe(bool use_gpu, int n_threads, char * name, size_t name_cap, bool * integrated) {
     if (name_cap > 0) {

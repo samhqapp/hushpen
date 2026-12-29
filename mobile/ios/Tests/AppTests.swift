@@ -48,7 +48,7 @@ final class AppTests: XCTestCase {
     }
 
     func testFailedModelSelectionPreservesSavedChoice() async {
-        await repository.prepareSpeech()
+        await repository.prepareSpeech(for: nil)
         XCTAssertFalse(repository.speechPrepared)
         do {
             try await repository.selectModel(id: "parakeet-v3-q4_k")
@@ -462,6 +462,7 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(keyboardNotice("ENGINE_NO_MODEL"), "Download a speech model in Hushpen.")
         XCTAssertEqual(keyboardNotice("CAPTURE_FAILED"), "Microphone stopped. Try again.")
         XCTAssertEqual(keyboardNotice("BACKGROUND_TIME"), "iOS stopped Hushpen before the text was ready. Try again.")
+        XCTAssertEqual(keyboardNotice("RECORDING_SAVED"), "Your recording is saved. Open Hushpen, then Notes.")
         XCTAssertEqual(keyboardNotice("MICROPHONE_OFF"), "The microphone is off for Hushpen. Open Hushpen to allow it.")
         XCTAssertEqual(keyboardNotice("anything else"), "Dictation failed. Try again.")
     }

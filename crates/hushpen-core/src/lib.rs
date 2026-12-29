@@ -26,6 +26,7 @@ pub mod notes;
 pub mod onboarding;
 pub mod online;
 pub mod os;
+pub mod pace;
 pub mod paths;
 pub mod permission;
 pub mod phonon;
