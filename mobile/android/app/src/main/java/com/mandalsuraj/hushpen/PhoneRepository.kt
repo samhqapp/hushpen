@@ -38,6 +38,7 @@ import com.mandalsuraj.hushpen.core.VoiceChoice
 import com.mandalsuraj.hushpen.core.VoiceModel
 import com.mandalsuraj.hushpen.core.cleanTextPrompted
 import com.mandalsuraj.hushpen.core.cleanupProfiles
+import com.mandalsuraj.hushpen.core.cancelOnlineCleanup
 import com.mandalsuraj.hushpen.core.onlineCleanup
 import com.mandalsuraj.hushpen.core.onlineModels
 import com.mandalsuraj.hushpen.core.onlineRewrite
@@ -128,6 +129,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     /** One user of the speech engine at a time. A device test holds it to keep the model from loading. */
     internal val speech get() = turns.engine
     private val cleanupSelection = Mutex()
+    private val selections = Mutex()
     private val settings = Mutex()
     @Volatile private var ready = false
     @Volatile private var activityVisible = false
@@ -550,6 +552,39 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     private suspend fun onDevice(work: () -> CleanupResult): CleanupResult {
         system.setLocal(local)
         return beside(!nativeSystem.available() && local.ready(), work)
+    }
+
+    /**
+     * Cleans written text that the person selected, also while cleanup after dictation is off.
+     * It takes the same way as a dictation, and it fails instead of giving half a result.
+     */
+    suspend fun cleanSelection(text: String): String = withContext(Dispatchers.IO) {
+        initialize()
+        // A cancelled cleanup still has the model until its work ends.
+        selections.withLock {
+            val plan = presetStore.plan(mutableDictation.value.profile)
+            val options = CleanupOptions(rules = true, spokenPunctuation = false, profile = plan.profile, selectedText = true)
+            val desktop = mutableRemote.value.cleanupDesktop()
+            val endpoint = mutableOnline.value.cleanupEndpoint()
+            val done = when {
+                desktop != null -> remoteClient.cleanup(desktop, text, options, plan.prompt)
+                endpoint != null -> onlineCleanup(endpoint, text, options, plan.prompt, dictionary.cleanupWords())
+                else -> {
+                    val here = local.ready()
+                    editSystem.setLocal(if (here) local else null)
+                    beside(here && !editNative.available()) { cleanTextPrompted(text, editSystem, options, plan.prompt) }
+                }
+            }
+            selectionProblem(done.outcome, here = desktop == null && endpoint == null)?.let { error(it) }
+            dictionary.apply(done.text)
+        }
+    }
+
+    /** Ends the cleanup of the selected text on this device, on a paired computer or online. */
+    fun cancelSelection() {
+        if (localHolder.isInitialized()) local.cancel()
+        if (remoteHolder.isInitialized()) remoteClient.cancelCleanup()
+        cancelOnlineCleanup()
     }
 
     suspend fun rewrite(text: String, instruction: String): String = withContext(Dispatchers.IO) {
@@ -978,6 +1013,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     private fun readVoices() {
         mutableParts.value = NeuttsParts(speaker.extras(ReadAloudPrefs.OwnVoicesModel), speaker.clonedVoices())
         mutableVoices.value = speaker.models()
+        if (knownVoices != null) readSystemVoices()
     }
 
     suspend fun loadVoices() = withContext(Dispatchers.IO) { readVoices() }
@@ -1006,6 +1042,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     suspend fun setReadAloud(prefs: ReadAloudPrefs) = withContext(Dispatchers.IO) {
         check(prefs.write(preferences.edit()).commit()) { "Could not save the read aloud settings." }
         mutableReadAloud.value = prefs
+        if (knownVoices != null) readSystemVoices()
     }
 
     /** A voice model or an extra of one. Only the pages for reading aloud start such a download, and they have the lists by then. */
@@ -1049,22 +1086,34 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     fun stopSpeaking() = playback.stop()
 
+    /** The last [systemVoices], without a wait. Null before the first call. */
+    @Volatile var knownVoices: SystemVoices? = null
+        private set
+
     /** The voices of every downloaded voice model, for the system voice engine. */
     suspend fun systemVoices(): SystemVoices = withContext(Dispatchers.IO) {
         initialize()
+        readSystemVoices()
+    }
+
+    private fun readSystemVoices(): SystemVoices {
         val voices = speaker.models().filter { it.ready }.flatMap { model ->
             speaker.voices(model.id).filter { it.language.isNotEmpty() }.map { SystemVoice(model.id, it.id, it.name, it.language) }
         }
         val prefs = mutableReadAloud.value.among(voices.map { it.model }.distinct())
         val own = voices.filter { it.model == prefs.model }
         val languages = voices.map { it.language } + listOf("en-US") + if (speaker.models().any { it.id == ReadAloudPrefs.OwnVoicesModel }) speaker.voiceLanguages().map { it.language } else emptyList()
-        SystemVoices(voices, own.firstOrNull { it.id == prefs.voice } ?: own.firstOrNull(), languages.toSet())
+        return SystemVoices(voices, own.firstOrNull { it.id == prefs.voice } ?: own.firstOrNull(), languages.toSet()).also { knownVoices = it }
     }
 
-    /** Gives the audio of [text] to [sink] for the system voice engine, which plays it. It ends what the app itself reads. */
-    suspend fun synthesize(text: String, voice: SystemVoice, speed: Float, sink: SpeechSink): Unit = withContext(Dispatchers.IO) {
+    /**
+     * Gives the audio of [text] to [sink] for the system voice engine, which plays it. It ends what the app itself reads.
+     * That takes a moment, so [stopped] is asked again before the voice starts.
+     */
+    suspend fun synthesize(text: String, voice: SystemVoice, speed: Float, stopped: () -> Boolean, sink: SpeechSink): Unit = withContext(Dispatchers.IO) {
+        if (stopped()) return@withContext
         endSpeaking()
-        playback.play(stop = speaker::stop) { speaker.speak(voice.model, text, voice.id, speed, sink) }
+        playback.play(stop = speaker::stop) { if (!stopped()) speaker.speak(voice.model, text, voice.id, speed, sink) }
     }
 
     private companion object {
@@ -1087,3 +1136,16 @@ internal const val WELCOMED = "app.welcomed"
 /** What fails when no speech model is downloaded, and when nothing can do Edit by Voice. */
 internal const val NO_SPEECH_MODEL = "ENGINE_NO_MODEL"
 internal const val NO_EDIT_MODEL = "EDIT_NO_MODEL"
+
+/** What fails when nothing can clean up selected text. */
+internal const val NO_CLEANUP_MODEL = "CLEANUP_NO_MODEL"
+
+/** Why a cleanup may not replace the selected text, or null for a finished one. [here] is false for a paired computer or an online model. */
+internal fun selectionProblem(outcome: String, here: Boolean): String? = when (outcome) {
+    "used" -> null
+    "unavailable" -> if (here) NO_CLEANUP_MODEL else "The cleanup model did not answer, so the text was kept."
+    "guard_rejected" -> "The cleanup changed too much, so the text was kept."
+    "off" -> "There was nothing to clean up."
+    "timeout" -> "The cleanup took too long, so the text was kept."
+    else -> "The cleanup failed, so the text was kept."
+}

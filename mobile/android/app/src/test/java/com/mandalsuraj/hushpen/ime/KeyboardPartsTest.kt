@@ -8,6 +8,7 @@ import com.mandalsuraj.hushpen.MainActivity
 import com.mandalsuraj.hushpen.NO_EDIT_MODEL
 import com.mandalsuraj.hushpen.NO_SPEECH_MODEL
 import com.mandalsuraj.hushpen.download.DownloadService
+import com.mandalsuraj.hushpen.selectionProblem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -103,6 +104,32 @@ class KeyboardPartsTest {
             assertFalse(tool.enabled(password))
         }
         assertTrue("What already speaks can be stopped there.", ToolbarItem.ReadAloud.enabled(password.copy(speaking = true)))
+    }
+
+    @Test fun theCleanupToolCleansSelectedTextAndOtherwiseShowsThePresets() {
+        val selected = KeyboardState(hasSelection = true)
+        assertTrue(cleansSelection(selected, Panel.None))
+        assertFalse("Without a selection it shows the presets.", cleansSelection(KeyboardState(), Panel.None))
+        assertFalse("A password stays as it is.", cleansSelection(selected.copy(canDictate = false), Panel.None))
+        assertFalse("It closes the open presets.", cleansSelection(selected, Panel.Presets))
+    }
+
+    @Test fun aCleanupOfSelectedTextShowsItsStepsAndItsResult() {
+        val works = KeyboardState(hasSelection = true, cleaning = true)
+        for (phase in listOf("idle", "done", "cancelled", "failed")) assertEquals(Strip.Working, strip(works.copy(phase = phase), passing = false, search = false))
+        assertEquals("Cleaning up", voiceState(works))
+        assertEquals("The microphone cannot start meanwhile.", VoiceGlyph.Busy, voiceLook(works, KeyboardStyle.Light).glyph)
+        assertEquals("Cleaned up", barNotice(CLEANED))
+        assertEquals(Strip.Notice, strip(KeyboardState(notice = CLEANED), passing = true, search = false))
+    }
+
+    @Test fun onlyAFinishedCleanupReplacesTheSelectedText() {
+        assertNull(selectionProblem("used", here = true))
+        val missing = selectionProblem("unavailable", here = true)!!
+        assertEquals("Download a cleanup model in Hushpen", barNotice(missing))
+        assertEquals("The notice has a button to the models.", DownloadService.OPEN_MODELS, pageFor(missing))
+        assertNull("Another computer has its own models.", pageFor(selectionProblem("unavailable", here = false)!!))
+        for (outcome in listOf("guard_rejected", "timeout", "error")) assertTrue(outcome, selectionProblem(outcome, here = true)!!.endsWith("so the text was kept."))
     }
 
     @Test fun theSearchTypesIntoItsFieldAndNeverIntoTheApp() {

@@ -183,6 +183,9 @@ internal fun ToolbarItem.enabled(state: KeyboardState): Boolean = when (this) {
     else -> true
 }
 
+/** With text selected, the cleanup tool cleans that text. Otherwise it shows the presets, and closes them again. */
+internal fun cleansSelection(state: KeyboardState, panel: Panel) = state.hasSelection && state.canDictate && panel != Panel.Presets
+
 internal fun ToolbarItem.active(state: KeyboardState, panel: Panel): Boolean = when (this) {
     ToolbarItem.ReadAloud -> state.speaking
     ToolbarItem.Clipboard -> panel == Panel.Clipboard
@@ -362,7 +365,11 @@ private fun Tool(
     val heard by model.voiceHeard.collectAsState()
     val waits = reads && !heard
     val icon = if (reads) R.drawable.f7_stop_fill else item.icon
-    val title = if (reads) "Stop Reading" else item.label
+    val title = when {
+        reads -> "Stop Reading"
+        item == ToolbarItem.Presets && cleansSelection(state, panel) -> "Clean Up Selected Text"
+        else -> item.label
+    }
     Column(
         Modifier
             .offset { at }

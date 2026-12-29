@@ -552,7 +552,8 @@ fn a_corrupt_partial_file_fails_the_hash_and_is_removed_so_the_next_run_starts_c
 
 #[test]
 fn a_full_size_partial_file_is_hashed_without_a_request() {
-    let body = payload(80_000);
+    // It takes three reads, and they are done before the next report is due.
+    let body = payload(2_500_000);
     let (fetcher, asked) = Scripted::boxed(|_, _| Err(FetchError("must not connect".into())));
     let folders = Folders::new();
     fs::create_dir_all(folders.partial.parent().unwrap()).unwrap();
@@ -566,7 +567,7 @@ fn a_full_size_partial_file_is_hashed_without_a_request() {
         done: spec.bytes,
         total: spec.bytes,
     };
-    assert_eq!(seen, [read, Progress::Verifying]);
+    assert!(seen.ends_with(&[read, Progress::Verifying]), "{seen:?}");
     assert!(asked.lock().unwrap().is_empty());
     assert_eq!(fs::read(&folders.dest).unwrap(), body);
 }

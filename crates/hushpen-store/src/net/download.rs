@@ -461,7 +461,8 @@ fn hash_prefix(
         }
         hasher.update(&buffer[..read]);
         left -= read as u64;
-        if last_report.is_none_or(|at| at.elapsed() >= REPORT_EVERY) {
+        // The last step always shows: a complete file goes on to its check without another one.
+        if left == 0 || last_report.is_none_or(|at| at.elapsed() >= REPORT_EVERY) {
             last_report = Some(Instant::now());
             progress(Progress::Bytes {
                 done: len - left,
