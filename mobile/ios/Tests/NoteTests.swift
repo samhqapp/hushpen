@@ -155,6 +155,37 @@ final class NoteTests: XCTestCase {
         XCTAssertTrue(try NotesModel(repository: repository).notes.isEmpty)
     }
 
+    func testTheRecordingOfADictationWithoutTextBecomesANote() async throws {
+        let repository = try await Task.detached { [folder = folder!] in try PhoneRepository(data: folder) }.value
+        defer { repository.engine.shutdown(); repository.localCleanup.shutdown() }
+        let notes = try NotesModel(repository: repository), left = folder.appendingPathComponent("dictation", isDirectory: true)
+        try FileManager.default.createDirectory(at: left, withIntermediateDirectories: true)
+        let failed = folder.appendingPathComponent("session.wav"), short = left.appendingPathComponent("short.wav")
+        // The microphone of a dictation writes WAV files.
+        for (file, seconds) in [(failed, 2.0), (left.appendingPathComponent("killed.wav"), 3), (short, 0.2)] {
+            let source = folder.appendingPathComponent("\(UUID().uuidString).caf")
+            try write(tone: 4, silence: 0, to: source)
+            XCTAssertTrue(try Recording.cut(source, .init(start: 0, end: seconds), to: file))
+        }
+
+        XCTAssertTrue(notes.keep(recording: failed))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: failed.path))
+        let note = try XCTUnwrap(notes.notes.first)
+        XCTAssertEqual(note.state, .waiting)
+        XCTAssertEqual(note.seconds, 2, accuracy: 0.01)
+        XCTAssertEqual(try Recording.seconds(XCTUnwrap(notes.audio(note.id))), 2, accuracy: 0.01, "it still opens after the move")
+
+        notes.keepLeft(in: left)
+        XCTAssertEqual(notes.notes.map { Int($0.seconds.rounded()) }.sorted(), [2, 3], "a tap by mistake is no recording")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: left.path))
+
+        try FileManager.default.createDirectory(at: left, withIntermediateDirectories: true)
+        let unreadable = left.appendingPathComponent("unreadable.wav")
+        try Data("invalid".utf8).write(to: unreadable)
+        notes.keepLeft(in: left)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: unreadable.path))
+    }
+
     func testOnlyAFinishedNoteWithItsRecordingIsTranscribedAgain() async throws {
         let repository = try await Task.detached { [folder = folder!] in try PhoneRepository(data: folder) }.value
         defer { repository.engine.shutdown(); repository.localCleanup.shutdown() }

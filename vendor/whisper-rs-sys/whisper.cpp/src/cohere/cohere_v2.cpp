@@ -31,6 +31,7 @@
 #include "ggml.h"
 #include "gguf.h"
 #include "hushpen_compat.h"
+#include "../hushpen-pace.h"
 
 #include <algorithm>
 #include <chrono>
@@ -603,6 +604,7 @@ bool compute(cohere_v2_context* c, ggml_cgraph* gf, const char* what) {
 }
 
 bool run(cohere_v2_context* c, ggml_cgraph* gf, const char* what) {
+    hushpen_pace();
     // CRISPASR_SCHED_PROFILE=1: per-node wall-clock profile of every graph (relative hotspots only).
     const ggml_status status = core_sched_prof::compute(c->sched, gf, what);
     if (status != GGML_STATUS_SUCCESS && status != GGML_STATUS_ABORTED)
@@ -1183,6 +1185,7 @@ bool decoder_step_persistent(cohere_v2_context* c, int32_t tok, int n_past, std:
     if (!e || !ggml_gallocr_alloc_graph(e->galloc, e->graph))
         return false;
     set_decoder_inputs(e->graph, {tok}, n_past, e->lk); // every input, every call (gallocr reuses buffers)
+    hushpen_pace();
     if (ggml_backend_graph_compute(c->backend, e->graph) != GGML_STATUS_SUCCESS)
         return false;
     logits.resize(c->m.hp.vocab);

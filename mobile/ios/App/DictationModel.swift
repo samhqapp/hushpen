@@ -31,6 +31,9 @@ final class DictationModel {
     var notice = ""
     /// Called after a finished dictation is kept in the phone history, with its text.
     var kept: (@MainActor (String) -> Void)?
+    /// Takes the recording of a dictation that ended without text. False when it could not.
+    var rescue: (@MainActor (URL) -> Bool)?
+    static let recordings = FileManager.default.temporaryDirectory.appendingPathComponent("dictation", isDirectory: true)
     /// The microphone stays open until then, so the keyboard can start the next dictation without opening the app.
     private(set) var readyUntil: Date?
     private var readyTimer: Task<Void, Never>?
@@ -75,8 +78,9 @@ final class DictationModel {
         let token = generation
         preparing = Date()
         report()
+        let wav = audio.values.first
         Task {
-            await repository.prepareSpeech()
+            await repository.prepareSpeech(for: wav)
             guard generation == token else { return }
             preparing = nil
             report()
@@ -206,7 +210,8 @@ final class DictationModel {
 
     private func openMicrophone() throws {
         #if DEBUG
-        if fixture != nil { return }
+        // An open microphone keeps the app running in the background, so a test of that asks for it.
+        if fixture != nil, ProcessInfo.processInfo.environment["HUSHPEN_TEST_MICROPHONE"] == nil { return }
         #endif
         try microphone.open()
     }
@@ -233,7 +238,7 @@ final class DictationModel {
         timer = nil
         observation = nil
         endBackgroundTask()
-        repository.engine.cancel()
+        repository.cancelSpeech()
         jobs.values.forEach { $0.cancel() }
         jobs.removeAll()
         repository.releaseSpeech()
@@ -255,21 +260,34 @@ final class DictationModel {
         report()
     }
 
+    /// Ends a dictation whose text does not come, and keeps its recording for the notes.
+    private func giveUp(_ code: String) {
+        // The words over a selection are an instruction and no text to keep.
+        var saved = false
+        if state == "transcribing" || state == "cleaning", flow?.selection == nil, let rescue {
+            for (session, file) in audio where rescue(file) {
+                audio[session] = nil
+                saved = true
+            }
+        }
+        let code = saved ? "RECORDING_SAVED" : code
+        notice = keyboardNotice(code)
+        abort(failure: notice)
+    }
+
     private func scheduleWake() {
         timer?.cancel()
         timer = nil
         guard let flow else { return }
-        let expiry = UInt64(max(1, flow.expiresAt.timeIntervalSinceNow * 1000))
+        // Some seconds early: the keyboard reads no answer from a session that is over.
+        let end = flow.expiresAt.addingTimeInterval(-5)
+        let expiry = UInt64(max(1, end.timeIntervalSinceNow * 1000))
         let delay = min(machine.nextWakeMs(nowMs: now()) ?? expiry, expiry)
         timer = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(Int64(clamping: delay))) }
             catch { return }
-            guard let self, !Task.isCancelled, let flow = self.flow else { return }
-            if flow.expiresAt <= Date() {
-                self.notice = "This dictation took too long and was stopped. Start again from the keyboard."
-                self.abort()
-                return
-            }
+            guard let self, !Task.isCancelled, self.flow != nil else { return }
+            if end <= Date() { return self.giveUp("TOO_LONG") }
             self.send(.tick)
         }
     }
@@ -306,7 +324,7 @@ final class DictationModel {
         guard backgroundTask == .invalid else { return }
         backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Dictation") { [weak self] in
             // iOS ends the app if the task is still open when this returns, so the failure is written now.
-            MainActor.assumeIsolated { self?.abort(failure: keyboardNotice("BACKGROUND_TIME")) }
+            MainActor.assumeIsolated { self?.giveUp("BACKGROUND_TIME") }
         }
     }
 
@@ -372,12 +390,30 @@ final class DictationModel {
             $0 == "documents" ? documentsWav : URL(fileURLWithPath: $0)
         } ?? (FileManager.default.fileExists(atPath: documentsWav.path) ? documentsWav : nil)
     }
+
+    /// Writes `source` as fast as a person would speak it.
+    private func speak(_ source: URL, into file: URL) throws {
+        let from = try FileHandle(forReadingFrom: source)
+        try (from.read(upToCount: 4096) ?? Data()).write(to: file)
+        let to = try FileHandle(forWritingTo: file)
+        try to.seekToEnd()
+        Task.detached {
+            let start = ContinuousClock.now
+            var written = 0
+            while let piece = try? from.read(upToCount: 16_000), !piece.isEmpty {
+                try? to.write(contentsOf: piece)
+                written += 1
+                try? await Task.sleep(until: start + .milliseconds(500 * written), clock: .continuous)
+            }
+            try? to.close()
+        }
+    }
     #endif
 
     private func execute(_ effect: DictationEffect) throws {
         switch effect {
         case let .startCapture(session):
-            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("dictation", isDirectory: true)
+            let folder = Self.recordings
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
             let file = folder.appendingPathComponent("session-\(UUID().uuidString).wav")
             audio[session] = file
@@ -385,7 +421,8 @@ final class DictationModel {
             listeningSince = Date()
             #if DEBUG
             if let source = fixture {
-                try FileManager.default.copyItem(at: source, to: file)
+                if ProcessInfo.processInfo.environment["HUSHPEN_TEST_MICROPHONE"] == "live" { try speak(source, into: file) }
+                else { try FileManager.default.copyItem(at: source, to: file) }
                 try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: file.path)
                 microphone.meter(fixture: source)
                 return
@@ -397,6 +434,9 @@ final class DictationModel {
         case let .stopCapture(session, keep):
             // The microphone stays open until the text goes in: that keeps iOS from suspending the app in the background.
             microphone.stop()
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["HUSHPEN_TEST_MICROPHONE"] == "lost" { microphone.release() }
+            #endif
             notes[session]?.stoppedAt = Date()
             if keep, let flow { try store.stop(id: flow.id) }
             if !keep {
@@ -420,8 +460,7 @@ final class DictationModel {
                 } catch {
                     guard let self, self.generation == token, !Task.isCancelled else { return }
                     Logger(subsystem: "com.mandalsuraj.hushpen", category: "Dictation").error("Transcription failed: \(error.localizedDescription, privacy: .public)")
-                    self.send(.transcribeFailed(session: session))
-                    self.abort()
+                    self.giveUp("ENGINE_CRASHED")
                 }
             }
         case let .clean(session, raw):
@@ -461,7 +500,7 @@ final class DictationModel {
                 }
             }
         case let .cancelTranscribe(session):
-            repository.engine.cancel()
+            repository.cancelSpeech()
             jobs.removeValue(forKey: session)?.cancel()
         case let .stopLlm(session):
             jobs.removeValue(forKey: session)?.cancel()
@@ -552,6 +591,8 @@ func keyboardNotice(_ code: String) -> String {
     case "CAPTURE_FAILED": "Microphone stopped. Try again."
     case "MICROPHONE_OFF": "The microphone is off for Hushpen. Open Hushpen to allow it."
     case "BACKGROUND_TIME": "iOS stopped Hushpen before the text was ready. Try again."
+    case "TOO_LONG": "The text took too long. Try again."
+    case "RECORDING_SAVED": "Your recording is saved. Open Hushpen, then Notes."
     default: "Dictation failed. Try again."
     }
 }

@@ -197,6 +197,8 @@ impl Engine {
             Some(Job::Live(job)) => job.cancel(),
             None => {}
         }
+        // A model that waits for its next step sees the cancel only after the wait.
+        hushpen_core::pace::skip();
     }
 
     pub fn unload(&self) -> Result<(), MobileError> {
