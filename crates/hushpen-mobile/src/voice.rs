@@ -397,8 +397,27 @@ impl Speaker {
         speed: f32,
         sink: Arc<dyn SpeechSink>,
     ) -> Result<(), MobileError> {
-        // A stop counts from here on, also while the voice loads.
+        self.speak_since(self.stop_generation(), model_id, text, voice, speed, sink)
+    }
+
+    /// Capture before registering the playback stop handler.
+    pub fn stop_generation(&self) -> u64 {
+        self.stops.watch().generation()
+    }
+
+    pub fn speak_since(
+        &self,
+        generation: u64,
+        model_id: String,
+        text: String,
+        voice: Option<String>,
+        speed: f32,
+        sink: Arc<dyn SpeechSink>,
+    ) -> Result<(), MobileError> {
         let stops = self.stops.watch();
+        if stops.generation() != generation {
+            return Ok(());
+        }
         let text = text.trim();
         if text.is_empty() || text.len() > TEXT_MAX {
             return Err(MobileError::invalid(
@@ -416,7 +435,10 @@ impl Speaker {
         if !self.ready(entry) {
             return Err(MobileError::failed("Download this voice first."));
         }
-        self.load(entry)?;
+        self.load(entry, stops)?;
+        if stops.cancelled() {
+            return Ok(());
+        }
         // A voice kept from another model falls back to the default voice of this one.
         let voices = self.voices(model_id);
         let voice = voice
@@ -590,9 +612,9 @@ impl Speaker {
         downloads::ready(&self.dir(entry), &entry.files)
     }
 
-    fn load(&self, entry: &ModelEntry) -> Result<(), MobileError> {
+    fn load(&self, entry: &ModelEntry, stops: Watch<'_>) -> Result<(), MobileError> {
         let mut loaded = lock(&self.loaded);
-        if loaded.as_deref() == Some(entry.id.as_str()) {
+        if stops.cancelled() || loaded.as_deref() == Some(entry.id.as_str()) {
             return Ok(());
         }
         let engine = TtsEngine::of_model(&entry.id)
@@ -601,7 +623,16 @@ impl Speaker {
             threads: crate::threads::auto_threads(),
             ..TtsSpec::new(engine, self.dir(entry))
         };
-        match self.client.load_model(spec).wait_timeout(LOAD_TIMEOUT) {
+        *loaded = None;
+        let load = self.client.load_model(spec);
+        let answer = stops.wait(LOAD_TIMEOUT, |time| load.wait_timeout(time));
+        if stops.cancelled() || answer.is_none() {
+            self.client.unload();
+            if stops.cancelled() {
+                return Ok(());
+            }
+        }
+        match answer {
             Some(Ok(_)) => {
                 *loaded = Some(entry.id.clone());
                 Ok(())
@@ -749,6 +780,71 @@ mod tests {
             playing.join().unwrap().unwrap();
         });
         assert_eq!(lock(&said).len(), 1);
+        speaker.shutdown();
+    }
+
+    #[test]
+    fn a_stop_before_entry_or_during_a_cold_load_releases_playback() {
+        struct Slow(std::sync::mpsc::Sender<()>, Said);
+        impl Backend for Slow {
+            fn load(&self, _: &LoadSpec) -> Result<Box<dyn Session>, LoadError> {
+                self.0.send(()).unwrap();
+                thread::sleep(Duration::from_secs(2));
+                Ok(Box::new(FakeVoice(Arc::clone(&self.1))))
+            }
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let log = EngineLog::open_scoped(&folder.path().join("tts.log"), "tts").unwrap();
+        let (send, started) = std::sync::mpsc::channel();
+        let said = Said::default();
+        let speaker = Speaker::start(
+            folder.path().to_owned(),
+            u64::MAX,
+            log,
+            Arc::new(Slow(send, Arc::clone(&said))),
+        );
+        let model = entry(kokoro::MODEL_ID).unwrap();
+        for file in &model.files {
+            let path = speaker.dir(model).join(&file.file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::File::create(&path)
+                .unwrap()
+                .set_len(file.bytes)
+                .unwrap();
+            model_files::write_stamp(&path, &file.sha256).unwrap();
+        }
+        let generation = speaker.stop_generation();
+        speaker.stop();
+        speaker
+            .speak_since(
+                generation,
+                model.id.clone(),
+                "Hello.".into(),
+                None,
+                1.0,
+                Arc::new(Silent),
+            )
+            .unwrap();
+        assert!(started.try_recv().is_err());
+        thread::scope(|scope| {
+            let job = scope.spawn(|| {
+                speaker.speak(
+                    model.id.clone(),
+                    "Hello.".into(),
+                    None,
+                    1.0,
+                    Arc::new(Silent),
+                )
+            });
+            started.recv_timeout(Duration::from_secs(5)).unwrap();
+            let at = Instant::now();
+            speaker.stop();
+            job.join().unwrap().unwrap();
+            assert!(at.elapsed() < Duration::from_secs(1));
+            assert!(speaker.speaking.try_lock().is_ok());
+            assert!(lock(&speaker.loaded).is_none());
+        });
+        assert!(lock(&said).is_empty());
         speaker.shutdown();
     }
 

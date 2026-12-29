@@ -38,7 +38,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.takeWhile
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -49,6 +49,7 @@ data class KeyboardState(
     val notice: String = "",
     /** Counts the notices, so the bar shows the same one again when it happens again. */
     val noticed: Int = 0,
+    val retryNotice: Int? = null,
     val shift: Boolean = false,
     val symbols: Boolean = false,
     val canUndo: Boolean = false,
@@ -70,7 +71,22 @@ data class KeyboardState(
     val voiceNote: String = "",
     /** Suggestions for the word at the cursor. */
     val words: List<String> = emptyList(),
-)
+) {
+    internal val offersRetry get() = canDictate && retrySession != null && (notice.isEmpty() || retryNotice == noticed)
+
+    internal fun expireNotice(id: Int) = if (noticed == id) copy(notice = "") else this
+}
+
+internal fun MutableStateFlow<KeyboardState>.postNotice(scope: CoroutineScope, text: String): Job? {
+    val next = value.copy(notice = text, noticed = value.noticed + 1)
+    value = next
+    // A failed dictation sets its retry session after its own notice. Only later notices expire.
+    if (text.isEmpty() || next.retrySession == null) return null
+    return scope.launch {
+        delay(noticeMs(text))
+        value = value.expireNotice(next.noticed)
+    }
+}
 
 class KeyboardViewModel(
     private val context: Context,
@@ -189,7 +205,12 @@ class KeyboardViewModel(
                         val retry = snapshot.recoverableSession?.takeIf {
                             snapshot.state == "failed" && it == snapshot.session && audio[it]?.isFile == true
                         }
-                        mutableState.value = mutableState.value.copy(phase = snapshot.state, retrySession = retry)
+                        val current = state.value
+                        mutableState.value = current.copy(
+                            phase = snapshot.state,
+                            retrySession = retry,
+                            retryNotice = if (retry != null && retry != current.retrySession) current.noticed else current.retryNotice,
+                        )
                         if (busy && wanted && state.value.phase !in BusyPhases) warm()
                     }
                 } catch (error: CancellationException) {
@@ -233,6 +254,7 @@ class KeyboardViewModel(
             return
         }
         insert = null
+        restoreRetry?.cancel()
         stopCleaning()
         endGifs()
         wanted = false
@@ -388,6 +410,7 @@ class KeyboardViewModel(
         val text = editor?.selectedText().orEmpty()
         if (text.isBlank()) return notice("Select text to clean up.")
         if (text.length > LONGEST_SELECTION) return notice("Select less text. The limit is 20,000 characters.")
+        restoreRetry?.cancel()
         mutableState.value = state.value.copy(cleaning = true, part = 0, parts = 0, notice = "")
         cleaned = 0
         warmer.clear()
@@ -406,15 +429,12 @@ class KeyboardViewModel(
         }
     }
 
+    private var restoreRetry: Job? = null
+
     /** Says how a cleanup ended, and makes the keyboard ready for the next dictation. */
     private fun tidied(result: String) {
-        if (result.isNotEmpty()) notice(result)
+        if (result.isEmpty()) restoreRetry?.cancel() else notice(result)
         if (wanted) warm()
-        // A failed dictation can still be tried again. Its row comes back after the words about the cleanup.
-        if (state.value.retrySession != null) viewModelScope.launch {
-            delay(noticeMs(result))
-            if (state.value.notice == result) mutableState.value = state.value.copy(notice = "")
-        }
     }
 
     /** How many parts of the running cleanup are through, without those that kept their words after a failure. */
@@ -428,7 +448,7 @@ class KeyboardViewModel(
         val whole = StringBuilder()
         var place = PartPlace.Done
         var problem: String? = null
-        repository.cleanSelection(text).takeWhile { place != PartPlace.Changed }.collect { step ->
+        repository.cleanSelection(text).firstOrNull { step ->
             when (step) {
                 is CleanStep.Parts -> mutableState.value = state.value.copy(part = 1, parts = step.count)
                 is CleanStep.Part -> {
@@ -436,12 +456,13 @@ class KeyboardViewModel(
                     // A field that closed for a turn of the screen may be back in a moment.
                     closing?.join()
                     if (place == PartPlace.Done) place = target.placePart(step.original, step.text)
-                    if (place == PartPlace.Changed) return@collect repository.cancelSelection()
+                    if (place == PartPlace.Changed) return@firstOrNull true
                     if (!step.kept) cleaned++
                     mutableState.value = state.value.run { copy(part = (part + 1).coerceAtMost(parts)) }
                 }
                 is CleanStep.End -> problem = step.problem
             }
+            false
         }
         closing?.join()
         val parts = state.value.parts
@@ -458,8 +479,16 @@ class KeyboardViewModel(
 
     /** The finished parts stay, and Undo still brings back the whole text. */
     fun cancelCleaning() {
-        if (!stopCleaning()) return
-        tidied(if (editor?.endParts() == true) cleanedNotice(state.value.parts - cleaned, state.value.parts) else "")
+        val running = tidy?.takeIf { it.isActive } ?: return
+        running.cancel()
+        val result = if (editor?.endParts() == true) cleanedNotice(state.value.parts - cleaned, state.value.parts) else ""
+        viewModelScope.launch {
+            running.join()
+            if (tidy !== running) return@launch
+            tidy = null
+            mutableState.value = state.value.copy(cleaning = false)
+            tidied(result)
+        }
     }
 
     /** False when nothing was being cleaned up. */
@@ -598,7 +627,8 @@ class KeyboardViewModel(
     }
 
     fun notice(text: String) {
-        mutableState.value = mutableState.value.copy(notice = text, noticed = state.value.noticed + 1)
+        restoreRetry?.cancel()
+        restoreRetry = mutableState.postNotice(viewModelScope, text)
     }
 
     /** Listens at once, also while the model still loads. Only a model that cannot load stops it, with the reason. */
