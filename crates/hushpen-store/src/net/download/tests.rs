@@ -558,7 +558,15 @@ fn a_full_size_partial_file_is_hashed_without_a_request() {
     fs::create_dir_all(folders.partial.parent().unwrap()).unwrap();
     fs::write(&folders.partial, &body).unwrap();
     let spec = folders.spec(https("huggingface.co", START_PATH), &body);
-    assert_eq!(run(&hf_downloader(fetcher), &spec), Ok(Outcome::Done));
+    let mut seen = Vec::new();
+    let result =
+        hf_downloader(fetcher).run(&spec, &AtomicBool::new(false), &mut |step| seen.push(step));
+    assert_eq!(result, Ok(Outcome::Done));
+    let read = Progress::Bytes {
+        done: spec.bytes,
+        total: spec.bytes,
+    };
+    assert_eq!(seen, [read, Progress::Verifying]);
     assert!(asked.lock().unwrap().is_empty());
     assert_eq!(fs::read(&folders.dest).unwrap(), body);
 }
