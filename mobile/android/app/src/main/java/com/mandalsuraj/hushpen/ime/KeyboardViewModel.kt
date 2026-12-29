@@ -49,6 +49,7 @@ data class KeyboardState(
     val notice: String = "",
     /** Counts the notices, so the bar shows the same one again when it happens again. */
     val noticed: Int = 0,
+    val retryNotice: Int? = null,
     val shift: Boolean = false,
     val symbols: Boolean = false,
     val canUndo: Boolean = false,
@@ -70,7 +71,11 @@ data class KeyboardState(
     val voiceNote: String = "",
     /** Suggestions for the word at the cursor. */
     val words: List<String> = emptyList(),
-)
+) {
+    internal val offersRetry get() = canDictate && retrySession != null && (notice.isEmpty() || retryNotice == noticed)
+
+    internal fun expireNotice(id: Int) = if (noticed == id) copy(notice = "") else this
+}
 
 class KeyboardViewModel(
     private val context: Context,
@@ -189,7 +194,12 @@ class KeyboardViewModel(
                         val retry = snapshot.recoverableSession?.takeIf {
                             snapshot.state == "failed" && it == snapshot.session && audio[it]?.isFile == true
                         }
-                        mutableState.value = mutableState.value.copy(phase = snapshot.state, retrySession = retry)
+                        val current = state.value
+                        mutableState.value = current.copy(
+                            phase = snapshot.state,
+                            retrySession = retry,
+                            retryNotice = if (retry != null && retry != current.retrySession) current.noticed else current.retryNotice,
+                        )
                         if (busy && wanted && state.value.phase !in BusyPhases) warm()
                     }
                 } catch (error: CancellationException) {
@@ -233,6 +243,7 @@ class KeyboardViewModel(
             return
         }
         insert = null
+        restoreRetry?.cancel()
         stopCleaning()
         endGifs()
         wanted = false
@@ -406,14 +417,19 @@ class KeyboardViewModel(
         }
     }
 
+    private var restoreRetry: Job? = null
+
     /** Says how a cleanup ended, and makes the keyboard ready for the next dictation. */
     private fun tidied(result: String) {
+        restoreRetry?.cancel()
         if (result.isNotEmpty()) notice(result)
         if (wanted) warm()
         // A failed dictation can still be tried again. Its row comes back after the words about the cleanup.
-        if (state.value.retrySession != null) viewModelScope.launch {
+        if (result.isEmpty() || state.value.retrySession == null) return
+        val id = state.value.noticed
+        restoreRetry = viewModelScope.launch {
             delay(noticeMs(result))
-            if (state.value.notice == result) mutableState.value = state.value.copy(notice = "")
+            mutableState.value = state.value.expireNotice(id)
         }
     }
 
