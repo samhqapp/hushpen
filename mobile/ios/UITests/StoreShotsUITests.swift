@@ -17,7 +17,7 @@ final class StoreShotsUITests: XCTestCase {
         try XCTSkipUnless(requested != nil, "HUSHPEN_SHOTS_DIR is not set")
         folder = requested ?? ""
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        phone.launchArguments += ["-onboarded", "YES"]
+        phone.launchArguments += ["-onboarded", "YES", "-readAloud.voice", "juniper", "-readAloud.model", "phonon-31m-en-q8"]
         phone.launchEnvironment["HUSHPEN_TEST_WAV"] = "documents"
         phone.launchEnvironment["HUSHPEN_TEST_MODEL"] = "ggml-base-q5_1.bin"
     }
@@ -113,6 +113,29 @@ final class StoreShotsUITests: XCTestCase {
         XCTAssertTrue(phone.navigationBars["Models"].waitForExistence(timeout: 10))
         sleep(2)
         shot("models")
+        phone.navigationBars["Models"].buttons.firstMatch.tap()
+        readAloud()
+    }
+
+    /// Downloads the Phonon voices (73 MB) the first time.
+    private func readAloud() {
+        let row = element("settings.readAloud", in: phone)
+        for _ in 0..<8 where !row.exists || !row.isHittable { phone.swipeUp(velocity: .slow) }
+        row.tap()
+        let text = element("readAloud.text", in: phone)
+        XCTAssertTrue(text.waitForExistence(timeout: 15))
+        let download = element("readAloud.download", in: phone)
+        if download.waitForExistence(timeout: 3) { download.tap() }
+        let play = element("readAloud.play", in: phone)
+        XCTAssertTrue(play.waitForExistence(timeout: 240))
+        text.tap()
+        text.typeText("The lake is quiet before six. A heron stands in the reeds, and the first train crosses the bridge on the far side. By seven the rowers are out, and the water is full of long straight lines.")
+        for _ in 0..<3 where phone.keyboards.firstMatch.exists { phone.swipeDown() }
+        play.tap()
+        XCTAssertTrue(element("readAloud.stop", in: phone).waitForExistence(timeout: 15))
+        sleep(2)
+        shot("read-aloud")
+        element("readAloud.stop", in: phone).tap()
     }
 
     func test4LiveActivity() {
