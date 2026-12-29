@@ -1013,6 +1013,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     private fun readVoices() {
         mutableParts.value = NeuttsParts(speaker.extras(ReadAloudPrefs.OwnVoicesModel), speaker.clonedVoices())
         mutableVoices.value = speaker.models()
+        if (knownVoices != null) readSystemVoices()
     }
 
     suspend fun loadVoices() = withContext(Dispatchers.IO) { readVoices() }
@@ -1041,6 +1042,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     suspend fun setReadAloud(prefs: ReadAloudPrefs) = withContext(Dispatchers.IO) {
         check(prefs.write(preferences.edit()).commit()) { "Could not save the read aloud settings." }
         mutableReadAloud.value = prefs
+        if (knownVoices != null) readSystemVoices()
     }
 
     /** A voice model or an extra of one. Only the pages for reading aloud start such a download, and they have the lists by then. */
@@ -1084,22 +1086,34 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     fun stopSpeaking() = playback.stop()
 
+    /** The last [systemVoices], without a wait. Null before the first call. */
+    @Volatile var knownVoices: SystemVoices? = null
+        private set
+
     /** The voices of every downloaded voice model, for the system voice engine. */
     suspend fun systemVoices(): SystemVoices = withContext(Dispatchers.IO) {
         initialize()
+        readSystemVoices()
+    }
+
+    private fun readSystemVoices(): SystemVoices {
         val voices = speaker.models().filter { it.ready }.flatMap { model ->
             speaker.voices(model.id).filter { it.language.isNotEmpty() }.map { SystemVoice(model.id, it.id, it.name, it.language) }
         }
         val prefs = mutableReadAloud.value.among(voices.map { it.model }.distinct())
         val own = voices.filter { it.model == prefs.model }
         val languages = voices.map { it.language } + listOf("en-US") + if (speaker.models().any { it.id == ReadAloudPrefs.OwnVoicesModel }) speaker.voiceLanguages().map { it.language } else emptyList()
-        SystemVoices(voices, own.firstOrNull { it.id == prefs.voice } ?: own.firstOrNull(), languages.toSet())
+        return SystemVoices(voices, own.firstOrNull { it.id == prefs.voice } ?: own.firstOrNull(), languages.toSet()).also { knownVoices = it }
     }
 
-    /** Gives the audio of [text] to [sink] for the system voice engine, which plays it. It ends what the app itself reads. */
-    suspend fun synthesize(text: String, voice: SystemVoice, speed: Float, sink: SpeechSink): Unit = withContext(Dispatchers.IO) {
+    /**
+     * Gives the audio of [text] to [sink] for the system voice engine, which plays it. It ends what the app itself reads.
+     * That takes a moment, so [stopped] is asked again before the voice starts.
+     */
+    suspend fun synthesize(text: String, voice: SystemVoice, speed: Float, stopped: () -> Boolean, sink: SpeechSink): Unit = withContext(Dispatchers.IO) {
+        if (stopped()) return@withContext
         endSpeaking()
-        playback.play(stop = speaker::stop) { speaker.speak(voice.model, text, voice.id, speed, sink) }
+        playback.play(stop = speaker::stop) { if (!stopped()) speaker.speak(voice.model, text, voice.id, speed, sink) }
     }
 
     private companion object {
