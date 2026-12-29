@@ -42,6 +42,7 @@ import com.mandalsuraj.hushpen.core.Gif
 import com.mandalsuraj.hushpen.core.GifFile
 import com.mandalsuraj.hushpen.core.GifPage
 import com.mandalsuraj.hushpen.core.GifSearchInterface
+import com.mandalsuraj.hushpen.core.ModelStatus
 import com.mandalsuraj.hushpen.ime.clipboard.ClipboardProvider
 import com.mandalsuraj.hushpen.ime.clipboard.ClipboardStore
 import kotlinx.coroutines.CoroutineStart
@@ -931,6 +932,42 @@ class KeyboardSmokeTest {
                 assertEquals("A result must not enter the old editor.", "", it.editor.text.toString())
                 assertEquals("A result must not enter a new editor.", "", it.otherEditor.text.toString())
             }
+        }
+    }
+
+    /** Downloads the cleanup model when it is missing. */
+    @Test fun theCleanupToolCleansSelectedTextWithoutTheMicrophone() = withPrefs({ it.copy(pins = listOf(ToolbarItem.Presets, ToolbarItem.Undo)) }) {
+        enableKeyboard()
+        val written = "i has went to the store yesterday and buyed three apple"
+        val before = app.repository.cleanupEnabled.value
+        fun text(scenario: ActivityScenario<ImeTestActivity>): String {
+            var value = ""
+            scenario.onActivity { value = it.editor.text.toString() }
+            return value
+        }
+        runBlocking {
+            app.repository.initialize()
+            app.repository.setCleanup(false)
+            val chosen = app.repository.selectedCleanupModel.value
+            if (app.repository.models.value.none { it.id == chosen && it.status == ModelStatus.READY }) app.repository.download(chosen)
+        }
+        try {
+            openEditor().use { scenario ->
+                scenario.onActivity { it.editor.setText("Hello. $written"); it.editor.setSelection(7, 7 + written.length) }
+                click("Clean Up Selected Text")
+                waitFor("cleaned text", 180_000) {
+                    assertFalse("The microphone must stay off.", pill("Listening"))
+                    text(scenario) != "Hello. $written"
+                }
+                assertTrue("Only the selected text changes: ${text(scenario)}", text(scenario).startsWith("Hello. ") && text(scenario).length > 30)
+                click("Undo")
+                expectText(scenario, "Hello. $written")
+                click("Cleanup Preset")
+                reveal("Show the Keyboard")
+                assertEquals("Without a selection the tool only shows the presets.", "Hello. $written", text(scenario))
+            }
+        } finally {
+            runBlocking { app.repository.setCleanup(before) }
         }
     }
 

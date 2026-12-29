@@ -137,7 +137,7 @@ private fun Keyboard(
     val run: (ToolbarItem) -> Unit = { item ->
         when (item) {
             ToolbarItem.Clipboard -> show(Panel.Clipboard)
-            ToolbarItem.Presets -> show(Panel.Presets)
+            ToolbarItem.Presets -> if (cleansSelection(state, panel)) model.cleanSelection() else show(Panel.Presets)
             ToolbarItem.Language -> show(Panel.Language)
             ToolbarItem.PasteLast -> model.pasteLast()
             ToolbarItem.Undo -> actions.undo()

@@ -57,6 +57,8 @@ data class KeyboardState(
     val capsLock: Boolean = false,
     val hasSelection: Boolean = false,
     val editing: Boolean = false,
+    /** Selected text is being cleaned up. No dictation starts meanwhile. */
+    val cleaning: Boolean = false,
     val speaking: Boolean = false,
     val canSpeak: Boolean = true,
     val voice: Voice = Voice.Cold,
@@ -139,6 +141,7 @@ class KeyboardViewModel(
     private var focus: AudioFocusRequest? = null
     private var last: String? = null
     private var speech: Job? = null
+    private var tidy: Job? = null
 
     private class Take(val edit: String?) {
         val started = SystemClock.elapsedRealtime()
@@ -225,6 +228,7 @@ class KeyboardViewModel(
             return
         }
         insert = null
+        cancelCleaning()
         endGifs()
         wanted = false
         warmer.clear()
@@ -372,6 +376,41 @@ class KeyboardViewModel(
         if (editor?.selectedText().isNullOrEmpty()) notice("Select text to edit by voice.") else toggle()
     }
 
+    /** Cleans up the selected text and puts the result in its place. The microphone stays off. */
+    fun cleanSelection() {
+        if (!inputOpen || tidy != null || state.value.phase in BusyPhases) return
+        val text = editor?.selectedText().orEmpty()
+        if (text.isBlank()) return notice("Select text to clean up.")
+        if (text.length > LONGEST_SELECTION) return notice("Select less text. The limit is 20,000 characters.")
+        mutableState.value = state.value.copy(cleaning = true, notice = "")
+        tidy = viewModelScope.launch {
+            val result = try {
+                val cleaned = repository.cleanSelection(text)
+                when {
+                    cleaned == text -> "Nothing to clean up."
+                    editor?.replaceSelection(text, cleaned) == true -> CLEANED
+                    else -> SELECTION_CHANGED
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                error.message ?: "The cleanup failed, so the text was kept."
+            }
+            tidy = null
+            mutableState.value = state.value.copy(cleaning = false)
+            notice(result)
+        }
+    }
+
+    /** The text stays as it is. */
+    fun cancelCleaning() {
+        val running = tidy ?: return
+        tidy = null
+        running.cancel()
+        repository.cancelSelection()
+        mutableState.value = state.value.copy(cleaning = false)
+    }
+
     fun readAloud() {
         if (state.value.speaking) {
             repository.stopSpeaking()
@@ -504,7 +543,7 @@ class KeyboardViewModel(
 
     /** Listens at once, also while the model still loads. Only a model that cannot load stops it, with the reason. */
     private fun dictate(event: DictationEvent) {
-        if (!inputOpen) return
+        if (!inputOpen || tidy != null) return
         refusal()?.let { return notice(it) }
         if (state.value.voice == Voice.Unavailable && state.value.phase !in BusyPhases) {
             notice(state.value.voiceNote)
@@ -743,6 +782,8 @@ class KeyboardViewModel(
             else -> true
         }
 
+        /** As on the iPhone. A phone needs minutes for this much. */
+        private const val LONGEST_SELECTION = 20_000
         private const val DOUBLE_TAP_MS = 350L
         private const val PREVIEW = 400
         private val BusyPhases = setOf("listening", "transcribing", "cleaning", "inserting")
