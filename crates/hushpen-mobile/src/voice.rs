@@ -141,13 +141,15 @@ impl Speaker {
             .collect()
     }
 
-    /// The parts of a voice model that only some people need, such as the one that makes voices
-    /// and the Japanese dictionary. They download and delete like a model.
+    /// The parts of a voice model that only some people need, such as the Japanese dictionary.
+    /// They download and delete like a model. The phone apps make no voices, so the part for that
+    /// shows only where it is downloaded already.
     pub fn extras(&self, model_id: String) -> Vec<VoiceModel> {
         catalog::embedded()
             .voice_extras
             .iter()
             .filter(|entry| entry.voice_folder() == model_id)
+            .filter(|entry| entry.id != neutts::ENCODER_ID || self.ready(entry))
             .map(|entry| self.model(entry))
             .collect()
     }

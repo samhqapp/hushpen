@@ -54,7 +54,8 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: com.mandalsuraj.hushpen.dictate
             CFBundleURLSchemes: [hushpen]
-        NSMicrophoneUsageDescription: Hushpen records your speech on this device to turn it into text, or to make a voice for Read Aloud when you clone one.
+        NSMicrophoneUsageDescription: Hushpen records your speech on this device to turn it into text.
+        BGTaskSchedulerPermittedIdentifiers: [com.mandalsuraj.hushpen.download.*]
         NSSupportsLiveActivities: true
         UIBackgroundModes: [audio]
         NSLocalNetworkUsageDescription: Hushpen connects to the computer or server that you pair or enter in Settings.

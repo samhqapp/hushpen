@@ -109,7 +109,6 @@ private struct ModelCard: View {
     private var ready: Bool { entry.status == .ready }
     private var inUse: Bool { ready && entry.id == (entry.kind == .cleanup ? model.selectedCleanupModel : model.selectedModel) }
     private var idle: Bool { !model.busy && model.downloading == nil }
-    private var fraction: Double { model.total > 0 ? Double(model.progress) / Double(model.total) : 0 }
     private var systemReady: Bool { settings.cleanupEnabled && settings.systemAvailable }
 
     var body: some View {
@@ -146,10 +145,7 @@ private struct ModelCard: View {
 
     @ViewBuilder private var footer: some View {
         if active {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(model.verifying ? "Verifying the file" : "Downloading \(sizeLabel(model.progress)) of \(sizeLabel(model.total))")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
+            DownloadLines(download: model.download)
         } else if system {
             // Always there, so the switch above moves nothing.
             Text(systemModelProblem() ?? (settings.cleanupEnabled ? "On" : "Off. Turn on Use Text Cleanup above."))
@@ -181,11 +177,7 @@ private struct ModelCard: View {
         if system {
             if systemReady { Image(systemName: "checkmark.circle.fill").font(.system(size: 28)).foregroundStyle(.tint).frame(width: 44, height: 44).accessibilityLabel("On") }
         } else if active {
-            Button { model.cancelDownload() } label: {
-                ProgressRing(fraction: model.verifying || model.total == 0 ? nil : fraction).frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Cancel download")
+            CancelDownloadButton(download: model.download) { model.cancelDownload() }
         } else if ready {
             GlyphButton(symbol: "checkmark.circle.fill", label: inUse ? "In use" : "Use \(entry.name)", color: inUse ? .accentColor : Color(.tertiaryLabel)) {
                 if !inUse { Task { await model.select(entry.id) } }
@@ -223,7 +215,7 @@ private struct Meter: View {
 }
 
 /// A 28 pt ring that fills as the file arrives, with a stop square for "cancel". No fraction spins.
-private struct ProgressRing: View {
+struct ProgressRing: View {
     let fraction: Double?
     @State private var spin = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

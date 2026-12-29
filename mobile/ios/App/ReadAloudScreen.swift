@@ -22,8 +22,7 @@ final class ReadAloudModel {
     private(set) var voices: [VoiceChoice] = []
     /// The optional parts of the model that speaks in cloned voices.
     private(set) var extras: [VoiceModel] = []
-    /// What a voice cannot be cloned without yet.
-    private(set) var missing: [VoiceModel] = []
+    /// The voices that the person made with an earlier version. The app makes no new ones.
     private(set) var cloned: [ClonedVoice] = []
     /// The languages of a cloned voice.
     private(set) var languages: [VoiceChoice] = []
@@ -32,9 +31,7 @@ final class ReadAloudModel {
     var asking: TokenRequest?
     private(set) var downloading: String?
     @ObservationIgnored private var batch: UUID?
-    private(set) var progress: UInt64 = 0
-    private(set) var total: UInt64 = 0
-    private(set) var verifying = false
+    private(set) var download = DownloadState()
     private(set) var speaking = false
     /// The voice that speaks, or spoke last.
     private(set) var speakingVoice = ""
@@ -123,7 +120,13 @@ final class ReadAloudModel {
                   refresh: @MainActor () async -> Void) async {
         let request = UUID()
         batch = request
-        defer { batch = nil; downloading = nil; verifying = false }
+        var background: BackgroundDownload?
+        var finished = false
+        defer {
+            batch = nil
+            downloading = nil
+            background?.end(finished)
+        }
         notice = ""
         // Read once: a phone that locks during the first download gives no token to the next.
         let saved = tokens.read()
@@ -137,16 +140,23 @@ final class ReadAloudModel {
                 return
             }
             downloading = id
-            progress = 0
-            total = 0
-            verifying = false
+            // A test with its own folder asks iOS for nothing.
+            if background == nil, data == nil {
+                background = BackgroundDownload(name: entry.name) { [weak self] in
+                    self?.cancelDownload()
+                    self?.notice = BackgroundDownload.stoppedNotice
+                }
+            }
+            let shown = background
+            download = DownloadState(background: shown?.accepted == true)
             let callback = VoiceProgress { [weak self] done, total, verifying in
                 Task { @MainActor in
                     guard let self, self.batch == request, self.downloading == id else { return }
-                    self.verifying = verifying
+                    self.download.verifying = verifying
                     guard !verifying else { return }
-                    self.progress = done
-                    self.total = total
+                    self.download.done = done
+                    self.download.total = total
+                    shown?.update(done, of: total)
                 }
             }
             var done = false
@@ -166,6 +176,7 @@ final class ReadAloudModel {
             await refresh()
             guard batch == request, done else { return }
         }
+        finished = true
     }
 
     func cancelDownload() {
@@ -212,22 +223,6 @@ final class ReadAloudModel {
 
     // MARK: Cloned voices
 
-    /// Reads a take or an audio file into a clip that a voice can be made from.
-    func makeClip(from source: URL, to clip: URL) async throws -> VoiceClip {
-        let speaker = try core()
-        return try await Task.detached { try speaker.makeClip(sourcePath: source.path, clipPath: clip.path) }.value
-    }
-
-    /// Makes a voice and chooses it.
-    func makeVoice(name: String, words: String, language: String, clip: URL) async throws -> NewVoice {
-        let speaker = try core()
-        await silence()
-        let made = try await Task.detached { try speaker.makeVoice(name: name, transcript: words, language: language, clipPath: clip.path) }.value
-        settings.set(made.voice.id, forKey: Self.voiceKey)
-        await refresh()
-        return made
-    }
-
     /// False when the voice kept its old name. `voiceNotice` says why.
     func rename(_ id: String, _ name: String) async -> Bool {
         await changeVoices { _ = try $0.renameVoice(id: id, name: name) }
@@ -245,11 +240,6 @@ final class ReadAloudModel {
         catch { voiceNotice = phoneError(error) }
         await refresh()
         return voiceNotice.isEmpty
-    }
-
-    private func core() throws -> Speaker {
-        guard let speaker else { throw MobileError.Failed(detail: "The voice models could not be read. Close this page and open it again.") }
-        return speaker
     }
 
     /// Says a sentence in the language of the voice.
@@ -334,7 +324,7 @@ final class ReadAloudModel {
             let models = speaker.models()
             return (
                 models: models, voices: ReadAloudModel.current(of: models, chosen: chosen).map { speaker.voices(modelId: $0.id) } ?? [],
-                extras: speaker.extras(modelId: ReadAloudModel.cloningModel), missing: speaker.missingForCloning(),
+                extras: speaker.extras(modelId: ReadAloudModel.cloningModel),
                 cloned: speaker.clonedVoices(), languages: speaker.voiceLanguages()
             )
         }.value
@@ -343,7 +333,6 @@ final class ReadAloudModel {
         models = found.models
         voices = found.voices
         extras = found.extras
-        missing = found.missing
         cloned = found.cloned
         languages = found.languages
         await shareVoices()
@@ -550,7 +539,6 @@ final class SpeechOutput: SpeechSink, @unchecked Sendable {
 struct ReadAloudScreen: View {
     /// Closes the microphone that waits for the keyboard. It would take the sound back, and the voice would stop.
     let closeMicrophone: () -> Void
-    let repository: PhoneRepository
     private static let speeds = [0.75, 1, 1.25, 1.5]
     private let model = ReadAloudModel.shared
     @AppStorage(ReadAloudModel.voiceKey) private var voice = ""
@@ -562,8 +550,6 @@ struct ReadAloudScreen: View {
     @State private var newName = ""
     /// The voice whose new name was not taken, so the field opens with that name again.
     @State private var notRenamed: String?
-    /// False while the page to clone a voice lies over this one.
-    @State private var shown = false
 
     private var cloning: Bool { model.current?.id == ReadAloudModel.cloningModel }
     private var hasText: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -589,7 +575,7 @@ struct ReadAloudScreen: View {
         .navigationTitle("Read Aloud")
         .navigationBarTitleDisplayMode(.large)
         .toolbarVisibility(.hidden, for: .tabBar)
-        .asksForToken(model, active: shown)
+        .asksForToken(model)
         .alert("Rename this voice", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { voice in
             TextField("Name", text: $newName)
             Button("Cancel", role: .cancel) { notRenamed = nil }
@@ -598,17 +584,13 @@ struct ReadAloudScreen: View {
         .task { await model.open() }
         .onChange(of: voice) { Task { await model.shareVoices() } }
         .onChange(of: speed) { Task { await model.shareVoices() } }
-        .onAppear { shown = true }
-        .onDisappear {
-            shown = false
-            model.close()
-        }
+        .onDisappear { model.close() }
     }
 
     @ViewBuilder private var page: some View {
         Section {
             TextField("Type or paste text", text: $text, axis: .vertical)
-                .lineLimit(4...10)
+                .lineLimit(1...10)
                 .accessibilityIdentifier("readAloud.text")
             // The system's own button, so iOS does not ask for permission at each paste.
             PasteButton(payloadType: String.self) { pasted in
@@ -633,6 +615,7 @@ struct ReadAloudScreen: View {
                     Text("Default").tag("")
                     ForEach(model.voices, id: \.id) { Text($0.name).tag($0.id) }
                 }
+                .lineLimit(1)
                 .accessibilityIdentifier("readAloud.voice")
                 Picker("Speed", selection: $speed) {
                     ForEach(Self.speeds, id: \.self) { Text("\($0.formatted())\u{D7}").tag($0) }
@@ -642,7 +625,7 @@ struct ReadAloudScreen: View {
             .disabled(!model.ready)
         }
         if model.systemVoices > 0 { otherApps }
-        if cloning { clonedVoices }
+        if cloning && !model.cloned.isEmpty { clonedVoices }
         Section {
             ForEach(model.models, id: \.id) { entry in
                 VoiceModelRow(entry: entry, model: model)
@@ -652,12 +635,12 @@ struct ReadAloudScreen: View {
             Text("Voice Model")
         } footer: {
             if model.models.contains(where: { $0.id == ReadAloudModel.cloningModel }) {
-                Text("Phonon has English voices. NeuTTS has voices in 9 languages and can speak in a voice you clone. Both run on this \(deviceKind).")
+                Text("Phonon has English voices. NeuTTS has voices in 9 languages. Both run on this \(deviceKind).")
             } else {
                 Text("English voices. They run on this \(deviceKind).")
             }
         }
-        if cloning && model.ready {
+        if cloning && model.ready && !model.extras.isEmpty {
             Section("Optional Parts") {
                 ForEach(model.extras, id: \.id) { entry in
                     VoiceModelRow(entry: entry, model: model, purpose: entry.description)
@@ -700,13 +683,13 @@ struct ReadAloudScreen: View {
     }
 
     private var clonedVoices: some View {
-        Section("Your Voices") {
+        Section {
             if !model.voiceNotice.isEmpty { NoticeRow(text: model.voiceNotice).accessibilityIdentifier("readAloud.voiceNotice") }
             ForEach(model.cloned, id: \.id) { clonedVoice($0) }
-            NavigationLink { CloneVoiceScreen(closeMicrophone: closeMicrophone, repository: repository) } label: {
-                RowTitle(title: "Clone a Voice", symbol: "person.wave.2", detail: "Make a voice from a short recording")
-            }
-            .accessibilityIdentifier("readAloud.clone")
+        } header: {
+            Text("Your Voices")
+        } footer: {
+            Text("These voices stay on this \(deviceKind) until you delete them. New voices are made in Hushpen on a computer and stay on that computer.")
         }
     }
 
@@ -714,7 +697,7 @@ struct ReadAloudScreen: View {
         let speaks = model.speaking && model.speakingVoice == voice.id
         return HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(voice.name)
+                Text(voice.name).lineLimit(1)
                 Text(voice.language).font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
@@ -778,7 +761,7 @@ struct ReadAloudScreen: View {
         guard entry.id == ReadAloudModel.cloningModel else { return "This frees \(sizeLabel(entry.bytes)). You can download it again." }
         // The core deletes the parts with their model.
         let bytes = model.extras.filter(\.ready).reduce(entry.bytes) { $0 + $1.bytes }
-        return "This frees \(sizeLabel(bytes)), with the optional parts. You can download it again. The voices you cloned stay."
+        return "This frees \(sizeLabel(bytes)), with the optional parts. You can download it again." + (model.cloned.isEmpty ? "" : " The voices you cloned stay.")
     }
 }
 
@@ -788,21 +771,21 @@ struct VoiceModelRow: View {
     let model: ReadAloudModel
     /// What a part is good for.
     var purpose: String?
-    /// False where one button downloads everything.
-    var hasButton = true
 
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(entry.name)
+                Text(entry.name).lineLimit(1)
                 if let purpose { Text(purpose).font(.subheadline).foregroundStyle(.secondary) }
-                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                if model.downloading == entry.id {
+                    DownloadLines(download: model.download)
+                } else {
+                    Text(sizeLabel(entry.bytes)).font(.subheadline).foregroundStyle(.secondary)
+                }
             }
             Spacer(minLength: 8)
-            if !hasButton {
-                EmptyView()
-            } else if model.downloading == entry.id {
-                GlyphButton(symbol: "stop.circle", label: "Cancel download") { model.cancelDownload() }
+            if model.downloading == entry.id {
+                CancelDownloadButton(download: model.download) { model.cancelDownload() }
             } else if entry.ready {
                 ReadyMark(label: "Downloaded")
             } else {
@@ -810,11 +793,5 @@ struct VoiceModelRow: View {
                     .disabled(model.downloading != nil)
             }
         }
-    }
-
-    private var detail: String {
-        guard model.downloading == entry.id else { return sizeLabel(entry.bytes) }
-        if model.verifying { return "Verifying the file" }
-        return model.total > 0 ? "Downloading \(sizeLabel(model.progress)) of \(sizeLabel(model.total))" : "Downloading"
     }
 }

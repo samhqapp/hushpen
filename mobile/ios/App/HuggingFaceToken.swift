@@ -38,9 +38,9 @@ struct TokenRequest: Identifiable {
 }
 
 extension View {
-    /// Shows the steps to a token when a download needs one. Only the page in front may do it.
-    @MainActor func asksForToken(_ model: ReadAloudModel, active: Bool = true) -> some View {
-        let request = active ? model.asking : nil
+    /// Shows the steps to a token when a download needs one.
+    @MainActor func asksForToken(_ model: ReadAloudModel) -> some View {
+        let request = model.asking
         // The download starts only once the sheet is gone: a refused token opens it again.
         return sheet(item: Binding(get: { request }, set: { if $0 == nil { model.asking = nil } }), onDismiss: { Task { await model.resume() } }) {
             HuggingFaceSheet(request: $0, model: model)

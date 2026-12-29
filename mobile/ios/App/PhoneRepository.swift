@@ -116,10 +116,8 @@ final class PhoneRepository: @unchecked Sendable {
     static func open() async throws -> PhoneRepository {
         try await Task.detached {
             let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-            // Recordings that are left when iOS ends the app.
-            for left in [FileManager.default.temporaryDirectory.appendingPathComponent("dictation", isDirectory: true), VoiceDraft.root] where FileManager.default.fileExists(atPath: left.path) {
-                try FileManager.default.removeItem(at: left)
-            }
+            // Earlier versions made voices, and an ended app could leave the recording for one here.
+            try? FileManager.default.removeItem(at: FileManager.default.temporaryDirectory.appendingPathComponent("voice", isDirectory: true))
             let repository = try PhoneRepository(data: base.appendingPathComponent("hushpen", isDirectory: true))
             #if DEBUG
             if let source = ProcessInfo.processInfo.environment["HUSHPEN_TEST_MODEL"] {
@@ -237,13 +235,12 @@ final class PhoneRepository: @unchecked Sendable {
     /// Whether a dictation can become text. It looks at sizes and saved checks only, so it can run just before a recording.
     var speechReady: Bool { speechElsewhere || speechHere }
 
-    /// Whether the phone itself has the speech model. The recording of a voice must not leave it.
-    var speechHere: Bool { catalog.models().contains { $0.id == selectedModel && $0.status == .ready } }
+    /// Whether the phone itself has the speech model.
+    private var speechHere: Bool { catalog.models().contains { $0.id == selectedModel && $0.status == .ready } }
 
     /// Turns a recording into text where the person chose: on a paired computer, on their server, or here.
-    /// With `onlyHere` it stays on the phone whatever they chose.
-    private func heard(_ wav: URL, keepLoaded: Bool, onlyHere: Bool = false) throws -> Transcript {
-        let chosen = onlyHere ? choices.onThisPhone : choices
+    private func heard(_ wav: URL, keepLoaded: Bool) throws -> Transcript {
+        let chosen = choices
         // A computer is asked for a model by name, also on a phone that has none itself.
         let model = !chosen.speechModel.isEmpty ? chosen.speechModel
             : catalog.models().first { $0.kind == .speech && $0.recommended }?.id ?? ""
@@ -310,14 +307,15 @@ final class PhoneRepository: @unchecked Sendable {
         }.value
     }
 
-    func download(id: String, progress: DownloadProgress?) async throws {
+    /// False when the person stopped it.
+    func download(id: String, progress: DownloadProgress?) async throws -> Bool {
         try await Task.detached { [self] in
-            if try catalog.download(id: id, progress: progress) {
-                if catalog.models().contains(where: { $0.id == id && $0.kind == .speech }) {
-                    let next = try catalog.selectionAfterDownload(current: selectedModel, downloaded: id)
-                    if next != selectedModel { try select(id: next) }
-                }
+            guard try catalog.download(id: id, progress: progress) else { return false }
+            if catalog.models().contains(where: { $0.id == id && $0.kind == .speech }) {
+                let next = try catalog.selectionAfterDownload(current: selectedModel, downloaded: id)
+                if next != selectedModel { try select(id: next) }
             }
+            return true
         }.value
     }
 
@@ -442,9 +440,9 @@ final class PhoneRepository: @unchecked Sendable {
         Task.detached { [self] in speech.withLock { try? unloadSpeech() } }
     }
 
-    func transcribe(wav: URL, onlyHere: Bool = false) async throws -> Transcript {
+    func transcribe(wav: URL) async throws -> Transcript {
         try Task.checkCancellation()
-        let task = Task.detached { [self] in try heard(wav, keepLoaded: false, onlyHere: onlyHere) }
+        let task = Task.detached { [self] in try heard(wav, keepLoaded: false) }
         return try await withTaskCancellationHandler {
             try await task.value
         } onCancel: { [engine, remote] in
