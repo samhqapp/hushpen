@@ -13,12 +13,9 @@ final class SpeakModel: NSObject, AVSpeechSynthesizerDelegate {
     /// The Hushpen voice that reads. Nil when an iOS voice has to.
     private(set) var voice: SystemVoice?
     private(set) var notice = ""
-    @ObservationIgnored private let synthesizer = AVSpeechSynthesizer()
-
-    override init() {
-        super.init()
-        synthesizer.delegate = self
-    }
+    @ObservationIgnored private var synthesizer = AVSpeechSynthesizer()
+    @ObservationIgnored private var started = false
+    @ObservationIgnored private var check: Task<Void, Never>?
 
     func speak(_ shared: String) {
         text = shared.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -34,12 +31,14 @@ final class SpeakModel: NSObject, AVSpeechSynthesizerDelegate {
         }
         guard !speaking else { return }
         notice = ""
+        synthesizer = AVSpeechSynthesizer()
+        synthesizer.delegate = self
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
             try AVAudioSession.sharedInstance().setActive(true)
         } catch {
-            notice = "The sound did not start. Try again."
-            return
+            // iOS sometimes refuses the sound of an extension. It can still speak with a session of its own.
+            synthesizer.usesApplicationAudioSession = false
         }
         let shared = SystemVoices.read(SystemVoices.root)
         let known = AVSpeechSynthesisVoice.speechVoices()
@@ -49,12 +48,23 @@ final class SpeakModel: NSObject, AVSpeechSynthesizerDelegate {
         utterance.voice = found
         utterance.rate = min(AVSpeechUtteranceDefaultSpeechRate * Float(shared?.speed ?? 1), AVSpeechUtteranceMaximumSpeechRate)
         speaking = true
+        started = false
         synthesizer.speak(utterance)
+        check?.cancel()
+        check = Task {
+            try? await Task.sleep(for: .seconds(8))
+            guard !Task.isCancelled, speaking, !started else { return }
+            synthesizer.delegate = nil
+            synthesizer.stopSpeaking(at: .immediate)
+            over()
+            notice = "The sound did not start. Try again."
+        }
     }
 
     func pause() { synthesizer.pauseSpeaking(at: .immediate) }
 
     func stop() {
+        check?.cancel()
         synthesizer.stopSpeaking(at: .immediate)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
@@ -64,6 +74,7 @@ final class SpeakModel: NSObject, AVSpeechSynthesizerDelegate {
         paused = false
     }
 
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) { Task { @MainActor in started = true } }
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { Task { @MainActor in over() } }
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { Task { @MainActor in over() } }
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didPause utterance: AVSpeechUtterance) { Task { @MainActor in paused = true } }

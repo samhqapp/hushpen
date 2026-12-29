@@ -214,6 +214,7 @@ targets:
       - Keyboard/KeyboardStyle.swift
       - Voices/SpeechText.swift
       - Voices/SpeechFeed.swift
+      - Speak/SharedText.swift
       # A simulator cannot always read the checkout on a removable drive.
       - path: ../android/app/src/main/assets/emoji.txt
         buildPhase: resources
