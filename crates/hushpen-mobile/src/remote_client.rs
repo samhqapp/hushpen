@@ -1,12 +1,12 @@
 use crate::cancels::{Cancels, Watch};
-use crate::clean_pieces::clean_pieces;
+use crate::clean_pieces::{clean_parts, clean_pieces};
 use crate::local_cleanup::piece_failure;
 use crate::system_llm::{check_edit, edit_max_tokens, edited, result, tuned};
-use crate::{CleanupOptions, CleanupResult, MobileError, Transcript, lock};
+use crate::{CleanupOptions, CleanupParts, CleanupResult, MobileError, Transcript, lock};
 use hushpen_core::catalog;
 use hushpen_core::cleanup::{guard, outcome::Outcome};
 use hushpen_core::idle::Idle;
-use hushpen_core::llm_prompt::{PromptFamily, Target, cleanup_prompt};
+use hushpen_core::llm_prompt::{PromptFamily, Target, Tuned, cleanup_prompt};
 use hushpen_engine::{
     EngineClient, EngineLog, JobOutcome, Link, LlmClient, LlmOutcome, LlmSpec, LlmWork, LoadSpec,
     RemoteSpec, Timing, TranscribeSpec,
@@ -385,27 +385,27 @@ impl RemoteClient {
         let tuned = tuned(&options, prompt)?;
         let watch = self.cleanups.watch();
         clean_pieces(&raw, &options, |piece| {
-            let rule = piece.to_owned();
-            let Some((file, family)) = model(false) else {
-                return Ok(result(rule, Outcome::Unavailable));
-            };
-            let work = LlmWork::Cleanup {
-                system: cleanup_prompt(Target::Local(family), &tuned, &[]).job_system(),
-                user: rule.clone(),
-                max_tokens: 512,
-            };
-            let done = self.llm(&id, file, family, work, watch);
-            Ok(match done {
-                _ if watch.cancelled() => result(rule, Outcome::Timeout),
-                Ok(LlmOutcome::Done(done)) => match guard::check(&rule, &done.text) {
-                    Ok(text) => result(text, Outcome::Used),
-                    Err(_) => result(rule, Outcome::GuardRejected),
-                },
-                Ok(LlmOutcome::Failed(failure)) => result(rule, piece_failure(&failure.code)),
-                Ok(LlmOutcome::Cancelled) => result(rule, Outcome::Timeout),
-                Err(_) => result(rule, Outcome::Unavailable),
-            })
+            Ok(self.clean_piece(&id, piece, &tuned, watch))
         })
+    }
+
+    /// Cleans selected text part by part, as [`crate::SystemCleanup::clean_parts`] does.
+    pub fn cleanup_parts(
+        &self,
+        id: String,
+        raw: String,
+        options: CleanupOptions,
+        prompt: String,
+        parts: Arc<dyn CleanupParts>,
+    ) -> Result<CleanupResult, MobileError> {
+        let tuned = tuned(&options, prompt)?;
+        let watch = self.cleanups.watch();
+        clean_parts(
+            &raw,
+            |piece| Ok(self.clean_piece(&id, piece, &tuned, watch)),
+            || watch.cancelled(),
+            parts.as_ref(),
+        )
     }
 
     /// Ends the cleanup that runs now, with the outcome `timeout`.
@@ -444,6 +444,29 @@ fn model(edits: bool) -> Option<(String, PromptFamily)> {
 }
 
 impl RemoteClient {
+    fn clean_piece(&self, id: &str, piece: &str, tuned: &Tuned, watch: Watch<'_>) -> CleanupResult {
+        let rule = piece.to_owned();
+        let Some((file, family)) = model(false) else {
+            return result(rule, Outcome::Unavailable);
+        };
+        let work = LlmWork::Cleanup {
+            system: cleanup_prompt(Target::Local(family), tuned, &[]).job_system(),
+            user: rule.clone(),
+            max_tokens: 512,
+        };
+        let done = self.llm(id, file, family, work, watch);
+        match done {
+            _ if watch.cancelled() => result(rule, Outcome::Timeout),
+            Ok(LlmOutcome::Done(done)) => match guard::check(&rule, &done.text) {
+                Ok(text) => result(text, Outcome::Used),
+                Err(_) => result(rule, Outcome::GuardRejected),
+            },
+            Ok(LlmOutcome::Failed(failure)) => result(rule, piece_failure(&failure.code)),
+            Ok(LlmOutcome::Cancelled) => result(rule, Outcome::Timeout),
+            Err(_) => result(rule, Outcome::Unavailable),
+        }
+    }
+
     fn update(
         &self,
         edit: impl FnOnce(&mut Vec<Saved>) -> Result<(), MobileError>,

@@ -1,7 +1,7 @@
 use crate::cancels::{Cancels, Watch};
-use crate::clean_pieces::clean_pieces;
+use crate::clean_pieces::{clean_parts, clean_pieces};
 use crate::system_llm::{check_edit, edit_max_tokens, edited, result, tuned};
-use crate::{CleanupOptions, CleanupResult, MobileError, Transcript};
+use crate::{CleanupOptions, CleanupParts, CleanupResult, MobileError, Transcript};
 use hushpen_core::cleanup::{guard, outcome::Outcome};
 use hushpen_core::endpoint::{self, Target};
 use hushpen_core::llm_prompt::{self, COMMAND_SYSTEM, cleanup_prompt};
@@ -141,7 +141,21 @@ pub fn online_cleanup(
     prompt: String,
     keep: Vec<String>,
 ) -> Result<CleanupResult, MobileError> {
-    cleanup(endpoint, raw, options, prompt, keep, CANCELS.watch())
+    cleanup(endpoint, raw, options, prompt, keep, CANCELS.watch(), None)
+}
+
+/// Cleans selected text part by part, as [`crate::SystemCleanup::clean_parts`] does.
+#[uniffi::export]
+pub fn online_cleanup_parts(
+    endpoint: OnlineEndpoint,
+    raw: String,
+    options: CleanupOptions,
+    prompt: String,
+    keep: Vec<String>,
+    parts: Arc<dyn CleanupParts>,
+) -> Result<CleanupResult, MobileError> {
+    let watch = CANCELS.watch();
+    cleanup(endpoint, raw, options, prompt, keep, watch, Some(parts))
 }
 
 /// Ends the online cleanup that runs now, with the outcome `timeout`.
@@ -157,12 +171,13 @@ fn cleanup(
     prompt: String,
     keep: Vec<String>,
     watch: Watch<'_>,
+    parts: Option<Arc<dyn CleanupParts>>,
 ) -> Result<CleanupResult, MobileError> {
     let tuned = tuned(&options, prompt)?;
     let system = cleanup_prompt(llm_prompt::Target::Endpoint, &tuned, &keep).system();
     // All pieces share one connection.
     let call = Arc::new(open(&endpoint, CHAT_TIMEOUT)?);
-    clean_pieces(&raw, &options, |piece| {
+    let model = |piece: &str| {
         let rule = piece.to_owned();
         let call = Arc::clone(&call);
         let tokens =
@@ -186,7 +201,11 @@ fn cleanup(
             }
             Err(error) => return Err(error),
         })
-    })
+    };
+    match parts {
+        Some(parts) => clean_parts(&raw, model, || watch.cancelled(), parts.as_ref()),
+        None => clean_pieces(&raw, &options, model),
+    }
 }
 
 /// Runs `call` on a thread of its own, because nothing can stop a request that waits for its
@@ -550,6 +569,7 @@ mod tests {
                 String::new(),
                 Vec::new(),
                 watch,
+                None,
             )
             .unwrap()
         };

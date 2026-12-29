@@ -29,6 +29,26 @@ pub(crate) fn auto_threads() -> usize {
     )
 }
 
+/// How many threads clean a text. Its app moves something on the screen meanwhile, and a thread that
+/// loses its core to that holds up the others. On four equal cores under a keyboard that Android
+/// drew without a graphics chip, one sentence took 21 s on two threads and more than 33 s on three.
+/// With nothing to draw it took 8.0 s and 7.7 s.
+pub(crate) fn cleanup_threads() -> usize {
+    beside_the_screen(
+        auto_threads(),
+        std::thread::available_parallelism().map_or(2, usize::from),
+    )
+}
+
+/// Two cores stay free for the screen, where that leaves two for the model. iOS has a graphics chip
+/// for both.
+fn beside_the_screen(threads: usize, cpus: usize) -> usize {
+    if cfg!(target_os = "ios") {
+        return threads;
+    }
+    threads.min(cpus.saturating_sub(2).max(2))
+}
+
 /// `speeds` are the ratings of the kernel, 1024 for the fastest core. `clocks` are the highest
 /// clock speeds.
 fn quickest(most: usize, mut speeds: Vec<usize>, clocks: &[usize]) -> usize {
@@ -89,6 +109,15 @@ mod tests {
         assert_eq!(phone(&[(4, 325, 1800), (3, 871, 2400), (1, 1024, 2900)]), 4);
         assert_eq!(phone(&[(8, 1024, 1800)]), 4);
         assert_eq!(quickest(3, vec![1024; 4], &[2000; 4]), 3);
+    }
+
+    #[test]
+    fn a_cleanup_leaves_two_cores_to_the_screen() {
+        assert_eq!(beside_the_screen(3, 4), 2);
+        assert_eq!(beside_the_screen(4, 5), 3);
+        assert_eq!(beside_the_screen(4, 8), 4);
+        assert_eq!(beside_the_screen(2, 2), 2);
+        assert_eq!(beside_the_screen(1, 8), 1);
     }
 
     #[test]

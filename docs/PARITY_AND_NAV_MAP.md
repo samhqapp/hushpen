@@ -867,7 +867,7 @@ describe the code of this branch.
 | Keyboard bar, listening | Tap the microphone | Cancel, clock, level or the live words, the check mark |
 | Keyboard bar, working | After the check mark | Loading the speech model, Transcribing, Cleaning up, Rewriting, Inserting |
 | Keyboard bar, cancelled | After Cancel | Restore the Cancelled Dictation |
-| Keyboard bar, cleaning selected text | Select text, then the Cleanup Preset tool | Cleaning up, Cancel. Then Cleaned up with Undo for 4 seconds, or why the text was kept. |
+| Keyboard bar, cleaning selected text | Select text, then the Cleanup Preset tool | Cleaning up, 2 of 5, Cancel. Each part takes its place when it is ready. Then Cleaned up with Undo for 4 seconds and how many parts stayed as they were, or why the text was kept. |
 | Keyboard bar, inserted | 4 seconds after a dictation | Undo |
 | Keyboard bar, message | 4 seconds after a problem, 12 seconds with a button | The message. Open Hushpen when a speech model, a cleanup model, a voice or the microphone is missing. |
 | Keys | Always | Letters, symbols, emoji, space, microphone, return. A tablet adds Tab, Caps Lock, Undo, Redo, Hide keyboard. |

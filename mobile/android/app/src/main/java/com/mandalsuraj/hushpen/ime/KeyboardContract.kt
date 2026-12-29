@@ -181,6 +181,13 @@ interface KeyboardEditor {
     fun selectedText(): String
     fun selectionOffsets(): Pair<Int, Int>
     fun replaceSelection(original: String, offsets: Pair<Int, Int>?, text: String): Boolean
+
+    /** The selected text [original] gets new words part by part, with [placePart] for each one and [endParts] at the end. */
+    fun beginParts(original: String)
+    fun placePart(part: String, text: String): PartPlace
+
+    /** Undo then brings back the whole text as it was. False when no part changed it. */
+    fun endParts(): Boolean
     fun paste(text: String): Boolean
     suspend fun pasteImage(file: File, mime: String): Boolean
 }

@@ -98,7 +98,7 @@ internal fun strip(state: KeyboardState, passing: Boolean, search: Boolean): Str
     state.cleaning -> Strip.Working
     state.phase == "cancelled" -> Strip.Cancelled
     state.phase in FlowPhases -> Strip.Working
-    state.retrySession != null && state.canDictate && state.notice != CLEANED -> Strip.Notice
+    state.retrySession != null && state.canDictate && !state.notice.startsWith(CLEANED) -> Strip.Notice
     passing && (state.phase == "failed" || barNotice(state.notice) != null) -> Strip.Notice
     passing && state.phase == "done" -> Strip.Inserted
     search -> Strip.Search
@@ -177,7 +177,7 @@ internal fun BoardBar(
                     }
                     Strip.Notice -> Centered {
                         BarText(barNotice(state.notice) ?: "Dictation failed", style.label, Modifier.rise(0).weight(1f, fill = false))
-                        if (state.notice == CLEANED) {
+                        if (state.notice.startsWith(CLEANED)) {
                             if (state.canUndo) RoundAction(board, "Undo", R.drawable.f7_arrow_uturn_left, Modifier.rise(1), board.actions.undo)
                         } else if (pageFor(state.notice) != null) {
                             RoundAction(board, "Open Hushpen", R.drawable.f7_arrow_up_right, Modifier.rise(1), board.actions.openApp)
@@ -490,7 +490,7 @@ private suspend fun AwaitPointerEventScope.trackVoice(board: Board, model: KeyMo
 }
 
 private fun workingName(state: KeyboardState) = when {
-    state.cleaning -> "Cleaning up"
+    state.cleaning -> if (state.parts > 1) "Cleaning up, ${state.part} of ${state.parts}" else "Cleaning up"
     state.phase == "transcribing" && state.voice == Voice.Loading -> "Loading the speech model"
     state.phase == "transcribing" -> "Transcribing"
     state.phase == "cleaning" && state.editing -> "Rewriting"
@@ -541,6 +541,13 @@ internal fun noticeMs(raw: String) = if (pageFor(raw) != null) 12_000L else PASS
 
 /** Selected text was cleaned up. The bar offers Undo beside it. */
 internal const val CLEANED = "Cleaned up."
+
+/** Some of the parts can have [kept] their words, after a failure or a cancel. */
+internal fun cleanedNotice(kept: Int, parts: Int) = when {
+    kept <= 0 -> CLEANED
+    kept == 1 -> "$CLEANED 1 of $parts parts stayed as it was."
+    else -> "$CLEANED $kept of $parts parts stayed as they were."
+}
 
 internal const val NO_MICROPHONE = "Allow the microphone in Hushpen first."
 

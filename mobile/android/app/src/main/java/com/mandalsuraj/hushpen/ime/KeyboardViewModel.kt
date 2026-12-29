@@ -11,6 +11,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mandalsuraj.hushpen.CleanStep
 import com.mandalsuraj.hushpen.BuildConfig
 import com.mandalsuraj.hushpen.PhoneRepository
 import com.mandalsuraj.hushpen.core.Dictation
@@ -37,6 +38,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -59,6 +61,9 @@ data class KeyboardState(
     val editing: Boolean = false,
     /** Selected text is being cleaned up. No dictation starts meanwhile. */
     val cleaning: Boolean = false,
+    /** The part that is being cleaned up, and how many there are. */
+    val part: Int = 0,
+    val parts: Int = 0,
     val speaking: Boolean = false,
     val canSpeak: Boolean = true,
     val voice: Voice = Voice.Cold,
@@ -229,7 +234,7 @@ class KeyboardViewModel(
         }
         insert = null
         wanted = false
-        cancelCleaning()
+        stopCleaning()
         endGifs()
         warmer.clear()
         deadline?.cancel()
@@ -376,28 +381,24 @@ class KeyboardViewModel(
         if (editor?.selectedText().isNullOrEmpty()) notice("Select text to edit by voice.") else toggle()
     }
 
-    /** Cleans up the selected text and puts the result in its place. The microphone stays off. */
+    /** Cleans up the selected text and puts each part in its place as soon as it is finished. The microphone stays off. */
     fun cleanSelection() {
         if (!inputOpen || tidy != null || state.value.phase in BusyPhases) return
         val text = editor?.selectedText().orEmpty()
         if (text.isBlank()) return notice("Select text to clean up.")
         if (text.length > LONGEST_SELECTION) return notice("Select less text. The limit is 20,000 characters.")
-        val offsets = editor?.selectionOffsets()
         warmer.clear()
-        mutableState.value = state.value.copy(cleaning = true, notice = "")
+        mutableState.value = state.value.copy(cleaning = true, part = 0, parts = 0, notice = "")
+        cleaned = 0
         tidy = viewModelScope.launch {
             val result = try {
-                val cleaned = repository.cleanSelection(text)
-                closing?.join()
-                when {
-                    cleaned == text -> "Nothing to clean up."
-                    editor?.replaceSelection(text, offsets, cleaned) == true -> CLEANED
-                    else -> SELECTION_CHANGED
-                }
+                cleanParts(text)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                error.message?.removePrefix("detail=") ?: "The cleanup failed, so the text was kept."
+                val changed = editor?.endParts() == true
+                if (changed) cleanedNotice(state.value.parts - cleaned, state.value.parts)
+                else error.message?.removePrefix("detail=") ?: "The cleanup failed, so the text was kept."
             }
             tidy = null
             mutableState.value = state.value.copy(cleaning = false)
@@ -406,9 +407,59 @@ class KeyboardViewModel(
         }
     }
 
-    /** The text stays as it is. */
+    /** How many parts of the running cleanup are through, without those that kept their words after a failure. */
+    private var cleaned = 0
+
+    /** Returns what the bar says at the end. */
+    private suspend fun cleanParts(text: String): String {
+        val target = editor ?: return SELECTION_CHANGED
+        val offsets = target.selectionOffsets()
+        target.beginParts(text)
+        val whole = StringBuilder()
+        var place = PartPlace.Done
+        var problem: String? = null
+        // Stop collecting immediately when the field changes. This also cancels the native call.
+        repository.cleanSelection(text).firstOrNull { step ->
+            closing?.join()
+            if (editor !== target) {
+                place = PartPlace.Changed
+                return@firstOrNull true
+            }
+            when (step) {
+                is CleanStep.Parts -> mutableState.value = state.value.copy(part = 1, parts = step.count)
+                is CleanStep.Part -> {
+                    whole.append(step.text)
+                    if (place == PartPlace.Done) place = target.placePart(step.original, step.text)
+                    if (place == PartPlace.Changed) return@firstOrNull true
+                    if (!step.kept) cleaned++
+                    mutableState.value = state.value.run { copy(part = (part + 1).coerceAtMost(parts)) }
+                }
+                is CleanStep.End -> problem = step.problem
+            }
+            false
+        }
+        closing?.join()
+        val parts = state.value.parts
+        val changed = target.endParts()
+        return when {
+            changed -> cleanedNotice(parts - cleaned, parts)
+            place == PartPlace.Changed -> SELECTION_CHANGED
+            whole.toString() == text -> problem ?: "Nothing to clean up."
+            // This field did not take the parts one by one.
+            editor?.replaceSelection(text, offsets, whole.toString()) == true -> cleanedNotice(parts - cleaned, parts)
+            else -> SELECTION_CHANGED
+        }
+    }
+
+    /** The finished parts stay, and Undo still brings back the whole text. */
     fun cancelCleaning() {
-        val running = tidy ?: return
+        if (!stopCleaning()) return
+        if (editor?.endParts() == true) notice(cleanedNotice(state.value.parts - cleaned, state.value.parts))
+    }
+
+    /** False when nothing was being cleaned up. */
+    private fun stopCleaning(): Boolean {
+        val running = tidy ?: return false
         tidy = null
         running.cancel()
         mutableState.value = state.value.copy(cleaning = false)
@@ -416,6 +467,7 @@ class KeyboardViewModel(
             running.join()
             if (inputOpen && wanted && tidy == null) warm()
         }
+        return true
     }
 
     fun readAloud() {
