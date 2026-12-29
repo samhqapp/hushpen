@@ -49,6 +49,7 @@
 .pg.doc .swatches div { padding: 74px 12px 12px; border-radius: 12px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .08); font: 500 14px/1.35 var(--text); }
 .pg.doc .swatches span { display: block; font-weight: 400; }
 .pg.doc .pg-links { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 56px 0 0; color: var(--ink3); font: 400 14px/1.5 var(--text); }
-.pg.doc .pg-links a { color: inherit; }
+.pg.doc .pg-links a { padding: 4px 0; color: inherit; }
+@media (max-width: 720px) { .pg.doc .pg-links { gap: 0 22px; } .pg.doc .pg-links a { padding: 11px 0; } }
 .pg.doc .pg-links a:hover { color: var(--acc); }
 .pg.doc .pg-foot { margin: 14px 0 0; color: var(--ink3); font: 400 14px/1.5 var(--text); }

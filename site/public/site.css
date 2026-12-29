@@ -484,3 +484,28 @@ main > .sec:last-child { margin-bottom: 32px; }
 #devices .dv-l .r { stroke: var(--c); } #devices .dv-l circle { fill: var(--c); } #devices .sw { --accent: var(--c); } #devices .dv-d .on > span .ic { color: var(--c); }
 #picks .over { width: fit-content; margin: 0 0 12px -2px; padding: 4px 11px; border-radius: 99px; font-weight: 500; background: color-mix(in srgb, var(--c) 13%, transparent); color: var(--c-ink); }
 #model-list .mx td:last-child { color: var(--c-ink); font-weight: 560; font-variant-numeric: tabular-nums; }
+
+/* ---------- Corners inside corners. Next to a corner: outer radius minus the gap. A wider gap: from half the outer radius back to the part's own radius. ---------- */
+.card .next { border-radius: 12px; } .card :is(.ba.out, .row) { border-radius: 13px; } .row > .next { border-radius: 8px; }
+.vo-b { border-radius: 10px; } .panel .hg > div, .hg > div { border-radius: 18px; }
+.dv-me { border-radius: 21px; } .dv-w .dv-me > span { border-radius: 13px; } .dv-d li { border-radius: 17px; } .dv-d li > span { border-radius: 11px; }
+@media (max-width: 760px) {
+  .panel .seg { border-radius: 13px; } .panel .seg button { border-radius: 9px; } a.plat > b { border-radius: 12px; } .nd { border-radius: 12px; }
+  .hg > div { border-radius: 13px; } .dv-me { border-radius: 14px; } .dv-w .dv-me > span { border-radius: 11px; } .dv-d li { border-radius: 13px; } .dv-d li > span { border-radius: 9px; }
+}
+
+/* ---------- An answer opens out of its question ---------- */
+.fold { interpolate-size: allow-keywords; }
+.fold::details-content { height: 0; overflow: clip; transition: height .24s var(--ease), content-visibility .24s allow-discrete; } .fold[open]::details-content { height: auto; }
+/* The copy icon and the check change places through a short blur */
+.cmd-i .ic { transition: opacity .16s, filter .16s; } .cmd-i .ic + .ic, .cmd.done .cmd-i .ic { filter: blur(3px); } .cmd.done .cmd-i .ic + .ic { filter: none; }
+@media (prefers-reduced-motion: reduce) { .fold::details-content { transition: none; } }
+
+/* ---------- Easy to hit: the space around small links and buttons takes the click too, and nothing looks bigger ---------- */
+.f-by { padding-block: 6px; } .meta a { padding-block: 5px; margin-block: -5px; }
+@media (max-width: 760px) {
+  .brand, .f-by { min-height: 44px; align-items: center; } .f-by { display: inline-flex; } .f-col a { padding-block: 10px; } .more { padding-block: 10px; margin-block: 6px -10px; }
+  .dls a, .meta a { display: inline-block; padding-block: 11px; margin-block: -11px; }
+  .rng { height: 44px; margin-block: -8px; }
+  :is(.btn-s, .next, .seg button, th button) { position: relative; } :is(.btn-s, .next, .seg button, th button)::after { content: ""; position: absolute; inset: -4px 0; }
+}

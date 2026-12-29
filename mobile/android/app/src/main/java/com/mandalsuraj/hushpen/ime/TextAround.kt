@@ -28,7 +28,8 @@ internal class TextAround {
     val settled get() = passed.isEmpty()
 
     /** The cursor may already be somewhere else than the field said when it started. */
-    private var old = false
+    var old = false
+        private set
 
     /** [whole] when the text goes to the edge of the field, so there is no more to ask for. */
     private class Side(val text: String, val whole: Boolean) {
@@ -42,12 +43,18 @@ internal class TextAround {
 
     private fun Side?.known(reach: Int) = this?.takeIf { it.whole || it.text.length >= reach }?.text
 
-    /** The app's answer to a question for [ASK] characters, asked when [change] was [since]. */
-    fun learnBefore(answer: CharSequence?, since: Int) {
+    /**
+     * The app's answer to a question for [ASK] characters, asked when [change] was [since]. [chosen] is the length of
+     * the text the app said is selected at the same time, so an old place can become the selection it really is.
+     */
+    fun learnBefore(answer: CharSequence?, since: Int, chosen: Int = 0) {
         if (since != change) return
-        // All the text before the cursor is as long as its place.
+        // All the text before the cursor is as long as its place, and a selection goes on from there.
         // shortcut: with ASK characters or more before it an old place stays until the app's next report, ask the app for the place when Undo fails there
-        if (old && start >= 0 && !selected && answer != null && answer.length < ASK) open(answer.length, answer.length)
+        if (old && start >= 0 && answer != null && answer.length < ASK) {
+            if (chosen > 0) open(answer.length, answer.length + chosen)
+            else if (!selected) open(answer.length, answer.length)
+        }
         left = side(answer)
     }
 
