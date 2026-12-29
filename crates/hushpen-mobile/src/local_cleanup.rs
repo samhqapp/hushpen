@@ -360,6 +360,7 @@ impl LocalCleanup {
         }
         if outcome.is_none() {
             job.cancel();
+            hushpen_core::pace::skip();
         }
         if self.holders.load(Ordering::Acquire) == 0 {
             self.unload();

@@ -13,6 +13,14 @@
   Hugging Face first, and Hushpen shows the steps.
 - **Word suggestions on the Android keyboard.** Up to three words from the
   phone's spell checker show over the keys. Turn them off in Keyboard Settings.
+- **Clean up selected text on the iPhone.** Select text and tap the new cleanup
+  button on the Hushpen keyboard. The cleaned text takes the place of the old
+  one, and Undo brings the old one back. It takes up to 20,000 characters, needs
+  a cleanup model, does not use the microphone, and works while Text Cleanup is
+  off.
+- **Hushpen voices in every iPhone and iPad app.** Turn on Speak Selection in iOS
+  Settings, under Accessibility and Read & Speak, choose a Hushpen voice there,
+  and tap Speak over any selected text. Hushpen is in the Share sheet, too.
 - **More of Hushpen on the iPhone.** A custom dictionary, cleanup presets, your
   own server, pairing with a computer by its code, history export, and editing
   selected text by voice.
@@ -90,8 +98,7 @@
   calendar shows your streak, and the trends cover 30 days.
 - **Search in Settings.** On Android and iPhone, a field at the top finds each
   setting by its name.
-- **More speech models on Android.** Whisper Base, Small, and Large v3 Turbo,
-  Parakeet TDT CTC 110M, Parakeet v3, Cohere Transcribe 2 Nano, and Nemotron
+- **More speech models on Android.** Whisper Base and Small, Parakeet TDT CTC 110M, Parakeet v3, Cohere Transcribe 2 Nano, and Nemotron
   Unified. Cohere Transcribe 2 Nano is the suggested model.
 
 ### Improved
@@ -154,6 +161,11 @@
 
 ### Fixed
 
+- A dictation of some minutes finishes on an iPhone while you use another app.
+  With a slow speech model the recording goes to Notes and becomes text there.
+- Downloads on iPhone and iPad go on while you use another app and show how far
+  they are.
+- A double tap on a word right after a dictation selects it on iPhone and iPad.
 - AI cleanup works on long dictations on phones. A text over about 1500
   characters did not fit the cleanup model and got only the basic rules.
 - Every key vibrates on Android phones. On Android 13 and later that includes

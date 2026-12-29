@@ -4,6 +4,8 @@ import Foundation
 /// a file without it must still be read, or it would be set aside as damaged.
 struct PhoneSettings: Codable, Equatable {
     var speechModel = ""
+    /// The speech model the person used is no longer offered, and no other one is ready yet.
+    var speechRetired: Bool?
     var cleanup = false
     var cleanupModel: String?
     /// The cleanup preset in use. Nil is General.
@@ -30,14 +32,6 @@ struct Preset: Codable, Equatable, Identifiable {
 }
 
 extension PhoneSettings {
-    /// The same choices without the computer and the server, for sound that must not leave the phone.
-    var onThisPhone: PhoneSettings {
-        var here = self
-        here.server = nil
-        here.computer = nil
-        return here
-    }
-
     /// The built-in presets with their changed prompts, then the person's own.
     func presets(builtIns: [Preset]) -> [Preset] {
         builtIns.map { Preset(id: $0.id, name: $0.name, prompt: prompts?[$0.id] ?? $0.prompt) } + (ownPresets ?? [])

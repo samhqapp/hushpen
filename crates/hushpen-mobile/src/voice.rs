@@ -1,11 +1,9 @@
 use crate::cancels::{Cancels, Watch};
 use crate::downloads::{self, Downloads};
 use crate::{DownloadProgress, MobileError, lock};
-use hushpen_audio::voice_clip::Clip;
 use hushpen_core::catalog::{self, ModelEntry, ModelKind};
 use hushpen_core::endpoint::key_is_valid;
 use hushpen_core::error::MODEL_ACCESS_NEEDED;
-use hushpen_core::neutts::Reference;
 use hushpen_core::tts_protocol::TtsEngine;
 use hushpen_core::{kokoro, language, neutts, phonon};
 use hushpen_engine::{
@@ -17,9 +15,9 @@ use hushpen_store::voices::{Library, VoiceEntry};
 use hushpen_tts::backend::Backend;
 use hushpen_tts::server::ServerConfig;
 use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
 const PIECE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -54,16 +52,8 @@ pub struct VoiceChoice {
     pub language: String,
 }
 
-/// A recording that a voice can be made from. Its file is 24 kHz; the speech engine takes only
-/// 16 kHz, so the app transcribes a copy at that rate.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct VoiceClip {
-    pub duration_ms: u64,
-    /// The speech was longer than a voice needs, so only its start is kept.
-    pub cut: bool,
-}
-
-/// A voice that the person made from a recording. It is only on this phone.
+/// A voice that the person made from a recording with an earlier version. It is only on this
+/// phone. New voices are made on a computer.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ClonedVoice {
     /// Also the id in [`Speaker::voices`] of NeuTTS and the voice for [`Speaker::speak`].
@@ -74,13 +64,6 @@ pub struct ClonedVoice {
     /// The recording it was made from, a WAV file.
     pub clip_path: String,
     pub duration_ms: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct NewVoice {
-    pub voice: ClonedVoice,
-    /// What could be better about the recording, in words for the person. The voice works anyway.
-    pub warning: Option<String>,
 }
 
 #[uniffi::export(with_foreign)]
@@ -141,29 +124,20 @@ impl Speaker {
             .collect()
     }
 
-    /// The parts of a voice model that only some people need, such as the one that makes voices
-    /// and the Japanese dictionary. They download and delete like a model.
+    /// The parts of a voice model that only some people need, such as the Japanese dictionary.
+    /// They download and delete like a model. The phone apps make no voices, so the part for that
+    /// shows only where it is downloaded already.
     pub fn extras(&self, model_id: String) -> Vec<VoiceModel> {
         catalog::embedded()
             .voice_extras
             .iter()
             .filter(|entry| entry.voice_folder() == model_id)
+            .filter(|entry| entry.id != neutts::ENCODER_ID || self.ready(entry))
             .map(|entry| self.model(entry))
             .collect()
     }
 
-    /// What must be downloaded before a voice can be made from a recording: NeuTTS, its voice
-    /// encoder, or nothing.
-    pub fn missing_for_cloning(&self) -> Vec<VoiceModel> {
-        [neutts::MODEL_ID, neutts::ENCODER_ID]
-            .into_iter()
-            .filter_map(|id| entry(id).ok())
-            .filter(|entry| !self.ready(entry))
-            .map(|entry| self.model(entry))
-            .collect()
-    }
-
-    /// The languages a recording can be in, by code and English name.
+    /// The languages of the voices a person made, by code and English name.
     pub fn voice_languages(&self) -> Vec<VoiceChoice> {
         neutts::LANGUAGES
             .iter()
@@ -175,78 +149,7 @@ impl Speaker {
             .collect()
     }
 
-    /// Reads a take of the microphone or an audio file, removes the quiet around the speech, and
-    /// writes at most 8 s of it to `clip_path` as a WAV file. The error is for the person.
-    pub fn make_clip(
-        &self,
-        source_path: String,
-        clip_path: String,
-    ) -> Result<VoiceClip, MobileError> {
-        let (source, dest) = (Path::new(&source_path), Path::new(&clip_path));
-        if !source.is_absolute() || !dest.is_absolute() {
-            return Err(MobileError::invalid("the paths must be absolute"));
-        }
-        let clip = Clip::read(source).map_err(MobileError::failed)?;
-        clip.write(dest).map_err(MobileError::failed)?;
-        Ok(VoiceClip {
-            duration_ms: clip.duration_ms(),
-            cut: clip.cut,
-        })
-    }
-
-    /// Makes a voice from a clip of [`Speaker::make_clip`]. `transcript` is every word in it and
-    /// `language` a code of [`Speaker::voice_languages`]. It takes a few seconds, and everything
-    /// stays on the phone. The error is for the person.
-    pub fn make_voice(
-        &self,
-        name: String,
-        transcript: String,
-        language: String,
-        clip_path: String,
-    ) -> Result<NewVoice, MobileError> {
-        let reference = Reference::new(&transcript, &language).map_err(MobileError::invalid)?;
-        let library = self.library();
-        library
-            .check_name(&name, None)
-            .map_err(|problem| MobileError::invalid(problem.text()))?;
-        if let Some(missing) = self.missing_for_cloning().first() {
-            return Err(MobileError::failed(format!(
-                "Download {} first.",
-                missing.name
-            )));
-        }
-        let clip = Clip::read(Path::new(&clip_path)).map_err(MobileError::failed)?;
-        let _speaking = self
-            .speaking
-            .try_lock()
-            .map_err(|_| MobileError::failed("Stop reading aloud first."))?;
-        // The model loads again for this, and a phone has no room for two.
-        self.unload();
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |time| u64::try_from(time.as_millis()).unwrap_or(0));
-        let draft = library
-            .begin(&name, reference, clip.duration_ms(), now)
-            .map_err(MobileError::failed)?;
-        clip.write(&draft.folder().join(neutts::CLIP_FILE))
-            .map_err(MobileError::failed)?;
-        let dir = self.data.join("models/tts").join(neutts::MODEL_ID);
-        let warnings = hushpen_tts::neutts::make_voice(
-            &hushpen_tts::runtime::neutts_path(),
-            &dir,
-            &dir.join(neutts::ENCODER_FILE),
-            draft.folder(),
-            crate::threads::auto_threads(),
-        )
-        .map_err(MobileError::failed)?;
-        let voice = draft.finish().map_err(MobileError::failed)?;
-        Ok(NewVoice {
-            voice: self.cloned(voice),
-            warning: neutts::warning(warnings).map(str::to_owned),
-        })
-    }
-
-    /// The voices the person made, oldest first.
+    /// The voices the person made with an earlier version, oldest first.
     pub fn cloned_voices(&self) -> Vec<ClonedVoice> {
         let voices = self.library().list().into_iter();
         voices.map(|voice| self.cloned(voice)).collect()
@@ -907,31 +810,12 @@ mod tests {
         let data = folder.path().to_string_lossy().into_owned();
         let speaker = Speaker::new(data).unwrap();
         let model = || neutts::MODEL_ID.to_owned();
-        let missing: Vec<_> = speaker.missing_for_cloning();
-        assert_eq!(missing.len(), 2);
-        assert!(missing.iter().all(|part| part.gated && !part.ready));
         let refused = speaker.download(model(), None, None).unwrap_err();
         assert!(refused.to_string().starts_with(MODEL_ACCESS_NEEDED));
 
-        let take = folder.path().join("take.wav");
-        let tone: Vec<f32> = (0..24_000 * 3)
-            .map(|n| 0.3 * (n as f32 * 0.06).sin())
-            .collect();
-        hushpen_audio::write_wav(&take, 24_000, &tone).unwrap();
-        let path = |path: &Path| path.to_string_lossy().into_owned();
-        let clip = folder.path().join("clip.wav");
-        let made = speaker.make_clip(path(&take), path(&clip)).unwrap();
-        assert!((2_900..=3_000).contains(&made.duration_ms) && !made.cut);
-        let make =
-            |words: &str| speaker.make_voice("Me".into(), words.into(), "en".into(), path(&clip));
-        assert!(make(" ").unwrap_err().to_string().contains("words"));
-        let refused = make("Hello there.").unwrap_err();
-        assert_eq!(refused.to_string(), "Download NeuTTS Mini 1 first.");
-        assert!(speaker.cloned_voices().is_empty());
-
-        let reference = Reference::new("Hello there.", "en").unwrap();
+        let reference = neutts::Reference::new("Hello there.", "en").unwrap();
         let draft = speaker.library().begin("Me", reference, 3_000, 1).unwrap();
-        std::fs::copy(&clip, draft.folder().join(neutts::CLIP_FILE)).unwrap();
+        std::fs::write(draft.folder().join(neutts::CLIP_FILE), b"c").unwrap();
         std::fs::write(draft.folder().join(neutts::VOICE_FILE), b"v").unwrap();
         let id = draft.finish().unwrap().id;
         let voices = speaker.voices(model());

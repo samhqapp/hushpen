@@ -89,36 +89,37 @@ Sources: [Wispr Flow](https://wisprflow.ai/pricing), [Aqua Voice](https://aquavo
 | Dictate into other apps | ✅ | ✅ | 🟠 X11 only | ✅ Hushpen keyboard | 🟠 Hushpen keyboard, the app opens to record |
 | Speech models on the device, offline | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Words show while you talk ¹ | ✅ typed into the app | 🟠 in the dictation bar | 🟠 in the dictation bar | 🟠 in the keyboard bar | ❌ |
-| Edit selected text by voice | ✅ | ✅ | 🟠 X11 only | ✅ | ✅ |
+| Edit selected text by voice ² | ✅ | ✅ | 🟠 X11 only | 🟠 needs another model | 🟠 needs another model |
 | Own words and spoken snippets | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Transcribe audio files | ✅ | ✅ | ✅ | 🟠 shared from another app | ❌ |
 | **Text cleanup** | | | | | |
 | Rules: fillers, capitals, spoken punctuation | ✅ | ✅ | ✅ | ✅ | ✅ |
-| AI cleanup on the device ² | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Clean up text you select in another app | ✅ | ✅ | 🟠 X11 only | ✅ | ❌ |
+| AI cleanup on the device ³ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Clean up text you select in another app ³ | ✅ | ✅ | 🟠 X11 only | ✅ | 🟠 Hushpen keyboard, the app opens to clean up |
 | **Read aloud** | | | | | |
 | Phonon 31M voices, English | ✅ | ✅ | ✅ | ✅ | ✅ |
-| NeuTTS Mini 1 voices, 9 languages ³ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| NeuTTS Mini 1 voices, 9 languages ⁴ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Kokoro 82M voices, English | ✅ | ✅ | ✅ | ✅ | ❌ |
-| Read text you select in another app | ✅ | ✅ | 🟠 X11 only | ✅ | ❌ |
-| Voice for the whole system | ❌ | ❌ | ❌ | ✅ | ❌ |
+| Read text you select in another app | ✅ | ✅ | 🟠 X11 only | ✅ | ✅ Speak in the text menu, or the Share sheet |
+| Voice for the whole system | ❌ | ❌ | ❌ | ✅ | ✅ |
 | Make a voice from a recording | ✅ | ✅ | ✅ | ❌ | ❌ |
 | **Notes, meetings, history** | | | | | |
 | Voice notes and meetings | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Record the other side of a call | 🟠 macOS 14.6 or later | ✅ | 🟠 PipeWire or PulseAudio | ❌ | ❌ |
 | Labels for each speaker | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Search and export history | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Encrypted sync of notes and history ⁴ | ✅ | ✅ | ✅ | 🟠 when you tap Sync | 🟠 when you tap Sync |
+| Encrypted sync of notes and history ⁵ | ✅ | ✅ | ✅ | 🟠 when you tap Sync | 🟠 when you tap Sync |
 | **Devices** | | | | | |
 | Use the models of a paired Linux computer | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Lend its models to other devices | ❌ | ❌ | ✅ separate host program | ❌ | ❌ |
-| Run speech models on the GPU | ✅ Metal | ❌ | 🟠 x64 only, with Vulkan | ❌ | ✅ Metal |
+| Run speech models on the GPU | ✅ Metal | ❌ | 🟠 x64 only, with Vulkan | ❌ | 🟠 Metal, while the app is open in front |
 | Update inside the app | ✅ | 🟠 setup version only | 🟠 AppImage only | ❌ | ❌ |
 
-1. On a computer, only with the Nemotron Labs Unified ASR speech model.
-2. A phone needs enough memory for a cleanup model. A paired computer can do it instead.
-3. The maker asks you to accept its terms on Hugging Face before you download it.
-4. It needs a paired Linux computer to pass the notes along. That device cannot read them.
+1. On Windows and Linux, only with the Nemotron Labs Unified ASR speech model. On a Mac, that model types words as you talk, and the others type each finished part. On Android, only with a speech model on the phone.
+2. S1-mini, the cleanup model for phones, cannot follow an instruction. An iPhone or iPad needs Apple Intelligence, a paired computer or an online model. An Android phone needs a paired computer or an online model to edit in other apps. Its built-in model works only while Hushpen is on the screen.
+3. A phone needs enough memory for a cleanup model. A paired computer can do it instead.
+4. The maker asks you to accept its terms on Hugging Face before you download it.
+5. It needs a paired Linux computer to pass the notes along. That device cannot read them.
 
 Windows is an x64 preview. The iPhone and iPad app is not in the App Store yet. You can [build it](mobile/README.md).
 
@@ -186,7 +187,7 @@ Download the file ending in `-windows-x64-setup.exe` from the [latest release](h
 
 ## Phones
 
-The [latest release](https://github.com/samhqapp/hushpen/releases/latest) includes an Android APK. Both Android and iOS have voice keyboards. The Android app can also dictate with a paired computer's model. See the [phone build guide](mobile/README.md) for setup and limits.
+The [latest release](https://github.com/samhqapp/hushpen/releases/latest) includes an Android APK. Both Android and iOS have voice keyboards. Both apps can also dictate with a paired computer's model. See the [phone build guide](mobile/README.md) for setup and limits.
 
 ## Screenshots
 

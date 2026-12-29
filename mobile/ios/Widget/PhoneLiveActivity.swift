@@ -73,7 +73,8 @@ private enum PhaseText {
         switch (kind, state.phase) {
         case (.ready, _): "Tap the microphone in the keyboard to dictate."
         case (.note, _), (.meeting, _): state.phase == "paused" ? "Nothing is recorded now." : "Recording on this device."
-        case (_, "transcribing"), (_, "cleaning"): "Hushpen is turning your speech into text."
+        case (_, "transcribing"): "Hushpen is turning your speech into text."
+        case (_, "cleaning"): "Hushpen is cleaning up your text."
         default: "Tap the check mark in the keyboard to insert."
         }
     }

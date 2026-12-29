@@ -14,8 +14,9 @@ settings:
     SWIFT_VERSION: '6.0'
     SWIFT_STRICT_CONCURRENCY: complete
     TARGETED_DEVICE_FAMILY: '1,2'
-    MARKETING_VERSION: 2.5.0
-    CURRENT_PROJECT_VERSION: 9
+    # generate.sh reads it from Cargo.toml.
+    MARKETING_VERSION: ${HUSHPEN_VERSION}
+    CURRENT_PROJECT_VERSION: 10
     CODE_SIGN_STYLE: Automatic
     ENABLE_USER_SCRIPT_SANDBOXING: YES
   configs:
@@ -54,7 +55,8 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: com.mandalsuraj.hushpen.dictate
             CFBundleURLSchemes: [hushpen]
-        NSMicrophoneUsageDescription: Hushpen records your speech on this device to turn it into text, or to make a voice for Read Aloud when you clone one.
+        NSMicrophoneUsageDescription: Hushpen records your speech on this device to turn it into text.
+        BGTaskSchedulerPermittedIdentifiers: [com.mandalsuraj.hushpen.download.*]
         NSSupportsLiveActivities: true
         UIBackgroundModes: [audio]
         NSLocalNetworkUsageDescription: Hushpen connects to the computer or server that you pair or enter in Settings.
@@ -77,6 +79,10 @@ targets:
       - target: HushpenKeyboard
         embed: true
       - target: HushpenActivity
+        embed: true
+      - target: HushpenVoices
+        embed: true
+      - target: HushpenSpeak
         embed: true
   HushpenActivity:
     type: app-extension
@@ -126,6 +132,79 @@ targets:
       path: Generated/Keyboard.entitlements
       properties:
         com.apple.security.application-groups: [group.com.mandalsuraj.hushpen]
+  # Hushpen's voices in Settings > Accessibility, for Speak Selection, Speak Screen, VoiceOver and other apps.
+  HushpenVoices:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Voices
+      - path: Shared/SystemVoices.swift
+      - path: Shared/PrivacyInfo.xcprivacy
+        buildPhase: resources
+      - path: ${HUSHPEN_MOBILE_CORE}/bindings/swift/HushpenCore.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mandalsuraj.hushpen.voices
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        OTHER_LDFLAGS: ['$(inherited)', '-lc++', '-lz', '-framework', Accelerate, '-framework', Metal, '-framework', MetalKit, '-framework', Security, '-framework', SystemConfiguration]
+    info:
+      path: Generated/Voices-Info.plist
+      properties:
+        CFBundleDisplayName: Hushpen
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.AudioUnit
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SystemVoiceFactory
+          NSExtensionAttributes:
+            AudioComponents:
+              - type: ausp
+                subtype: hush
+                manufacturer: Smhq
+                name: 'Hushpen: Hushpen'
+                description: Hushpen
+                version: 1
+                sandboxSafe: true
+                tags: [Speech Synthesizer]
+    entitlements:
+      path: Generated/Voices.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.mandalsuraj.hushpen]
+    dependencies:
+      - framework: ${HUSHPEN_MOBILE_CORE}/ios/HushpenCore.xcframework
+        embed: false
+  # Speak with Hushpen in the Share sheet.
+  HushpenSpeak:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Speak
+      - path: Shared/SystemVoices.swift
+      - path: Shared/PrivacyInfo.xcprivacy
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mandalsuraj.hushpen.speak
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+    info:
+      path: Generated/Speak-Info.plist
+      properties:
+        CFBundleDisplayName: Speak with Hushpen
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.ui-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SpeakController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+    entitlements:
+      path: Generated/Speak.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.mandalsuraj.hushpen]
   HushpenTests:
     type: bundle.unit-test
     platform: iOS
@@ -134,6 +213,9 @@ targets:
       - Tests
       - Keyboard/GifSearch.swift
       - Keyboard/KeyboardStyle.swift
+      - Voices/SpeechText.swift
+      - Voices/SpeechFeed.swift
+      - Speak/SharedText.swift
       # A simulator cannot always read the checkout on a removable drive.
       - path: ../android/app/src/main/assets/emoji.txt
         buildPhase: resources

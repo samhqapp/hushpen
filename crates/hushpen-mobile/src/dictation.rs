@@ -198,7 +198,7 @@ impl Dictation {
         }
         let mut config = dictation::Config::with_max_minutes(max_minutes);
         // Only the Android keyboard can retry in the same field. iOS closes the flow
-        // on failure and deletes the temporary recording immediately.
+        // on failure and moves the recording to the notes.
         if cfg!(target_os = "android") {
             config.retry_transcription = true;
             config.failed_ms = dictation::RECOVER_MS;

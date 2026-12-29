@@ -4,7 +4,7 @@ import UIKit
 
 /// What the bar above the keys says about a dictation. `idle` shows the words and tools.
 enum KeyboardPill: Equatable {
-    case idle, starting, listening, transcribing, inserted
+    case idle, starting, listening, transcribing, cleaning, inserted
     case pasteFailed(copied: Bool)
     case notice(String)
 }
@@ -83,7 +83,7 @@ final class KeyboardModel {
     var gifsAllowed = false
     var canUndoEdit = false
     var canRedoEdit = false
-    /// The field has selected text, so Edit by voice shows.
+    /// The field has selected text, so Clean up and Edit by voice show.
     var hasSelection = false
     /// The microphone level, 0...1, while the app listens.
     var level = 0.0
@@ -245,6 +245,7 @@ final class KeyboardModel {
     func retry() { controller?.retry() }
     func startInPlace(orOpen open: @escaping (URL) -> Void) { controller?.startInPlace(orOpen: open) }
     func editByVoice(orOpen open: @escaping (URL) -> Void) { controller?.editByVoice(open: open) }
+    func cleanSelection(orOpen open: @escaping (URL) -> Void) { controller?.cleanSelection(open: open) }
     func copy() { controller?.copyRescuedText() }
     func dismiss() { controller?.dismissFailure() }
     func undoEdit() { controller?.undoEdit() }

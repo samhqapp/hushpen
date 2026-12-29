@@ -19,6 +19,8 @@ final class PhoneAppModel {
         defer { loading = false }
         do { runtime = try PhoneRuntime(repository: await PhoneRepository.open()) }
         catch { notice = phoneError(error) }
+        // Not awaited: the app does not wait for it to show its first page.
+        Task { await ReadAloudModel.shared.shareVoicesOnce() }
     }
 }
 
@@ -40,7 +42,9 @@ final class PhoneRuntime {
         history = HistoryModel(repository: repository)
         dictation = try DictationModel(repository: repository, store: FlowSessionStore())
         notes = try NotesModel(repository: repository)
+        notes.keepLeft(in: DictationModel.recordings)
         notes.dictating = { [dictation] in dictation.busy }
+        dictation.rescue = { [notes] in notes.keep(recording: $0) }
         dictation.kept = { [history, notes] text in
             notes.keep(dictation: text)
             Task { await history.refresh() }

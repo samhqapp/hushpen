@@ -1,5 +1,6 @@
 #pragma once
 #include "ggml-cpu.h"
+#include "hushpen-pace.h"
 
 // The CPU backend outlives the Rust cancellation flag borrowed for this graph.
 static bool hushpen_compute(ggml_backend_sched_t sched, ggml_cgraph * graph,
@@ -13,6 +14,7 @@ static bool hushpen_compute(ggml_backend_sched_t sched, ggml_cgraph * graph,
             break;
         }
     }
+    hushpen_pace();
     const auto status = ggml_backend_sched_graph_compute(sched, graph);
     if (cpu) {
         ggml_backend_cpu_set_abort_callback(cpu, nullptr, nullptr);

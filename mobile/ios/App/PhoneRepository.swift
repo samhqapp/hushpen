@@ -31,7 +31,8 @@ final class PhoneRepository: @unchecked Sendable {
     let data: URL
     /// The settings could not be read at this start. The file was kept under another name, and the defaults are in use.
     let settingsDamaged: Bool
-    /// The chosen speech model is no longer offered, and this start moved the choice.
+    /// The chosen speech model is no longer offered. True at the start that moved the choice, and at each later one
+    /// until a speech model is ready.
     let speechMoved: Bool
     private let settingsURL: URL
     private var settings: PhoneSettings
@@ -39,6 +40,8 @@ final class PhoneRepository: @unchecked Sendable {
     private let speech = NSLock()
     // Read on the main actor without waiting for a potentially long engine operation.
     private var preparedModel: String?
+    /// The recording that becomes text while the person still speaks, and the engine's job for it.
+    private var live: (wav: URL, job: UInt64?)?
     var speechPrepared: Bool {
         lock.withLock { preparedModel == settings.speechModel && settings.computer?.speech == nil && settings.server?.speech == nil }
     }
@@ -71,8 +74,14 @@ final class PhoneRepository: @unchecked Sendable {
         try privateData.setResourceValues(values)
         catalog = try ModelRepository.withMemory(data: data.path, physicalMemoryBytes: physicalMemory)
         let speechModel = catalog.usableSpeech(current: settings.speechModel)
-        speechMoved = speechModel != settings.speechModel
+        let speechReady = settings.computer?.speech != nil || settings.server?.speech != nil
+            || catalog.models().contains { $0.id == speechModel && $0.status == .ready }
+        let moved = speechModel != settings.speechModel
+        speechMoved = moved || settings.speechRetired == true && !speechReady
+        let retired: Bool? = speechMoved && !speechReady ? true : nil
+        let changed = moved || settings.speechRetired != retired
         settings.speechModel = speechModel
+        settings.speechRetired = retired
         let cleanupModels = catalog.models().filter { $0.kind == .cleanup }
         let savedCleanup = settings.cleanupModel
         settings.cleanupModel = cleanupModels.contains { $0.id == savedCleanup }
@@ -92,7 +101,7 @@ final class PhoneRepository: @unchecked Sendable {
         builtInPresets = cleanupProfiles().map { Preset(id: $0.key, name: $0.label, prompt: $0.prompt) }
         editSystem = SystemCleanup(system: editNative)
         // A choice that could not be saved moves again at the next start.
-        if speechMoved { try? save(settings) }
+        if changed { try? save(settings) }
     }
 
     /// Dictation text is private. A dictation can finish while the phone is locked (the app keeps recording in the
@@ -114,10 +123,8 @@ final class PhoneRepository: @unchecked Sendable {
     static func open() async throws -> PhoneRepository {
         try await Task.detached {
             let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-            // Recordings that are left when iOS ends the app.
-            for left in [FileManager.default.temporaryDirectory.appendingPathComponent("dictation", isDirectory: true), VoiceDraft.root] where FileManager.default.fileExists(atPath: left.path) {
-                try FileManager.default.removeItem(at: left)
-            }
+            // Earlier versions made voices, and an ended app could leave the recording for one here.
+            try? FileManager.default.removeItem(at: FileManager.default.temporaryDirectory.appendingPathComponent("voice", isDirectory: true))
             let repository = try PhoneRepository(data: base.appendingPathComponent("hushpen", isDirectory: true))
             #if DEBUG
             if let source = ProcessInfo.processInfo.environment["HUSHPEN_TEST_MODEL"] {
@@ -235,13 +242,12 @@ final class PhoneRepository: @unchecked Sendable {
     /// Whether a dictation can become text. It looks at sizes and saved checks only, so it can run just before a recording.
     var speechReady: Bool { speechElsewhere || speechHere }
 
-    /// Whether the phone itself has the speech model. The recording of a voice must not leave it.
-    var speechHere: Bool { catalog.models().contains { $0.id == selectedModel && $0.status == .ready } }
+    /// Whether the phone itself has the speech model.
+    private var speechHere: Bool { catalog.models().contains { $0.id == selectedModel && $0.status == .ready } }
 
     /// Turns a recording into text where the person chose: on a paired computer, on their server, or here.
-    /// With `onlyHere` it stays on the phone whatever they chose.
-    private func heard(_ wav: URL, keepLoaded: Bool, onlyHere: Bool = false) throws -> Transcript {
-        let chosen = onlyHere ? choices.onThisPhone : choices
+    private func heard(_ wav: URL, keepLoaded: Bool) throws -> Transcript {
+        let chosen = choices
         // A computer is asked for a model by name, also on a phone that has none itself.
         let model = !chosen.speechModel.isEmpty ? chosen.speechModel
             : catalog.models().first { $0.kind == .speech && $0.recommended }?.id ?? ""
@@ -261,6 +267,7 @@ final class PhoneRepository: @unchecked Sendable {
                 }
             }
             try Task.checkCancellation()
+            if let text = try finishLive(wav) { return text }
             try engine.load(modelId: model)
             try Task.checkCancellation()
             return try engine.transcribeWith(wavPath: wav.path, language: nil, prompt: prompt)
@@ -307,14 +314,15 @@ final class PhoneRepository: @unchecked Sendable {
         }.value
     }
 
-    func download(id: String, progress: DownloadProgress?) async throws {
+    /// False when the person stopped it.
+    func download(id: String, progress: DownloadProgress?) async throws -> Bool {
         try await Task.detached { [self] in
-            if try catalog.download(id: id, progress: progress) {
-                if catalog.models().contains(where: { $0.id == id && $0.kind == .speech }) {
-                    let next = try catalog.selectionAfterDownload(current: selectedModel, downloaded: id)
-                    if next != selectedModel { try select(id: next) }
-                }
+            guard try catalog.download(id: id, progress: progress) else { return false }
+            if catalog.models().contains(where: { $0.id == id && $0.kind == .speech }) {
+                let next = try catalog.selectionAfterDownload(current: selectedModel, downloaded: id)
+                if next != selectedModel { try select(id: next) }
             }
+            return true
         }.value
     }
 
@@ -370,19 +378,55 @@ final class PhoneRepository: @unchecked Sendable {
 
     /// Loads the speech model while the person still speaks, so the text comes sooner. `transcribe` waits for this and
     /// then loads again: free when it worked, and the place that reports the error when it did not.
-    func prepareSpeech() async {
+    /// It also starts on the text of `wav`, which is still being recorded, so little is left to do at the end.
+    func prepareSpeech(for wav: URL?) async {
         guard !speechElsewhere else { return }
+        // The app can go to the background more than once during a dictation.
+        lock.withLock { if live?.wav != wav { live = wav.map { ($0, nil) } } }
         await Task.detached { [self] in
             speech.withLock {
+                // The dictation ended before its turn came, or its text is on the way already.
+                if let wav, lock.withLock({ live?.wav != wav || live?.job != nil }) { return }
                 let id = selectedModel
                 lock.withLock { preparedModel = nil }
                 do {
                     try engine.load(modelId: id)
                     lock.withLock { preparedModel = id }
+                    guard let wav else { return }
+                    let prompt = words.prompt(modelId: id)
+                    try lock.withLock {
+                        guard live?.wav == wav else { return }
+                        live?.job = try engine.startLive(wavPath: wav.path, language: nil, prompt: prompt, partial: Unshown())
+                    }
                 }
                 catch { Logger(subsystem: "com.mandalsuraj.hushpen", category: "Dictation").error("Speech model did not load early: \(error.localizedDescription, privacy: .public)") }
             }
         }.value
+    }
+
+    /// The keyboard shows no text before the end.
+    private final class Unshown: LivePartial { func text(text: String) {} }
+
+    /// The rest of a text that was started while the person spoke. Nil when there is none, or when it failed early
+    /// enough to read the whole recording again.
+    private func finishLive(_ wav: URL) throws -> Transcript? {
+        guard let job = lock.withLock({ live?.wav == wav ? live?.job : nil }) else { return nil }
+        defer { lock.withLock { if live?.wav == wav { live = nil } } }
+        let start = ContinuousClock.now
+        do { return try engine.finishLive(job: job) } catch {
+            try Task.checkCancellation()
+            guard ContinuousClock.now - start < .seconds(20) else { throw error }
+            Logger(subsystem: "com.mandalsuraj.hushpen", category: "Dictation").error("The text starts again: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
+    /// Stops the work on a dictation that ended.
+    func cancelSpeech() {
+        lock.withLock {
+            live = nil
+            engine.cancel()
+        }
     }
 
     /// One part of a longer recording. The model stays loaded for the next one, until `releaseSpeech`.
@@ -403,9 +447,9 @@ final class PhoneRepository: @unchecked Sendable {
         Task.detached { [self] in speech.withLock { try? unloadSpeech() } }
     }
 
-    func transcribe(wav: URL, onlyHere: Bool = false) async throws -> Transcript {
+    func transcribe(wav: URL) async throws -> Transcript {
         try Task.checkCancellation()
-        let task = Task.detached { [self] in try heard(wav, keepLoaded: false, onlyHere: onlyHere) }
+        let task = Task.detached { [self] in try heard(wav, keepLoaded: false) }
         return try await withTaskCancellationHandler {
             try await task.value
         } onCancel: { [engine, remote] in
@@ -449,6 +493,58 @@ final class PhoneRepository: @unchecked Sendable {
             result.text = words.apply(text: result.text)
             return result
         }.value
+    }
+
+    /// The words of a dictation without a model.
+    func ruleText(_ text: String) -> String {
+        let options = CleanupOptions(rules: true, spokenPunctuation: true, profile: "general")
+        return words.apply(text: (try? cleanTextWith(raw: text, system: nil, options: options).text) ?? text)
+    }
+
+    /// Whether something here can clean up selected text: a model on the phone, the paired computer or the server.
+    var canClean: Bool {
+        choices.computer?.cleanup != nil || choices.server?.cleanup != nil || localCleanup.ready() || editNative.available()
+    }
+
+    /// Cleans up text the person selected, also while Text Cleanup is off. Typed words like "period" stay words. Text
+    /// that no model cleaned is an error, so the person never takes a small correction for the whole.
+    func clean(selection: String) async throws -> String {
+        try await withTaskCancellationHandler {
+            try await Task.detached { [self] in
+                var chosen = choices
+                if let id = KeyboardSetting.defaults?.string(forKey: KeyboardSetting.presetKey),
+                   chosen.presets(builtIns: builtInPresets).contains(where: { $0.id == id }) {
+                    chosen.preset = id
+                }
+                let plan = chosen.plan(builtIns: builtInPresets)
+                let options = CleanupOptions(rules: true, spokenPunctuation: false, profile: plan.profile, selectedText: true)
+                let done: CleanupResult
+                if let computer = chosen.computer?.cleanup {
+                    done = try remote.cleanup(id: computer, raw: selection, options: options, prompt: plan.prompt)
+                } else if let server = chosen.server, let name = server.cleanup {
+                    let endpoint = OnlineEndpoint(baseUrl: server.url, apiKey: server.key, model: name)
+                    done = try onlineCleanup(endpoint: endpoint, raw: selection, options: options, prompt: plan.prompt, keep: words.cleanupWords())
+                } else {
+                    editSystem.setLocal(local: localCleanup)
+                    done = try cleanTextPrompted(raw: selection, system: editSystem, options: options, prompt: plan.prompt)
+                }
+                switch done.outcome {
+                case "used": return words.apply(text: done.text)
+                // The same text back means that there was nothing to clean up.
+                case "off": return selection
+                case "guard_rejected": throw MobileError.Failed(detail: "The cleanup changed too much, so your text was kept.")
+                case "timeout": throw MobileError.Failed(detail: "The cleanup took too long, so your text was kept.")
+                case "unavailable" where chosen.computer?.cleanup != nil: throw MobileError.Failed(detail: "Your computer did not answer, so your text was kept.")
+                case "unavailable" where chosen.server?.cleanup != nil: throw MobileError.Failed(detail: "Your server did not answer, so your text was kept.")
+                case "unavailable": throw MobileError.Failed(detail: "The cleanup model had too little memory. Close other apps and try again.")
+                default: throw MobileError.Failed(detail: "The cleanup failed, so your text was kept.")
+                }
+            }.value
+        } onCancel: { [localCleanup, remote] in
+            localCleanup.cancel()
+            remote.cancelCleanup()
+            cancelOnlineCleanup()
+        }
     }
 
     func setCleanup(_ enabled: Bool) throws {
