@@ -1,5 +1,6 @@
 package com.mandalsuraj.hushpen.screens
 
+import android.content.Intent
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -8,8 +9,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mandalsuraj.hushpen.BuildConfig
 import com.mandalsuraj.hushpen.R
@@ -47,6 +50,7 @@ fun SettingsScreen(model: SettingsViewModel, onboarding: OnboardingViewModel, ac
     // No name until the model is on the phone, and nothing at all while the list loads.
     val current = speech.firstOrNull { it.id == selected && it.status == ModelStatus.READY }?.name ?: "None".takeIf { speech.isNotEmpty() }
     val device = deviceKind()
+    val context = LocalContext.current
     val keyboardReady = setup.keyboardEnabled && setup.keyboardSelected
     val offered = models.any { it.kind == ModelKind.CLEANUP }
     val cleanupNote = when {
@@ -100,6 +104,7 @@ fun SettingsScreen(model: SettingsViewModel, onboarding: OnboardingViewModel, ac
         if (works) setupRows()
         section("About", "Hushpen is licensed under AGPL-3.0-or-later.") {
             link("Open-Source Licenses", icon = R.drawable.f7_doc_text, onClick = onLicenses)
+            link("Privacy Policy", words = "data", icon = R.drawable.f7_checkmark_shield) { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, PRIVACY.toUri())) } }
             reading("Version", BuildConfig.VERSION_NAME, icon = R.drawable.f7_info_circle)
         }
         advanced {
@@ -118,6 +123,8 @@ fun SettingsScreen(model: SettingsViewModel, onboarding: OnboardingViewModel, ac
         onConfirm = { model.updateHistory { it.copy(keepDays = days) } }, onClose = { shorter = null },
     )
 }
+
+private const val PRIVACY = "https://hushpen.samhq.app/privacy"
 
 private fun keepLabel(days: Int) = when (days) {
     0 -> "Forever"
