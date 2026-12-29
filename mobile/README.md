@@ -70,7 +70,8 @@ to the executable. It checks catalog, dictation, callbacks, and detector setup.
 ## Android app
 
 `mobile/android` builds the Android app and input method. Install JDK 17 and
-Android SDK 36. The minimum is Android 10 (API 29). Build the core first, then:
+Android SDK 36. The minimum is Android 10 (API 29). Set `HUSHPEN_ROOT` to the
+directory for build output, then build the core and run these commands.
 
 ```sh
 export ANDROID_HOME=/path/to/Android/sdk

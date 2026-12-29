@@ -212,13 +212,13 @@ workspace tests, dependency checks, and all four program version checks.
 ## Linux checks and release test install
 
 Run Linux clippy and changed-crate tests in `hushpen-val:noble` on a Linux test
-host (`<host>`). Keep a reusable checkout under `<data-root>/repo` and reuse
+host. Set `HUSHPEN_TEST_HOST` to its SSH alias. Keep a reusable checkout under `<data-root>/repo` and reuse
 `target/linux-arm64` and `cache/{cargo,rustup,tmp}` under the same data root.
 
-Before a major or minor release is complete, run:
+Before a major or minor release is complete, substitute the remote checkout path and run:
 
 ```sh
-ssh <host> 'cd <data-root>/repo && bash packaging/linux/install-on-test-host.sh'
+ssh "$HUSHPEN_TEST_HOST" 'cd /path/to/data/repo && bash packaging/linux/install-on-test-host.sh'
 ```
 
 The host needs the read-only key `~/.ssh/samhq-telemetry-rs_deploy` and GitHub's
@@ -245,12 +245,13 @@ and connects through `ssh -L` to that port instead, so the server needs only
 SSH open. The device row then says "Through SSH".
 
 The real-host test covers add, re-add, a health probe, a restart after the
-ssh child is killed, and one speech job through the tunnel:
+ssh child is killed, and one speech job through the tunnel. Set `HUSHPEN_TEST_KEY`
+to the path of the scratch key for this test.
 
 ```sh
-HUSHPEN_SSH_TEST_HOST=<host> \
+HUSHPEN_SSH_TEST_HOST="$HUSHPEN_TEST_HOST" \
 HUSHPEN_SSH_TEST_BUNDLES=/Applications/Hushpen.app/Contents/Resources/host \
-HUSHPEN_SSH_TEST_KEY=<scratch key file> HUSHPEN_SSH_TEST_MODEL=ggml-base-q5_1.bin \
+HUSHPEN_SSH_TEST_KEY="$HUSHPEN_TEST_KEY" HUSHPEN_SSH_TEST_MODEL=ggml-base-q5_1.bin \
 cargo test -p hushpen-app --lib ssh_setup_pairs_a_real_host -- --ignored --nocapture
 ```
 `specs/decisions.md` D-02 names the retained setup.

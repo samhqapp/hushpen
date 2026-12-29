@@ -72,8 +72,8 @@ identity, so its privacy grants survive rebuilds.
 
 ## Mac live typing
 
-Run `zsh harness/mac-test-app.sh --live` to rebuild `Hushpen Live Test.app` in
-`$HUSHPEN_LIVE_TEST_DIR` (under the local workspace data folder). The bundle keeps the
+From the checkout root, run `zsh harness/mac-test-app.sh --live` to rebuild `Hushpen Live Test.app` in
+`tmp/livetest` in the checkout. The bundle keeps the
 `app.hushpen.livetest` ID and uses Hushpen's file-backed Developer ID signing identity. It puts
 its settings, models, and hook socket in `livetest/data`.
 
@@ -82,7 +82,7 @@ from the signed bundle with the focus guard:
 
 ```sh
 zsh harness/mac-live-focus.zsh app.hushpen.livetest \
-  open -gj -n -W -a "$HUSHPEN_LIVE_TEST_DIR/Hushpen Live Test.app" \
+  open -gj -n -W -a "$PWD/tmp/livetest/Hushpen Live Test.app" \
   --args --live-test-check-accessibility
 /usr/bin/log show --last 1m --style compact --predicate 'eventMessage BEGINSWITH "HUSHPEN_LIVE_TEST "'
 ```
