@@ -2213,18 +2213,15 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
                 cx.run_until_parked();
             }
         }
-        Scene::About => click(cx, handle, "sidebar.about"),
-        Scene::AboutBottom => {
+        Scene::About | Scene::AboutBottom | Scene::AboutChecked | Scene::FocusButton => {
+            click(cx, handle, "sidebar.settings");
             click(cx, handle, "sidebar.about");
-            scroll_by(cx, handle, -5_000.0);
-        }
-        Scene::AboutChecked => {
-            click(cx, handle, "sidebar.about");
-            click(cx, handle, "about.checkForUpdates");
-        }
-        Scene::FocusButton => {
-            click(cx, handle, "sidebar.about");
-            tab_to(cx, handle, "about.checkForUpdates");
+            match scene {
+                Scene::AboutBottom => scroll_by(cx, handle, -5_000.0),
+                Scene::AboutChecked => click(cx, handle, "about.checkForUpdates"),
+                Scene::FocusButton => tab_to(cx, handle, "about.checkForUpdates"),
+                _ => {}
+            }
         }
         Scene::FocusSwitch => {
             click(cx, handle, "sidebar.settings");

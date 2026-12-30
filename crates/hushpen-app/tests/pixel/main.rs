@@ -413,8 +413,12 @@ fn tall_scenes() -> Vec<Scene> {
 }
 
 fn check_tall_scenes(appearance: Appearance) {
+    check_tall(appearance, tall_scenes());
+}
+
+fn check_tall(appearance: Appearance, scenes: Vec<Scene>) {
     let mut failures = Vec::new();
-    for scene in tall_scenes() {
+    for scene in scenes {
         let shot = scenes::capture_at(scene, appearance, TALL);
         let name = format!("{}-tall-{}", scene.name(), appearance.key());
         assert_eq!(shot.image.dimensions(), (1880, 1800), "{name}");
@@ -488,10 +492,31 @@ fn devices_and_their_sheets_match_their_approved_baselines() {
 }
 
 #[test]
+fn home_history_and_about_match_their_approved_baselines() {
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        check_scenes(
+            &[Scene::Home, Scene::HomeEmpty, Scene::History, Scene::About],
+            appearance,
+        );
+        check_tall(appearance, vec![Scene::Home]);
+    }
+}
+
+#[test]
 fn speech_models_match_their_approved_baselines() {
-    let scenes = [Scene::Models, Scene::ModelsBottom, Scene::ModelsDetails];
+    let scenes = [
+        Scene::Models,
+        Scene::ModelsBottom,
+        Scene::ModelsDetails,
+        Scene::ModelsSearch,
+        Scene::ModelsNoMatch,
+        Scene::ModelsCleanupReady,
+        Scene::ModelsAccess,
+        Scene::ModelsDevice,
+    ];
     for appearance in [Appearance::Light, Appearance::Dark] {
         check_scenes(&scenes, appearance);
+        check_tall(appearance, vec![Scene::Models]);
     }
 }
 
