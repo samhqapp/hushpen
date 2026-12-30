@@ -95,7 +95,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
 
-/** The rounding of the card of a dictation or a note. */
+/** The rounding of the card of a dictation, and of a row 4 inside a card of 24. */
 internal val EntryShape = RoundedCornerShape(20.dp)
 
 /**
@@ -204,9 +204,7 @@ internal fun HistoryCard(
     ) {
         Text(entry.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
         Row(Modifier.fillMaxWidth().padding(top = 19.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(timeLabel(context, entry.createdMs), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            Spacer(Modifier.width(8.dp))
-            Box(Modifier.weight(1f)) { FirstThatFits(listOf(entry.facts(took = true), entry.facts(took = false), wordCount(entry.words)), MaterialTheme.typography.bodySmall, ios.secondary) }
+            EntryFacts(entry, Modifier.weight(1f))
             Spacer(Modifier.width(12.dp))
             if (selecting) {
                 Icon(painterResource(if (chosen) R.drawable.f7_checkmark_circle_fill else R.drawable.f7_circle), contentDescription = null, tint = if (chosen) ios.tint else ios.tertiary, modifier = Modifier.size(20.dp))
@@ -217,11 +215,20 @@ internal fun HistoryCard(
     }
 }
 
+/** When it was, and as many of its numbers as have room beside that. */
+@Composable
+internal fun EntryFacts(entry: HistoryItem, modifier: Modifier = Modifier) = Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+    val small = MaterialTheme.typography.bodySmall
+    Text(timeLabel(LocalContext.current, entry.createdMs), style = small, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    Spacer(Modifier.width(8.dp))
+    Box(Modifier.weight(1f)) { FirstThatFits(listOf(entry.facts(took = true), entry.facts(took = false), wordCount(entry.words)), small, LocalIos.current.secondary) }
+}
+
 private fun HistoryItem.facts(took: Boolean) = listOfNotNull("Speaking time ${spokenLabel(spokenMs)}", "Processing time ${tookLabel(tookMs)}".takeIf { took && tookMs > 0 }, wordCount(words)).joinToString(" \u00B7 ")
 
-/** Share, Copy and Delete within reach of the thumb, for one dictation, for all the chosen ones, or for a note. A note without words yet is only [deletable]. */
+/** Share, Copy and Delete within reach of the thumb, for one dictation or for all the chosen ones. */
 @Composable
-internal fun RowScope.TextActions(enabled: Boolean, text: () -> String, question: String, message: String, deletable: Boolean = enabled, onDelete: () -> Unit) {
+private fun RowScope.TextActions(enabled: Boolean, text: () -> String, question: String, message: String, onDelete: () -> Unit) {
     val context = LocalContext.current
     val copied = rememberFlash()
     val anchor = remember { Anchor() }
@@ -232,7 +239,7 @@ internal fun RowScope.TextActions(enabled: Boolean, text: () -> String, question
         copy(context, text())
         copied.show()
     }
-    GlassButton(R.drawable.f7_trash, "Delete", Modifier.anchor(anchor), tint = LocalIos.current.red, enabled = deletable, size = ActionSize, iconSize = 24.dp) { asking = true }
+    GlassButton(R.drawable.f7_trash, "Delete", Modifier.anchor(anchor), tint = LocalIos.current.red, enabled = enabled, size = ActionSize, iconSize = 24.dp) { asking = true }
     IosConfirm(asking, anchor, question, message, "Delete", onDelete) { asking = false }
 }
 

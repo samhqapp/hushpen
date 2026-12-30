@@ -13,8 +13,6 @@ struct SettingsScreen: View {
     @AppStorage(KeyboardSetting.suggestionsKey, store: KeyboardSetting.defaults) private var suggestions = true
     @AppStorage(KeyboardSetting.correctionKey, store: KeyboardSetting.defaults) private var correction = true
     @AppStorage(KeyboardSetting.gifsKey, store: KeyboardSetting.defaults) private var gifs = false
-    @AppStorage(NotesModel.findNotesKey) private var findNotes = true
-    @AppStorage(NotesModel.speakerLabelsKey) private var speakerLabels = true
     @AppStorage("typingSpeed") private var typingSpeed = 40
     @AppStorage("keepHistoryDays") private var keepDays = 0
     @AppStorage(KeyboardSetting.leftHandedKey, store: KeyboardSetting.defaults) private var leftHanded = false
@@ -180,25 +178,6 @@ struct SettingsScreen: View {
                 .accessibilityIdentifier("settings.readAloud")
                 .containerValue(\.words, "Read Aloud voice text")
         }
-        Section {
-            Toggle(isOn: $findNotes) { RowTitle(title: "Save Spoken Notes", symbol: "note.text") }
-                .accessibilityIdentifier("settings.findNotes")
-                .containerValue(\.words, "Save Spoken Notes find dictations automatic")
-            if runtime.notes.speakersReady {
-                Toggle(isOn: $speakerLabels) { RowTitle(title: "Speaker labels", symbol: "person.2") }
-                    .accessibilityIdentifier("settings.speakers")
-                    .containerValue(\.words, "Speaker labels meeting")
-            } else {
-                NavigationLink(value: Route.models) { Reading(title: "Speaker labels", symbol: "person.2", value: "Download") }
-                    .accessibilityIdentifier("settings.speakers")
-                    .containerValue(\.words, "Speaker labels meeting")
-            }
-        } header: {
-            Text("Notes")
-        } footer: {
-            Text("Save Spoken Notes also saves a dictation in Notes when it starts with words like \u{201C}note to self\u{201D} or \u{201C}remind me to\u{201D}. Speaker labels show who said what in a meeting.")
-        }
-        .containerValue(\.words, "Notes")
         Section {
             Picker(selection: Binding(get: { keepDays }, set: { days in
                 // A shorter time deletes at once, so it asks first.

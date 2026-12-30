@@ -609,23 +609,6 @@ extension PhoneRepository {
                 ))
             }
         }
-        let store = try NoteStore(data: data)
-        var meeting = Note(kind: .meeting, createdAt: now.addingTimeInterval(-7_200), state: .done)
-        meeting.title = "Beta release"
-        meeting.seconds = 1_284
-        meeting.names = [0: "Ravi"]
-        meeting.parts = [
-            .init(start: 0, end: 21, speaker: 0, text: "Let us start with the beta. The build is ready, and the last two crashes are fixed."),
-            .init(start: 21, end: 40, speaker: 1, text: "Good. I would like one more day to test it on the old phones before we send it out."),
-            .init(start: 40, end: 66, speaker: 0, text: "Then we ship on Thursday. I will write the checklist today and share it with everyone."),
-        ]
-        var idea = Note(kind: .note, createdAt: now.addingTimeInterval(-93_600), state: .done)
-        idea.seconds = 18
-        idea.parts = [.init(start: 0, end: 18, text: "Start the talk with the train story. Then show the two charts side by side and ask which one people trust.")]
-        for var note in [meeting, idea, Note(text: "Call the dentist on Monday morning and ask about the invoice.", createdAt: now.addingTimeInterval(-1_200))] {
-            note.hasAudio = false
-            try store.save(note)
-        }
     }
 }
 #endif

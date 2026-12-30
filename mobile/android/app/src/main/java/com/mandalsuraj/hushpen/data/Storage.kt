@@ -23,7 +23,7 @@ class StorageScanner(private val filesDir: File, private val cacheDir: File, pri
         voices.listFiles()?.filter(File::isDirectory)?.forEach { add(folder("voice:${it.name}", "voice", voiceNames[it.name] ?: it.name, it)) }
         add(folder(SpeakersId, "model", "Speaker labels", speakers))
         add(folder(HistoryId, "history", "Dictation history", history))
-        add(StorageItem(NotesId, "audio", "Recordings of notes", notes.sumOf(File::length), notes.maxOfOrNull(File::lastModified) ?: 0))
+        add(StorageItem(NotesId, "audio", "Older recordings", notes.sumOf(File::length), notes.maxOfOrNull(File::lastModified) ?: 0))
         recordings.flatMap { it.listFiles().orEmpty().toList() }.plus(testClip).filter(File::isFile).forEach {
             add(StorageItem("audio:${it.parentFile?.name}/${it.name}", "audio", it.name, it.length(), it.lastModified()))
         }

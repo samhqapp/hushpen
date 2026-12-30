@@ -19,6 +19,7 @@ import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
@@ -38,6 +40,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -78,7 +81,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -139,14 +141,13 @@ class Empty(val icon: Int, val title: String, val text: String, val action: Pair
 
 /**
  * One page: groups under a large title that moves into the bar when it scrolls away.
- * With a line [above] the title it is the app's first page: it has no bar. With a [subtitle] the title is always small and in the bar.
+ * With a [subtitle] the title is always small and in the bar.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ListScreen(
     title: String,
     onBack: (() -> Unit)? = null,
-    above: String? = null,
     subtitle: String? = null,
     search: Search? = null,
     empty: Empty? = null,
@@ -157,7 +158,7 @@ fun ListScreen(
     val band = rememberOverscrollEffect()
     val usual = LocalBringIntoViewSpec.current
     val list = remember(scroll, band) { PageList(scroll, scroll.interactionSource, band as? BandEffect, { scroll.value }) { if (it) scroll.animateScrollTo(0) else scroll.scrollTo(0) } }
-    Page(title, above, subtitle, onBack, null, actions, search, empty, list) { padding, head ->
+    Page(title, subtitle, onBack, null, actions, search, empty, list) { padding, head ->
         // The gap under the last group is a part of the page's end.
         val room = Modifier.padding(top = padding.calculateTopPadding(), bottom = (padding.calculateBottomPadding() - GroupGap).coerceAtLeast(0.dp))
         Column(Modifier.fillMaxSize().imePadding().verticalScroll(scroll, band, flingBehavior = appleFling()).then(room)) {
@@ -186,13 +187,55 @@ fun LazyListScreen(
             if (it) state.animateScrollToItem(0) else state.scrollToItem(0)
         }
     }
-    Page(title, null, null, onBack, leading, actions, search, empty, list) { padding, head ->
+    Page(title, null, onBack, leading, actions, search, empty, list) { padding, head ->
         LazyColumn(Modifier.fillMaxSize().imePadding(), state, padding, flingBehavior = appleFling(), overscrollEffect = band) {
             item(key = "title") { head() }
             content()
         }
     }
 }
+
+/**
+ * The app's first page: a list that starts at its end, as in Messages, so its [content] goes from the last row up. The large title, the
+ * page's own buttons and what is on [top] stay over it. What grows there takes its room from the older rows, and the last one keeps its place.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun EndListScreen(title: String, state: LazyListState, actions: @Composable RowScope.() -> Unit, top: @Composable () -> Unit, content: LazyListScope.() -> Unit) {
+    val frame = LocalPageFrame.current
+    val cover = LocalTabCover.current
+    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + frame.bottom
+    val scroll = rememberScrollState()
+    val below = remember { mutableStateOf(0.dp) }
+    val density = LocalDensity.current
+    val clear = remember(density, bottom) { with(density) { ClearOfBars({ EdgeDepth.toPx() }) { (bottom + BarGap).toPx() } } }
+    LaunchedEffect(cover, state) { snapshotFlow { cover.again }.drop(1).collect { launch { state.animateScrollToItem(0) } } }
+    BoxWithConstraints(Modifier.fillMaxSize().background(LocalIos.current.page).statusBarsPadding().padding(top = frame.top)) {
+        // A line of text as wide as a tablet is hard to read.
+        val side = maxOf(CardSide, (maxWidth - EndListWidth) / 2)
+        val most = maxHeight * .6f
+        Column(Modifier.fillMaxSize()) {
+            // A tablet has its tabs in the middle of the bar, so the title goes under it.
+            val barred = frame.capsule > 0.dp
+            if (barred) Row(Modifier.fillMaxWidth().padding(horizontal = frame.side).padding(bottom = BarGap).height(BarRow), Arrangement.spacedBy(8.dp, Alignment.End), content = actions)
+            Row(Modifier.fillMaxWidth().padding(start = side + 4.dp, end = side, top = 4.5.dp, bottom = 12.dp).heightIn(min = 46.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                Text(title, style = MaterialTheme.typography.displaySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).semantics { heading() })
+                if (!barred) actions()
+            }
+            // On a small screen with large text it scrolls by itself, so the list always has some room.
+            Box(Modifier.heightIn(max = most).edgeFade(scroll).verticalScroll(scroll, flingBehavior = appleFling()).padding(horizontal = side)) { top() }
+            CompositionLocalProvider(LocalBringIntoViewSpec provides clear) {
+                LazyColumn(
+                    Modifier.weight(1f).fillMaxWidth().edgeFade(state, end = bottom, reversed = true).deafWhereHidden(below, bottom), state,
+                    PaddingValues(start = side, end = side, top = 12.dp, bottom = bottom + 20.dp), reverseLayout = true, verticalArrangement = Arrangement.Bottom, flingBehavior = appleFling(),
+                    content = content,
+                )
+            }
+        }
+    }
+}
+
+private val EndListWidth = 720.dp
 
 /** What a page's bar needs to know of the list under it. [offset] is how far the list went from its top, in pixels. [toTop] can move there or be there at once. */
 private class PageList(val scroll: ScrollableState, val drags: InteractionSource, val band: BandEffect?, val offset: () -> Int, val toTop: suspend (moves: Boolean) -> Unit)
@@ -243,7 +286,6 @@ private fun BackButton(onBack: () -> Unit) = GlassButton(R.drawable.f7_chevron_l
 @Composable
 private fun Page(
     title: String,
-    above: String?,
     subtitle: String?,
     onBack: (() -> Unit)?,
     leading: (@Composable () -> Unit)?,
@@ -256,12 +298,11 @@ private fun Page(
     val frame = LocalPageFrame.current
     val density = LocalDensity.current
     val bar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + frame.top
-    // The first page of the app has no bar, as on the iPhone: its title is at the top. A tablet has its tabs there.
-    val row = if (above != null && frame.capsule == 0.dp) 0.dp else BarRoom
+    val row = BarRoom
     // Nothing of the page shows under the tab bar or under its own buttons.
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + frame.bottom
     // Counted and not measured, so all that hangs on it is right in the first picture.
-    val tall = if (frame.pane || subtitle != null) 0.dp else titleHeight(above != null)
+    val tall = if (frame.pane || subtitle != null) 0.dp else titleHeight()
     val stays = search?.stays == true
 
     var used by rememberSaveable { mutableStateOf(!search?.query.isNullOrEmpty()) }
@@ -292,7 +333,7 @@ private fun Page(
     }
     Box(Modifier.fillMaxSize().background(LocalIos.current.page)) {
         // Over the list, but before it for the Tab key.
-        if (barred && above == null) PageBar(title, subtitle, frame.pane || subtitle != null || under, Modifier.zIndex(1f).padding(top = bar).then(fades), leading ?: onBack?.let { { BackButton(it) } }, actions)
+        if (barred) PageBar(title, subtitle, frame.pane || subtitle != null || under, Modifier.zIndex(1f).padding(top = bar).then(fades), leading ?: onBack?.let { { BackButton(it) } }, actions)
         if (search != null) {
             val scope = rememberCoroutineScope()
             val hides = open && frame.capsule > 0.dp
@@ -333,7 +374,7 @@ private fun Page(
         ) {
             CompositionLocalProvider(LocalBringIntoViewSpec provides clear) {
                 body(PaddingValues(top = bar + row, bottom = bottom + 20.dp)) {
-                    if (tall > 0.dp) Box(Modifier.height(tall).then(fades)) { if (barred) PageTitle(title, above) }
+                    if (tall > 0.dp) Box(Modifier.height(tall).then(fades)) { if (barred) PageTitle(title) }
                     if (search != null) Spacer(Modifier.height(SearchRoom))
                 }
             }
@@ -401,25 +442,16 @@ private fun PageBar(title: String, subtitle: String?, shown: Boolean, modifier: 
     }
 }
 
-/** What the large title keeps free around it. The first page stands where the iPhone's and the iPad's Home do, in line with the words over its cards. */
-@Composable
-private fun aroundTitle(first: Boolean): PaddingValues {
-    val frame = LocalPageFrame.current
-    return if (!first) PaddingValues(frame.side, 0.dp, frame.side, 6.dp) else PaddingValues(CardSide + 4.dp, if (frame.capsule > 0.dp) 15.dp else 4.5.dp, CardSide + 4.dp, 8.dp)
-}
+private val UnderTitle = 6.dp
 
 /** The room of the large title. It grows with the text size. */
 @Composable
-private fun titleHeight(first: Boolean): Dp {
-    val type = MaterialTheme.typography
-    val around = aroundTitle(first)
-    return with(LocalDensity.current) { maxOf(46.dp, type.displaySmall.lineHeight.toDp()) + if (first) type.bodyMedium.lineHeight.toDp() else 0.dp } + around.calculateTopPadding() + around.calculateBottomPadding()
-}
+private fun titleHeight(): Dp = with(LocalDensity.current) { maxOf(46.dp, MaterialTheme.typography.displaySmall.lineHeight.toDp()) } + UnderTitle
 
 @Composable
-private fun PageTitle(title: String, above: String?) {
-    Column(Modifier.fillMaxHeight().padding(aroundTitle(above != null)), verticalArrangement = Arrangement.Center) {
-        if (above != null) Text(above, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = LocalIos.current.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun PageTitle(title: String) {
+    val side = LocalPageFrame.current.side
+    Box(Modifier.fillMaxHeight().padding(start = side, end = side, bottom = UnderTitle), Alignment.CenterStart) {
         Text(title, style = MaterialTheme.typography.displaySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
     }
 }

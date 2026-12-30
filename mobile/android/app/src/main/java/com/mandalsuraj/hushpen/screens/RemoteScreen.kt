@@ -190,7 +190,7 @@ private fun SyncGroup(repository: PhoneRepository, computers: List<RemoteDesktop
                 }
             }
             revealed?.let { value -> row("Sync code") { SelectionContainer { Text(value) } } }
-            danger("Stop Sync", "Stop syncing this device?", "Your notes and history stay here. Keep the code to join again.", "Stop", enabled = !running) {
+            danger("Stop Sync", "Stop syncing this device?", "Your history stays here. Keep the code to join again.", "Stop", enabled = !running) {
                 perform("Could not stop sync. Try again.") { repository.stopSync(); revealed = null }
             }
         }

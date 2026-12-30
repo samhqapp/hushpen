@@ -21,6 +21,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+/** The application, as the repository needs it for sync. */
+interface NotesHost {
+    val notes: Notes
+}
+
 interface NoteSync {
     fun noteStoreId(): String
     suspend fun saveNoteForSync(note: Note, updatedMs: Long)

@@ -1,10 +1,8 @@
-import Speakers
 import SwiftUI
 
 struct ModelsScreen: View {
     let model: ModelsModel
     let settings: SettingsModel
-    let notes: NotesModel
     /// The models in use when the page opened. A choice moves no card under the finger.
     @State private var first: Set<String> = []
 
@@ -52,9 +50,7 @@ struct ModelsScreen: View {
                     Text("Cleanup uses \(systemModelName) when this \(deviceKind) has one. If not, it uses the cleanup model you chose here.")
                         .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
                 }
-                header("Meetings").padding(.top, 14)
-                SpeakerCard(notes: notes)
-                NavigationLink(value: Route.storage) { CardRow(title: "Storage", symbol: "internaldrive", detail: "Delete downloaded models and recordings") }
+                NavigationLink(value: Route.storage) { CardRow(title: "Storage", symbol: "internaldrive", detail: "Delete downloaded models") }
                     .buttonStyle(CardPress())
                     .accessibilityIdentifier("models.storage")
                     .padding(.top, 14)
@@ -90,39 +86,6 @@ struct ModelsScreen: View {
 /// The TinyASR packs for languages the person has not asked for: not downloaded, not in use, and not recommended.
 func foldedPacks(_ models: [Model], selected: String) -> [Model] {
     models.filter { $0.id.hasPrefix("tinyasr-") && $0.status == .missing && !$0.recommended && $0.id != selected }
-}
-
-/// The model that tells apart who speaks.
-private struct SpeakerCard: View {
-    let notes: NotesModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Text("Speaker labels").font(.headline)
-                Spacer(minLength: 8)
-                Group {
-                    if notes.speakersReady {
-                        Image(systemName: "checkmark.circle.fill").font(.system(size: 28)).foregroundStyle(.tint).frame(width: 44, height: 44).accessibilityLabel("Downloaded")
-                    } else if notes.speakerDownload != nil {
-                        ProgressView().frame(width: 44, height: 44)
-                    } else {
-                        GlyphButton(symbol: "arrow.down.circle", label: "Download speaker labels") { Task { await notes.downloadSpeakers() } }
-                            .accessibilityIdentifier("models.download.speakers")
-                    }
-                }
-                .padding(.vertical, -11).padding(.trailing, -8)
-            }
-            Text("Shows who said what in a meeting. You can give each voice a name.").font(.subheadline).foregroundStyle(.secondary)
-            if let done = notes.speakerDownload {
-                ProgressView(value: done).padding(.top, 8)
-            } else {
-                Text(sizeLabel(SpeakerModel.bytes)).font(.footnote).foregroundStyle(.secondary).padding(.top, 8)
-            }
-            if !notes.speakerNotice.isEmpty { NoticeRow(text: notes.speakerNotice) { notes.speakerNotice = "" }.padding(.top, 8) }
-        }
-        .card()
-    }
 }
 
 /// One model. The trailing button is 28 pt with a 44 pt touch area, centered on the name line.

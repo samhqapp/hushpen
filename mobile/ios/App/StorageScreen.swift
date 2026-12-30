@@ -9,9 +9,9 @@ struct StorageScreen: View {
         /// What deleting it means.
         var consequence: String {
             switch self {
-            case .model, .speakers: "You can download it again."
-            case .retired: "Hushpen no longer offers this model on phones, so you cannot download it again."
-            case .recordings: "The text of your notes stays."
+            case .model: "You can download it again."
+            case .retired, .speakers: "Hushpen no longer offers this model on phones, so you cannot download it again."
+            case .recordings: "Their text stays."
             }
         }
     }
@@ -27,7 +27,6 @@ struct StorageScreen: View {
     var body: some View {
         List {
             if !models.notice.isEmpty { Section { NoticeRow(text: models.notice) { models.notice = "" } } }
-            if !notes.speakerNotice.isEmpty { Section { NoticeRow(text: notes.speakerNotice) { notes.speakerNotice = "" } } }
             if !notes.notice.isEmpty { Section { NoticeRow(text: notes.notice) { notes.notice = "" } } }
             Section { LabeledContent("Used by Hushpen", value: sizeLabel(total)).font(.headline) }
             Section("Models") {
@@ -39,12 +38,11 @@ struct StorageScreen: View {
                     row(model.name, detail: "No longer used", bytes: model.bytes, .retired(model.id))
                         .disabled(models.busy || models.downloading != nil)
                 }
-                if notes.speakersReady { row("Speaker labels", detail: "For meetings", bytes: SpeakerModel.bytes, .speakers).disabled(notes.working != nil) }
+                if notes.speakersReady { row("Speaker labels", detail: "No longer used", bytes: SpeakerModel.bytes, .speakers).disabled(notes.working != nil) }
                 if stored.isEmpty && models.retired.isEmpty && !notes.speakersReady { Text("No models are downloaded.").foregroundStyle(.secondary) }
             }
-            Section {
-                if recordings > 0 { row("Recordings", detail: nil, bytes: recordings, .recordings) } else { Text("No recordings are kept.").foregroundStyle(.secondary) }
-            } header: { Text("Notes") } footer: { Text("Without its recording, a note keeps its text. You can no longer play it.") }
+            // Earlier versions kept recordings of any length. This is the only way to get their space back.
+            if recordings > 0 { Section("Recordings") { row("Saved recordings", detail: nil, bytes: recordings, .recordings) } }
         }
         .scrollEdgeFade()
         .background(Color(.systemGroupedBackground))

@@ -65,7 +65,7 @@ struct SyncSection: View {
                                 }
                             }
                         } message: {
-                            Text("Your notes and history stay here. Keep the code to join again.")
+                            Text("Your history stays here. Keep the code to join again.")
                         }
                 }
             } else if busy { ProgressView() }

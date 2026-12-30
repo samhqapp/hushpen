@@ -31,8 +31,8 @@ final class DictationModel {
     /// The page is about the selected text of another app: nothing listens, and nothing listened.
     private(set) var cleansSelection = false
     var notice = ""
-    /// Called after a finished dictation is kept in the phone history, with its text.
-    var kept: (@MainActor (String) -> Void)?
+    /// Called after a finished dictation is kept in the phone history.
+    var kept: (@MainActor () -> Void)?
     /// Takes the recording of a dictation that ended without text. False when it could not.
     var rescue: (@MainActor (URL) -> Bool)?
     static let recordings = FileManager.default.temporaryDirectory.appendingPathComponent("dictation", isDirectory: true)
@@ -117,7 +117,7 @@ final class DictationModel {
 
     private func showReady() {
         guard let readyUntil else { return }
-        PhoneActivity.actions = { [weak self] _ in self?.endReady() }
+        PhoneActivity.action = { [weak self] in self?.endReady() }
         // The same activity as the dictation: iOS lets no app in the background start another one.
         activity.show(.dictation, id: UUID(), state: .init(phase: "ready", until: readyUntil), stale: readyUntil)
     }
@@ -130,7 +130,7 @@ final class DictationModel {
         touches = nil
         if readyUntil != nil {
             readyUntil = nil
-            PhoneActivity.actions = nil
+            PhoneActivity.action = nil
             report()
         }
         guard !busy else { return }
@@ -157,12 +157,6 @@ final class DictationModel {
         guard microphone.isOpen else { return endReady() }
         await open(url: asked.url)
         if !active, state == "listening" { prepare() }
-    }
-
-    /// Ends a request that cannot start now, and lets the keyboard say why.
-    func refuse(url: URL, _ message: String) {
-        guard let asked = try? store.request(for: url) else { return }
-        try? store.fail(id: asked.id, message: message)
     }
 
     // MARK: Dictation
@@ -219,7 +213,7 @@ final class DictationModel {
         state = "cleaning"
         busy = true
         beat()
-        PhoneActivity.actions = nil
+        PhoneActivity.action = nil
         activity.show(.dictation, id: request.id, state: .init(phase: state), stale: request.expiresAt)
         updateBackgroundTask()
         scheduleWake()
@@ -312,7 +306,7 @@ final class DictationModel {
         report()
     }
 
-    /// Ends a dictation whose text does not come, and keeps its recording for the notes.
+    /// Ends a dictation whose text does not come, and keeps its recording. The app makes the text later.
     private func giveUp(_ code: String) {
         // The words are there. Only the cleanup did not end in time, so they go in as they were spoken.
         if state == "cleaning", flow?.selection == nil, let (session, run) = notes.first, !run.raw.isEmpty {
@@ -412,7 +406,7 @@ final class DictationModel {
             if cancelled, let flow { try store.cancel(id: flow.id) }
             if busy, let flow {
                 // A dictation has no buttons of its own: the keyboard has them.
-                PhoneActivity.actions = nil
+                PhoneActivity.action = nil
                 activity.show(.dictation, id: flow.id, state: .init(phase: state, since: state == "listening" ? listeningSince : nil), stale: flow.expiresAt)
             } else if readyUntil != nil { showReady() }
             else { activity.end() }
@@ -602,7 +596,7 @@ final class DictationModel {
         Task { [repository, weak self] in
             do {
                 _ = try await Task.detached { try repository.history.save(entry: entry) }.value
-                self?.kept?(text)
+                self?.kept?()
             } catch {
                 Logger(subsystem: "com.mandalsuraj.hushpen", category: "History").error("History was not saved: \(error.localizedDescription, privacy: .public)")
             }
@@ -651,7 +645,7 @@ func keyboardNotice(_ code: String) -> String {
     case "MICROPHONE_OFF": "The microphone is off for Hushpen. Open Hushpen to allow it."
     case "BACKGROUND_TIME": "iOS stopped Hushpen before the text was ready. Try again."
     case "TOO_LONG": "The text took too long. Try again."
-    case "RECORDING_SAVED": "Your recording is saved. Open Hushpen, then Notes."
+    case "RECORDING_SAVED": "Your recording is saved. Open Hushpen to get its text."
     default: "Dictation failed. Try again."
     }
 }

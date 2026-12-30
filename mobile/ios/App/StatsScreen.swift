@@ -86,7 +86,7 @@ struct RingsCard: View {
         }
     }
 
-    private var rings: [Ring] {
+    fileprivate var rings: [Ring] {
         let usual = summary.usual
         let saved = durationParts(summary.savedSeconds)
         let savedGoal = usual.map { durationParts($0.savedSeconds) }
@@ -117,6 +117,13 @@ struct RingsCard: View {
     }
 }
 
+/// The same rings the size of an icon, for the closed row on Home.
+struct SmallRings: View {
+    let summary: StatsSummary
+
+    var body: some View { RingStack(rings: RingsCard(summary: summary, size: 38).rings, size: 38, gap: 1) }
+}
+
 private struct Legend: View {
     let rings: [Ring]
 
@@ -140,6 +147,7 @@ private struct Legend: View {
 private struct RingStack: View {
     let rings: [Ring]
     let size: CGFloat
+    var gap: CGFloat = 3
     @State private var drawn = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -148,7 +156,7 @@ private struct RingStack: View {
         let parts = rings.map { drawn ? $0.part : 0 }
         ZStack {
             ForEach(Array(rings.enumerated()), id: \.offset) { index, ring in
-                RingMark(color: ring.color, part: parts[index], line: line).padding(CGFloat(index) * (line + 3))
+                RingMark(color: ring.color, part: parts[index], line: line).padding(CGFloat(index) * (line + gap))
             }
         }
         .frame(width: size, height: size)

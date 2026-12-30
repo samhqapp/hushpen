@@ -104,21 +104,20 @@ fun StatsScreen(home: HomeViewModel, typingSpeed: Int) {
 }
 
 /** A full ring stands for [goal]. Without one, in a first period, anything fills it. */
-private class Ring(val name: String, val color: Color, val value: String, val goal: String, part: Double) {
+internal class Ring(val name: String, val color: Color, val value: String, val goal: String, part: Double) {
     val part = part.toFloat()
 }
 
 private fun part(value: Double, goal: Double?) = if (goal != null && goal > 0) value / goal else if (value > 0) 1.0 else 0.0
 
-/** With [onStats] it stands on Home, says which period it counts and opens Stats. */
+/** The words, the saved time and the days of a period, for Stats and for Home. */
 @Composable
-internal fun Rings(summary: StatsSummary, modifier: Modifier, onStats: (() -> Unit)? = null) = Card(modifier, onStats) {
+internal fun ringsOf(summary: StatsSummary): List<Ring> {
     val ios = LocalIos.current
-    if (onStats != null) CardHeader(R.drawable.f7_chart_bar_fill, "This Week", Modifier.padding(bottom = 14.dp), trailing = "Stats")
     val usual = summary.usual
     val (saved, unit) = durationParts(summary.savedSeconds)
     val savedGoal = usual?.let { durationParts(it.savedSeconds) }
-    val rings = listOf(
+    return listOf(
         Ring("Words", ios.tint, "%,d".format(summary.words), usual?.let { "of ${short(it.words)}" }.orEmpty(), part(summary.words.toDouble(), usual?.words?.toDouble())),
         Ring(
             "Time saved", ios.green, saved,
@@ -128,6 +127,12 @@ internal fun Rings(summary: StatsSummary, modifier: Modifier, onStats: (() -> Un
         if (summary.range == StatsRange.Day) Ring("Dictations", ios.orange, "${summary.sessions}", usual?.let { "of ${it.sessions}" }.orEmpty(), part(summary.sessions.toDouble(), usual?.sessions?.toDouble()))
         else Ring("Days", ios.orange, "${summary.activeDays}", "of ${summary.days.size}", summary.activeDays.toDouble() / summary.days.size),
     )
+}
+
+@Composable
+private fun Rings(summary: StatsSummary, modifier: Modifier) = Card(modifier) {
+    val rings = ringsOf(summary)
+    val usual = summary.usual
     // Large text needs the whole width.
     if (LocalDensity.current.fontScale > 1.3f) {
         RingStack(rings, Modifier.align(Alignment.CenterHorizontally))
@@ -149,7 +154,7 @@ internal fun Rings(summary: StatsSummary, modifier: Modifier, onStats: (() -> Un
         summary.range == StatsRange.Day -> "From tomorrow, each ring compares the day with today."
         else -> "From next $period, each ring compares it with this $period."
     }
-    Text(explained, style = MaterialTheme.typography.bodySmall, color = ios.secondary, modifier = Modifier.padding(top = 12.dp))
+    Text(explained, style = MaterialTheme.typography.bodySmall, color = LocalIos.current.secondary,modifier = Modifier.padding(top = 12.dp))
 }
 
 /** Bold digits of this size stand closer in this font than Apple's do, a 2 and a 4 even touch. */
@@ -159,7 +164,7 @@ private val DigitGap = .012.em
 private fun short(goal: Int) = if (goal < 10_000) "%,d".format(goal) else "%,dK".format((goal + 500) / 1000)
 
 @Composable
-private fun Legend(rings: List<Ring>, modifier: Modifier) = Column(modifier, Arrangement.spacedBy(10.dp)) {
+internal fun Legend(rings: List<Ring>, modifier: Modifier) = Column(modifier, Arrangement.spacedBy(10.dp)) {
     rings.forEach { ring ->
         Column(Modifier.semantics(mergeDescendants = true) { }) {
             Text(ring.name, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = ring.color, maxLines = 1)
@@ -171,15 +176,17 @@ private fun Legend(rings: List<Ring>, modifier: Modifier) = Column(modifier, Arr
     }
 }
 
+/** The rings one in another. They fill up when they come, or are there at once when they stand [still]. */
 @Composable
-private fun RingStack(rings: List<Ring>, modifier: Modifier) {
-    var drawn by remember { mutableStateOf(false) }
+internal fun RingStack(rings: List<Ring>, modifier: Modifier, still: Boolean = false) {
+    var drawn by remember { mutableStateOf(still) }
     LaunchedEffect(Unit) { drawn = true }
     val parts = rings.map { animateFloatAsState(if (drawn) it.part.coerceAtMost(2f) else 0f, tween(600, easing = FastOutSlowInEasing), label = it.name) }
     // With a largest height too, or the cards of a wide tablet get as tall as rings of their full width.
     Canvas(modifier.sizeIn(maxWidth = 184.dp, maxHeight = 184.dp).aspectRatio(1f)) {
         val line = size.minDimension * .112f
-        rings.forEachIndexed { index, ring -> inset(index * (line + 3.dp.toPx())) { drawRing(ring.color, parts[index].value, line) } }
+        val gap = minOf(3.dp.toPx(), size.minDimension * .04f)
+        rings.forEachIndexed { index, ring -> inset(index * (line + gap)) { drawRing(ring.color, parts[index].value, line) } }
     }
 }
 

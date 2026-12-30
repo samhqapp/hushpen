@@ -147,6 +147,7 @@ final class AppTests: XCTestCase {
         model.query = "dentist"
         await model.refresh()
         XCTAssertEqual(model.entries.count, 1)
+        XCTAssertEqual(model.recent.count, 2, "a search on History does not change Home")
         model.query = ""
         await model.prune(keepingDays: 30)
         XCTAssertEqual(model.entries.map(\.text), ["Pick up oat milk"])
@@ -228,14 +229,18 @@ final class AppTests: XCTestCase {
     }
 
     func testNativeNoteEditsAndDeletesReachAnotherStore() async throws {
-        let notes = try NotesModel(repository: repository)
         let peer = try History(dataDir: folder.appendingPathComponent("peer").path)
         let key = Data(repeating: 9, count: 32)
-        notes.add(text: "First")
-        let id = try XCTUnwrap(notes.notes.first?.id)
-        try await notes.prepareSync()
-        notes.rename(id, "New title")
-        notes.edit(id, part: 0, "New body")
+        let store = try NoteStore(data: folder), first = Note(text: "First"), id = first.id
+        try store.save(first)
+        try await NotesModel(repository: repository).prepareSync()
+        var edited = try XCTUnwrap(store.all().first)
+        XCTAssertNotNil(edited.mirroredIn)
+        edited.title = "New title"
+        edited.parts[0].text = "New body"
+        edited.mirroredIn = nil
+        try store.save(edited)
+        let notes = try NotesModel(repository: repository)
         try await notes.prepareSync()
         _ = try peer.syncApply(key: key, envelope: repository.history.syncExport(key: key, after: nil))
         let row = try XCTUnwrap(peer.syncNotes().first)
@@ -277,11 +282,13 @@ final class AppTests: XCTestCase {
     }
 
     func testPendingEditSurvivesIncomingRefreshAndRestart() async throws {
-        let notes = try NotesModel(repository: repository)
-        notes.add(text: "Local")
-        let id = try XCTUnwrap(notes.notes.first?.id)
-        try await notes.prepareSync()
-        notes.edit(id, part: 0, "Typed while syncing")
+        let store = try NoteStore(data: folder), local = Note(text: "Local"), id = local.id
+        try store.save(local)
+        try await NotesModel(repository: repository).prepareSync()
+        var edited = try XCTUnwrap(store.all().first)
+        edited.parts[0].text = "Typed while syncing"
+        edited.mirroredIn = nil
+        try store.save(edited)
         try repository.history.syncDeleteNote(id: id.uuidString)
         let reopened = try NotesModel(repository: repository)
         try reopened.mergeSync()
@@ -512,7 +519,7 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(keyboardNotice("ENGINE_NO_MODEL"), "Download a speech model in Hushpen.")
         XCTAssertEqual(keyboardNotice("CAPTURE_FAILED"), "Microphone stopped. Try again.")
         XCTAssertEqual(keyboardNotice("BACKGROUND_TIME"), "iOS stopped Hushpen before the text was ready. Try again.")
-        XCTAssertEqual(keyboardNotice("RECORDING_SAVED"), "Your recording is saved. Open Hushpen, then Notes.")
+        XCTAssertEqual(keyboardNotice("RECORDING_SAVED"), "Your recording is saved. Open Hushpen to get its text.")
         XCTAssertEqual(keyboardNotice("MICROPHONE_OFF"), "The microphone is off for Hushpen. Open Hushpen to allow it.")
         XCTAssertEqual(keyboardNotice("anything else"), "Dictation failed. Try again.")
     }
@@ -594,21 +601,6 @@ final class AppTests: XCTestCase {
         XCTAssertFalse(microphone.isOpen)
         microphone.release()
         XCTAssertFalse(microphone.isOpen)
-    }
-
-    func testOnlyAnInterruptionThatPausedTheTakeMayResumeItOnce() {
-        var call = RecordingInterruption()
-        XCTAssertFalse(call.began(active: false))
-        XCTAssertFalse(call.ended(shouldResume: true))
-        XCTAssertTrue(call.began(active: true))
-        XCTAssertTrue(call.ended(shouldResume: true))
-        XCTAssertFalse(call.ended(shouldResume: true))
-        XCTAssertTrue(call.began(active: true))
-        XCTAssertFalse(call.ended(shouldResume: false))
-        XCTAssertFalse(call.ended(shouldResume: true))
-        XCTAssertTrue(call.began(active: true))
-        call.reset()
-        XCTAssertFalse(call.ended(shouldResume: true))
     }
 
     func testFailedReconnectClassifiesTheOpenTakeExactlyOnce() throws {

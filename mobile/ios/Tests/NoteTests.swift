@@ -2,7 +2,7 @@ import AVFoundation
 import XCTest
 @testable import Hushpen
 
-/// Voice notes and meetings, from the first word to the files on the phone. No microphone and no model.
+/// The notes that earlier versions left on the phone, and the recordings of dictations without text. No microphone and no model.
 @MainActor
 final class NoteTests: XCTestCase {
     private var folder: URL!
@@ -13,52 +13,6 @@ final class NoteTests: XCTestCase {
     }
 
     override func tearDown() async throws { try FileManager.default.removeItem(at: folder) }
-
-    // MARK: Finding notes
-
-    func testADictationThatBeginsLikeANoteIsOne() {
-        for (said, kept) in [
-            ("Note to self, buy oat milk.", "Buy oat milk."),
-            ("Take a note: the code is on the door", "The code is on the door"),
-            ("Make a note that the train leaves at six.", "The train leaves at six."),
-            ("Remind me to call Anna tomorrow.", "Remind me to call Anna tomorrow."),
-            ("Don\u{2019}t forget to water the plants.", "Don't forget to water the plants."),
-            ("Shopping list: eggs, bread", "Shopping list: eggs, bread"),
-            ("To-do: send the slides", "To-do: send the slides"),
-        ] { XCTAssertEqual(NoteDetector.note(in: said), kept, said) }
-    }
-
-    func testOrdinaryTextIsNoNote() {
-        for said in ["", "Hi Tom, see you at six.", "To do that, we need more time.", "Note to self", "Noted, thanks.", "I made a note to self yesterday.", "Remember today?"] {
-            XCTAssertNil(NoteDetector.note(in: said), said)
-        }
-    }
-
-    // MARK: What a note shows
-
-    func testANoteWithoutATitleShowsItsFirstLine() {
-        var note = Note(text: "Buy oat milk. And bread.")
-        XCTAssertEqual(note.shownTitle, "Buy oat milk")
-        XCTAssertEqual(note.shared, "Buy oat milk. And bread.")
-        note.title = "Shop"
-        XCTAssertEqual(note.shownTitle, "Shop")
-        note.title = ""
-        XCTAssertEqual(note.shownTitle, "Buy oat milk", "a title that is cleared gives the first line back")
-        XCTAssertEqual(Note(kind: .meeting).shownTitle, "Meeting")
-        let long = Note(text: String(repeating: "word ", count: 40)).shownTitle
-        XCTAssertLessThanOrEqual(long.count, 61)
-        XCTAssertTrue(long.hasSuffix("word\u{2026}"))
-    }
-
-    func testAMeetingIsSharedAndFoundByItsSpeakers() {
-        var note = Note(kind: .meeting)
-        note.parts = [.init(start: 0, end: 5, speaker: 0, text: "Shall we start?"), .init(start: 65, end: 70, speaker: 1, text: "Yes.")]
-        note.names[1] = "Anna"
-        XCTAssertEqual(note.shared, "Shall we start?\n\nSpeaker 1 (0:00)\nShall we start?\n\nAnna (1:05)\nYes.")
-        XCTAssertTrue(note.matches("anna start"))
-        XCTAssertFalse(note.matches("anna budget"))
-        XCTAssertEqual(clock(3_723), "1:02:03")
-    }
 
     // MARK: Parts
 
@@ -124,7 +78,7 @@ final class NoteTests: XCTestCase {
 
     // MARK: The model
 
-    func testNotesAreKeptChangedAndDeleted() async throws {
+    func testTheNotesOfAnEarlierVersionStay() async throws {
         let repository = try await Task.detached { [folder = folder!] in try PhoneRepository(data: folder) }.value
         defer { repository.engine.shutdown(); repository.localCleanup.shutdown() }
         // A recording that iOS cut off.
@@ -132,30 +86,53 @@ final class NoteTests: XCTestCase {
         let cut = Note(kind: .meeting, createdAt: Date(timeIntervalSince1970: 1_000))
         try store.save(cut)
         try write(tone: 2, silence: 0, to: store.recording(cut.id))
+        var shop = Note(text: "Buy oat milk")
+        shop.title = "Shop"
+        try store.save(shop)
 
         let notes = try NotesModel(repository: repository)
         XCTAssertEqual(notes.note(cut.id)?.state, .waiting, "what was recorded until then becomes text later")
         XCTAssertEqual(try XCTUnwrap(notes.note(cut.id)).seconds, 2, accuracy: 0.01)
-        notes.keep(dictation: "See you at six.")
-        XCTAssertEqual(notes.notes.count, 1, "ordinary text is no note")
-        notes.keep(dictation: "Note to self, buy milk")
-        let id = try XCTUnwrap(notes.notes.first?.id)
-        XCTAssertEqual(notes.note(id)?.text, "Buy milk")
-        notes.rename(id, " Shop ")
-        notes.edit(id, part: 0, "Buy oat milk")
-        notes.edit(id, part: 7, "nothing")
         notes.process()
         XCTAssertEqual(notes.note(cut.id)?.state, .waiting, "without a speech model a note waits")
+        XCTAssertTrue(notes.rescued.isEmpty, "Home shows only the recordings of dictations")
 
         let again = try NotesModel(repository: repository)
-        XCTAssertEqual(again.note(id)?.title, "Shop")
-        XCTAssertEqual(again.note(id)?.text, "Buy oat milk")
-        again.delete(id)
-        again.delete(cut.id)
-        XCTAssertTrue(try NotesModel(repository: repository).notes.isEmpty)
+        XCTAssertEqual(again.note(shop.id)?.title, "Shop")
+        XCTAssertEqual(again.note(shop.id)?.text, "Buy oat milk")
+        XCTAssertNotNil(again.audio(cut.id))
+        XCTAssertTrue(try repository.history.page(query: "", after: nil, limit: 10).entries.isEmpty)
     }
 
-    func testTheRecordingOfADictationWithoutTextBecomesANote() async throws {
+    func testTheTextOfASavedDictationGoesToHistoryOnce() async throws {
+        let repository = try await Task.detached { [folder = folder!] in try PhoneRepository(data: folder) }.value
+        defer { repository.engine.shutdown(); repository.localCleanup.shutdown() }
+        let store = try NoteStore(data: folder)
+        var spoken = Note(kind: .note, createdAt: Date(timeIntervalSince1970: 1_000), state: .waiting), silent = Note(kind: .note, state: .waiting)
+        for note in [spoken, silent] { try write(tone: 2, silence: 0, to: store.recording(note.id)) }
+        spoken.seconds = 2
+        spoken.rescued = true
+        spoken.parts = [.init(start: 0, end: 1, text: "Buy oat milk."), .init(start: 1, end: 2, text: "And bread.")]
+        silent.seconds = 2
+        silent.rescued = true
+        silent.parts = [.init(start: 0, end: 2, text: "")]
+        try store.save(spoken)
+        try store.save(silent)
+
+        let notes = try NotesModel(repository: repository)
+        XCTAssertEqual(notes.rescued.map(\.id), [spoken.id, silent.id], "oldest first")
+        notes.moveToHistory(spoken.id)
+        notes.moveToHistory(spoken.id)
+        notes.moveToHistory(silent.id)
+        let kept = try repository.history.page(query: "", after: nil, limit: 10).entries
+        XCTAssertEqual(kept.map(\.text), ["Buy oat milk. And bread."])
+        XCTAssertEqual(kept.first?.createdMs, 1_000_000)
+        XCTAssertEqual(try NotesModel(repository: repository).notes.map(\.id), [silent.id])
+        XCTAssertEqual(notes.note(silent.id)?.state, .failed)
+        XCTAssertNotNil(notes.audio(silent.id), "without words the recording stays")
+    }
+
+    func testTheRecordingOfADictationWithoutTextIsSaved() async throws {
         let repository = try await Task.detached { [folder = folder!] in try PhoneRepository(data: folder) }.value
         defer { repository.engine.shutdown(); repository.localCleanup.shutdown() }
         let notes = try NotesModel(repository: repository), left = folder.appendingPathComponent("dictation", isDirectory: true)
@@ -172,31 +149,13 @@ final class NoteTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: failed.path))
         let note = try XCTUnwrap(notes.notes.first)
         XCTAssertEqual(note.state, .waiting)
+        XCTAssertEqual(note.rescued, true)
         XCTAssertEqual(note.seconds, 2, accuracy: 0.01)
         XCTAssertEqual(try Recording.seconds(XCTUnwrap(notes.audio(note.id))), 2, accuracy: 0.01, "it still opens after the move")
 
         notes.keepLeft(in: left)
         XCTAssertEqual(notes.notes.map { Int($0.seconds.rounded()) }.sorted(), [2, 3], "a tap by mistake is no recording")
         XCTAssertFalse(FileManager.default.fileExists(atPath: left.path))
-    }
-
-    func testOnlyAFinishedNoteWithItsRecordingIsTranscribedAgain() async throws {
-        let repository = try await Task.detached { [folder = folder!] in try PhoneRepository(data: folder) }.value
-        defer { repository.engine.shutdown(); repository.localCleanup.shutdown() }
-        let store = try NoteStore(data: folder)
-        var meeting = Note(kind: .meeting, state: .done), noAudio = Note(text: "Buy milk")
-        meeting.seconds = 2
-        meeting.parts = [.init(start: 0, end: 2, text: "Hello")]
-        noAudio.title = "Shop"
-        try store.save(meeting)
-        try store.save(noAudio)
-        try write(tone: 2, silence: 0, to: store.recording(meeting.id))
-        let notes = try NotesModel(repository: repository)
-        notes.transcribeAgain(meeting.id)
-        XCTAssertEqual(notes.note(meeting.id)?.state, .waiting)
-        XCTAssertEqual(notes.note(meeting.id)?.parts, [])
-        notes.transcribeAgain(noAudio.id)
-        XCTAssertEqual(notes.note(noAudio.id)?.text, "Buy milk", "a text without a recording is never thrown away")
     }
 
     private func write(tone: Double, silence: Double, to url: URL) throws {

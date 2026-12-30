@@ -13,7 +13,6 @@ import kotlin.math.roundToLong
 /** The iPhone app's tabs. [icon] is for the tab bar, [line] for the sidebar. */
 enum class Tab(val icon: Int, val line: Int, val root: Screen) {
     Home(R.drawable.f7_house_fill, R.drawable.f7_house, Screen.Home),
-    Notes(R.drawable.f7_doc_text_fill, R.drawable.f7_doc_text, Screen.Notes),
     History(R.drawable.f7_clock_fill, R.drawable.f7_clock, Screen.History),
     Stats(R.drawable.f7_chart_bar_fill, R.drawable.f7_chart_bar, Screen.Stats),
     Settings(R.drawable.f7_gear_alt_fill, R.drawable.f7_gear_alt, Screen.Settings),
@@ -22,11 +21,9 @@ enum class Tab(val icon: Int, val line: Int, val root: Screen) {
 /** Every page. [parent] is the page its back button leads to when it opens from a link. */
 enum class Screen(val title: String, val parent: Screen? = null) {
     Home("Home"),
-    Notes("Notes"),
     History("History"),
     Stats("Stats"),
     Settings("Settings"),
-    Note("Note", Notes),
     Entry("Dictation", History),
     Models("Models", Settings),
     Keyboard("Keyboard", Settings),
@@ -45,21 +42,15 @@ enum class Screen(val title: String, val parent: Screen? = null) {
     /** The page whose row is marked in the list of a split view: this one when the list opened it, else the one [below], which did. */
     fun row(below: Screen) = if (depth > 1 && below.depth == 1) below else this
 
-    /** The pages of one note and one dictation say which one in their route. */
-    val hasId get() = this == Note || this == Entry
+    /** The page of one dictation says which one in its route. */
+    val hasId get() = this == Entry
 
     /** The pages that take the whole height, as in the iPhone app. */
     val hidesTabs get() = this == Models || hasId
 }
 
-/**
- * What the setup rows on Home and in Settings do. [beforeDownload] asks for Android's notice permission once. [beforeRecording]
- * asks for that and for the microphone, and then does what it was given as soon as the microphone is allowed.
- */
-class SetupActions(
-    val allowMicrophone: () -> Unit, val turnOnKeyboard: () -> Unit, val pickKeyboard: () -> Unit, val beforeDownload: () -> Unit,
-    val beforeRecording: (start: () -> Unit) -> Unit,
-)
+/** What the setup rows on Home and in Settings do. [beforeDownload] asks for Android's notice permission once. */
+class SetupActions(val allowMicrophone: () -> Unit, val turnOnKeyboard: () -> Unit, val pickKeyboard: () -> Unit, val beforeDownload: () -> Unit)
 
 @Composable
 internal fun deviceKind() = if (LocalConfiguration.current.smallestScreenWidthDp >= 600) "tablet" else "phone"
