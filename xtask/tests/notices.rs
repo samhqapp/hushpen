@@ -15,7 +15,8 @@ fn notices() -> String {
     fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
 }
 
-const SECTIONS: [(&str, &str); 27] = [
+const SECTIONS: [(&str, &str); 28] = [
+    ("provider-icons", "Model provider icons"),
     (
         "speaker-labels",
         "Speaker labels of the iPhone and iPad app",
