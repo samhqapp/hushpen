@@ -27,19 +27,31 @@ final class SpeechFeed: @unchecked Sendable {
         state.broadcast()
     } }
 
-    func cancel() { state.withLock {
+    func cancel() { state.withLock { stop() } }
+
+    /// Called with `state` locked.
+    private func stop() {
         job += 1
         samples = []
         read = 0
         over = true
         state.broadcast()
-    } }
+    }
 
     func isCurrent(_ job: Int) -> Bool { state.withLock { job == self.job } }
 
-    /// False when the request is over, so the core stops.
-    func add(_ more: [Float], to job: Int) -> Bool { state.withLock {
-        while job == self.job, samples.count - read > Self.ahead { state.wait() }
+    /// False when the request is over, so the core stops. While no one reads, as when the speech is paused, the request waits
+    /// for room. It gives way when `othersWait` says another request waits for the voice and nothing was read for `patience`.
+    func add(_ more: [Float], to job: Int, patience: TimeInterval = 1, othersWait: () -> Bool = { false }) -> Bool { state.withLock {
+        var seen = read, since = Date()
+        while job == self.job, samples.count - read > Self.ahead {
+            if read != seen { (seen, since) = (read, Date()) }
+            if Date().timeIntervalSince(since) >= patience, othersWait() {
+                stop()
+                return false
+            }
+            state.wait(until: Date().addingTimeInterval(0.1))
+        }
         guard job == self.job else { return false }
         samples.removeFirst(read)
         read = 0

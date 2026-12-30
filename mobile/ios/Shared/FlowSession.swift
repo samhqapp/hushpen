@@ -33,6 +33,14 @@ struct FlowSession: Codable, Equatable {
 
     var cleansSelection: Bool { cleanup == true && selection != nil }
 
+    /// A session that is over keeps none of the text of the other app in the shared container.
+    mutating func forget() {
+        text = nil
+        selection = nil
+        place = nil
+        before = nil
+    }
+
     var url: URL {
         URL(string: "hushpen://dictate?session=\(id.uuidString)")!
     }
@@ -183,13 +191,19 @@ final class FlowSessionStore: @unchecked Sendable {
         }
     }
 
-    func resume(id: UUID, now: Date = Date()) throws {
+    /// Takes back a cancel. A cancel forgets the text of an edit, so the app gives back the session it holds.
+    func resume(id: UUID, edit: FlowSession? = nil, now: Date = Date()) throws {
         try transaction { stored in
             guard var session = stored, session.id == id, Self.isLive(session, now: now)
             else { throw FlowSessionError.stale }
             guard session.state == .cancelled else { throw FlowSessionError.wrongState }
             session.state = .recording
             session.command = nil
+            if let edit, edit.id == id {
+                session.selection = edit.selection
+                session.place = edit.place
+                session.before = edit.before
+            }
             stored = session
         }
     }
@@ -200,7 +214,7 @@ final class FlowSessionStore: @unchecked Sendable {
             else { throw FlowSessionError.stale }
             guard session.state != .consumed, session.state != .completed else { throw FlowSessionError.wrongState }
             session.state = .cancelled
-            session.text = nil
+            session.forget()
             session.command = .cancel
             stored = session
         }
@@ -213,7 +227,7 @@ final class FlowSessionStore: @unchecked Sendable {
             else { throw FlowSessionError.stale }
             guard session.state == .recording else { throw FlowSessionError.wrongState }
             session.state = .failed
-            session.text = nil
+            session.forget()
             session.command = nil
             session.message = message
             stored = session
@@ -234,7 +248,7 @@ final class FlowSessionStore: @unchecked Sendable {
         try transaction(replacingDamaged: true) { stored in
             guard var session = stored, session.state == .recording else { return }
             session.state = .cancelled
-            session.text = nil
+            session.forget()
             session.command = .cancel
             stored = session
         }
@@ -264,7 +278,7 @@ final class FlowSessionStore: @unchecked Sendable {
                   session.state == .completed else { return nil }
             let text = session.text
             session.state = .consumed
-            session.text = nil
+            session.forget()
             stored = session
             return text
         }

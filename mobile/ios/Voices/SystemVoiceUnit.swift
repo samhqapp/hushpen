@@ -16,6 +16,9 @@ final class SystemVoiceFactory: NSObject, AUAudioUnitFactory {
 /// Hushpen's voices for Speak Selection, Speak Screen, VoiceOver and every app that lets the user choose a voice.
 final class SystemVoiceUnit: AVSpeechSynthesisProviderAudioUnit, @unchecked Sendable {
     private static let queue = DispatchQueue(label: "com.mandalsuraj.hushpen.system-voice", qos: .userInitiated)
+    /// Requests that wait for `queue`. The one on it gives way to them when nobody reads its sound, as when its speech
+    /// is paused: it would hold the voice for every app.
+    private static let waiting = OSAllocatedUnfairLock(initialState: 0)
     /// One for the process: iOS can make several units, and the model takes most of the memory. Used on `queue` only.
     nonisolated(unsafe) private static var speaker: Speaker?
 
@@ -53,7 +56,9 @@ final class SystemVoiceUnit: AVSpeechSynthesisProviderAudioUnit, @unchecked Send
         let job = feed.begin()
         let speech = SpeechText(ssml: request.ssmlRepresentation)
         let voice = String(request.voice.identifier.dropFirst(SystemVoices.prefix.count))
+        Self.waiting.withLock { $0 += 1 }
         Self.queue.async { [feed] in
+            Self.waiting.withLock { $0 -= 1 }
             defer { feed.end(job) }
             guard feed.isCurrent(job) else { return }
             do { try Self.speak(speech, voice: voice, sink: Sink(feed: feed, job: job)) }
@@ -62,6 +67,14 @@ final class SystemVoiceUnit: AVSpeechSynthesisProviderAudioUnit, @unchecked Send
     }
 
     override func cancelSpeechRequest() { feed.cancel() }
+
+    /// Without a reader the request would wait for room for good, and hold the voice of every unit.
+    override func deallocateRenderResources() {
+        feed.cancel()
+        super.deallocateRenderResources()
+    }
+
+    deinit { feed.cancel() }
 
     override var internalRenderBlock: AUInternalRenderBlock {
         { [feed] flags, _, frames, _, output, _, _ in
@@ -135,7 +148,7 @@ final class SystemVoiceUnit: AVSpeechSynthesisProviderAudioUnit, @unchecked Send
             let samples = pcm.withUnsafeBytes { bytes in
                 (0..<bytes.count / 2).map { Float(Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: $0 * 2, as: Int16.self))) / 32_768 }
             }
-            return feed.add(samples, to: job)
+            return feed.add(samples, to: job) { SystemVoiceUnit.waiting.withLock { $0 > 0 } }
         }
     }
 }
