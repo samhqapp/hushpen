@@ -264,6 +264,12 @@ pub fn wanted_load(
     if id.is_empty() {
         return None;
     }
+    // The dictation language picks the TinyASR pack.
+    let id = hushpen_core::catalog::embedded()
+        .whisper(id)
+        .filter(|entry| entry.is_tinyasr())
+        .and_then(|_| hushpen_engine::speech_choice_in(settings))
+        .map_or(id, |entry| entry.id.as_str());
     let use_gpu = settings
         .get("engine.useGpu")
         .and_then(Value::as_bool)
@@ -471,6 +477,11 @@ mod tests {
             let path = Path::new("/m").join(&entry.files[0].file);
             let selected = wanted(&settings(&entry.id, json!("auto"), false), 2).unwrap();
             assert_eq!(selected.path, path, "selected {}", entry.id);
+            assert_eq!(model_id(&path), entry.id);
+            if entry.is_tinyasr() {
+                // The languages of the computer pick the pack.
+                continue;
+            }
             let default = wanted_load(
                 &settings("", json!("auto"), false),
                 Path::new("/m"),
@@ -479,8 +490,23 @@ mod tests {
             )
             .unwrap();
             assert_eq!(default.path, path, "default {}", entry.id);
-            assert_eq!(model_id(&path), entry.id);
         }
+    }
+
+    #[test]
+    fn the_dictation_language_picks_the_tinyasr_file_and_other_models_stay() {
+        use hushpen_core::catalog::{SPEECH_NANO, SPEECH_TINY};
+        let file = |model: &str, language: &str| {
+            let mut settings = settings(model, json!("auto"), false);
+            settings.insert("dictation.language".into(), json!(language));
+            let load = wanted_load(&settings, Path::new("/m"), SPEECH_TINY, 2).unwrap();
+            model_id(&load.path)
+        };
+        assert_eq!(file("", "ja"), "tinyasr-ja");
+        assert_eq!(file("", "ru"), SPEECH_TINY);
+        assert_eq!(file(SPEECH_TINY, "hi"), "tinyasr-hi");
+        assert_eq!(file("tinyasr-hi", "auto"), "tinyasr-hi");
+        assert_eq!(file(SPEECH_NANO, "hi"), SPEECH_NANO);
     }
 
     #[test]

@@ -1386,6 +1386,7 @@ fn a_second_keep_click_cannot_undo_a_new_note(cx: &mut TestAppContext) {
     let rig = rig(cx, &["base"], "base");
     let inserter = FakeInserter::pasted_into("Mail", Chord::CtrlV);
     attach_inserter(cx, &rig, &inserter);
+    rig.controller.update(cx, |me, _| me.note_commands = true);
     let bar = bar_on(cx, rig);
     dictate(cx, &bar, outcome_text("Take a note buy milk.", "en"));
     bar.rig.controller.read_with(cx, |controller, _| {
@@ -1407,6 +1408,7 @@ fn a_saved_note_says_so_and_can_be_typed_instead(cx: &mut TestAppContext) {
     let rig = rig(cx, &["base"], "base");
     let inserter = FakeInserter::pasted_into("Mail", Chord::CtrlV);
     attach_inserter(cx, &rig, &inserter);
+    rig.controller.update(cx, |me, _| me.note_commands = true);
     let bar = bar_on(cx, rig);
     // Also with the bar turned off: the words went somewhere else than the user looks.
     bar.rig

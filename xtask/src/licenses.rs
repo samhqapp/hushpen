@@ -155,6 +155,12 @@ pub const SECTIONS: &[Section] = &[
         ],
     },
     Section {
+        id: "tinyasr",
+        title: "TinyASR speech models",
+        note: "Hushpen downloads the TinyASR speech models by Telegram (https://huggingface.co/TelegramMessenger/TinyASR) on request. They run in tinyasr by dkaraush (https://github.com/dkaraush/tinyasr), which is built into Hushpen with its language detection model. The runtime and the models are published under the Apache License 2.0. The ONNX file of Silero VAD that the runtime reads is also built in; its license is under the Silero VAD section.",
+        texts: &["vendor/tinyasr/LICENSE"],
+    },
+    Section {
         id: "speaker-labels",
         title: "Speaker labels of the iPhone and iPad app",
         note: "FluidAudio 0.18.8 by Fluid Inference (https://github.com/FluidInference/FluidAudio), Apache License 2.0, built into the app. It contains VBx by the Speech@FIT group of Brno University of Technology (Apache License 2.0) and fastcluster (BSD-2-Clause). On request the app downloads pyannote speaker-diarization-community-1 (https://huggingface.co/pyannote/speaker-diarization-community-1) by pyannote, with a speaker embedding model by WeSpeaker and PLDA parameters by BUT Speech@FIT. Creative Commons Attribution 4.0 International (https://creativecommons.org/licenses/by/4.0/). Fluid Inference changed the files: it converted them to Core ML (https://huggingface.co/FluidInference/speaker-diarization-coreml). None of them endorses Hushpen.",
@@ -174,6 +180,12 @@ pub const SECTIONS: &[Section] = &[
         id: "llm-models",
         title: "LLM models",
         note: "The cleanup models Hushpen downloads on request: S1-mini by Superwhisper (a fine-tune of Qwen3-0.6B by the Alibaba Cloud Qwen team, from https://huggingface.co/superwhisper/s1-mini-GGUF) and Qwen3.5 2B (Alibaba Cloud Qwen team, from https://huggingface.co/unsloth/Qwen3.5-2B-GGUF). Both are published under the Apache License 2.0. S1-mini adds one term: any use, distribution, or integration of the model must identify it by its original name, \"S1-mini\" by \"Superwhisper\".",
+        texts: &[APACHE],
+    },
+    Section {
+        id: "kirinki-edit",
+        title: "Kirinki Edit 14M",
+        note: "The cleanup model for English that Hushpen downloads on request: Kirinki-Edit-14M, Copyright 2026 Feanor Labs / Auri, from https://huggingface.co/FeanorLabs/Kirinki-110M (pytorch_edit). It is fine-tuned from ELECTRA-Small-Discriminator by Google (https://huggingface.co/google/electra-small-discriminator). The word list of ELECTRA is built into Hushpen without changes. Both are published under the Apache License 2.0.",
         texts: &[APACHE],
     },
     Section {
@@ -360,7 +372,9 @@ mod tests {
     fn section_ids_are_unique() {
         let ids: BTreeSet<_> = SECTIONS.iter().map(|s| s.id).collect();
         assert_eq!(ids.len(), SECTIONS.len());
-        assert_eq!(SECTIONS.len(), 31);
+        assert_eq!(SECTIONS.len(), 33);
+        assert!(ids.contains("tinyasr"));
+        assert!(ids.contains("kirinki-edit"));
         assert!(ids.contains("g2p-model"));
         assert!(ids.contains("permissionflow"));
     }

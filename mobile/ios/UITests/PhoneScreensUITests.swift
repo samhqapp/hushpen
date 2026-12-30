@@ -24,22 +24,16 @@ final class PhoneScreensUITests: XCTestCase {
         }
         shot("home")
         if suffix != "large" {
-            phone.swipeUp()
+            // The newest dictation is at the bottom, so the older ones are above.
+            phone.swipeDown()
             sleep(1)
-            shot("home-end")
+            shot("home-start")
             phone.tab("Home").tap()
             sleep(1)
             element("home.quickSettings").tap()
             sleep(1)
             shot("quick-settings")
             element("quick.done").tap()
-            phone.tab("Notes").tap()
-            sleep(1)
-            shot("notes")
-            phone.descendants(matching: .any).matching(identifier: "notes.row").matching(NSPredicate(format: "label CONTAINS %@", "Beta release")).firstMatch.tap()
-            sleep(1)
-            shot("meeting")
-            phone.navigationBars.buttons.firstMatch.tap()
         }
         phone.tab("History").tap()
         sleep(1)

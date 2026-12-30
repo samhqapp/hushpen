@@ -97,13 +97,15 @@ struct CardRow: View {
     let symbol: String
     var detail: String?
     var value = ""
+    /// The cards below it show. Only for a row that opens in place.
+    var open = false
 
     var body: some View {
         HStack {
             RowTitle(title: title, symbol: symbol, detail: detail)
             Spacer(minLength: 8)
             Text(value).foregroundStyle(.secondary)
-            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color(.tertiaryLabel)).accessibilityHidden(true)
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color(.tertiaryLabel)).rotationEffect(.degrees(open ? 90 : 0)).accessibilityHidden(true)
         }
         .card()
         .contentShape(Rectangle())

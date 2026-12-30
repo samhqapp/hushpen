@@ -470,6 +470,32 @@ fn secondary_f_focuses_the_search_and_esc_clears_then_leaves_it(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn a_search_typed_on_about_opens_the_hits_and_about_still_opens_after_it(cx: &mut TestAppContext) {
+    let shown = shown(cx);
+    let open_about = |cx: &mut TestAppContext| {
+        cx.update_window(shown.handle, |_, window, cx| {
+            window.click("sidebar.about", cx)
+        })
+        .unwrap();
+        frame(cx, &shown);
+        shown.shell.read_with(cx, |shell, _| shell.active())
+    };
+    assert_eq!(open_about(cx), View::About);
+    press(cx, &shown, find_key());
+    assert!(search_focused(cx, &shown), "the field stays on About");
+    cx.update_window(shown.handle, |_, window, cx| window.input("sounds", cx))
+        .unwrap();
+    frame(cx, &shown);
+    assert_eq!(
+        shown.shell.read_with(cx, |shell, _| shell.active()),
+        View::Settings
+    );
+    assert!(search_focused(cx, &shown), "the caret stays in the field");
+    assert!(has(cx, &shown, "settings.audio.sounds"));
+    assert_eq!(open_about(cx), View::About, "with the words still typed");
+}
+
+#[gpui_kit::test]
 fn secondary_f_still_works_after_a_search_hides_the_focused_row(cx: &mut TestAppContext) {
     let shown = shown(cx);
     let login = read(cx, &shown.rig, |me| me.control_focus[slots::LOGIN].clone());

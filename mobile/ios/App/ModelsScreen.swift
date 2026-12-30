@@ -1,14 +1,18 @@
-import Speakers
 import SwiftUI
 
 struct ModelsScreen: View {
     let model: ModelsModel
     let settings: SettingsModel
-    let notes: NotesModel
     /// The models in use when the page opened. A choice moves no card under the finger.
     @State private var first: Set<String> = []
 
-    private var speech: [Model] { ordered { $0.kind == .speech } }
+    /// The TinyASR packs that were not downloaded when the page opened. There is one for each group of languages, so
+    /// they wait behind a row of their own.
+    @State private var folded: Set<String> = []
+    @State private var showsPacks = false
+
+    private var speech: [Model] { ordered { $0.kind == .speech && !folded.contains($0.id) } }
+    private var packs: [Model] { model.models.filter { folded.contains($0.id) } }
     private var cleanup: [Model] { ordered { $0.kind == .systemCleanup } + ordered { $0.kind == .cleanup } }
 
     /// The one in use, the recommended one, then the others.
@@ -24,6 +28,15 @@ struct ModelsScreen: View {
                 header("Speech to text")
                 if speech.isEmpty { Text("No models are available.").foregroundStyle(.secondary).card() }
                 ForEach(speech, id: \.id) { ModelCard(entry: $0, model: model, settings: settings) }
+                if !packs.isEmpty {
+                    Button { withAnimation(.easeOut(duration: 0.18)) { showsPacks.toggle() } } label: {
+                        CardRow(title: "TinyASR for Other Languages", symbol: "globe", open: showsPacks)
+                    }
+                    .buttonStyle(CardPress())
+                    .accessibilityValue(showsPacks ? "Expanded" : "Collapsed")
+                    .accessibilityIdentifier("models.packs")
+                    if showsPacks { ForEach(packs, id: \.id) { ModelCard(entry: $0, model: model, settings: settings) } }
+                }
                 Text("Tap a downloaded model to use it for the keyboard.")
                     .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
                 if !cleanup.isEmpty {
@@ -37,9 +50,7 @@ struct ModelsScreen: View {
                     Text("Cleanup uses \(systemModelName) when this \(deviceKind) has one. If not, it uses the cleanup model you chose here.")
                         .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
                 }
-                header("Meetings").padding(.top, 14)
-                SpeakerCard(notes: notes)
-                NavigationLink(value: Route.storage) { CardRow(title: "Storage", symbol: "internaldrive", detail: "Delete downloaded models and recordings") }
+                NavigationLink(value: Route.storage) { CardRow(title: "Storage", symbol: "internaldrive", detail: "Delete downloaded models") }
                     .buttonStyle(CardPress())
                     .accessibilityIdentifier("models.storage")
                     .padding(.top, 14)
@@ -52,10 +63,19 @@ struct ModelsScreen: View {
         .navigationTitle("Models")
         .navigationBarTitleDisplayMode(.large)
         .toolbarVisibility(.hidden, for: .tabBar)
-        .onAppear { first = [model.selectedModel, model.selectedCleanupModel] }
+        .onAppear {
+            first = [model.selectedModel, model.selectedCleanupModel]
+            fold()
+        }
         .refreshable { await model.refresh() }
-        .task { await model.refresh() }
+        .task {
+            await model.refresh()
+            // The list was still empty when the page opened.
+            if folded.isEmpty { fold() }
+        }
     }
+
+    private func fold() { folded = Set(foldedPacks(model.models, selected: model.selectedModel).map(\.id)) }
 
     private func header(_ title: String) -> some View {
         Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
@@ -63,37 +83,9 @@ struct ModelsScreen: View {
     }
 }
 
-/// The model that tells apart who speaks.
-private struct SpeakerCard: View {
-    let notes: NotesModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Text("Speaker labels").font(.headline)
-                Spacer(minLength: 8)
-                Group {
-                    if notes.speakersReady {
-                        Image(systemName: "checkmark.circle.fill").font(.system(size: 28)).foregroundStyle(.tint).frame(width: 44, height: 44).accessibilityLabel("Downloaded")
-                    } else if notes.speakerDownload != nil {
-                        ProgressView().frame(width: 44, height: 44)
-                    } else {
-                        GlyphButton(symbol: "arrow.down.circle", label: "Download speaker labels") { Task { await notes.downloadSpeakers() } }
-                            .accessibilityIdentifier("models.download.speakers")
-                    }
-                }
-                .padding(.vertical, -11).padding(.trailing, -8)
-            }
-            Text("Shows who said what in a meeting. You can give each voice a name.").font(.subheadline).foregroundStyle(.secondary)
-            if let done = notes.speakerDownload {
-                ProgressView(value: done).padding(.top, 8)
-            } else {
-                Text(sizeLabel(SpeakerModel.bytes)).font(.footnote).foregroundStyle(.secondary).padding(.top, 8)
-            }
-            if !notes.speakerNotice.isEmpty { NoticeRow(text: notes.speakerNotice) { notes.speakerNotice = "" }.padding(.top, 8) }
-        }
-        .card()
-    }
+/// The TinyASR packs for languages the person has not asked for: not downloaded, not in use, and not recommended.
+func foldedPacks(_ models: [Model], selected: String) -> [Model] {
+    models.filter { $0.id.hasPrefix("tinyasr-") && $0.status == .missing && !$0.recommended && $0.id != selected }
 }
 
 /// One model. The trailing button is 28 pt with a 44 pt touch area, centered on the name line.

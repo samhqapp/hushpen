@@ -344,7 +344,38 @@ impl Models {
             .iter()
             .find(|row| row.entry.default)
             .map(|row| row.entry.id.as_str());
-        policy::effective(&chosen, default).to_owned()
+        let id = policy::effective(&chosen, default);
+        // The dictation language picks the TinyASR pack.
+        if self.row(id).is_some_and(|row| row.entry.is_tinyasr())
+            && let Some(pack) = hushpen_engine::speech_choice(&chosen, &self.language())
+        {
+            return pack.id.clone();
+        }
+        id.to_owned()
+    }
+
+    fn language(&self) -> String {
+        self.storage
+            .settings
+            .get("dictation.language")
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .unwrap_or_else(|| hushpen_core::language::AUTO.to_owned())
+    }
+
+    /// Whether the view lists `row` before a search. There are many TinyASR packs, so it lists the
+    /// default, the ones for the languages of this computer, and the ones on disk. A search finds
+    /// every pack.
+    pub(crate) fn listed(&self, row: &Row) -> bool {
+        !row.entry.is_tinyasr()
+            || row.entry.default
+            || row.state != ModelState::NotDownloaded
+            || row.entry.id == self.effective()
+            || self
+                .remote_state(row)
+                .is_some_and(|(state, _)| state != ModelState::NotDownloaded)
+            || hushpen_engine::preferred_languages()
+                .iter()
+                .any(|code| row.entry.supports_language(code))
     }
 
     /// The id of the cleanup model a dictation uses: `None` while AI cleanup is off or goes to an
@@ -365,10 +396,17 @@ impl Models {
             .get("cleanup.llm.modelId")
             .and_then(|value| value.as_str().map(str::to_owned))
             .unwrap_or_default();
+        let chosen = chosen.trim();
+        // A retired model was a generative one: its choice stays with a generative model.
+        let chosen = if hushpen_core::catalog::RETIRED_LLM.contains(&chosen) {
+            hushpen_core::catalog::LLM_CLEANUP
+        } else {
+            chosen
+        };
         let offered = self.llm_rows();
         offered
             .iter()
-            .find(|row| row.entry.id == chosen.trim())
+            .find(|row| row.entry.id == chosen)
             .or_else(|| offered.first())
             .map(|row| row.entry.id.clone())
     }
@@ -779,6 +817,7 @@ impl Models {
                             Languages::Cohere => "cohere",
                             Languages::NeuTts => "neutts",
                             Languages::Japanese => "japanese",
+                            Languages::TinyAsr(_) => "tinyasr",
                         },
                         "gated": row.entry.gated,
                         "state": row.state.key(),

@@ -47,11 +47,13 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.sign
 
-/** Fades 20 dp at each side that has more to scroll to. Under a bar, [start] and [end] stay hidden first. */
+/** Fades 20 dp at each side that has more to scroll to. Under a bar, [start] and [end] stay hidden first. A list that is [reversed] begins at its end. */
 @Composable
-fun Modifier.edgeFade(scroll: ScrollableState, vertical: Boolean = true, start: () -> Dp = { 0.dp }, end: Dp = 0.dp): Modifier {
-    val lead by animateFloatAsState(if (scroll.canScrollBackward) 0f else 1f, FadeIn, label = "lead")
-    val trail by animateFloatAsState(if (scroll.canScrollForward) 0f else 1f, FadeIn, label = "trail")
+fun Modifier.edgeFade(scroll: ScrollableState, vertical: Boolean = true, start: () -> Dp = { 0.dp }, end: Dp = 0.dp, reversed: Boolean = false): Modifier {
+    val before = if (reversed) scroll.canScrollForward else scroll.canScrollBackward
+    val after = if (reversed) scroll.canScrollBackward else scroll.canScrollForward
+    val lead by animateFloatAsState(if (before) 0f else 1f, FadeIn, label = "lead")
+    val trail by animateFloatAsState(if (after) 0f else 1f, FadeIn, label = "trail")
     // A fade needs a picture of its own to cut from. That costs memory and time, so only while an edge fades.
     return graphicsLayer { compositingStrategy = if (lead == 1f && trail == 1f) CompositingStrategy.Auto else CompositingStrategy.Offscreen }.drawWithCache {
         if (lead == 1f && trail == 1f) return@drawWithCache onDrawWithContent { drawContent() }

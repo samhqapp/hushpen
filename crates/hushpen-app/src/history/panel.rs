@@ -126,7 +126,8 @@ pub(super) fn elapsed_seconds(ms: i64) -> String {
     }
 }
 
-pub(super) fn source(row: &Row) -> Option<String> {
+/// Where a row came from: the app name, or the word for a file, a read, or a meeting.
+pub fn source(row: &Row) -> Option<String> {
     if row.kind == "meeting" {
         Some("Meeting".into())
     } else if is_import(row) {

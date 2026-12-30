@@ -147,6 +147,7 @@ final class AppTests: XCTestCase {
         model.query = "dentist"
         await model.refresh()
         XCTAssertEqual(model.entries.count, 1)
+        XCTAssertEqual(model.recent.count, 2, "a search on History does not change Home")
         model.query = ""
         await model.prune(keepingDays: 30)
         XCTAssertEqual(model.entries.map(\.text), ["Pick up oat milk"])
@@ -215,27 +216,19 @@ final class AppTests: XCTestCase {
         XCTAssertTrue(remote.desktops().isEmpty)
     }
 
-    func testSyncActionsFollowTheCurrentStatus() {
-        func title(_ phase: SyncPhase, retry: Bool = false) -> String? {
-            SyncStatus(phase: phase, text: "", canRetry: retry, report: nil).actionTitle
-        }
-        XCTAssertNil(title(.off))
-        XCTAssertNil(title(.running))
-        XCTAssertEqual(title(.ready), "Sync Now")
-        XCTAssertEqual(title(.synced), "Sync Now")
-        XCTAssertEqual(title(.partial, retry: true), "Retry")
-        XCTAssertEqual(title(.offline, retry: true), "Retry")
-    }
-
     func testNativeNoteEditsAndDeletesReachAnotherStore() async throws {
-        let notes = try NotesModel(repository: repository)
         let peer = try History(dataDir: folder.appendingPathComponent("peer").path)
         let key = Data(repeating: 9, count: 32)
-        notes.add(text: "First")
-        let id = try XCTUnwrap(notes.notes.first?.id)
-        try await notes.prepareSync()
-        notes.rename(id, "New title")
-        notes.edit(id, part: 0, "New body")
+        let store = try NoteStore(data: folder), first = Note(text: "First"), id = first.id
+        try store.save(first)
+        try await NotesModel(repository: repository).prepareSync()
+        var edited = try XCTUnwrap(store.all().first)
+        XCTAssertNotNil(edited.mirroredIn)
+        edited.title = "New title"
+        edited.parts[0].text = "New body"
+        edited.mirroredIn = nil
+        try store.save(edited)
+        let notes = try NotesModel(repository: repository)
         try await notes.prepareSync()
         _ = try peer.syncApply(key: key, envelope: repository.history.syncExport(key: key, after: nil))
         let row = try XCTUnwrap(peer.syncNotes().first)
@@ -277,11 +270,13 @@ final class AppTests: XCTestCase {
     }
 
     func testPendingEditSurvivesIncomingRefreshAndRestart() async throws {
-        let notes = try NotesModel(repository: repository)
-        notes.add(text: "Local")
-        let id = try XCTUnwrap(notes.notes.first?.id)
-        try await notes.prepareSync()
-        notes.edit(id, part: 0, "Typed while syncing")
+        let store = try NoteStore(data: folder), local = Note(text: "Local"), id = local.id
+        try store.save(local)
+        try await NotesModel(repository: repository).prepareSync()
+        var edited = try XCTUnwrap(store.all().first)
+        edited.parts[0].text = "Typed while syncing"
+        edited.mirroredIn = nil
+        try store.save(edited)
         try repository.history.syncDeleteNote(id: id.uuidString)
         let reopened = try NotesModel(repository: repository)
         try reopened.mergeSync()
@@ -395,8 +390,36 @@ final class AppTests: XCTestCase {
             try PhoneRepository(data: root, physicalMemory: 6_000_000_000)
         }.value
         defer { phone.engine.shutdown(); phone.localCleanup.shutdown() }
-        XCTAssertEqual(phone.selectedCleanupModel, "s1-mini")
+        XCTAssertEqual(phone.selectedCleanupModel, "kirinki-edit-14m")
         XCTAssertFalse(phone.nativeSystem.enabled)
+    }
+
+    func testTinyASRIsRecommendedInTheLanguageOfThePhone() async throws {
+        for memory: UInt64 in [0, 6_000_000_000] {
+            let phone = try await Task.detached { [root = folder.appendingPathComponent("tiny-\(memory)", isDirectory: true)] in
+                try PhoneRepository(data: root, physicalMemory: memory, languages: ["en-IN", "hi-IN"])
+            }.value
+            defer { phone.engine.shutdown(); phone.localCleanup.shutdown() }
+            let recommended = phone.catalog.models().filter { $0.kind == .speech && $0.recommended }.map(\.id)
+            XCTAssertEqual(recommended, ["tinyasr-en"], "also on a phone with little memory")
+            XCTAssertEqual(phone.selectedModel, "", "nothing is saved before a download")
+            phone.catalog.setLanguages(languages: ["hi-IN", "en-IN"])
+            let hindi = try XCTUnwrap(phone.catalog.models().first { $0.kind == .speech && $0.recommended })
+            XCTAssertTrue(hindi.id.hasPrefix("tinyasr-"))
+            XCTAssertEqual(phone.catalog.facts(id: hindi.id)?.languages.contains { $0.code == "hi" }, true)
+        }
+    }
+
+    func testASavedSpeechModelStaysWhenAnotherOneIsRecommended() async throws {
+        for saved in ["cohere-transcribe-2-nano-q8_0", "parakeet-v3-q4_k", "base-q5_1"] {
+            let root = folder.appendingPathComponent("kept-\(saved)", isDirectory: true)
+            try FileManager.default.createDirectory(at: root.appendingPathComponent("config"), withIntermediateDirectories: true)
+            try Data("{\"speechModel\":\"\(saved)\",\"cleanup\":false}".utf8).write(to: root.appendingPathComponent("config/phone.json"))
+            let phone = try await Task.detached { try PhoneRepository(data: root, physicalMemory: 6_000_000_000) }.value
+            defer { phone.engine.shutdown(); phone.localCleanup.shutdown() }
+            XCTAssertEqual(phone.selectedModel, saved)
+            XCTAssertFalse(phone.speechMoved)
+        }
     }
 
     func testDamagedSettingsAreKeptAndTheAppStartsWithTheDefaults() async throws {
@@ -484,7 +507,7 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(keyboardNotice("ENGINE_NO_MODEL"), "Download a speech model in Hushpen.")
         XCTAssertEqual(keyboardNotice("CAPTURE_FAILED"), "Microphone stopped. Try again.")
         XCTAssertEqual(keyboardNotice("BACKGROUND_TIME"), "iOS stopped Hushpen before the text was ready. Try again.")
-        XCTAssertEqual(keyboardNotice("RECORDING_SAVED"), "Your recording is saved. Open Hushpen, then Notes.")
+        XCTAssertEqual(keyboardNotice("RECORDING_SAVED"), "Your recording is saved. Open Hushpen to get its text.")
         XCTAssertEqual(keyboardNotice("MICROPHONE_OFF"), "The microphone is off for Hushpen. Open Hushpen to allow it.")
         XCTAssertEqual(keyboardNotice("anything else"), "Dictation failed. Try again.")
     }
@@ -566,21 +589,6 @@ final class AppTests: XCTestCase {
         XCTAssertFalse(microphone.isOpen)
         microphone.release()
         XCTAssertFalse(microphone.isOpen)
-    }
-
-    func testOnlyAnInterruptionThatPausedTheTakeMayResumeItOnce() {
-        var call = RecordingInterruption()
-        XCTAssertFalse(call.began(active: false))
-        XCTAssertFalse(call.ended(shouldResume: true))
-        XCTAssertTrue(call.began(active: true))
-        XCTAssertTrue(call.ended(shouldResume: true))
-        XCTAssertFalse(call.ended(shouldResume: true))
-        XCTAssertTrue(call.began(active: true))
-        XCTAssertFalse(call.ended(shouldResume: false))
-        XCTAssertFalse(call.ended(shouldResume: true))
-        XCTAssertTrue(call.began(active: true))
-        call.reset()
-        XCTAssertFalse(call.ended(shouldResume: true))
     }
 
     func testFailedReconnectClassifiesTheOpenTakeExactlyOnce() throws {

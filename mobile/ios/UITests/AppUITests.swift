@@ -1,7 +1,6 @@
 import XCTest
 
-/// The app's own pages: the first steps, voice notes, meetings, and the settings that are close at hand. The recordings
-/// come from `Documents/flow-test.wav` (or `meeting-test.wav`), so no test opens a microphone.
+/// The app's own pages: the first steps, the tabs, and the settings that are close at hand. No test opens a microphone.
 @MainActor
 final class AppUITests: XCTestCase {
     private let phone = XCUIApplication(bundleIdentifier: "com.mandalsuraj.hushpen")
@@ -43,49 +42,11 @@ final class AppUITests: XCTestCase {
         attach("Home")
     }
 
-    func testAVoiceNoteIsRecordedAndBecomesText() {
-        open(model: true)
-        let record = element("home.note")
-        XCTAssertTrue(record.waitForExistence(timeout: 60))
-        record.tap()
-        let pause = element("recorder.pause")
-        XCTAssertTrue(pause.waitForExistence(timeout: 10))
-        sleep(2)
-        attach("Recording")
-        pause.tap()
-        XCTAssertTrue(phone.buttons["Resume"].waitForExistence(timeout: 5))
-        attach("Paused")
-        pause.tap()
-        element("recorder.done").tap()
-        let title = element("note.title")
-        XCTAssertTrue(title.waitForExistence(timeout: 10), "the finished note opens")
-        attach("Note at work")
-        XCTAssertTrue(element("note.text").waitForExistence(timeout: 180))
-        XCTAssertTrue(element("note.play").exists)
-        attach("Note")
-        title.tap()
-        title.typeText("Test note\n")
-        phone.navigationBars.buttons.firstMatch.tap()
-        let row = phone.descendants(matching: .any).matching(identifier: "notes.row").matching(NSPredicate(format: "label CONTAINS %@", "Test note")).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 10))
-        attach("Notes")
-        row.tap()
-        element("note.delete").tap()
-        confirmDelete()
-        XCTAssertTrue(row.waitForNonExistence(timeout: 10))
-    }
-
-    func testAMeetingAsksForConsentAndCanBeThrownAway() {
+    func testThePhoneHasFourTabsAndNoNotes() {
         open()
-        let record = element("home.meeting")
-        XCTAssertTrue(record.waitForExistence(timeout: 30))
-        record.tap()
-        XCTAssertTrue(phone.staticTexts["Tell everyone that you are recording."].waitForExistence(timeout: 10))
-        sleep(4)
-        attach("Meeting")
-        element("recorder.discard").tap()
-        confirmDelete()
-        XCTAssertTrue(element("home.words").waitForExistence(timeout: 10))
+        XCTAssertTrue(element("home.words").waitForExistence(timeout: 30))
+        for name in ["Home", "History", "Stats", "Settings"] { XCTAssertTrue(phone.tab(name).exists, name) }
+        XCTAssertFalse(phone.buttons["Notes"].exists)
     }
 
     func testQuickSettingsChangesTheKeyboardSettings() {
@@ -114,19 +75,21 @@ final class AppUITests: XCTestCase {
         tile.tap()
     }
 
-    func testSyncIsReachableFromSettingsSearch() {
+    func testPairedComputerOffersNoSync() {
         open()
         XCTAssertTrue(element("home.words").waitForExistence(timeout: 30))
         phone.tab("Settings").tap()
         let search = phone.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 10))
         search.tap()
-        search.typeText("sync")
+        search.typeText("pairing")
         element("settings.computer").tap()
-        let action = phone.buttons.matching(NSPredicate(format: "label IN %@", ["Start New Sync", "Show Sync Code"])).firstMatch
-        XCTAssertTrue(action.waitForExistence(timeout: 10))
-        XCTAssertFalse(phone.buttons["Hide Sync Code"].exists)
-        attach("Encrypted Sync")
+        XCTAssertTrue(phone.navigationBars["Paired Computer"].waitForExistence(timeout: 10))
+        XCTAssertTrue(element("computer.pair").waitForExistence(timeout: 10))
+        let sync = NSPredicate(format: "label CONTAINS[c] %@", "sync")
+        XCTAssertEqual(phone.buttons.matching(sync).count, 0)
+        XCTAssertEqual(phone.staticTexts.matching(sync).count, 0)
+        attach("Paired Computer")
     }
 
     func testStorageListsWhatThePhoneKeeps() {
@@ -145,13 +108,6 @@ final class AppUITests: XCTestCase {
         delete.tap()
         XCTAssertTrue(phone.staticTexts["You can download it again."].waitForExistence(timeout: 5), "nothing goes without a question")
         attach("Storage question")
-    }
-
-    /// The question's own button has no identifier. The one that asked has.
-    private func confirmDelete() {
-        let answer = phone.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@ AND identifier != %@", "Delete", "note.delete", "recorder.discard")).firstMatch
-        XCTAssertTrue(answer.waitForExistence(timeout: 5))
-        answer.tap()
     }
 
     private func element(_ id: String) -> XCUIElement {

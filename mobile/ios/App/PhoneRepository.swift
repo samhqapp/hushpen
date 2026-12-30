@@ -51,7 +51,8 @@ final class PhoneRepository: @unchecked Sendable {
         try engine.unload()
     }
 
-    init(data: URL, physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) throws {
+    /// `languages` are those of the phone, the preferred one first. The recommended TinyASR pack follows them.
+    init(data: URL, physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory, languages: [String] = Locale.preferredLanguages) throws {
         self.data = data
         settingsURL = data.appendingPathComponent("config/phone.json")
         var saved: PhoneSettings?
@@ -73,6 +74,7 @@ final class PhoneRepository: @unchecked Sendable {
         values.isExcludedFromBackup = true
         try privateData.setResourceValues(values)
         catalog = try ModelRepository.withMemory(data: data.path, physicalMemoryBytes: physicalMemory)
+        catalog.setLanguages(languages: languages)
         let speechModel = catalog.usableSpeech(current: settings.speechModel)
         let speechReady = settings.computer?.speech != nil || settings.server?.speech != nil
             || catalog.models().contains { $0.id == speechModel && $0.status == .ready }
@@ -89,6 +91,7 @@ final class PhoneRepository: @unchecked Sendable {
         engine = try Engine(dataDir: data.path)
         localCleanup = try LocalCleanup(dataDir: data.path, physicalMemoryBytes: physicalMemory)
         localCleanup.setMemoryBudget(bytes: physicalMemory)
+        localCleanup.setEnglish(english: Self.givesEnglish(settings.speechModel))
         if let id = settings.cleanupModel { try localCleanup.setModel(modelId: id) }
         nativeSystem = NativeSystemLlm(enabled: settings.cleanup)
         system = SystemCleanup(system: nativeSystem)
@@ -200,6 +203,11 @@ final class PhoneRepository: @unchecked Sendable {
         return status
     }
 
+    /// The TinyASR packs of other languages write text that Kirinki must not touch.
+    private static func givesEnglish(_ speech: String) -> Bool {
+        !speech.hasPrefix("tinyasr-") || speech == "tinyasr-en"
+    }
+
     var selectedModel: String {
         lock.withLock { settings.speechModel }
     }
@@ -280,7 +288,7 @@ final class PhoneRepository: @unchecked Sendable {
     func rewrite(_ text: String, instruction: String) async throws -> String {
         try await Task.detached { [self] in
             let chosen = choices
-            let edits = selectedCleanupModel != "s1-mini" && localCleanup.ready()
+            let edits = !["s1-mini", "kirinki-edit-14m"].contains(selectedCleanupModel) && localCleanup.ready()
             editSystem.setLocal(local: edits ? localCleanup : nil)
             var done = try editSystem.rewrite(text: text, instruction: instruction)
             if done.outcome != "used", let computer = chosen.computer?.cleanup {
@@ -374,6 +382,7 @@ final class PhoneRepository: @unchecked Sendable {
                 next.speechModel = id
                 try save(next)
             }
+            localCleanup.setEnglish(english: Self.givesEnglish(id))
         }
     }
 
@@ -600,23 +609,6 @@ extension PhoneRepository {
                     modelId: "parakeet-v3-q4_k", language: "en", cleanup: "used"
                 ))
             }
-        }
-        let store = try NoteStore(data: data)
-        var meeting = Note(kind: .meeting, createdAt: now.addingTimeInterval(-7_200), state: .done)
-        meeting.title = "Beta release"
-        meeting.seconds = 1_284
-        meeting.names = [0: "Ravi"]
-        meeting.parts = [
-            .init(start: 0, end: 21, speaker: 0, text: "Let us start with the beta. The build is ready, and the last two crashes are fixed."),
-            .init(start: 21, end: 40, speaker: 1, text: "Good. I would like one more day to test it on the old phones before we send it out."),
-            .init(start: 40, end: 66, speaker: 0, text: "Then we ship on Thursday. I will write the checklist today and share it with everyone."),
-        ]
-        var idea = Note(kind: .note, createdAt: now.addingTimeInterval(-93_600), state: .done)
-        idea.seconds = 18
-        idea.parts = [.init(start: 0, end: 18, text: "Start the talk with the train story. Then show the two charts side by side and ask which one people trust.")]
-        for var note in [meeting, idea, Note(text: "Call the dentist on Monday morning and ask about the invoice.", createdAt: now.addingTimeInterval(-1_200))] {
-            note.hasAudio = false
-            try store.save(note)
         }
     }
 }

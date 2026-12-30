@@ -7,7 +7,33 @@ pub use hushpen_core::cancel::CancelFlag;
 use hushpen_core::error;
 pub use hushpen_core::protocol::Segment;
 
-/// Attach the recording device's preferred languages to Auto for multilingual Whisper.
+/// The languages this computer or phone prefers, best first.
+/// They are read once, so the model for them does not change while Hushpen runs.
+pub fn preferred_languages() -> &'static [String] {
+    static LANGUAGES: std::sync::LazyLock<Vec<String>> =
+        std::sync::LazyLock::new(|| preferred_codes(sys_locale::get_locales()));
+    &LANGUAGES
+}
+
+/// The speech model for the stored `dictation.modelId` and `dictation.language` on this computer.
+pub fn speech_choice(stored: &str, language: &str) -> Option<&'static catalog::ModelEntry> {
+    let preferred = preferred_languages().iter().map(String::as_str);
+    catalog::embedded().speech_for(stored.trim(), language.trim(), preferred)
+}
+
+/// [`speech_choice`] from the settings values.
+pub fn speech_choice_in(
+    values: &serde_json::Map<String, serde_json::Value>,
+) -> Option<&'static catalog::ModelEntry> {
+    let text = |key: &str| values.get(key).and_then(|value| value.as_str());
+    speech_choice(
+        text("dictation.modelId").unwrap_or_default(),
+        text("dictation.language").unwrap_or(language::AUTO),
+    )
+}
+
+/// Attach the recording device's preferred languages to Auto for multilingual Whisper and for
+/// the languages of a TinyASR pack.
 pub fn dictation_language(model: &str, setting: &str) -> Option<String> {
     select_dictation_language(model, setting, sys_locale::get_locales)
 }
@@ -20,13 +46,12 @@ fn select_dictation_language<I: Iterator<Item = String>>(
     if setting != language::AUTO {
         return Some(setting.to_owned());
     }
-    if !catalog::embedded()
-        .whisper(model)
-        .is_some_and(|entry| entry.languages == catalog::Languages::Multilingual)
-    {
-        return None;
-    }
-    let preferred = preferred_codes(locales()).join(",");
+    let entry = catalog::embedded().whisper(model).filter(|entry| {
+        entry.languages == catalog::Languages::Multilingual || entry.is_tinyasr()
+    })?;
+    let mut preferred = preferred_codes(locales());
+    preferred.retain(|code| entry.supports_language(code));
+    let preferred = preferred.join(",");
     (!preferred.is_empty()).then(|| language::auto_with_preferences(&preferred))
 }
 
@@ -54,16 +79,7 @@ fn select_live_language<I: Iterator<Item = String>>(
 
 fn preferred_codes(locales: impl Iterator<Item = String>) -> Vec<String> {
     locales
-        .filter_map(|locale| {
-            let code = locale.split('-').next()?.to_ascii_lowercase();
-            let code = match code.as_str() {
-                "nb" => "no",
-                "fil" => "tl",
-                "jv" => "jw",
-                code => code,
-            };
-            language::name(code).map(|_| code.to_owned())
-        })
+        .filter_map(|locale| language::from_tag(&locale).map(str::to_owned))
         .collect()
 }
 
@@ -307,6 +323,12 @@ mod tests {
         );
         assert_eq!(choose(whisper, "ja", &["en-IN"]).as_deref(), Some("ja"));
         assert_eq!(choose(whisper, "auto", &["xx-XX"]), None);
+        let tiny = catalog::SPEECH_TINY;
+        assert_eq!(
+            choose(tiny, "auto", &["hi-IN", "ru-RU", "en-IN"]).as_deref(),
+            Some("auto:ru,en")
+        );
+        assert_eq!(choose(tiny, "auto", &["hi-IN"]), None);
         assert_eq!(choose(catalog::SPEECH_DEFAULT, "auto", &["en-IN"]), None);
     }
 

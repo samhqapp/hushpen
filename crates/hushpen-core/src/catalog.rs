@@ -7,6 +7,7 @@
 //! other values for one [`PROCESSOR`] under `processors`: Kokoro does (see `kokoro`). An entry with
 //! `only` is in the catalog of that processor alone.
 
+use crate::llm_prompt::{Profile, Tuned};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::sync::OnceLock;
@@ -33,7 +34,51 @@ pub enum Languages {
     /// The 9 languages of NeuTTS Mini 1.
     NeuTts,
     Japanese,
+    /// The languages of one TinyASR pack, from [`TINYASR_PACKS`].
+    TinyAsr(&'static [&'static str]),
 }
+
+/// Telegram's TinyASR comes as packs of a few languages. The id names the first one, and the first
+/// pack is the default. The Kurdish, Kyrgyz and Odia models are left out, as `dictation.language`
+/// does not know these languages.
+pub const TINYASR_PACKS: [(&str, &[&str]); 36] = [
+    ("tinyasr-en", &["en", "ru", "uk"]),
+    ("tinyasr-es", &["es", "pt", "it"]),
+    ("tinyasr-fr", &["fr", "de"]),
+    ("tinyasr-nl", &["nl", "sv", "no", "nn", "da", "is", "af"]),
+    ("tinyasr-pl", &["pl", "cs", "sk"]),
+    ("tinyasr-bg", &["bg", "sr", "hr", "bs", "sl", "mk"]),
+    ("tinyasr-ro", &["ro", "sq"]),
+    ("tinyasr-hu", &["hu", "fi", "et"]),
+    ("tinyasr-lt", &["lt", "lv"]),
+    ("tinyasr-el", &["el"]),
+    ("tinyasr-be", &["be"]),
+    ("tinyasr-tr", &["tr", "az"]),
+    ("tinyasr-ar", &["ar"]),
+    ("tinyasr-fa", &["fa"]),
+    ("tinyasr-he", &["he"]),
+    ("tinyasr-hi", &["hi", "mr", "ur"]),
+    ("tinyasr-bn", &["bn"]),
+    ("tinyasr-gu", &["gu", "pa", "si", "as"]),
+    ("tinyasr-ta", &["ta", "te", "kn", "ml"]),
+    ("tinyasr-id", &["id", "ms"]),
+    ("tinyasr-vi", &["vi"]),
+    ("tinyasr-th", &["th", "lo"]),
+    ("tinyasr-km", &["km"]),
+    ("tinyasr-my", &["my"]),
+    ("tinyasr-ja", &["ja"]),
+    ("tinyasr-ko", &["ko"]),
+    ("tinyasr-zh", &["zh"]),
+    ("tinyasr-yue", &["yue"]),
+    ("tinyasr-ka", &["ka", "hy"]),
+    ("tinyasr-kk", &["kk"]),
+    ("tinyasr-uz", &["uz"]),
+    ("tinyasr-tg", &["tg"]),
+    ("tinyasr-tk", &["tk"]),
+    ("tinyasr-tt", &["tt", "ba"]),
+    ("tinyasr-mn", &["mn"]),
+    ("tinyasr-am", &["am"]),
+];
 
 /// The languages NVIDIA Parakeet v3 can recognize. It always detects among these.
 pub const PARAKEET_LANGUAGES: [&str; 25] = [
@@ -46,13 +91,16 @@ pub const COHERE_LANGUAGES: [&str; 14] = [
     "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh",
 ];
 
-/// Parakeet v3: the phone default, and the desktop choice kept for installs from before
-/// Nemotron Unified became the desktop default (settings schema 6).
+/// TinyASR English: the default for new installs on computers and phones (`"default": true` in the
+/// catalog, settings schema 11).
+pub const SPEECH_TINY: &str = "tinyasr-en";
+/// Parakeet v3: the desktop choice kept for installs from before Nemotron Unified became the
+/// desktop default (settings schema 6), and a phone fallback.
 pub const SPEECH_DEFAULT: &str = "parakeet-v3-q4_k";
 /// Nemotron Unified: the desktop default from settings schema 6 to 7, kept for those installs.
 pub const SPEECH_UNIFIED: &str = "nemotron-labs-unified-asr-0.6b-q8_0";
-/// Cohere Transcribe 2 Nano: the desktop default for new installs (`"default": true` in the
-/// catalog, settings schema 7).
+/// Cohere Transcribe 2 Nano: the desktop default from settings schema 7 to 10, kept for those
+/// installs.
 pub const SPEECH_NANO: &str = "cohere-transcribe-2-nano-q8_0";
 pub const SPEECH_TURBO: &str = "large-v3-turbo-q5_0";
 pub const VAD_FILE: &str = "ggml-silero-v5.1.2.bin";
@@ -224,7 +272,12 @@ impl ModelEntry {
                 Languages::Cohere => COHERE_LANGUAGES.contains(&code),
                 Languages::NeuTts => crate::neutts::LANGUAGES.contains(&code),
                 Languages::Japanese => code == "ja",
+                Languages::TinyAsr(codes) => codes.contains(&code),
             }
+    }
+
+    pub fn is_tinyasr(&self) -> bool {
+        matches!(self.languages, Languages::TinyAsr(_))
     }
 
     /// No translate task exists in Parakeet, English-only Whisper, or Whisper Turbo.
@@ -245,6 +298,11 @@ impl ModelEntry {
                 "Cohere Transcribe does not support this language. Choose Whisper Large v3 Turbo Q5 in Models.",
             );
         }
+        if self.is_tinyasr() && !self.supports_language(code) {
+            return Some(
+                "This TinyASR model does not support this language. Choose another model in Models.",
+            );
+        }
         (self.languages == Languages::European && !self.supports_language(code)).then_some(
             "Parakeet does not support this language. Choose Whisper Large v3 Turbo Q5 in Models.",
         )
@@ -261,13 +319,17 @@ pub struct Catalog {
     pub speakers: Vec<ModelEntry>,
 }
 
-/// The suggested cleanup model: small and fast, English only, cleanup only.
+/// The suggested cleanup model: Kirinki Edit corrects plain English and nothing else. It is a
+/// word-edit tagger with a runtime of its own, not a llama.cpp model.
+pub const LLM_EDIT: &str = "kirinki-edit-14m";
+/// The generative cleanup model for English: small and fast, cleanup only.
 pub const LLM_CLEANUP: &str = "s1-mini";
 /// The cleanup model that also does Command Mode and other languages.
 pub const LLM_GENERAL: &str = "qwen3.5-2b";
 
-pub const PHONE_SPEECH_DEFAULT: &str = SPEECH_NANO;
+pub const PHONE_SPEECH_DEFAULT: &str = SPEECH_TINY;
 pub const PHONE_SPEECH_FALLBACK: &str = SPEECH_DEFAULT;
+/// The speech models a phone offers after the TinyASR packs.
 pub const PHONE_SPEECH: [&str; 6] = [
     "base-q5_1",
     "tdt_ctc-110m-q8_0",
@@ -324,21 +386,64 @@ pub fn phone_voice_extras(physical_memory_bytes: u64) -> Vec<&'static ModelEntry
 pub fn phone_models(physical_memory_bytes: u64) -> Vec<&'static ModelEntry> {
     let catalog = embedded();
     let memory = phone_memory(physical_memory_bytes);
-    PHONE_SPEECH
+    TINYASR_PACKS
         .into_iter()
+        .map(|(id, _)| id)
+        .chain(PHONE_SPEECH)
         .filter_map(|id| catalog.whisper(id))
         .filter(|entry| fits_phone(entry, memory))
         .chain(
-            (memory >= PHONE_CLEANUP_MEMORY)
-                .then(|| catalog.llm(LLM_CLEANUP))
-                .flatten(),
+            [LLM_EDIT, LLM_CLEANUP]
+                .into_iter()
+                .filter(|_| memory >= PHONE_CLEANUP_MEMORY)
+                .filter_map(|id| catalog.llm(id)),
         )
         .collect()
 }
 
-pub fn phone_speech_default(physical_memory_bytes: u64) -> &'static str {
+/// The file of the cleanup model `id` in `models/llm/`.
+pub fn llm_file(id: &str) -> String {
+    let extension = if id == LLM_EDIT {
+        "safetensors"
+    } else {
+        "gguf"
+    };
+    format!("{id}.{extension}")
+}
+
+/// Whether [`LLM_EDIT`] can do this cleanup: English, with no style or prompt of the user's own.
+pub fn plain_correction(tuned: &Tuned, language: &str) -> bool {
+    language == "en" && tuned.profile == Profile::General && !tuned.edited()
+}
+
+/// The local model for one cleanup while [`LLM_EDIT`] is the choice: itself for plain English,
+/// else the first generative model that `has` says can run. A prompt the user wrote and another
+/// language never reach a model that ignores them. `None`: the rule text stays.
+pub fn correction_model(
+    tuned: &Tuned,
+    language: &str,
+    has: impl Fn(&str) -> bool,
+) -> Option<&'static str> {
+    let built_in = !matches!(tuned.profile, Profile::Custom(_))
+        && (!tuned.edited() || *tuned == Tuned::selection());
+    let order: &[&str] = if plain_correction(tuned, language) {
+        &[LLM_EDIT, LLM_CLEANUP, LLM_GENERAL]
+    } else if language == "en" && built_in {
+        &[LLM_CLEANUP, LLM_GENERAL]
+    } else {
+        &[LLM_GENERAL]
+    };
+    order.iter().copied().find(|id| has(id))
+}
+
+/// The model a phone recommends: the TinyASR pack of the first preferred language that has one.
+pub fn phone_speech_default(physical_memory_bytes: u64, preferred: &[String]) -> &'static str {
     let offered = phone_models(physical_memory_bytes);
-    [PHONE_SPEECH_DEFAULT, PHONE_SPEECH_FALLBACK]
+    let pack = preferred
+        .iter()
+        .find_map(|code| embedded().tinyasr_for(code))
+        .map_or(PHONE_SPEECH_DEFAULT, |entry| entry.id.as_str());
+    [pack, PHONE_SPEECH_FALLBACK]
         .into_iter()
         .find(|id| offered.iter().any(|entry| entry.id == *id))
         .unwrap_or(PHONE_SPEECH[0])
@@ -355,6 +460,7 @@ pub fn language_codes(languages: Languages) -> Vec<&'static str> {
         Languages::Cohere => COHERE_LANGUAGES.to_vec(),
         Languages::NeuTts => crate::neutts::LANGUAGES.to_vec(),
         Languages::Japanese => vec!["ja"],
+        Languages::TinyAsr(codes) => codes.to_vec(),
     }
 }
 
@@ -401,15 +507,15 @@ impl Catalog {
             voice_extras: parse_list(&root, ModelKind::VoiceExtra, schema)?,
             speakers: parse_list(&root, ModelKind::Speakers, schema)?,
         };
-        if let Some(entry) = catalog.llm.iter().find(|entry| {
-            entry
-                .files
-                .iter()
-                .any(|f| f.file != format!("{}.gguf", entry.id))
-        }) {
+        if let Some(entry) = catalog
+            .llm
+            .iter()
+            .find(|entry| entry.files.iter().any(|f| f.file != llm_file(&entry.id)))
+        {
             return Err(format!(
-                "model `{}` must be stored as `<id>.gguf`",
-                entry.id
+                "model `{}` must be stored as `{}`",
+                entry.id,
+                llm_file(&entry.id)
             ));
         }
         let (mut ids, mut places) = (HashSet::new(), HashSet::new());
@@ -453,6 +559,47 @@ impl Catalog {
         self.whisper(stored).or_else(|| self.default_whisper())
     }
 
+    /// The TinyASR pack for a language code.
+    pub fn tinyasr_for(&self, code: &str) -> Option<&ModelEntry> {
+        self.whisper
+            .iter()
+            .find(|entry| entry.is_tinyasr() && code != "auto" && entry.supports_language(code))
+    }
+
+    /// The speech model a dictation uses, for the stored model, the dictation language, and the
+    /// languages the computer or phone prefers. Another model than TinyASR is always kept. With
+    /// TinyASR, or with no choice, a fixed language outside the pack picks the pack that has it.
+    /// With no choice and Auto, the first preferred language that a pack has decides.
+    pub fn speech_for<'a>(
+        &self,
+        stored: &str,
+        language: &str,
+        preferred: impl IntoIterator<Item = &'a str>,
+    ) -> Option<&ModelEntry> {
+        let chosen = self.whisper(stored);
+        if let Some(entry) = chosen
+            && (!entry.is_tinyasr() || entry.supports_language(language))
+        {
+            return chosen;
+        }
+        let default = self.default_whisper();
+        if !default.is_some_and(ModelEntry::is_tinyasr) {
+            return chosen.or(default);
+        }
+        self.tinyasr_for(language)
+            .or(chosen)
+            .or_else(|| {
+                (language == crate::language::AUTO)
+                    .then(|| {
+                        preferred
+                            .into_iter()
+                            .find_map(|code| self.tinyasr_for(code))
+                    })
+                    .flatten()
+            })
+            .or(default)
+    }
+
     pub fn llm(&self, id: &str) -> Option<&ModelEntry> {
         self.llm.iter().find(|entry| entry.id == id)
     }
@@ -465,10 +612,10 @@ impl Catalog {
         self.voice_extras.iter().find(|entry| entry.id == id)
     }
 
-    /// The AI cleanup models, best first: [`LLM_CLEANUP`], then [`LLM_GENERAL`]. Every machine
-    /// gets both; neither is over 1.5 GB.
+    /// The AI cleanup models, best first: [`LLM_EDIT`], [`LLM_CLEANUP`], then [`LLM_GENERAL`].
+    /// Every machine gets all; none is over 1.5 GB.
     pub fn offered_llm(&self) -> Vec<&ModelEntry> {
-        [LLM_CLEANUP, LLM_GENERAL]
+        [LLM_EDIT, LLM_CLEANUP, LLM_GENERAL]
             .into_iter()
             .filter_map(|id| self.llm(id))
             .collect()
@@ -480,9 +627,14 @@ impl Catalog {
     }
 
     /// The model AI cleanup uses: the stored choice while it is offered, otherwise the
-    /// suggested one, so a retired choice moves to it.
+    /// suggested one. A retired choice was a generative model, so it moves to [`LLM_CLEANUP`].
     pub fn chosen_llm(&self, stored: &str) -> Option<&ModelEntry> {
         let offered = self.offered_llm();
+        let stored = if RETIRED_LLM.contains(&stored) {
+            LLM_CLEANUP
+        } else {
+            stored
+        };
         offered
             .iter()
             .find(|entry| entry.id == stored)
@@ -715,6 +867,11 @@ fn parse_languages(item: &Value, id: &str) -> Result<Languages, String> {
         "cohere" => Ok(Languages::Cohere),
         "neutts" => Ok(Languages::NeuTts),
         "japanese" => Ok(Languages::Japanese),
+        "tinyasr" => TINYASR_PACKS
+            .iter()
+            .find(|(pack, _)| *pack == id)
+            .map(|(_, codes)| Languages::TinyAsr(codes))
+            .ok_or_else(|| format!("model `{id}` is not in the list of TinyASR packs")),
         other => Err(format!("model `{id}` has unknown languages `{other}`")),
     }
 }

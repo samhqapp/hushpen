@@ -75,6 +75,8 @@ pub trait DownloadProgress: Send + Sync {
 pub struct ModelRepository {
     data: PathBuf,
     physical_memory_bytes: u64,
+    /// The codes of the languages the person prefers, best first.
+    languages: Mutex<Vec<String>>,
     busy: Mutex<bool>,
     cancel: AtomicBool,
 }
@@ -112,9 +114,20 @@ impl ModelRepository {
         Ok(Arc::new(Self {
             data,
             physical_memory_bytes,
+            languages: Mutex::new(Vec::new()),
             busy: Mutex::new(false),
             cancel: AtomicBool::new(false),
         }))
+    }
+
+    /// The languages the person prefers, as BCP 47 tags such as `hi-IN`, best first. The
+    /// recommended speech model follows them: it is the TinyASR model of the first one that has
+    /// one, and TinyASR English without any.
+    pub fn set_languages(&self, languages: Vec<String>) {
+        *lock(&self.languages) = languages
+            .iter()
+            .filter_map(|tag| hushpen_core::language::from_tag(tag).map(str::to_owned))
+            .collect();
     }
 
     /// What the catalog says about one model: its line and its 1 to 5 ratings. `None` for the
@@ -147,7 +160,7 @@ impl ModelRepository {
     }
 
     pub fn models(&self) -> Vec<Model> {
-        let recommended = catalog::phone_speech_default(self.physical_memory_bytes);
+        let recommended = self.recommended();
         let mut models: Vec<_> = catalog::phone_models(self.physical_memory_bytes)
             .into_iter()
             .map(|entry| {
@@ -161,7 +174,7 @@ impl ModelRepository {
                         ModelKind::Speech
                     },
                     bytes: entry.bytes(),
-                    recommended: entry.id == recommended,
+                    recommended: entry.id == recommended || entry.id == catalog::LLM_EDIT,
                     status: match model_files::check(&self.path(entry), pin.bytes, &pin.sha256) {
                         Check::Missing => ModelStatus::Missing,
                         Check::Ready => ModelStatus::Ready,
@@ -259,12 +272,7 @@ impl ModelRepository {
         if entry.kind != catalog::ModelKind::Speech {
             return Err(MobileError::invalid("choose a speech model for dictation"));
         }
-        selection_after_download(
-            &self.models(),
-            &current,
-            &downloaded,
-            catalog::phone_speech_default(self.physical_memory_bytes),
-        )
+        selection_after_download(&self.models(), &current, &downloaded, self.recommended())
     }
 
     pub fn verify(&self, id: String) -> Result<bool, MobileError> {
@@ -381,6 +389,10 @@ fn selection_after_download(
 }
 
 impl ModelRepository {
+    fn recommended(&self) -> &'static str {
+        catalog::phone_speech_default(self.physical_memory_bytes, &lock(&self.languages))
+    }
+
     fn model(&self, id: &str) -> Result<&'static ModelEntry, MobileError> {
         catalog::phone_models(self.physical_memory_bytes)
             .into_iter()
@@ -465,6 +477,7 @@ mod tests {
             models
                 .iter()
                 .map(|model| model.id.as_str())
+                .skip(catalog::TINYASR_PACKS.len())
                 .collect::<Vec<_>>(),
             [
                 "base-q5_1",
@@ -483,7 +496,7 @@ mod tests {
                 .filter(|model| model.recommended)
                 .map(|model| model.id.as_str())
                 .collect::<Vec<_>>(),
-            [catalog::PHONE_SPEECH_FALLBACK, "system"]
+            [catalog::PHONE_SPEECH_DEFAULT, "system"]
         );
         assert!(repository.model_path("../../outside".into()).is_err());
         assert!(repository.details("system".into()).is_none());
@@ -529,6 +542,7 @@ mod tests {
                 models
                     .iter()
                     .map(|model| model.id.as_str())
+                    .skip(catalog::TINYASR_PACKS.len())
                     .collect::<Vec<_>>(),
                 [
                     "base-q5_1",
@@ -538,6 +552,7 @@ mod tests {
                     "cohere-transcribe-2-nano-q8_0",
                     "nemotron-labs-unified-asr-0.6b-q8_0",
                     "system",
+                    catalog::LLM_EDIT,
                     "s1-mini"
                 ]
             );
@@ -572,6 +587,9 @@ mod tests {
         assert_eq!(codes("tdt_ctc-110m-q8_0"), ["en"]);
         assert_eq!(codes(catalog::SPEECH_NANO).len(), 14);
         assert_eq!(codes(catalog::SPEECH_DEFAULT).len(), 25);
+        assert_eq!(codes("tinyasr-en"), ["en", "ru", "uk"]);
+        assert_eq!(codes("tinyasr-hi"), ["hi", "mr", "ur"]);
+        assert!(!facts("tinyasr-en").streams);
         let whisper = facts("base-q5_1");
         assert_eq!(whisper.languages.len(), 100);
         assert_eq!(
@@ -586,6 +604,27 @@ mod tests {
         assert!(facts(catalog::SPEECH_UNIFIED).streams);
         assert!(repository.facts("system".into()).is_none());
         assert!(repository.facts(catalog::LLM_GENERAL.into()).is_none());
+    }
+
+    #[test]
+    fn the_preferred_languages_pick_the_recommended_tinyasr_model() {
+        let directory = tempfile::tempdir().unwrap();
+        let repository =
+            ModelRepository::new(directory.path().to_string_lossy().into_owned()).unwrap();
+        let recommended = |tags: &[&str]| {
+            repository.set_languages(tags.iter().map(|tag| (*tag).to_owned()).collect());
+            let models = repository.models();
+            let mut found = models
+                .into_iter()
+                .filter(|model| model.kind == ModelKind::Speech && model.recommended);
+            let id = found.next().unwrap().id;
+            assert!(found.next().is_none());
+            id
+        };
+        assert_eq!(recommended(&["hi-IN", "en-US"]), "tinyasr-hi");
+        assert_eq!(recommended(&["ca-ES", "nb-NO"]), "tinyasr-nl");
+        assert_eq!(recommended(&["ca-ES"]), "tinyasr-en");
+        assert_eq!(recommended(&[]), "tinyasr-en");
     }
 
     #[test]

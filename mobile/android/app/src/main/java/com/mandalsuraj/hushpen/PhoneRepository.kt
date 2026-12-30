@@ -179,7 +179,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     override val selectedModel: StateFlow<String> = mutableSelected
     private val mutableMoved = MutableStateFlow<String?>(null)
     override val modelNotice: StateFlow<String?> = mutableMoved
-    private val mutableSelectedCleanup = MutableStateFlow(preferences.getString("cleanupModel", "s1-mini").orEmpty())
+    private val mutableSelectedCleanup = MutableStateFlow(preferences.getString("cleanupModel", "").orEmpty())
     override val selectedCleanupModel: StateFlow<String> = mutableSelectedCleanup
     private val mutableCleanup = MutableStateFlow(preferences.getBoolean("cleanup", false))
     override val cleanupEnabled: StateFlow<Boolean> = mutableCleanup
@@ -215,10 +215,13 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             }.totalMem.toULong()
             totalMemory = memory
             catalog = ModelRepository.withMemory(data, memory)
+            catalog.setLanguages(spokenLanguages(mutableDictation.value.language))
             dictionary = Dictionary(data)
             mutableWords.value = dictionary.list()
             val cleanupModels = catalog.models().filter { it.kind == ModelKind.CLEANUP }
             val cleanupModel = cleanupModels.firstOrNull { it.id == mutableSelectedCleanup.value }
+                // Whoever downloaded S1-mini without picking it keeps it.
+                ?: cleanupModels.firstOrNull { it.id == "s1-mini" && it.status == ModelStatus.READY }
                 ?: cleanupModels.firstOrNull { it.recommended }
                 ?: cleanupModels.firstOrNull()
             mutableSelectedCleanup.value = cleanupModel?.id.orEmpty()
@@ -235,7 +238,10 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             mutableModels.value = catalog.models()
             leaveRetiredModel()
             if (mutableSelected.value.isEmpty()) {
-                mutableSelected.value = mutableModels.value.firstOrNull { it.kind == ModelKind.SPEECH && it.recommended }?.id.orEmpty()
+                val first = unsavedSpeech(mutableModels.value)
+                mutableSelected.value = first?.id.orEmpty()
+                // An earlier version did not save the model it recommended. A downloaded one stays, whatever is recommended now.
+                if (first?.status == ModelStatus.READY) preferences.edit().putString("speechModel", first.id).apply()
             }
             mutableLanguages.value = languagesOf(mutableSelected.value)
             mutableSystemAvailable.value = system.available()
@@ -270,6 +276,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         initialize()
         mutableModels.value = catalog.models()
         if (mutableMoved.value != null) leaveRetiredModel()
+        mutableLanguages.value = languagesOf(mutableSelected.value)
         mutableSystemAvailable.value = system.available()
     }
 
@@ -298,7 +305,8 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
                     if (catalog.models().none { it.id == mutableSelectedCleanup.value && it.status == ModelStatus.READY }) selectModel(id)
                 } else {
                     val selected = catalog.selectionAfterDownload(mutableSelected.value, id)
-                    if (selected != mutableSelected.value) selectModel(selected)
+                    // The recommended model is in use before its download, but not saved yet.
+                    if (selected != mutableSelected.value || preferences.getString("speechModel", "").isNullOrEmpty()) selectModel(selected)
                 }
             }
             refresh()
@@ -405,13 +413,43 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
                 error("Could not save the speech model.")
             }
             mutableSelected.value = id
+            // The language list has those of every TinyASR pack, so a language of another pack must not stay chosen.
+            val chosen = mutableDictation.value
+            if (id.startsWith(TINY_ASR) && chosen.language != DictationPrefs.AUTO && chosen.language !in codesOf(id)) {
+                val prefs = chosen.withLanguage(DictationPrefs.AUTO)
+                check(prefs.write(preferences.edit()).commit()) { "Could not save the dictation settings." }
+                mutableDictation.value = prefs
+            }
             mutableLanguages.value = languagesOf(id)
         }
     }
 
     override fun details(id: String): ModelDetails? = if (ready) catalog.details(id) else null
 
-    private fun languagesOf(id: String) = catalog.facts(id)?.languages.orEmpty()
+    /** With TinyASR also the languages of its other downloaded packs. Choosing one of them changes the pack. */
+    private fun languagesOf(id: String): List<SpeechLanguage> {
+        val own = catalog.facts(id)?.languages.orEmpty()
+        if (!id.startsWith(TINY_ASR)) return own
+        return (own + tinyPacks().flatMap { catalog.facts(it)?.languages.orEmpty() }).distinctBy { it.code }
+            .sortedWith(compareByDescending<SpeechLanguage> { it.code == "en" }.thenBy { it.name })
+    }
+
+    private fun codesOf(id: String) = catalog.facts(id)?.languages.orEmpty().map { it.code }
+
+    private fun tinyPacks() = catalog.models().filter { it.id.startsWith(TINY_ASR) && it.status == ModelStatus.READY }.map { it.id }
+
+    /** What the person speaks, for the recommended model: the language chosen for dictation, then those of the phone. */
+    private fun spokenLanguages(chosen: String): List<String> {
+        val phone = context.resources.configuration.locales
+        return listOf(chosen).filter { it != DictationPrefs.AUTO } + (0 until phone.size()).map { phone[it].toLanguageTag() }
+    }
+
+    /** Uses the pack for a newly chosen language, and recommends by it. Another kind of model stays in use. */
+    private suspend fun followLanguage(language: String) {
+        catalog.setLanguages(spokenLanguages(language))
+        packFor(language, mutableSelected.value, tinyPacks().associateWith(::codesOf))?.let { selectModel(it) }
+        mutableModels.value = catalog.models()
+    }
 
     private fun language() = mutableDictation.value.language.takeIf { it != DictationPrefs.AUTO }
 
@@ -573,7 +611,15 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         }
     }
 
+    /** Whether the chosen language and speech model give English text. */
+    private fun dictatesEnglish(): Boolean {
+        val speech = mutableSelected.value
+        return mutableDictation.value.language in setOf(DictationPrefs.AUTO, "en") &&
+            (!speech.startsWith(TINY_ASR) || speech == "${TINY_ASR}en")
+    }
+
     private suspend fun onDevice(work: () -> CleanupResult): CleanupResult {
+        local.setEnglish(dictatesEnglish())
         system.setLocal(local)
         return beside(!nativeSystem.available() && local.ready(), work)
     }
@@ -614,6 +660,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
                 desktop != null -> remoteClient.cleanupParts(desktop, text, options, plan.prompt, follow)
                 endpoint != null -> onlineCleanupParts(endpoint, text, options, plan.prompt, dictionary.cleanupWords(), follow)
                 else -> {
+                    local.setEnglish(dictatesEnglish())
                     val here = local.ready()
                     editSystem.setLocal(if (here) local else null)
                     beside(here && !editNative.available()) { editSystem.cleanParts(text, options, plan.prompt, follow) }
@@ -635,7 +682,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     suspend fun rewrite(text: String, instruction: String): String = withContext(Dispatchers.IO) {
         initialize()
         val done = cleanups.runCleanup({ endCleanup(editSystem) }) {
-            val edits = mutableSelectedCleanup.value != "s1-mini" && local.ready()
+            val edits = mutableSelectedCleanup.value !in CLEANUP_ONLY && local.ready()
             editSystem.setLocal(if (edits) local else null)
             val result = beside(edits && !editNative.available()) { editSystem.rewrite(text, instruction) }
             val desktop = mutableRemote.value.cleanupDesktop()
@@ -665,6 +712,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
                 engine.setThreads(prefs.threads.toUInt())
                 mutableLoaded.value = null
             }
+            if (prefs.language != previous.language) followLanguage(prefs.language)
             check(prefs.write(preferences.edit()).commit()) { "Could not save the dictation settings." }
             mutableDictation.value = prefs
         }
@@ -1173,6 +1221,31 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         const val SPEECH_MOVED = "speechMoved"
         const val Used = "used"
     }
+}
+
+/** The ids of the TinyASR models start with this. Each one is a pack for a few languages. */
+internal const val TINY_ASR = "tinyasr-"
+
+/** Cleanup models that cannot edit by voice. */
+private val CLEANUP_ONLY = setOf("s1-mini", "kirinki-edit-14m")
+
+/** What earlier versions recommended, the newest first. */
+private val EarlierDefaults = listOf("cohere-transcribe-2-nano-q8_0", "parakeet-v3-q4_k")
+
+/** The speech model to use while none is saved: one that is downloaded, or else the recommended one. */
+internal fun unsavedSpeech(models: List<Model>): Model? {
+    val speech = models.filter { it.kind == ModelKind.SPEECH }
+    val here = speech.filter { it.status == ModelStatus.READY }
+    return here.firstOrNull { it.recommended }
+        ?: EarlierDefaults.firstNotNullOfOrNull { id -> here.firstOrNull { it.id == id } }
+        ?: here.lastOrNull()
+        ?: speech.firstOrNull { it.recommended }
+}
+
+/** The downloaded TinyASR pack for [language], or null when the model in use stays. [packs] has the languages of each. */
+internal fun packFor(language: String, selected: String, packs: Map<String, List<String>>): String? {
+    if (language == DictationPrefs.AUTO || !selected.startsWith(TINY_ASR) || language in packs[selected].orEmpty()) return null
+    return packs.entries.firstOrNull { language in it.value }?.key
 }
 
 /** Says that the chosen speech model left the app. [name] is the one in use now, if any is downloaded. */

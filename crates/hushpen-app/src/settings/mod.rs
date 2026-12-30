@@ -535,6 +535,13 @@ impl Settings {
                 });
             }
             cx.emit(view);
+            // The idle controls follow the catalog. Wait for the view change to reset the
+            // shared scroll handle before jumping to the matching section.
+            if view == crate::views::View::Models
+                && let Some(scroll) = self.scroll.clone()
+            {
+                cx.defer(move |_| scroll.scroll_to_bottom());
+            }
             return;
         }
         self.open_page(meta.section.page(), cx);

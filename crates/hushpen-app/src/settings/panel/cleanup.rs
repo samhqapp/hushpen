@@ -132,7 +132,9 @@ pub fn ai_model(page: &Page, cx: &mut App) -> Vec<AnyElement> {
     let Some(model) = model else {
         return Vec::new();
     };
-    let capabilities = if ai_cleanup::family_of(&model.id).follows_instructions() {
+    let capabilities = if model.id == hushpen_core::catalog::LLM_EDIT {
+        "English corrections. Other languages, your own prompt and voice edits need Qwen3.5 2B"
+    } else if ai_cleanup::family_of(&model.id).follows_instructions() {
         "Editable prompt and editing by voice"
     } else {
         "English only. You pick the tone and format, but cannot edit the prompt"

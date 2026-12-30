@@ -37,7 +37,8 @@ use std::time::Duration;
 /// 9: Kokoro is the only read aloud engine; the two-voice mix became a blend of more voices.
 /// 10: eager cleanup (D-64) went from off to on. A build in between wrote the off default to
 /// the file, and it kept that dictation's whole text for after Stop.
-const SCHEMA_VERSION: i64 = 10;
+/// 11: TinyASR became the speech default. An install with no choice keeps Cohere Nano.
+const SCHEMA_VERSION: i64 = 11;
 const SPEECH_KEY: &str = "dictation.modelId";
 const BLEND_KEY: &str = "readAloud.voice.kokoroBlend";
 const WEIGHT_KEY: &str = "readAloud.voice.kokoroWeight";
@@ -324,6 +325,7 @@ fn parse(bytes: &[u8], os: Os) -> Option<(State, bool)> {
     let pinned = match schema_version {
         ..6 => Some(hushpen_core::catalog::SPEECH_DEFAULT),
         6 => Some(hushpen_core::catalog::SPEECH_UNIFIED),
+        7..11 => Some(hushpen_core::catalog::SPEECH_NANO),
         _ => None,
     };
     if let Some(pinned) = pinned
@@ -435,7 +437,7 @@ mod tests {
             stored(json!({SPEECH_KEY: "small-q5_1"})),
             json!("small-q5_1")
         );
-        // A fresh install stores no choice, so the catalog default (Cohere Nano) applies.
+        // A fresh install stores no choice, so the catalog default (TinyASR) applies.
         let root = tempfile::tempdir().unwrap();
         assert_eq!(
             SettingsStore::open(root.path()).unwrap().get(SPEECH_KEY),
@@ -452,8 +454,16 @@ mod tests {
             parse(bytes.as_bytes(), Os::Mac).unwrap().0.values[SPEECH_KEY],
             json!("base-q5_1")
         );
+        // Schema 7 to 10 ran Cohere Nano.
+        for schema in 7..=10 {
+            let bytes = json!({"schemaVersion": schema, "values": {SPEECH_KEY: ""}}).to_string();
+            assert_eq!(
+                parse(bytes.as_bytes(), Os::Mac).unwrap().0.values[SPEECH_KEY],
+                json!(hushpen_core::catalog::SPEECH_NANO)
+            );
+        }
         // Once migrated, an empty choice stays empty.
-        let bytes = json!({"schemaVersion": 7, "values": {SPEECH_KEY: ""}}).to_string();
+        let bytes = json!({"schemaVersion": 11, "values": {SPEECH_KEY: ""}}).to_string();
         assert_eq!(
             parse(bytes.as_bytes(), Os::Mac).unwrap().0.values[SPEECH_KEY],
             json!("")

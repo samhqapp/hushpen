@@ -121,6 +121,8 @@ pub enum Scene {
     Shell,
     /// Home with about eight months of seeded dictations and the default speech model.
     Home,
+    HomeExpanded,
+    HomeRecent,
     /// Home on first run: no history and no speech model.
     HomeEmpty,
     Onboarding(Step),
@@ -410,6 +412,8 @@ impl Scene {
         match self {
             Scene::Shell => "shell".into(),
             Scene::Home => "home".into(),
+            Scene::HomeExpanded => "home-expanded".into(),
+            Scene::HomeRecent => "home-recent".into(),
             Scene::HomeEmpty => "home-empty".into(),
             Scene::Onboarding(step) => format!("onboarding-{}", step.key()),
             Scene::Capabilities(Platform::Windows) => "onboarding-windows-permissions".into(),
@@ -554,6 +558,8 @@ impl Scene {
             self,
             Scene::Shell
                 | Scene::Home
+                | Scene::HomeExpanded
+                | Scene::HomeRecent
                 | Scene::HomeEmpty
                 | Scene::Menu(_)
                 | Scene::Onboarding(_)
@@ -1384,7 +1390,7 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
     let mac = matches!(scene, Scene::PermissionsChanged);
     hushpen_app::home::PIXEL_TODAY.store(SHOWCASE_TODAY, std::sync::atomic::Ordering::Relaxed);
     match scene {
-        Scene::Home => {
+        Scene::Home | Scene::HomeExpanded | Scene::HomeRecent => {
             seed_model(&storage);
             seed_showcase(&storage);
         }
@@ -1685,6 +1691,8 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                                 | Scene::PromptS1
                                 | Scene::ModelsCleanupReady
                                 | Scene::Home
+                                | Scene::HomeExpanded
+                                | Scene::HomeRecent
                         ) {
                             settings.attach_ai(
                                 hushpen_app::settings::AiParts {
@@ -1846,6 +1854,10 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                         shell.attach_history(history, cx);
                         shell.attach_dictionary(dictionary, cx);
                         shell.attach_notes(notes, cx);
+                        // Retain coverage of saved data without exposing a Notes tab.
+                        if matches!(scene, Scene::Notes | Scene::NotesEmpty | Scene::NoteDetail) {
+                            shell.select(hushpen_app::views::View::Notes, cx);
+                        }
                         if let Some(files) = files {
                             shell.attach_files(files, cx);
                         }
@@ -2024,6 +2036,8 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
     match scene {
         Scene::Shell => click(cx, handle, "sidebar.history"),
         Scene::Home | Scene::HomeEmpty | Scene::Onboarding(_) | Scene::Capabilities(_) => {}
+        Scene::HomeExpanded => click(cx, handle, "settings.quick.toggle"),
+        Scene::HomeRecent => scroll_by(cx, handle, -5_000.0),
         Scene::PermissionsChanged => {
             // A stored grant that reads missing counts as lost only after the start reads
             // settle for 2 s on a timer; the repair page opens then. The headless executor
@@ -2063,14 +2077,13 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             click(cx, handle, "history.row.0");
         }
         Scene::Dictionary => click(cx, handle, "sidebar.dictionary"),
-        Scene::Notes | Scene::NotesEmpty => click(cx, handle, "sidebar.notes"),
+        Scene::Notes | Scene::NotesEmpty => {}
         Scene::NoteDetail => {
-            click(cx, handle, "sidebar.notes");
             click(cx, handle, "notes.row.1");
         }
         Scene::MeetingDetail => {
-            click(cx, handle, "sidebar.notes");
-            click(cx, handle, "notes.row.0");
+            click(cx, handle, "sidebar.history");
+            click(cx, handle, "history.row.0");
         }
         // Manual has no sidebar row: it opens from the Transcribe and Read aloud tabs.
         Scene::Files(FilesShot::Empty) => click(cx, handle, "files.mode.transcribe"),
@@ -2213,18 +2226,15 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
                 cx.run_until_parked();
             }
         }
-        Scene::About => click(cx, handle, "sidebar.about"),
-        Scene::AboutBottom => {
+        Scene::About | Scene::AboutBottom | Scene::AboutChecked | Scene::FocusButton => {
+            click(cx, handle, "sidebar.settings");
             click(cx, handle, "sidebar.about");
-            scroll_by(cx, handle, -5_000.0);
-        }
-        Scene::AboutChecked => {
-            click(cx, handle, "sidebar.about");
-            click(cx, handle, "about.checkForUpdates");
-        }
-        Scene::FocusButton => {
-            click(cx, handle, "sidebar.about");
-            tab_to(cx, handle, "about.checkForUpdates");
+            match scene {
+                Scene::AboutBottom => scroll_by(cx, handle, -5_000.0),
+                Scene::AboutChecked => click(cx, handle, "about.checkForUpdates"),
+                Scene::FocusButton => tab_to(cx, handle, "about.checkForUpdates"),
+                _ => {}
+            }
         }
         Scene::FocusSwitch => {
             click(cx, handle, "sidebar.settings");

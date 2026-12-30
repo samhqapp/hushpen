@@ -20,7 +20,12 @@ class LayoutTest {
         assertEquals(Screen.Settings, Screen.Storage.parent)
         assertEquals(2, Screen.Language.depth)
         assertEquals(Tab.entries.map { it.root }, Screen.entries.filter { it.depth == 0 })
-        assertEquals(listOf(Screen.Note, Screen.Entry, Screen.Models), Screen.entries.filter { it.hidesTabs })
+        assertEquals(listOf(Screen.Entry, Screen.Models), Screen.entries.filter { it.hidesTabs })
+    }
+
+    @Test fun thereAreFourTabsAndNoNotes() {
+        assertEquals(listOf("Home", "History", "Stats", "Settings"), Tab.entries.map { it.root.title })
+        assertEquals(emptyList<Screen>(), Screen.entries.filter { "note" in it.name.lowercase() || "note" in it.title.lowercase() })
     }
 
     @Test fun theListMarksTheRowThatWasTapped() {

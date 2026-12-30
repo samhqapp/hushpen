@@ -222,7 +222,7 @@ pub fn wanted_load(
     } else {
         id
     };
-    let path = models_dir.join(format!("{id}.gguf"));
+    let path = models_dir.join(catalog::llm_file(id));
     if !model_files::is_verified(&path) {
         return None;
     }

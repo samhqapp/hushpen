@@ -1,22 +1,34 @@
 package com.mandalsuraj.hushpen.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,12 +36,25 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mandalsuraj.hushpen.DownloadState
 import com.mandalsuraj.hushpen.R
@@ -40,28 +65,38 @@ import com.mandalsuraj.hushpen.data.Activity
 import com.mandalsuraj.hushpen.data.HistoryItem
 import com.mandalsuraj.hushpen.data.StatsRange
 import com.mandalsuraj.hushpen.data.StatsSummary
-import com.mandalsuraj.hushpen.data.Streak
+import com.mandalsuraj.hushpen.data.StorageUsage
+import com.mandalsuraj.hushpen.data.durationParts
+import com.mandalsuraj.hushpen.data.wordCount
 import com.mandalsuraj.hushpen.download.DownloadStatus
-import com.mandalsuraj.hushpen.notes.Note
-import com.mandalsuraj.hushpen.notes.NoteProgress
-import com.mandalsuraj.hushpen.ui.BigNumber
 import com.mandalsuraj.hushpen.ui.Card
-import com.mandalsuraj.hushpen.ui.CardHeader
-import com.mandalsuraj.hushpen.ui.CardSide
-import com.mandalsuraj.hushpen.ui.GroupGap
+import com.mandalsuraj.hushpen.ui.CardShape
+import com.mandalsuraj.hushpen.ui.Chevron
+import com.mandalsuraj.hushpen.ui.CopyButton
+import com.mandalsuraj.hushpen.ui.EndListScreen
+import com.mandalsuraj.hushpen.ui.GlassButton
+import com.mandalsuraj.hushpen.ui.IosSheet
 import com.mandalsuraj.hushpen.ui.ListGroup
-import com.mandalsuraj.hushpen.ui.ListScreen
 import com.mandalsuraj.hushpen.ui.LocalIos
 import com.mandalsuraj.hushpen.ui.LocalPageFrame
 import com.mandalsuraj.hushpen.ui.Notices
+import com.mandalsuraj.hushpen.ui.rememberFlash
 import com.mandalsuraj.hushpen.ui.tap
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 
-/** The opening page, most used first: recording, the latest dictations, the settings of every day, then notes and this week as rings. Setup shows only while something is missing. */
+/** Between a card's edge and the rows in it. Their corners are [EntryShape]: the card's 24 less these 4. */
+private val CardGap = 4.dp
+
+/**
+ * The opening page: one list of the latest dictations that starts at its end, so the newest one and its Copy button are at the thumb.
+ * This week's numbers stay over it, closed until a tap. Setup shows only while something is missing. The settings of every day are behind the button at the top.
+ */
 @Composable
 fun HomeScreen(
-    onboarding: OnboardingViewModel, home: HomeViewModel, models: ModelsViewModel, notes: NotesViewModel, settings: SettingsViewModel,
-    actions: SetupActions, onOpen: (Screen) -> Unit, onTab: (Tab) -> Unit, onEntry: (HistoryItem) -> Unit, onNote: (Note) -> Unit,
+    onboarding: OnboardingViewModel, home: HomeViewModel, models: ModelsViewModel, settings: SettingsViewModel,
+    actions: SetupActions, onOpen: (Screen) -> Unit, onTab: (Tab) -> Unit, onEntry: (HistoryItem) -> Unit,
 ) {
     val setup by onboarding.state.collectAsStateWithLifecycle()
     val catalog by models.models.collectAsStateWithLifecycle()
@@ -75,61 +110,60 @@ fun HomeScreen(
     val storage by home.storage.collectAsStateWithLifecycle()
     val loaded by home.loaded.collectAsStateWithLifecycle()
     val typingSpeed = settings.historyPrefs.collectAsStateWithLifecycle().value.typingSpeed
-    val shelf by notes.state.collectAsStateWithLifecycle()
-    val labels by notes.labels.collectAsStateWithLifecycle()
-    val recording by notes.recording.collectAsStateWithLifecycle()
-    val progress by notes.progress.collectAsStateWithLifecycle()
     val speech = catalog.filter { it.kind == ModelKind.SPEECH }
     val model = speech.firstOrNull { it.id == selected } ?: speech.firstOrNull { it.recommended }
     val missing = !setup.keyboardEnabled || !setup.keyboardSelected || !setup.microphoneGranted || model != null && model.status != ModelStatus.READY
+    val ready = loaded && (catalog.isNotEmpty() || notice != null)
     val context = LocalContext.current
     val frame = LocalPageFrame.current
+    val list = rememberLazyListState()
+    val days = remember(recent) { lastDays(recent.orEmpty()) }
+    val newest = recent?.firstOrNull()?.id
+    var quick by remember { mutableStateOf(false) }
 
-    val latest: @Composable () -> Unit = { recent?.let { Recent(it, onEntry) { onTab(Tab.History) } } }
-    val quick: @Composable () -> Unit = {
-        PartTitle("Quick Settings")
-        QuickSettings(settings, onOpen)
-    }
-    val kept: @Composable () -> Unit = { if (shelf.loaded) LatestNotes(shelf.notes.take(HomeViewModel.NOTES), shelf.found.size, progress, onNote) { onTab(Tab.Notes) } }
-    val rest: @Composable () -> Unit = {
-        TryIt(setup.keyboardSelected, actions.pickKeyboard)
-        storage?.takeIf { HomeViewModel.showsStorage(it) }?.let { usage ->
-            Card(Modifier.testTag("home.storage"), { onOpen(Screen.Storage) }) {
-                CardHeader(R.drawable.f7_tray, "Storage", trailing = "Clean Up")
-                Text("${sizeLabel(usage.total.toULong())} used by Hushpen", Modifier.padding(top = 6.dp))
-            }
-        }
-    }
+    // The list holds on to the row it shows, so a new dictation would land under the end. Someone who reads further up stays there.
+    LaunchedEffect(newest) { if (list.firstVisibleItemIndex <= 1) list.requestScrollToItem(0) }
 
-    ListScreen("Home", above = dateLabel(context, System.currentTimeMillis()).uppercase()) {
-        // The groups lie between the cards with the cards' gaps.
-        if (loaded && (catalog.isNotEmpty() || notice != null)) CompositionLocalProvider(LocalPageFrame provides frame.copy(side = 0.dp, inset = 16.dp, after = 0.dp)) {
-            BoxWithConstraints(Modifier.padding(start = CardSide, end = CardSide, bottom = GroupGap)) {
-                // An upright tablet has one column, as our iPad app. A sideways one has two, and the numbers in one row under them.
-                val wide = maxWidth > 900.dp
-                val numbers: @Composable () -> Unit = { activity?.let { Numbers(it, typingSpeed, wide) { onTab(Tab.Stats) } } }
+    EndListScreen(
+        "Home", list,
+        actions = { GlassButton(R.drawable.f7_slider_horizontal_3, "Quick Settings", Modifier.testTag("home.more")) { quick = true } },
+        top = {
+            // The groups lie between the cards with the cards' gaps.
+            if (ready) CompositionLocalProvider(LocalPageFrame provides frame.copy(side = 0.dp, inset = 16.dp, after = 0.dp)) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Notices(listOfNotNull(moved, notice))
                     if (missing) SetupCard(setup, model, download, status, actions) { onOpen(Screen.Models) }
-                    val now = recording
-                    if (now != null) RecordingCard(now, notes.level, notes.silent, { notes.stop() }, { notes.discard() }, onPause = { notes.togglePause() })
-                    else RecordCards(labels) { kind -> actions.beforeRecording { notes.record(kind) } }
-                    if (wide) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Column(Modifier.weight(1f), Arrangement.spacedBy(12.dp)) { latest(); kept() }
-                            Column(Modifier.weight(1f), Arrangement.spacedBy(12.dp)) { quick(); rest() }
-                        }
-                        numbers()
-                    } else {
-                        latest()
-                        quick()
-                        kept()
-                        numbers()
-                        rest()
-                    }
+                    activity?.let { Numbers(it, typingSpeed) { onTab(Tab.Stats) } }
                 }
             }
+        },
+    ) {
+        if (!ready || recent == null) return@EndListScreen
+        if (days.isEmpty()) item(key = "none") {
+            Card { Text("Dictations you make with the Hushpen keyboard appear here. They stay on this ${deviceKind()}.", style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary) }
         }
+        // From the end of the page up.
+        days.forEach { (day, entries) ->
+            itemsIndexed(entries, key = { _, entry -> entry.id }) { index, entry ->
+                Transcript(entry, latest = entry.id == newest, first = index == entries.lastIndex, last = index == 0, Modifier.animateItem()) { onEntry(entry) }
+            }
+            item(key = "day:$day") {
+                Text(
+                    dayLabel(context, entries.first().createdMs), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = LocalIos.current.secondary,
+                    modifier = Modifier.animateItem().padding(start = 4.dp, end = 4.dp, top = 18.dp, bottom = 8.dp).semantics { heading() },
+                )
+            }
+        }
+        if (days.isNotEmpty()) item(key = "all") {
+            Box(Modifier.fillMaxWidth().clip(CardShape).background(LocalIos.current.item).padding(CardGap)) { CardLink("All Dictations", Modifier.testTag("home.all")) { onTab(Tab.History) } }
+        }
+    }
+
+    if (quick) IosSheet("Quick Settings", { quick = false }) { close ->
+        val open = { screen: Screen -> close(); onOpen(screen) }
+        QuickSettings(settings, open)
+        TryIt(setup.keyboardSelected, actions.pickKeyboard)
+        storage?.takeIf { HomeViewModel.showsStorage(it) }?.let { StorageLink(it) { open(Screen.Storage) } }
     }
 }
 
@@ -167,70 +201,140 @@ private fun SetupRow(title: String, icon: Int, action: String, onClick: () -> Un
     }
 }
 
-/** The three rings of this week as in Stats, and the days in a row. They share a row on a [wide] page. */
+/** This week in one row. A tap opens the three rings of Stats under it. */
 @Composable
-private fun Numbers(activity: List<Activity>, typingSpeed: Int, wide: Boolean, onStats: () -> Unit) {
+private fun Numbers(activity: List<Activity>, typingSpeed: Int, onStats: () -> Unit) {
+    val ios = LocalIos.current
     val today = LocalDate.now()
     val week = remember(activity, typingSpeed, today) { StatsSummary(activity, StatsRange.Week, typingSpeed = typingSpeed) }
-    val streak = remember(activity, today) { Streak(activity) }
-    if (wide) Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), Arrangement.spacedBy(12.dp)) {
-        Rings(week, Modifier.weight(1f).fillMaxHeight().testTag("home.rings"), onStats)
-        StreakCard(streak, Modifier.weight(1f).fillMaxHeight())
-    } else {
-        Rings(week, Modifier.testTag("home.rings"), onStats)
-        StreakCard(streak, Modifier)
+    val rings = ringsOf(week)
+    var open by rememberSaveable { mutableStateOf(false) }
+    val turn by animateFloatAsState(if (open) -90f else 90f, tween(OPEN_MS), label = "numbers")
+    val (saved, unit) = durationParts(week.savedSeconds)
+    Column(Modifier.fillMaxWidth().clip(CardShape).background(ios.item).padding(CardGap)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(EntryShape)
+                .clickable(role = Role.Button) { open = !open }
+                .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }
+                .testTag("home.numbers")
+                .heightIn(min = 52.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+        ) {
+            RingStack(rings, Modifier.size(38.dp), still = true)
+            Column(Modifier.weight(1f)) {
+                Text(wordCount(week.words), style = MaterialTheme.typography.titleMedium)
+                Text(if (week.savedSeconds > 0) "this week \u00B7 $saved $unit saved" else "this week", style = MaterialTheme.typography.bodySmall, color = ios.secondary)
+            }
+            Chevron(turn)
+        }
+        AnimatedVisibility(
+            open, enter = expandVertically(tween(OPEN_MS), Alignment.Top) + fadeIn(tween(OPEN_MS)), exit = shrinkVertically(tween(OPEN_MS), Alignment.Top) + fadeOut(tween(OPEN_MS)),
+        ) {
+            Column(Modifier.testTag("home.rings")) {
+                // Large text needs the whole width.
+                if (LocalDensity.current.fontScale > 1.3f) Column(Modifier.fillMaxWidth().padding(12.dp), Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
+                    RingStack(rings, Modifier.size(128.dp), still = true)
+                    Legend(rings, Modifier.fillMaxWidth())
+                } else Row(Modifier.fillMaxWidth().padding(12.dp), Arrangement.spacedBy(22.dp), Alignment.CenterVertically) {
+                    RingStack(rings, Modifier.size(128.dp), still = true)
+                    Legend(rings, Modifier.weight(1f))
+                }
+                CardLink("Open Stats", onClick = onStats)
+            }
+        }
     }
 }
 
+private const val OPEN_MS = 200
+
+/** A row of a card that leads to another tab. */
 @Composable
-private fun StreakCard(streak: Streak, modifier: Modifier) = Card(modifier) {
+private fun CardLink(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) = Row(
+    modifier.fillMaxWidth().clip(EntryShape).clickable(role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically,
+) {
+    Text(text, color = LocalIos.current.tint, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+    Chevron()
+}
+
+/** One dictation in the card of its day. A tap opens it. The [latest] one shows all of its text and has a larger Copy button. */
+@Composable
+private fun Transcript(entry: HistoryItem, latest: Boolean, first: Boolean, last: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val ios = LocalIos.current
     val context = LocalContext.current
-    CardHeader(R.drawable.f7_flame, "Days in a Row")
-    BigNumber("${streak.days}", if (streak.days == 1) "day" else "days", Modifier.padding(top = 6.dp))
-    Text(streak.since?.let { "since ${shortDateLabel(context, it)}" } ?: "No days in a row yet", style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary, modifier = Modifier.padding(top = 2.dp))
+    val radius = 24.dp
+    val shape = RoundedCornerShape(if (first) radius else 0.dp, if (first) radius else 0.dp, if (last) radius else 0.dp, if (last) radius else 0.dp)
+    Column(modifier.fillMaxWidth().clip(shape).background(ios.item)) {
+        Box(
+            Modifier
+                .padding(start = CardGap, end = CardGap, top = if (first) CardGap else 2.dp, bottom = if (last) CardGap else 2.dp)
+                .fillMaxWidth()
+                .clip(EntryShape)
+                .clickable(role = Role.Button, onClick = onClick)
+                .testTag("home.entry.${entry.id}"),
+        ) {
+            if (latest) Column(Modifier.padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = 8.dp)) {
+                Text(entry.text, fontSize = 19.sp, lineHeight = 26.sp, modifier = Modifier.padding(end = 4.dp))
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                    EntryFacts(entry, Modifier.weight(1f))
+                    CopyCapsule { copy(context, entry.text) }
+                }
+            } else Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(entry.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    EntryFacts(entry, Modifier.padding(top = 5.dp))
+                }
+                CopyButton { copy(context, entry.text) }
+            }
+        }
+        if (!last) Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(1.dp).background(Brush.horizontalGradient(0f to Color.Transparent, .12f to ios.separator, .88f to ios.separator, 1f to Color.Transparent)))
+    }
 }
 
-/** The newest notes, and how many more were found among the dictations. */
-@Composable
-private fun LatestNotes(notes: List<Note>, found: Int, progress: NoteProgress?, onNote: (Note) -> Unit, onAll: () -> Unit) {
-    // Without notes there is nothing to list: the record buttons are at the top of the page.
-    if (notes.isEmpty() && found == 0) return
-    PartTitle("Notes", "See All", onAll)
-    if (found > 0) Card(Modifier.testTag("home.notes"), onAll) {
-        CardHeader(R.drawable.f7_lightbulb, "Dictations That Look Like Notes", trailing = "Review")
-        Text(
-            if (found == 1) "1 dictation looks like a note." else "$found dictations look like notes.",
-            style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary, modifier = Modifier.padding(top = 6.dp),
-        )
-    }
-    notes.forEach { note -> NoteCard(note, progress?.takeIf { it.id == note.id }, open = false, inList = false) { onNote(note) } }
-}
+/** The last two days with a dictation, the newest first. */
+internal fun lastDays(recent: List<HistoryItem>, zone: ZoneId = ZoneId.systemDefault()): List<Pair<LocalDate, List<HistoryItem>>> =
+    recent.groupBy { Instant.ofEpochMilli(it.createdMs).atZone(zone).toLocalDate() }.toList().take(2)
 
+/** Copies the newest dictation. The check comes in over the copy sign, and the capsule keeps its width. */
 @Composable
-private fun PartTitle(text: String, action: String? = null, onAction: () -> Unit = { }) {
-    Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 10.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-        Text(text, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
-        if (action != null) Text(action, color = LocalIos.current.tint, modifier = Modifier.tap(onClick = onAction))
+private fun CopyCapsule(onCopy: () -> Unit) {
+    val ios = LocalIos.current
+    val copied = rememberFlash()
+    val part by animateFloatAsState(if (copied.on) 1f else 0f, tween(180), label = "copied")
+    Box(
+        Modifier
+            .testTag("home.copy")
+            .tap(CircleShape) {
+                onCopy()
+                copied.show()
+            }
+            .clearAndSetSemantics { contentDescription = if (copied.on) "Copied" else "Copy" }
+            .background(ios.tint.copy(alpha = .12f))
+            .heightIn(min = 44.dp)
+            .padding(start = 13.dp, end = 16.dp),
+        Alignment.Center,
+    ) {
+        listOf(Triple(R.drawable.f7_doc_on_doc, "Copy", 1f - part), Triple(R.drawable.f7_checkmark, "Copied", part)).forEach { (icon, word, shown) ->
+            Row(Modifier.graphicsLayer { alpha = shown }.blur(4.dp * (1f - shown)), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
+                Icon(painterResource(icon), contentDescription = null, tint = ios.tint, modifier = Modifier.size(18.dp))
+                Text(word, color = ios.tint, fontWeight = FontWeight.Medium, maxLines = 1)
+            }
+        }
     }
-}
-
-@Composable
-private fun Recent(entries: List<HistoryItem>, onEntry: (HistoryItem) -> Unit, onAll: () -> Unit) {
-    PartTitle("Recent", "See All".takeIf { entries.isNotEmpty() }, onAll)
-    if (entries.isEmpty()) Card {
-        Text("Dictations you make with the Hushpen keyboard appear here. They stay on this ${deviceKind()}.", style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary)
-    }
-    entries.forEach { entry -> HistoryCard(entry) { onEntry(entry) } }
 }
 
 /** A field to try the keyboard in, right after setup or at any time. */
 @Composable
 private fun TryIt(selected: Boolean, onPicker: () -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
-    PartTitle("Try It")
-    ListGroup {
+    ListGroup("Try It") {
         field("Try it", text, { text = it }, "Tap here, then tap the mic and speak", lines = 3, showLabel = false, modifier = Modifier.testTag("home.try"))
         if (!selected) button("Switch Keyboard", onClick = onPicker)
         if (text.isNotEmpty()) button("Clear") { text = "" }
     }
 }
+
+@Composable
+private fun StorageLink(usage: StorageUsage, onClick: () -> Unit) = ListGroup { link("Storage", sizeLabel(usage.total.toULong()), icon = R.drawable.f7_tray, onClick = onClick) }

@@ -25,6 +25,8 @@ pub use sync::{SyncPhase, SyncStatus};
 // so saving a sync code cannot overwrite a newly created pairing identity.
 static CONFIG_WRITE: Mutex<()> = Mutex::new(());
 
+/// What a computer answers for a model that its Hushpen does not have in the catalog.
+const UNKNOWN_TO_HOST: &str = "not in the host catalog";
 const DEFAULT_PORT: u16 = 47321;
 const PAIR_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -265,103 +267,21 @@ impl RemoteClient {
         language: Option<String>,
         prompt: Option<String>,
     ) -> Result<Transcript, MobileError> {
-        let wav_path = PathBuf::from(wav_path);
-        if !wav_path.is_absolute() || !wav_path.is_file() {
-            return Err(MobileError::invalid(
-                "recording must be an absolute file path",
-            ));
-        }
-        let entry = catalog::embedded()
-            .whisper(&model_id)
-            .ok_or_else(|| MobileError::invalid("unknown speech model"))?;
-        let file = entry
-            .files
-            .first()
-            .ok_or_else(|| MobileError::failed("model has no file"))?;
-        let language = hushpen_engine::dictation_language(
-            &model_id,
-            language
-                .as_deref()
-                .filter(|code| entry.supports_language(code))
-                .unwrap_or(hushpen_core::language::AUTO),
-        );
-        let token = self.begin_speech()?;
-        let stream = match self.connect(&id) {
-            Ok(stream) => stream,
-            Err(error) => {
-                return Err(if self.end_speech(&token) {
-                    error
-                } else {
-                    MobileError::failed("dictation cancelled")
-                });
+        let run = |model: &str| {
+            self.transcribe_with_model(&id, &wav_path, model, language.as_deref(), prompt.clone())
+        };
+        match run(&model_id) {
+            // A computer with an older Hushpen does not know TinyASR.
+            Err(error)
+                if error.to_string().contains(UNKNOWN_TO_HOST)
+                    && catalog::embedded()
+                        .whisper(&model_id)
+                        .is_some_and(catalog::ModelEntry::is_tinyasr) =>
+            {
+                run(catalog::SPEECH_NANO)
             }
-        };
-        let client = {
-            let mut speech = lock(&self.speech);
-            let call = speech
-                .as_mut()
-                .filter(|call| Arc::ptr_eq(&call.token, &token))
-                .ok_or_else(|| MobileError::failed("dictation cancelled"))?;
-            let client = EngineClient::start_link(
-                Link::Remote(RemoteSpec::new(stream, WorkerKind::Speech)),
-                Timing::default(),
-                EngineLog::discard(),
-            );
-            call.client = Some(client.clone());
-            client
-        };
-        let loaded = client
-            .load_model(LoadSpec {
-                path: PathBuf::from(&file.file),
-                gpu: true,
-                threads: 4,
-                idle: Idle::KEEP,
-                keep: false,
-            })
-            .wait_timeout(LOAD_TIMEOUT);
-        let outcome = match loaded {
-            Some(Ok(_)) => {
-                let job = client.transcribe(TranscribeSpec {
-                    wav_path,
-                    language,
-                    prompt,
-                });
-                match job.wait_timeout(SPEECH_TIMEOUT) {
-                    Some(JobOutcome::Done(done)) => Ok(Transcript {
-                        text: done.text,
-                        language: done.language,
-                        audio_ms: done.audio_ms,
-                    }),
-                    Some(JobOutcome::Cancelled) => Err(MobileError::failed("dictation cancelled")),
-                    Some(JobOutcome::Failed(failure))
-                        if failure.code == hushpen_core::error::ENGINE_NO_SPEECH =>
-                    {
-                        Ok(Transcript {
-                            text: String::new(),
-                            language: String::new(),
-                            audio_ms: 0,
-                        })
-                    }
-                    Some(JobOutcome::Failed(failure)) => Err(MobileError::failed(failure.detail)),
-                    None => {
-                        job.cancel();
-                        Err(MobileError::failed("The computer took too long."))
-                    }
-                }
-            }
-            Some(Err(failure)) => Err(MobileError::failed(format!(
-                "The computer could not load the speech model: {}",
-                failure.detail
-            ))),
-            None => Err(MobileError::failed(
-                "The computer did not load the speech model in time.",
-            )),
-        };
-        if !self.end_speech(&token) {
-            return Err(MobileError::failed("dictation cancelled"));
+            outcome => outcome,
         }
-        client.shutdown();
-        outcome
     }
 
     pub fn cancel(&self) {
@@ -440,6 +360,112 @@ fn model(edits: bool) -> Option<(String, PromptFamily)> {
 }
 
 impl RemoteClient {
+    fn transcribe_with_model(
+        &self,
+        id: &str,
+        wav_path: &str,
+        model_id: &str,
+        language: Option<&str>,
+        prompt: Option<String>,
+    ) -> Result<Transcript, MobileError> {
+        let wav_path = PathBuf::from(wav_path);
+        if !wav_path.is_absolute() || !wav_path.is_file() {
+            return Err(MobileError::invalid(
+                "recording must be an absolute file path",
+            ));
+        }
+        let entry = catalog::embedded()
+            .whisper(model_id)
+            .ok_or_else(|| MobileError::invalid("unknown speech model"))?;
+        let file = entry
+            .files
+            .first()
+            .ok_or_else(|| MobileError::failed("model has no file"))?;
+        let language = hushpen_engine::dictation_language(
+            model_id,
+            language
+                .filter(|code| entry.supports_language(code))
+                .unwrap_or(hushpen_core::language::AUTO),
+        );
+        let token = self.begin_speech()?;
+        let stream = match self.connect(id) {
+            Ok(stream) => stream,
+            Err(error) => {
+                return Err(if self.end_speech(&token) {
+                    error
+                } else {
+                    MobileError::failed("dictation cancelled")
+                });
+            }
+        };
+        let client = {
+            let mut speech = lock(&self.speech);
+            let call = speech
+                .as_mut()
+                .filter(|call| Arc::ptr_eq(&call.token, &token))
+                .ok_or_else(|| MobileError::failed("dictation cancelled"))?;
+            let client = EngineClient::start_link(
+                Link::Remote(RemoteSpec::new(stream, WorkerKind::Speech)),
+                Timing::default(),
+                EngineLog::discard(),
+            );
+            call.client = Some(client.clone());
+            client
+        };
+        let loaded = client
+            .load_model(LoadSpec {
+                path: PathBuf::from(&file.file),
+                gpu: true,
+                threads: 4,
+                idle: Idle::KEEP,
+                keep: false,
+            })
+            .wait_timeout(LOAD_TIMEOUT);
+        let outcome = match loaded {
+            Some(Ok(_)) => {
+                let job = client.transcribe(TranscribeSpec {
+                    wav_path,
+                    language,
+                    prompt,
+                });
+                match job.wait_timeout(SPEECH_TIMEOUT) {
+                    Some(JobOutcome::Done(done)) => Ok(Transcript {
+                        text: done.text,
+                        language: done.language,
+                        audio_ms: done.audio_ms,
+                    }),
+                    Some(JobOutcome::Cancelled) => Err(MobileError::failed("dictation cancelled")),
+                    Some(JobOutcome::Failed(failure))
+                        if failure.code == hushpen_core::error::ENGINE_NO_SPEECH =>
+                    {
+                        Ok(Transcript {
+                            text: String::new(),
+                            language: String::new(),
+                            audio_ms: 0,
+                        })
+                    }
+                    Some(JobOutcome::Failed(failure)) => Err(MobileError::failed(failure.detail)),
+                    None => {
+                        job.cancel();
+                        Err(MobileError::failed("The computer took too long."))
+                    }
+                }
+            }
+            Some(Err(failure)) => Err(MobileError::failed(format!(
+                "The computer could not load the speech model: {}",
+                failure.detail
+            ))),
+            None => Err(MobileError::failed(
+                "The computer did not load the speech model in time.",
+            )),
+        };
+        if !self.end_speech(&token) {
+            return Err(MobileError::failed("dictation cancelled"));
+        }
+        client.shutdown();
+        outcome
+    }
+
     fn clean_piece(&self, id: &str, piece: &str, tuned: &Tuned, watch: Watch<'_>) -> CleanupResult {
         let rule = piece.to_owned();
         let Some((file, family)) = model(false) else {

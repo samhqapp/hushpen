@@ -17,7 +17,7 @@ members = [
     "xtask",
 ]
 # Keep upstream crates out of the workspace lint gate.
-exclude = ["vendor/chrono", "vendor/gpui-pre-macos", "vendor/gpui-pre-windows", "vendor/snow", "vendor/whisper-rs-sys"]
+exclude = ["vendor/chrono", "vendor/gpui-pre-macos", "vendor/gpui-pre-windows", "vendor/snow", "vendor/tinyasr", "vendor/whisper-rs-sys"]
 
 [workspace.package]
 version = "2.7.2"
@@ -70,6 +70,8 @@ unicode-segmentation = "=1.13.3"
 # Speech and language models.
 whisper-rs = "=0.16.0"
 whisper-rs-sys = "=0.15.0"
+# The TinyASR speech models: a Rust runtime with no dependencies (see its Cargo.toml).
+tinyasr = { path = "vendor/tinyasr" }
 llama-cpp-2 = { version = "=0.1.158", default-features = false }
 # Builds the run-time Vulkan loader shim of the model workers (version already locked).
 cc = "=1.6.0"
@@ -181,6 +183,10 @@ unimplemented = "warn"
 # ones built for fp16, so an ARM build without optimization stops with "instruction requires:
 # fullfp16".
 [profile.dev.package.xn-gemm-f16]
+opt-level = 3
+
+# Speech recognition without optimization is slower than the speech.
+[profile.dev.package.tinyasr]
 opt-level = 3
 
 [profile.release]

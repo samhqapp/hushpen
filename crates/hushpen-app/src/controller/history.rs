@@ -338,7 +338,7 @@ impl Controller {
         let run = self.runner();
         let rules = self.rules();
         let enabled = self.ai_wanted() && row.kind == "dictation";
-        let cleaner = if enabled {
+        let mut cleaner = if enabled {
             self.cleanup_cleaner(Some(row.target_app.as_deref().unwrap_or_default()))
         } else {
             None
@@ -359,6 +359,10 @@ impl Controller {
             let rule = rules(&raw).trim().to_owned();
             if rule.is_empty() {
                 return Err(failure_for(ENGINE_NO_SPEECH).1);
+            }
+            if let Some(cleaner) = &mut cleaner {
+                let heard = Some(done.language.clone());
+                cleaner.set_language(&super::pipeline::text_language(heard, &requested, &model));
             }
             let ai = if enabled {
                 let limit = if endpoint {

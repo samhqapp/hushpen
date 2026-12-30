@@ -119,6 +119,9 @@ impl Controller {
     }
 
     fn note_sensitivity(&self) -> Sensitivity {
+        if !self.note_commands {
+            return Sensitivity::Off;
+        }
         let stored = self.storage.settings.get(DETECT_SETTING);
         stored
             .and_then(|value| value.as_str().map(Sensitivity::from_key))

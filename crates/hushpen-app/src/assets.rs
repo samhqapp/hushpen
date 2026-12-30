@@ -154,6 +154,31 @@ mod icon_coverage_tests {
     }
 }
 
+macro_rules! provider {
+    ($file:literal, $($prefix:literal),+) => {
+        (&[$($prefix),+], concat!("icons/providers/", $file, ".svg"),
+         include_bytes!(concat!("../../../assets/icons/providers/", $file, ".svg")))
+    };
+}
+
+type ProviderIcon = (&'static [&'static str], &'static str, &'static [u8]);
+const PROVIDERS: &[ProviderIcon] = &[
+    provider!("telegram", "TinyASR "),
+    provider!("nvidia", "Nemotron ", "Parakeet "),
+    provider!("cohere", "Cohere "),
+    provider!("openai", "Whisper "),
+    provider!("qwen", "Qwen3"),
+    provider!("generic", ""),
+];
+
+pub(crate) fn model_icon(name: &str) -> &'static str {
+    PROVIDERS
+        .iter()
+        .find(|(prefixes, _, _)| prefixes.iter().any(|prefix| name.starts_with(prefix)))
+        .expect("the empty prefix matches every model")
+        .1
+}
+
 /// The app icon and the app's own icons first, then the GPUI Kit defaults its controls use.
 pub struct AppAssets;
 
@@ -161,6 +186,9 @@ impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
         if path == APP_ICON {
             return Ok(Some(Cow::Borrowed(APP_ICON_PNG)));
+        }
+        if let Some((_, _, data)) = PROVIDERS.iter().find(|(_, icon, _)| *icon == path) {
+            return Ok(Some(Cow::Borrowed(*data)));
         }
         match ShellIcons.load(path)? {
             Some(bytes) => Ok(Some(bytes)),
@@ -170,6 +198,12 @@ impl AssetSource for AppAssets {
 
     fn list(&self, path: &str) -> gpui_kit::Result<Vec<SharedString>> {
         let mut listed = ShellIcons.list(path)?;
+        listed.extend(
+            PROVIDERS
+                .iter()
+                .filter(|(_, icon, _)| icon.starts_with(path))
+                .map(|(_, icon, _)| SharedString::from(*icon)),
+        );
         listed.extend(KitAssets.list(path)?);
         Ok(listed)
     }
@@ -178,6 +212,23 @@ impl AssetSource for AppAssets {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_icons_load_offline_and_unknown_models_use_the_waveform() {
+        for (name, provider) in [
+            ("TinyASR English", "telegram"),
+            ("Parakeet v3 Q4", "nvidia"),
+            ("Nemotron 3 Diarization", "nvidia"),
+            ("Cohere Transcribe 2 Nano", "cohere"),
+            ("Whisper Base Q5", "openai"),
+            ("Qwen3.5 2B", "qwen"),
+            ("S1-mini by Superwhisper", "generic"),
+        ] {
+            let path = model_icon(name);
+            assert_eq!(path, format!("icons/providers/{provider}.svg"));
+            assert!(AppAssets.load(path).unwrap().unwrap().starts_with(b"<svg"));
+        }
+    }
 
     #[test]
     fn inter_is_embedded_with_its_license_beside_it() {

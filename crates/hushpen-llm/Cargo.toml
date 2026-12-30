@@ -24,6 +24,7 @@ cc.workspace = true
 [dependencies]
 hushpen-core.workspace = true
 llama-cpp-2.workspace = true
+serde_json.workspace = true
 
 [target.'cfg(any(target_os = "macos", all(target_os = "ios", not(target_abi = "sim"))))'.dependencies]
 llama-cpp-2 = { workspace = true, features = ["metal"] }
@@ -32,7 +33,6 @@ llama-cpp-2 = { workspace = true, features = ["metal"] }
 llama-cpp-2 = { workspace = true, features = ["openmp"] }
 
 [dev-dependencies]
-serde_json.workspace = true
 tempfile.workspace = true
 
 [lib]

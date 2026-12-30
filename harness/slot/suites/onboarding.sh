@@ -2,11 +2,11 @@
 # First-run onboarding: VAL-ONB-001 to 009 and VAL-CROSS-001. The Linux parts of VAL-ONB-008
 # (a finished data folder that starts with no microphone) and VAL-ONB-003 (a macOS component test)
 # are split: 003 is cargo test, 008 for Linux is here.
-# Busy: it transcribes, and VAL-CROSS-001 downloads the default model, Parakeet v3 Q4, once from
-# Hugging Face (the slot needs network, about 415 MB). It empties /data, loads and unloads
+# Busy: it transcribes and downloads TinyASR English from Hugging Face.
+# The slot needs network. It empties /data, loads and unloads
 # PulseAudio modules, and restarts the app, so the slot must not be shared. Needs speech-short.wav
-# and silence-5s.wav in /assets/fixtures and ggml-parakeet-tdt-0.6b-v3-q4_k.bin in
-# /assets/models/whisper. Runs in one slot through with-env.sh. Pixel baselines of the five steps
+# and silence-5s.wav in /assets/fixtures. Reuse the verified download for offline steps.
+# Runs in one slot through with-env.sh. Pixel baselines of the five steps
 # are cargo test (test-pixel), not this suite.
 . /harness/slot/lib.sh
 . /harness/slot/dictate-lib.sh
@@ -21,10 +21,14 @@ DB=/data/history/history.db
 DOWNLOADS=/data/cache/downloads
 HOLD=108
 # The catalog default, pinned in assets/models.json
-DEFAULT_MODEL=nemotron-labs-unified-asr-0.6b-q8_0
+DEFAULT_MODEL=tinyasr-en
 DEFAULT_FILE=$(model_file "$DEFAULT_MODEL")
-DEFAULT_SHA=655b4cd140d82f78d5aede71a0342cb92207a80c543ab8dc646c2d3edaaf0c09
-DEFAULT_BYTES=939228800
+DEFAULT_SHA=$(jq -er --arg id "$DEFAULT_MODEL" '.whisper[] | select(.id == $id) | .sha256' /speech_catalog.json)
+DEFAULT_BYTES=$(jq -er --arg id "$DEFAULT_MODEL" '.whisper[] | select(.id == $id) | .bytes' /speech_catalog.json)
+# The English slot shows only the English TinyASR pack until another pack is installed.
+SPEECH_COUNT=$(jq -er '[.whisper[] | select(.languages != "tinyasr" or .default)] | length' /speech_catalog.json)
+cached_model=/tmp/onboarding_model
+mkdir -p "$cached_model"
 # The speech rows of the model step follow the catalog, with the default first.
 DEFAULT_ROW=0
 
@@ -77,11 +81,11 @@ ptt() { # <wav>: hold the key for the whole clip. Waits for Listening, so a refu
 }
 ptt_ends() { wait_until 240 run_ended; }
 
-begin() { # [model names from /assets]: empties /data, copies the models, starts the app
+begin() { # Empty /data, optionally restore the verified model and start the app.
   /harness/slot/app.sh stop
   find /data -mindepth 1 -delete
   mkdir -p "$MODELS"
-  for name in "$@"; do cp "/assets/models/whisper/$(model_file "$name")" "$MODELS/"; done
+  for name in "$@"; do cp "$cached_model/$(model_file "$name")" "$MODELS/"; done
   /harness/slot/app.sh start >/dev/null
   wait_until 20 ob_is .active true
 }
@@ -226,7 +230,7 @@ $HC state | jq .onboarding >"$RUN_OUT/005-model-state.json"
 [ "$(ob .model.state)" = not_downloaded ] || failures+="model state is $(ob .model.state); "
 continue_enabled && failures+="Continue is open with no model; "
 speech_rows=$($HC tree | jq '[.[] | select(.id | test("^onboarding\\.model\\.row\\.[0-9]+$"))] | length')
-[ "$speech_rows" = 4 ] || failures+="the step shows $speech_rows speech rows, not 4; "
+[ "$speech_rows" = "$SPEECH_COUNT" ] || failures+="the step shows $speech_rows speech rows, expected $SPEECH_COUNT; "
 [ "$($HC state | jq -r ".models.models[$DEFAULT_ROW].id")" = "$DEFAULT_MODEL" ] || failures+="the first speech row is not $DEFAULT_MODEL; "
 tree_has "onboarding.model.download.$DEFAULT_ROW" || failures+="the default row has no Download button; "
 gtk_clear
@@ -262,6 +266,9 @@ sum=$(sha256sum "$MODELS/$DEFAULT_FILE" 2>/dev/null | awk '{print $1}')
 stamp="$MODELS/$DEFAULT_FILE.verified"
 [ "$size" = "$DEFAULT_BYTES" ] || failures+="size is $size; "
 [ "$sum" = "$DEFAULT_SHA" ] || failures+="sha256 is $sum; "
+if [ "$sum" = "$DEFAULT_SHA" ] && [ "$size" = "$DEFAULT_BYTES" ]; then
+  cp "$MODELS/$DEFAULT_FILE" "$cached_model/" || failures+="could not cache the verified download; "
+fi
 [ "$(jq -r '"\(.algo) \(.hash) \(.size)"' "$stamp" 2>/dev/null)" = "sha256 $DEFAULT_SHA $DEFAULT_BYTES" ] || failures+="the stamp is wrong: $(cat "$stamp" 2>/dev/null); "
 [ -z "$(ls "$DOWNLOADS" 2>/dev/null)" ] || failures+="left in downloads: $(ls "$DOWNLOADS" | tr '\n' ' '); "
 wait_until 5 continue_enabled || failures+="Continue is closed with a verified model; "
@@ -300,7 +307,7 @@ check_failures "VAL-ONB-005 cancel" "cancel settled in $settled ms, state not_do
 echo "== VAL-ONB-005 and 007 a present verified model shows ready with no network; a restart resumes the step"
 failures=""
 /harness/slot/app.sh stop
-cp "/assets/models/whisper/$DEFAULT_FILE" "$MODELS/"
+cp "$cached_model/$DEFAULT_FILE" "$MODELS/"
 relaunch
 wait_until 20 ob_is .active true
 wait_until 60 ob_is .model.state ready || failures+="the present model is $(ob .model.state); "
@@ -486,8 +493,8 @@ wait_until 90 engine_ready || failures+="the engine did not load; "
 focus "$(app_window)"
 tab_to() { # <id>: Tab until that element has focus
   local id=$1
-  # The model step has two icon buttons in each of its four rows before Continue.
-  for _ in $(seq 20); do
+  # Allow for all three actions per speech row plus the page controls.
+  for _ in $(seq $((3 * SPEECH_COUNT + 8))); do
     [ "$(tree_get "$id" .focused)" = true ] && return 0
     xdotool key Tab
     sleep 0.25

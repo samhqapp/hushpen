@@ -13,7 +13,6 @@ import com.mandalsuraj.hushpen.notes.NoteStore
 import com.mandalsuraj.hushpen.notes.Notes
 import com.mandalsuraj.hushpen.notes.NotesHost
 import com.mandalsuraj.hushpen.notes.PhoneMicrophone
-import com.mandalsuraj.hushpen.notes.RecordingService
 import com.mandalsuraj.hushpen.notes.RepositorySpeech
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -53,10 +52,10 @@ class PhoneApplication : Application(), NotesHost {
     val downloads by lazy { Downloads(this) }
 
     /** For work that goes on when its page is closed. A failure in it, as with a full storage, does not end the keyboard. */
-    override val background = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, problem ->
+    val background = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, problem ->
         Log.e("Hushpen", "Work in the background failed.", problem)
     })
-    override val notes by lazy {
-        Notes(NoteStore(this), RepositorySpeech(repository), PhoneMicrophone(this, repository), background, sync = repository, onWork = { RecordingService.follow(this, it) })
-    }
+
+    /** No page shows them on a phone. What an earlier version saved stays on the device, and sync still keeps it equal to the computer's. */
+    override val notes by lazy { Notes(NoteStore(this), RepositorySpeech(repository), PhoneMicrophone(this, repository), background, sync = repository) }
 }

@@ -74,6 +74,8 @@ fn stop_to_cleaned_text() {
         client: llm.clone(),
         spec: spec.clone(),
         profile: Tuned::built_in(Profile::General),
+        language: "en".into(),
+        routed: false,
     };
     let seconds: usize = std::env::var("HUSHPEN_BENCH_SECONDS").map_or(60, |s| s.parse().unwrap());
     let runs: usize = std::env::var("HUSHPEN_BENCH_RUNS").map_or(10, |s| s.parse().unwrap());

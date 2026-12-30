@@ -33,8 +33,8 @@ final class BackgroundDictationUITests: XCTestCase {
             XCTAssertEqual(phone.state, .runningBackground, "iOS ended the app after \(seconds) s: \(pill)")
         }
         print("PHONE_MEASUREMENT background-dictation seconds=\(seconds) characters=\((field.value as? String ?? "").count) pill=\(pill)")
-        // A large model on an old iPhone is too slow for this. Then the recording has to be in Notes.
-        if saved { return findTheNote() }
+        // A large model on an old iPhone is too slow for this. Then the recording has to be on Home.
+        if saved { return findTheRecording() }
         XCTAssertGreaterThan((field.value as? String ?? "").count, 1_000)
     }
 
@@ -53,13 +53,12 @@ final class BackgroundDictationUITests: XCTestCase {
             print("PHONE_MEASUREMENT background-time seconds=\(Int(Date().timeIntervalSince(start))) pill=\(last)")
         }
         XCTAssertTrue(last.contains("Your recording is saved"), last)
-        findTheNote()
+        findTheRecording()
     }
 
-    private func findTheNote() {
+    private func findTheRecording() {
         phone.activate()
-        phone.tabBars.buttons["Notes"].tap()
-        XCTAssertTrue(phone.staticTexts["Voice Note"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(element("home.savedRecording", in: phone).waitForExistence(timeout: 10))
     }
 
     private var pill: String { element("keyboard.status", in: editor).label }

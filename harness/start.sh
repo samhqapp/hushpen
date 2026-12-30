@@ -52,7 +52,9 @@ start_one() {
   docker run -d --init --platform "$HARNESS_PLATFORM" --name "$name" \
     --cpus "${VAL_CPUS:-2}" --memory "${VAL_MEM:-2g}" \
     -e SLOT="$slot" \
+    -e LANGUAGE=en \
     -v "$HARNESS_DIR:/harness:ro" \
+    -v "$HUSHPEN_REPO/assets/models.json:/speech_catalog.json:ro" \
     -v "$HARNESS_BIN:/app:ro" \
     -v "$dir/data:/data" -v "$dir/out:/out" -v "$dir/logs:/logs" \
     -v "$HUSHPEN_TEST_ASSETS:/assets:ro" "${fixtures[@]}" "${update_test[@]}" \

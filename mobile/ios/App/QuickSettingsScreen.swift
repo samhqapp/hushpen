@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// The switches one changes often, as large tiles on one page.
+/// The switches one changes often, on one page.
 struct QuickSettingsScreen: View {
     let settings: SettingsModel
     let onboarding: OnboardingModel
@@ -10,7 +10,6 @@ struct QuickSettingsScreen: View {
     @AppStorage(KeyboardSetting.suggestionsKey, store: KeyboardSetting.defaults) private var suggestions = true
     @AppStorage(KeyboardSetting.correctionKey, store: KeyboardSetting.defaults) private var correction = true
     @AppStorage(KeyboardSetting.leftHandedKey, store: KeyboardSetting.defaults) private var leftHanded = false
-    @AppStorage(NotesModel.findNotesKey) private var findNotes = true
     @Environment(\.dismiss) private var dismiss
 
     private static let columns = [GridItem(.adaptive(minimum: 150), spacing: 12)]
@@ -22,11 +21,10 @@ struct QuickSettingsScreen: View {
                     Button(action: showModels) { CardRow(title: "Speech model", symbol: "waveform", value: speechName ?? "Download") }
                         .buttonStyle(CardPress())
                         .accessibilityIdentifier("quick.models")
-                    LazyVGrid(columns: Self.columns, spacing: 12) {
-                        Tile(title: "Text Cleanup", symbol: "sparkles", id: "cleanup", isOn: Binding(get: { settings.cleanupEnabled }, set: { on in Task { await settings.setCleanup(on) } }))
-                            .disabled(settings.busy)
-                        Tile(title: "Save Spoken Notes", symbol: "note.text", id: "findNotes", isOn: $findNotes)
-                    }
+                    Toggle(isOn: Binding(get: { settings.cleanupEnabled }, set: { on in Task { await settings.setCleanup(on) } })) { RowTitle(title: "Text Cleanup", symbol: "sparkles") }
+                        .disabled(settings.busy)
+                        .card()
+                        .accessibilityIdentifier("quick.cleanup")
                     if !settings.notice.isEmpty { NoticeRow(text: settings.notice) { settings.notice = "" }.card() }
                     ReadyPicker().card()
                     if !onboarding.fullAccess {

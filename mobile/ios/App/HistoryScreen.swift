@@ -5,7 +5,6 @@ import UIKit
 struct HistoryScreen: View {
     let history: HistoryModel
     let models: ModelsModel
-    let notes: NotesModel
     let practice: (() -> Void)?
 
     var body: some View {
@@ -13,19 +12,13 @@ struct HistoryScreen: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 8) {
                 if !history.notice.isEmpty { NoticeRow(text: history.notice) { history.notice = "" }.card() }
-                ForEach(days(history.entries), id: \.day) { group in
-                    Text(dayTitle(group.day))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 4)
-                        .padding(.top, 10)
-                        .accessibilityAddTraits(.isHeader)
+                ForEach(historyDays(history.entries), id: \.day) { group in
+                    DayHeader(day: group.day)
                     ForEach(group.entries) { entry in
                         HistoryCard(entry: entry)
                             .contextMenu {
                                 Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = entry.text }
                                 ShareLink(item: entry.text)
-                                Button("Save as Note", systemImage: "note.text.badge.plus") { notes.add(text: entry.text) }
                                 Button("Delete", systemImage: "trash", role: .destructive) { Task { await history.delete(entry.id) } }
                             }
                     }
@@ -67,23 +60,38 @@ struct HistoryScreen: View {
                 .accessibilityIdentifier("history.export")
             }
         }
-        .navigationDestination(for: HistoryEntry.self) { HistoryDetail(entry: $0, history: history, models: models, notes: notes) }
+        .navigationDestination(for: HistoryEntry.self) { HistoryDetail(entry: $0, history: history, models: models) }
         .task(id: history.query) {
             if !history.query.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
             if !Task.isCancelled { await history.refresh() }
         }
     }
+}
 
-    private func days(_ entries: [HistoryEntry]) -> [(day: Date, entries: [HistoryEntry])] {
-        var groups: [(day: Date, entries: [HistoryEntry])] = []
-        for entry in entries {
-            let day = Calendar.current.startOfDay(for: entry.date)
-            if groups.last?.day == day { groups[groups.count - 1].entries.append(entry) } else { groups.append((day, [entry])) }
-        }
-        return groups
+/// The entries by day, in the order they come.
+func historyDays(_ entries: [HistoryEntry]) -> [(day: Date, entries: [HistoryEntry])] {
+    var groups: [(day: Date, entries: [HistoryEntry])] = []
+    for entry in entries {
+        let day = Calendar.current.startOfDay(for: entry.date)
+        if groups.last?.day == day { groups[groups.count - 1].entries.append(entry) } else { groups.append((day, [entry])) }
+    }
+    return groups
+}
+
+/// The day over its dictations, on Home and History.
+struct DayHeader: View {
+    let day: Date
+
+    var body: some View {
+        Text(title)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 4)
+            .padding(.top, 10)
+            .accessibilityAddTraits(.isHeader)
     }
 
-    private func dayTitle(_ day: Date) -> String {
+    private var title: String {
         if Calendar.current.isDateInToday(day) { return "Today" }
         if Calendar.current.isDateInYesterday(day) { return "Yesterday" }
         return day.formatted(.dateTime.weekday(.wide).day().month(.wide))
@@ -153,8 +161,6 @@ struct HistoryDetail: View {
     let entry: HistoryEntry
     let history: HistoryModel
     let models: ModelsModel
-    let notes: NotesModel
-    @State private var saved = false
     @Environment(\.dismiss) private var dismiss
     @State private var showsOriginal = false
     @State private var deleting = false
@@ -199,17 +205,6 @@ struct HistoryDetail: View {
         .navigationSubtitle(entry.date.formatted(.dateTime.weekday(.wide).day().month(.wide)))
         .navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.hidden, for: .tabBar)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button(saved ? "Saved as a note" : "Save as Note", systemImage: saved ? "checkmark" : "note.text.badge.plus") {
-                    notes.add(text: shown)
-                    saved = true
-                }
-                .contentTransition(.symbolEffect(.replace))
-                .disabled(saved)
-                .accessibilityIdentifier("history.saveNote")
-            }
-        }
         .safeAreaInset(edge: .bottom) { actions }
         .sensoryFeedback(.success, trigger: copied) { _, now in now }
     }

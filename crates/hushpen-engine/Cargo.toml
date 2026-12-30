@@ -26,10 +26,12 @@ hushpen-audio.workspace = true
 hushpen-core.workspace = true
 hushpen-remote.workspace = true
 hushpen-store.workspace = true
+flate2.workspace = true
 hound.workspace = true
 notify = { version = "=7.0.0", default-features = false, features = ["macos_kqueue"] }
 serde_json.workspace = true
 sys-locale.workspace = true
+tinyasr.workspace = true
 whisper-rs.workspace = true
 whisper-rs-sys.workspace = true
 

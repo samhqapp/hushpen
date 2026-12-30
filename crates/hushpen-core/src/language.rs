@@ -128,6 +128,25 @@ pub fn name(code: &str) -> Option<&'static str> {
         .map(|(_, name)| *name)
 }
 
+/// The code of a system language tag, such as `en` for `en-IN` and `no` for `nb_NO`, or `None` for
+/// a language that is not in [`LANGUAGES`].
+pub fn from_tag(tag: &str) -> Option<&'static str> {
+    let code = tag.split(['-', '_']).next()?.to_ascii_lowercase();
+    let code = match code.as_str() {
+        "nb" => "no",
+        "fil" => "tl",
+        "jv" => "jw",
+        // The old codes that Java still gives.
+        "iw" => "he",
+        "in" => "id",
+        code => code,
+    };
+    LANGUAGES
+        .iter()
+        .find(|(known, _)| *known == code)
+        .map(|(known, _)| *known)
+}
+
 /// True for `auto` and for every code in [`LANGUAGES`]. Anything else is not a valid
 /// `dictation.language`.
 pub fn is_setting_value(value: &str) -> bool {

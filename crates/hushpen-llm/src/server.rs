@@ -209,6 +209,8 @@ fn load_spec(
 ) -> Result<LoadSpec, String> {
     let path = PathBuf::from(path);
     let family = match family {
+        // Kirinki builds no prompt, so its family is never read.
+        _ if crate::kirinki::is_model(&path) => PromptFamily::S1Mini,
         Some(name) => {
             PromptFamily::parse(name).ok_or_else(|| format!("unknown family '{name}'"))?
         }

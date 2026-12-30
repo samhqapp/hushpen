@@ -263,9 +263,23 @@ impl History {
         }
         self.query = query;
         self.message = None;
-        self.scroll.set_offset(Point::default());
+        // Home has the same search under its Recent list and shares the scroll position: there
+        // the page stays where the field is.
+        if self.on_screen {
+            self.scroll.set_offset(Point::default());
+        }
         self.reload(cx);
         hook::record_event("history", "search");
+    }
+
+    /// Esc in the search: clears a query and says so. With nothing typed it returns false, and
+    /// the caller moves the focus away.
+    pub fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.query.is_empty() {
+            return false;
+        }
+        self.search_for("", window, cx);
+        true
     }
 
     /// Types `query` into the search box like a user does.

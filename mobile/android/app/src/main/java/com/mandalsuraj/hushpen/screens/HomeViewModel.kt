@@ -46,8 +46,8 @@ class HomeViewModel(private val data: HomeData) : ViewModel() {
     }
 
     companion object {
-        const val RECENT = 3
-        const val NOTES = 2
+        /** What Home reads at most. It shows the last two days of it, and the History tab has the rest. */
+        const val RECENT = 30
         const val STORAGE_CARD_BYTES = 1_000_000_000L
 
         fun showsStorage(usage: StorageUsage?) = usage != null && usage.total > STORAGE_CARD_BYTES
