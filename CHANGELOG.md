@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2.8.0
+
 ### New
 
 - **Telegram TinyASR is the default for new installations** on desktop,
@@ -82,15 +84,11 @@
   screen size, and a touch between two keys always types one of them. The bar
   offers up to three words, and a space corrects a slip of one letter in English.
   It also has an emoji panel with search, and undo and redo for what you type.
-- **Voice notes and meetings on phones.** The Android, iPhone, and iPad apps have
-  a Notes tab. Record a thought or a meeting of up to two hours, and the device
-  turns it into text. After one more download, a meeting shows who said what:
-  109 MB on Android, 22 MB on iPhone and iPad. On Android you can pause a
-  recording, also from its notification, and Hushpen goes on transcribing while
-  you use another app.
-- **Notes from what you dictate.** The phone apps notice English dictations such
-  as "Remind me to call Priya". iPhone and iPad keep them in Notes. Android asks
-  you first.
+- **Copy your latest dictation from Home.** The newest transcript is at
+  the bottom of the list on iPhone, iPad and Android. Tap the weekly numbers
+  to see more, or open History to find older dictations.
+- **Search from Home on desktop.** Find older transcripts under the recent
+  list. About now lives in Settings.
 - **Smaller voices for Read Aloud.** Phonon has 30 English voices in 72.5 MB. It
   runs on computers, Android, iPhone, and iPad. Read Aloud is new on iPhone and
   iPad.
@@ -166,7 +164,7 @@
 ### Fixed
 
 - A dictation of some minutes finishes on an iPhone while you use another app.
-  With a slow speech model the recording goes to Notes and becomes text there.
+  If transcription needs more time, open Home to finish it.
 - Downloads on iPhone and iPad go on while you use another app and show how far
   they are.
 - A double tap on a word right after a dictation selects it on iPhone and iPad.
