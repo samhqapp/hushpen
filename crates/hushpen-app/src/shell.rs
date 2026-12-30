@@ -1,6 +1,7 @@
 //! The app window: sidebar, toolbar, window controls (drawn on Linux only), and the active view.
 
 use crate::about::{self, About};
+use crate::controller::Phase;
 use crate::devices::Devices;
 use crate::dictation::{self, Dictation};
 use crate::dictionary::{self, Dictionary};
@@ -27,9 +28,11 @@ use crate::voices::VoiceLibrary;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, ExternalPaths, FocusHandle,
-    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
-    Point, Render, Role, ScrollHandle, StatefulInteractiveElement, Styled, Window, div, px, svg,
+    FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    ParentElement, Point, Render, Role, ScrollHandle, StatefulInteractiveElement, Styled, Window,
+    div, px, svg,
 };
+use hushpen_core::shortcut::Slot;
 use serde_json::json;
 use std::rc::Rc;
 
@@ -42,7 +45,7 @@ pub struct Shell {
     /// focused element, so without it the first Tab would reach no handler.
     shell_focus: FocusHandle,
     nav_focus: Vec<FocusHandle>,
-    /// The rows of the Settings sidebar: Back, then each page.
+    /// The rows of the Settings sidebar: Back, then each page, then About.
     settings_focus: Vec<FocusHandle>,
     /// The view Back returns to from Settings.
     return_to: View,
@@ -65,6 +68,8 @@ pub struct Shell {
     voices: Option<Entity<VoiceLibrary>>,
     shortcuts: Option<Entity<Shortcuts>>,
     settings: Option<Entity<Settings>>,
+    /// The Settings search as last seen, to tell typing on About from other changes.
+    settings_query: String,
     about: Option<Entity<About>>,
     updater: Option<Entity<Updater>>,
     /// While it is active, the window shows onboarding instead of the sidebar and the views.
@@ -89,7 +94,7 @@ impl Shell {
                 .iter()
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
-            settings_focus: (0..=settings::SettingsPage::ALL.len())
+            settings_focus: (0..settings::SettingsPage::ALL.len() + 2)
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
             return_to: View::Home,
@@ -108,6 +113,7 @@ impl Shell {
             voices: None,
             shortcuts: None,
             settings: None,
+            settings_query: String::new(),
             about: None,
             updater: None,
             onboarding: None,
@@ -167,7 +173,18 @@ impl Shell {
             shell.select(*view, cx)
         })
         .detach();
-        cx.observe(&settings, |_, _, cx| cx.notify()).detach();
+        cx.observe(&settings, |shell, settings, cx| {
+            // About shows the Settings search too: words typed there open the hits in Settings.
+            let query = settings.read(cx).query.clone();
+            if shell.settings_query != query {
+                if shell.active == View::About && !query.trim().is_empty() {
+                    shell.select(View::Settings, cx);
+                }
+                shell.settings_query = query;
+            }
+            cx.notify();
+        })
+        .detach();
         let scroll = self.content_scroll.clone();
         settings.update(cx, |settings, _| settings.use_scroll(scroll));
         self.settings = Some(settings);
@@ -237,7 +254,11 @@ impl Shell {
         )
         .detach();
         let scroll = self.content_scroll.clone();
-        history.update(cx, |history, _| history.use_scroll(scroll));
+        let on_screen = self.active == View::History;
+        history.update(cx, |history, _| {
+            history.use_scroll(scroll);
+            history.set_on_screen(on_screen);
+        });
         let home = cx.new(|cx| Home::new(history.clone(), cx));
         cx.subscribe(&home, |shell, _, request: &HomeRequest, cx| match request {
             HomeRequest::ShowHistory => shell.select(View::History, cx),
@@ -431,11 +452,16 @@ impl Shell {
 
     pub fn select(&mut self, view: View, cx: &mut Context<Self>) {
         if self.active != view {
-            if view == View::Settings {
+            if view.in_settings() && !self.active.in_settings() {
                 self.return_to = self.active;
             }
             let left = std::mem::replace(&mut self.active, view);
             self.content_scroll.set_offset(Point::default());
+            if let Some(history) = &self.history {
+                history.update(cx, |history, _| {
+                    history.set_on_screen(view == View::History)
+                });
+            }
             hook::record_event("view", view.key());
             if let Some(storage) = &self.storage
                 && let Err(error) = storage
@@ -520,7 +546,7 @@ impl Shell {
     /// Back in the Settings sidebar: the main sidebar returns with the view Settings was opened
     /// from.
     pub fn back(&mut self, cx: &mut Context<Self>) {
-        if self.active == View::Settings {
+        if self.active.in_settings() {
             self.select(self.return_to, cx);
         }
     }
@@ -533,7 +559,7 @@ impl Shell {
     }
 
     /// Up, Down, Home, End, Enter, Space, and Esc on a row of the Settings sidebar. Row 0 is
-    /// Back; row `n` is page `n - 1`.
+    /// Back; row `n` is page `n - 1`; the last row is About.
     fn settings_nav_key(
         &mut self,
         row: usize,
@@ -548,12 +574,10 @@ impl Shell {
         match event.keystroke.key.as_str() {
             "enter" | "space" => match row.checked_sub(1) {
                 None => self.back_by_key(window, cx),
-                Some(page) => {
-                    if let Some(settings) = &self.settings {
-                        let page = settings::SettingsPage::ALL[page];
-                        settings.update(cx, |settings, cx| settings.open_page(page, cx));
-                    }
-                }
+                Some(page) => match settings::SettingsPage::ALL.get(page) {
+                    Some(page) => self.open_settings(*page, cx),
+                    None => self.select(View::About, cx),
+                },
             },
             "escape" => self.back_by_key(window, cx),
             "down" => focus(self, (row + 1).min(last), window, cx),
@@ -687,9 +711,9 @@ impl Shell {
         }))
     }
 
-    /// The Settings sidebar: Back, the word Settings, and one row per page.
+    /// The Settings sidebar: Back, the word Settings, one row per page, and About.
     fn settings_items(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let page = self.settings_page(cx);
+        let page = (self.active == View::Settings).then(|| self.settings_page(cx));
         let back = nav_row(
             hook::id("sidebar", "back"),
             "Back",
@@ -720,25 +744,72 @@ impl Shell {
                 hook::id("sidebar", &format!("settings.{}", each.key())),
                 each.title(),
                 each.icon(),
-                each == page,
+                Some(each) == page,
                 palette,
                 &self.settings_focus[index + 1],
             )
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if let Some(settings) = &this.settings {
-                    settings.update(cx, |settings, cx| settings.open_page(each, cx));
-                }
-            }))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_settings(each, cx)))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 this.settings_nav_key(index + 1, event, window, cx)
             }));
             items.push(row.into_any_element());
         }
+        let last = self.settings_focus.len() - 1;
+        let about = nav_row(
+            hook::id("sidebar", View::About.key()),
+            View::About.title(),
+            View::About.icon(),
+            self.active == View::About,
+            palette,
+            &self.settings_focus[last],
+        )
+        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.select(View::About, cx)))
+        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+            this.settings_nav_key(last, event, window, cx)
+        }));
+        items.push(about.into_any_element());
         items
     }
 
+    /// Whether Hushpen can dictate now, at the foot of the sidebar, and the key that starts it
+    /// while that key works. Nothing before dictation is attached.
+    fn sidebar_status(&self, palette: Palette, cx: &App) -> Option<impl IntoElement + use<>> {
+        let dictation = self.dictation.as_ref()?.read(cx);
+        let ready = dictation.can_record(cx) && !dictation.no_microphone(cx);
+        let status = match dictation.phase(cx) {
+            Phase::Listening => "Listening",
+            Phase::Transcribing => "Transcribing",
+            _ if ready => "Ready to dictate",
+            _ => "Not ready to dictate",
+        };
+        let key = self
+            .shortcuts
+            .as_ref()
+            .map(|shortcuts| shortcuts.read(cx))
+            .filter(|shortcuts| {
+                ready && dictation.keys_notice(cx).is_none() && shortcuts.is_live(Slot::Hold)
+            })
+            .map(|shortcuts| format!("Hold {} in any app", shortcuts.display(Slot::Hold)));
+        Some(
+            div()
+                .id(hook::id("sidebar", "status"))
+                .test_support()
+                .role(Role::Status)
+                .aria_label(match &key {
+                    Some(key) => format!("{status}. {key}"),
+                    None => status.to_owned(),
+                })
+                .flex_none()
+                .w_full()
+                .px(px(space::SM + size::NAV_ITEM_PADDING))
+                .pb(px(space::MD))
+                .child(ui::title(palette).child(status))
+                .children(key.map(|key| ui::secondary(palette).child(key))),
+        )
+    }
+
     fn sidebar(&self, palette: Palette, swap: f32, cx: &mut Context<Self>) -> impl IntoElement {
-        let in_settings = self.active == View::Settings;
+        let in_settings = self.active.in_settings();
         let items: Vec<AnyElement> = if in_settings {
             self.settings_items(palette, cx)
         } else {
@@ -779,7 +850,11 @@ impl Shell {
         } else {
             list
         };
-        panel.child(self.sidebar_title(palette, cx)).child(list)
+        panel
+            .child(self.sidebar_title(palette, cx))
+            .child(list)
+            .child(div().flex_1())
+            .children(self.sidebar_status(palette, cx))
     }
 }
 
@@ -819,7 +894,7 @@ fn nav_row(
                 })
             });
         let item = if active {
-            item.bg(palette.selection)
+            item.bg(palette.selection).font_weight(FontWeight::MEDIUM)
         } else {
             item.hover(move |style| style.bg(palette.hover()))
         };
@@ -907,11 +982,11 @@ impl Shell {
             .children(search)
     }
 
-    /// The search field of the active view, for the right end of the title row: Settings and
-    /// Models have one.
+    /// The search field of the active view, for the right end of the title row: Settings, with
+    /// About, and Models have one.
     fn search_field(&self, cx: &App) -> Option<AnyElement> {
         match self.active {
-            View::Settings => self
+            View::Settings | View::About => self
                 .settings
                 .as_ref()
                 .and_then(|settings| settings::search_field(settings, cx))
@@ -942,7 +1017,11 @@ impl Shell {
             return;
         }
         let cleared = match self.active {
-            View::Settings => self.settings.clone().map(|settings| {
+            View::Home => self
+                .history
+                .clone()
+                .map(|history| history.update(cx, |history, cx| history.clear_search(window, cx))),
+            View::Settings | View::About => self.settings.clone().map(|settings| {
                 settings.update(cx, |settings, cx| settings.clear_search(window, cx))
             }),
             View::Models => self
@@ -964,7 +1043,7 @@ impl Shell {
     /// Cmd+[ (Ctrl+[ on Linux) anywhere in Settings, and Esc with nothing focused, go Back.
     fn find_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
-        if self.active == View::Settings
+        if self.active.in_settings()
             && ((keystroke.key.as_str() == "[" && keystroke.modifiers.secondary())
                 || (keystroke.key.as_str() == "escape" && self.shell_focus.is_focused(window)))
         {
@@ -976,7 +1055,12 @@ impl Shell {
             return;
         }
         let search = match self.active {
-            View::Settings => self
+            View::Home => self.history.as_ref().map(|history| {
+                // The field is at the end of the page.
+                self.content_scroll.scroll_to_bottom();
+                history.read(cx).search_input().clone()
+            }),
+            View::Settings | View::About => self
                 .settings
                 .as_ref()
                 .and_then(|settings| settings.read(cx).search.clone()),
@@ -1032,7 +1116,18 @@ impl Shell {
                             .map(|dictation| dictation::panel::render(dictation, shell, false, cx)),
                     )
                     .children(quick)
-                    .child(home.clone())
+                    .child(
+                        div()
+                            .w_full()
+                            .on_key_down({
+                                let shell = shell.clone();
+                                move |event: &KeyDownEvent, window, cx| {
+                                    shell
+                                        .update(cx, |shell, cx| shell.search_key(event, window, cx))
+                                }
+                            })
+                            .child(home.clone()),
+                    )
                     .into_any_element(),
                 None => placeholder(view, palette).into_any_element(),
             },
@@ -1329,7 +1424,7 @@ impl Render for Shell {
                 );
                 let swap = motion::change(
                     hook::id("sidebar", "swap"),
-                    self.active == View::Settings,
+                    self.active.in_settings(),
                     motion::BASE,
                     window,
                     cx,
@@ -1591,7 +1686,6 @@ mod tests {
             "sidebar.models",
             "sidebar.devices",
             "sidebar.settings",
-            "sidebar.about",
         ]) {
             click(cx, handle, id);
             assert_eq!(shell.read_with(cx, |shell, _| shell.active()), view, "{id}");
@@ -1606,7 +1700,7 @@ mod tests {
             }
             if view == View::Settings {
                 // Settings swaps the sidebar to its pages; Back brings the main list again.
-                assert!(!present(cx, handle, "sidebar.about"));
+                assert!(!present(cx, handle, "sidebar.home"));
                 click(cx, handle, "sidebar.back");
                 assert_eq!(
                     shell.read_with(cx, |shell, _| shell.active()),
@@ -1665,6 +1759,38 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn about_is_a_row_of_the_settings_sidebar(cx: &mut TestAppContext) {
+        let (handle, shell) = open(cx);
+        let active = |cx: &mut TestAppContext| shell.read_with(cx, |shell, _| shell.active());
+        assert!(
+            !present(cx, handle, "sidebar.about"),
+            "not in the main list"
+        );
+        click(cx, handle, "sidebar.history");
+        click(cx, handle, "sidebar.settings");
+        let advanced = rect(cx, handle, "sidebar.settings.advanced");
+        let about = rect(cx, handle, "sidebar.about");
+        assert_eq!(
+            about.1,
+            advanced.1 + advanced.3 + space::XXS,
+            "the last row"
+        );
+
+        click(cx, handle, "sidebar.about");
+        assert_eq!(active(cx), View::About);
+        assert_eq!(rect(cx, handle, "sidebar.about"), about, "nothing moves");
+        click(cx, handle, "sidebar.settings.audio");
+        assert_eq!(active(cx), View::Settings, "a page row leaves About");
+        click(cx, handle, "sidebar.about");
+        click(cx, handle, "sidebar.back");
+        assert_eq!(
+            active(cx),
+            View::History,
+            "Back skips the views inside Settings"
+        );
+    }
+
+    #[gpui_kit::test]
     fn the_keyboard_alone_moves_through_the_sidebar_and_opens_views(cx: &mut TestAppContext) {
         let (handle, shell) = open(cx);
         let active = |cx: &mut TestAppContext| shell.read_with(cx, |shell, _| shell.active());
@@ -1687,14 +1813,21 @@ mod tests {
         press(cx, handle, "space");
         assert_eq!(active(cx), View::Notes);
         press(cx, handle, "end");
-        assert!(focused(cx, handle, "sidebar.about"));
+        assert!(focused(cx, handle, "sidebar.settings"));
         press(cx, handle, "down");
         assert!(
-            focused(cx, handle, "sidebar.about"),
+            focused(cx, handle, "sidebar.settings"),
             "Down stops at the last item"
         );
         press(cx, handle, "enter");
+        assert_eq!(active(cx), View::Settings);
+        press(cx, handle, "end");
+        assert!(focused(cx, handle, "sidebar.about"));
+        press(cx, handle, "enter");
         assert_eq!(active(cx), View::About);
+        press(cx, handle, "escape");
+        assert_eq!(active(cx), View::Notes, "Esc returns to before Settings");
+        assert!(focused(cx, handle, "sidebar.settings"));
         press(cx, handle, "home");
         assert!(focused(cx, handle, "sidebar.home"));
         press(cx, handle, "up");

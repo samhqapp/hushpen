@@ -30,9 +30,9 @@ impl View {
         View::About,
     ];
 
-    /// The sidebar rows. Manual has none: it opens from the Transcribe and Read aloud tabs on
-    /// Home, and its title stays Home.
-    pub const SIDEBAR: [View; 8] = [
+    /// The rows of the main sidebar. Manual has none: it opens from the Transcribe and Read aloud
+    /// tabs on Home, and its title stays Home. About is the last row of the Settings sidebar.
+    pub const SIDEBAR: [View; 7] = [
         View::Home,
         View::History,
         View::Notes,
@@ -40,8 +40,12 @@ impl View {
         View::Models,
         View::Devices,
         View::Settings,
-        View::About,
     ];
+
+    /// Whether the view shows the Settings sidebar: the Settings pages, and About under them.
+    pub fn in_settings(self) -> bool {
+        matches!(self, View::Settings | View::About)
+    }
 
     /// Name shown in the sidebar and as the view title.
     pub fn title(self) -> &'static str {
@@ -123,6 +127,14 @@ mod tests {
                 "About"
             ]
         );
+    }
+
+    #[test]
+    fn the_main_sidebar_has_history_and_leaves_about_to_settings() {
+        assert_eq!(View::SIDEBAR[..2], [View::Home, View::History]);
+        assert!(!View::SIDEBAR.contains(&View::About));
+        let in_settings: Vec<_> = View::ALL.into_iter().filter(|v| v.in_settings()).collect();
+        assert_eq!(in_settings, [View::Settings, View::About]);
     }
 
     #[test]

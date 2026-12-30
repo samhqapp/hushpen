@@ -1,9 +1,11 @@
 //! Home: the tab row of the title bar, the number tiles, the words-per-day map, and the five
-//! newest transcripts. The numbers come from the daily totals of the history store, so they
-//! stay after Clear all. They are read on this Mac and never sent anywhere.
+//! newest transcripts with the transcript search under them. The search is the one of History:
+//! the same words, the same rows, so "Show more" opens History on the rest. The numbers come
+//! from the daily totals of the history store, so they stay after Clear all. They are read on
+//! this Mac and never sent anywhere.
 
 use crate::files::{Files, Mode};
-use crate::history::{History, panel};
+use crate::history::{History, ROW_HEIGHT, panel};
 use crate::hook;
 use crate::motion;
 use crate::shell::Shell;
@@ -60,6 +62,10 @@ pub struct Home {
     days: Vec<DayTotal>,
     today: i64,
     recent: Vec<Row>,
+    /// The search as typed in the field, without the spaces around it.
+    query: String,
+    /// The newest rows the search finds. Empty while nothing is typed.
+    found: Vec<Row>,
     copied: Option<String>,
     copy_generation: u64,
 }
@@ -79,6 +85,8 @@ impl Home {
             days: Vec::new(),
             today: 0,
             recent: Vec::new(),
+            query: String::new(),
+            found: Vec::new(),
             copied: None,
             copy_generation: 0,
         };
@@ -86,8 +94,24 @@ impl Home {
         home
     }
 
+    /// Takes the rows of the search from History, which already read them.
+    fn follow_search(&mut self, cx: &mut Context<Self>) {
+        let history = self.history.read(cx);
+        let query = history.query().trim().to_owned();
+        let found = if query.is_empty() {
+            Vec::new()
+        } else {
+            history.rows().iter().take(RECENT).cloned().collect()
+        };
+        if query != self.query || found != self.found {
+            (self.query, self.found) = (query, found);
+            cx.notify();
+        }
+    }
+
     /// Reads the totals and the newest rows again, only when the history changed.
     fn follow(&mut self, cx: &mut Context<Self>) {
+        self.follow_search(cx);
         let history = self.history.read(cx);
         let key = (
             history.controller().read(cx).history_revision(),
@@ -241,11 +265,7 @@ fn recent_meta(row: &Row, today: i64) -> String {
         _ => stamp,
     };
     let mut parts = vec![when];
-    if row.kind == "import" {
-        parts.push(panel::FILE_SOURCE.to_owned());
-    } else if let Some(app) = &row.target_app {
-        parts.push(hushpen_platform::app_name::display_name(app));
-    }
+    parts.extend(panel::source(row));
     if row.duration_ms > 0 {
         parts.push(panel::seconds(row.duration_ms));
     }
@@ -304,6 +324,9 @@ impl Render for Home {
         let map_length = Duration::from_millis((CELL_IN + CELL_STEP * (WEEKS - 1) as f32) as u64);
         // `enter` eases; the stagger needs the plain time again.
         let map_time = 1.0 - (1.0 - motion::enter("home.map", map_length, window, cx)).cbrt();
+        // The list fades when a search starts or ends, not again with each letter.
+        let searching = !self.query.is_empty();
+        let fade = motion::change("home.search", searching, motion::FAST, window, cx);
         div()
             .id(hook::id("home", "view"))
             .test_support()
@@ -313,7 +336,7 @@ impl Render for Home {
             .w_full()
             .child(self.tiles(palette, &stats, count))
             .child(self.map(palette, map_time * map_length.as_millis() as f32))
-            .child(self.recent_list(palette, cx))
+            .child(self.recent_list(palette, fade, cx))
     }
 }
 
@@ -549,7 +572,22 @@ impl Home {
             )
     }
 
-    fn recent_list(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The height of the newest transcripts. A search with fewer rows keeps it, so the field
+    /// under them stays where the person types.
+    fn recent_height(&self) -> f32 {
+        let rows = self.recent.len() as f32;
+        match self.recent.len() {
+            0 => size::ROW_MIN_HEIGHT,
+            _ => rows * ROW_HEIGHT + (rows - 1.0) * f32::from(theme::hairline()),
+        }
+    }
+
+    /// The newest transcripts, or what the search finds, and the search field under them. `fade`
+    /// is how far the rows have come in, from 0 to 1.
+    fn recent_list(&self, palette: Palette, fade: f32, cx: &mut Context<Self>) -> impl IntoElement {
+        let searching = !self.query.is_empty();
+        let shown = if searching { &self.found } else { &self.recent };
+        let heading = if searching { "Results" } else { "Recent" };
         let more = div()
             .id(hook::id("home", "more"))
             .test_support()
@@ -578,32 +616,59 @@ impl Home {
             .px(px(size::ROW_PADDING))
             .child(
                 div()
+                    .id(hook::id("home", "recent.heading"))
+                    .test_support()
+                    .role(Role::Heading)
+                    .aria_label(heading)
                     .text_token(SECONDARY)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(palette.label_secondary)
-                    .child("Recent"),
+                    .child(heading),
             )
             .child(more);
-        let rows: Vec<AnyElement> = if self.recent.is_empty() {
-            vec![
+        let mut rows = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_h(px(self.recent_height()));
+        if shown.is_empty() {
+            let text = if searching {
+                format!("No transcripts match \u{201c}{}\u{201d}.", self.query)
+            } else {
+                "Your dictations show up here.".to_owned()
+            };
+            rows = rows.child(
                 ui::row(palette)
-                    .child(ui::secondary(palette).child("Your dictations show up here."))
-                    .into_any_element(),
-            ]
-        } else {
-            self.recent
-                .iter()
-                .enumerate()
-                .map(|(index, row)| self.recent_row(palette, index, row, cx))
-                .collect()
-        };
+                    .id(hook::id("home", "recent.empty"))
+                    .test_support()
+                    .aria_label(text.clone())
+                    .child(ui::secondary(palette).child(text)),
+            );
+        }
+        for (index, row) in shown.iter().enumerate() {
+            if index > 0 {
+                rows = rows.child(ui::line(palette));
+            }
+            rows = rows.child(self.recent_row(palette, index, row, cx));
+        }
+        let rows = motion::arrive(rows, fade, 0.0);
+        let search = ui::row(palette).child(div().flex_1().min_w_0().child(ui::search_field(
+            palette,
+            hook::id("home", "search"),
+            "Search transcripts",
+            self.history.read(cx).search_input(),
+        )));
         div()
             .flex()
             .flex_col()
             .gap(px(space::XS + space::XXS))
             .w_full()
             .child(header)
-            .child(ui::group(hook::id("home", "recent"), palette, rows))
+            .child(ui::group(
+                hook::id("home", "recent"),
+                palette,
+                vec![rows.into_any_element(), search.into_any_element()],
+            ))
     }
 
     fn recent_row(
@@ -679,9 +744,9 @@ impl Home {
             .items_center()
             .gap(px(space::SM))
             .w_full()
-            .min_h(px(size::ROW_MIN_HEIGHT))
+            .flex_none()
+            .h(px(ROW_HEIGHT))
             .px(px(size::ROW_PADDING))
-            .py(px(space::SM))
             .cursor_pointer()
             .hover(move |style| style.bg(palette.hover()))
             .on_click(

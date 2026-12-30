@@ -209,7 +209,7 @@ fn assert_shell_tokens(
         }
     });
     // Settings swaps the sidebar for its own page list, so the main rows are not there.
-    let main_rows = if selected == Some(View::Settings) {
+    let main_rows = if selected.is_some_and(View::in_settings) {
         &[][..]
     } else {
         &View::SIDEBAR[..]
