@@ -102,7 +102,7 @@ fun WelcomeScreen(onboarding: OnboardingViewModel, models: ModelsViewModel, acti
 private fun Progress(done: Int, of: Int, onSkipAll: () -> Unit) {
     val ios = LocalIos.current
     val part by animateFloatAsState((done + 1f) / of, tween(300), label = "progress")
-    Row(Modifier.padding(top = 4.dp).fillMaxWidth(), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
         Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(ios.fill).semantics { contentDescription = "Step ${done + 1} of $of" }) {
             Box(Modifier.fillMaxWidth(part).fillMaxHeight().background(ios.tint, CircleShape))
         }
@@ -122,7 +122,7 @@ private fun ColumnScope.Head(icon: Int, title: String, text: String) {
 private fun Step(icon: Int, title: String, text: String, action: String, onAction: () -> Unit, onSkip: () -> Unit, enabled: Boolean = true, problem: String? = null) = Column(Modifier.fillMaxSize()) {
     val ios = LocalIos.current
     val scroll = rememberScrollState()
-    Column(Modifier.weight(1f).fillMaxWidth().edgeFade(scroll).verticalScroll(scroll).padding(vertical = 24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+    Column(Modifier.weight(1f).fillMaxWidth().edgeFade(scroll).verticalScroll(scroll).padding(top = 8.dp, bottom = 16.dp), Arrangement.Center, Alignment.CenterHorizontally) {
         Head(icon, title, text)
         if (problem != null) Text(problem, color = ios.orange, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 16.dp))
     }
@@ -144,7 +144,7 @@ private fun Try(words: String, onWords: (String) -> Unit, setup: OnboardingState
         else -> "Type a few words. You can finish the skipped steps on the Home page."
     }
     val scroll = rememberScrollState()
-    Column(Modifier.weight(1f).fillMaxWidth().edgeFade(scroll).verticalScroll(scroll).padding(vertical = 24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+    Column(Modifier.weight(1f).fillMaxWidth().edgeFade(scroll).verticalScroll(scroll).padding(top = 8.dp, bottom = 16.dp), Arrangement.Center, Alignment.CenterHorizontally) {
         Head(R.drawable.f7_quote_bubble, "Try It", text)
         // As wide as the button under it.
         CompositionLocalProvider(LocalPageFrame provides PageFrame(side = 0.dp)) {
