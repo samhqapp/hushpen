@@ -1,3 +1,4 @@
+import os
 import XCTest
 @testable import Hushpen
 
@@ -64,6 +65,26 @@ final class SystemVoiceTests: XCTestCase {
         }
         await fulfillment(of: [ended], timeout: 10)
         feed.cancel()
+    }
+
+    /// A paused request holds the one voice of every app. It gives way when another request waits, and only then.
+    func testAPausedRequestGivesWayToAnotherOne() async {
+        let feed = SpeechFeed()
+        let job = feed.begin()
+        let others = OSAllocatedUnfairLock(initialState: false)
+        let ended = expectation(description: "the paused request gives way")
+        DispatchQueue.global().async {
+            // 6 s of sound, and nobody reads it.
+            XCTAssertTrue(feed.add([Float](repeating: 1, count: 144_000), to: job))
+            XCTAssertFalse(feed.add([1], to: job, patience: 0.2) { others.withLock { $0 } })
+            ended.fulfill()
+        }
+        try? await Task.sleep(for: .milliseconds(500))
+        XCTAssertTrue(feed.isCurrent(job), "with nobody else waiting it waits on")
+        others.withLock { $0 = true }
+        await fulfillment(of: [ended], timeout: 2)
+        XCTAssertFalse(feed.isCurrent(job))
+        XCTAssertTrue(read(feed).1, "the reader hears the end")
     }
 
     func testACanceledRequestEndsAtOnceAndTakesNoMoreSound() {

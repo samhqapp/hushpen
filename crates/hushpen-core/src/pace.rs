@@ -41,11 +41,13 @@ pub fn wait() {
     }
     let skips = SKIPS.load(Ordering::Acquire);
     loop {
-        let Some(used) = cpu_time() else { return };
-        let ready = PACE
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .ready(now(), used);
+        // The speech engine and the cleanup model wait here from their own threads. Both readings are taken under the
+        // lock, so the samples come in the order of their time and CPU time.
+        let ready = {
+            let mut pace = PACE.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(used) = cpu_time() else { return };
+            pace.ready(now(), used)
+        };
         if ready || !ON.load(Ordering::Acquire) || SKIPS.load(Ordering::Acquire) != skips {
             return;
         }
@@ -115,15 +117,19 @@ impl Pace {
         ready
     }
 
-    /// The CPU time at `at`, on a straight line between the samples around it.
+    /// The CPU time at `at`, on a straight line between the samples around it. Never panics: it runs under a C function,
+    /// where a panic ends the app.
     fn used_at(&self, at: Duration) -> Duration {
         let (Some(first), second) = (self.samples.front(), self.samples.get(1)) else {
             return Duration::ZERO;
         };
         match second {
             Some(second) if at > first.at => {
-                let part = (at - first.at).as_secs_f64() / (second.at - first.at).as_secs_f64();
-                first.used + (second.used - first.used).mul_f64(part.min(1.0))
+                // Not negative, and 1 when the two samples have the same time (NaN and infinity become 1).
+                let part = ((at - first.at).as_secs_f64()
+                    / second.at.saturating_sub(first.at).as_secs_f64())
+                .min(1.0);
+                first.used + second.used.saturating_sub(first.used).mul_f64(part)
             }
             _ => first.used,
         }
@@ -227,6 +233,15 @@ mod tests {
         assert!(pace.ready(Duration::ZERO, Duration::ZERO));
         // Ten minutes with the microphone open, at 5% of a core.
         assert!(pace.ready(Duration::from_secs(600), Duration::from_secs(30)));
+    }
+
+    #[test]
+    fn samples_out_of_order_do_not_panic() {
+        let mut pace = Pace::new();
+        assert!(pace.ready(Duration::ZERO, Duration::from_secs(10)));
+        // Less CPU time at a later moment, and then an earlier moment.
+        pace.ready(Duration::from_secs(100), Duration::from_secs(5));
+        pace.ready(Duration::from_secs(90), Duration::from_secs(6));
     }
 
     #[test]

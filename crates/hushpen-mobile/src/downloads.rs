@@ -337,6 +337,8 @@ mod tests {
             if request.path == "/gone" {
                 std::thread::sleep(Duration::from_millis(300));
                 respond_open(stream, "404 Not Found", &[], b"");
+            } else if request.path == "/headers" {
+                std::thread::sleep(Duration::from_secs(10));
             } else {
                 let part = b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc";
                 let _ = std::io::Write::write_all(stream, part);
@@ -344,7 +346,7 @@ mod tests {
             }
         });
         let folder = tempfile::tempdir().unwrap();
-        let mut specs: Vec<_> = ["one", "two", "three", "gone"]
+        let mut specs: Vec<_> = ["one", "two", "three", "four", "headers", "gone"]
             .map(|name| spec(&server, folder.path(), name, &[7; 100]))
             .into();
         let began = std::time::Instant::now();
