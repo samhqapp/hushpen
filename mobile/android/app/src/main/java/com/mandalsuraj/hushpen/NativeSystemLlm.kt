@@ -7,14 +7,20 @@ import com.google.mlkit.genai.prompt.generateContentRequest
 import com.mandalsuraj.hushpen.core.MobileException
 import com.mandalsuraj.hushpen.core.SystemLlm
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.withTimeout
 
 interface SystemPrompt {
+    fun cancel() {}
     fun available(): Boolean
     fun generate(text: String, instructions: String): String
 }
 
 class NativeSystemLlm(private val prompt: SystemPrompt = GeminiPrompt()) : SystemLlm {
+    fun cancel() = prompt.cancel()
+
     @Volatile var enabled = true
     @Volatile var foreground = false
 
@@ -33,21 +39,32 @@ class NativeSystemLlm(private val prompt: SystemPrompt = GeminiPrompt()) : Syste
 
 private class GeminiPrompt : SystemPrompt {
     private val model by lazy { Generation.getClient() }
+    private val running = AtomicReference<Job?>()
+
+    override fun cancel() {
+        running.get()?.cancel()
+    }
 
     override fun available(): Boolean = runBlocking {
         withTimeout(1_500) { model.checkStatus() == FeatureStatus.AVAILABLE }
     }
 
     override fun generate(text: String, instructions: String): String = runBlocking {
-        withTimeout(28_000) {
-            val request = generateContentRequest(TextPart("$instructions\n\n$text")) {
-                temperature = 0.0f
-                candidateCount = 1
-                maxOutputTokens = 2048
+        val job = coroutineContext.job
+        running.set(job)
+        try {
+            withTimeout(28_000) {
+                val request = generateContentRequest(TextPart("$instructions\n\n$text")) {
+                    temperature = 0.0f
+                    candidateCount = 1
+                    maxOutputTokens = 2048
+                }
+                val response = model.generateContent(request)
+                response.candidates.firstOrNull()?.text?.takeIf { it.isNotBlank() }
+                    ?: throw MobileException.Failed("System cleanup returned no text")
             }
-            val response = model.generateContent(request)
-            response.candidates.firstOrNull()?.text?.takeIf { it.isNotBlank() }
-                ?: throw MobileException.Failed("System cleanup returned no text")
+        } finally {
+            running.compareAndSet(job, null)
         }
     }
 }

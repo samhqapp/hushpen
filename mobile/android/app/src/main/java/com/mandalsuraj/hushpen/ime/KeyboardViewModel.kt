@@ -88,6 +88,40 @@ internal fun MutableStateFlow<KeyboardState>.postNotice(scope: CoroutineScope, t
     }
 }
 
+internal class NoticeTimer(
+    private val scope: CoroutineScope,
+    private val state: MutableStateFlow<KeyboardState>,
+) {
+    private var restore: Job? = null
+
+    fun post(text: String) {
+        restore?.cancel()
+        restore = state.postNotice(scope, text)
+    }
+
+    /** Ends any pending retry-restore timer and clears a notice posted while cleanup ran. */
+    fun clear() {
+        restore?.cancel()
+        restore = null
+        if (state.value.notice.isNotEmpty()) state.value = state.value.copy(notice = "")
+    }
+
+    fun cancel() {
+        restore?.cancel()
+        restore = null
+    }
+}
+
+/** Waits until a cancelled cleanup finishes unloading its model before reporting the result or warming speech. */
+internal fun CoroutineScope.finishCancelledCleaning(
+    running: Job,
+    stillCurrent: () -> Boolean,
+    onSettled: () -> Unit,
+): Job = launch {
+    running.join()
+    if (stillCurrent()) onSettled()
+}
+
 class KeyboardViewModel(
     private val context: Context,
     private val repository: PhoneRepository,
@@ -254,7 +288,7 @@ class KeyboardViewModel(
             return
         }
         insert = null
-        restoreRetry?.cancel()
+        notices.cancel()
         stopCleaning()
         endGifs()
         wanted = false
@@ -410,7 +444,7 @@ class KeyboardViewModel(
         val text = editor?.selectedText().orEmpty()
         if (text.isBlank()) return notice("Select text to clean up.")
         if (text.length > LONGEST_SELECTION) return notice("Select less text. The limit is 20,000 characters.")
-        restoreRetry?.cancel()
+        notices.cancel()
         mutableState.value = state.value.copy(cleaning = true, part = 0, parts = 0, notice = "")
         cleaned = 0
         warmer.clear()
@@ -429,11 +463,11 @@ class KeyboardViewModel(
         }
     }
 
-    private var restoreRetry: Job? = null
+    private val notices = NoticeTimer(viewModelScope, mutableState)
 
     /** Says how a cleanup ended, and makes the keyboard ready for the next dictation. */
     private fun tidied(result: String) {
-        if (result.isEmpty()) restoreRetry?.cancel() else notice(result)
+        if (result.isEmpty()) notices.clear() else notices.post(result)
         if (wanted) warm()
     }
 
@@ -482,9 +516,7 @@ class KeyboardViewModel(
         val running = tidy?.takeIf { it.isActive } ?: return
         running.cancel()
         val result = if (editor?.endParts() == true) cleanedNotice(state.value.parts - cleaned, state.value.parts) else ""
-        viewModelScope.launch {
-            running.join()
-            if (tidy !== running) return@launch
+        viewModelScope.finishCancelledCleaning(running, { tidy === running }) {
             tidy = null
             mutableState.value = state.value.copy(cleaning = false)
             tidied(result)
@@ -509,6 +541,7 @@ class KeyboardViewModel(
         val text = editor?.selectedText().orEmpty()
         if (text.isBlank()) return notice("Select text to read aloud.")
         speech = viewModelScope.launch {
+            notices.cancel()
             mutableState.value = state.value.copy(speaking = true, notice = "")
             try {
                 repository.speak(text)
@@ -627,8 +660,7 @@ class KeyboardViewModel(
     }
 
     fun notice(text: String) {
-        restoreRetry?.cancel()
-        restoreRetry = mutableState.postNotice(viewModelScope, text)
+        notices.post(text)
     }
 
     /** Listens at once, also while the model still loads. Only a model that cannot load stops it, with the reason. */
@@ -668,6 +700,7 @@ class KeyboardViewModel(
                 val selection = editor?.selectedText().orEmpty()
                 takes[effect.session] = Take(selection.ifEmpty { null }, editor?.selectionStart() ?: -1)
                 mutablePartial.value = ""
+                notices.cancel()
                 mutableState.value = mutableState.value.copy(notice = "", canUndo = false, editing = selection.isNotEmpty())
                 folder.mkdirs()
                 val file = File.createTempFile("session-", ".wav", folder)
@@ -706,7 +739,10 @@ class KeyboardViewModel(
             is DictationEffect.DropAudio -> dropAudio(effect.session)
             is DictationEffect.Transcribe -> {
                 val file = audio[effect.session] ?: error("The recording is missing.")
-                if (state.value.retrySession == effect.session) mutableState.value = state.value.copy(notice = "")
+                if (state.value.retrySession == effect.session) {
+                    notices.cancel()
+                    mutableState.value = state.value.copy(notice = "")
+                }
                 jobs[effect.session] = viewModelScope.launch {
                     try {
                         val live = lives.remove(effect.session)?.await()
@@ -838,6 +874,7 @@ class KeyboardViewModel(
     private suspend fun dropAudio(session: ULong) {
         stopCapture(session)
         lives.remove(session)?.let(::endLive)
+        if (state.value.retrySession == session) mutableState.value = state.value.copy(retrySession = null)
         audio.remove(session)?.let { file -> withContext(Dispatchers.IO) { file.delete() } }
     }
 

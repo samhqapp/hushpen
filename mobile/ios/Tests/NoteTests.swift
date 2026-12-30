@@ -156,6 +156,12 @@ final class NoteTests: XCTestCase {
         notes.keepLeft(in: left)
         XCTAssertEqual(notes.notes.map { Int($0.seconds.rounded()) }.sorted(), [2, 3], "a tap by mistake is no recording")
         XCTAssertFalse(FileManager.default.fileExists(atPath: left.path))
+
+        try FileManager.default.createDirectory(at: left, withIntermediateDirectories: true)
+        let unreadable = left.appendingPathComponent("unreadable.wav")
+        try Data("invalid".utf8).write(to: unreadable)
+        notes.keepLeft(in: left)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: unreadable.path))
     }
 
     private func write(tone: Double, silence: Double, to url: URL) throws {

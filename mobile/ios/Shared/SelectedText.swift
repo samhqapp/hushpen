@@ -97,6 +97,12 @@ struct SelectedText {
         return text.range(of: context, options: .literal) == nil ? 0 : context.count
     }
 
+    /// What stands before `text` in `shown`, the text before the cursor. Empty when `text` is all of it, as at the start
+    /// of the field: that still tells `left` where to stop. Nil when `shown` does not end with `text`.
+    static func before(_ text: String, in shown: String) -> String? {
+        shown.hasSuffix(text) ? String(shown.dropLast(text.count)) : nil
+    }
+
     /// Whether two readings of the text before the cursor can be from the same place. iOS shows more or less of it.
     static func agree(_ one: String?, _ other: String?) -> Bool {
         let one = one ?? "", other = other ?? ""

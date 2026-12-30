@@ -526,7 +526,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
     override fun selectionStart() = minOf(around.start, around.end)
 
     override fun replaceSelection(original: String, start: Int, text: String): Boolean =
-        selectionStart() == start && selectedText() == original && insert(text, joined = false)
+        start >= 0 && selectionStart() == start && selectedText() == original && insert(text, joined = false)
 
     override fun beginParts(original: String) {
         val start = selectionStart()
@@ -543,7 +543,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
         val run = parts ?: return PartPlace.OnlyWhole
         val connection = currentInputConnection ?: return PartPlace.Changed
         val known = run.selection
-        if (selectionStart() != known.first) return PartPlace.Changed
+        if (selectionStart() != known.first || maxOf(around.start, around.end) != known.second) return PartPlace.Changed
         receipt = null
         connection.beginBatchEdit()
         val place = try {

@@ -27,13 +27,13 @@ class SpeechEngine(private val data: SpeechEngineData) {
     /** What an app asked for before the voices were known. */
     private var early: Array<String>? = null
 
-    /** An early language counts until the voices are known, and after that only when there is a voice for it. */
+    /** Keep the last confirmed language until the requested one has a voice. */
     val language: Array<String>
         get() {
             val voices = data.knownVoices
             synchronized(this) {
                 val asked = early ?: return chosen
-                if (voices == null) return asked
+                if (voices == null) return chosen
                 choose(asked[0], asked[1], voices)
                 return chosen
             }
@@ -50,11 +50,10 @@ class SpeechEngine(private val data: SpeechEngineData) {
     @Volatile private var working = false
     @Volatile private var stopped = false
 
-    /**
-     * Only a question that comes before the first reading of the list waits, for that reading: an app that hears
-     * "no such language" when the phone starts would go to another engine.
-     */
-    fun voices(): SystemVoices = data.knownVoices ?: try {
+    /** Binder queries use only the latest snapshot. Loading belongs to startup and synthesis. */
+    fun voices(): SystemVoices = data.knownVoices ?: SystemVoices(emptyList(), null, emptySet())
+
+    fun readVoices(): SystemVoices = data.knownVoices ?: try {
         runBlocking { data.readVoices() }
     } catch (problem: Exception) {
         Log.e(TAG, "Could not read the voices.", problem)
@@ -63,7 +62,7 @@ class SpeechEngine(private val data: SpeechEngineData) {
 
     /** One of the answers of [TextToSpeech.isLanguageAvailable]. [mayWait] is false on the main thread. */
     fun load(lang: String, country: String, mayWait: Boolean): Int {
-        val voices = data.knownVoices ?: if (mayWait) voices() else null
+        val voices = data.knownVoices ?: if (mayWait) readVoices() else null
         synchronized(this) {
             val known = data.knownVoices ?: voices
             if (known != null) return choose(lang, country, known)
@@ -94,30 +93,34 @@ class SpeechEngine(private val data: SpeechEngineData) {
     }
 
     private fun make(wanted: Utterance, callback: SynthesisCallback) {
-        val voices = voices()
+        val voices = readVoices()
         // The first reading of the voices takes a moment, and the other app can stop in it.
         if (stopped) return
         val voice = voices.named(wanted.voice) ?: voices.forLanguage(wanted.language, wanted.country)
         if (voice == null) return fail(callback, TextToSpeech.ERROR_NOT_INSTALLED_YET)
         val pace = Pace.of(wanted.rate, wanted.pitch, SampleRate)
         // Android waits for a start and an end even when there is nothing to say.
-        if (callback.start(pace.rate, AudioFormat.ENCODING_PCM_16BIT, 1) != TextToSpeech.SUCCESS) return
-        // Android takes at most 4000 characters at once, and the voices take more than that.
-        if (wanted.text.any(Char::isLetterOrDigit)) runBlocking {
-            data.synthesize(wanted.text, voice, pace.speed, { stopped }, object : SpeechSink {
+        if (stopped || callback.start(pace.rate, AudioFormat.ENCODING_PCM_16BIT, 1) != TextToSpeech.SUCCESS) return
+        if (!stopped && wanted.text.any(Char::isLetterOrDigit)) runBlocking {
+            val sink = object : SpeechSink {
                 override fun audio(sampleRate: UInt, pcm: ByteArray): Boolean {
                     check(sampleRate.toInt() == SampleRate) { "The voice sent $sampleRate Hz." }
                     return !stopped && send(pcm, callback)
                 }
-            })
+            }
+            for (part in speechParts(wanted.text)) {
+                if (stopped) break
+                if (part.isNotBlank()) data.synthesize(part, voice, pace.speed, { stopped }, sink)
+            }
         }
         if (!stopped) callback.done()
     }
 
     /** Before the first sound Android tells the other app about an error only once the engine also says that it is done. */
     private fun fail(callback: SynthesisCallback, code: Int) {
+        if (stopped) return
         callback.error(code)
-        callback.done()
+        if (!stopped) callback.done()
     }
 
     private fun send(pcm: ByteArray, callback: SynthesisCallback): Boolean {
@@ -135,5 +138,20 @@ class SpeechEngine(private val data: SpeechEngineData) {
 
         /** Every voice model of the app speaks at this rate. */
         const val SampleRate = 24_000
+    }
+}
+
+/** Android normally limits requests to 4000 characters. Keep larger direct requests lossless. */
+internal fun speechParts(text: String): Sequence<String> = sequence {
+    var start = 0
+    while (start < text.length) {
+        var end = minOf(start + 5_000, text.length)
+        if (end < text.length) {
+            if (text[end].isLowSurrogate()) end--
+            val space = text.lastIndexOf(' ', end - 1)
+            if (space >= start + 2_500) end = space + 1
+        }
+        yield(text.substring(start, end))
+        start = end
     }
 }

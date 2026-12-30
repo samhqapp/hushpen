@@ -187,7 +187,7 @@ final class NotesModel {
             try? store.delete(note.id)
             return false
         }
-        // The file came with the stricter class of a dictation. That one stays when the phone is locked now.
+        // A file from an earlier version came with a stricter class. That one stays when the phone is locked now.
         try? FileManager.default.setAttributes([.protectionKey: PhoneRepository.historyProtection], ofItemAtPath: file.path)
         put(note)
         return true
@@ -195,11 +195,18 @@ final class NotesModel {
 
     /// Recordings that are left when iOS ends the app in the middle of a dictation.
     func keepLeft(in folder: URL) {
-        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.creationDateKey])) ?? []
+        guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.creationDateKey]) else { return }
         for file in files {
+            if let seconds = try? Recording.seconds(file), seconds < 0.5 {
+                try? FileManager.default.removeItem(at: file)
+                continue
+            }
             keep(recording: file, createdAt: (try? file.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? Date())
         }
-        try? FileManager.default.removeItem(at: folder)
+        // A locked recording or a failed note write must survive until the next launch.
+        if (try? FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty) == true {
+            try? FileManager.default.removeItem(at: folder)
+        }
     }
 
     func delete(_ id: UUID) {

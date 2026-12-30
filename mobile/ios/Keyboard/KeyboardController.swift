@@ -373,7 +373,7 @@ final class KeyboardController: UIInputViewController {
                     guard let text = try store.consume(id: current.id) else { return refreshSoon() }
                     deliver(text, for: current)
                     expected?.state = .consumed
-                    expected?.text = nil
+                    expected?.forget()
                 case .failed:
                     // The next session replaces the failed one, so the reason shows once.
                     guard let next = try store.begin(replacing: current) else { return refreshSoon() }
@@ -453,13 +453,25 @@ final class KeyboardController: UIInputViewController {
         let check = InsertionCheck(start: proxyContext)
         let replaced = session.selection ?? proxy.selectedText ?? ""
         let before = session.place == nil ? proxy.documentContextBeforeInput ?? "" : session.before
+        let known = session.selection != nil || !SelectedText.isCut(replaced)
         delivering = true
         model.pill = session.cleansSelection ? .cleaning : .transcribing
-        if session.place == nil { proxy.insertText(text) }
+        guard session.place != nil else {
+            proxy.insertText(text)
+            Task { [weak self] in await self?.confirm(text, check: check, replaced: replaced, before: before, known: known) }
+            return
+        }
+        // The old text stands before the cursor. iOS shows only the end of a long one, and a new text that ends the same
+        // way looks unchanged. So the check starts from the field without the old text.
+        reading = true
         Task { [weak self] in
             guard let self else { return }
-            if session.place != nil { await swap(replaced, for: text, before: before) }
-            await confirm(text, check: check, replaced: replaced, before: before, known: session.selection != nil || !SelectedText.isCut(replaced))
+            await erase(replaced, until: before)
+            await quiet()
+            let check = InsertionCheck(start: proxyContext)
+            textDocumentProxy.insertText(text)
+            reading = false
+            await confirm(text, check: check, replaced: replaced, before: before, known: known)
         }
     }
 
@@ -764,6 +776,8 @@ final class KeyboardController: UIInputViewController {
     /// An edit applies only in the same field and while the cursor still sits behind its text; if the user
     /// moved the cursor or the field changed, the history is stale and goes.
     private func apply(removing: String, inserting: String, take: () -> Void) {
+        // An Undo or Redo that still runs: the history and where its text stands are known again once it ends.
+        guard !reading else { return }
         guard historyValid,
               textDocumentProxy.selectedText?.isEmpty != false,
               removing.isEmpty || textDocumentProxy.documentContextBeforeInput?.hasSuffix(removing) == true
@@ -806,7 +820,7 @@ final class KeyboardController: UIInputViewController {
     }
 
     func undo() {
-        guard undoAvailable, let insertion else { return }
+        guard !reading, undoAvailable, let insertion else { return }
         exchange(insertion.text, for: insertion.replaced)
         history.discardLast(added: insertion.text)
         publishHistory()
@@ -984,21 +998,22 @@ final class KeyboardController: UIInputViewController {
     /// Undo and Redo of an inserted text. It can be longer than what iOS shows, so where it stands stays known.
     private func exchange(_ text: String, for other: String) {
         let shown = textDocumentProxy.documentContextBeforeInput ?? ""
-        let before = insertion?.text == text ? insertion?.before
-            : shown.count > text.count && shown.hasSuffix(text) ? String(shown.dropLast(text.count)) : nil
+        let before = insertion?.text == text ? insertion?.before : SelectedText.before(text, in: shown)
+        // Keys, Undo and Redo wait until the host shows the new text and where it stands is known again.
+        reading = true
         Task { [weak self] in
             guard let self else { return }
             await swap(text, for: other, before: before)
             await quiet()
             insertion = other.isEmpty ? nil : (document, other, context, text, before)
+            reading = false
+            model.hasSelection = hasSelectedText
             followText()
         }
     }
 
     /// Puts `new` in the place of `old`, which stands before the cursor.
     private func swap(_ old: String, for new: String, before: String?) async {
-        reading = true
-        defer { reading = false }
         await erase(old, until: before)
         if !new.isEmpty { textDocumentProxy.insertText(new) }
     }
@@ -1006,13 +1021,21 @@ final class KeyboardController: UIInputViewController {
     /// Deletes `text`, which stands before the cursor, until the text before it is `before` again.
     private func erase(_ text: String, until before: String?) async {
         for _ in text { textDocumentProxy.deleteBackward() }
-        // One delete can take only a part of a letter with several signs, as in Hindi. Then something is left.
-        guard let before, text.unicodeScalars.count > text.count else { return }
-        for _ in 0..<8 {
+        // One delete can take only a part of a letter with several signs, as in Hindi. Then something is left: at most one
+        // sign for each sign beyond the letters. iOS shows only one line of it, so every line takes a round of its own.
+        guard let before else { return }
+        var most = text.unicodeScalars.count - text.count
+        var last: (Int, String?) = (-1, nil)
+        while most > 0 {
             await quiet()
-            let left = SelectedText.left(of: text, in: textDocumentProxy.documentContextBeforeInput, after: before)
+            let shown = (contextEvents, textDocumentProxy.documentContextBeforeInput)
+            // A host that took none of the last deletes takes no more.
+            guard shown != last else { return }
+            last = shown
+            let left = min(SelectedText.left(of: text, in: shown.1, after: before), most)
             guard left > 0 else { return }
             for _ in 0..<left { textDocumentProxy.deleteBackward() }
+            most -= left
         }
     }
 

@@ -22,6 +22,15 @@ impl<P: Protocol> Manager<P> {
         self.next_start = None;
         let connection = match self.spec.open() {
             Ok(connection) => connection,
+            // A cancelled in-process load can still be unwinding. It owns the only
+            // model slot until it exits. Waiting for it is not a crash.
+            Err(failure)
+                if matches!(self.spec, crate::Link::InProcess(_))
+                    && failure.kind() == std::io::ErrorKind::WouldBlock =>
+            {
+                self.next_start = Some(Instant::now() + Duration::from_millis(100));
+                return;
+            }
             Err(failure) => {
                 self.failed_start(&failure.to_string());
                 return;

@@ -195,6 +195,38 @@ final class FlowSessionTests: XCTestCase {
         XCTAssertNil(try store.begin(now: now).selection)
     }
 
+    func testASessionThatIsOverKeepsNoTextOfTheOtherApp() throws {
+        let file = root.appendingPathComponent("Flow/session.json")
+        let stored = { String(decoding: try Data(contentsOf: file), as: UTF8.self) }
+        let edit = try store.begin(now: now)
+        try store.edit(id: edit.id, selection: "private words", place: "place", before: "private start", now: now)
+        let started = try store.request(for: edit.url, now: now)
+        try store.cancel(id: edit.id, now: now)
+        XCTAssertFalse(try stored().contains("private"))
+        XCTAssertNil(try store.current(now: now)?.place)
+        try store.resume(id: edit.id, edit: started, now: now)
+        let resumed = try XCTUnwrap(store.current(now: now))
+        XCTAssertEqual(resumed.selection, "private words", "Recover still changes the selected text")
+        XCTAssertEqual(resumed.place, "place")
+        XCTAssertEqual(resumed.before, "private start")
+        try store.complete(id: edit.id, text: "new words", now: now)
+        XCTAssertEqual(try store.consume(id: edit.id, now: now), "new words")
+        XCTAssertFalse(try stored().contains("private"))
+
+        let failed = try store.begin(now: now)
+        try store.edit(id: failed.id, selection: "private words", before: "private start", now: now)
+        _ = try store.request(for: failed.url, now: now)
+        try store.fail(id: failed.id, message: "No speech heard", now: now)
+        XCTAssertFalse(try stored().contains("private"))
+
+        let abandoned = try store.begin(now: now)
+        try store.edit(id: abandoned.id, selection: "private words", before: "private start", now: now)
+        _ = try store.request(for: abandoned.url, now: now)
+        try store.cancelAbandonedRecording()
+        XCTAssertEqual(try store.current(now: now)?.state, .cancelled)
+        XCTAssertFalse(try stored().contains("private"))
+    }
+
     func testACleanupStaysOneWhenTheAppTakesItAndTheNextDictationIsNone() throws {
         let session = try store.begin(now: now)
         XCTAssertThrowsError(try store.edit(id: session.id, selection: String(repeating: "a", count: FlowSessionStore.cleanupLimit + 1), cleanup: true, now: now))

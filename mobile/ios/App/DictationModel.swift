@@ -317,11 +317,10 @@ final class DictationModel {
         }
         // The words over a selection are an instruction and no text to keep.
         var saved = false
-        if state == "transcribing" || state == "cleaning", flow?.selection == nil, let rescue {
-            for (session, file) in audio where rescue(file) {
-                audio[session] = nil
-                saved = true
-            }
+        if state == "transcribing" || state == "cleaning", flow?.selection == nil {
+            for file in audio.values where rescue?(file) == true { saved = true }
+            // A recording that could not be kept now stays in the recovery folder for the next launch.
+            audio.removeAll()
         }
         let code = saved ? "RECORDING_SAVED" : code
         notice = keyboardNotice(code)
@@ -392,7 +391,7 @@ final class DictationModel {
         do {
             let time = now()
             if case .recover = event, machine.snapshot(nowMs: time).recoverableSession != nil, let flow {
-                try store.resume(id: flow.id)
+                try store.resume(id: flow.id, edit: flow)
             }
             for effect in try machine.handle(event: event, nowMs: time) { try execute(effect) }
             let snapshot = machine.snapshot(nowMs: now())
@@ -467,7 +466,10 @@ final class DictationModel {
         switch effect {
         case let .startCapture(session):
             let folder = Self.recordings
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
+            // The class of the history: the recording must still open when the phone locks before its text is made.
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.protectionKey: PhoneRepository.historyProtection])
+            // A folder from an earlier version has a stricter class, and a new file takes the class of its folder.
+            try? FileManager.default.setAttributes([.protectionKey: PhoneRepository.historyProtection], ofItemAtPath: folder.path)
             let file = folder.appendingPathComponent("session-\(UUID().uuidString).wav")
             audio[session] = file
             notes[session] = RunNotes()
@@ -476,14 +478,15 @@ final class DictationModel {
             if let source = fixture {
                 if ProcessInfo.processInfo.environment["HUSHPEN_TEST_MICROPHONE"] == "live" { try speak(source, into: file) }
                 else { try FileManager.default.copyItem(at: source, to: file) }
-                try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: file.path)
+                try FileManager.default.setAttributes([.protectionKey: PhoneRepository.historyProtection], ofItemAtPath: file.path)
                 microphone.meter(fixture: source)
                 return
             }
             #endif
             try microphone.start(url: file)
-            // Unless open: a phone that locks in the middle of a sentence must go on writing it.
-            try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUnlessOpen], ofItemAtPath: file.path)
+            // A phone that locks in the middle of a sentence must go on writing it, and the closed file must open again
+            // for its text, or for the notes when the text fails.
+            try FileManager.default.setAttributes([.protectionKey: PhoneRepository.historyProtection], ofItemAtPath: file.path)
         case let .stopCapture(session, keep):
             // The microphone stays open until the text goes in: that keeps iOS from suspending the app in the background.
             microphone.stop()
