@@ -366,6 +366,9 @@ pub struct Controller {
     /// The fixed word the flow bar asks about.
     asking: Option<learn::Asking>,
     dictionary_revision: u64,
+    /// Spoken note commands such as "Take a note" work. Off in the app: Notes has no page, so
+    /// the words would be saved where nobody finds them.
+    pub(crate) note_commands: bool,
     /// What the flow bar says about the newest note.
     note_offer: Option<notes::Offer>,
     /// The next start is a note.
@@ -562,6 +565,7 @@ impl Controller {
             watching: None,
             asking: None,
             dictionary_revision: 0,
+            note_commands: false,
             note_offer: None,
             note_next: false,
             notes_revision: 0,

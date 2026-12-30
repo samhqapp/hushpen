@@ -16,7 +16,28 @@ fn desk(cx: &mut TestAppContext, app: &str) -> (Rig, Arc<FakeInserter>) {
     let rig = rig(cx, &["base"], "base");
     let inserter = FakeInserter::pasted_into(app, Chord::CtrlV);
     attach_inserter(cx, &rig, &inserter);
+    rig.controller.update(cx, |me, _| me.note_commands = true);
     (rig, inserter)
+}
+
+#[gpui_kit::test]
+fn the_app_types_a_note_command_and_offers_no_note(cx: &mut TestAppContext) {
+    let spoken = [
+        "Take a note, the door code changed.",
+        "Take a note buy milk.",
+    ];
+    for text in spoken {
+        let (rig, inserter) = desk(cx, "Mail");
+        rig.controller.update(cx, |me, _| me.note_commands = false);
+        rig.storage
+            .settings
+            .set(NOTES_SETTING, json!("eager"))
+            .unwrap();
+        dictate(cx, &rig, text, "en");
+        assert_eq!(typed(&inserter), [text]);
+        assert!(notes(&rig).is_empty());
+        assert_eq!(asks(cx, &rig), None);
+    }
 }
 
 /// One dictation of a second that the engine hears as `text`.

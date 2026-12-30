@@ -6,7 +6,8 @@ use gpui_kit::assets::IconName;
 pub enum View {
     Home,
     History,
-    /// Voice notes and recorded meetings.
+    /// An open meeting from History. The list of voice notes behind it has no way in from the
+    /// app; the saved notes stay in the database.
     Notes,
     /// Audio files to transcribe and text to read aloud, each started by hand.
     Manual,
@@ -31,11 +32,11 @@ impl View {
     ];
 
     /// The rows of the main sidebar. Manual has none: it opens from the Transcribe and Read aloud
-    /// tabs on Home, and its title stays Home. About is the last row of the Settings sidebar.
-    pub const SIDEBAR: [View; 7] = [
+    /// tabs on Home, and its title stays Home. Notes has none: a meeting opens from History. About
+    /// is the last row of the Settings sidebar.
+    pub const SIDEBAR: [View; 6] = [
         View::Home,
         View::History,
-        View::Notes,
         View::Dictionary,
         View::Models,
         View::Devices,
@@ -52,7 +53,7 @@ impl View {
         match self {
             View::Home => "Home",
             View::History => "History",
-            View::Notes => "Notes",
+            View::Notes => "Meeting",
             View::Manual => "Manual",
             View::Dictionary => "Dictionary",
             View::Models => "Models",
@@ -118,7 +119,7 @@ mod tests {
             [
                 "Home",
                 "History",
-                "Notes",
+                "Meeting",
                 "Manual",
                 "Dictionary",
                 "Models",
@@ -133,6 +134,7 @@ mod tests {
     fn the_main_sidebar_has_history_and_leaves_about_to_settings() {
         assert_eq!(View::SIDEBAR[..2], [View::Home, View::History]);
         assert!(!View::SIDEBAR.contains(&View::About));
+        assert!(!View::SIDEBAR.contains(&View::Notes));
         let in_settings: Vec<_> = View::ALL.into_iter().filter(|v| v.in_settings()).collect();
         assert_eq!(in_settings, [View::Settings, View::About]);
     }
@@ -143,6 +145,7 @@ mod tests {
         for (view, key) in View::ALL.iter().zip(&keys) {
             let name = match view {
                 View::Manual => "files",
+                View::Notes => "notes",
                 _ => view.title(),
             };
             assert_eq!(*key, name.to_lowercase());

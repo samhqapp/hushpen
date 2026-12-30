@@ -191,6 +191,27 @@ pub mod history_timing {
 
 /// Corner radii in logical pixels.
 pub mod radius {
+    /// Follow the outer curve up to a half-radius inset. Restore the component radius as
+    /// the gap grows, reaching it at twice the outer radius.
+    pub fn nested(outer: f32, border: f32, padding: f32, default: f32) -> f32 {
+        let gap = border + padding;
+        if outer <= 0.0 || gap >= 2.0 * outer {
+            return default;
+        }
+        let half = outer * 0.5;
+        if gap <= half {
+            return outer - gap;
+        }
+        half + (default.max(half) - half) * (gap - half) / (1.5 * outer)
+    }
+
+    #[test]
+    fn inner_corner_accounts_for_border_and_returns_to_default() {
+        assert_eq!(nested(12., 1., 2., 8.), 9.);
+        assert_eq!(nested(12., 1., 5., 8.), 6.);
+        assert_eq!(nested(12., 1., 14., 8.), 7.);
+        assert_eq!(nested(12., 1., 23., 8.), 8.);
+    }
     tokens!(TABLE: f32 {
         NONE = 0.0, "none";
         BUTTON = 5.0, "button";

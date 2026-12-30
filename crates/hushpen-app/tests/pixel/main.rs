@@ -305,10 +305,12 @@ fn selected_view(scene: Scene) -> Option<View> {
         | Scene::HistoryRead
         | Scene::HistoryReadDetail
         | Scene::HistoryLearn => Some(View::History),
-        Scene::Home | Scene::HomeEmpty => Some(View::Home),
+        Scene::Home | Scene::HomeExpanded | Scene::HomeRecent | Scene::HomeEmpty => {
+            Some(View::Home)
+        }
         Scene::Dictionary => Some(View::Dictionary),
         Scene::Notes | Scene::NotesEmpty | Scene::NoteDetail | Scene::MeetingDetail => {
-            Some(View::Notes)
+            Some(View::History)
         }
         Scene::CleanupProfile => Some(View::Settings),
         Scene::Files(_) => Some(View::Manual),
@@ -383,6 +385,7 @@ fn check_scenes(scenes: &[Scene], appearance: Appearance) {
             let scrolled = matches!(
                 scene,
                 Scene::AboutBottom
+                    | Scene::HomeRecent
                     | Scene::ModelsBottom
                     | Scene::DevicesBottom
                     | Scene::Files(FilesShot::Queue)
@@ -495,7 +498,14 @@ fn devices_and_their_sheets_match_their_approved_baselines() {
 fn home_history_and_about_match_their_approved_baselines() {
     for appearance in [Appearance::Light, Appearance::Dark] {
         check_scenes(
-            &[Scene::Home, Scene::HomeEmpty, Scene::History, Scene::About],
+            &[
+                Scene::Home,
+                Scene::HomeExpanded,
+                Scene::HomeRecent,
+                Scene::HomeEmpty,
+                Scene::History,
+                Scene::About,
+            ],
             appearance,
         );
         check_tall(appearance, vec![Scene::Home]);

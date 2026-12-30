@@ -118,10 +118,13 @@ impl RowMeta {
     }
 
     /// Whether this computer has the row. Calls need a system that can notice one, which is
-    /// known only while the app runs.
+    /// known only while the app runs. Voice notes is hidden with the Notes page; its saved
+    /// choice stays.
     fn here(&self) -> bool {
         let calls = matches!(self.id, RowId::Meetings | RowId::MeetingsIgnored);
-        self.here && (!calls || hushpen_platform::meeting_probe::supported())
+        self.here
+            && self.id != RowId::VoiceNotes
+            && (!calls || hushpen_platform::meeting_probe::supported())
     }
 
     const fn under(self, row: RowId) -> Self {

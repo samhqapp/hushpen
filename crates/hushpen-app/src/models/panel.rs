@@ -194,10 +194,6 @@ pub fn render(
 
     let mut page = div().flex().flex_col().gap(px(space::XXL)).w_full();
     let dimmed = matches!(&server, Some((_, Phase::Loading)));
-    // In use comes first, so it stays in one place for every pick of the device menu.
-    if query.is_empty() {
-        page = page.child(super::in_use::Disclosure(palette, models.clone()));
-    }
     if let Some((name, phase)) = &server {
         page = page.children(server_notice(palette, models, name, phase));
     }
@@ -229,41 +225,8 @@ pub fn render(
             .map(|view| model_row(palette, models, view, Place::Models))
             .collect();
         if kind == ModelKind::Speech && !extra_packs.is_empty() {
-            let expanded = models.read(cx).search.show_packs;
-            let target = models.clone();
-            let toggle = ui::button(
-                palette,
-                hook::id("models", "packs"),
-                if expanded {
-                    "Fewer TinyASR languages"
-                } else {
-                    "More TinyASR languages"
-                },
-                Kind::Plain,
-                models.read(cx).search.packs.as_ref(),
-                true,
-                move |_, cx| {
-                    target.update(cx, |models, cx| {
-                        models.search.show_packs = !models.search.show_packs;
-                        cx.notify();
-                    })
-                },
-            );
-            let count = extra_packs.len();
-            let label = if count == 1 {
-                "1 pack".to_owned()
-            } else {
-                format!("{count} packs")
-            };
-            let mut packs = vec![
-                ui::row(palette)
-                    .gap(px(space::MD))
-                    .child(provider_icon(palette, "TinyASR "))
-                    .child(toggle)
-                    .child(label)
-                    .into_any_element(),
-            ];
-            if expanded {
+            let mut packs = vec![pack_toggle(palette, models, &extra_packs, cx)];
+            if models.read(cx).search.show_packs {
                 let data = models.read(cx);
                 let default = data.remote_default().unwrap_or_else(|| data.effective());
                 packs.extend(extra_packs.iter().map(|&index| {
@@ -293,6 +256,9 @@ pub fn render(
         );
     }
     // The models come first; how long they stay loaded is set once, so it sits below them.
+    if query.is_empty() {
+        page = page.child(super::in_use::Disclosure(palette, models.clone()));
+    }
     if query.is_empty()
         && server.is_none()
         && let Some(settings) = settings
@@ -305,6 +271,71 @@ pub fn render(
         ));
     }
     page
+}
+
+fn pack_toggle(
+    palette: Palette,
+    models: &Entity<Models>,
+    indices: &[usize],
+    cx: &App,
+) -> AnyElement {
+    let data = models.read(cx);
+    let expanded = data.search.show_packs;
+    let focus = data.search.packs.clone();
+    let target = models.clone();
+    let sizes = indices.iter().map(|&i| data.all_rows()[i].entry.bytes());
+    let low = format_size(sizes.clone().min().unwrap_or_default());
+    let high = format_size(sizes.max().unwrap_or_default());
+    let detail = match indices.len() {
+        1 => format!("1 pack, {low}"),
+        n if low == high => format!("{n} packs, {low} each"),
+        n => format!("{n} packs, {low} to {high} each"),
+    };
+    let title = if expanded {
+        "Fewer TinyASR languages"
+    } else {
+        "More TinyASR languages"
+    };
+    crate::motion::moving(
+        "models.packs.motion",
+        f32::from(expanded),
+        crate::motion::BASE,
+        move |at| {
+            let mut row = ui::row(palette)
+                .gap(px(space::MD))
+                .pr(px(size::ROW_PADDING + 5.0))
+                .id(hook::id("models", "packs"))
+                .test_support()
+                .role(Role::Button)
+                .aria_label(format!("{title}, {detail}"))
+                .aria_expanded(expanded)
+                .cursor_pointer()
+                .hover(move |style| style.bg(palette.hover()))
+                .focus_visible(move |style| style.bg(palette.hover()));
+            if let Some(focus) = &focus {
+                row = row.track_focus(focus);
+            }
+            row.child(provider_icon(palette, "TinyASR "))
+                .child(title)
+                .child(ui::secondary(palette).flex_1().child(detail))
+                .child(
+                    svg()
+                        .path(IconName::ChevronRight.path())
+                        .size(px(12.0))
+                        .text_color(palette.label_secondary)
+                        .with_transformation(gpui_kit::Transformation::rotate(gpui_kit::radians(
+                            at * std::f32::consts::FRAC_PI_2,
+                        ))),
+                )
+                .on_click(move |_, _, cx| {
+                    target.update(cx, |models, cx| {
+                        models.search.show_packs = !models.search.show_packs;
+                        cx.notify();
+                    })
+                })
+        },
+    )
+    .into_any_element()
 }
 
 /// Whether the device has the model's files. An update keeps the earlier files until it ends,
@@ -850,13 +881,14 @@ pub(super) fn badge_place(top: f32, cap: f32, ascent: f32, descent: f32, scale: 
 
 /// The provider icon of a row in the Models view, and the space above and below its two lines.
 const PROVIDER_ICON: f32 = 18.0;
-const ROW_SPACE: f32 = 9.0;
+const ROW_SPACE: f32 = space::XS + space::XXS;
 
 /// The one-color icon of the company behind the model. The name beside it says the same, so it
 /// has no label of its own.
 fn provider_icon(palette: Palette, name: &str) -> impl IntoElement + use<> {
     svg()
         .path(crate::assets::model_icon(name))
+        .opacity(0.8)
         .size(px(PROVIDER_ICON))
         .flex_none()
         .text_color(palette.label)

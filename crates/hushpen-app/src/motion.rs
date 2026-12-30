@@ -12,6 +12,56 @@ use gpui_kit::base::motion::{MotionStatus, Transition, transition_with_status};
 use gpui_kit::{AnyElement, App, ElementId, IntoElement, RenderOnce, Styled, Window, px};
 use std::time::{Duration, Instant};
 
+/// A small visual pull at the end of a trackpad gesture. Never modify the scroll handle.
+#[derive(Default)]
+pub(crate) struct EdgePull(Option<(Instant, f32)>);
+
+impl EdgePull {
+    fn offset(&self, now: Instant) -> f32 {
+        let Some((start, distance)) = self.0 else {
+            return 0.0;
+        };
+        let t = now.saturating_duration_since(start).as_secs_f32() / BASE.as_secs_f32();
+        distance * (1.0 - t.min(1.0)).powi(3)
+    }
+
+    pub(crate) fn pull(&mut self, delta: f32, offset: f32, extent: f32, now: Instant) -> bool {
+        if extent <= 0.0 || delta == 0.0 {
+            return false;
+        }
+        if (delta > 0.0 && offset < -0.5) || (delta < 0.0 && offset > -extent + 0.5) {
+            return self.0.take().is_some();
+        }
+        let previous = self.offset(now);
+        let shift = previous + delta * 0.22 * (1.0 - previous.abs() / 12.0);
+        self.0 = Some((now, shift.clamp(-12.0, 12.0)));
+        true
+    }
+
+    pub(crate) fn frame(&mut self, window: &mut Window, cx: &App) -> f32 {
+        let shift = self.offset(cx.background_executor().now());
+        if shift.abs() < 0.1 || !animates(cx) {
+            self.0 = None;
+            return 0.0;
+        }
+        window.request_animation_frame();
+        shift
+    }
+}
+
+#[test]
+fn edge_pull_resists_only_outward_motion_and_settles() {
+    let mut pull = EdgePull::default();
+    let now = Instant::now();
+    assert!(!pull.pull(100.0, -30.0, 100.0, now));
+    assert!(pull.pull(500.0, 0.0, 100.0, now));
+    assert_eq!(pull.offset(now), 12.0);
+    assert!(pull.offset(now + BASE / 2) < 2.0);
+    assert_eq!(pull.offset(now + BASE), 0.0);
+    assert!(pull.pull(-30.0, -100.0, 100.0, now + BASE));
+    assert!(pull.offset(now + BASE) < 0.0);
+}
+
 /// Something small that appears: a tooltip, an open menu.
 pub const FAST: Duration = Duration::from_millis(90);
 /// A control that moves from one state to the other: the knob of a switch, the fill of a
