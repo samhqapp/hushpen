@@ -2,11 +2,15 @@ package com.mandalsuraj.hushpen
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -76,5 +80,31 @@ class SpeechTurnsTest {
         assertEquals("No speech model.", problem?.message)
         turns.use { log += "dictation" }
         assertEquals(listOf("dictation"), log)
+    }
+
+    @Test fun speechLoadWaitsUntilACancelledOnDeviceCleanupReleasesTheEngine() = runTest {
+        val unloaded = CompletableDeferred<Unit>()
+        val cleanup = launch {
+            turns.first {
+                turns.engine.withLock {
+                    log += "cleanup-start"
+                    try {
+                        CompletableDeferred<Unit>().await()
+                    } finally {
+                        withContext(NonCancellable) { unloaded.await() }
+                        log += "cleanup-unloaded"
+                    }
+                }
+            }
+        }
+        runCurrent()
+        cleanup.cancel()
+        val warm = launch { turns.use { log += "speech-loaded" } }
+        runCurrent()
+        assertEquals(listOf("cleanup-start"), log)
+        unloaded.complete(Unit)
+        cleanup.join()
+        warm.join()
+        assertEquals(listOf("cleanup-start", "cleanup-unloaded", "speech-loaded"), log)
     }
 }
