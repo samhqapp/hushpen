@@ -87,8 +87,12 @@ input[type=range] { appearance: none; width: 100%; height: 28px; background: non
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 16px; letter-spacing: -.01em; white-space: nowrap; }
 .nav nav { display: flex; gap: 4px; margin-inline: auto; } .nav nav a { padding: 8px 12px; border-radius: 10px; font-size: 14px; color: var(--ink-2); white-space: nowrap; transition: color .15s, background .15s; } .nav nav a:hover, .nav nav a:focus-visible { color: var(--ink); background: rgb(0 0 0 / .04); }
 .nav-r { display: flex; align-items: center; gap: 8px; } .nav-gh, .nav-m { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; color: var(--ink-2); transition: background .15s; } :is(.nav-gh, .nav-m):is(:hover, :focus-visible) { background: rgb(0 0 0 / .05); }
-.nav-m { display: none; } .nav-m .ic { grid-area: 1/1; } .nav-m[aria-expanded=false] .ic + .ic, .nav-m[aria-expanded=true] .ic:first-child { opacity: 0; }
+.nav-m { display: none; } .nav-m .ic { grid-area: 1/1; transition: opacity .16s, filter .16s; } .nav-m[aria-expanded=false] .ic + .ic, .nav-m[aria-expanded=true] .ic:first-child { opacity: 0; filter: blur(3px); }
 .nav-p { position: absolute; inset: calc(100% - 1px) 12px auto; padding: 8px 16px 20px; border-radius: 22px; background: #fff; box-shadow: 0 0 0 1px rgb(66 52 30 / .09), 0 24px 44px -16px rgb(66 52 30 / .34); } .nav-p a { display: block; padding: 12px 8px; border-radius: 10px; } .nav-p a:hover, .nav-p a:focus-visible { background: rgb(0 0 0 / .04); }
+/* The menu grows out of its button and goes back into it; display waits for the way out. The page behind it dims, and a click there only closes the menu. */
+.nav-p { transform-origin: 100% 0; transition: opacity .18s var(--ease), scale .18s var(--ease), display .18s allow-discrete; } .nav-p[hidden] { display: none; opacity: 0; scale: .94; }
+@starting-style { .nav-p:not([hidden]) { opacity: 0; scale: .94; } }
+body::after { content: ""; position: fixed; inset: 0; z-index: 19; background: rgb(29 26 20 / .28); opacity: 0; pointer-events: none; transition: opacity .18s var(--ease); } body:has(.nav-m[aria-expanded=true])::after { opacity: 1; pointer-events: auto; cursor: pointer; }
 /* A short coral tick on the bottom edge of the bar, under the nav link in use. site.js moves it (100 px wide here, scaled to the word) and shows it with .tick. */
 .hairline { position: absolute; inset: auto 0 0; height: 2px; pointer-events: none; transform: translateY(-9px); }
 /* The tick fades out at both ends, over a very faint warm light. It reaches 20% past the text, so the solid part is almost as wide as the word. */
@@ -121,9 +125,9 @@ input[type=range] { appearance: none; width: 100%; height: 28px; background: non
 @media (hover: hover) { .hero-film:not(:hover, .still, :has(:focus-visible)) .film-s:not(:active) { opacity: 0; } }
 .film-s button { display: flex; align-items: center; height: 40px; padding: 0 11px; border: 0; border-radius: 99px; background: none; color: inherit; font: 600 13.5px/1 var(--text, system-ui); cursor: pointer; }
 .film-s button:focus-visible { outline: none; background: rgba(255, 255, 255, .22); }
-.film-s svg { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.film-s .on, .film-s .re, .film-s.loud .off, .film-s.end :is(.sp, .on, .off, input) { display: none; }
-.film-s.loud:not(.end) .on, .film-s.end .re { display: inline; }
+.film-s i { display: grid; flex: none; } .film-s svg { grid-area: 1/1; transition: opacity .16s, filter .16s; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.film-s:not(.loud) .on, .film-s:not(.end) .re, .film-s.loud .off, .film-s.end :is(.sp, .on, .off) { opacity: 0; filter: blur(3px); }
+.film-s.end input { display: none; }
 .film-s span, .film-s input { max-width: 0; opacity: 0; overflow: hidden; white-space: nowrap; transition: max-width .45s cubic-bezier(.22, 1, .36, 1), margin .45s cubic-bezier(.22, 1, .36, 1), opacity .25s; }
 .film-s:not(.small) span { max-width: 130px; margin: 0 5px 0 8px; opacity: 1; }
 .film-s input { -webkit-appearance: none; appearance: none; width: 88px; height: 40px; margin: 0; background: none; cursor: pointer; }
@@ -420,7 +424,7 @@ main > .sec:last-child { margin-bottom: 32px; }
 
 /* Read text aloud: the player */
 .card .demo-mix { gap: 10px; } .vo { display: grid; grid-template-columns: 48px 1fr auto; align-items: center; gap: 16px; padding: 12px 16px 12px 12px; border-radius: 18px; background: #f8f7f4; box-shadow: inset 0 0 0 1px rgb(66 52 30 / .06); }
-.vo-b { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; background: linear-gradient(color-mix(in srgb, var(--btn) 88%, #fff), var(--btn)); color: #fff; transition: background .15s; } .vo-b:hover, .vo-b:focus-visible { background: color-mix(in srgb, var(--btn) 80%, #fff); } .vo-b .ic { width: 20px; height: 20px; fill: currentColor; }
+.vo-b { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; background: linear-gradient(color-mix(in srgb, var(--btn) 88%, #fff), var(--btn)); color: #fff; transition: background .15s; } .vo-b:hover, .vo-b:focus-visible { background: color-mix(in srgb, var(--btn) 80%, #fff); } .vo-b .ic { grid-area: 1/1; width: 20px; height: 20px; fill: currentColor; transition: opacity .16s, filter .16s; } [data-playing=false] .vo-b .ic + .ic, [data-playing=true] .vo-b .ic:first-child { opacity: 0; filter: blur(3px); }
 .vo-w { position: relative; height: 44px; --p: 0%; } .vo-w span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: space-between; } .vo-w i { width: 3px; border-radius: 2px; background: #cbc6bc; transition: height .2s var(--ease); } .vo-w span + span { clip-path: inset(0 calc(100% - var(--p)) 0 0); } .vo-w span + span i { background: #f0654f; }
 .vo-w input { position: absolute; inset: 0; height: 100%; opacity: 0; } .vo:has(.vo-w input:focus-visible) { background: #efece6; } .vo time { font-size: 14px; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; } .vo-t { color: var(--ink-2); font-size: 15px; margin-bottom: 8px; }
 @media (max-width: 760px) { .vo { gap: 12px; } .vo-w i { width: 2px; } }
@@ -506,6 +510,6 @@ main > .sec:last-child { margin-bottom: 32px; }
 @media (max-width: 760px) {
   .brand, .f-by { min-height: 44px; align-items: center; } .f-by { display: inline-flex; } .f-col a { padding-block: 10px; } .more { padding-block: 10px; margin-block: 6px -10px; }
   .dls a, .meta a { display: inline-block; padding-block: 11px; margin-block: -11px; }
-  .rng { height: 44px; margin-block: -8px; }
+  input.rng { height: 44px; margin-block: -8px; }
   :is(.btn-s, .next, .seg button, th button) { position: relative; } :is(.btn-s, .next, .seg button, th button)::after { content: ""; position: absolute; inset: -4px 0; }
 }
