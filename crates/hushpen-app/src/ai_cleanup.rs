@@ -11,6 +11,7 @@ use crate::controller::CancelToken;
 use crate::llm_host::LlmHost;
 use crate::net::endpoint::Transport;
 use crate::storage::Storage;
+use hushpen_core::catalog::{LLM_EDIT, LLM_GENERAL, correction_model, llm_file};
 use hushpen_core::cleanup::guard;
 use hushpen_core::cleanup::outcome::Outcome;
 use hushpen_core::cleanup::pieces::pieces;
@@ -21,6 +22,7 @@ use hushpen_core::llm_prompt::{
 use hushpen_core::online::Service;
 use hushpen_core::remote::ONLINE;
 use hushpen_engine::{LlmClient, LlmLoaded, LlmOutcome, LlmSpec, LlmState, LlmWork};
+use hushpen_store::model_files;
 use serde_json::{Map, Value};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -111,6 +113,15 @@ pub enum Attempt {
 pub trait Cleaner: Send + Sync {
     /// Auto resolves the destination once, before any pieces go to a worker.
     fn set_profile(&mut self, _profile: Tuned) {}
+
+    /// The language of the text, or an empty string when nothing says which. Kirinki Edit only
+    /// gets text that is known to be English.
+    fn set_language(&mut self, _language: &str) {}
+
+    /// Whether the text may be cleaned in parts while the user talks.
+    fn eager(&self) -> bool {
+        true
+    }
 
     fn notice(&self) -> Option<String> {
         None
@@ -610,12 +621,59 @@ pub fn cleaner_for(
     HostCleaner::of(host, profile(storage)).map(|cleaner| Box::new(cleaner) as Box<dyn Cleaner>)
 }
 
+/// The job of a cleanup on the model of `spec`: the prompt the Prompt sheet shows for it and
+/// this profile. Kirinki Edit takes the text alone.
+fn cleanup_job(spec: &LlmSpec, profile: &Tuned, text: &str, keep: &[String]) -> LlmWork {
+    let system = if corrects_only(spec) {
+        String::new()
+    } else {
+        let family = spec
+            .family
+            .as_deref()
+            .and_then(PromptFamily::parse)
+            .unwrap_or_else(|| {
+                family_of(&spec.path.file_name().unwrap_or_default().to_string_lossy())
+            });
+        cleanup_prompt(Target::Local(family), profile, keep).job_system()
+    };
+    LlmWork::Cleanup {
+        system,
+        user: text.to_owned(),
+        max_tokens: max_tokens(text),
+    }
+}
+
 /// The worker behind [`LlmHost`], with the load that brings its model back after an idle unload.
 #[derive(Clone)]
 pub struct HostCleaner {
     client: LlmClient,
     spec: LlmSpec,
     profile: Tuned,
+    language: String,
+    /// Kirinki Edit is the choice, so each job picks its model from the files on this disk.
+    routed: bool,
+}
+
+/// Whether `spec` loads Kirinki Edit, which only corrects plain English.
+fn corrects_only(spec: &LlmSpec) -> bool {
+    spec.path.file_name().is_some_and(|name| {
+        name.to_string_lossy() == llm_file(LLM_EDIT)
+    })
+}
+
+/// The name the worker reports for the model of `spec`: its file without the extension.
+fn loaded_name(spec: &LlmSpec) -> Option<String> {
+    spec.path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+}
+
+/// `spec` with the file of model `id` in the same folder.
+fn with_model(spec: &LlmSpec, id: &str) -> LlmSpec {
+    LlmSpec {
+        path: spec.path.with_file_name(llm_file(id)),
+        ..spec.clone()
+    }
 }
 
 struct RoutedCleaner {
@@ -630,6 +688,7 @@ struct RoutedCleaner {
     speeds: std::path::PathBuf,
     spec: LlmSpec,
     profile: Tuned,
+    language: String,
     notice: std::sync::Mutex<Option<String>>,
 }
 
@@ -679,10 +738,11 @@ impl RoutedCleaner {
                     storage
                         .data
                         .llm_models_dir()
-                        .join(format!("{}.gguf", entry.id)),
+                        .join(llm_file(&entry.id)),
                 )
             },
             profile,
+            language: String::new(),
             notice: std::sync::Mutex::default(),
         })
     }
@@ -700,17 +760,30 @@ impl RoutedCleaner {
         });
         Some(HostCleaner {
             client,
+            routed: corrects_only(&spec),
             spec,
             profile: self.profile.clone(),
+            language: self.language.clone(),
         })
+    }
+
+    /// The load another device gets for a cleanup. It picks from its own files.
+    fn cleanup_spec(&self) -> LlmSpec {
+        if !corrects_only(&self.spec) {
+            return self.spec.clone();
+        }
+        let id = correction_model(&self.profile, &self.language, |_| true);
+        with_model(&self.spec, id.unwrap_or(LLM_GENERAL))
     }
 
     fn work(
         &self,
+        spec: LlmSpec,
         work: LlmWork,
         timeout: Duration,
         token: &CancelToken,
         online: impl Fn(&EndpointCleaner) -> Attempt,
+        on_this: impl Fn(&HostCleaner) -> Attempt,
     ) -> Attempt {
         use hushpen_core::remote::ModelKind;
         use hushpen_engine::{EngineLog, Link, RemoteSpec, Timing};
@@ -729,10 +802,12 @@ impl RoutedCleaner {
                 );
                 let cleaner = HostCleaner {
                     client: client.clone(),
-                    spec: self.spec.clone(),
+                    spec: spec.clone(),
                     profile: self.profile.clone(),
+                    language: self.language.clone(),
+                    routed: false,
                 };
-                let loading = client.load_model(self.spec.clone());
+                let loading = client.load_model(spec.clone());
                 let cancel = client.clone();
                 let loaded = crate::remote_jobs::wait_load(
                     token,
@@ -788,7 +863,7 @@ impl RoutedCleaner {
                     return Attempt::Failed(LLM_UNAVAILABLE.into());
                 };
                 match local.prepare(token, &Progress::default()) {
-                    Ok(()) => local.work(work.clone(), timeout, token, false),
+                    Ok(()) => on_this(&local),
                     Err(code) => Attempt::Failed(code),
                 }
             },
@@ -810,6 +885,14 @@ impl Cleaner for RoutedCleaner {
         self.profile = profile;
     }
 
+    fn set_language(&mut self, language: &str) {
+        self.language = language.to_owned();
+    }
+
+    fn eager(&self) -> bool {
+        !corrects_only(&self.spec)
+    }
+
     fn notice(&self) -> Option<String> {
         self.notice
             .lock()
@@ -826,22 +909,15 @@ impl Cleaner for RoutedCleaner {
         timeout: Duration,
         token: &CancelToken,
     ) -> Attempt {
-        let family = self
-            .spec
-            .path
-            .file_name()
-            .map(|name| family_of(&name.to_string_lossy()))
-            .unwrap_or(PromptFamily::S1Mini);
-        let prompt = cleanup_prompt(Target::Local(family), &self.profile, keep);
+        let spec = self.cleanup_spec();
+        let work = cleanup_job(&spec, &self.profile, text, keep);
         self.work(
-            LlmWork::Cleanup {
-                system: prompt.job_system(),
-                user: text.to_owned(),
-                max_tokens: max_tokens(text),
-            },
+            spec,
+            work,
             timeout,
             token,
             |cleaner| cleaner.clean(text, keep, timeout, token),
+            |local| local.clean(text, keep, timeout, token),
         )
     }
     fn edit(
@@ -851,7 +927,13 @@ impl Cleaner for RoutedCleaner {
         timeout: Duration,
         token: &CancelToken,
     ) -> Attempt {
+        let spec = if corrects_only(&self.spec) {
+            with_model(&self.spec, LLM_GENERAL)
+        } else {
+            self.spec.clone()
+        };
         self.work(
+            spec,
             LlmWork::Command {
                 instruction: instruction.to_owned(),
                 selection: selection.to_owned(),
@@ -860,6 +942,7 @@ impl Cleaner for RoutedCleaner {
             timeout,
             token,
             |cleaner| cleaner.edit(instruction, selection, timeout, token),
+            |local| local.edit(instruction, selection, timeout, token),
         )
     }
 }
@@ -870,35 +953,27 @@ impl HostCleaner {
         let (client, spec) = host.running()?;
         Some(Self {
             client,
+            routed: corrects_only(&spec),
             spec,
             profile,
+            language: String::new(),
         })
     }
 
-    fn family(&self) -> PromptFamily {
-        self.spec
-            .family
-            .as_deref()
-            .and_then(PromptFamily::parse)
-            .unwrap_or_else(|| {
-                let name = self.spec.path.file_name().unwrap_or_default();
-                family_of(&name.to_string_lossy())
-            })
-    }
-
-    /// The job of a cleanup: the prompt the Prompt sheet shows for this model and profile.
-    fn cleanup_work(&self, text: &str, keep: &[String]) -> LlmWork {
-        let prompt = cleanup_prompt(Target::Local(self.family()), &self.profile, keep);
-        LlmWork::Cleanup {
-            system: prompt.job_system(),
-            user: text.to_owned(),
-            max_tokens: max_tokens(text),
+    /// The load of a cleanup, or `None` when no model on disk can do it.
+    fn target(&self) -> Option<LlmSpec> {
+        if !self.routed {
+            return Some(self.spec.clone());
         }
+        let id = correction_model(&self.profile, &self.language, |id| {
+            model_files::is_verified(&self.spec.path.with_file_name(llm_file(id)))
+        })?;
+        Some(with_model(&self.spec, id))
     }
 
-    fn load(&self) -> Result<LlmLoaded, String> {
+    fn load(&self, spec: LlmSpec) -> Result<LlmLoaded, String> {
         self.client
-            .load_model(self.spec.clone())
+            .load_model(spec)
             .wait()
             .map_err(|failure| failure.code)
     }
@@ -909,18 +984,30 @@ impl Cleaner for HostCleaner {
         self.profile = profile;
     }
 
+    fn set_language(&mut self, language: &str) {
+        self.language = language.to_owned();
+    }
+
+    fn eager(&self) -> bool {
+        !self.routed
+    }
+
     fn prepare(&self, token: &CancelToken, _progress: &Progress) -> Result<(), String> {
         if token.is_cancelled() {
             return Ok(());
         }
+        let Some(target) = self.target() else {
+            return Err(LLM_UNAVAILABLE.to_owned());
+        };
         let status = self.client.status();
-        if status.model.is_some() {
+        // A routed worker can hold the model of the last job.
+        if status.model.is_some() && (!self.routed || status.model == loaded_name(&target)) {
             return Ok(());
         }
         match status.state {
             // The worker dropped the model after the idle time. Loading it here keeps the load
             // out of the cleanup timeout.
-            LlmState::Ready => self.load().map(drop),
+            LlmState::Ready => self.load(target).map(drop),
             // A first load can take a minute (a Metal shader compile). The dictation takes the
             // rule text now; the supervisor keeps loading, and the next dictation uses the model.
             LlmState::Starting | LlmState::Loading | LlmState::Backoff | LlmState::Stopped => {
@@ -935,7 +1022,11 @@ impl Cleaner for HostCleaner {
         timeout: Duration,
         token: &CancelToken,
     ) -> Attempt {
-        self.work(self.cleanup_work(text, keep), timeout, token, false)
+        let Some(target) = self.target() else {
+            return Attempt::Failed(LLM_UNAVAILABLE.into());
+        };
+        let work = cleanup_job(&target, &self.profile, text, keep);
+        self.work(work, timeout, token, false)
     }
 
     fn edit(
@@ -945,6 +1036,18 @@ impl Cleaner for HostCleaner {
         timeout: Duration,
         token: &CancelToken,
     ) -> Attempt {
+        if self.routed {
+            // Kirinki Edit takes no instruction.
+            let general = with_model(&self.spec, LLM_GENERAL);
+            if !model_files::is_verified(&general.path) {
+                return Attempt::Failed(LLM_UNAVAILABLE.into());
+            }
+            if self.client.status().model != loaded_name(&general)
+                && let Err(code) = self.load(general)
+            {
+                return Attempt::Failed(code);
+            }
+        }
         self.work(
             LlmWork::Command {
                 instruction: instruction.to_owned(),
@@ -1352,6 +1455,8 @@ mod tests {
             client: client.clone(),
             spec: LlmSpec::new("/nonexistent/model.gguf".into()),
             profile: Tuned::built_in(Profile::General),
+            language: String::new(),
+            routed: false,
         };
         let (done, answer) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -1401,6 +1506,8 @@ mod tests {
             client: client.clone(),
             spec: LlmSpec::new(std::path::PathBuf::from("/models").join(model)),
             profile,
+            language: String::new(),
+            routed: false,
         };
         (client, cleaner)
     }
@@ -1435,12 +1542,37 @@ mod tests {
     }
 
     #[test]
+    fn a_kirinki_choice_routes_each_job_by_language_and_files_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let stamp = |id: &str| {
+            let path = dir.path().join(llm_file(id));
+            std::fs::write(&path, b"fake").unwrap();
+            model_files::write_stamp(&path, "abc").unwrap();
+        };
+        let (client, mut cleaner) = idle_cleaner("unused", Tuned::built_in(Profile::General));
+        cleaner.spec = LlmSpec::new(dir.path().join(llm_file(LLM_EDIT)));
+        cleaner.routed = corrects_only(&cleaner.spec);
+        stamp(LLM_EDIT);
+        let target = |cleaner: &HostCleaner| cleaner.target().and_then(|spec| loaded_name(&spec));
+        cleaner.set_language("en");
+        assert_eq!(target(&cleaner).as_deref(), Some(LLM_EDIT));
+        let work = cleanup_job(&cleaner.target().unwrap(), &cleaner.profile, "um hi", &[]);
+        assert_eq!(job_system(work), "");
+        cleaner.set_language("de");
+        assert_eq!(target(&cleaner), None);
+        stamp(LLM_GENERAL);
+        assert_eq!(target(&cleaner).as_deref(), Some(LLM_GENERAL));
+        assert!(!cleaner.eager());
+        client.shutdown();
+    }
+
+    #[test]
     fn s1_mini_gets_the_control_line_the_prompt_sheet_shows() {
         let mut tuned = Tuned::built_in(Profile::Notes);
         tuned.controls.styling = hushpen_core::llm_prompt::Styling::Casual;
         let (client, cleaner) = idle_cleaner("s1-mini-q4_k_m.gguf", tuned.clone());
         let keep = ["Wednesbury".to_owned()];
-        let system = job_system(cleaner.cleanup_work("um hi", &keep));
+        let system = job_system(cleanup_job(&cleaner.spec, &cleaner.profile, "um hi", &keep));
         client.shutdown();
         let shown = cleanup_prompt(Target::Local(PromptFamily::S1Mini), &tuned, &keep);
         assert_eq!(system, shown.job_system());
@@ -1460,7 +1592,7 @@ mod tests {
         tuned.prompt = "Clean the dictation my way.".into();
         let (client, cleaner) = idle_cleaner("Qwen3.5-2B-Q4_K_M.gguf", tuned.clone());
         let keep = ["Zorvath".to_owned()];
-        let system = job_system(cleaner.cleanup_work("um hi Zorvath", &keep));
+        let system = job_system(cleanup_job(&cleaner.spec, &cleaner.profile, "um hi Zorvath", &keep));
         client.shutdown();
         let shown = cleanup_prompt(Target::Local(PromptFamily::Qwen35), &tuned, &keep);
         assert_eq!(system, shown.system());

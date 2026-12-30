@@ -8,7 +8,13 @@ struct ModelsScreen: View {
     /// The models in use when the page opened. A choice moves no card under the finger.
     @State private var first: Set<String> = []
 
-    private var speech: [Model] { ordered { $0.kind == .speech } }
+    /// The TinyASR packs that were not downloaded when the page opened. There is one for each group of languages, so
+    /// they wait behind a row of their own.
+    @State private var folded: Set<String> = []
+    @State private var showsPacks = false
+
+    private var speech: [Model] { ordered { $0.kind == .speech && !folded.contains($0.id) } }
+    private var packs: [Model] { model.models.filter { folded.contains($0.id) } }
     private var cleanup: [Model] { ordered { $0.kind == .systemCleanup } + ordered { $0.kind == .cleanup } }
 
     /// The one in use, the recommended one, then the others.
@@ -24,6 +30,15 @@ struct ModelsScreen: View {
                 header("Speech to text")
                 if speech.isEmpty { Text("No models are available.").foregroundStyle(.secondary).card() }
                 ForEach(speech, id: \.id) { ModelCard(entry: $0, model: model, settings: settings) }
+                if !packs.isEmpty {
+                    Button { withAnimation(.easeOut(duration: 0.18)) { showsPacks.toggle() } } label: {
+                        CardRow(title: "TinyASR for Other Languages", symbol: "globe", open: showsPacks)
+                    }
+                    .buttonStyle(CardPress())
+                    .accessibilityValue(showsPacks ? "Expanded" : "Collapsed")
+                    .accessibilityIdentifier("models.packs")
+                    if showsPacks { ForEach(packs, id: \.id) { ModelCard(entry: $0, model: model, settings: settings) } }
+                }
                 Text("Tap a downloaded model to use it for the keyboard.")
                     .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
                 if !cleanup.isEmpty {
@@ -52,15 +67,29 @@ struct ModelsScreen: View {
         .navigationTitle("Models")
         .navigationBarTitleDisplayMode(.large)
         .toolbarVisibility(.hidden, for: .tabBar)
-        .onAppear { first = [model.selectedModel, model.selectedCleanupModel] }
+        .onAppear {
+            first = [model.selectedModel, model.selectedCleanupModel]
+            fold()
+        }
         .refreshable { await model.refresh() }
-        .task { await model.refresh() }
+        .task {
+            await model.refresh()
+            // The list was still empty when the page opened.
+            if folded.isEmpty { fold() }
+        }
     }
+
+    private func fold() { folded = Set(foldedPacks(model.models, selected: model.selectedModel).map(\.id)) }
 
     private func header(_ title: String) -> some View {
         Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
             .padding(.horizontal, 4).accessibilityAddTraits(.isHeader)
     }
+}
+
+/// The TinyASR packs for languages the person has not asked for: not downloaded, not in use, and not recommended.
+func foldedPacks(_ models: [Model], selected: String) -> [Model] {
+    models.filter { $0.id.hasPrefix("tinyasr-") && $0.status == .missing && !$0.recommended && $0.id != selected }
 }
 
 /// The model that tells apart who speaks.

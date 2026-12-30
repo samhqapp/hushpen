@@ -256,6 +256,11 @@ impl SystemCleanup {
         if rule.len() > 1024 * 1024 {
             return Err(MobileError::invalid("cleanup text exceeds 1 MiB"));
         }
+        if let Some((editor, local_watch)) = local
+            && editor.prefers_editor(&rule, tuned)
+        {
+            return editor.run(rule, tuned, local_watch);
+        }
         let instructions = tuned.prompt.clone();
         let input = rule.clone();
         Ok(

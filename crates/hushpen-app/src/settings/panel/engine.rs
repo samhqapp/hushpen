@@ -33,19 +33,22 @@ fn stored_policy(page: &Page, cx: &App) -> Policy {
 /// The speech model of this computer, with the memory it takes once loaded.
 fn speech_model(page: &Page, cx: &App) -> (String, String) {
     let stored = page.settings.read(cx).stored_str("dictation.modelId");
-    hushpen_core::catalog::embedded()
-        .chosen_speech(stored.trim())
-        .map_or_else(
-            || ("The speech model".to_owned(), "N/A".to_owned()),
-            |entry| {
-                let name = entry.name.as_str();
-                let name = name.split_once(" by ").map_or(name, |(model, _)| model);
-                (
-                    name.to_owned(),
-                    format!("{:.1} GB", entry.bytes() as f64 / 1e9),
-                )
-            },
-        )
+    let language = page.settings.read(cx).stored_str("dictation.language");
+    hushpen_engine::speech_choice(&stored, &language).map_or_else(
+        || ("The speech model".to_owned(), "N/A".to_owned()),
+        |entry| {
+            let name = entry.name.as_str();
+            let name = name.split_once(" by ").map_or(name, |(model, _)| model);
+            (
+                name.to_owned(),
+                if entry.bytes() < 100_000_000 {
+                    format!("{} MB", entry.bytes() / 1_000_000)
+                } else {
+                    format!("{:.1} GB", entry.bytes() as f64 / 1e9)
+                },
+            )
+        },
+    )
 }
 
 /// Load before you speak (D-59): on keeps the speech model loaded at all times, so dictation

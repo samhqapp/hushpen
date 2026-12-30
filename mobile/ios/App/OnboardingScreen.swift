@@ -196,7 +196,7 @@ struct OnboardingScreen: View {
                     Spacer(minLength: 8)
                     if speech.status == .ready { ReadyMark() } else { Text(sizeLabel(speech.bytes)).foregroundStyle(.secondary) }
                 }
-                Text(speechPurpose(speech)).font(.subheadline).foregroundStyle(.secondary)
+                Text((models.details[speech.id]?.description ?? speechPurpose(speech)).replacing("computer", with: deviceKind)).font(.subheadline).foregroundStyle(.secondary)
                 if models.downloading == speech.id {
                     ProgressView(value: models.download.fraction)
                     DownloadLines(download: models.download)

@@ -88,6 +88,10 @@ impl Backend for LlamaRuntime {
         if !spec.path.is_file() {
             return Err(load_error("the model file does not exist".into()));
         }
+        // The one model that llama.cpp does not run.
+        if crate::kirinki::is_model(&spec.path) {
+            return crate::kirinki::with_session(spec, body);
+        }
         let started = Instant::now();
         let mut layers = if spec.gpu && self.backend.supports_gpu_offload() && !gpu_disabled() {
             ALL_LAYERS

@@ -51,7 +51,8 @@ final class PhoneRepository: @unchecked Sendable {
         try engine.unload()
     }
 
-    init(data: URL, physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) throws {
+    /// `languages` are those of the phone, the preferred one first. The recommended TinyASR pack follows them.
+    init(data: URL, physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory, languages: [String] = Locale.preferredLanguages) throws {
         self.data = data
         settingsURL = data.appendingPathComponent("config/phone.json")
         var saved: PhoneSettings?
@@ -73,6 +74,7 @@ final class PhoneRepository: @unchecked Sendable {
         values.isExcludedFromBackup = true
         try privateData.setResourceValues(values)
         catalog = try ModelRepository.withMemory(data: data.path, physicalMemoryBytes: physicalMemory)
+        catalog.setLanguages(languages: languages)
         let speechModel = catalog.usableSpeech(current: settings.speechModel)
         let speechReady = settings.computer?.speech != nil || settings.server?.speech != nil
             || catalog.models().contains { $0.id == speechModel && $0.status == .ready }
@@ -89,6 +91,7 @@ final class PhoneRepository: @unchecked Sendable {
         engine = try Engine(dataDir: data.path)
         localCleanup = try LocalCleanup(dataDir: data.path, physicalMemoryBytes: physicalMemory)
         localCleanup.setMemoryBudget(bytes: physicalMemory)
+        localCleanup.setEnglish(english: Self.givesEnglish(settings.speechModel))
         if let id = settings.cleanupModel { try localCleanup.setModel(modelId: id) }
         nativeSystem = NativeSystemLlm(enabled: settings.cleanup)
         system = SystemCleanup(system: nativeSystem)
@@ -199,6 +202,11 @@ final class PhoneRepository: @unchecked Sendable {
         return status
     }
 
+    /// The TinyASR packs of other languages write text that Kirinki must not touch.
+    private static func givesEnglish(_ speech: String) -> Bool {
+        !speech.hasPrefix("tinyasr-") || speech == "tinyasr-en"
+    }
+
     var selectedModel: String {
         lock.withLock { settings.speechModel }
     }
@@ -279,7 +287,7 @@ final class PhoneRepository: @unchecked Sendable {
     func rewrite(_ text: String, instruction: String) async throws -> String {
         try await Task.detached { [self] in
             let chosen = choices
-            let edits = selectedCleanupModel != "s1-mini" && localCleanup.ready()
+            let edits = !["s1-mini", "kirinki-edit-14m"].contains(selectedCleanupModel) && localCleanup.ready()
             editSystem.setLocal(local: edits ? localCleanup : nil)
             var done = try editSystem.rewrite(text: text, instruction: instruction)
             if done.outcome != "used", let computer = chosen.computer?.cleanup {
@@ -373,6 +381,7 @@ final class PhoneRepository: @unchecked Sendable {
                 next.speechModel = id
                 try save(next)
             }
+            localCleanup.setEnglish(english: Self.givesEnglish(id))
         }
     }
 

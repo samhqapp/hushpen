@@ -52,7 +52,14 @@ Both apps pass reported physical RAM to the core phone catalog. A speech model
 is offered when that RAM is at least 3 times its catalog peak memory, so a
 6 GB phone, which reports about 5.5 GB, gets every phone speech model. The
 list, the default (`PHONE_SPEECH_DEFAULT`), and the gates are in
-`hushpen-core/src/catalog.rs`. S1-mini cleanup needs 4 GB.
+`hushpen-core/src/catalog.rs`. Kirinki Edit and S1-mini cleanup need 4 GB.
+The recommended speech model is a TinyASR pack. There is one pack for each group
+of languages, named `tinyasr-<first language>`. Both apps give the core the
+languages of the phone, and Android puts the chosen dictation language first
+(`setLanguages`). The first language that a pack has decides, else it is
+`tinyasr-en`. A saved model always stays in use. The Models page shows the other
+packs behind one row. On Android the language list has the languages of every
+downloaded pack, and choosing one changes the pack.
 Downloads reuse `assets/models.json` files and checksums. Local cleanup
 checks current free app memory before loading and unloads after each job.
 The iOS keyboard still loads no model.

@@ -19,14 +19,11 @@ const RETRY: Duration = Duration::from_secs(30);
 /// The speech file this computer wants `device` to run: the model picked for it in Models,
 /// else the one this computer uses.
 pub fn speech_file(values: &Map<String, Value>, device: &RemoteDevice) -> Option<String> {
-    let chosen = values
-        .get("dictation.modelId")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .trim();
-    hushpen_core::catalog::embedded()
-        .chosen_speech(device.speech_model.as_deref().unwrap_or(chosen))
-        .map(|entry| entry.files[0].file.clone())
+    match &device.speech_model {
+        Some(picked) => hushpen_core::catalog::embedded().chosen_speech(picked),
+        None => hushpen_engine::speech_choice_in(values),
+    }
+    .map(|entry| entry.files[0].file.clone())
 }
 
 /// The Keep request each paired server should have: Load before you speak as the device's

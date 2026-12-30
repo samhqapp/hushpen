@@ -509,6 +509,22 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         assertEquals("done", asked.last())
     }
 
+    @Test fun theOtherTinyAsrLanguagesOpenBelowTheRecommendedModel() {
+        fun pack(id: String, name: String, recommended: Boolean = false) = Model(id, name, ModelKind.SPEECH, 33_500_000u, recommended, ModelStatus.MISSING)
+        models.selectedModel.value = "tinyasr-en"
+        models.models.value = listOf(pack("tinyasr-en", "TinyASR English", recommended = true), pack("tinyasr-fr", "TinyASR French"), model(ModelStatus.READY).copy(recommended = false))
+        show { ModelsScreen(modelsPage, SettingsViewModel(settings), actions.beforeDownload) { } }
+        compose.onNodeWithTag("models.tinyasr-fr").assertDoesNotExist()
+        compose.onNodeWithTag("models.packs").performScrollTo().performClick()
+        compose.waitForIdle()
+        checkLayout()
+        picture("models-packs")
+        compose.onNodeWithTag("models.tinyasr-fr").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("Download TinyASR French").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("notice"), asked)
+    }
+
     @Test fun aFailedModelDownloadSaysWhyAndEveryStepCanWait() {
         models.models.value = listOf(model(ModelStatus.MISSING))
         downloads.status.value = DownloadStatus(failure = DownloadFailure("base-q5_1", "detail=MODEL_NO_SPACE: There is not enough free space for this download."))

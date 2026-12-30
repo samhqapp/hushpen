@@ -279,6 +279,8 @@ impl Import {
             Some("English-only models cannot translate. Choose a multilingual model in Models.")
         } else if entry.languages == Languages::European {
             Some("Parakeet cannot translate. Choose Whisper Small Q5 in Models.")
+        } else if entry.is_tinyasr() {
+            Some("TinyASR cannot translate. Choose Whisper Small Q5 in Models.")
         } else if entry.languages == Languages::Cohere {
             Some("Cohere Transcribe cannot translate. Choose Whisper Small Q5 in Models.")
         } else {

@@ -166,7 +166,7 @@ fn transfer(
 fn speech_rows_put_the_default_then_new_then_the_smallest_first() {
     let catalog = hushpen_core::catalog::embedded();
     let order = speech_order(catalog);
-    assert_eq!(order[0].id, hushpen_core::catalog::SPEECH_NANO);
+    assert_eq!(order[0].id, hushpen_core::catalog::SPEECH_TINY);
     // Parakeet TDT-CTC 110M, the small English pick, is marked new (owner, 2026-12-10).
     assert_eq!(order[1].id, "tdt_ctc-110m-q8_0");
     assert!(order[1].new);

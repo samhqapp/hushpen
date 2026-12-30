@@ -395,8 +395,36 @@ final class AppTests: XCTestCase {
             try PhoneRepository(data: root, physicalMemory: 6_000_000_000)
         }.value
         defer { phone.engine.shutdown(); phone.localCleanup.shutdown() }
-        XCTAssertEqual(phone.selectedCleanupModel, "s1-mini")
+        XCTAssertEqual(phone.selectedCleanupModel, "kirinki-edit-14m")
         XCTAssertFalse(phone.nativeSystem.enabled)
+    }
+
+    func testTinyASRIsRecommendedInTheLanguageOfThePhone() async throws {
+        for memory: UInt64 in [0, 6_000_000_000] {
+            let phone = try await Task.detached { [root = folder.appendingPathComponent("tiny-\(memory)", isDirectory: true)] in
+                try PhoneRepository(data: root, physicalMemory: memory, languages: ["en-IN", "hi-IN"])
+            }.value
+            defer { phone.engine.shutdown(); phone.localCleanup.shutdown() }
+            let recommended = phone.catalog.models().filter { $0.kind == .speech && $0.recommended }.map(\.id)
+            XCTAssertEqual(recommended, ["tinyasr-en"], "also on a phone with little memory")
+            XCTAssertEqual(phone.selectedModel, "", "nothing is saved before a download")
+            phone.catalog.setLanguages(languages: ["hi-IN", "en-IN"])
+            let hindi = try XCTUnwrap(phone.catalog.models().first { $0.kind == .speech && $0.recommended })
+            XCTAssertTrue(hindi.id.hasPrefix("tinyasr-"))
+            XCTAssertEqual(phone.catalog.facts(id: hindi.id)?.languages.contains { $0.code == "hi" }, true)
+        }
+    }
+
+    func testASavedSpeechModelStaysWhenAnotherOneIsRecommended() async throws {
+        for saved in ["cohere-transcribe-2-nano-q8_0", "parakeet-v3-q4_k", "base-q5_1"] {
+            let root = folder.appendingPathComponent("kept-\(saved)", isDirectory: true)
+            try FileManager.default.createDirectory(at: root.appendingPathComponent("config"), withIntermediateDirectories: true)
+            try Data("{\"speechModel\":\"\(saved)\",\"cleanup\":false}".utf8).write(to: root.appendingPathComponent("config/phone.json"))
+            let phone = try await Task.detached { try PhoneRepository(data: root, physicalMemory: 6_000_000_000) }.value
+            defer { phone.engine.shutdown(); phone.localCleanup.shutdown() }
+            XCTAssertEqual(phone.selectedModel, saved)
+            XCTAssertFalse(phone.speechMoved)
+        }
     }
 
     func testDamagedSettingsAreKeptAndTheAppStartsWithTheDefaults() async throws {

@@ -160,6 +160,7 @@ pub fn render(
             // A server holds speech and cleanup models, never voices.
             if (remote.is_some() && models.remote_state(row).is_none())
                 || !search::matches(row, &query)
+                || (query.trim().is_empty() && !models.listed(row))
             {
                 continue;
             }
@@ -399,6 +400,7 @@ pub fn speech_rows(palette: Palette, models: &Entity<Models>, cx: &App) -> Vec<A
         let (start, rows) = models.of_kind(ModelKind::Speech);
         rows.iter()
             .enumerate()
+            .filter(|(_, row)| models.listed(row))
             .map(|(offset, row)| local_view(start + offset, row, &default))
             .collect()
     };
@@ -497,7 +499,7 @@ fn row_view(index: usize, row: &Row, default: &str, models: &Models) -> RowView 
         if state != ModelState::Failed {
             view.detail = match &row.entry.info {
                 Some(info) => info.description.clone(),
-                None => languages_text(row.entry.languages).to_owned(),
+                None => languages_text(row.entry.languages),
             };
         }
     }
@@ -508,7 +510,7 @@ fn local_view(index: usize, row: &Row, default: &str) -> RowView {
     let detail = match (&row.entry.info, row.state) {
         (_, ModelState::Failed) => super::failure_text(&row.entry),
         (Some(info), _) => info.description.clone(),
-        (None, _) => languages_text(row.entry.languages).to_owned(),
+        (None, _) => languages_text(row.entry.languages),
     };
     let speech = row.entry.kind == ModelKind::Speech;
     let rated = speech || row.entry.kind == ModelKind::Cleanup;
@@ -1037,8 +1039,15 @@ pub(super) fn status_text(
     )
 }
 
-pub(super) fn languages_text(languages: Languages) -> &'static str {
+pub(super) fn languages_text(languages: Languages) -> String {
     match languages {
+        Languages::TinyAsr(codes) => {
+            let names: Vec<_> = codes
+                .iter()
+                .map(|code| hushpen_core::language::label(code))
+                .collect();
+            return names.join(", ");
+        }
         Languages::Multilingual => "Multilingual",
         Languages::English => "English only",
         Languages::European => "25 European languages",
@@ -1046,6 +1055,7 @@ pub(super) fn languages_text(languages: Languages) -> &'static str {
         Languages::NeuTts => "9 languages",
         Languages::Japanese => "Japanese",
     }
+    .to_owned()
 }
 
 /// The words for 1 to 5 on the speed and the accuracy scales.

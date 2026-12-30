@@ -3921,6 +3921,7 @@ name = "hushpen-engine"
 version = "2.7.2"
 dependencies = [
  "cc",
+ "flate2",
  "hound",
  "hushpen-audio",
  "hushpen-core",
@@ -3930,6 +3931,7 @@ dependencies = [
  "serde_json",
  "sys-locale",
  "tempfile",
+ "tinyasr",
  "whisper-rs",
  "whisper-rs-sys",
 ]
@@ -8803,6 +8805,10 @@ dependencies = [
  "bytemuck",
  "strict-num",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
 
 [[package]]
 name = "tinystr"

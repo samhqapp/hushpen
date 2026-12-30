@@ -4,6 +4,10 @@
 
 ### New
 
+- **Telegram TinyASR is the default for new installations** on desktop,
+  iOS and Android. You can still choose a different speech model.
+- **Kirinki Edit 14M** is the first choice for local English corrections.
+  Its 54 MB download removes fillers and fixes capitalization and punctuation.
 - **Read aloud in your own voice, on a computer.** Record one or two sentences or
   choose an audio file, and NeuTTS Mini 1 reads in that voice. The recording and
   the voice stay on your computer. It needs one more download of 49 MB.

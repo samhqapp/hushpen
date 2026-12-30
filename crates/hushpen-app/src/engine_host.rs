@@ -264,6 +264,12 @@ pub fn wanted_load(
     if id.is_empty() {
         return None;
     }
+    // The dictation language picks the TinyASR pack.
+    let id = hushpen_core::catalog::embedded()
+        .whisper(id)
+        .filter(|entry| entry.is_tinyasr())
+        .and_then(|_| hushpen_engine::speech_choice_in(settings))
+        .map_or(id, |entry| entry.id.as_str());
     let use_gpu = settings
         .get("engine.useGpu")
         .and_then(Value::as_bool)
