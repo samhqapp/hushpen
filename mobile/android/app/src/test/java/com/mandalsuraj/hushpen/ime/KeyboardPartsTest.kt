@@ -5,12 +5,20 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.Density
 import com.mandalsuraj.hushpen.MainActivity
+import com.mandalsuraj.hushpen.NO_CLEANUP_MODEL
 import com.mandalsuraj.hushpen.NO_EDIT_MODEL
 import com.mandalsuraj.hushpen.NO_SPEECH_MODEL
 import com.mandalsuraj.hushpen.download.DownloadService
 import com.mandalsuraj.hushpen.selectionProblem
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -28,6 +36,104 @@ class KeyboardPartsTest {
         expiry.join()
         assertTrue(state.value.offersRetry)
         assertEquals("", state.value.notice)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun backToBackAndInterruptedNoticesKeepEachTimerAndRestoreRetry() = runTest {
+        val state = MutableStateFlow(KeyboardState())
+        val notices = NoticeTimer(this, state)
+        notices.post("Speech recognition failed.")
+        state.value = state.value.copy(retrySession = 7uL, retryNotice = state.value.noticed)
+        assertTrue(state.value.offersRetry)
+
+        notices.post(CLEANED)
+        state.value = state.value.copy(canUndo = true)
+        assertFalse(state.value.offersRetry)
+        advanceTimeBy(3_500)
+        runCurrent()
+        assertEquals(CLEANED, state.value.notice)
+
+        notices.post(CLEANED)
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals("The first cleanup timer cannot clear the second notice.", CLEANED, state.value.notice)
+        assertFalse(state.value.offersRetry)
+
+        advanceTimeBy(1_500)
+        runCurrent()
+        notices.post("Undo is unavailable.")
+        advanceTimeBy(2_500)
+        runCurrent()
+        assertEquals("The cancelled cleanup timer cannot clear a later notice.", "Undo is unavailable.", state.value.notice)
+        assertFalse(state.value.offersRetry)
+
+        advanceTimeBy(1_600)
+        runCurrent()
+        assertEquals("", state.value.notice)
+        assertTrue(state.value.offersRetry)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun anEmptyCleanupFinishClearsANoticePostedDuringCleanupSoRetryReturns() = runTest {
+        val state = MutableStateFlow(KeyboardState())
+        val notices = NoticeTimer(this, state)
+        notices.post("Speech recognition failed.")
+        state.value = state.value.copy(retrySession = 7uL, retryNotice = state.value.noticed)
+
+        notices.cancel()
+        state.value = state.value.copy(cleaning = true, notice = "")
+        notices.post("Select text to read aloud.")
+        assertFalse(state.value.offersRetry)
+
+        state.value = state.value.copy(cleaning = false)
+        notices.clear()
+        assertEquals("", state.value.notice)
+        assertTrue(state.value.offersRetry)
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals("", state.value.notice)
+        assertTrue(state.value.offersRetry)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun anActionableNoticeKeepsItsButtonTimeBeforeRestoringRetry() = runTest {
+        val state = MutableStateFlow(KeyboardState())
+        val notices = NoticeTimer(this, state)
+        notices.post("Speech recognition failed.")
+        state.value = state.value.copy(retrySession = 7uL, retryNotice = state.value.noticed)
+
+        notices.post(NO_CLEANUP_MODEL)
+        assertFalse(state.value.offersRetry)
+        advanceTimeBy(4_500)
+        runCurrent()
+        assertEquals(NO_CLEANUP_MODEL, state.value.notice)
+        assertFalse(state.value.offersRetry)
+
+        advanceTimeBy(8_000)
+        runCurrent()
+        assertEquals("", state.value.notice)
+        assertTrue(state.value.offersRetry)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun cancelledCleanupWaitsUntilItsJobEndsBeforeWarmingSpeech() = runTest {
+        val unloaded = CompletableDeferred<Unit>()
+        var warmed = false
+        val running = launch {
+            try {
+                CompletableDeferred<Unit>().await()
+            } finally {
+                withContext(NonCancellable) { unloaded.await() }
+            }
+        }
+        runCurrent()
+        running.cancel()
+        val waiter = finishCancelledCleaning(running, { true }) { warmed = true }
+        runCurrent()
+        assertFalse("Speech must not warm while the cancelled cleanup still unloads.", warmed)
+        unloaded.complete(Unit)
+        waiter.join()
+        assertTrue(warmed)
     }
 
     @Test fun onlyTheLatestNoticeCanRestoreTheFailedDictation() {
