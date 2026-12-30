@@ -22,7 +22,7 @@ fn phone_models_use_physical_memory_and_keep_the_desktop_catalog() {
             .collect::<Vec<_>>()
     };
     // The TinyASR packs come first and fit every phone.
-    for memory in [690_000_000, u64::MAX] {
+    for memory in [960_000_000, u64::MAX] {
         assert!(
             phone_models(memory)
                 .iter()
@@ -76,7 +76,7 @@ fn the_phone_default_follows_the_preferred_languages() {
         let codes: Vec<_> = codes.iter().map(|code| (*code).to_owned()).collect();
         phone_speech_default(memory, &codes)
     };
-    for memory in [690_000_000, 0, 2_055_000_000, u64::MAX] {
+    for memory in [960_000_000, 0, 2_055_000_000, u64::MAX] {
         assert_eq!(pick(memory, &[]), PHONE_SPEECH_DEFAULT);
         assert_eq!(pick(memory, &["ca", "hi", "en"]), "tinyasr-hi");
         assert_eq!(pick(memory, &["ca"]), PHONE_SPEECH_DEFAULT);

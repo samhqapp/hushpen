@@ -26,6 +26,10 @@ const MAX_UNPACKED: u64 = 256 * 1024 * 1024;
 /// More threads do not make a dictation faster: the steps of the model are small.
 const MAX_THREADS: usize = 4;
 
+/// Silence put before the audio. Without it, the model can miss the first word of a recording that
+/// starts with speech, as a dictation often does.
+const LEAD_SECONDS: f32 = 0.5;
+
 /// How sure the language detector must be to leave the languages the user prefers.
 const SURE: f32 = 0.9;
 
@@ -125,6 +129,7 @@ impl TinyAsr {
     ) -> Result<Vec<Segment>, EngineError> {
         let mut job = Transcription::new(&self.models, language, DEFAULT_BEAM)
             .map_err(EngineError::Failed)?;
+        job.push(&[0.0; (LEAD_SECONDS * 16_000.0) as usize]);
         job.push(pcm);
         job.finish();
         let mut words = Vec::new();
@@ -137,8 +142,8 @@ impl TinyAsr {
                 return Ok(words);
             };
             words.extend(piece.into_iter().map(|word| Segment {
-                start_ms: milliseconds(word.start),
-                end_ms: milliseconds(word.end),
+                start_ms: milliseconds(word.start - LEAD_SECONDS),
+                end_ms: milliseconds(word.end - LEAD_SECONDS),
                 // Chinese characters and Khmer syllables follow each other without a space.
                 text: if word.join {
                     word.text
@@ -217,9 +222,9 @@ fn languages(own: &[&str]) -> Vec<(String, String)> {
     let mut pairs: Vec<(String, String)> = Vec::new();
     for own in own {
         let base = own.split(['-', '_']).next().unwrap_or(own);
-        let code = match base.to_ascii_lowercase().as_str() {
-            "nb" => "no".to_owned(),
-            code => code.to_owned(),
+        let code = match own.to_ascii_lowercase().as_str() {
+            "no-nynorsk" => "nn".to_owned(),
+            _ => base.to_ascii_lowercase(),
         };
         if language::name(&code).is_some() && pairs.iter().all(|(known, _)| *known != code) {
             pairs.push((code, (*own).to_owned()));
@@ -242,8 +247,12 @@ mod tests {
     fn pack_codes_become_hushpen_codes_once_each() {
         let pair = |code: &str, own: &str| (code.to_owned(), own.to_owned());
         assert_eq!(
-            languages(&["nb", "nn", "uz-Latn", "uz-Cyrl", "ku-Sorani"]),
-            [pair("no", "nb"), pair("nn", "nn"), pair("uz", "uz-Latn")]
+            languages(&["no-Bokmål", "no-Nynorsk", "uz-Latn", "uz-Cyrl", "ku-Sorani"]),
+            [
+                pair("no", "no-Bokmål"),
+                pair("nn", "no-Nynorsk"),
+                pair("uz", "uz-Latn")
+            ]
         );
     }
 
@@ -267,6 +276,7 @@ mod tests {
     #[ignore = "needs the 1.2 GB of TinyASR packs"]
     fn every_catalog_pack_loads_and_has_the_languages_the_catalog_lists() {
         let folder = std::path::PathBuf::from(std::env::var_os("HUSHPEN_TINYASR_DIR").unwrap());
+        let mut problems = Vec::new();
         for entry in &hushpen_core::catalog::embedded().whisper {
             let hushpen_core::catalog::Languages::TinyAsr(codes) = entry.languages else {
                 continue;
@@ -278,29 +288,21 @@ mod tests {
             let engine = TinyAsr::load(&folder.join(&entry.files[0].file), options).unwrap();
             let own = engine.models.langs();
             for code in codes {
-                assert!(
-                    engine.languages.iter().any(|(known, _)| known == code),
-                    "{}: {code} is not in {own:?}",
-                    entry.id
-                );
-                if let Some(detector) = &engine.detector {
-                    let base = |tag: &str| tag.split(['-', '_']).next().unwrap().to_lowercase();
-                    let (_, own) = engine
-                        .languages
-                        .iter()
-                        .find(|(known, _)| known == code)
-                        .unwrap();
-                    assert!(
-                        detector
-                            .languages()
-                            .iter()
-                            .any(|heard| base(heard) == base(own)),
-                        "{}: the language detector does not know {own}",
-                        entry.id
-                    );
+                let Some((_, tag)) = engine.languages.iter().find(|(known, _)| known == code)
+                else {
+                    problems.push(format!("{}: {code} is not in {own:?}", entry.id));
+                    continue;
+                };
+                let base = |tag: &str| tag.split(['-', '_']).next().unwrap().to_lowercase();
+                if engine.detector.as_ref().is_some_and(|detector| {
+                    let heard = detector.languages();
+                    !heard.iter().any(|heard| base(heard) == base(tag))
+                }) {
+                    problems.push(format!("{}: the detector does not know {tag}", entry.id));
                 }
             }
             println!("{} {own:?}", entry.id);
         }
+        assert!(problems.is_empty(), "{problems:#?}");
     }
 }
