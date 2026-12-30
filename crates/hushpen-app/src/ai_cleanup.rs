@@ -656,9 +656,9 @@ pub struct HostCleaner {
 
 /// Whether `spec` loads Kirinki Edit, which only corrects plain English.
 fn corrects_only(spec: &LlmSpec) -> bool {
-    spec.path.file_name().is_some_and(|name| {
-        name.to_string_lossy() == llm_file(LLM_EDIT)
-    })
+    spec.path
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy() == llm_file(LLM_EDIT))
 }
 
 /// The name the worker reports for the model of `spec`: its file without the extension.
@@ -734,12 +734,7 @@ impl RoutedCleaner {
             spec: LlmSpec {
                 // Older hosts still take their GPU setting from the client.
                 gpu: true,
-                ..LlmSpec::new(
-                    storage
-                        .data
-                        .llm_models_dir()
-                        .join(llm_file(&entry.id)),
-                )
+                ..LlmSpec::new(storage.data.llm_models_dir().join(llm_file(&entry.id)))
             },
             profile,
             language: String::new(),
@@ -1592,7 +1587,12 @@ mod tests {
         tuned.prompt = "Clean the dictation my way.".into();
         let (client, cleaner) = idle_cleaner("Qwen3.5-2B-Q4_K_M.gguf", tuned.clone());
         let keep = ["Zorvath".to_owned()];
-        let system = job_system(cleanup_job(&cleaner.spec, &cleaner.profile, "um hi Zorvath", &keep));
+        let system = job_system(cleanup_job(
+            &cleaner.spec,
+            &cleaner.profile,
+            "um hi Zorvath",
+            &keep,
+        ));
         client.shutdown();
         let shown = cleanup_prompt(Target::Local(PromptFamily::Qwen35), &tuned, &keep);
         assert_eq!(system, shown.system());

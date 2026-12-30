@@ -55,9 +55,6 @@ const CUES: [&str; 8] = [
     "scratch that",
     "rather",
 ];
-/// Words that carry nothing, so they may go together with a cue.
-const FILLERS: [&str; 7] = ["um", "uh", "er", "like", "you", "know", "so"];
-
 const DELETE: usize = 0;
 /// The label of a word the model did not see.
 const KEEP: usize = 1;
@@ -195,9 +192,8 @@ fn choose(scores: &[f32]) -> usize {
     }
 }
 
-/// A correction replaces what comes before its cue. The model sometimes deletes the cue and the
-/// new words instead, which keeps the value the speaker took back ("by Friday, no wait,
-/// Thursday"). A deleted run that starts at a cue and takes other words with it stays as spoken.
+/// Accept a deletion only when the transcript explains it. The model sometimes drops
+/// the corrected date after "no wait", a negation, or the subject of a sentence.
 fn keep_lost_corrections(words: &[&str], labels: &mut [usize]) {
     let plain: Vec<String> = words
         .iter()
@@ -210,28 +206,26 @@ fn keep_lost_corrections(words: &[&str], labels: &mut [usize]) {
             start += 1;
             continue;
         }
-        let mut run = &plain[start..end];
-        while let [first, rest @ ..] = run {
-            if !matches!(first.as_str(), "um" | "uh" | "er") {
-                break;
-            }
-            run = rest;
-        }
+        let run = &plain[start..end];
         let said = run.join(" ");
-        let lost = CUES.iter().any(|cue| {
-            said.strip_prefix(cue)
-                .and_then(|rest| rest.strip_prefix(' '))
-                .is_some_and(|rest| {
-                    rest.split(' ').any(|word| {
-                        !FILLERS.contains(&word)
-                            && !CUES
-                                .iter()
-                                .any(|cue| cue.split(' ').any(|part| part == word))
+        let repeated = plain[..start].ends_with(run) || plain[end..].starts_with(run);
+        // A correction needs a replacement outside the deletion. Never discard a
+        // whole clause just because its final word sounds like a correction cue.
+        let repair = end < plain.len()
+            && CUES.iter().any(|cue| {
+                said == *cue
+                    || said.strip_suffix(cue).is_some_and(|before| {
+                        before.ends_with(' ')
+                            && before.split_whitespace().count() == 1
+                            && !matches!(before.trim(), "not" | "never" | "no")
                     })
-                })
-        });
-        if lost {
-            labels[start..end].fill(KEEP);
+            });
+        if !repeated && !repair && said != "you know" {
+            for (label, word) in labels[start..end].iter_mut().zip(run) {
+                if !matches!(word.as_str(), "um" | "uh" | "er") {
+                    *label = KEEP;
+                }
+            }
         }
         start = end;
     }
@@ -443,6 +437,15 @@ mod tests {
         assert_eq!(run("on Tuesday no wait Wednesday", 1..4), "on Wednesday");
         assert_eq!(run("go uh no wait home", 1..4), "go home");
         assert_eq!(run("I mean we go", 0..2), "we go");
+        assert_eq!(
+            run("we should uh probably ask", 0..3),
+            "we should probably ask"
+        );
+        assert_eq!(run("do not send", 1..2), "do not send");
+        assert_eq!(run("ask the the team", 1..2), "ask the team");
+        assert_eq!(run("you can go", 0..1), "you can go");
+        assert_eq!(run("I know", 1..2), "I know");
+        assert_eq!(run("by Friday no wait", 1..4), "by Friday no wait");
     }
 
     #[test]

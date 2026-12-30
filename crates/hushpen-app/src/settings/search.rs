@@ -513,7 +513,14 @@ pub static ROWS: &[RowMeta] = &[
         Cleanup,
         "cleanup.aiModel",
         "AI model",
-        &["llm", "download", "kirinki", "qwen", "s1-mini", "superwhisper"],
+        &[
+            "llm",
+            "download",
+            "kirinki",
+            "qwen",
+            "s1-mini",
+            "superwhisper",
+        ],
     ),
     RowMeta::new(
         EndpointPreset,

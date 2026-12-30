@@ -11,9 +11,7 @@ use crate::ai_cleanup;
 use crate::hook;
 use crate::mic::{self, CaptureState};
 use gpui_kit::Context;
-use hushpen_core::catalog::{
-    LLM_EDIT, LLM_GENERAL, Languages, SPEECH_UNIFIED, llm_file,
-};
+use hushpen_core::catalog::{LLM_EDIT, LLM_GENERAL, Languages, SPEECH_UNIFIED, llm_file};
 use hushpen_core::dictation::{AppEvent, Cue, Mode, RowStatus, State};
 use hushpen_core::error::{CAPTURE_FAILED, ENGINE_CRASHED, ENGINE_NO_SPEECH, LLM_UNAVAILABLE};
 use hushpen_core::llm_prompt::{Profile, PromptFamily};
@@ -97,7 +95,11 @@ impl Controller {
         };
         if entry.id == LLM_EDIT {
             // Instructions go to the generative model, here or on the device that comes first.
-            let general = self.storage.data.llm_models_dir().join(llm_file(LLM_GENERAL));
+            let general = self
+                .storage
+                .data
+                .llm_models_dir()
+                .join(llm_file(LLM_GENERAL));
             return hushpen_store::model_files::is_verified(&general)
                 || crate::llm_host::local_is_fallback(&self.storage.settings.values());
         }
@@ -184,7 +186,10 @@ impl Controller {
         let mut cleaner = self.cleanup_cleaner(app.map(|draft| draft.target.label.as_str()));
         if let Some(cleaner) = &mut cleaner {
             let heard = lock(&found).language.clone();
-            let model = self.runs.get(&session).and_then(|run| run.pending.model_id.as_deref());
+            let model = self
+                .runs
+                .get(&session)
+                .and_then(|run| run.pending.model_id.as_deref());
             let model = model.unwrap_or_default();
             cleaner.set_language(&text_language(heard, &self.language(), model));
         }
@@ -339,7 +344,9 @@ impl Controller {
             return None;
         }
         // Kirinki Edit waits for the whole text: only then is its language known.
-        let cleaner = self.cleanup_cleaner(None).filter(|cleaner| cleaner.eager())?;
+        let cleaner = self
+            .cleanup_cleaner(None)
+            .filter(|cleaner| cleaner.eager())?;
         let rules = self.rules();
         let entries = self.dictionary();
         let (base, endpoint) = (self.ai_timeout(), self.ai_uses_endpoint());
