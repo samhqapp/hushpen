@@ -336,7 +336,6 @@ impl LocalCleanup {
             timing.load_ms = millis(began);
         }
         if watch.cancelled() || !matches!(loaded, Some(Ok(_))) {
-            self.client.abort_load();
             self.client.unload();
             // The load may still be queued, before the worker publishes Loading.
             if loaded.is_none() && watch.cancelled() {
