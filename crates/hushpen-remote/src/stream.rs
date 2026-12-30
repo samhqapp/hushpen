@@ -158,7 +158,15 @@ impl RemoteControl {
 
     pub fn shutdown(&self) -> io::Result<()> {
         self.cancelled.store(true, Ordering::Release);
-        self.socket.shutdown(Shutdown::Both)
+        shut_down(&self.socket)
+    }
+}
+
+/// A connection that already ended counts as shut down: a reader that sees the flag first can close it before this call.
+fn shut_down(socket: &TcpStream) -> io::Result<()> {
+    match socket.shutdown(Shutdown::Both) {
+        Err(error) if error.kind() == io::ErrorKind::NotConnected => Ok(()),
+        result => result,
     }
 }
 
@@ -520,7 +528,7 @@ impl RemoteReader {
 
     pub fn shutdown(&self) -> io::Result<()> {
         self.cancelled.store(true, Ordering::Release);
-        self.socket.shutdown(Shutdown::Both)
+        shut_down(&self.socket)
     }
 
     fn read_packet(&mut self) -> io::Result<bool> {
@@ -585,7 +593,7 @@ impl Read for RemoteReader {
 impl RemoteWriter {
     pub fn shutdown(&self) -> io::Result<()> {
         self.cancelled.store(true, Ordering::Release);
-        self.socket.shutdown(Shutdown::Both)
+        shut_down(&self.socket)
     }
 
     fn write_packet(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -1376,6 +1384,15 @@ mod tests {
             problem.kind(),
             io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
         ));
+    }
+
+    #[test]
+    fn shutting_down_an_ended_connection_is_no_error() {
+        let (client, server) = connected();
+        let control = client.control();
+        server.shutdown().unwrap();
+        control.shutdown().unwrap();
+        control.shutdown().unwrap();
     }
 
     #[test]
