@@ -63,6 +63,8 @@ pub struct Shell {
     flow_bar: Option<Entity<FlowBar>>,
     dictionary: Option<Entity<Dictionary>>,
     notes: Option<Entity<Notes>>,
+    /// The open meeting came from History, so closing it goes back there.
+    meeting_from_history: bool,
     history: Option<Entity<History>>,
     files: Option<Entity<Files>>,
     voices: Option<Entity<VoiceLibrary>>,
@@ -79,6 +81,7 @@ pub struct Shell {
     /// The scroll position of the content pane. The History list reads it to draw only the
     /// rows near the screen and to see when its end shows.
     content_scroll: ScrollHandle,
+    edge_pull: motion::EdgePull,
     /// The palette of the last frame, for the test hook and for tests.
     rendered: theme::Appearance,
     /// Where the picked view is saved. Without it nothing is saved.
@@ -108,6 +111,7 @@ impl Shell {
             flow_bar: None,
             dictionary: None,
             notes: None,
+            meeting_from_history: false,
             history: None,
             files: None,
             voices: None,
@@ -119,6 +123,7 @@ impl Shell {
             onboarding: None,
             onboarding_shown: false,
             content_scroll: ScrollHandle::new(),
+            edge_pull: motion::EdgePull::default(),
             rendered: theme::Appearance::Dark,
             storage: None,
         };
@@ -148,7 +153,9 @@ impl Shell {
         let saved = storage
             .settings
             .get(LAST_VIEW)
-            .and_then(|value| value.as_str().and_then(View::from_key));
+            .and_then(|value| value.as_str().and_then(View::from_key))
+            // Notes has no list to show and no open meeting after a start.
+            .filter(|view| *view != View::Notes);
         if let Some(view) = saved {
             self.select(view, cx);
         }
@@ -224,9 +231,22 @@ impl Shell {
         cx.notify();
     }
 
-    /// Shows the voice notes and the meetings in the Notes view and repaints when they change.
+    /// Shows a meeting opened from History and repaints when it changes. Closing or deleting it
+    /// returns to History, never to the hidden list of notes.
     pub fn attach_notes(&mut self, notes: Entity<Notes>, cx: &mut Context<Self>) {
-        cx.observe(&notes, |_, _, cx| cx.notify()).detach();
+        cx.observe(&notes, |shell, notes, cx| {
+            if shell.meeting_from_history && notes.read(cx).open().is_none() {
+                shell.meeting_from_history = false;
+                if shell.return_to == View::Notes {
+                    shell.return_to = View::History;
+                }
+                if shell.active == View::Notes {
+                    shell.select(View::History, cx);
+                }
+            }
+            cx.notify();
+        })
+        .detach();
         cx.subscribe(&notes, |shell, _, _: &notes::OpenModels, cx| {
             shell.select(View::Models, cx)
         })
@@ -245,9 +265,17 @@ impl Shell {
                 HistoryRequest::ReadAloud(text) => shell.read_again(text, cx),
                 HistoryRequest::OpenMeeting(id) => {
                     if let Some(notes) = shell.notes.clone() {
-                        shell.select(View::Notes, cx);
-                        let id = id.clone();
-                        cx.defer(move |cx| Notes::from_history(&notes, &id, cx));
+                        let (id, shell) = (id.clone(), cx.entity());
+                        cx.defer(move |cx| {
+                            Notes::from_history(&notes, &id, cx);
+                            // A meeting that is gone leaves History on screen.
+                            if notes.read(cx).open().is_some() {
+                                shell.update(cx, |shell, cx| {
+                                    shell.meeting_from_history = true;
+                                    shell.select(View::Notes, cx);
+                                });
+                            }
+                        });
                     }
                 }
             },
@@ -457,6 +485,7 @@ impl Shell {
             }
             let left = std::mem::replace(&mut self.active, view);
             self.content_scroll.set_offset(Point::default());
+            self.edge_pull = motion::EdgePull::default();
             if let Some(history) = &self.history {
                 history.update(cx, |history, _| {
                     history.set_on_screen(view == View::History)
@@ -695,8 +724,10 @@ impl Shell {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        // The Transcribe and Read aloud tabs are part of Home.
-        let active = view == self.active || (view == View::Home && self.active == View::Manual);
+        // The Transcribe and Read aloud tabs are part of Home, an open meeting of History.
+        let active = view == self.active
+            || (view == View::Home && self.active == View::Manual)
+            || (view == View::History && self.active == View::Notes);
         nav_row(
             hook::id("sidebar", view.key()),
             view.title(),
@@ -1089,9 +1120,11 @@ impl Shell {
         shell: &Entity<Shell>,
         palette: Palette,
         arrival: f32,
+        pull: f32,
         cx: &mut App,
     ) -> impl IntoElement {
         let view = self.active;
+        let target = shell.downgrade();
         let quick = self
             .settings
             .as_ref()
@@ -1225,8 +1258,28 @@ impl Shell {
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.content_scroll)
+                    .on_scroll_wheel(move |event, _, cx| {
+                        let gpui_kit::ScrollDelta::Pixels(delta) = event.delta else {
+                            return;
+                        };
+                        if !motion::animates(cx) || delta.y.abs() <= delta.x.abs() {
+                            return;
+                        }
+                        let _ = target.update(cx, |shell, cx| {
+                            let scroll = &shell.content_scroll;
+                            if shell.edge_pull.pull(
+                                delta.y.into(),
+                                scroll.offset().y.into(),
+                                scroll.max_offset().y.into(),
+                                cx.background_executor().now(),
+                            ) {
+                                cx.notify();
+                            }
+                        });
+                    })
                     .child(motion::arrive(
                         div()
+                            .top(px(pull))
                             .w_full()
                             .px(px(space::XXL))
                             .pt(px(space::XS))
@@ -1429,11 +1482,12 @@ impl Render for Shell {
                     window,
                     cx,
                 );
+                let pull = self.edge_pull.frame(window, cx);
                 let (sidebar, content) = ui::covered(sheet.is_some(), || {
                     let sidebar = self.sidebar(palette, swap, cx).into_any_element();
                     (
                         sidebar,
-                        self.content(&shell, palette, arrival, cx)
+                        self.content(&shell, palette, arrival, pull, cx)
                             .into_any_element(),
                     )
                 });
@@ -1656,6 +1710,19 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_last_view_saved_on_notes_opens_home(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let storage = storage_at(&folder.path().join("data"));
+        storage
+            .settings
+            .set_internal(LAST_VIEW, json!("notes"))
+            .unwrap();
+        let (_, shell) = open(cx);
+        attach_storage(cx, &shell, storage);
+        assert_eq!(shell.read_with(cx, |shell, _| shell.active()), View::Home);
+    }
+
+    #[gpui_kit::test]
     fn every_view_can_be_saved_as_the_last_view(cx: &mut TestAppContext) {
         let folder = tempfile::tempdir().unwrap();
         let (_, shell) = open(cx);
@@ -1678,10 +1745,10 @@ mod tests {
             !present(cx, handle, "sidebar.files"),
             "Manual is a Home tab"
         );
+        assert!(!present(cx, handle, "sidebar.notes"), "Notes has no row");
         for (view, id) in View::SIDEBAR.into_iter().zip([
             "sidebar.home",
             "sidebar.history",
-            "sidebar.notes",
             "sidebar.dictionary",
             "sidebar.models",
             "sidebar.devices",
@@ -1807,11 +1874,11 @@ mod tests {
         assert_eq!(active(cx), View::History);
         press(cx, handle, "tab");
         assert!(
-            focused(cx, handle, "sidebar.notes"),
+            focused(cx, handle, "sidebar.dictionary"),
             "Tab also moves between items"
         );
         press(cx, handle, "space");
-        assert_eq!(active(cx), View::Notes);
+        assert_eq!(active(cx), View::Dictionary);
         press(cx, handle, "end");
         assert!(focused(cx, handle, "sidebar.settings"));
         press(cx, handle, "down");
@@ -1826,7 +1893,11 @@ mod tests {
         press(cx, handle, "enter");
         assert_eq!(active(cx), View::About);
         press(cx, handle, "escape");
-        assert_eq!(active(cx), View::Notes, "Esc returns to before Settings");
+        assert_eq!(
+            active(cx),
+            View::Dictionary,
+            "Esc returns to before Settings"
+        );
         assert!(focused(cx, handle, "sidebar.settings"));
         press(cx, handle, "home");
         assert!(focused(cx, handle, "sidebar.home"));

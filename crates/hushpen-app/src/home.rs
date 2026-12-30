@@ -362,7 +362,7 @@ impl Home {
                 "Speed",
                 ((wpm * f64::from(count)).round() as i64).to_string(),
                 "words/min".to_owned(),
-                format!("{:.1}x as fast as typing", wpm / TYPING_WPM),
+                format!("{:.1}x typing speed", wpm / TYPING_WPM),
             ),
             (
                 "streak",
@@ -398,8 +398,8 @@ impl Home {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .gap(px(space::XS))
-                            .p(px(space::MD))
+                            .gap(px(space::SM))
+                            .p(px(space::LG))
                             .bg(palette.group)
                             .rounded(px(radius::GROUP))
                             .border(theme::hairline())
@@ -517,9 +517,9 @@ impl Home {
             .aria_label("Words per day")
             .flex()
             .flex_col()
-            .gap(px(space::SM))
+            .gap(px(space::MD))
             .w_full()
-            .p(px(space::MD))
+            .p(px(space::LG))
             .bg(palette.group)
             .rounded(px(radius::GROUP))
             .border(theme::hairline())

@@ -75,19 +75,21 @@ final class AppUITests: XCTestCase {
         tile.tap()
     }
 
-    func testSyncIsReachableFromSettingsSearch() {
+    func testPairedComputerOffersNoSync() {
         open()
         XCTAssertTrue(element("home.words").waitForExistence(timeout: 30))
         phone.tab("Settings").tap()
         let search = phone.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 10))
         search.tap()
-        search.typeText("sync")
+        search.typeText("pairing")
         element("settings.computer").tap()
-        let action = phone.buttons.matching(NSPredicate(format: "label IN %@", ["Start New Sync", "Show Sync Code"])).firstMatch
-        XCTAssertTrue(action.waitForExistence(timeout: 10))
-        XCTAssertFalse(phone.buttons["Hide Sync Code"].exists)
-        attach("Encrypted Sync")
+        XCTAssertTrue(phone.navigationBars["Paired Computer"].waitForExistence(timeout: 10))
+        XCTAssertTrue(element("computer.pair").waitForExistence(timeout: 10))
+        let sync = NSPredicate(format: "label CONTAINS[c] %@", "sync")
+        XCTAssertEqual(phone.buttons.matching(sync).count, 0)
+        XCTAssertEqual(phone.staticTexts.matching(sync).count, 0)
+        attach("Paired Computer")
     }
 
     func testStorageListsWhatThePhoneKeeps() {

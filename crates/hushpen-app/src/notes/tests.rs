@@ -296,6 +296,12 @@ fn a_history_link_opens_the_same_meeting_in_notes(cx: &mut TestAppContext) {
         page.notes.read_with(cx, |notes, _| notes.open_id()),
         Some(id)
     );
+    page.click(cx, "notes.back");
+    assert_eq!(
+        page.shell.read_with(cx, |shell, _| shell.active()),
+        View::History,
+        "Back never shows the list of notes"
+    );
 }
 
 #[gpui_kit::test]

@@ -288,14 +288,19 @@ class ScreenSmokeTest {
         }
     }
 
-    @Test fun syncIsReachableFromSettingsSearch() {
+    @Test fun settingsSearchFindsNoSync() {
         tab("Settings").performClick()
         search().performTextInput("sync")
+        gone("Keep History")
+        gone("Remote Devices")
+    }
+
+    @Test fun remoteDevicesOffersNoSync() {
+        tab("Settings").performClick()
+        search().performTextInput("computer")
         row("Remote Devices").performClick()
-        compose.waitUntil(10_000) {
-            compose.onAllNodes(hasText("Start New Sync") or hasText("Show Sync Code")).fetchSemanticsNodes().isNotEmpty()
-        }
-        compose.onAllNodesWithText("Hide Sync Code").assertCountEquals(0)
+        shows("Use a Computer")
+        compose.onAllNodesWithText("sync", substring = true, ignoreCase = true).assertCountEquals(0)
     }
 
     @Test fun theSearchFindsRowsOfOtherPagesAndTheyWorkThere() {
