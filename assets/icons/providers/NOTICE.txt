@@ -1,0 +1,7 @@
+Cohere, NVIDIA, OpenAI and Qwen marks from Lobe Icons (MIT, see LICENSE.txt)
+https://github.com/lobehub/lobe-icons/tree/c71762f85b4eb965f369de91a1063cd5cebbd623/packages/static-svg/icons
+
+Telegram mark from Simple Icons (CC0)
+https://github.com/simple-icons/simple-icons/blob/bdb4f106a53f2468024038146b41b590200caa87/icons/telegram.svg
+
+Trademarks belong to their respective owners.

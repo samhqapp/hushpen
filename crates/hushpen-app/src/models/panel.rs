@@ -14,7 +14,7 @@ use gpui_kit::{
     AnyElement, App, Background, Bounds, Context, Entity, FocusHandle, Font, FontWeight,
     InteractiveElement, IntoElement, ParentElement, Pixels, Rgba, Role, SharedString,
     StatefulInteractiveElement, Styled, TextAlign, TextRun, Window, canvas, div, fill, font,
-    linear_color_stop, linear_gradient, point, px,
+    linear_color_stop, linear_gradient, point, px, svg,
 };
 use hushpen_core::catalog::{Languages, ModelKind};
 use hushpen_core::remote::THIS_COMPUTER;
@@ -150,8 +150,8 @@ pub fn render(
             .unwrap_or_else(|| models.effective());
         let cleanup = remote.is_none().then(|| models.active_cleanup()).flatten();
         let query = models.query().to_owned();
-        // Every row stays in its kind's section in catalog order, whatever its state, so a
-        // download, a delete or a new default never moves a row.
+        // Every row stays in its kind's section, the models on the device first. Both halves
+        // keep the order of the library, so only a finished download or a delete moves a row.
         let mut sections: Vec<(ModelKind, Vec<RowView>)> = ModelKind::ALL
             .into_iter()
             .map(|kind| (kind, Vec::new()))
@@ -171,6 +171,9 @@ pub fn render(
             }
         }
         sections.retain(|(_, views)| !views.is_empty());
+        for (_, views) in &mut sections {
+            installed_first(views, |view| (view.state, view.updating));
+        }
         (
             sections,
             models
@@ -188,16 +191,6 @@ pub fn render(
     // In use comes first, so it stays in one place for every pick of the device menu.
     if query.is_empty() {
         page = page.child(super::in_use::Disclosure(palette, models.clone()));
-        if server.is_none()
-            && let Some(settings) = settings
-        {
-            page = page.children(crate::settings::model_controls(
-                settings,
-                crate::views::View::Models,
-                models.read(cx).shows_local_memory_controls(),
-                cx,
-            ));
-        }
     }
     if let Some((name, phase)) = &server {
         page = page.children(server_notice(palette, models, name, phase));
@@ -238,7 +231,37 @@ pub fn render(
                 )),
         );
     }
+    // The models come first; how long they stay loaded is set once, so it sits below them.
+    if query.is_empty()
+        && server.is_none()
+        && let Some(settings) = settings
+    {
+        page = page.children(crate::settings::model_controls(
+            settings,
+            crate::views::View::Models,
+            models.read(cx).shows_local_memory_controls(),
+            cx,
+        ));
+    }
     page
+}
+
+/// Whether the device has the model's files. An update keeps the earlier files until it ends,
+/// and a damaged file is still there to delete.
+fn installed(state: ModelState, updating: bool) -> bool {
+    match state {
+        ModelState::Ready | ModelState::Verifying | ModelState::Failed => true,
+        ModelState::Downloading { .. } => updating,
+        ModelState::NotDownloaded => false,
+    }
+}
+
+/// Moves the installed models to the front. The sort is stable, so each half keeps its order.
+fn installed_first<T>(rows: &mut [T], state: impl Fn(&T) -> (ModelState, bool)) {
+    rows.sort_by_key(|row| {
+        let (state, updating) = state(row);
+        !installed(state, updating)
+    });
 }
 
 /// The pop-up before the search that picks whose models the list shows: This Mac, a paired
@@ -758,9 +781,24 @@ pub(super) fn badge_place(top: f32, cap: f32, ascent: f32, descent: f32, scale: 
     )
 }
 
-/// The name, its badge, and the state word over the description; then, lightest to heaviest,
-/// the meters, the size, and the icon buttons. Every column has a fixed width and the buttons
-/// have fixed slots, so no state change moves a column, in this row or any other.
+/// The provider icon of a row in the Models view, and the space above and below its two lines.
+const PROVIDER_ICON: f32 = 18.0;
+const ROW_SPACE: f32 = space::SM + space::XXS;
+
+/// The one-color icon of the company behind the model. The name beside it says the same, so it
+/// has no label of its own.
+fn provider_icon(palette: Palette, name: &str) -> impl IntoElement + use<> {
+    svg()
+        .path(crate::assets::model_icon(name))
+        .size(px(PROVIDER_ICON))
+        .flex_none()
+        .text_color(palette.label)
+}
+
+/// The provider's icon in the Models view; the name, its badge, and the state word over the
+/// description; then, lightest to heaviest, the meters, the size, and the icon buttons. Every
+/// column has a fixed width and the buttons have fixed slots, so no state change moves a
+/// column, in this row or any other.
 fn model_row(palette: Palette, models: &Entity<Models>, view: RowView, place: Place) -> AnyElement {
     let index = view.index;
     let word =
@@ -857,10 +895,15 @@ fn model_row(palette: Palette, models: &Entity<Models>, view: RowView, place: Pl
                 .child(icon_buttons(palette, models, place, &view)),
         );
 
-    ui::row(palette)
-        .id(place.id("row", index))
+    let mut row = ui::row(palette).gap(px(space::MD));
+    // The model step of onboarding keeps its compact rows.
+    if place == Place::Models {
+        row = row
+            .py(px(ROW_SPACE))
+            .child(provider_icon(palette, &view.name));
+    }
+    row.id(place.id("row", index))
         .test_support()
-        .gap(px(space::MD))
         .child(ui::text_column().child(name_line).child(under))
         .child(controls)
         .into_any_element()
@@ -1157,7 +1200,34 @@ pub(super) fn section_names(kind: ModelKind) -> &'static [&'static str] {
 
 #[cfg(test)]
 mod tests {
-    use super::{ACCURACY, SPEED, format_size, scale};
+    use super::{ACCURACY, ModelState, SPEED, format_size, installed_first, scale};
+
+    #[test]
+    fn installed_models_come_first_and_each_half_keeps_its_order() {
+        let loading = ModelState::Downloading { done: 1, total: 4 };
+        let mut rows = [
+            ("absent a", ModelState::NotDownloaded, false),
+            ("ready b", ModelState::Ready, false),
+            ("downloading c", loading, false),
+            ("updating d", loading, true),
+            ("damaged e", ModelState::Failed, false),
+            ("absent f", ModelState::NotDownloaded, false),
+            ("checking g", ModelState::Verifying, false),
+        ];
+        let order = [
+            "ready b",
+            "updating d",
+            "damaged e",
+            "checking g",
+            "absent a",
+            "downloading c",
+            "absent f",
+        ];
+        for _ in 0..2 {
+            installed_first(&mut rows, |row| (row.1, row.2));
+            assert_eq!(rows.map(|row| row.0), order);
+        }
+    }
 
     #[test]
     fn sizes_use_decimal_megabytes_then_gigabytes() {
