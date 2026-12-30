@@ -372,7 +372,9 @@ mod tests {
     fn section_ids_are_unique() {
         let ids: BTreeSet<_> = SECTIONS.iter().map(|s| s.id).collect();
         assert_eq!(ids.len(), SECTIONS.len());
-        assert_eq!(SECTIONS.len(), 31);
+        assert_eq!(SECTIONS.len(), 33);
+        assert!(ids.contains("tinyasr"));
+        assert!(ids.contains("kirinki-edit"));
         assert!(ids.contains("g2p-model"));
         assert!(ids.contains("permissionflow"));
     }
