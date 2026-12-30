@@ -73,6 +73,9 @@ fn load_with_detector(
     {
         return Ok(Box::new(crate::unified::Unified::load(model, options)?));
     }
+    if crate::tiny_asr::is_tiny_asr(model) {
+        return Ok(Box::new(crate::tiny_asr::TinyAsr::load(model, options)?));
+    }
     if crate::cohere::is_cohere(model) {
         return Ok(Box::new(crate::cohere::Cohere::load(model, options)?));
     }

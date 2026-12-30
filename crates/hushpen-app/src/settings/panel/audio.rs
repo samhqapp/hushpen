@@ -105,7 +105,7 @@ pub fn mute_output(page: &Page, cx: &mut App) -> AnyElement {
     let detail = if available {
         "Restores the output when you finish or cancel."
     } else {
-        "Not available: install wpctl or pactl to control the output."
+        "Install wpctl or pactl for this preference to take effect."
     };
     let on = page
         .settings

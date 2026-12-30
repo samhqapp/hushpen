@@ -15,7 +15,8 @@ fn notices() -> String {
     fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
 }
 
-const SECTIONS: [(&str, &str); 25] = [
+const SECTIONS: [(&str, &str); 28] = [
+    ("provider-icons", "Model provider icons"),
     (
         "speaker-labels",
         "Speaker labels of the iPhone and iPad app",
@@ -36,8 +37,10 @@ const SECTIONS: [(&str, &str); 25] = [
     ("whisper-models", "Whisper models"),
     ("parakeet-model", "Parakeet speech model"),
     ("nemotron-unified", "Nemotron Labs Unified speech model"),
+    ("tinyasr", "TinyASR speech models"),
     ("silero-vad", "Silero VAD"),
     ("llm-models", "LLM models"),
+    ("kirinki-edit", "Kirinki Edit 14M"),
     ("kokoro-model", "Kokoro voice model"),
     ("phonon-model", "Phonon voice model"),
     ("neutts", "NeuTTS"),

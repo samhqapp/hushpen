@@ -78,7 +78,7 @@ pub fn render(models: &Entity<Models>, window: &mut Window, cx: &mut App) -> Opt
         palette,
         "languages",
         "Languages",
-        languages_text(row.entry.languages).to_owned(),
+        languages_text(row.entry.languages),
     )];
     // No benchmark page rates the speaker model or a part of a voice model, so their sheets claim
     // no rating.

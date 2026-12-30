@@ -4,6 +4,7 @@
 //! sentence, prints the result, and exits; it opens no data folder and no socket.
 
 use crate::backend::{Backend, CancelFlag, JobKind, JobSpec, LoadSpec, Session, SessionEnd};
+use crate::kirinki::{self, Editor};
 use crate::llama::LlamaRuntime;
 use crate::server::{ServerConfig, serve};
 use hushpen_core::llm_prompt::{CLEANUP_SYSTEM, PromptFamily};
@@ -12,6 +13,7 @@ use hushpen_core::threads::auto_threads;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Instant;
 
 /// The sentence of the smoke run: fillers, a repeat, and a spoken self-correction.
 pub const SMOKE_SENTENCE: &str = "um so I think we should uh meet on tuesday no wait wednesday at \
@@ -98,7 +100,52 @@ fn parse_args(args: &[String]) -> Result<Option<Smoke>, String> {
         })
 }
 
+/// The smoke run of Kirinki: no prompt and no cache, so only the text and the times count.
+fn run_kirinki_smoke(smoke: &Smoke) -> ExitCode {
+    let cpus = std::thread::available_parallelism().map_or(2, usize::from);
+    let threads = smoke.threads.unwrap_or_else(|| auto_threads(cpus));
+    let started = Instant::now();
+    let editor = match Editor::load(&smoke.model, threads) {
+        Ok(editor) => editor,
+        Err(problem) => {
+            eprintln!("hushpen-llm: {problem}");
+            return ExitCode::FAILURE;
+        }
+    };
+    println!("threads: {threads}");
+    println!("load_ms: {}", started.elapsed().as_millis());
+    let mut text = String::new();
+    for run in 1..=2 {
+        let started = Instant::now();
+        match editor.edit(SMOKE_SENTENCE, &CancelFlag::new()) {
+            Ok(edited) => {
+                println!("run{run}_ms: {:.1}", started.elapsed().as_secs_f64() * 1e3);
+                println!("tokens: {}", edited.tokens);
+                text = edited.text;
+            }
+            Err(problem) => {
+                eprintln!("hushpen-llm: {problem:?}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    println!("text: {text}");
+    let lower = text.to_lowercase();
+    if text.is_empty()
+        || SMOKE_FILLERS
+            .iter()
+            .any(|filler| lower.split_whitespace().any(|word| word == *filler))
+    {
+        eprintln!("hushpen-llm: the cleaned text is empty or still has fillers");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
 fn run_smoke(runtime: &LlamaRuntime, smoke: &Smoke) -> ExitCode {
+    if kirinki::is_model(&smoke.model) {
+        return run_kirinki_smoke(smoke);
+    }
     let file = smoke
         .model
         .file_name()

@@ -45,11 +45,8 @@ final class PhoneRuntime {
         notes.keepLeft(in: DictationModel.recordings)
         notes.dictating = { [dictation] in dictation.busy }
         dictation.rescue = { [notes] in notes.keep(recording: $0) }
-        dictation.kept = { [history, notes] text in
-            notes.keep(dictation: text)
-            Task { await history.refresh() }
-        }
-        // A model that came, went or was chosen changes what the keyboard's pill says, and lets waiting notes go on.
+        dictation.kept = { [history] in Task { await history.refresh() } }
+        // A model that came, went or was chosen changes what the keyboard's pill says, and lets waiting recordings go on.
         models.changed = { [dictation, notes] in
             dictation.report()
             notes.process()

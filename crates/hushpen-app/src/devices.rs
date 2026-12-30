@@ -704,12 +704,14 @@ impl Devices {
         };
         let catalog = hushpen_core::catalog::embedded();
         let entry = match kind {
-            ModelKind::Speech => catalog.chosen_speech(
-                // A server can run its own speech model, picked in Models (D-59).
-                &device
-                    .and_then(|device| device.speech_model.clone())
-                    .unwrap_or_else(|| chosen("dictation.modelId")),
-            ),
+            // A server can run its own speech model, picked in Models (D-59).
+            ModelKind::Speech => match device.and_then(|device| device.speech_model.as_deref()) {
+                Some(picked) => catalog.chosen_speech(picked),
+                None => hushpen_engine::speech_choice(
+                    &chosen("dictation.modelId"),
+                    &chosen("dictation.language"),
+                ),
+            },
             ModelKind::Cleanup => catalog.chosen_llm(&chosen("cleanup.llm.modelId")),
         };
         entry.map(|entry| {

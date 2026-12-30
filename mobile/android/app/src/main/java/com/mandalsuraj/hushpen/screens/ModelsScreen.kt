@@ -1,5 +1,12 @@
 package com.mandalsuraj.hushpen.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +26,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,11 +39,13 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mandalsuraj.hushpen.DownloadState
 import com.mandalsuraj.hushpen.R
+import com.mandalsuraj.hushpen.TINY_ASR
 import com.mandalsuraj.hushpen.core.Model
 import com.mandalsuraj.hushpen.core.ModelKind
 import com.mandalsuraj.hushpen.core.ModelStatus
@@ -41,6 +53,7 @@ import com.mandalsuraj.hushpen.download.DownloadStatus
 import com.mandalsuraj.hushpen.ui.Advanced
 import com.mandalsuraj.hushpen.ui.Card
 import com.mandalsuraj.hushpen.ui.CardShape
+import com.mandalsuraj.hushpen.ui.Chevron
 import com.mandalsuraj.hushpen.ui.FocusFill
 import com.mandalsuraj.hushpen.ui.GlassButton
 import com.mandalsuraj.hushpen.ui.GlyphButton
@@ -78,6 +91,8 @@ fun ModelsScreen(model: ModelsViewModel, settings: SettingsViewModel, beforeDown
     val order = remember(speech.map { it.id }) {
         speech.sortedWith(compareByDescending<Model> { it.status == ModelStatus.READY && it.id == selected }.thenByDescending { it.status == ModelStatus.READY }.thenByDescending { it.recommended }).map { it.id }
     }
+    val folded = remember(speech.map { it.id }) { foldedPacks(speech, selected).map { it.id }.toSet() }
+    val (packs, listed) = speech.partition { it.id in folded }
     val stored = catalog.filter { it.kind != ModelKind.SYSTEM_CLEANUP && it.status != ModelStatus.MISSING && it.id != download.modelId }
 
     ListScreen("Models", onBack, actions = { GlassButton(R.drawable.f7_arrow_clockwise, "Refresh") { model.refresh() } }) {
@@ -86,19 +101,40 @@ fun ModelsScreen(model: ModelsViewModel, settings: SettingsViewModel, beforeDown
         Column(Modifier.padding(start = side, end = side, bottom = GroupGap), Arrangement.spacedBy(8.dp)) {
             Header("Speech to text")
             if (speech.isEmpty()) IosSpinner(LocalIos.current.secondary, Modifier.padding(24.dp).size(20.dp).align(Alignment.CenterHorizontally))
-            speech.sortedBy { order.indexOf(it.id) }.forEach { ModelCard(it, selected, download, status, model, beforeDownload) }
+            listed.sortedBy { order.indexOf(it.id) }.forEach { ModelCard(it, selected, download, status, model, beforeDownload) }
+            if (packs.isNotEmpty()) Packs { packs.forEach { ModelCard(it, selected, download, status, model, beforeDownload) } }
             Note(if (status.busy) DOWNLOAD_NOTE else "Tap a downloaded model to use it for the keyboard.")
             if (others.isNotEmpty()) {
                 Header("Text cleanup", Modifier.padding(top = 14.dp))
                 CleanupSwitch(cleanup) { settings.setCleanup(it) }
                 others.forEach { if (it.kind == ModelKind.SYSTEM_CLEANUP) SystemCard(it, cleanup, available) else ModelCard(it, selectedCleanup, download, status, model, beforeDownload) }
                 Note("While Hushpen is on screen, it uses Android's built-in model if this $device has one. In other apps, it uses the downloaded cleanup model you chose.")
-                Note("Edit by Voice needs one of these: a cleanup model other than S1-mini, a paired computer, an online model, or Android's built-in model while Hushpen is on screen.")
+                Note("Edit by Voice needs one of these: a cleanup model other than Kirinki Edit or S1-mini, a paired computer, an online model, or Android's built-in model while Hushpen is on screen.")
             }
         }
         if (stored.isNotEmpty()) ListGroup(Advanced, collapsed = true) {
             stored.forEach { entry -> danger("Delete ${entry.name}", "Delete ${entry.name}?", "This frees ${sizeLabel(entry.bytes)}. You can download it again.", "Delete") { model.delete(entry.id) } }
         }
+    }
+}
+
+/** The TinyASR packs for languages the person has not asked for: not downloaded, not in use, and not recommended. */
+internal fun foldedPacks(speech: List<Model>, selected: String) =
+    speech.filter { it.id.startsWith(TINY_ASR) && it.status == ModelStatus.MISSING && !it.recommended && it.id != selected }
+
+/** There is a TinyASR pack for each group of languages. One row opens the [cards] of all that are left. */
+@Composable
+private fun Packs(cards: @Composable () -> Unit) = Column {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val turn by animateFloatAsState(if (open) 90f else 0f, tween(180), label = "packs")
+    Card(Modifier.testTag("models.packs").semantics { stateDescription = if (open) "Expanded" else "Collapsed" }, onClick = { open = !open }) {
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Text("TinyASR for Other Languages", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Chevron(turn)
+        }
+    }
+    AnimatedVisibility(open, enter = expandVertically(tween(180), Alignment.Top) + fadeIn(tween(180)), exit = shrinkVertically(tween(180), Alignment.Top) + fadeOut(tween(180))) {
+        Column(Modifier.padding(top = 8.dp), Arrangement.spacedBy(8.dp)) { cards() }
     }
 }
 

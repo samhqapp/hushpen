@@ -33,9 +33,13 @@ Local models process speech on your device. A paired computer or an external ser
 
 Macs with Apple silicon can use Metal. Windows x64 needs an AVX2 processor and runs speech models on the CPU in 2.7.2. Linux x64 tests the CPU and Vulkan graphics card and uses the faster one. See the [model guide](https://hushpen.samhq.app/speech-to-text#models).
 
-Models download from Hugging Face only when you ask. Each line gives the download size, memory after loading, words right out of 100 on 36 English clips, and the time to transcribe 1 minute of speech. Measured on an Apple M4 Pro Mac.
+Models download from Hugging Face only when you ask.
 
-- Cohere Transcribe 2 Nano (shown as Hushpen C Nano), 504 MB, 675 MB memory, 94.2, 0.69 s, default, 14 languages
+The default for new installations is Telegram TinyASR English: a 33 MB download for English, Russian and Ukrainian, with about 100 MB of memory according to its authors. 35 other TinyASR packs of 30 to 40 MB add more than 60 languages. TinyASR is not in the Hushpen tests below. See the [scores published by other teams](https://hushpen.samhq.app/benchmarks#other-models).
+
+Hushpen tested these models on an Apple M4 Pro Mac. Each line gives the download size, memory after loading, words right out of 100 on 36 English clips, and the time to transcribe 1 minute of speech.
+
+- Cohere Transcribe 2 Nano (shown as Hushpen C Nano), 504 MB, 675 MB memory, 94.2, 0.69 s, 14 languages
 - Parakeet TDT-CTC 110M (Hushpen P Mini), 178 MB, 310 MB memory, 93.8, 0.42 s, English only
 - Nemotron Unified (Hushpen N), 939 MB, 1.1 GB memory, 94.5, 0.80 s, English and 24 other European languages, text shows as you speak
 - Parakeet v3 (Hushpen P), 416 MB, 620 MB memory, 93.6, 0.57 s, English and 24 other European languages

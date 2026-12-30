@@ -12,6 +12,7 @@ use hushpen_store::history::Segment;
 use std::fs;
 
 mod export;
+mod home_search;
 mod import;
 mod learn;
 mod read;
@@ -19,6 +20,7 @@ mod read;
 struct Fixture {
     handle: AnyWindowHandle,
     history: Entity<History>,
+    shell: Entity<Shell>,
     rig: Rig,
 }
 
@@ -59,6 +61,7 @@ fn open(cx: &mut TestAppContext) -> Fixture {
     let view = Fixture {
         handle,
         history,
+        shell,
         rig,
     };
     frame(cx, &view);

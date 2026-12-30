@@ -79,12 +79,15 @@ class PhoneModelsTest {
             val peak = ModelRepository.withMemory(data.absolutePath, ULong.MAX_VALUE).facts(id)!!.ramPeakBytes
             assertEquals(id, capacity >= peak * 3uL, ids.contains(id))
         }
-        if (capacity >= 5_000_000_000uL) assertEquals(speech + listOf("system", "s1-mini"), ids)
+        if (capacity >= 5_000_000_000uL) assertEquals(speech + listOf("system", "kirinki-edit-14m", "s1-mini"), ids.filterNot { it.startsWith(TINY_ASR) })
         assertEquals(capacity >= 4_000_000_000uL, ids.contains("s1-mini"))
         assertFalse(ids.contains("qwen3.5-2b"))
         assertFalse(ids.contains("cohere-transcribe-2-q4_k"))
-        val recommended = models.first { it.kind == ModelKind.SPEECH && it.recommended }.id
-        assertEquals(if (ids.contains("cohere-transcribe-2-nano-q8_0")) "cohere-transcribe-2-nano-q8_0" else "parakeet-v3-q4_k", recommended)
+        fun recommended() = catalog.models().single { it.kind == ModelKind.SPEECH && it.recommended }.id
+        assertEquals("tinyasr-en", recommended())
+        catalog.setLanguages(listOf("hi-IN", "en-IN"))
+        assertTrue(recommended().startsWith(TINY_ASR))
+        assertTrue(catalog.facts(recommended())!!.languages.any { it.code == "hi" })
         assertEquals(listOf("en"), catalog.facts("tdt_ctc-110m-q8_0")!!.languages.map { it.code })
     }
 

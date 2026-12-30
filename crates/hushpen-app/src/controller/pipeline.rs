@@ -11,7 +11,7 @@ use crate::ai_cleanup;
 use crate::hook;
 use crate::mic::{self, CaptureState};
 use gpui_kit::Context;
-use hushpen_core::catalog::SPEECH_UNIFIED;
+use hushpen_core::catalog::{LLM_EDIT, LLM_GENERAL, Languages, SPEECH_UNIFIED, llm_file};
 use hushpen_core::dictation::{AppEvent, Cue, Mode, RowStatus, State};
 use hushpen_core::error::{CAPTURE_FAILED, ENGINE_CRASHED, ENGINE_NO_SPEECH, LLM_UNAVAILABLE};
 use hushpen_core::llm_prompt::{Profile, PromptFamily};
@@ -54,6 +54,20 @@ pub(super) fn model_timeout(base: Duration, text: &str) -> Duration {
     base.saturating_add(AI_TIME_PER_WORD.saturating_mul(words))
 }
 
+/// The language of a dictated text, or an empty string when nothing says which: the one the
+/// engine heard, else the fixed `setting`, else English for an English speech model.
+pub(super) fn text_language(heard: Option<String>, setting: &str, speech_model: &str) -> String {
+    heard
+        .into_iter()
+        .chain([setting.to_owned()])
+        .find(|code| !matches!(code.as_str(), "" | "auto" | "und"))
+        .or_else(|| {
+            let entry = hushpen_core::catalog::embedded().whisper(speech_model)?;
+            (entry.languages == Languages::English).then(|| "en".to_owned())
+        })
+        .unwrap_or_default()
+}
+
 impl Controller {
     /// Whether the settings ask for AI cleanup. The cleaner source picks the provider.
     pub(super) fn ai_wanted(&self) -> bool {
@@ -76,9 +90,20 @@ impl Controller {
             .get(AI_MODEL_SETTING)
             .and_then(|value| value.as_str().map(str::to_owned))
             .unwrap_or_default();
-        hushpen_core::catalog::embedded()
-            .chosen_llm(&stored)
-            .and_then(|entry| PromptFamily::from_model_name(&format!("{}.gguf", entry.id)))
+        let Some(entry) = hushpen_core::catalog::embedded().chosen_llm(&stored) else {
+            return true;
+        };
+        if entry.id == LLM_EDIT {
+            // Instructions go to the generative model, here or on the device that comes first.
+            let general = self
+                .storage
+                .data
+                .llm_models_dir()
+                .join(llm_file(LLM_GENERAL));
+            return hushpen_store::model_files::is_verified(&general)
+                || crate::llm_host::local_is_fallback(&self.storage.settings.values());
+        }
+        PromptFamily::from_model_name(&llm_file(&entry.id))
             .is_none_or(PromptFamily::follows_instructions)
     }
 
@@ -158,7 +183,16 @@ impl Controller {
             return;
         }
         let app = self.runs.get(&session).and_then(|run| run.draft.as_ref());
-        let cleaner = self.cleanup_cleaner(app.map(|draft| draft.target.label.as_str()));
+        let mut cleaner = self.cleanup_cleaner(app.map(|draft| draft.target.label.as_str()));
+        if let Some(cleaner) = &mut cleaner {
+            let heard = lock(&found).language.clone();
+            let model = self
+                .runs
+                .get(&session)
+                .and_then(|run| run.pending.model_id.as_deref());
+            let model = model.unwrap_or_default();
+            cleaner.set_language(&text_language(heard, &self.language(), model));
+        }
         let timeout = if self.ai_uses_endpoint() {
             self.ai_timeout()
         } else {
@@ -309,7 +343,10 @@ impl Controller {
         if !on || !self.ai_wanted() {
             return None;
         }
-        let cleaner = self.cleanup_cleaner(None)?;
+        // Kirinki Edit waits for the whole text: only then is its language known.
+        let cleaner = self
+            .cleanup_cleaner(None)
+            .filter(|cleaner| cleaner.eager())?;
         let rules = self.rules();
         let entries = self.dictionary();
         let (base, endpoint) = (self.ai_timeout(), self.ai_uses_endpoint());

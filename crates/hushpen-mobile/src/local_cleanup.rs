@@ -2,7 +2,7 @@ use crate::cancels::{Cancels, Watch};
 use crate::clean_pieces::clean_pieces;
 use crate::system_llm::{edit_max_tokens, edited, result, rule_text};
 use crate::{CleanupOptions, CleanupResult, MobileError, lock};
-use hushpen_core::catalog::{self, ModelKind};
+use hushpen_core::catalog::{self, LLM_EDIT, ModelKind};
 use hushpen_core::cleanup::{guard, outcome::Outcome};
 use hushpen_core::error::LLM_PROMPT_TOO_LONG;
 use hushpen_core::idle::Idle;
@@ -10,7 +10,7 @@ use hushpen_core::llm_prompt::{Profile, PromptFamily, Target, Tuned, cleanup_pro
 use hushpen_engine::{EngineLog, InProcess, Link, LlmClient, LlmOutcome, LlmSpec, LlmWork, Timing};
 use hushpen_llm::{backend::Backend, server::ServerConfig};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
 
@@ -43,6 +43,7 @@ pub struct LocalCleanup {
     memory: u64,
     budget: AtomicU64,
     model: Mutex<Option<String>>,
+    english: AtomicBool,
     client: LlmClient,
     operation: Mutex<()>,
     holders: AtomicUsize,
@@ -72,6 +73,11 @@ impl LocalCleanup {
         self.client.unload();
         *lock(&self.model) = Some(model_id);
         Ok(())
+    }
+
+    /// Keep English-only correction off when the person dictates in another language.
+    pub fn set_english(&self, english: bool) {
+        self.english.store(english, Ordering::Release);
     }
 
     /// The native app refreshes this limit before a cleanup or server job.
@@ -175,6 +181,7 @@ impl LocalCleanup {
             memory,
             budget: AtomicU64::new(0),
             model: Mutex::new(None),
+            english: AtomicBool::new(true),
             client: LlmClient::start_link(Link::InProcess(server), Timing::llm(), log),
             operation: Mutex::new(()),
             holders: AtomicUsize::new(0),
@@ -235,8 +242,8 @@ impl LocalCleanup {
         text: String,
         instruction: String,
     ) -> Result<CleanupResult, MobileError> {
-        self.work(text, self.watch(), |family, text| {
-            family.follows_instructions().then(|| LlmWork::Command {
+        self.work(text, None, self.watch(), |family, text| {
+            family?.follows_instructions().then(|| LlmWork::Command {
                 instruction,
                 selection: text.to_owned(),
                 max_tokens: edit_max_tokens(text),
@@ -249,6 +256,19 @@ impl LocalCleanup {
         self.cancels.watch()
     }
 
+    fn english_text(&self, text: &str) -> bool {
+        self.english.load(Ordering::Acquire)
+            && !text.chars().any(|c| !c.is_ascii() && c.is_alphabetic())
+    }
+
+    pub(crate) fn prefers_editor(&self, text: &str, tuned: &Tuned) -> bool {
+        let selected = lock(&self.model).as_deref() == Some(LLM_EDIT);
+        selected
+            && catalog::plain_correction(tuned, "en")
+            && self.english_text(text)
+            && self.available()
+    }
+
     pub(crate) fn run(
         &self,
         rule: String,
@@ -258,9 +278,9 @@ impl LocalCleanup {
         if rule.len() > 1024 * 1024 {
             return Err(MobileError::invalid("cleanup text exceeds 1 MiB"));
         }
-        self.work(rule, watch, |family, rule| {
+        self.work(rule, Some(tuned), watch, |family, rule| {
             Some(LlmWork::Cleanup {
-                system: job_instructions(family, tuned),
+                system: family.map_or_else(String::new, |family| job_instructions(family, tuned)),
                 user: rule.to_owned(),
                 max_tokens: 512,
             })
@@ -270,8 +290,9 @@ impl LocalCleanup {
     fn work(
         &self,
         rule: String,
+        cleanup: Option<&Tuned>,
         watch: Watch<'_>,
-        job: impl FnOnce(PromptFamily, &str) -> Option<LlmWork>,
+        job: impl FnOnce(Option<PromptFamily>, &str) -> Option<LlmWork>,
     ) -> Result<CleanupResult, MobileError> {
         // A cancelled cleanup can still hold the model for a moment.
         let operation = watch.wait(BUSY_TIMEOUT, |time| match self.operation.try_lock() {
@@ -292,9 +313,24 @@ impl LocalCleanup {
                 },
             ));
         };
-        let Some(id) = lock(&self.model).clone() else {
+        let Some(mut id) = lock(&self.model).clone() else {
             return Ok(result(rule, Outcome::Unavailable));
         };
+        if id == LLM_EDIT {
+            let Some(tuned) = cleanup else {
+                return Ok(result(rule, Outcome::Unavailable));
+            };
+            if !self.english_text(&rule) {
+                return Ok(result(rule, Outcome::Unavailable));
+            }
+            let Some(model) = catalog::correction_model(tuned, "en", |candidate| {
+                self.entry(candidate)
+                    .is_ok_and(|entry| self.verified(entry))
+            }) else {
+                return Ok(result(rule, Outcome::Unavailable));
+            };
+            id = model.into();
+        }
         let entry = self.entry(&id)?;
         // A model that stayed loaded has its memory already.
         let ready =
@@ -305,8 +341,10 @@ impl LocalCleanup {
         if !ready {
             return Ok(result(rule, Outcome::Unavailable));
         }
-        let family = PromptFamily::from_model_name(&entry.files[0].file)
-            .ok_or_else(|| MobileError::failed("unknown cleanup model family"))?;
+        let family = PromptFamily::from_model_name(&entry.files[0].file);
+        if family.is_none() && entry.id != LLM_EDIT {
+            return Err(MobileError::failed("unknown cleanup model family"));
+        }
         let Some(work) = job(family, &rule) else {
             return Ok(result(rule, Outcome::Unavailable));
         };
@@ -324,7 +362,7 @@ impl LocalCleanup {
         let began = Instant::now();
         let warm = self.in_memory(entry);
         let spec = LlmSpec {
-            family: Some(family.as_str().into()),
+            family: family.map(|family| family.as_str().into()),
             gpu: hushpen_engine::gpu_for_load(),
             threads,
             idle: Idle::KEEP,
@@ -672,6 +710,33 @@ mod tests {
             job_instructions(PromptFamily::S1Mini, &custom),
             "[Styling: semi-formal] [Structure: lists] [Context: general]"
         );
+    }
+
+    #[test]
+    fn kirinki_takes_only_plain_english() {
+        let (_folder, local, jobs) = phone(Duration::ZERO);
+        let entry = local.entry(LLM_EDIT).unwrap();
+        let path = local.path(entry);
+        let weights = std::fs::File::create(&path).unwrap();
+        weights.set_len(entry.files[0].bytes).unwrap();
+        drop(weights);
+        write_stamp(&path, &entry.files[0].sha256).unwrap();
+        // Even with S1-mini installed, another language must skip both English models.
+        local.set_model(LLM_EDIT.into()).unwrap();
+        let general = Tuned::built_in(Profile::General);
+        assert!(local.prefers_editor("hello there", &general));
+        assert!(!local.prefers_editor("नमस्ते", &general));
+        let clean =
+            |text: &str, profile: &str| local.clean(text.into(), profile.into()).unwrap().outcome;
+        assert_eq!(clean("hello there", "general"), Outcome::Used.key());
+        assert_eq!(
+            clean("\u{43f}\u{440}\u{438}\u{432}\u{435}\u{442}", "general"),
+            Outcome::Unavailable.key()
+        );
+        local.set_english(false);
+        assert!(!local.prefers_editor("hallo da", &general));
+        assert_eq!(clean("hallo da", "general"), Outcome::Unavailable.key());
+        assert_eq!(jobs.load(Ordering::Acquire), 1);
     }
 
     #[test]

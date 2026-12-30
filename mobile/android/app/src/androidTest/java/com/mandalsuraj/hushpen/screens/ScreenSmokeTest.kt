@@ -170,12 +170,15 @@ class ScreenSmokeTest {
     }
 
     @Test fun homeHasATestFieldAndTheSetupGuideUntilTheKeyboardIsReady() {
+        compose.onNodeWithTag("home.more").performClick()
         compose.onNodeWithTag("home.try").performScrollTo().performTextInput("hello")
         // The page makes room while the on-screen keyboard slides in, and a tap must not fall into that.
         compose.waitUntil("the keyboard is up", 10_000) { insets(compose.activity.window.decorView).isVisible(WindowInsetsCompat.Type.ime()) }
         compose.onNodeWithText("hello").assertIsDisplayed()
-        reach("Clear").performClick()
+        row("Clear").performScrollTo().performClick()
         gone("hello")
+        compose.onNodeWithContentDescription("Close").performClick()
+        gone("Try It")
         val setup = compose.onAllNodesWithTag("home.setup").fetchSemanticsNodes().isNotEmpty()
         val steps = compose.onAllNodes(hasClickAction() and hasAnyAncestor(hasTestTag("home.setup"))).fetchSemanticsNodes().isNotEmpty()
         assertEquals("The guide and its steps show together.", setup, steps)
@@ -222,10 +225,10 @@ class ScreenSmokeTest {
         back()
         shows("Keep History")
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
-        compose.onNodeWithTag("home.try").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("home.more").assertIsDisplayed()
         tab("Settings").performClick()
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
-        compose.onNodeWithTag("home.try").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("home.more").assertIsDisplayed()
     }
 
     @Test fun aTabKeepsItsPageAndASecondTapGoesToItsFirstPage() {
@@ -285,14 +288,19 @@ class ScreenSmokeTest {
         }
     }
 
-    @Test fun syncIsReachableFromSettingsSearch() {
+    @Test fun settingsSearchFindsNoSync() {
         tab("Settings").performClick()
         search().performTextInput("sync")
+        gone("Keep History")
+        gone("Remote Devices")
+    }
+
+    @Test fun remoteDevicesOffersNoSync() {
+        tab("Settings").performClick()
+        search().performTextInput("computer")
         row("Remote Devices").performClick()
-        compose.waitUntil(10_000) {
-            compose.onAllNodes(hasText("Start New Sync") or hasText("Show Sync Code")).fetchSemanticsNodes().isNotEmpty()
-        }
-        compose.onAllNodesWithText("Hide Sync Code").assertCountEquals(0)
+        shows("Use a Computer")
+        compose.onAllNodesWithText("sync", substring = true, ignoreCase = true).assertCountEquals(0)
     }
 
     @Test fun theSearchFindsRowsOfOtherPagesAndTheyWorkThere() {

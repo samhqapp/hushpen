@@ -3,6 +3,7 @@ package com.mandalsuraj.hushpen.screens
 import com.mandalsuraj.hushpen.data.Activity
 import com.mandalsuraj.hushpen.data.HistoryItem
 import com.mandalsuraj.hushpen.data.StorageUsage
+import java.time.ZoneOffset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -41,6 +42,14 @@ class HomeViewModelTest {
         assertEquals(2, model.activity.value?.single()?.words)
         assertEquals(listOf(note), model.recent.value)
         assertTrue(HomeViewModel.showsStorage(model.storage.value))
+    }
+
+    @Test fun homeShowsTheLastTwoDaysThatHaveDictations() {
+        val hour = 3_600_000L
+        val items = listOf(200L, 199L, 150L, 20L).map { HistoryItem("$it", "words", "", it * hour, 2_000, null) }
+        val days = lastDays(items, ZoneOffset.UTC)
+        assertEquals(listOf(listOf("200", "199"), listOf("150")), days.map { (_, entries) -> entries.map { it.id } })
+        assertEquals(emptyList<Any>(), lastDays(emptyList(), ZoneOffset.UTC))
     }
 
     @Test fun theStorageCardStaysHiddenUnderOneGigabyteAndAFailureKeepsHomeWorking() = runTest(dispatcher) {

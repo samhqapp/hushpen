@@ -1,10 +1,10 @@
 import SwiftUI
 
 struct RootView: View {
-    enum Tab: Hashable { case home, notes, history, stats, settings }
+    enum Tab: Hashable { case home, history, stats, settings }
     /// What lies over the tabs. Only one at a time, so a link can never open under another page.
     enum Cover: String, Identifiable {
-        case onboarding, practice, dictation, recorder
+        case onboarding, practice, dictation
         var id: String { rawValue }
     }
 
@@ -18,9 +18,7 @@ struct RootView: View {
     @AppStorage(KeyboardSetting.readyMinutesKey, store: KeyboardSetting.defaults) private var readyMinutes = KeyboardSetting.readyDefault
     @State private var tab = Tab.home
     @State private var settingsPath: [Route] = []
-    @State private var notesPath: [UUID] = []
     @State private var cover: Cover?
-    @State private var closing: Cover?
 
     /// Opens the text field of the first steps again. Nil until a dictation can work.
     private var practice: (() -> Void)? {
@@ -37,20 +35,14 @@ struct RootView: View {
                         showStats: { tab = .stats },
                         showHistory: { tab = .history },
                         showModels: { showSettings([.models]) },
-                        practice: practice,
-                        record: record
+                        practice: practice
                     )
                     .routes(runtime)
                 }
             }
-            SwiftUI.Tab("Notes", systemImage: "note.text", value: Tab.notes) {
-                NavigationStack(path: $notesPath) {
-                    NotesScreen(notes: runtime.notes, speechReady: runtime.models.speechReady, record: record, showModels: { showSettings([.models]) })
-                }
-            }
             SwiftUI.Tab("History", systemImage: "clock", value: Tab.history) {
                 NavigationStack {
-                    HistoryScreen(history: runtime.history, models: runtime.models, notes: runtime.notes, practice: practice)
+                    HistoryScreen(history: runtime.history, models: runtime.models, practice: practice)
                 }
             }
             SwiftUI.Tab("Stats", systemImage: "chart.bar", value: Tab.stats) {
@@ -91,27 +83,12 @@ struct RootView: View {
                 OnboardingScreen(onboarding: runtime.onboarding, models: runtime.models, practiceOnly: true) { self.cover = nil }
             case .dictation:
                 DictationScreen(model: runtime.dictation, close: { self.cover = nil }, showModels: { showSettings([.models]) })
-            case .recorder:
-                RecorderScreen(notes: runtime.notes) { finished in
-                    self.cover = nil
-                    if let finished {
-                        tab = .notes
-                        notesPath = [finished]
-                    }
-                }
             }
         }
-        .onChange(of: cover) { old, new in if new == nil { closing = old } }
-        // The button on the Lock Screen can end a recording, too.
-        .onChange(of: runtime.notes.current == nil) { _, none in if none, cover == .recorder { cover = nil } }
     }
 
     private func open(_ url: URL) {
         if url.host() == KeyboardSetting.page.host() { return showSettings([]) }
-        if runtime.notes.current != nil {
-            runtime.dictation.refuse(url: url, "Hushpen is recording a voice note or meeting. Finish it first.")
-            return
-        }
         // The first steps and Try Dictation have their own field for the text, so they stay in front.
         if cover != .onboarding && cover != .practice { cover = .dictation }
         Task { await runtime.dictation.open(url: url) }
@@ -119,19 +96,7 @@ struct RootView: View {
 
     private func closed() {
         // Only once the page is gone: it would show the end of the dictation while it slides away.
-        if closing != .recorder && cover != .dictation { runtime.dictation.abort() }
-        closing = nil
-    }
-
-    private func record(_ kind: Note.Kind) {
-        guard cover == nil, runtime.notes.current == nil else { return }
-        // Both would use the microphone, so the one that waits for the keyboard closes.
-        runtime.dictation.abort()
-        runtime.dictation.endReady()
-        Task {
-            await runtime.notes.record(kind)
-            if runtime.notes.recorder != nil { cover = .recorder }
-        }
+        if cover != .dictation { runtime.dictation.abort() }
     }
 
     /// A dictation that still runs stays in front; the page waits under it.
@@ -161,12 +126,12 @@ private extension View {
     func routes(_ runtime: PhoneRuntime) -> some View {
         navigationDestination(for: Route.self) { route in
             switch route {
-            case .models: ModelsScreen(model: runtime.models, settings: runtime.settings, notes: runtime.notes)
+            case .models: ModelsScreen(model: runtime.models, settings: runtime.settings)
             case .storage: StorageScreen(models: runtime.models, notes: runtime.notes)
             case .licenses: LicensesScreen()
             }
         }
-        .navigationDestination(for: HistoryEntry.self) { HistoryDetail(entry: $0, history: runtime.history, models: runtime.models, notes: runtime.notes) }
+        .navigationDestination(for: HistoryEntry.self) { HistoryDetail(entry: $0, history: runtime.history, models: runtime.models) }
     }
 }
 

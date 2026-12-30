@@ -52,7 +52,14 @@ Both apps pass reported physical RAM to the core phone catalog. A speech model
 is offered when that RAM is at least 3 times its catalog peak memory, so a
 6 GB phone, which reports about 5.5 GB, gets every phone speech model. The
 list, the default (`PHONE_SPEECH_DEFAULT`), and the gates are in
-`hushpen-core/src/catalog.rs`. S1-mini cleanup needs 4 GB.
+`hushpen-core/src/catalog.rs`. Kirinki Edit and S1-mini cleanup need 4 GB.
+The recommended speech model is a TinyASR pack. There is one pack for each group
+of languages, named `tinyasr-<first language>`. Both apps give the core the
+languages of the phone, and Android puts the chosen dictation language first
+(`setLanguages`). The first language that a pack has decides, else it is
+`tinyasr-en`. A saved model always stays in use. The Models page shows the other
+packs behind one row. On Android the language list has the languages of every
+downloaded pack, and choosing one changes the pack.
 Downloads reuse `assets/models.json` files and checksums. Local cleanup
 checks current free app memory before loading and unloads after each job.
 The iOS keyboard still loads no model.
@@ -100,37 +107,16 @@ so the first dictation does not wait for the storage. The model stays loaded
 for the chosen minutes after the keyboard closes and is released at once on low
 memory.
 
-Notes (`notes/`) are recordings of up to two hours: a thought, or a meeting. The
-app writes a note to its database before the first sound, records in a
-microphone foreground service, and turns one recording after the other into
-text. It reads them in parts of at most 20 seconds that end at a pause, so a
-dictation from the keyboard can go first (`SpeechTurns.kt`): the part it stops is
-read again after it. A recording that was cut off is picked up at the next start.
-New sound is written through to the disk every 10 seconds, so a phone that turns
-off loses only the last seconds.
-One foreground service (`RecordingService.kt`) runs from the first sound to the
-last word, so neither the recording nor its transcription stops when another app
-is in front. Its notice can pause, resume, and stop the recording. A pause lets
-go of the microphone and goes on in the same file. The service has the type
-`microphone` while it records and `dataSync` while it transcribes. It must not
-end between the two: Android 12 and later let no app start such a service from
-the background. Android 15 and later allow `dataSync` six hours a day in the
-background. What is left then is done while the app is open, or at its next start.
-Notes are also offered from the dictations that read like one, such as "remind me
-to" (`NoteFinder.kt`: rules on the device, English only). Nothing becomes a note
-without a tap on Keep.
+The Android app has four tabs: Home, History, Stats and Settings. Home is one list
+of the last two days that starts at its end, with the newest dictation and its
+Copy button at the bottom (`EndListScreen`). This week's numbers stay over it and
+open in place. The round button at the top has the quick settings and a field to
+try the keyboard in.
 
-Speaker labels need one more model, which the person gets from a meeting's page:
-NVIDIA Nemotron 3 Diarization (109 MB), which tells up to 8 voices apart. It runs
-in transcribe.cpp, a library of its own that `build-core.sh` builds from a pinned
-commit and the core opens when it is needed (`crates/hushpen-tts/src/diarize.rs`).
-The recording is heard as a stream, so its length does not change the memory it
-needs. The model misses some short and quiet speech, so the words between two
-turns go to the person who spoke before (`notes/SpeakerStretches.kt`). Without
-the model, or when it fails, a meeting is plain text. `crates/hushpen-tts/tests/speakers.rs` runs the
-real model.
+The Android app has no notes. What an earlier version saved stays in
+`files/notes` (`notes/`). The app has no sync options and starts no sync.
 
-`ScreensTest` lays out and draws Home, the notes and the first launch on the
+`ScreensTest` lays out and draws Home, the voices and the first launch on the
 build machine: phone, tablet, Light, Dark, and large text. The pictures are in
 `app/outputs/screens` of the build folder.
 
@@ -232,11 +218,14 @@ common words and iOS's own spelling dictionary. Set `HUSHPEN_KLIPY_KEY` when
 you run `generate.sh` to build the GIF search in; without it nothing of the
 search shows, and with it the search stays off until the user turns it on.
 
-The app keeps voice notes and meetings in `notes/<id>/` in its data folder,
-outside backups. A recording becomes text in parts of at most a minute while
-the app is in front. Speaker labels run on the device with
-[FluidAudio](https://github.com/FluidInference/FluidAudio), in the small package
-`mobile/ios/Speakers`, after the user downloads a 22 MB model.
+When a dictation ends without text, the app keeps its recording in
+`notes/<id>/` in its data folder, outside backups. The recording becomes text
+in parts of at most a minute while the app is in front. The text then goes to
+History and the recording is deleted. The iPhone app has no Notes page. Notes
+and meetings from earlier versions stay in the same folder. The app has no sync
+options and starts no sync. The package `mobile/ios/Speakers` uses
+[FluidAudio](https://github.com/FluidInference/FluidAudio) to label the speakers
+of an old meeting that has no text yet, if its model is still on the phone.
 
 For flow UI tests, install the debug app and `HushpenKeyboardTestHost.app`
 from the build products on the same simulator. Copy `speech-short.wav` to
@@ -247,9 +236,8 @@ Grant the isolated simulator's microphone permission with
 `xcrun simctl privacy <simulator-id> grant microphone com.mandalsuraj.hushpen`.
 The tests verify and select the model through Rust, enable the keyboard with
 Full Access through Settings, and drive cold-launch dictation, insertion,
-undo, cancellation, and field changes. `AppUITests` records voice notes and
-meetings from the same WAV file, or from `Documents/meeting-test.wav`. Pass
-`-onboarded YES` to start behind the first steps.
+undo, cancellation, and field changes. Pass `-onboarded YES` to start behind
+the first steps.
 
 ```sh
 xcodebuild test-without-building -project mobile/ios/Hushpen.xcodeproj \

@@ -1,8 +1,6 @@
 package com.mandalsuraj.hushpen.download
 
 import com.mandalsuraj.hushpen.MainActivity
-import com.mandalsuraj.hushpen.SPEAKER_LABELS
-import com.mandalsuraj.hushpen.notes.RecordingService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -81,9 +79,7 @@ class DownloadRunnerTest {
     }
 
     @Test fun downloadNotificationsOpenThePageThatShowsEachModel() {
-        assertEquals(RecordingService.OPEN_NOTES, DownloadService.pageActionFor(SPEAKER_LABELS, voice = false))
-        assertEquals(MainActivity.OPEN_READ_ALOUD, DownloadService.pageActionFor("kokoro", voice = true))
-        assertEquals(DownloadService.OPEN_MODELS, DownloadService.pageActionFor("base-q5_1", voice = false))
-        assertEquals(DownloadService.OPEN_MODELS, DownloadService.pageActionFor(null, voice = false))
+        assertEquals(MainActivity.OPEN_READ_ALOUD, DownloadService.pageActionFor(voice = true))
+        assertEquals(DownloadService.OPEN_MODELS, DownloadService.pageActionFor(voice = false))
     }
 }

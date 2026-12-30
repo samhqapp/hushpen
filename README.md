@@ -116,7 +116,7 @@ Sources: [Wispr Flow](https://wisprflow.ai/pricing), [Aqua Voice](https://aquavo
 | Update inside the app | ✅ | 🟠 setup version only | 🟠 AppImage only | ❌ | ❌ |
 
 1. On Windows and Linux, only with the Nemotron Labs Unified ASR speech model. On a Mac, that model types words as you talk, and the others type each finished part. On Android, only with a speech model on the phone.
-2. S1-mini, the cleanup model for phones, cannot follow an instruction. An iPhone or iPad needs Apple Intelligence, a paired computer or an online model. An Android phone needs a paired computer or an online model to edit in other apps. Its built-in model works only while Hushpen is on the screen.
+2. Kirinki Edit and S1-mini clean up dictation. Neither follows voice instructions. An iPhone or iPad needs Apple Intelligence, a paired computer or an online model for that. An Android phone needs a paired computer or an online model to edit in other apps. Its built-in model works only while Hushpen is on the screen.
 3. A phone needs enough memory for a cleanup model. A paired computer can do it instead.
 4. The maker asks you to accept its terms on Hugging Face before you download it.
 5. It needs a paired Linux computer to pass the notes along. That device cannot read them.
@@ -143,7 +143,7 @@ Or [download the `.dmg`](https://github.com/samhqapp/hushpen/releases/latest), o
 Then open Hushpen and:
 
 1. Press **Allow** for **Microphone** and **Accessibility**. Allow **Input Monitoring** too if it is off.
-2. Press **Download**. Hushpen starts with Cohere Transcribe 2 Nano (504 MB, one time). You can switch to any other model in **Models**.
+2. Press **Download**. Hushpen starts with a TinyASR model for your language (30 to 40 MB, one time). You can switch to any other model in **Models**.
 3. Click in any app where you can type. Press **Option + Tab**, say something, and press **Option + Tab** again to stop.
 
 You can also hold **Right Option** while you talk, and let go to stop.
@@ -169,7 +169,7 @@ Or download a file from the [latest release](https://github.com/samhqapp/hushpen
 | Debian and Ubuntu | `sudo apt install ./Hushpen-*-linux-x64.deb` |
 | Fedora and openSUSE | `sudo dnf install ./Hushpen-*-linux-x64.rpm` |
 
-Then open Hushpen and press **Download**. Hushpen starts with Cohere Transcribe 2 Nano (504 MB, one time), and you can switch to any other model in **Models**. Click in any app, double tap **Right Alt** (or press **Right Alt + Space**), talk, and press **Right Alt** again to stop. You can also hold **Right Alt** while you talk, and let go to stop.
+Then open Hushpen and press **Download**. Hushpen starts with a TinyASR model for your language (30 to 40 MB, one time), and you can switch to any other model in **Models**. Click in any app, double tap **Right Alt** (or press **Right Alt + Space**), talk, and press **Right Alt** again to stop. You can also hold **Right Alt** while you talk, and let go to stop.
 
 > [!NOTE]
 > On Wayland, the key and the paste do not work. Use an X11 session.
@@ -224,18 +224,21 @@ Home, Models, History, Dictionary, Transcribe, and Settings. Click one to see it
 
 <br>
 
-Hushpen starts with Cohere Transcribe 2 Nano. You can switch to any other model in the **Models** view.
+Hushpen starts with a TinyASR model by Telegram for your language. You can switch to any other model in the **Models** view.
 
 | Model | Size | Good for |
 | --- | --- | --- |
-| Cohere Transcribe 2 Nano | 504 MB | Fast dictation in 14 languages, including Japanese, Chinese, Korean and Arabic. Hushpen starts with this one. |
+| TinyASR | 30 to 40 MB each | Fast dictation on any computer. There are 36 models for 71 languages, such as one for English, Russian and Ukrainian. Hushpen starts with the one for your language. |
+| Cohere Transcribe 2 Nano | 504 MB | Fast dictation in 14 languages in one model, including Japanese, Chinese, Korean and Arabic. |
 | Nemotron Labs Unified ASR 0.6B Q8 | 939 MB | Live text as you talk, in English and 24 other European languages. |
 | Parakeet v3 Q4 | 416 MB | The same 25 languages, and faster on long audio files. |
-| Whisper Large v3 Turbo Q5 | 574 MB | Hindi and other languages Parakeet does not know. |
+| Whisper Large v3 Turbo Q5 | 574 MB | 99 languages in one model. |
 | Whisper Small Q5 | 190 MB | Translating speech to English. |
 | Whisper Base Q5 | 60 MB | Older or slower computers. |
 
-Models download only when you ask.
+For English corrections, the default local option is Kirinki Edit 14M (54 MB).
+It removes fillers and fixes capitalization and punctuation. You can keep your
+current cleanup model or choose a different one. Models download only when you ask.
 
 </details>
 

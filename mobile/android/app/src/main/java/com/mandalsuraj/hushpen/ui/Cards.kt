@@ -41,17 +41,13 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 
-/** A card's blue title with its symbol. [trailing] says what the card counts, with an arrow because it opens a page. */
+/** A card's blue title with its symbol. */
 @Composable
-fun CardHeader(icon: Int, title: String, modifier: Modifier = Modifier, trailing: String? = null) {
+fun CardHeader(icon: Int, title: String, modifier: Modifier = Modifier) {
     val ios = LocalIos.current
     Row(modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
         Icon(painterResource(icon), contentDescription = null, tint = ios.tint, modifier = Modifier.size(16.5.dp))
         Text(title, color = ios.tint, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        if (trailing != null) Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(trailing, style = MaterialTheme.typography.bodyMedium, color = ios.secondary, maxLines = 1, modifier = Modifier.padding(end = 3.dp))
-            Chevron()
-        }
     }
 }
 

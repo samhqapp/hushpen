@@ -209,7 +209,7 @@ fn assert_shell_tokens(
         }
     });
     // Settings swaps the sidebar for its own page list, so the main rows are not there.
-    let main_rows = if selected == Some(View::Settings) {
+    let main_rows = if selected.is_some_and(View::in_settings) {
         &[][..]
     } else {
         &View::SIDEBAR[..]
@@ -305,10 +305,12 @@ fn selected_view(scene: Scene) -> Option<View> {
         | Scene::HistoryRead
         | Scene::HistoryReadDetail
         | Scene::HistoryLearn => Some(View::History),
-        Scene::Home | Scene::HomeEmpty => Some(View::Home),
+        Scene::Home | Scene::HomeExpanded | Scene::HomeRecent | Scene::HomeEmpty => {
+            Some(View::Home)
+        }
         Scene::Dictionary => Some(View::Dictionary),
         Scene::Notes | Scene::NotesEmpty | Scene::NoteDetail | Scene::MeetingDetail => {
-            Some(View::Notes)
+            Some(View::History)
         }
         Scene::CleanupProfile => Some(View::Settings),
         Scene::Files(_) => Some(View::Manual),
@@ -383,6 +385,7 @@ fn check_scenes(scenes: &[Scene], appearance: Appearance) {
             let scrolled = matches!(
                 scene,
                 Scene::AboutBottom
+                    | Scene::HomeRecent
                     | Scene::ModelsBottom
                     | Scene::DevicesBottom
                     | Scene::Files(FilesShot::Queue)
@@ -413,8 +416,12 @@ fn tall_scenes() -> Vec<Scene> {
 }
 
 fn check_tall_scenes(appearance: Appearance) {
+    check_tall(appearance, tall_scenes());
+}
+
+fn check_tall(appearance: Appearance, scenes: Vec<Scene>) {
     let mut failures = Vec::new();
-    for scene in tall_scenes() {
+    for scene in scenes {
         let shot = scenes::capture_at(scene, appearance, TALL);
         let name = format!("{}-tall-{}", scene.name(), appearance.key());
         assert_eq!(shot.image.dimensions(), (1880, 1800), "{name}");
@@ -488,10 +495,38 @@ fn devices_and_their_sheets_match_their_approved_baselines() {
 }
 
 #[test]
+fn home_history_and_about_match_their_approved_baselines() {
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        check_scenes(
+            &[
+                Scene::Home,
+                Scene::HomeExpanded,
+                Scene::HomeRecent,
+                Scene::HomeEmpty,
+                Scene::History,
+                Scene::About,
+            ],
+            appearance,
+        );
+        check_tall(appearance, vec![Scene::Home]);
+    }
+}
+
+#[test]
 fn speech_models_match_their_approved_baselines() {
-    let scenes = [Scene::Models, Scene::ModelsBottom, Scene::ModelsDetails];
+    let scenes = [
+        Scene::Models,
+        Scene::ModelsBottom,
+        Scene::ModelsDetails,
+        Scene::ModelsSearch,
+        Scene::ModelsNoMatch,
+        Scene::ModelsCleanupReady,
+        Scene::ModelsAccess,
+        Scene::ModelsDevice,
+    ];
     for appearance in [Appearance::Light, Appearance::Dark] {
         check_scenes(&scenes, appearance);
+        check_tall(appearance, vec![Scene::Models]);
     }
 }
 

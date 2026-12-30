@@ -61,7 +61,6 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navigation
 import com.mandalsuraj.hushpen.download.DownloadService
-import com.mandalsuraj.hushpen.notes.RecordingService
 import com.mandalsuraj.hushpen.screens.DictationScreen
 import com.mandalsuraj.hushpen.screens.DictionaryScreen
 import com.mandalsuraj.hushpen.screens.DictionaryViewModel
@@ -74,9 +73,6 @@ import com.mandalsuraj.hushpen.screens.KeyboardSettingsScreen
 import com.mandalsuraj.hushpen.screens.LanguageScreen
 import com.mandalsuraj.hushpen.screens.ModelsScreen
 import com.mandalsuraj.hushpen.screens.ModelsViewModel
-import com.mandalsuraj.hushpen.screens.NoteScreen
-import com.mandalsuraj.hushpen.screens.NotesScreen
-import com.mandalsuraj.hushpen.screens.NotesViewModel
 import com.mandalsuraj.hushpen.screens.OnboardingViewModel
 import com.mandalsuraj.hushpen.screens.OnlineScreen
 import com.mandalsuraj.hushpen.screens.PresetsScreen
@@ -84,7 +80,6 @@ import com.mandalsuraj.hushpen.screens.ReadAloudScreen
 import com.mandalsuraj.hushpen.screens.RemoteScreen
 import com.mandalsuraj.hushpen.screens.RepositoryHistory
 import com.mandalsuraj.hushpen.screens.RepositoryHome
-import com.mandalsuraj.hushpen.screens.RepositoryNotes
 import com.mandalsuraj.hushpen.screens.RepositoryStorage
 import com.mandalsuraj.hushpen.screens.Screen
 import com.mandalsuraj.hushpen.screens.SettingsScreen
@@ -118,7 +113,6 @@ class MainActivity : ComponentActivity() {
     private val models by shared { ModelsViewModel(repository, app.downloads) }
     private val settings by shared { SettingsViewModel(repository) }
     private val history by shared { HistoryViewModel(RepositoryHistory(repository)) }
-    private val notes by shared { NotesViewModel(RepositoryNotes(repository, app.notes)) }
     private val storage by shared { StorageViewModel(RepositoryStorage(repository)) }
     private val dictionary by shared { DictionaryViewModel(repository) }
 
@@ -164,9 +158,8 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(pending, entry != null) {
             val asked = pending
             if (entry == null || asked == null) return@LaunchedEffect
-            val home = if (asked == Screen.Notes) Tab.Notes else Tab.Settings
-            if (tab != home) nav.choose(home)
-            nav.open(home, asked)
+            if (tab != Tab.Settings) nav.choose(Tab.Settings)
+            nav.open(Tab.Settings, asked)
             pending = null
         }
         AppFrame(Tab.entries.map { TabItem(it.root.title, it.icon, it.line, it == tab) { nav.choose(it) } }, tabBar = !screen.hidesTabs) {
@@ -174,7 +167,6 @@ class MainActivity : ComponentActivity() {
             val list: (@Composable () -> Unit)? = when {
                 !split -> null
                 tab == Tab.Settings -> ({ SettingsList(nav, actions, nav.row(screen).takeIf { it.depth > 0 } ?: Screen.Keyboard) })
-                tab == Tab.Notes -> ({ NotesList(nav, actions, entry?.arguments?.getString("id") ?: newestNote()) })
                 tab == Tab.History -> ({ HistoryScreen(history, entry?.arguments?.getString("id") ?: newest(), keyboardStep(actions)) { nav.open(Tab.History, Screen.Entry, it.id) } })
                 else -> null
             }
@@ -184,11 +176,8 @@ class MainActivity : ComponentActivity() {
 
     /** Reads again what the open page shows, each time it comes to the front and each time the history changes. */
     private fun refresh(tab: Tab, screen: Screen) {
-        // Android may restore Settings or History after killing a recording in the background.
-        if (notes.all.value == null || tab == Tab.Notes || screen == Screen.Home) notes.refresh()
         when (tab) {
             Tab.Home, Tab.Stats -> home.refresh()
-            Tab.Notes -> Unit
             Tab.History -> history.refresh()
             Tab.Settings -> settings.refresh()
         }
@@ -203,14 +192,10 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun setupActions(): SetupActions {
         val asked = remember { longArrayOf(0) }
-        val next = remember { arrayOfNulls<() -> Unit>(1) }
         val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answers ->
             refreshSetup()
-            val start = next[0]
-            next[0] = null
-            if (allowed(Manifest.permission.RECORD_AUDIO)) start?.invoke()
             // After two refusals Android says no at once and shows nothing, so the app's own page in Settings opens.
-            else if (Manifest.permission.RECORD_AUDIO in answers && SystemClock.elapsedRealtime() - asked[0] < 400) {
+            if (answers[Manifest.permission.RECORD_AUDIO] == false && SystemClock.elapsedRealtime() - asked[0] < 400) {
                 runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))) }
             }
         }
@@ -225,13 +210,6 @@ class MainActivity : ComponentActivity() {
                 turnOnKeyboard = { runCatching { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) } },
                 pickKeyboard = { getSystemService(InputMethodManager::class.java).showInputMethodPicker() },
                 beforeDownload = { notices().takeIf { it.isNotEmpty() }?.let(::ask) },
-                beforeRecording = { start ->
-                    val wanted = listOf(Manifest.permission.RECORD_AUDIO).filterNot(::allowed) + notices()
-                    if (wanted.isEmpty()) start() else {
-                        next[0] = start
-                        ask(wanted)
-                    }
-                },
             )
         }
     }
@@ -302,12 +280,7 @@ class MainActivity : ComponentActivity() {
         val onBack = back.takeIf { !pane || !first }
         val open: (Screen) -> Unit = { nav.navigate(route(tab, it)) { launchSingleTop = true } }
         when (screen) {
-            Screen.Home -> {
-                val openOne: (Screen, String) -> Unit = { page, one -> nav.navigate(route(tab, page, one)) { launchSingleTop = true } }
-                HomeScreen(onboarding, home, models, notes, settings, actions, open, nav::choose, { openOne(Screen.Entry, it.id) }) { openOne(Screen.Note, it.id) }
-            }
-            Screen.Notes -> if (pane) NewestNote(nav, actions) else NotesList(nav, actions, open = null)
-            Screen.Note -> Note(nav, actions, id.orEmpty(), onBack)
+            Screen.Home -> HomeScreen(onboarding, home, models, settings, actions, open, nav::choose) { nav.navigate(route(tab, Screen.Entry, it.id)) { launchSingleTop = true } }
             Screen.History -> if (pane) Newest(nav) else HistoryScreen(history, open = null, keyboardStep(actions)) { nav.open(tab, Screen.Entry, it.id) }
             Screen.Stats -> {
                 val prefs by settings.historyPrefs.collectAsStateWithLifecycle()
@@ -348,28 +321,12 @@ class MainActivity : ComponentActivity() {
         EntryScreen(history, id, catalog, onBack) { if (nav.currentBackStackEntry.place().second == Screen.Entry) nav.popBackStack() }
     }
 
-    @Composable
-    private fun NotesList(nav: NavHostController, actions: SetupActions, open: String?) = NotesScreen(notes, models, open, actions) { nav.open(Tab.Notes, Screen.Note, it.id) }
-
     /** What still keeps a new user from the first dictation, or null once the keyboard is chosen. */
     @Composable
     private fun keyboardStep(actions: SetupActions): Pair<String, () -> Unit>? {
         val setup by onboarding.state.collectAsStateWithLifecycle()
         return if (!setup.keyboardEnabled) "Turn On the Keyboard" to actions.turnOnKeyboard else if (!setup.keyboardSelected) "Switch to Hushpen" to actions.pickKeyboard else null
     }
-
-    @Composable
-    private fun newestNote() = notes.state.collectAsStateWithLifecycle().value.notes.firstOrNull()?.id
-
-    @Composable
-    private fun NewestNote(nav: NavHostController, actions: SetupActions) {
-        val id = newestNote()
-        if (id == null) Box(Modifier.fillMaxSize().background(LocalIos.current.page)) else Note(nav, actions, id, onBack = null)
-    }
-
-    @Composable
-    private fun Note(nav: NavHostController, actions: SetupActions, id: String, onBack: (() -> Unit)?) =
-        NoteScreen(notes, models, id, actions, { nav.navigate(route(nav.currentBackStackEntry.place().first, Screen.Models)) { launchSingleTop = true } }, onBack) { if (nav.currentBackStackEntry.place().second == Screen.Note) nav.popBackStack() }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -386,7 +343,6 @@ class MainActivity : ComponentActivity() {
             DownloadService.OPEN_MODELS -> pending = Screen.Models
             OPEN_KEYBOARD_SETTINGS -> pending = Screen.Keyboard
             OPEN_READ_ALOUD -> pending = Screen.ReadAloud
-            RecordingService.OPEN_NOTES -> pending = Screen.Notes
         }
     }
 

@@ -265,16 +265,34 @@ pub fn swap_icon_button<F: Fn(&mut Window, &mut App) + 'static>(
             let layer = move |index: usize, shown: f32| {
                 (shown > 0.0).then(|| {
                     let scale = SWAP_ICON_FROM + (1.0 - SWAP_ICON_FROM) * shown;
+                    // A five-tap blur during the crossfade. Settled buttons draw a single glyph.
+                    let glyph = move || {
+                        svg()
+                            .path(icons[index].path())
+                            .size_full()
+                            .text_color(palette.label_secondary)
+                    };
+                    let spread = 4.0 * shown * (1.0 - shown);
                     let icon = div()
                         .id(SharedString::from(format!("{place}.{index}")))
                         .test_support()
                         .flex_none()
+                        .relative()
                         .size(px(size::NAV_ICON * scale))
-                        .child(
-                            svg()
-                                .path(icons[index].path())
-                                .size_full()
-                                .text_color(palette.label_secondary),
+                        .child(glyph().opacity(1.0 - spread * 0.5))
+                        .children(
+                            [(1., 0.), (-1., 0.), (0., 1.), (0., -1.)]
+                                .into_iter()
+                                .filter(|_| spread > 0.0)
+                                .map(|(x, y)| {
+                                    div()
+                                        .absolute()
+                                        .size_full()
+                                        .left(px(x))
+                                        .top(px(y))
+                                        .opacity(0.125 * spread)
+                                        .child(glyph())
+                                }),
                         );
                     let icon = if shown < 1.0 {
                         icon.opacity(shown)

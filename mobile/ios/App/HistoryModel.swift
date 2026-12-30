@@ -11,6 +11,8 @@ final class HistoryModel {
     private var next: HistoryCursor?
     private var generation = 0
     private(set) var entries: [HistoryEntry] = []
+    /// The newest dictations for Home. A search on History leaves them alone.
+    private(set) var recent: [HistoryEntry] = []
     private(set) var activity: [HistoryActivity] = []
     private(set) var loaded = false
     private(set) var hasMore = false
@@ -28,11 +30,14 @@ final class HistoryModel {
         let token = generation
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
-            let (page, activity) = try await Task.detached { [repository] in
-                (try repository.history.page(query: query, after: nil, limit: Self.pageSize), try repository.history.activity(sinceMs: 0))
+            let (page, recent, activity) = try await Task.detached { [repository] in
+                let page = try repository.history.page(query: query, after: nil, limit: Self.pageSize)
+                let recent = query.isEmpty ? page.entries : try repository.history.page(query: "", after: nil, limit: Self.pageSize).entries
+                return (page, recent, try repository.history.activity(sinceMs: 0))
             }.value
             guard token == generation else { return }
             entries = page.entries
+            self.recent = recent
             next = page.next
             hasMore = page.next != nil
             self.activity = activity

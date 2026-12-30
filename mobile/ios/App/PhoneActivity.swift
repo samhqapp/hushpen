@@ -2,14 +2,14 @@
 import Foundation
 import OSLog
 
-/// One Live Activity: a dictation, a recording, or the microphone that waits.
+/// One Live Activity: a dictation, or the microphone that waits.
 @MainActor
 final class PhoneActivity {
     typealias Kind = PhoneActivityAttributes.Kind
     typealias Phase = PhoneActivityAttributes.ContentState
 
-    /// What the buttons of the activity do now. Only one of the owners uses the microphone at a time.
-    static var actions: ((ActivityButton.Action) -> Void)? {
+    /// What the button of the activity does now.
+    static var action: (() -> Void)? {
         get { ActivityButton.perform }
         set { ActivityButton.perform = newValue }
     }

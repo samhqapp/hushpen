@@ -20,13 +20,10 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
-import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
@@ -42,18 +39,13 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mandalsuraj.hushpen.DownloadState
-import com.mandalsuraj.hushpen.NO_SPEECH_MODEL
-import com.mandalsuraj.hushpen.SPEAKER_LABELS
-import com.mandalsuraj.hushpen.SpeakerModel
 import com.mandalsuraj.hushpen.core.Model
 import com.mandalsuraj.hushpen.core.ModelKind
 import com.mandalsuraj.hushpen.core.ModelStatus
@@ -63,15 +55,6 @@ import com.mandalsuraj.hushpen.data.HistoryItem
 import com.mandalsuraj.hushpen.data.StorageUsage
 import com.mandalsuraj.hushpen.download.DownloadFailure
 import com.mandalsuraj.hushpen.download.DownloadStatus
-import com.mandalsuraj.hushpen.notes.FoundNote
-import com.mandalsuraj.hushpen.notes.Note
-import com.mandalsuraj.hushpen.notes.NoteEdit
-import com.mandalsuraj.hushpen.notes.NoteKind
-import com.mandalsuraj.hushpen.notes.NoteLine
-import com.mandalsuraj.hushpen.notes.NoteProgress
-import com.mandalsuraj.hushpen.notes.NoteState
-import com.mandalsuraj.hushpen.notes.Notes
-import com.mandalsuraj.hushpen.notes.Recording
 import com.mandalsuraj.hushpen.ui.HushpenTheme
 import com.mandalsuraj.hushpen.ui.ListGroup
 import com.mandalsuraj.hushpen.ui.ListScreen
@@ -90,44 +73,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Notes on a screen without the models, the microphone and the database behind them. */
-internal class FakeNotes : NotesData {
-    override val all = MutableStateFlow<List<Note>?>(emptyList())
-    override val handled = MutableStateFlow(emptySet<String>())
-    override val recording = MutableStateFlow<Recording?>(null)
-    override val progress = MutableStateFlow<NoteProgress?>(null)
-    override val level = MutableStateFlow(.5f)
-    override val silent = MutableStateFlow(false)
-    override val labels = MutableStateFlow(SpeakerModel(ready = false, bytes = 108_664_384))
-    val actions = mutableListOf<String>()
-    var dictations = emptyList<HistoryItem>()
-    var sound: File? = null
-    override suspend fun resume() = Unit
-    override suspend fun history() = dictations
-    override suspend fun record(kind: NoteKind) { recording.value = Recording("new", kind, System.currentTimeMillis()) }
-    override suspend fun pause() = recording.update { it?.copy(sinceMs = null, beforeMs = it.lengthMs(System.currentTimeMillis())) }
-    override suspend fun unpause() = recording.update { it?.copy(sinceMs = System.currentTimeMillis()) }
-    override suspend fun stop() {
-        actions += "stop"
-        recording.value = null
-    }
-    override suspend fun discard() {
-        actions += "discard"
-        recording.value = null
-    }
-    override suspend fun again(id: String) { actions += "again:$id" }
-    override suspend fun edit(id: String, edit: NoteEdit) = all.update { notes -> notes?.map { if (it.id == id) edit.applyTo(it) else it } }
-    override suspend fun name(id: String, speaker: Int, name: String) = all.update { notes -> notes?.map { if (it.id == id) it.copy(names = it.names + (speaker to name)) else it } }
-    override suspend fun delete(ids: Collection<String>) = all.update { notes -> notes?.filter { it.id !in ids } }
-    override suspend fun keep(found: FoundNote) {
-        handled.update { it + found.id }
-        all.update { it.orEmpty() + Note("kept", NoteKind.Found, found.title, found.text, found.createdMs) }
-    }
-    override suspend fun putAway(found: FoundNote) = handled.update { it + found.id }
-    override fun audio(id: String) = sound
-}
-
-/** Home, the notes and the first launch on every kind of screen. The pictures go to `outputs/screens` of the build folder. */
+/** Home, the voices and the first launch on every kind of screen. The pictures go to `outputs/screens` of the build folder. */
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -135,31 +81,13 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
     @get:Rule val compose = createComposeRule()
 
     private val now = System.currentTimeMillis()
-    private val fake = FakeNotes()
     private val models = ScreenViewModelsTest.FakeModels().apply { models.value = listOf(model(ModelStatus.READY)) }
     private val downloads = ScreenViewModelsTest.FakeDownloads()
     private val settings = ScreenViewModelsTest.FakeSettings().apply { models.value = this@ScreensTest.models.models.value }
     private val asked = mutableListOf<String>()
-    private var microphone = true
-    private val actions = SetupActions(
-        { asked += "microphone" }, { asked += "keyboard" }, { asked += "pick" }, { asked += "notice" },
-        { start -> if (microphone) start() else asked += "microphone" },
-    )
-    private val notes by lazy { NotesViewModel(fake) }
+    private val actions = SetupActions({ asked += "microphone" }, { asked += "keyboard" }, { asked += "pick" }, { asked += "notice" })
     private val modelsPage by lazy { ModelsViewModel(models, downloads) }
     private val onboarding = OnboardingViewModel()
-
-    private val meeting = Note(
-        "m", NoteKind.Meeting, "Launch plan for the spring release", "Good morning. Shall we start?\n\nYes, the build is ready.", now - 3_600_000, 1_260_000,
-        lines = listOf(
-            NoteLine(0, 0, 6_000, "Good morning, everyone. Shall we start with the release?"),
-            NoteLine(1, 6_200, 15_000, "Yes. The build is ready, and the store pages are waiting for the new pictures. I can send them on Thursday."),
-            NoteLine(2, 15_300, 21_000, "Then we have a week for the translations."),
-            NoteLine(0, 21_500, 26_000, "Good. Let us keep the date."),
-        ),
-        names = mapOf(1 to "Ana"),
-    )
-    private val voice = Note("v", NoteKind.Voice, "Buy lemons for the cake", "Buy lemons for the cake. The small ones from the market are better.", now - 90_000_000, 8_000)
 
     private fun model(status: ModelStatus) = Model("base-q5_1", "Whisper Base", ModelKind.SPEECH, 59_707_625u, true, status)
 
@@ -212,56 +140,87 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         }
     }
 
-    /** Scrolls as a person does: away from the bars at the top and the bottom. */
-    private fun toMiddle(what: SemanticsMatcher): SemanticsNodeInteraction {
-        val list = compose.onNode(hasScrollToNodeAction())
-        // A page looks for its recording on another thread, which waitForIdle does not wait for.
-        compose.waitUntil(what.description, 5_000) { runCatching { list.performScrollToNode(what) }.isSuccess }
-        val node = compose.onNode(what)
-        val low = node.fetchSemanticsNode().boundsInRoot.center.y - compose.onRoot().fetchSemanticsNode().size.height * .6f
-        if (low > 0) list.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, low) }
-        compose.waitForIdle()
-        return node
-    }
+    /** The newest first, as the history gives them. */
+    private fun dictations() = listOf(
+        "I will be there at five. Can you bring the keys and the blue folder from my desk?" to 0L,
+        "Send the invoice to the printer." to 1L,
+        "Please move the review to Thursday morning, because the pictures for the store page will only be ready on Wednesday evening." to 2L,
+        "Buy lemons for the cake." to 86_400_000L,
+        "Good morning. The build is ready, and I will test it on the tablet after lunch." to 86_400_001L,
+        "Three days ago." to 3 * 86_400_000L,
+    ).mapIndexed { index, (text, ago) -> HistoryItem("${index + 1}", text, "", now - ago, 4_000, null, words = text.split(' ').size) }
 
-    private fun reach(tag: String) = compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag(tag))
-
-    private fun home() {
-        fake.all.value = listOf(meeting, voice)
+    private fun home(recent: List<HistoryItem> = dictations()) {
         val home = HomeViewModel(object : HomeData {
             override suspend fun activity() = (0..12).map { Activity(now - it * 86_400_000L, 120 + it * 30, 60_000) }
-            override suspend fun recent() = listOf(HistoryItem("1", "I will be there at five.", "", now, 2_000, null, words = 6))
+            override suspend fun recent() = recent
             override suspend fun storage() = StorageUsage(1_400_000_000, 1, 1, 1, 1)
         })
         home.refresh()
-        notes.refresh()
         val quick = SettingsViewModel(settings)
-        show { HomeScreen(onboarding, home, modelsPage, notes, quick, actions, { asked += it.name }, { asked += it.name }, { asked += it.id }) { asked += it.id } }
+        show { HomeScreen(onboarding, home, modelsPage, quick, actions, { asked += it.name }, { asked += it.name }) { asked += it.id } }
     }
 
-    @Test fun homeStartsWithRecordingAndHasTheRingsFurtherDown() {
+    private fun openQuickSettings() {
+        compose.onNodeWithContentDescription("Quick Settings").performClick()
+        compose.waitForIdle()
+    }
+
+    @Test fun homeStartsAtTheNewestDictationWithItsCopyButton() {
         onboarding.update(true, true, true)
         home()
-        compose.onNodeWithTag("notes.voice").assertIsDisplayed()
+        compose.onNodeWithTag("home.copy").assertIsDisplayed()
         compose.onAllNodesWithTag("home.setup").assertCountEquals(0)
         checkLayout()
         picture("home")
-        fun top(what: SemanticsMatcher) = compose.onNode(what).fetchSemanticsNode().positionInRoot.y
-        val order = listOf(hasTestTag("notes.voice"), hasText("Recent"), hasTestTag("home.rings")).map(::top)
-        assertEquals("Most used first.", order.sorted(), order)
-        compose.onNodeWithContentDescription("Copy").performScrollTo().performClick()
+        compose.onNodeWithTag("home.copy").performClick()
         compose.waitForIdle()
         val clipboard = RuntimeEnvironment.getApplication().getSystemService(ClipboardManager::class.java)
-        assertEquals("I will be there at five.", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        assertEquals(dictations().first().text, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
         assertTrue("Copy does not open the dictation.", asked.isEmpty())
-        compose.onNodeWithTag("home.rings").performScrollTo().performClick()
-        compose.onNodeWithTag("note.m").performScrollTo().performClick()
-        assertEquals(listOf("Stats", "m"), asked)
+        val list = compose.onNode(hasScrollToNodeAction())
+        list.performScrollToNode(hasTestTag("home.entry.2"))
+        fun top(id: Int) = compose.onNodeWithTag("home.entry.$id").fetchSemanticsNode().positionInRoot.y
+        assertTrue("The newest is the last.", compose.onAllNodesWithTag("home.entry.1").fetchSemanticsNodes().isEmpty() || top(1) > top(2))
+        list.performScrollToNode(hasTestTag("home.all"))
+        compose.onAllNodesWithTag("home.entry.6").assertCountEquals(0)
+        compose.onNodeWithTag("home.all").performClick()
+        assertEquals(listOf("History"), asked)
+    }
+
+    @Test fun theNumbersOpenInPlaceAndTheNewestDictationKeepsItsPlace() {
+        onboarding.update(true, true, true)
+        home()
+        fun place() = compose.onNodeWithTag("home.copy").fetchSemanticsNode().positionInRoot.y
+        val before = place()
+        compose.onAllNodesWithTag("home.rings").assertCountEquals(0)
+        compose.onNodeWithTag("home.numbers").performClick()
+        compose.waitForIdle()
+        checkLayout()
+        picture("home-numbers")
+        assertEquals(before, place(), 1f)
+        compose.onNodeWithText("Open Stats").performScrollTo().performClick()
+        assertEquals(listOf("Stats"), asked)
+        compose.onNodeWithTag("home.numbers").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("home.rings").assertCountEquals(0)
+    }
+
+    @Test fun quickSettingsHaveTheTestFieldAndTheStorage() {
+        onboarding.update(true, true, true)
+        home()
+        openQuickSettings()
+        picture("home-quick", compose.onAllNodes(isRoot()).onLast())
         compose.onNode(hasText("Live Text") and hasClickAction()).performScrollTo().performClick()
         compose.waitForIdle()
         assertEquals(false, settings.keyboardPrefs.value.livePreview)
-        checkLayout()
-        picture("home-quick")
+        compose.onNodeWithTag("home.try").performScrollTo().performTextInput("hello")
+        compose.onNodeWithText("Clear").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onAllNodes(hasText("hello")).assertCountEquals(0)
+        compose.onNode(hasText("Storage") and hasClickAction()).performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("Storage"), asked)
     }
 
     @Test fun quickSettingsSayWhatIsMissingAndWhatIsOff() {
@@ -270,9 +229,9 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         settings.needsCleanupModel.value = true
         settings.remoteSpeech.value = true
         home()
+        openQuickSettings()
         compose.onNodeWithText("Needs a cleanup model").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Off while a computer or a server does speech").performScrollTo().assertIsDisplayed()
-        checkLayout()
         compose.onNodeWithText("Download a Cleanup Model").performScrollTo().performClick()
         assertEquals(listOf("Models"), asked)
     }
@@ -292,191 +251,23 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         assertEquals(listOf("keyboard"), asked)
     }
 
-    @Test fun homeOffersWhatWasFoundAndWhatIsMissing() {
-        fake.dictations = listOf(HistoryItem("d", "Remind me to call the dentist tomorrow.", "", now, 2_000, null))
+    @Test fun homeSaysWhatSetupIsMissing() {
         onboarding.update(microphoneGranted = false, keyboardEnabled = true, keyboardSelected = false)
         home()
-        compose.onNodeWithText("Switch to Hushpen").assertIsDisplayed()
+        checkLayout()
         picture("home-setup")
-        compose.onNodeWithText("1 dictation looks like a note.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Switch to Hushpen").performScrollTo().performClick()
+        compose.onNodeWithText("Allow").performScrollTo().performClick()
+        assertEquals(listOf("pick", "microphone"), asked)
+    }
+
+    @Test fun homeWithoutDictationsSaysWhereTheyWillBe() {
+        onboarding.update(true, true, true)
+        home(emptyList())
         checkLayout()
-    }
-
-    @Test fun aFoundNoteIsKeptAndAnotherOneDismissed() {
-        fake.all.value = listOf(meeting, voice)
-        fake.dictations = listOf("Remind me to call the dentist tomorrow.", "I have an idea for a birthday cake with lemons").mapIndexed { index, text -> HistoryItem("d$index", text, "", now, 2_000, null) }
-        notes.refresh()
-        show { NotesScreen(notes, modelsPage, null, actions) { asked += it.id } }
-        checkLayout()
-        picture("notes")
-        reach("found.d0")
-        compose.onNodeWithTag("found.d0").assertIsDisplayed()
-        toMiddle(hasText("Keep") and hasClickAction() and hasAnyAncestor(hasTestTag("found.d0"))).performClick()
-        compose.waitForIdle()
-        compose.onAllNodesWithTag("found.d0").assertCountEquals(0)
-        toMiddle(hasText("Dismiss") and hasClickAction()).performClick()
-        compose.waitForIdle()
-        assertEquals(setOf("d0", "d1"), fake.handled.value)
-        reach("note.kept")
-        reach("note.m")
-        compose.onNodeWithTag("note.m").performClick()
-        assertEquals(listOf("m"), asked)
-    }
-
-    @Test fun anEmptyPageSaysWhatNotesAreFor() {
-        show { NotesScreen(notes, modelsPage, null, actions) { } }
-        checkLayout()
-        picture("notes-empty")
-        reach("notes.none")
-        compose.onNodeWithTag("notes.none").assertIsDisplayed()
-    }
-
-    @Test fun recordingShowsItsTimeAndStops() {
-        compose.mainClock.autoAdvance = false
-        show { NotesScreen(notes, modelsPage, null, actions) { } }
-        compose.onNodeWithTag("notes.meeting").performClick()
-        compose.mainClock.advanceTimeBy(500)
-        compose.onNodeWithTag("notes.clock").assertIsDisplayed()
-        compose.onNodeWithText("Recording Meeting").assertIsDisplayed()
-        checkLayout()
-        picture("notes-recording")
-        compose.onNodeWithTag("notes.pause").performClick()
-        compose.mainClock.advanceTimeBy(500)
-        compose.onNodeWithText("Meeting Paused").assertIsDisplayed()
-        checkLayout()
-        picture("notes-paused")
-        compose.onNodeWithContentDescription("Resume Recording").performClick()
-        compose.mainClock.advanceTimeBy(500)
-        compose.onNodeWithText("Recording Meeting").assertIsDisplayed()
-        compose.onNodeWithTag("notes.stop").performClick()
-        compose.mainClock.advanceTimeBy(500)
-        assertEquals(listOf("stop"), fake.actions)
-        compose.onNodeWithTag("notes.voice").assertIsDisplayed()
-    }
-
-    @Test fun withoutTheMicrophoneTheButtonsAskForIt() {
-        microphone = false
-        show { NotesScreen(notes, modelsPage, null, actions) { } }
-        compose.onNodeWithTag("notes.voice").performClick()
-        compose.waitForIdle()
-        assertEquals(listOf("microphone"), asked)
-        assertEquals(null, fake.recording.value)
-    }
-
-    @Test fun aMeetingNamesItsSpeakersAndAnotherNameShowsOnEveryLine() {
-        fake.all.value = listOf(meeting)
-        show { NoteScreen(notes, modelsPage, "m", actions, { asked += "models" }, { }) { asked += "deleted" } }
-        compose.onNodeWithText("Ana").assertIsDisplayed()
-        checkLayout()
-        picture("meeting")
-        compose.onAllNodes(hasText("Speaker 1") and hasClickAction())[0].performClick()
-        compose.waitForIdle()
-        compose.onNodeWithTag("note.name").performTextInput("Tom")
-        compose.onNodeWithContentDescription("Done").performClick()
-        compose.waitForIdle()
-        assertEquals("Tom", fake.all.value!!.single().nameOf(0))
-        compose.onAllNodes(hasText("Speaker 1")).assertCountEquals(0)
-    }
-
-    @Test fun aMeetingWithoutLabelsOffersTheModelAndThenTheLabels() {
-        val plain = meeting.copy(lines = emptyList(), names = emptyMap())
-        fake.all.value = listOf(plain)
-        fake.sound = File("meeting.wav")
-        show { NoteScreen(notes, modelsPage, "m", actions, { asked += "models" }, { }) { } }
-        toMiddle(hasText("Download Speaker Labels") and hasClickAction()).performClick()
-        picture("meeting-no-labels")
-        compose.waitForIdle()
-        assertEquals(listOf("notice"), asked)
-        assertEquals(listOf("start:$SPEAKER_LABELS"), downloads.actions)
-        fake.labels.value = SpeakerModel(ready = true, bytes = 108_664_384)
-        compose.waitForIdle()
-        toMiddle(hasText("Label Speakers") and hasClickAction()).performClick()
-        compose.waitForIdle()
-        assertEquals(listOf("again:m"), fake.actions)
-        checkLayout()
-    }
-
-    @Test fun aMeetingWhoseSpeakersWereNotLabeledShowsItsWordsAndTheReason() {
-        fake.sound = File("meeting.wav")
-        fake.labels.value = SpeakerModel(ready = true, bytes = 108_664_384)
-        fake.all.value = listOf(meeting.copy(lines = emptyList(), names = emptyMap(), problem = Notes.NO_LABELS))
-        show { NoteScreen(notes, modelsPage, "m", actions, { asked += "models" }, { }) { } }
-        compose.onNodeWithText(Notes.NO_LABELS).assertIsDisplayed()
-        checkLayout()
-        picture("meeting-label-failure")
-        toMiddle(hasTestTag("note.text")).assertIsDisplayed()
-        toMiddle(hasText("Label Speakers") and hasClickAction()).performClick()
-        compose.waitForIdle()
-        assertEquals(listOf("again:m"), fake.actions)
-    }
-
-    @Test fun aNoteInWorkSaysHowFarItIsAndAFailedOneCanBeTriedAgain() {
-        compose.mainClock.autoAdvance = false
-        fake.sound = File("meeting.wav")
-        fake.all.value = listOf(meeting.copy(state = NoteState.Waiting, text = "", lines = emptyList(), title = ""))
-        fake.progress.value = NoteProgress("m", .42f, labeling = true)
-        show { NoteScreen(notes, modelsPage, "m", actions, { asked += "models" }, { }) { } }
-        compose.mainClock.advanceTimeBy(500)
-        compose.onNodeWithText("Labeling speakers 42%").assertIsDisplayed()
-        checkLayout()
-        fake.progress.value = null
-        fake.all.update { notes -> notes!!.map { it.copy(state = NoteState.Failed, problem = "No speech model is on this phone.") } }
-        compose.mainClock.advanceTimeBy(500)
-        compose.onNodeWithText("No speech model is on this phone.").assertIsDisplayed()
-        val again = hasText("Try Again") and hasClickAction()
-        compose.waitUntil(again.description, 5_000) {
-            compose.mainClock.advanceTimeBy(100)
-            compose.onAllNodes(again).fetchSemanticsNodes().isNotEmpty()
-        }
-        compose.onNode(again).performClick()
-        compose.mainClock.advanceTimeBy(500)
-        assertEquals(listOf("again:m"), fake.actions)
-    }
-
-    @Test fun aNoteWithoutASpeechModelLeadsToTheModels() {
-        fake.sound = File("voice.wav")
-        fake.all.value = listOf(voice.copy(state = NoteState.Failed, text = "", problem = NO_SPEECH_MODEL))
-        show { NoteScreen(notes, modelsPage, "v", actions, { asked += "models" }, { }) { } }
-        compose.onAllNodes(hasText(NO_SPEECH_MODEL, substring = true)).assertCountEquals(0)
-        toMiddle(hasText("Download a Speech Model") and hasClickAction()).performClick()
-        assertEquals(listOf("models"), asked)
-        toMiddle(hasText("Try Again") and hasClickAction()).assertIsDisplayed()
-        checkLayout()
-        picture("note-no-model")
-    }
-
-    @Test fun clearingTheLastFieldAfterSyncExplainsWhyDoneIsDisabled() {
-        fake.all.value = listOf(voice)
-        show { NoteScreen(notes, modelsPage, "v", actions, { }, { }) { } }
-        compose.onNodeWithContentDescription("Edit Note").performClick()
-        compose.waitForIdle()
-        fake.all.value = listOf(voice.copy(text = ""))
-        compose.onNodeWithTag("note.editTitle").performTextReplacement("")
-        compose.onNodeWithContentDescription("Done").assertIsNotEnabled()
-        compose.onNodeWithText(NoteEdit.EMPTY).assertExists()
-        compose.onNodeWithTag("note.editBody").performTextReplacement("Keep this")
-        compose.onNodeWithContentDescription("Done").performClick()
-        compose.waitForIdle()
-        assertEquals("", fake.all.value!!.single().title)
-        assertEquals("Keep this", fake.all.value!!.single().text)
-    }
-
-    @Test fun aNoteGetsAnotherTitle() {
-        fake.all.value = listOf(voice)
-        show { NoteScreen(notes, modelsPage, "v", actions, { }, { }) { } }
-        picture("voice")
-        fun title(type: SemanticsNodeInteraction.() -> Unit): String {
-            compose.onNodeWithContentDescription("Edit Note").performClick()
-            compose.waitForIdle()
-            compose.onNodeWithTag("note.editTitle").type()
-            compose.onNodeWithTag("note.editBody").performTextReplacement("Mix the batter.")
-            compose.onNodeWithContentDescription("Done").performClick()
-            compose.waitForIdle()
-            return fake.all.value!!.single().title
-        }
-        assertEquals("Cake", title { performTextReplacement("Cake") })
-        assertEquals("Mix the batter.", fake.all.value!!.single().text)
-        assertEquals("The cursor stands behind the words.", "Cake recipe", title { performTextInput(" recipe") })
+        picture("home-empty")
+        compose.onNodeWithText("Dictations you make with the Hushpen keyboard appear here.", substring = true).assertIsDisplayed()
+        compose.onAllNodesWithTag("home.all").assertCountEquals(0)
     }
 
     @Test fun theFirstLaunchTakesOneStepAtATimeAndEndsWithTheFirstWords() {
@@ -522,6 +313,22 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
             compose.onNodeWithTag("welcome.skipAll").performClick()
         }
         assertEquals(List(steps.size) { "done" }, asked)
+    }
+
+    @Test fun theOtherTinyAsrLanguagesOpenBelowTheRecommendedModel() {
+        fun pack(id: String, name: String, recommended: Boolean = false) = Model(id, name, ModelKind.SPEECH, 33_500_000u, recommended, ModelStatus.MISSING)
+        models.selectedModel.value = "tinyasr-en"
+        models.models.value = listOf(pack("tinyasr-en", "TinyASR English", recommended = true), pack("tinyasr-fr", "TinyASR French"), model(ModelStatus.READY).copy(recommended = false))
+        show { ModelsScreen(modelsPage, SettingsViewModel(settings), actions.beforeDownload) { } }
+        compose.onNodeWithTag("models.tinyasr-fr").assertDoesNotExist()
+        compose.onNodeWithTag("models.packs").performScrollTo().performClick()
+        compose.waitForIdle()
+        checkLayout()
+        picture("models-packs")
+        compose.onNodeWithTag("models.tinyasr-fr").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("Download TinyASR French").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("notice"), asked)
     }
 
     @Test fun aFailedModelDownloadSaysWhyAndEveryStepCanWait() {

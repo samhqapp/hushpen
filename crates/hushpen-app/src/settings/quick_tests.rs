@@ -4,6 +4,7 @@ use super::{AiParts, Parts, Settings};
 use crate::controller::testkit::{PARAKEET_ID, Rig, SMALL_ID, rig, settle};
 use crate::devices::tests::host;
 use crate::history::History;
+use crate::motion;
 use crate::shell::Shell;
 use crate::theme::{self, space};
 use crate::views::View;
@@ -17,6 +18,7 @@ use hushpen_core::remote::THIS_COMPUTER;
 use hushpen_store::settings::RemoteSettings;
 use serde_json::json;
 use std::rc::Rc;
+use std::time::Duration;
 
 struct Home {
     rig: Rig,
@@ -104,12 +106,94 @@ fn present(cx: &mut TestAppContext, home: &Home, id: &'static str) -> bool {
         .unwrap()
 }
 
+fn open(cx: &mut TestAppContext, home: &Home) {
+    click(cx, home, "settings.quick.toggle");
+}
+
+fn summary(cx: &mut TestAppContext, home: &Home) -> String {
+    cx.update_window(home.handle, |_, window, _| {
+        let summary = window.find("settings.quick.summary");
+        summary.label().unwrap().to_owned()
+    })
+    .unwrap()
+}
+
+#[gpui_kit::test]
+fn the_card_sums_up_the_settings_and_opens_on_all_of_them(cx: &mut TestAppContext) {
+    let home = home(cx, &[PARAKEET_ID]);
+    let controls = [
+        "home.language",
+        "settings.quick.model",
+        "settings.cleanup.ai",
+        "settings.quick.mic.row",
+        "settings.audio.sounds",
+        "settings.audio.muteWhileDictating",
+    ];
+    assert!(present(cx, &home, "settings.quick.heading"));
+    assert!(summary(cx, &home).starts_with("Auto \u{b7} "));
+    for expanded in [false, true, false] {
+        for id in controls {
+            assert_eq!(present(cx, &home, id), expanded, "{id}");
+        }
+        open(cx, &home);
+    }
+}
+
+#[gpui_kit::test]
+fn a_notice_shows_while_the_card_is_folded(cx: &mut TestAppContext) {
+    let home = home(cx, &[PARAKEET_ID]);
+    home.settings.update(cx, |me, cx| {
+        me.notice = Some("The speech model could not be changed.".into());
+        cx.notify();
+    });
+    home.shell.update(cx, |_, cx| cx.notify());
+    frame(cx, &home);
+    assert!(present(cx, &home, "settings.quick.notice"));
+    assert!(!present(cx, &home, "home.language"));
+}
+
+#[gpui_kit::test]
+fn the_card_grows_in_place_and_reduce_motion_opens_it_at_once(cx: &mut TestAppContext) {
+    let home = home(cx, &[PARAKEET_ID]);
+    let height = |cx: &mut TestAppContext| {
+        cx.update_window(home.handle, |_, window, _| {
+            window.find("settings.quick").bounds().size.height
+        })
+        .unwrap()
+    };
+    let later = |cx: &mut TestAppContext, time: Duration| {
+        cx.executor().advance_clock(time);
+        cx.update_window(home.handle, |_, window, cx| {
+            window.simulate_next_frame(cx);
+        })
+        .unwrap();
+        frame(cx, &home);
+    };
+    let folded = height(cx);
+    cx.update(|cx| cx.set_global(motion::tests::Play));
+    open(cx, &home);
+    later(cx, motion::BASE / 4);
+    let halfway = height(cx);
+    later(cx, motion::BASE);
+    let full = height(cx);
+    assert!(
+        folded < halfway && halfway < full,
+        "{folded} {halfway} {full}"
+    );
+
+    cx.update(|cx| cx.set_reduce_motion(true));
+    open(cx, &home);
+    assert_eq!(height(cx), folded);
+    open(cx, &home);
+    assert_eq!(height(cx), full);
+}
+
 #[gpui_kit::test]
 fn home_changes_the_same_settings_as_the_pages(cx: &mut TestAppContext) {
     let home = home(cx, &[PARAKEET_ID, SMALL_ID]);
     let stored = |key: &str| home.rig.storage.settings.get(key);
+    open(cx, &home);
     for id in [
-        "settings.quick.heading",
         "home.language",
         "settings.quick.model",
         "settings.quick.mic.row",
@@ -140,6 +224,7 @@ fn with_this_computer_as_the_backup_home_names_devices(cx: &mut TestAppContext) 
     remote.enabled = true;
     remote.devices = vec![host("server", Os::Linux)];
     remote.routes.speech = vec!["server".into(), THIS_COMPUTER.into()];
+    open(cx, &home);
     let detail = |cx: &mut TestAppContext, remote: &RemoteSettings| {
         home.rig.storage.settings.set_remote(remote).unwrap();
         home.shell.update(cx, |_, cx| cx.notify());
@@ -181,6 +266,8 @@ fn a_notice_waits_until_a_view_shows_it_and_then_stays_there(cx: &mut TestAppCon
 #[gpui_kit::test]
 fn without_a_speech_model_home_opens_models(cx: &mut TestAppContext) {
     let home = home(cx, &[]);
+    assert!(summary(cx, &home).contains("No speech model"));
+    open(cx, &home);
     assert!(!present(cx, &home, "settings.quick.model"));
     click(cx, &home, "settings.quick.models");
     let shown = home.shell.read_with(cx, |shell, _| shell.active());

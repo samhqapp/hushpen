@@ -98,6 +98,8 @@ pub struct History {
     seen_revision: u64,
     /// The scroll position of the pane that holds the list.
     scroll: ScrollHandle,
+    /// The pane shows this view now, so a new search starts the list at its top.
+    on_screen: bool,
     /// The scroll range at the time the next page was last asked for.
     asked_at: Cell<f32>,
     playback: Option<playback::Playback>,
@@ -196,6 +198,7 @@ impl History {
             last_export: None,
             seen_revision,
             scroll: ScrollHandle::new(),
+            on_screen: true,
             asked_at: Cell::new(0.0),
             playback: None,
             tick_generation: 0,
@@ -213,6 +216,11 @@ impl History {
     /// Takes the scroll position of the pane that shows the list.
     pub fn use_scroll(&mut self, scroll: ScrollHandle) {
         self.scroll = scroll;
+    }
+
+    /// Says whether the content pane shows this view or another one.
+    pub fn set_on_screen(&mut self, on_screen: bool) {
+        self.on_screen = on_screen;
     }
 
     #[cfg(test)]

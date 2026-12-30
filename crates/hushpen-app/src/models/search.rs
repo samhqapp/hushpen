@@ -17,6 +17,8 @@ pub(super) struct Search {
     pub clear: Option<FocusHandle>,
     /// The Benchmarks button after the field.
     pub benchmarks: Option<FocusHandle>,
+    pub packs: Option<FocusHandle>,
+    pub show_packs: bool,
 }
 
 /// Whether `row` matches every word of `query`, in its name, description, languages, size, or
@@ -68,6 +70,7 @@ impl Models {
         self.search.field = Some(field);
         self.search.clear = Some(cx.focus_handle().tab_stop(true));
         self.search.benchmarks = Some(cx.focus_handle().tab_stop(true));
+        self.search.packs = Some(cx.focus_handle().tab_stop(true));
         self.attach_access(window, cx);
     }
 

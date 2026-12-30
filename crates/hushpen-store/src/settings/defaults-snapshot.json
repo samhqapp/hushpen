@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 10,
+  "schemaVersion": 11,
   "mac": {
     "remote.enabled": false,
     "remote.noLocalModels": false,

@@ -166,7 +166,7 @@ fn transfer(
 fn speech_rows_put_the_default_then_new_then_the_smallest_first() {
     let catalog = hushpen_core::catalog::embedded();
     let order = speech_order(catalog);
-    assert_eq!(order[0].id, hushpen_core::catalog::SPEECH_NANO);
+    assert_eq!(order[0].id, hushpen_core::catalog::SPEECH_TINY);
     // Parakeet TDT-CTC 110M, the small English pick, is marked new (owner, 2026-12-10).
     assert_eq!(order[1].id, "tdt_ctc-110m-q8_0");
     assert!(order[1].new);
@@ -948,6 +948,33 @@ mod search_tests {
     }
 
     #[gpui_kit::test]
+    fn more_languages_expands_in_place_and_search_still_finds_hidden_packs(
+        cx: &mut TestAppContext,
+    ) {
+        let rig = testkit::rig(cx, hushpen_core::catalog::embedded(), instant(), |_| {});
+        let handle = window(cx, &rig);
+        let (index, name) = rig.models.read_with(cx, |data, _| {
+            let (index, row) = data
+                .all_rows()
+                .iter()
+                .enumerate()
+                .find(|(_, row)| !data.listed(row))
+                .unwrap();
+            (index, row.entry.name.clone())
+        });
+        let id = format!("models.row.{index}");
+        assert!(!present(cx, handle, &id));
+        click(cx, handle, "models.packs");
+        assert!(present(cx, handle, &id));
+        click(cx, handle, "models.packs");
+        assert!(!present(cx, handle, &id));
+        rig.models.update(cx, |data, cx| data.set_query(name, cx));
+        render(cx, handle);
+        assert!(present(cx, handle, &id));
+        assert!(!present(cx, handle, "models.packs"));
+    }
+
+    #[gpui_kit::test]
     fn the_search_field_sits_at_the_right_end_of_the_title_row(cx: &mut TestAppContext) {
         let rig = rig(cx);
         let handle = window(cx, &rig);
@@ -1161,7 +1188,7 @@ mod button_tests {
     }
 
     #[gpui_kit::test]
-    fn rows_keep_their_order_and_columns_through_delete_download_and_default(
+    fn installed_rows_lead_and_columns_stay_through_delete_download_and_default(
         cx: &mut TestAppContext,
     ) {
         // beta is the only row with three buttons; deleting it once shrank every row's buttons.
@@ -1194,13 +1221,22 @@ mod button_tests {
         act(cx, &rig, |models, cx| models.download("gamma", cx)).unwrap();
         settle(cx, &rig);
         super::search_tests::render(cx, handle);
+        // gamma is on the device now and beta is not, so the two trade places, and only that.
+        let mut before = before;
+        let beta_top = before[1][0];
+        before[1][0] = before[2][0];
+        before[2][0] = beta_top;
         assert_eq!(columns(cx, handle, 3), before, "after download");
 
         act(cx, &rig, |models, cx| models.select("gamma", cx)).unwrap();
         settle(cx, &rig);
         super::search_tests::render(cx, handle);
         assert_eq!(columns(cx, handle, 3), before, "after a new default");
-        assert_eq!(order(cx), ids, "the rows never move");
+        assert_eq!(
+            order(cx),
+            ids,
+            "the library keeps its own order and indices"
+        );
     }
 }
 

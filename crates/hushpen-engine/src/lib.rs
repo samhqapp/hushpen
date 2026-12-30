@@ -30,6 +30,7 @@ mod pageout;
 #[cfg(test)]
 mod pause_bench;
 pub mod server;
+mod tiny_asr;
 mod tts_client;
 #[allow(unsafe_code)]
 mod unified;
@@ -44,7 +45,8 @@ mod worker_manager;
 
 pub use asr::{
     AsrEngine, CancelFlag, EngineError, LoadOptions, PcmSource, Segment, TranscribeOptions,
-    Transcript, dictation_language, live_language,
+    Transcript, dictation_language, live_language, preferred_languages, speech_choice,
+    speech_choice_in,
 };
 pub use client::{
     ChildSpec, EngineClient, EngineState, Failure, ImportProgress, ImportSpec, JobHandle,

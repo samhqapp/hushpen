@@ -29,8 +29,8 @@ struct PhoneLiveActivity: Widget {
                     Text(PhaseText.title(kind, state.phase)).font(.headline)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    if PhaseText.controls(kind) {
-                        Controls(kind: kind, state: state).padding(.top, 6)
+                    if kind == .ready {
+                        TurnOffButton().padding(.top, 6)
                     } else {
                         Text(PhaseText.detail(kind, state))
                             .font(.subheadline)
@@ -60,9 +60,6 @@ private enum PhaseText {
     static func title(_ kind: PhoneActivityAttributes.Kind, _ phase: String) -> String {
         switch (kind, phase) {
         case (.ready, _): "Microphone ready"
-        case (_, "paused"): "Paused"
-        case (.note, _): "Voice note"
-        case (.meeting, _): "Meeting"
         case (_, "transcribing"): "Transcribing"
         case (_, "cleaning"): "Cleaning up"
         default: "Listening"
@@ -72,14 +69,11 @@ private enum PhaseText {
     static func detail(_ kind: PhoneActivityAttributes.Kind, _ state: PhoneActivityAttributes.ContentState) -> String {
         switch (kind, state.phase) {
         case (.ready, _): "Tap the microphone in the keyboard to dictate."
-        case (.note, _), (.meeting, _): state.phase == "paused" ? "Nothing is recorded now." : "Recording on this device."
         case (_, "transcribing"): "Hushpen is turning your speech into text."
         case (_, "cleaning"): "Hushpen is cleaning up your text."
         default: "Tap the check mark in the keyboard to insert."
         }
     }
-
-    static func controls(_ kind: PhoneActivityAttributes.Kind) -> Bool { kind != .dictation }
 }
 
 private struct PhaseGlyph: View {
@@ -94,32 +88,18 @@ private struct PhaseGlyph: View {
     private var symbol: String {
         switch kind {
         case .dictation: "waveform"
-        case .note: "mic.fill"
-        case .meeting: "person.2.fill"
         case .ready: "mic.badge.plus"
         }
     }
 }
 
-/// The buttons under a recording, and the one that closes a waiting microphone.
-private struct Controls: View {
-    let kind: PhoneActivityAttributes.Kind
-    let state: PhoneActivityAttributes.ContentState
-
+/// The button that closes a waiting microphone.
+private struct TurnOffButton: View {
     var body: some View {
-        HStack(spacing: 12) {
-            if kind != .ready {
-                let paused = state.phase == "paused"
-                Button(intent: ActivityButton(.pause)) {
-                    Label(paused ? "Resume" : "Pause", systemImage: paused ? "record.circle" : "pause.fill").frame(maxWidth: .infinity)
-                }
-                .tint(.secondary)
-            }
-            Button(intent: ActivityButton(.stop)) {
-                Label(kind == .ready ? "Turn off" : "Done", systemImage: kind == .ready ? "mic.slash.fill" : "checkmark").frame(maxWidth: .infinity)
-            }
-            .tint(PhaseText.blue)
+        Button(intent: ActivityButton()) {
+            Label("Turn off", systemImage: "mic.slash.fill").frame(maxWidth: .infinity)
         }
+        .tint(PhaseText.blue)
         .font(.subheadline.weight(.semibold))
         .buttonStyle(.bordered)
         .buttonBorderShape(.capsule)
@@ -141,11 +121,6 @@ private struct PhaseClock: View {
                     .monospacedDigit()
                     .foregroundStyle(PhaseText.orange)
                     .multilineTextAlignment(.trailing)
-                    .transition(.identity)
-            } else if let held = state.held {
-                Text(Duration.seconds(held).formatted(.time(pattern: held >= 3600 ? .hourMinuteSecond : .minuteSecond)))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
                     .transition(.identity)
             } else if let until = state.until {
                 Text(timerInterval: Date()...max(until, Date()), countsDown: true, showsHours: false)
@@ -185,7 +160,7 @@ private struct LockScreenView: View {
                     .font(.title3.weight(.semibold))
                     .frame(width: 76, alignment: .trailing)
             }
-            if PhaseText.controls(kind) { Controls(kind: kind, state: state) }
+            if kind == .ready { TurnOffButton() }
         }
     }
 }

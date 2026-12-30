@@ -371,22 +371,8 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
             if let Some(notes) = &notes {
                 shell.update(cx, |shell, cx| shell.attach_notes(notes.clone(), cx));
             }
-            let sync = handle
-                .update(cx, |_, window, cx| {
-                    cx.new(|cx| {
-                        crate::sync::Sync::new(
-                            Rc::clone(&dictation_storage),
-                            crate::sync::thread_runner(),
-                            window,
-                            cx,
-                        )
-                    })
-                })
-                .ok();
-            if let Some(sync) = &sync {
-                crate::sync::follow(sync, &controller, cx);
-                shell.update(cx, |shell, cx| shell.attach_sync(sync.clone(), cx));
-            }
+            // `crate::sync` is not started: with no control on screen, nobody could stop it. A
+            // saved sync key stays in the secrets.
             let read_aloud = handle
                 .update(cx, |_, window, cx| {
                     cx.new(|cx| {
@@ -538,13 +524,10 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                 let downloading = models.clone();
                 let meeting = meetings.clone();
                 let making = voices.clone();
-                let syncing = sync.clone();
                 settings_view.update(cx, |settings, _| {
                     settings.attach_in_flight(Rc::new(move |cx| {
                         dictating.read(cx).in_flight()
                             || importing.read(cx).busy()
-                            // A sync holds its own connection to the history database.
-                            || syncing.as_ref().is_some_and(|sync| sync.read(cx).running())
                             // A download writes into the models folder.
                             || downloading.read(cx).rows().iter().any(|row| {
                                 matches!(row.state, crate::models::ModelState::Downloading { .. })
@@ -746,9 +729,6 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                 crate::hook::attach_tray(cx, tray_controller, meetings.clone(), tray.is_some());
                 if let Some(notes) = notes {
                     crate::hook::attach_notes(cx, notes, meetings);
-                }
-                if let Some(sync) = sync {
-                    crate::hook::attach_sync(cx, sync);
                 }
                 crate::hook::attach_mic(cx, mic);
                 crate::hook::attach_shortcuts(cx, shortcuts);

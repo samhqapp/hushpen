@@ -92,13 +92,12 @@ struct OnboardingScreen: View {
                 hero("waveform", "Welcome to Hushpen", "Speak instead of typing, in every app.")
                 VStack(alignment: .leading, spacing: 22) {
                     point("keyboard", "A keyboard that types what you say", "Tap the blue microphone button above the keys, speak, and the text appears where you type.")
-                    point("person.2", "Notes and meetings", "Record a voice note or a meeting and get the text.")
                     point("lock", "Your speech stays on this \(deviceKind)", "This \(deviceKind) turns it into text. You need no account.")
                 }
             }
         case .microphone:
             VStack(spacing: 32) {
-                hero("mic", "Allow the microphone", "Hushpen records only while you dictate or record a note. After a dictation the microphone stays ready for \(KeyboardSetting.readyDefault) minutes, and you can turn that off in Settings. iOS shows an orange dot while the microphone is on.")
+                hero("mic", "Allow the microphone", "Hushpen records only while you dictate. After a dictation the microphone stays ready for \(KeyboardSetting.readyDefault) minutes, and you can turn that off in Settings. iOS shows an orange dot while the microphone is on.")
                 if onboarding.microphoneGranted { done("The microphone is allowed.") }
                 if onboarding.microphone == "Denied" { NoticeRow(text: "The microphone is off for Hushpen. You can allow it in Settings.") }
             }
@@ -201,7 +200,7 @@ struct OnboardingScreen: View {
                     Spacer(minLength: 8)
                     if speech.status == .ready { ReadyMark() } else { Text(sizeLabel(speech.bytes)).foregroundStyle(.secondary) }
                 }
-                Text(speechPurpose(speech)).font(.subheadline).foregroundStyle(.secondary)
+                Text((models.details[speech.id]?.description ?? speechPurpose(speech)).replacing("computer", with: deviceKind)).font(.subheadline).foregroundStyle(.secondary)
                 if models.downloading == speech.id {
                     ProgressView(value: models.download.fraction)
                     DownloadLines(download: models.download)

@@ -21,8 +21,10 @@ window.BENCH = {
 };
 (() => {
   const D = window.DEMOS ??= {}, { x: LEN, apps: A } = window.BENCH, by = (n) => A.find((a) => a.n === n);
+  // Marks another app with its name, so site.css gives it the same color in every chart and table.
+  const rival = (n) => A.some((a) => !a.us && a.n === n) ? ` data-r="${n}"` : '';
   const sec = (v) => (v < 10 ? v.toFixed(2) : v.toFixed(1)) + ' s', size = (mb) => mb >= 1000 ? (mb / 1000).toFixed(2) + ' GB' : mb + ' MB';
-  const seg = (label, items, on) => `<div class="seg" role="group" aria-label="${label}">${items.map(([v, t]) => `<button type="button" data-v="${v}" aria-pressed="${v === on}">${t}</button>`).join('')}</div>`;
+  const seg = (label, items, on) => `<div class="seg" role="group" aria-label="${label}">${items.map(([v, t]) => `<button type="button" data-v="${v}"${rival(v)} aria-pressed="${v === on}">${t}</button>`).join('')}</div>`;
   const onSeg = (s, f) => s.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; s.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === b)); f(b.dataset.v); });
   const LOWER = '<span class="coral">Lower is better.</span>';
   // Draws again when the box gets another width, so text keeps its real size on every screen.
@@ -40,7 +42,7 @@ window.BENCH = {
     let mode = 'speed', all = true, dots = [];
     el.innerHTML = `<h3 class="vz-t">Accuracy compared with speed and download size</h3><div class="vz-h">${seg('Compare accuracy with', [['speed', 'Speed'], ['size', 'Download size']], mode)}${seg('Apps shown', [['all', 'All apps'], ['us', 'Hushpen only']], 'all')}</div>
       <p class="vz-y">Words right out of 100. Higher is better.</p><div class="vz-b"><svg></svg><div class="vz-tip" role="status" hidden></div></div><p class="vz-x"></p>
-      <p class="vz-k"><span class="k-us">Hushpen model</span><span class="k-them">Other app</span><span class="k-line">The best Hushpen models for their speed or size</span><span class="k-best"></span></p><p class="note vz-n"></p>`;
+      <p class="vz-k"><span class="k-us">Hushpen model</span>${A.filter((a) => !a.us).map((a) => `<span class="k-them"${rival(a.n)}>${a.n}</span>`).join('')}<span class="k-line">The best Hushpen models for their speed or size</span><span class="k-best"></span></p><p class="note vz-n"></p>`;
     const [s1, s2] = el.querySelectorAll('.seg'), box = el.querySelector('.vz-b'), svg = el.querySelector('svg'), tip = el.querySelector('.vz-tip');
     const draw = () => {
       const W = box.clientWidth, slim = W < 620, H = slim ? 400 : 480, L = 34, Rr = 12, T = 26, B = 34, speed = mode === 'speed';
@@ -60,17 +62,18 @@ window.BENCH = {
         ${dots.map(({ a, x, y }, i) => {
           const side = low(a) ? 't' : a.side[speed ? 0 : 1] || a.side[0], text = low(a) ? `${slim ? '' : a.n + ' '}${a.acc} ↓` : a.n, half = text.length * 3.7;
           const lx = side === 'r' ? x + 12 : Math.max(half, Math.min(W - half, x)), ly = side === 'r' ? y + 5 : side === 't' ? y - 13 : y + 24;
-          return `<g class="pt ${a.us ? 'us' : 'them'}${low(a) ? ' low' : ''}" data-i="${i}" tabindex="0" role="img" aria-label="${a.n}, ${a.m}: ${a.acc} words right out of 100, ${speed ? sec(a.s1) + ' for 1 minute of talk' : size(a.mb) + ' download'}"><circle class="hit" cx="${x}" cy="${y}" r="13"/><circle cx="${x}" cy="${y}" r="${a.us ? 6.5 : 5}"/>${slim && !a.phone ? '' : `<text x="${lx}" y="${ly}" text-anchor="${side === 'r' ? 'start' : 'middle'}">${text}</text>`}</g>`;
+          return `<g class="pt ${a.us ? 'us' : 'them'}${low(a) ? ' low' : ''}"${rival(a.n)} data-i="${i}" tabindex="0" role="img" aria-label="${a.n}, ${a.m}: ${a.acc} words right out of 100, ${speed ? sec(a.s1) + ' for 1 minute of talk' : size(a.mb) + ' download'}"><circle class="hit" cx="${x}" cy="${y}" r="13"/><circle cx="${x}" cy="${y}" r="${a.us ? 6.5 : 6}"/>${slim && !a.phone ? '' : `<text x="${lx}" y="${ly}" text-anchor="${side === 'r' ? 'start' : 'middle'}">${text}</text>`}</g>`;
         }).join('')}`;
       el.querySelector('.vz-x').innerHTML = speed ? `Seconds to transcribe 1 minute of talk. ${LOWER}` : `Download size of the model. <span class="coral">Smaller is better.</span>`;
       el.querySelector('.k-best').textContent = `Best balance: 94 or more words right, ${speed ? 'in under 1 second' : 'in a download under 1 GB'}`;
       el.querySelector('.vz-n').textContent = speed ? 'Hushpen Small and Hushpen Base get 75.4 and 71.5 of 100 words right, below the range of this chart.' : 'We did not measure the download size of the other apps. Hushpen Small and Hushpen Base are below the range of this chart.';
+      el.querySelectorAll('.k-them').forEach((k) => { k.classList.toggle('off', !speed || !all); });
       s2.classList.toggle('off', !speed); s2.querySelectorAll('button').forEach((b) => { b.disabled = !speed; }); hide();
     };
     const hide = () => { tip.hidden = true; svg.querySelectorAll('.pt.on').forEach((g) => g.classList.remove('on')); };
     const point = (i) => {
       hide(); const { a, x, y } = dots[i]; svg.querySelector(`[data-i="${i}"]`).classList.add('on');
-      tip.innerHTML = `<b>${a.n}</b><small>${a.m}</small><dl><div><dt>Words right</dt><dd>${a.acc.toFixed(1)} of 100</dd></div><div><dt>1 minute of talk</dt><dd>${sec(a.s1)}</dd></div>${a.mb ? `<div><dt>Download</dt><dd>${size(a.mb)}</dd></div>` : ''}</dl>`;
+      tip.innerHTML = `<b${rival(a.n)}>${a.n}</b><small>${a.m}</small><dl><div><dt>Words right</dt><dd>${a.acc.toFixed(1)} of 100</dd></div><div><dt>1 minute of talk</dt><dd>${sec(a.s1)}</dd></div>${a.mb ? `<div><dt>Download</dt><dd>${size(a.mb)}</dd></div>` : ''}</dl>`;
       tip.hidden = false; placeTip(tip, box, x, y);
     };
     const near = (e) => { const r = svg.getBoundingClientRect(), d = dots.map((p) => Math.hypot(p.x - e.clientX + r.left, p.y - e.clientY + r.top)), i = d.indexOf(Math.min(...d)); if (d[i] < 34) point(i); else hide(); };
@@ -87,6 +90,7 @@ window.BENCH = {
       <div class="vz-f"><p class="vz-x">Seconds to transcribe, by length of the recording. ${LOWER}</p>${seg('Recordings shown', [['8', 'Up to 30 min'], ['4', 'Up to 1 min']], '8')}</div>`;
     const [s1, s2, s3] = el.querySelectorAll('.seg'), box = el.querySelector('.vz-b'), svg = el.querySelector('svg'), tip = el.querySelector('.vz-tip'), big = el.querySelector('.wv-big');
     const draw = () => {
+      box.dataset.r = them.n; // the line, the area and the tip take the color of the other app
       const W = box.clientWidth, slim = W < 620, H = slim ? 380 : 460, T = 30, B = 34, Rr = 40, n = long;
       const top = Math.max(...[us, them].flatMap((a) => a.t.slice(0, n).map((v) => v ?? 0))), step = [.1, .25, .5, 1, 2, 5, 10, 25].find((s) => top / s <= 5), max = Math.ceil(top / step) * step;
       const X = (i) => 1 + i / (n - 1) * (W - Rr - 2), Y = (v) => H - B - v / max * (H - T - B), line = (a) => a.t.slice(0, n).flatMap((v, i) => v == null ? [] : [[X(i), Y(v)]]);
@@ -94,11 +98,11 @@ window.BENCH = {
       const name = (a, cls, other) => { const p = line(a), [x, y] = p.at(-1), q = line(other).at(-1)[1], dy = cls === 'us' && Math.abs(y - q) < 30 ? (y >= q ? 28 : -12) : -12; return `<text class="nm ${cls}" x="${x - 12}" y="${Math.max(16, Math.min(H - B - 8, y + dy))}" text-anchor="end">${a.n} ${sec(a.t.slice(0, n).findLast((v) => v != null))}</text>`; };
       pts = Array.from({ length: n }, (_, i) => X(i)); at = -1; tip.hidden = true;
       svg.setAttribute('width', W); svg.setAttribute('height', H); svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-      svg.innerHTML = `<defs>${[['us', '#f0654f', .62, .16], ['them', '#4c5866', .5, .12]].map(([id, c, a, b]) => `<linearGradient id="wv-${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c}" stop-opacity="${a}"/><stop offset="1" stop-color="${c}" stop-opacity="${b}"/></linearGradient>`).join('')}</defs>
+      svg.innerHTML = `<defs>${[['us', '#f0654f', .62, .16], ['them', 'var(--r)', .42, .1]].map(([id, c, a, b]) => `<linearGradient id="wv-${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:${c}" stop-opacity="${a}"/><stop offset="1" style="stop-color:${c}" stop-opacity="${b}"/></linearGradient>`).join('')}</defs>
         <g class="grid">${Array.from({ length: Math.round(max / step) + 1 }, (_, i) => +(i * step).toFixed(2)).map((v) => `<line x1="0" x2="${W - Rr}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${W}" y="${Y(v) + 5}" text-anchor="end">${v} s</text>`).join('')}${pts.map((x, i) => `<line x1="${x}" x2="${x}" y1="${T}" y2="${H - B}"/>${slim && n > 4 && i % 2 === 0 ? '' : `<text x="${i ? x : 0}" y="${H - 10}" text-anchor="${i ? 'middle' : 'start'}">${LEN[i]}</text>`}`).join('')}</g>
         ${area(them, 'them')}${area(us, 'us')}<line class="cross" y1="${T}" y2="${H - B}" visibility="hidden"/>${name(them, 'them', us)}${name(us, 'us', them)}`;
-      const k = Array.from({ length: n }, (_, i) => i).findLast((i) => us.t[i] != null && them.t[i] != null), r = them.t[k] / us.t[k], same = Math.abs(r - 1) < .05;
-      big.innerHTML = `<b>${same ? 'Same speed' : (r > 1 ? r : 1 / r).toFixed(1) + 'x'}</b> ${same ? '' : r > 1 ? 'faster' : 'slower'}<span>${us.n} and ${them.n}, ${LEN[k]} recording</span>${k < n - 1 ? `<span>${them.n} gave no text at ${LEN[n - 1]}, 3 runs of 3</span>` : ''}`;
+      const k = Array.from({ length: n }, (_, i) => i).findLast((i) => us.t[i] != null && them.t[i] != null), r = them.t[k] / us.t[k], same = r > .95 && r < 1.1; // "faster" is rounded down, as on the home page
+      big.innerHTML = `<b>${same ? 'Same speed' : (r > 1 ? Math.floor(r * 10) / 10 : 1 / r).toFixed(1) + 'x'}</b> ${same ? '' : r > 1 ? 'faster' : 'slower'}<span>${us.n} and ${them.n}, ${LEN[k]} recording</span>${k < n - 1 ? `<span>${them.n} gave no text at ${LEN[n - 1]}, 3 runs of 3</span>` : ''}`;
     };
     const show = (i) => {
       at = i; const c = svg.querySelector('.cross'); c.setAttribute('visibility', 'visible'); c.setAttribute('x1', pts[i]); c.setAttribute('x2', pts[i]);

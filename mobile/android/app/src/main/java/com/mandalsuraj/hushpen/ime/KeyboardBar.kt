@@ -518,7 +518,7 @@ internal fun barNotice(raw: String): String? = when {
     raw.isBlank() || raw.endsWith("seconds left.") -> null
     raw == "ENGINE_NO_SPEECH" -> "No speech heard"
     raw == NO_SPEECH_MODEL -> "Download a speech model in Hushpen"
-    raw == NO_EDIT_MODEL -> "Edit by Voice needs a cleanup model other than S1-mini"
+    raw == NO_EDIT_MODEL -> "Edit by Voice needs a model that can edit"
     raw == NO_CLEANUP_MODEL -> "Download a cleanup model in Hushpen"
     readable(raw) == NO_VOICE -> "Download a voice model in Hushpen"
     raw.startsWith("MIC_") || raw.startsWith("CAPTURE_") -> "The microphone stopped"

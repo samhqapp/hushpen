@@ -17,9 +17,20 @@ fn phone_models_use_physical_memory_and_keep_the_desktop_catalog() {
     let ids = |memory| {
         phone_models(memory)
             .into_iter()
+            .filter(|entry| !entry.is_tinyasr())
             .map(|entry| entry.id.as_str())
             .collect::<Vec<_>>()
     };
+    // The TinyASR packs come first and fit every phone.
+    for memory in [960_000_000, u64::MAX] {
+        assert!(
+            phone_models(memory)
+                .iter()
+                .map(|entry| entry.id.as_str())
+                .take(TINYASR_PACKS.len())
+                .eq(TINYASR_PACKS.map(|(id, _)| id))
+        );
+    }
     let small = [
         "base-q5_1",
         "tdt_ctc-110m-q8_0",
@@ -35,7 +46,7 @@ fn phone_models_use_physical_memory_and_keep_the_desktop_catalog() {
         ids(3_465_000_000),
         [small.as_slice(), &[SPEECH_NANO]].concat()
     );
-    let all = [PHONE_SPEECH.as_slice(), &[LLM_CLEANUP]].concat();
+    let all = [PHONE_SPEECH.as_slice(), &[LLM_EDIT, LLM_CLEANUP]].concat();
     assert_eq!(
         ids(3_999_999_999),
         [small.as_slice(), &[SPEECH_NANO, SPEECH_UNIFIED]].concat()
@@ -55,19 +66,22 @@ fn phone_models_use_physical_memory_and_keep_the_desktop_catalog() {
         };
         assert!(std::ptr::eq(entry, pinned.unwrap()));
     }
-    assert_eq!(offered(), [LLM_CLEANUP, LLM_GENERAL]);
+    assert_eq!(offered(), [LLM_EDIT, LLM_CLEANUP, LLM_GENERAL]);
 }
 
 #[test]
-fn the_phone_default_follows_one_constant_and_falls_back_on_small_phones() {
-    assert_eq!(PHONE_SPEECH_DEFAULT, "cohere-transcribe-2-nano-q8_0");
-    for memory in [3_465_000_000, 5_500_000_000, u64::MAX] {
-        assert_eq!(phone_speech_default(memory), PHONE_SPEECH_DEFAULT);
+fn the_phone_default_follows_the_preferred_languages() {
+    assert_eq!(PHONE_SPEECH_DEFAULT, "tinyasr-en");
+    let pick = |memory, codes: &[&str]| {
+        let codes: Vec<_> = codes.iter().map(|code| (*code).to_owned()).collect();
+        phone_speech_default(memory, &codes)
+    };
+    for memory in [960_000_000, 0, 2_055_000_000, u64::MAX] {
+        assert_eq!(pick(memory, &[]), PHONE_SPEECH_DEFAULT);
+        assert_eq!(pick(memory, &["ca", "hi", "en"]), "tinyasr-hi");
+        assert_eq!(pick(memory, &["ca"]), PHONE_SPEECH_DEFAULT);
     }
-    for memory in [0, 2_055_000_000, 3_464_999_999] {
-        assert_eq!(phone_speech_default(memory), "parakeet-v3-q4_k");
-    }
-    assert_eq!(phone_speech_default(1_500_000_000), "base-q5_1");
+    assert_eq!(pick(1_000, &[]), PHONE_SPEECH[0]);
     assert_eq!(language_codes(Languages::English), ["en"]);
     assert_eq!(language_codes(Languages::Cohere).len(), 14);
     assert_eq!(language_codes(Languages::European).len(), 25);
@@ -85,7 +99,9 @@ fn phone_cleanup_requires_peak_memory_and_process_headroom() {
 #[test]
 fn the_embedded_catalog_lists_the_speech_models_in_order() {
     let ids: Vec<_> = embedded().whisper.iter().map(|e| e.id.as_str()).collect();
-    assert_eq!(ids, IDS);
+    let (packs, others) = ids.split_at(TINYASR_PACKS.len());
+    assert_eq!(packs, TINYASR_PACKS.map(|(id, _)| id));
+    assert_eq!(others, IDS);
 }
 
 #[test]
@@ -95,8 +111,11 @@ fn every_entry_has_a_hash_a_size_a_language_field_and_a_huggingface_url() {
             panic!("{} has more than one file", entry.id);
         };
         assert_eq!(file.sha256.len(), 64, "{}", entry.id);
-        assert!(file.bytes > 50_000_000, "{}", entry.id);
-        if entry.id == SPEECH_DEFAULT {
+        assert!(file.bytes > 30_000_000, "{}", entry.id);
+        if entry.is_tinyasr() {
+            assert!(file.file.ends_with(".tzf.gz"), "{}", entry.id);
+            assert_eq!(entry.license, "Apache-2.0");
+        } else if entry.id == SPEECH_DEFAULT {
             assert_eq!(file.file, "ggml-parakeet-tdt-0.6b-v3-q4_k.bin");
             assert_eq!(entry.languages, Languages::European);
             assert_eq!(entry.license, "CC-BY-4.0");
@@ -154,22 +173,24 @@ fn every_embedded_model_has_its_kind_and_its_details() {
             assert!(!info.recommended_for.is_empty(), "{}", entry.id);
             assert!((1..=10).contains(&info.speed), "{}", entry.id);
             assert!((1..=10).contains(&info.accuracy), "{}", entry.id);
-            assert!(info.ram_idle_bytes > 100_000_000, "{}", entry.id);
+            assert!(info.ram_idle_bytes >= 80_000_000, "{}", entry.id);
             assert!(info.ram_peak_bytes >= info.ram_idle_bytes, "{}", entry.id);
             assert!(
                 [
-                    "F16", "Q5_0", "Q5_1", "Q4_K", "Q4_K_M", "Q8", "Q8_0", "INT8", "Q8F16", "None"
+                    "F32", "F16", "Q5_0", "Q5_1", "Q4_K", "Q4_K_M", "Q8", "Q8_0", "INT8", "INT4",
+                    "Q8F16", "None"
                 ]
                 .contains(&info.quantization.as_str()),
                 "{} has an unknown quantization",
                 entry.id
             );
-            // A quantized file names its format; a plain whisper.cpp file is F16 and names none.
+            // A quantized file names its format. Plain whisper.cpp files (F16), the Kirinki Edit
+            // weights (F32) and the TinyASR packs (INT4) name none.
             let first = entry.files[0].url.to_ascii_lowercase();
             let named = first.contains(&info.quantization.to_ascii_lowercase());
             assert!(
                 named
-                    || (["F16", "None"].contains(&info.quantization.as_str())
+                    || (["F32", "F16", "INT4", "None"].contains(&info.quantization.as_str())
                         && !first.contains("-q")),
                 "{} is not {}",
                 entry.id,
@@ -249,8 +270,13 @@ fn offered() -> Vec<&'static str> {
 }
 
 #[test]
-fn the_two_cleanup_models_are_pinned_by_size_and_hash() {
+fn the_cleanup_models_are_pinned_by_size_and_hash() {
     let expect = [
+        (
+            LLM_EDIT,
+            53_975_296,
+            "f922296838898c071569e2f032b837e656c46a4d80c376684770111a674c4a1a",
+        ),
         (
             LLM_CLEANUP,
             484_219_808,
@@ -262,21 +288,25 @@ fn the_two_cleanup_models_are_pinned_by_size_and_hash() {
             "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
         ),
     ];
-    assert_eq!(embedded().llm.len(), 2);
+    assert_eq!(embedded().llm.len(), 3);
     for (id, bytes, sha) in expect {
         let entry = embedded().llm(id).unwrap();
         let file = &entry.files[0];
         assert_eq!((file.bytes, file.sha256.as_str()), (bytes, sha), "{id}");
-        assert_eq!(file.file, format!("{id}.gguf"));
+        assert_eq!(file.file, llm_file(id));
         assert!(file.url.starts_with("https://huggingface.co/"), "{id}");
         assert_eq!(entry.license, "Apache-2.0");
     }
 }
 
 #[test]
-fn every_machine_gets_s1_mini_first_and_qwen_second() {
-    assert_eq!(offered(), [LLM_CLEANUP, LLM_GENERAL]);
-    assert_eq!(embedded().suggested_llm().unwrap().id, LLM_CLEANUP);
+fn every_machine_gets_kirinki_first_then_s1_mini_and_qwen() {
+    assert_eq!(offered(), [LLM_EDIT, LLM_CLEANUP, LLM_GENERAL]);
+    assert_eq!(embedded().suggested_llm().unwrap().id, LLM_EDIT);
+    assert_eq!(embedded().chosen_llm("").unwrap().id, LLM_EDIT);
+    for chosen in [LLM_CLEANUP, LLM_GENERAL] {
+        assert_eq!(embedded().chosen_llm(chosen).unwrap().id, chosen);
+    }
     // The license asks for this exact name wherever the model is used.
     assert_eq!(
         embedded().llm(LLM_CLEANUP).unwrap().name,
@@ -285,16 +315,13 @@ fn every_machine_gets_s1_mini_first_and_qwen_second() {
 }
 
 #[test]
-fn a_retired_or_unknown_choice_moves_to_the_suggested_model() {
+fn a_retired_or_unknown_choice_moves_to_a_suggested_model() {
     let catalog = embedded();
     assert_eq!(catalog.chosen_llm(LLM_GENERAL).unwrap().id, LLM_GENERAL);
-    for stored in ["gemma-4-e2b", "", "nope"] {
-        assert_eq!(
-            catalog.chosen_llm(stored).unwrap().id,
-            LLM_CLEANUP,
-            "{stored}"
-        );
+    for stored in ["", "nope"] {
+        assert_eq!(catalog.chosen_llm(stored).unwrap().id, LLM_EDIT, "{stored}");
     }
+    assert_eq!(catalog.chosen_llm("gemma-4-e2b").unwrap().id, LLM_CLEANUP);
     for retired in RETIRED_LLM {
         assert!(catalog.llm(retired).is_none(), "{retired}");
     }
@@ -312,7 +339,7 @@ fn exactly_one_model_is_the_default() {
     let defaults: Vec<_> = embedded().whisper.iter().filter(|e| e.default).collect();
     assert_eq!(defaults.len(), 1);
     assert_eq!(embedded().default_whisper(), Some(defaults[0]));
-    assert_eq!(defaults[0].id, SPEECH_NANO);
+    assert_eq!(defaults[0].id, SPEECH_TINY);
 }
 
 #[test]
@@ -320,10 +347,48 @@ fn retired_speech_choices_fall_back_without_changing_supported_choices() {
     let catalog = embedded();
     for id in RETIRED_SPEECH.iter().copied().chain(["", "unknown"]) {
         assert!(catalog.whisper(id).is_none(), "{id}");
-        assert_eq!(catalog.chosen_speech(id).unwrap().id, SPEECH_NANO, "{id}");
+        assert_eq!(catalog.chosen_speech(id).unwrap().id, SPEECH_TINY, "{id}");
     }
     for id in IDS {
         assert_eq!(catalog.chosen_speech(id).unwrap().id, id);
+    }
+}
+
+#[test]
+fn every_tinyasr_language_is_a_setting_and_is_in_one_pack() {
+    let mut seen = HashSet::new();
+    for (id, codes) in TINYASR_PACKS {
+        assert_eq!(id, format!("tinyasr-{}", codes[0]));
+        assert_eq!(
+            embedded().whisper(id).unwrap().languages,
+            Languages::TinyAsr(codes)
+        );
+        for code in codes {
+            assert!(crate::language::name(code).is_some(), "{code}");
+            assert!(seen.insert(*code), "{code} is in two packs");
+        }
+    }
+}
+
+#[test]
+fn the_language_picks_the_tinyasr_pack_and_other_models_are_kept() {
+    let pick = |stored, language, preferred: &[&str]| {
+        let entry = embedded().speech_for(stored, language, preferred.iter().copied());
+        entry.unwrap().id.as_str()
+    };
+    assert_eq!(pick("", "auto", &[]), "tinyasr-en");
+    assert_eq!(pick("", "auto", &["en", "hi"]), "tinyasr-en");
+    assert_eq!(pick("", "auto", &["ca", "hi", "en"]), "tinyasr-hi");
+    assert_eq!(pick("", "de", &["hi"]), "tinyasr-fr");
+    assert_eq!(pick("", "ca", &["hi"]), "tinyasr-en");
+    assert_eq!(pick("tinyasr-en", "auto", &["hi"]), "tinyasr-en");
+    assert_eq!(pick("tinyasr-en", "ru", &["hi"]), "tinyasr-en");
+    assert_eq!(pick("tinyasr-en", "ja", &["hi"]), "tinyasr-ja");
+    assert_eq!(pick("tinyasr-hi", "ca", &[]), "tinyasr-hi");
+    for id in IDS {
+        for language in ["auto", "hi", "en"] {
+            assert_eq!(pick(id, language, &["hi"]), id);
+        }
     }
 }
 
@@ -873,4 +938,30 @@ fn a_file_lists_the_pins_it_replaces_and_never_its_own() {
         with(json!([{"bytes": 5, "sha256": "b".repeat(64)}])).is_err(),
         "the current size is not an old pin"
     );
+}
+
+#[test]
+fn kirinki_corrects_plain_english_and_the_rest_goes_to_a_generative_model() {
+    let general = Tuned::built_in(Profile::General);
+    let email = Tuned::built_in(Profile::Email);
+    let mut custom = general.clone();
+    custom.prompt = "Make it formal.".to_owned();
+    let all = |_: &str| true;
+    let without_qwen = |id: &str| id != LLM_GENERAL;
+    let only_edit = |id: &str| id == LLM_EDIT;
+
+    assert_eq!(correction_model(&general, "en", all), Some(LLM_EDIT));
+    assert_eq!(correction_model(&email, "en", all), Some(LLM_CLEANUP));
+    assert_eq!(correction_model(&email, "en", only_edit), None);
+    for language in ["de", ""] {
+        assert_eq!(correction_model(&general, language, all), Some(LLM_GENERAL));
+        assert_eq!(correction_model(&general, language, without_qwen), None);
+    }
+    assert_eq!(correction_model(&custom, "en", all), Some(LLM_GENERAL));
+    assert_eq!(correction_model(&custom, "en", without_qwen), None);
+    assert_eq!(
+        correction_model(&Tuned::selection(), "en", all),
+        Some(LLM_CLEANUP)
+    );
+    assert_eq!(correction_model(&Tuned::selection(), "en", only_edit), None);
 }
